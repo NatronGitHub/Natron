@@ -19,8 +19,6 @@
 #
 # Build the portable archive for Linux
 #
-# Options:
-# DISABLE_BREAKPAD=1: Disable automatic crash report (always set: the Linux SDK has no Breakpad)
 
 
 set -e # Exit immediately if a command exits with a non-zero status
@@ -33,12 +31,6 @@ source common.sh
 source manageBuildOptions.sh
 source manageLog.sh
 updateBuildOptions
-
-# The Linux SDK no longer builds Breakpad (dump_syms, crash reporter), see #1183
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    echo "Warning: the Linux SDK has no Breakpad (dump_syms): packaging without the crash reporter (DISABLE_BREAKPAD=1)."
-    DISABLE_BREAKPAD=1
-fi
 
 pushd () {
     command pushd "$@" > /dev/null
@@ -77,15 +69,22 @@ export LD_LIBRARY_PATH
 #   have it): it is bundled if a bundled file needs it;
 # - the desktop libraries, which every Linux desktop has and which must match the system's
 #   display server and sound system: the X11 client libraries (libX11, libX11-xcb, libXext,
-#   libXrender, libXau, libXdmcp, libXi, libXfixes, ... i.e. libX*), libxcb and its extensions,
-#   the xcb-util libraries (libxcb-icccm, -image, -keysyms, -render-util...), libSM, libICE,
-#   libxkbcommon and libxkbcommon-x11, and ALSA (libasound).
+#   libXrender, libXau, libXdmcp, libXi, libXfixes, ... i.e. libX*), the core libxcb, libSM,
+#   libICE, and ALSA (libasound). For the X11 and xcb libraries, this follows the AppImage
+#   excludelist (https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist):
+#   libX11, because a bundled libX11 needs symbols of the matching libxcb (e.g.
+#   xcb_wait_for_reply64), and libX11-xcb, which must match libX11; libxcb, because the
+#   system's Mesa needs symbols of its own libxcb (xcb_send_fd, xcb_send_request_with_fds);
+#   libxcb-dri2 and libxcb-dri3 too, which only Mesa's drivers use and which need those libxcb
+#   symbols; libSM and libICE, which every desktop has; ALSA, which must match the system's
+#   sound server. The other libX* libraries stay system libraries too (every X11 desktop has
+#   them), and the other xcb libraries are bundled instead (see BUNDLED_DESKTOP_LIBS_RE).
 # INSTALL_LINUX.md lists them ("Runtime requirements of the Linux binaries"). The OpenGL, DRM, udev,
 # SELinux and GPU driver libraries are the same as in openfx's Support/include/linuxCheckBundle.sh.
 # Unlike there, libcrypt is not a system library: Debian and Ubuntu don't have libcrypt.so.2, so a
 # bundled file must not need it (Python's crypt module is left out, see INSTALL_LINUX.md).
 # A library in this list that would be bundled is an error.
-SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-.*|SM|ICE|xkbcommon|xkbcommon-x11|asound)\.so(\..*)?)$'
+SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-dri2|xcb-dri3|SM|ICE|asound)\.so(\..*)?)$'
 
 # Highest symbol versions defined by the system libraries of Rocky Linux 9.0 (glibc 2.34;
 # libstdc++, libgcc_s and libgomp from GCC 11), on x86_64 and aarch64. A bundled binary
@@ -107,6 +106,62 @@ SYSTEM_SYMVER_OTHER="CXXABI_TM_1 CXXABI_FLOAT128"
 
 function isSystemLib() {
     [[ "$(basename "$1")" =~ $SYSTEM_LIBS_RE ]]
+}
+
+# Desktop libraries that are bundled, although they come from the system packages of the SDK
+# image (Rocky Linux 9's /usr/lib64), not from SDK_HOME: Qt 5's xcb platform plug-in
+# (libqxcb.so, libQt5XcbQpa) and its GLX integration need the libxcb extension libraries
+# (glx, icccm, image, keysyms, randr, render, render-util, shape, shm, sync, util, xfixes,
+# xinerama, xinput, xkb), libxkbcommon and libxkbcommon-x11, and a desktop doesn't always have
+# them all (a clean Ubuntu 26.04 lacks libxcb-shape, -xinerama and -xinput, #2024). As in the
+# AppImage excludelist, only libxcb itself, libxcb-dri2 and libxcb-dri3 stay system libraries
+# (SYSTEM_LIBS_RE, which is checked first). The system's Mesa then uses the bundled libxcb-glx,
+# -randr, -shm, -sync and -xfixes (already loaded under the same soname), as in AppImages: it
+# needs nothing newer from them than Rocky Linux 9's libxcb 1.13.1. They are MIT/X11-licensed:
+# bundleDesktopLibs also copies their licence notices.
+BUNDLED_DESKTOP_LIBS_RE='^lib(xcb-.*|xkbcommon|xkbcommon-x11)\.so(\..*)?$'
+
+# Print the libraries of BUNDLED_DESKTOP_LIBS_RE needed, directly or not, by the given ELF files.
+function desktopDepends() {
+    local deps d
+    deps="$(ldd "$@" 2>/dev/null | awk '$2 == "=>" && $3 ~ /^\// {print $3}' | sort -u)" || true
+    for d in $deps; do
+        if [[ "$(basename "$d")" =~ $BUNDLED_DESKTOP_LIBS_RE ]] && ! isSystemLib "$d"; then
+            echo "$d"
+        fi
+    done
+}
+
+# Copy the libraries of BUNDLED_DESKTOP_LIBS_RE needed by the ELF files in the given directories
+# to the bundle's lib directory, and the licence files of their packages (rpm -qL) to
+# docs/licenses/<package>/. Three EL9 packages have no %license file: libxcb (all the libxcb-*
+# extension libraries), libxkbcommon-x11 (its LICENSE is in libxkbcommon) and xcb-util-keysyms;
+# their upstream notices (libxcb 1.13.1, libxkbcommon 1.0.3, xcb-util-keysyms 0.4.0, whose
+# notice is in its sources, COPYING came later) are in $INC_PATH/licenses/<package>/. Fails if
+# a library belongs to no package, or a package has no licence file in either place.
+function bundleDesktopLibs() {
+    local libs l pkg lic
+    libs="$(desktopDepends $(find "$@" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \)))"
+    for l in $libs; do
+        [ -f "${TMP_PORTABLE_DIR}/lib/$(basename "$l")" ] || cp -f "$l" "${TMP_PORTABLE_DIR}/lib/"
+        if ! pkg="$(rpm -qf --qf '%{NAME}\n' "$(readlink -f "$l")")"; then
+            (>&2 echo "Error: $l belongs to no package, its licence is unknown")
+            exit 1
+        fi
+        [ -d "${TMP_PORTABLE_DIR}/docs/licenses/$pkg" ] && continue
+        # (only the files on disk: an image installed with tsflags=nodocs may lack some)
+        lic="$(rpm -qL "$pkg" | while read -r f; do [ ! -f "$f" ] || echo "$f"; done)"
+        if [ -z "$lic" ] && [ -d "$INC_PATH/licenses/$pkg" ]; then
+            lic="$(find "$INC_PATH/licenses/$pkg" -type f)"
+        fi
+        if [ -z "$lic" ]; then
+            (>&2 echo "Error: package $pkg (of $l) has no licence file (rpm -qL), and $INC_PATH/licenses/$pkg doesn't exist")
+            exit 1
+        fi
+        mkdir -p "${TMP_PORTABLE_DIR}/docs/licenses/$pkg"
+        cp $lic "${TMP_PORTABLE_DIR}/docs/licenses/$pkg/"
+        echo "* bundled $pkg (licence: $(echo $lic | xargs -n 1 basename | tr '\n' ' '))"
+    done
 }
 
 # Print the SDK libraries needed by the given ELF files, i.e. the libraries to bundle.
@@ -223,20 +278,11 @@ function systemLibsNeeded() {
     done
 }
 
-# Pretty architecture/platform identifier (used for breakpad symbol files)
-case "${ARCH}" in
-    aarch64) PKGOS_BITS="${PKGOS}-aarch64" ;;
-    *) PKGOS_BITS="${PKGOS}-x86_${BITS}bit" ;;
-esac
-
 if [ -d "${BUILD_ARCHIVE_DIRECTORY}" ]; then
     rm -rf "${BUILD_ARCHIVE_DIRECTORY}"
 fi
 
 mkdir -p "${BUILD_ARCHIVE_DIRECTORY}"
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    mkdir "${BUILD_ARCHIVE_DIRECTORY}/symbols"
-fi
 
 # If we are in DEBUG_SYMBOLS mode there might already be deployed installer, remove them
 if [ ! -z "$DEBUG_SCRIPTS" ]; then
@@ -252,22 +298,8 @@ if [ -z "${NATRON_BUILD_CONFIG:-}" ]; then
     exit 1
 fi
 
-# tag symbols we want to keep with 'release'
-if [ "${NATRON_BUILD_CONFIG}" = "RELEASE" ] || [ "$NATRON_BUILD_CONFIG" = "STABLE" ]; then
-    BPAD_TAG="-release"
-fi
 
-
-BINARIES_TO_INSTALL=""
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-mv "${TMP_BINARIES_PATH}/bin/Natron" "${TMP_BINARIES_PATH}/bin/Natron-bin"
-mv "${TMP_BINARIES_PATH}/bin/NatronRenderer" "${TMP_BINARIES_PATH}/bin/NatronRenderer-bin"
-mv "${TMP_BINARIES_PATH}/bin/NatronCrashReporter" "${TMP_BINARIES_PATH}/bin/Natron"
-mv "${TMP_BINARIES_PATH}/bin/NatronRendererCrashReporter" "${TMP_BINARIES_PATH}/bin/NatronRenderer"
-BINARIES_TO_INSTALL="${TMP_BINARIES_PATH}/bin/Natron ${TMP_BINARIES_PATH}/bin/NatronRenderer ${TMP_BINARIES_PATH}/bin/Natron-bin ${TMP_BINARIES_PATH}/bin/NatronRenderer-bin"
-else
 BINARIES_TO_INSTALL="${TMP_BINARIES_PATH}/bin/Natron ${TMP_BINARIES_PATH}/bin/NatronRenderer"
-fi
 
 if [ -f "${TMP_BINARIES_PATH}/bin/NatronProjectConverter" ]; then
 BINARIES_TO_INSTALL="$BINARIES_TO_INSTALL ${TMP_BINARIES_PATH}/bin/NatronProjectConverter"
@@ -314,12 +346,6 @@ for b in Natron NatronRenderer NatronProjectConverter; do
         fi
     fi
 done
-
-# Dump symbols for crash reporting
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    "${SDK_HOME}/bin"/dump_syms "${TMP_BINARIES_PATH}/bin/Natron" > "${BUILD_ARCHIVE_DIRECTORY}/symbols/Natron-${CURRENT_DATE}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
-    "${SDK_HOME}/bin"/dump_syms "${TMP_BINARIES_PATH}/bin/NatronRenderer" > "${BUILD_ARCHIVE_DIRECTORY}/symbols/NatronRenderer-${CURRENT_DATE}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
-fi
 
 # Get all dependencies of the binaries
 CORE_DEPENDS="$(sdkDepends $(find "${TMP_PORTABLE_DIR}/bin" -maxdepth 1 -type f))"
@@ -394,6 +420,9 @@ for z in $QT_PLUG_DEPENDS; do
     fi
 done
 
+
+# The xcb libraries of Qt's xcb platform plug-in, from the SDK image's system packages
+bundleDesktopLibs "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
 
 # done in build-natron.sh
 #mkdir -p "${TMP_PORTABLE_DIR}/Resources/etc/fonts/conf.d"
@@ -500,13 +529,12 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    $CURL --remote-name --insecure https://bootstrap.pypa.io/get-pip.py
-    "${NATRON_PYTHON}" get-pip.py
+    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT)
+    fetch_get_pip
+    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}"
     rm get-pip.py
-    # Install qtpy
-    "${NATRON_PYTHON}" -m pip install qtpy
-    # Useful Python packages
-    "${NATRON_PYTHON}" -m pip install future six psutil
+    # qtpy, and other useful Python packages
+    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}" "$BUNDLED_PYTHON_PSUTIL"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true
@@ -539,11 +567,6 @@ function installPlugin() {
     # Copy to portable archive
     if [ ! -d "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron" ]; then
         mkdir -p "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
-    fi
-
-    # Dump symbols
-    if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-        "${SDK_HOME}/bin/dump_syms" "${TMP_BINARIES_PATH}"/OFX/Plugins/"${OFX_BINARY}".ofx.bundle/Contents/*/"${OFX_BINARY}".ofx > "${BUILD_ARCHIVE_DIRECTORY}/symbols/${OFX_BINARY}.ofx-${CURRENT_DATE}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
     fi
 
 
@@ -614,6 +637,8 @@ function installPlugin() {
 
     # Copy plug-in bundle
     cp -a "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"
+    # without the caches of its PyPlugs, written by build-natron.sh's Tests run (#1923)
+    find "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/${OFX_BINARY}.ofx.bundle" -type d -name __pycache__ -prune -exec rm -rf {} +
 
 }
 
@@ -648,13 +673,15 @@ fi
 rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # The tests need no display: use Qt's offscreen platform with or without valgrind.
 # Not on aarch64, where valgrind is too slow (see build-natron.sh).
+# No Python caches (PYTHONDONTWRITEBYTECODE): Tests loads the PyPlugs, and their __pycache__ would
+# be put in the archive with the tree (#1923).
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
     # without DeepGraphRender.VeryDeepChain, too slow under valgrind (see build-natron.sh)
-    env GTEST_FILTER=-DeepGraphRender.VeryDeepChain QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
+    env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER=-DeepGraphRender.VeryDeepChain QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"
-    env QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 "${TMP_PORTABLE_DIR}/bin/Tests"
+    env PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 "${TMP_PORTABLE_DIR}/bin/Tests"
 fi
 rm "${TMP_PORTABLE_DIR}/bin/Tests"
 

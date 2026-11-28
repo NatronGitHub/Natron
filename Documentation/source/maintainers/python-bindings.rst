@@ -12,11 +12,11 @@ whenever a header or a typesystem file changes.
 The pieces
 ----------
 
-- **The ``Py*`` C++ classes** (``Engine/PyNode.*``, ``PyParameter.*``,
+- **The** ``Py*`` **C++ classes** (``Engine/PyNode.*``, ``PyParameter.*``,
   ``PyRoto.*``, ``PyTracker.*``, ``PyAppInstance.*``, ``PyNodeGroup.*``,
   ``PyExprUtils.*``, ``PyGlobalFunctions.*``; ``Gui/PyGuiApp.*``,
-  ``PythonPanels.*``). These are deliberately small, stable, scripting-friendly
-  facades over the engine/GUI objects. They live in the
+  ``PyGlobalGui.*``, ``PythonPanels.*``). These are deliberately small, stable,
+  scripting-friendly facades over the engine/GUI objects. They live in the
   ``NATRON_PYTHON_NAMESPACE`` (see :ref:`maint-design`). The Python API surface
   is defined by these classes — not by the whole engine.
 - **Shiboken** — the binding generator (part of PySide). It reads the C++
@@ -132,13 +132,10 @@ The binding toolchain is tied to the Qt version:
 - Qt 5 builds use **Shiboken2 / PySide2**.
 - Qt 6 builds use **Shiboken6 / PySide6**.
 
-The CMake build already selects between them from the ``NATRON_QT6`` option (see
-:ref:`maint-building`), and the presence of both ``PySide2_*`` and ``PySide6_*``
-headers shows the port is under way. The bindings must be **regenerated** with
-the matching Shiboken when switching Qt major versions; a mismatch is a common
-source of the "``Qt.Alignment`` flags unrecognized" class of errors (issue
-`#854 <https://github.com/NatronGitHub/Natron/issues/854>`_). See
-:ref:`maint-qt6`.
+The CMake build selects between them from the ``NATRON_QT6`` option (see
+:ref:`maint-building`), with the matching ``PySide2_*`` or ``PySide6_*`` global
+headers. The bindings must be **regenerated** with
+the matching Shiboken when switching Qt major versions. See :ref:`maint-qt6`.
 
 Working on the bindings
 -----------------------
@@ -159,3 +156,29 @@ Working on the bindings
   install it into Natron's bundled interpreter with
   ``natron-python -m pip install <package>`` rather than the system Python — this
   keeps the package on the same Python that Natron actually runs.
+
+Threads and the GIL
+-------------------
+
+Python runs on several threads: scripts and callbacks on the main thread, Python
+expressions and render callbacks on the render threads. Each one holds the Python
+GIL while it runs Python, through ``PythonGILLocker`` (``Engine/AppManager.h``).
+
+- **Lock order: a lock held while running Python comes before the GIL.** Some locks
+  are held across code that may take the GIL: a render action, which may evaluate a
+  Python expression, holds the render lock of its effect, the clip preferences lock
+  (``preferencesLock``, for reading) and the OFX suite mutexes it locked. A thread
+  that holds the GIL must not block on such a lock, nor wait for another thread (a
+  render, the multi-thread suite): it would deadlock with a thread that holds the lock
+  and waits for the GIL. Short locks that are never held while taking the GIL (e.g.
+  the value of a knob) are fine. Release the GIL first with ``PythonGILUnlocker``, a
+  no-op on threads that don't hold it, as in ``OfxClipInstance::getInputImageInternal()`` and
+  ``OfxHost::multiThread()`` (#1653), ``OfxEffectInstance::onMetadataRefreshed()``
+  and ``OfxHost::mutexLock()`` (#1862), or ``AppInstance::startWritersRendering()``.
+  See `CP.21 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_
+  and `CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_.
+- No Python API may be called while a ``PythonGILUnlocker`` exists, except through a
+  ``PythonGILLocker``. Declare the unlocker before the lock it protects, so that the GIL
+  is taken again after the lock is released.
+- Tests: ``Tests/OfxInstanceChangedGIL_Test.cpp`` holds the GIL as a script does
+  while another thread needs it, with a watchdog that aborts on a deadlock.

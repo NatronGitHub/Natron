@@ -22,7 +22,7 @@ CONFIG += console
 CONFIG -= app_bundle
 CONFIG += moc rcc
 CONFIG += boost boost-serialization-lib opengl qt cairo python shiboken pyside 
-CONFIG += static-gui static-engine static-host-support static-breakpadclient static-libmv static-openmvg static-ceres static-libtess
+CONFIG += static-gui static-engine static-host-support static-libmv static-openmvg static-ceres static-libtess
 QT += gui core opengl network widgets concurrent
 equals(QT_MAJOR_VERSION, 6): QT += openglwidgets
 
@@ -68,6 +68,7 @@ SOURCES += \
     Hash64_Test.cpp \
     ImageCache_Test.cpp \
     Image_Test.cpp \
+    InOrderRender_Test.cpp \
     KnobDimensionRange_Test.cpp \
     KnobDuplicate_Test.cpp \
     KnobExpressionCache_Test.cpp \
@@ -90,6 +91,7 @@ SOURCES += \
     NodeGroup_Test.cpp \
     NodePresets_Test.cpp \
     NodePreview_Test.cpp \
+    NodeTreeHash_Test.cpp \
     NoDialogs_Test.cpp \
     OfxBundlePyPlugs_Test.cpp \
     OfxBytesParam_Test.cpp \
@@ -97,6 +99,7 @@ SOURCES += \
     OfxContexts_Test.cpp \
     OfxCPURenderSupport_Test.cpp \
     OfxClipComponentsView_Test.cpp \
+    OfxClipDepth_Test.cpp \
     OfxClipGetImage_Test.cpp \
     OfxCustomParamInterp_Test.cpp \
     OfxDrawSuite_Test.cpp \
@@ -145,7 +148,9 @@ SOURCES += \
     PythonExpressionScope_Test.cpp \
     ReadNodeInputs_Test.cpp \
     ReadNodeOverlay_Test.cpp \
+    ReadWriteDecoderChoice_Test.cpp \
     ReadWriteVersion_Test.cpp \
+    RenderSetup_Test.cpp \
     RenderThreadSafety_Test.cpp \
     RenderThreads_Test.cpp \
     RotoPaint_Test.cpp \
@@ -158,6 +163,7 @@ SOURCES += \
     TrackerHeadless_Test.cpp \
     ViewerCache_Test.cpp \
     ViewerTexture_Test.cpp \
+    WriteNodeReadBack_Test.cpp \
     WriteNodeViews_Test.cpp \
     wmain.cpp
 
