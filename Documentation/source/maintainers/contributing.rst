@@ -195,6 +195,19 @@ So ``ctest -j`` can run them in parallel, next to other test runs or a running N
 Linux CI job does (#1505). Only two ``ctest`` runs in the same build tree at the same time
 share ``<build>/Tests/tests-cache``.
 
+OSMesa renders
+~~~~~~~~~~~~~~
+
+``ShadertoyOSMesaTest.*`` (``Tests/ShadertoyOSMesa_Test.cpp``) renders fixed shaders with
+openfx-misc's Shadertoy on the CPU, through OSMesa (llvmpipe, and softpipe if it can be
+selected), and compares them with ``Tests/data/osmesa/*.pfm`` (largest difference 0.001). This
+is what tests an OSMesa, Mesa or LLVM upgrade of the packages. The tests are skipped without
+Shadertoy or with a Shadertoy built without OSMesa (as in ``ci.yml``), and fail instead with
+``NATRON_TESTS_REQUIRE_OSMESA=1``, which ``tools/jenkins/common.sh`` sets for the release
+builds. After an intended change of the renders (never to hide an OSMesa regression), write new
+ones with ``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``,
+look at them, and copy them to ``Tests/data/osmesa/``.
+
 Debugging and profiling
 -----------------------
 
