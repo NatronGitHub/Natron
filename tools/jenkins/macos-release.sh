@@ -7,7 +7,7 @@
 # and the DMG is tested on a clean macOS 14 (tools/tart/natron-test.sh). The release DMGs are built
 # on GitHub's macOS 15 runners (.github/workflows/macos_dmg.yml: a build runner is at most one
 # macOS release above the target, with Xcode 16.4); the tart SDK image (macOS 14, the Command Line
-# Tools with the macOS 14 SDK, no Xcode) is the local fallback for arm64.
+# Tools with the macOS 14 SDK, no Xcode) is a maintainer tool, not part of the release path (#2047).
 #
 # Changing the target also means: a new BASE_IMAGE and CLT_VERSION below, rebuilding the SDK image
 # (tools/tart/natron-sdk.sh create), the build runners of macos_arm64.yml and macos_x86_64.yml

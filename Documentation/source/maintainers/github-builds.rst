@@ -39,9 +39,13 @@ Overview
      - Sunday 04:47 UTC; by hand; pre-release tags
      - the Rocky Linux 9 SDK image, the Linux portable archives (x86_64 and
        aarch64), Natron-Tests on them, the ``natron_testing`` pre-release
-   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_x86_64_sdk.yml``)
+   * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_dmg.yml``, ``macos_sdk.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
      - the MacPorts SDK, the x86_64 DMG, Natron-Tests on it, the
+       ``natron_testing`` pre-release
+   * - *macOS arm64 DMG* (``macos_arm64.yml``, ``macos_dmg.yml``, ``macos_sdk.yml``)
+     - Sunday 05:47 UTC; by hand; pre-release tags
+     - the MacPorts SDK, the arm64 DMG, Natron-Tests on it, the
        ``natron_testing`` pre-release
    * - *Build Installer* (``build_installer.yml``)
      - Sunday 06:17 UTC; by hand; ``v*`` tags
@@ -66,8 +70,8 @@ Overview
 No workflow builds Qt 6 on RB-2.6: Qt 6 is built by RB-2.7's CI (see
 :doc:`qt6-migration`). No workflow builds a COMMERCIAL (non-GPL) Natron
 (``NATRON_LICENSE=COMMERCIAL`` stays a manual option of the
-``tools/jenkins`` scripts). The macOS arm64 DMG is not built on GitHub yet
-(see `macOS`_).
+``tools/jenkins`` scripts). Every release package, the two macOS DMGs
+included, is built on GitHub (see `macOS`_).
 
 Per pull request: ``ci.yml``
 ----------------------------
@@ -180,6 +184,9 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - ``macos_x86_64.yml``
      - SDK (reused, updated or rebuilt), DMG, Natron-Tests,
        ``natron_testing``
+   * - 05:47
+     - ``macos_arm64.yml``
+     - same, for arm64 (other runners than x86_64)
    * - 06:17
      - ``build_installer.yml``
      - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only, ``natron_testing``
@@ -301,7 +308,8 @@ each manual run, each package workflow replaces its own assets
   and aarch64), ``Natron-RB-2.6-Linux-<arch>-commits.txt`` (the commits of
   Natron and of the bundled plug-ins) and, last, ``natron_testing-commit.txt``
   (the Natron commit; the tag itself doesn't move);
-- ``macos_x86_64.yml``: ``Natron-RB-2.6-macOS-x86_64.dmg``;
+- ``macos_arm64.yml`` and ``macos_x86_64.yml``:
+  ``Natron-RB-2.6-macOS-arm64.dmg`` and ``Natron-RB-2.6-macOS-x86_64.dmg``;
 - ``build_installer.yml``: ``Natron-RB-2.6-Windows-<arch>-Setup.exe`` and
   ``Natron-RB-2.6-Windows-<arch>.zip`` (x86_64 and arm64);
 - for each package ``<name>``, its Natron-Tests results:
@@ -335,13 +343,9 @@ workflow). ``gh release upload --clobber`` deletes an asset and then uploads
 its replacement, so a publish that fails or is cancelled can leave an asset
 missing until the next run, and a download during a publish may fail.
 
-The arm64 DMG is built with ``tools/tart`` and uploaded by hand as
-``Natron-RB-2.6-macOS-arm64.dmg``, with its ``.sha256`` and ``-commit.txt``
-(``tools/tart/README.md``); ``macos_arm64.yml`` run by hand on RB-2.6 with
-``dmg=natron_testing`` then publishes its test results, passed or not. Until
-that run ends, the new DMG sits next to the results of the previous one; if
-Natron-Tests doesn't finish (no summary), the run deletes the older results
-rather than leave them next to the new DMG.
+A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
+e.g. in a ``tools/tart`` VM) builds nothing and never publishes to
+natron_testing.
 
 The workflows create the release (and its tag) only if it is missing, and
 never change its title or description, which are maintained by hand. The
@@ -439,68 +443,90 @@ deployment target of 14.0, and ``tools/tart/check-minos.sh`` checks that no
 Mach-O file in the DMG (``minos``) needs a newer macOS. The CI job of
 ``ci.yml`` isn't shipped, so it targets the runner's macOS.
 
-x86_64 on GitHub
-~~~~~~~~~~~~~~~~
+The DMGs on GitHub
+~~~~~~~~~~~~~~~~~~
 
-``macos_x86_64.yml`` builds the x86_64 DMG on ``macos-15-intel`` runners:
+Every macOS release DMG is built on GitHub: ``macos_arm64.yml`` builds the
+arm64 DMG on ``macos-15`` runners and ``macos_x86_64.yml`` the x86_64 DMG on
+``macos-15-intel`` runners, both for macOS 14.0, with a MacPorts and OSMesa
+SDK built for macOS 14.0. Both call ``macos_dmg.yml`` with their architecture
+and runners:
 
-1. **SDK** (``macos_x86_64_sdk.yml``, called up to four times as
-   ``sdk-1`` … ``sdk-4``): the MacPorts SDK of ``tools/tart/provision.sh``
+- *Runners.* The build runner is pinned (``macos-15``, never ``macos-latest``)
+  and is at most one macOS release above the deployment target, with Xcode
+  16.4 and its macOS 15.5 SDK (``XCODE_APP`` in ``macos_sdk.sh``): building
+  for the previous macOS release is the well-supported case. When the
+  deployment target moves, move the build runners and ``XCODE_APP`` with it,
+  then run both workflows with ``sdk=scratch``. The tests run on the latest
+  runners (``macos-26``, ``macos-26-intel``).
+
+1. **SDK** (``macos_sdk.yml``, called up to four times as ``sdk-1`` …
+   ``sdk-4``): the MacPorts SDK of ``tools/tart/provision.sh``
    (``/opt/local``, ``/opt/osmesa``, ``/opt/llvm``, the overlay), for macOS 14.0.
    The MacPorts binary archives on macOS 15 are built for macOS 15, so
    ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the archives are used
    for the build tools, and the ports whose files go into the DMG (and the
    overlay ports) are built from source. From scratch, that is about 8.5
-   hours of runner time.
+   hours of runner time on Intel (two stages), and 3.6 hours on arm64 (one
+   stage). OSMesa and LLVM are built with ``MACOSX_DEPLOYMENT_TARGET=14.0``.
+   The stage that finishes warns (in the run summary) about the ports still
+   built for a newer macOS after a rebuild (``rebuild_target.skip``, e.g.
+   librsvg's Rust std objects).
 
    - *Key, reuse and update.* The SDK artifact,
-     ``natron-sdk-macos-x86_64-<key>`` (kept 90 days), is keyed by a hash of
+     ``natron-sdk-macos-<arch>-<key>`` (kept 90 days), is keyed by a hash of
      what defines it (``tools/MacPorts``, ``provision.sh``,
      ``check-minos.sh``, ``tools/jenkins/macos-release.sh``,
-     ``macos_x86_64_sdk.sh``). The ``find`` job (``macos_x86_64_sdk.sh find``,
-     on a Linux runner) reuses an SDK of the same key if it is less than 30
-     days old; otherwise it updates the newest SDK of the branch or of the
-     default branch (port sync, ``upgrade outdated``, rebuild: about 50
-     minutes); it builds from scratch only if there is none. The ``sdk`` input
-     of a manual run forces ``update`` or ``scratch``. An update keeps the
-     OSMesa it restores: after changing the OSMesa pin, run with
-     ``sdk=scratch``.
+     ``macos_sdk.sh``). The ``find`` job (``macos_sdk.sh find``, on a Linux
+     runner) looks among the earlier runs of the same workflow: it reuses an
+     SDK of the same key if it is less than 30 days old; otherwise it updates
+     the newest SDK of the branch or of the default branch (port sync,
+     ``upgrade outdated``, rebuild: about 50 minutes); it builds from scratch
+     only if there is none. The ``sdk`` input of a manual run forces
+     ``update`` or ``scratch``. An update keeps the OSMesa it restores, and
+     the ports built with the old Xcode: after changing the OSMesa pin or
+     ``XCODE_APP``, run with ``sdk=scratch``.
    - *Deadlines, save and resume.* A GitHub job may run 360 minutes. Each
      stage runs ``provision.sh`` until it is done or until its budget
      (``BUDGET_MINUTES``, 290 minutes after the job started), then stops it
-     (``macos_x86_64_sdk.sh run``, exit status 3), saves the whole state
-     (``macos_x86_64_sdk.sh save``: ``/opt/local`` with MacPorts' build
+     (``macos_sdk.sh run``, exit status 3), saves the whole state
+     (``macos_sdk.sh save``: ``/opt/local`` with MacPorts' build
      directories, OSMesa and LLVM, the done markers of ``provision.sh``) as an
-     ``sdk-state-<N>`` artifact (3 days), and the next stage restores it and
-     resumes: the step that was interrupted is run again, and MacPorts resumes
-     its build. A scratch build takes two stages. The last stage fails if the
-     SDK still isn't finished: add stages to ``macos_x86_64.yml``.
+     ``sdk-state-<arch>-<N>`` artifact (3 days), and the next stage restores
+     it and resumes: the step that was interrupted is run again, and MacPorts
+     resumes its build. The last stage fails if the SDK still isn't finished:
+     add stages to ``macos_dmg.yml``.
 
-2. **dmg**: on a fresh runner, the SDK is restored and Homebrew moved out of
-   ``/usr/local`` (on Intel Macs the compilers search it by default), then
-   ``provision.sh sync fixups build`` runs ``launchBuildMain.sh`` (CMake,
-   ``NATRON_MACOS_MIN``), makes the DMG and runs ``check-minos.sh``; the job
-   also checks that ``Natron`` is x86_64 only. The ``-minos.txt`` list is
-   uploaded even when the check fails: it names the files, and so the ports,
-   built for a newer macOS.
-3. **test**: Natron-Tests on another fresh runner, against the DMG's
-   ``Natron.app``, with Homebrew moved away and no SDK
-   (``tools/tart/run-natron-tests.sh``).
+2. **dmg**: on a fresh runner, the SDK is restored, Xcode 16.4 selected, and
+   Homebrew moved out of ``/usr/local`` and ``/opt/homebrew``; OSMesa and LLVM
+   (static libraries) are checked for minos 14.0 (``sdk-osmesa-llvm-minos.txt``),
+   then ``provision.sh sync fixups build`` runs ``launchBuildMain.sh`` (CMake,
+   ``NATRON_MACOS_MIN``), makes the DMG with ``build-OSX-installer.sh`` and
+   runs ``check-minos.sh``; the job also checks the architecture of
+   ``Natron``. The ``-minos.txt`` list is uploaded even when the check fails:
+   it names the files, and so the ports, built for a newer macOS.
+   ``check-minos.sh`` can't see a link to a system library that macOS 14
+   doesn't have (e.g. ``/usr/lib/libhvf.dylib``, which FreeType enables with
+   a macOS 15.4+ SDK; the overlay's ``freetype`` disables it for a 14.0
+   target).
+3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
+   the DMG's ``Natron.app``, with Homebrew moved away and no SDK
+   (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
 4. **release**: on pre-release tags only, the DMG and the test results are
    attached to the GitHub pre-release.
 5. **natron_testing**: on RB-2.6, weekly and by hand, the DMG and its test
    results replace those of natron_testing (`The natron_testing pre-release`_).
 
-arm64 with tart
-~~~~~~~~~~~~~~~
+tart: one-time validation
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The arm64 DMG is built outside GitHub Actions, on a maintainer's Apple
-Silicon Mac, in a clean macOS 14 VM made with `tart <https://tart.run>`_
-(``tools/tart``: ``natron-sdk.sh create|update``, ``natron-build.sh``,
-``natron-test.sh``), with the same ``provision.sh`` as the x86_64 SDK; see
-``tools/tart/README.md`` and :doc:`build-macos`. Moving it to GitHub's macOS
-15 arm64 runners (deployment target 14.0), validated on a clean macOS 14 tart
-VM, is planned (#2047).
+``tools/tart`` (on a maintainer's Apple Silicon Mac, `tart
+<https://tart.run>`_ VMs of macOS 14) is not part of the release path. It was
+used once, to validate the GitHub-built arm64 DMG on a clean macOS 14 before
+switching to it (#2047): Natron-Tests in a clean macOS 14 VM
+(``natron-test.sh``), and the GUI and NatronRenderer on that DMG. It stays a
+maintainer tool, to check a DMG on the oldest supported macOS or to build an
+arm64 DMG locally; see ``tools/tart/README.md`` and :doc:`build-macos`.
 
 OSMesa
 ------
@@ -558,9 +584,10 @@ regression suite: ``runTests.sh`` renders each test project with
 ``NatronRenderer`` and compares the result with its reference images. The
 package workflows run it on the packaged Natron, with its bundled plug-ins,
 from Natron-Tests' ``master``: ``linux_packages.yml`` (``test`` and
-``test_latest``), ``macos_dmg_tests.yml`` (called by ``macos_x86_64.yml`` and
-``macos_arm64.yml``), ``build_installer.yml`` (``natron-tests``), and
-``tools/tart/natron-test.sh`` for the arm64 DMG in a tart VM. Each
+``test_latest``), ``macos_dmg_tests.yml`` (called by ``macos_dmg.yml`` for
+``macos_x86_64.yml`` and ``macos_arm64.yml``), and ``build_installer.yml``
+(``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
+a clean macOS 14 tart VM, an optional check on the oldest supported macOS. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
 ``-unit_tests_failures.zip`` (the outputs and references of the failed
 tests). The example projects that some tests render (BayMax, Spaceship) come
@@ -636,24 +663,23 @@ Releases
 Natron's GitHub releases are made from tags:
 
 - **Pre-release tags** (``v2.6.0-alpha1``, ``-beta1``, ``-rc1``, ``-RC1``,
-  ``-alpha.1``, …): ``linux_packages.yml``, ``macos_x86_64.yml`` and
-  ``build_installer.yml`` build the packages from the tag and attach them,
-  with their Natron-Tests results, to the GitHub pre-release
-  (``.github/workflows/attach_to_prerelease.sh``, which creates the
-  pre-release if it doesn't exist yet): the Linux archives, the x86_64 DMG,
-  the Windows installer and portable zip.
+  ``-alpha.1``, …): ``linux_packages.yml``, ``macos_arm64.yml``,
+  ``macos_x86_64.yml`` and ``build_installer.yml`` build the packages from
+  the tag and attach them, with their Natron-Tests results, to the GitHub
+  pre-release (``.github/workflows/attach_to_prerelease.sh``, which creates
+  the pre-release if it doesn't exist yet): the Linux archives, the arm64 and
+  x86_64 DMGs, the Windows installer and portable zip.
 
   **The rule:** each Natron pre-release tag is also created on the plug-in
   repositories (``Natron-<version>``), and every package workflow builds the
   plug-ins at that tag. **Not implemented yet** (#2051): only
   ``linux_packages.yml`` makes a release build (``RELEASE_TAG``), with the
-  plug-ins at their tags; ``macos_x86_64.yml`` and ``build_installer.yml``
+  plug-ins at their tags; the macOS workflows and ``build_installer.yml``
   pass the tag as a branch name, so they still build the plug-ins at the
   branch heads of ``Global/plugin-branches.sh``. ``linux_packages.yml`` attaches
-  every archive it built, with the test results, whatever they are;
-  ``macos_x86_64.yml`` and ``build_installer.yml`` attach nothing unless their
-  Natron-Tests job passed. The arm64 DMG is built with ``tools/tart`` and
-  attached by hand.
+  every archive it built, with the test results, whatever they are; the
+  macOS workflows and ``build_installer.yml`` attach nothing unless their
+  Natron-Tests job passed.
 - **Every** ``v*`` **tag** also runs ``ci.yml`` (Debug and Release),
   ``build_pacman_repo.yml`` and ``build_installer.yml`` (whose artifacts
   are then kept 90 days).
@@ -667,7 +693,7 @@ How to
 ------
 
 **Run a workflow by hand.** Every workflow above can be run on any branch
-(``workflow_dispatch``; ``linux_sdk_stage.yml`` and ``macos_x86_64_sdk.yml``
+(``workflow_dispatch``; ``linux_sdk_stage.yml``, ``macos_dmg.yml`` and ``macos_sdk.yml``
 are only called by the package workflows): in the
 *Actions* tab, choose the workflow and *Run workflow*, or with ``gh``::
 
