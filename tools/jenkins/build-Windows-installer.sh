@@ -84,15 +84,20 @@ mkdir -p "${TMP_PORTABLE_DIR}"
 # with NatronSource). The Qt Installer Framework installers are retired (#1133).
 
 # make sure we have mt (to embed the plug-in manifests) and Inno Setup's compiler (ISCC.exe, an x86
-# program, which also runs emulated on ARM64)
-ISCC_BIN="$(command -v ISCC.exe || command -v iscc || true)"
+# program, which also runs emulated on ARM64): NATRON_ISCC (set by build_installer.yml), ISCC.exe on
+# PATH, or the newest "Inno Setup */ISCC.exe" in Program Files
+ISCC_BIN="${NATRON_ISCC:+$(cygpath -u "${NATRON_ISCC}")}"
 if [ -z "${ISCC_BIN}" ]; then
-    ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+    ISCC_BIN="$(command -v ISCC.exe || true)"
 fi
-if [ ! -x "${ISCC_BIN}" ]; then
-    echo "Error: Inno Setup 6 (ISCC.exe) not found: install it (choco install innosetup)"
+if [ -z "${ISCC_BIN}" ]; then
+    ISCC_BIN="$(ls -d "/c/Program Files (x86)"/Inno\ Setup\ */ISCC.exe "/c/Program Files"/Inno\ Setup\ */ISCC.exe 2>/dev/null | sort -V | tail -1 || true)"
+fi
+if [ -z "${ISCC_BIN}" ] || [ ! -x "${ISCC_BIN}" ]; then
+    echo "Error: Inno Setup's ISCC.exe not found (NATRON_ISCC, PATH, Program Files/Inno Setup */): install it (choco install innosetup)"
     exit 1
 fi
+echo "ISCC: ${ISCC_BIN}"
 NATRON_ISS_DIR="$CWD/../MINGW-packages/mingw-w64-natron-setup"
 
 MT_BIN=mt.exe

@@ -26,6 +26,9 @@ for Windows. There are two downloads; choose one:
   next to the installed one, or on a computer where you can't install
   software.
 
+The ARM64 files (``Natron-<version>-Windows-arm64-Setup.exe`` and
+``Natron-<version>-Windows-arm64.zip``), for Windows on Arm, are a preview.
+
 Windows may show a *Windows protected your PC* warning the first time you start
 ``Setup.exe`` or Natron, because the Natron programs are not signed. Click
 *More info*, then *Run anyway*.

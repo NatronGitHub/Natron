@@ -25,8 +25,8 @@
 #
 # Most DLLs go to bin/, next to Natron.exe, which Windows always searches. The ones that only the
 # Arena or G'MIC plug-in uses (*_PRIVATE_DLLS) go into the plug-in bundle, as before, so that the
-# plug-in's optional installer component (Natron.iss) and its folder in the portable zip carry them: build-Windows-installer.sh embeds a
-# manifest that lists them into the plug-in.
+# plug-in's optional installer component (Natron.iss) and its folder in the portable zip carry
+# them: build-Windows-installer.sh embeds a manifest that lists them into the plug-in.
 #
 # Environment:
 #   MINGW_PREFIX       MSYS2 prefix (/ucrt64, /clangarm64...); SDK_HOME is accepted too
