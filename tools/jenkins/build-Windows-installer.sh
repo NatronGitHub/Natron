@@ -17,15 +17,15 @@
 # along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
 # ***** END LICENSE BLOCK *****
 #
-# Build the Windows package: the portable zip, which users unzip and run in place (there is no
-# installer)
+# Build the two Windows downloads: the portable zip, which users unzip and run in place, and the
+# installer, <name>-Setup.exe
 #
 
 set -e # Exit immediately if a command exits with a non-zero status
 set -u # Treat unset variables as an error when substituting.
 #set -x # Print commands and their arguments as they are executed.
 
-echo "*** Windows portable zip..."
+echo "*** Windows portable zip and installer..."
 
 source common.sh
 source manageBuildOptions.sh
@@ -76,12 +76,24 @@ fi
 
 mkdir -p "${TMP_PORTABLE_DIR}"
 
-# Everything goes into the portable tree ${TMP_PORTABLE_DIR}, which is zipped as is: Natron runs
-# from wherever it is unzipped, without an installer, so the tree must hold everything it needs at
-# run time and rely on nothing in the registry or on PATH. The Qt Installer Framework installers
-# (#1133) and the Inno Setup Setup.exe are retired.
+# Everything goes into the portable tree ${TMP_PORTABLE_DIR}, from which the two Windows downloads
+# are made (#1498): the portable zip (the tree's contents at the zip's root, no Setup.exe in it),
+# which runs from wherever it is unzipped, so the tree must hold everything Natron needs at run
+# time and rely on nothing in the registry or on PATH; and the installer, Inno Setup's
+# <name>-Setup.exe, a download of its own that has the files compressed in it (Natron.iss, built
+# with NatronSource). The Qt Installer Framework installers are retired (#1133).
 
-# make sure we have mt (to embed the plug-in manifests)
+# make sure we have mt (to embed the plug-in manifests) and Inno Setup's compiler (ISCC.exe, an x86
+# program, which also runs emulated on ARM64)
+ISCC_BIN="$(command -v ISCC.exe || command -v iscc || true)"
+if [ -z "${ISCC_BIN}" ]; then
+    ISCC_BIN="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+fi
+if [ ! -x "${ISCC_BIN}" ]; then
+    echo "Error: Inno Setup 6 (ISCC.exe) not found: install it (choco install innosetup)"
+    exit 1
+fi
+NATRON_ISS_DIR="$CWD/../MINGW-packages/mingw-w64-natron-setup"
 
 MT_BIN=mt.exe
 if ! which ${MT_BIN}; then
@@ -292,10 +304,11 @@ fi
 
 
 # Mesa's opengl32.dll goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
-# can fall back on a software renderer by copying it to bin/ (getstarted-installation-windows.rst).
+# can fall back on a software renderer, with the installer's optional component (Natron.iss, sgl),
+# or, with the portable zip, by copying it to bin/ (getstarted-installation-windows.rst).
 # natron-windows-mesa only has x86 builds. On ARM64, MSYS2's mesa package (opengl32.dll and
 # libgallium_wgl.dll, with their dependencies) should be bundled instead, which is not done yet
-# (#1494): the ARM64 zip has no software OpenGL.
+# (#1494): the ARM64 packages have no software OpenGL.
 if [ "$ARCH" = "x86_64" ]; then
     MESA_SHA256=123500be4539357c8055c7057cf5a11ef2557b893bee2458f595b5febff5dce5
     if [ ! -d "$SRC_PATH/natron-windows-mesa" ]; then
@@ -347,14 +360,30 @@ if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
     "$CWD"/check-commercial-bundle.sh "${TMP_PORTABLE_DIR}"
 fi
 
-# The portable zip: the only Windows package (DISABLE_PORTABLE_ARCHIVE=1 makes none)
+# The portable zip (unless DISABLE_PORTABLE_ARCHIVE=1): the tree's contents at the zip's root, with
+# no top-level folder, so that Explorer's "Extract All" and 7-Zip's "Extract to <name>\" make
+# exactly one folder, named after the zip
 if [ "$DISABLE_PORTABLE_ARCHIVE" != "1" ]; then
-    (cd "${TMP_BINARIES_PATH}" && zip -9 -q -r "${PORTABLE_DIRNAME}.zip" "${PORTABLE_DIRNAME}"; mv "${PORTABLE_DIRNAME}.zip" "${BUILD_ARCHIVE_DIRECTORY}/${PORTABLE_DIRNAME}.zip")
+    (cd "${TMP_PORTABLE_DIR}" && zip -9 -q -r "${TMP_BINARIES_PATH}/${PORTABLE_DIRNAME}.zip" .)
+    mv "${TMP_BINARIES_PATH}/${PORTABLE_DIRNAME}.zip" "${BUILD_ARCHIVE_DIRECTORY}/${PORTABLE_DIRNAME}.zip"
+fi
+
+# The installer: <name>-Setup.exe, next to the zip, with the files of the tree compressed in it.
+# NatronArch: x64 on UCRT64, arm64 on CLANGARM64 (#1494). (MSYS2_ARG_CONV_EXCL: the /D, /O and /F
+# options are not paths; the paths in them are already Windows paths.)
+NATRON_ISS_ARCH=x64
+if [ "$ARCH" = "aarch64" ]; then
+    NATRON_ISS_ARCH=arm64
+fi
+(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
+if [ ! -f "${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe" ]; then
+    echo "Error: ISCC did not make ${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe"
+    exit 1
 fi
 
 echo "*** Artifacts:"
 ls -R  "${BUILD_ARCHIVE_DIRECTORY}"
-echo "*** Windows portable zip: done!"
+echo "*** Windows portable zip and installer: done!"
 
 # Local variables:
 # mode: shell-script

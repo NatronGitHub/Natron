@@ -1,16 +1,17 @@
 name: Build Installer
 
-# The Windows package, a portable zip that users unzip and run in place (there is no installer,
-# #1498): built weekly (Sunday, on the default branch), on demand, and for release tags; never on
-# pull requests. On pre-release tags, the zip and the test results are attached to the GitHub
-# pre-release (the release job). The weekly run is never
+# The two Windows downloads (#1498): the installer, <name>-Setup.exe (Inno Setup, with the files
+# compressed in it), and the portable zip, which users unzip and run in place (its files at its
+# root, no Setup.exe in it). Built weekly (Sunday, on the default branch), on demand, and for
+# release tags; never on pull requests. On pre-release tags, both and the test results are
+# attached to the GitHub pre-release (the release job). The weekly run is never
 # skipped, even if the branch didn't change: MSYS2 (setup-msys2 with update: true) is a rolling
 # toolchain. Every run uses the package repository pinned by
 # tools/MINGW-packages/windows_pacman_repo_version.txt (natron_package_repo-<version>.zip on the
 # windows-mingw-package-repo release) and fails at once if that zip isn't published; a manual run
 # can use the artifact of a "Build pacman repo" run instead (pacman_repo_run_id).
 # Natron-Tests run in the natron-tests job, on a fresh runner, against the Natron of the zip,
-# unzipped there (#1959).
+# unzipped there (#1959); win-installer installs, upgrades, runs and uninstalls Setup.exe.
 # GPL only: COMMERCIAL (non-GPL) builds are never made in CI, weekly builds or releases, only by hand
 # (NATRON_LICENSE=COMMERCIAL, see tools/jenkins/README.md).
 on:
@@ -44,7 +45,7 @@ permissions:
 
 env:
   CI: 'True'
-  # the Windows package whose file list and DLLs the new zip is compared with: the last one
+  # the Windows package whose file list and DLLs the new portable tree is compared with: the last one
   # built by these scripts (MINGW64, qmake)
   BASELINE_INSTALLER_URL: 'https://github.com/NatronGitHub/Natron/releases/download/v2.6.0-alpha1/Natron-RB-2.6-202305242302-b9a9b81-Windows-x86_64.zip'
   # how long the artifacts are kept: 14 days for the weekly runs (enough to compare two of them), the
@@ -57,7 +58,7 @@ jobs:
     # scripts take their paths and architecture from the environment (MINGW_PREFIX,
     # MINGW_PACKAGE_PREFIX, MSYSTEM_CARCH), so Windows ARM64 (#1494, MSYS2 CLANGARM64: clang)
     # runs the same steps on windows-11-arm, with the clangarm64 package repository.
-    name: Windows portable zip (${{ matrix.msystem }})
+    name: Windows installer and portable zip (${{ matrix.msystem }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
     strategy:
@@ -118,6 +119,12 @@ jobs:
             exit 1
           fi
 
+      - name: Install Inno Setup
+        # ISCC.exe, which build-Windows-installer.sh runs to make Setup.exe (an x86 program, which
+        # also runs emulated on windows-11-arm), as build_pacman_repo.yml installs it
+        run: choco install innosetup --no-progress
+        shell: pwsh
+
       - name: Build
         id: build
         run: |
@@ -139,38 +146,39 @@ jobs:
           ARCHIVE_DIR=${NATRON_BUILD_WORKSPACE_UNIX}/builds_archive/natron/1
           INSTALLER_ZIP_UNIX=$(ls ${ARCHIVE_DIR}/Natron*Windows-${WIN_ARCH}.zip)
           INSTALLER_NAME=$(basename ${INSTALLER_ZIP_UNIX} .zip)
+          SETUP_EXE_UNIX=${ARCHIVE_DIR}/${INSTALLER_NAME}-Setup.exe
+          if [ ! -f "${SETUP_EXE_UNIX}" ]; then echo "::error::no ${INSTALLER_NAME}-Setup.exe next to the zip"; exit 1; fi
 
-          # The zip must be the portable tree alone: one top folder, named as the zip, with
+          # The zip must be the portable tree alone, at its root (no top-level folder, so that
+          # Explorer's "Extract All" and 7-Zip's "Extract to <name>\" make exactly one folder):
           # bin/Natron.exe, and no installer
           ZIP_LIST=$(unzip -Z1 ${INSTALLER_ZIP_UNIX})
-          if [ -n "$(cut -d/ -f1 <<< "${ZIP_LIST}" | grep -v -x -F "${INSTALLER_NAME}")" ]; then echo "::error::the zip has entries outside ${INSTALLER_NAME}/"; exit 1; fi
-          if ! grep -q -x -F "${INSTALLER_NAME}/bin/Natron.exe" <<< "${ZIP_LIST}"; then echo "::error::the zip has no ${INSTALLER_NAME}/bin/Natron.exe"; exit 1; fi
+          if ! grep -q -x -F "bin/Natron.exe" <<< "${ZIP_LIST}"; then echo "::error::the zip has no bin/Natron.exe at its root"; exit 1; fi
           if grep -i -E '(^|/)(setup|unins[0-9]*)\.exe$' <<< "${ZIP_LIST}"; then echo "::error::the zip contains an installer"; exit 1; fi
-          # MAX_PATH: Explorer's "Extract All" fails on a path of 260 characters or more, and by
-          # default it nests the tree twice under the zip name: <Downloads>\<name>\<name>\<path>.
+          # MAX_PATH: Explorer's "Extract All" fails on a path of 260 characters or more; by
+          # default it extracts into a folder named after the zip: <Downloads>\<name>\<path>.
           # The budget is a release zip, Natron-<version>-Windows-<arch> (at most 35 characters,
           # e.g. Natron-2.6.0-beta10-Windows-x86_64), extracted to C:\Users\<20-character user
-          # name>\Downloads\ (40 characters): 40 + 2 x (35 + 1) + <path> <= 259, so the longest
-          # path inside the tree may have at most 147 characters; 140 keeps a margin. The longer
-          # names of weekly and branch builds (Natron-<branch>-<date>-<sha>-Windows-<arch>) only
-          # get a warning: they are test builds.
-          LONGEST=$(sed -e 's@^[^/]*/@@' <<< "${ZIP_LIST}" | awk '{ if (length($0) > m) { m = length($0); p = $0 } } END { print m + 0, p }')
+          # name>\Downloads\ (40 characters): 40 + 35 + 1 + <path> <= 259, so the longest path in
+          # the zip may have at most 183 characters; 170 keeps a margin. The longer names of weekly
+          # and branch builds (Natron-<branch>-<date>-<sha>-Windows-<arch>) only get a warning:
+          # they are test builds.
+          LONGEST=$(awk '{ if (length($0) > m) { m = length($0); p = $0 } } END { print m + 0, p }' <<< "${ZIP_LIST}")
           LONGEST_LEN=${LONGEST%% *}
-          echo "Longest path in the tree (${LONGEST_LEN} characters, at most 140): ${LONGEST#* }"
-          if [ "${LONGEST_LEN}" -gt 140 ]; then echo "::error::${LONGEST#* } has ${LONGEST_LEN} characters (more than 140): Explorer could not extract a release zip to the Downloads folder (MAX_PATH)"; exit 1; fi
-          DEFAULT_LEN=$((40 + 2 * (${#INSTALLER_NAME} + 1) + LONGEST_LEN))
+          echo "Longest path in the zip (${LONGEST_LEN} characters, at most 170): ${LONGEST#* }"
+          if [ "${LONGEST_LEN}" -gt 170 ]; then echo "::error::${LONGEST#* } has ${LONGEST_LEN} characters (more than 170): Explorer could not extract a release zip to the Downloads folder (MAX_PATH)"; exit 1; fi
+          DEFAULT_LEN=$((40 + ${#INSTALLER_NAME} + 1 + LONGEST_LEN))
           if [ "${DEFAULT_LEN}" -gt 259 ]; then echo "::warning::extracted with Explorer's defaults, ${INSTALLER_NAME}.zip would have paths of up to ${DEFAULT_LEN} characters (MAX_PATH: 259): extract it to a short folder"; fi
 
-          # Unzip it for the checks below (they run on the unzipped tree)
-          cd ${ARCHIVE_DIR}
+          # Unzip it for the checks below (they run on the unzipped tree, i/<name>)
           INSTALLER_DIR="${ARCHIVE_DIR}/i"
-          mkdir -p ${INSTALLER_DIR}
-          cd ${INSTALLER_DIR}
-          unzip -q ${INSTALLER_ZIP_UNIX}
+          mkdir -p "${INSTALLER_DIR}/${INSTALLER_NAME}"
+          unzip -q ${INSTALLER_ZIP_UNIX} -d "${INSTALLER_DIR}/${INSTALLER_NAME}"
 
           echo "INSTALLER_NAME=${INSTALLER_NAME}" >> $GITHUB_OUTPUT
           echo "INSTALLER_DIR=$(cygpath -m ${INSTALLER_DIR})" >> $GITHUB_OUTPUT
           echo "INSTALLER_ZIP=$(cygpath -m ${INSTALLER_ZIP_UNIX})" >> $GITHUB_OUTPUT
+          echo "SETUP_EXE=$(cygpath -m ${SETUP_EXE_UNIX})" >> $GITHUB_OUTPUT
           # the bundled DLLs and where they come from (genDllVersions.sh)
           echo "DLL_LIST=$(cygpath -m ${ARCHIVE_DIR}/${INSTALLER_NAME}-dlls.txt)" >> $GITHUB_OUTPUT
 
@@ -241,6 +249,15 @@ jobs:
           compression-level: 0
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
 
+      - name: Upload the installer
+        # <name>-Setup.exe, a download of its own (already compressed)
+        uses: actions/upload-artifact@v4.3.1
+        with:
+          name:  ${{ steps.build.outputs.INSTALLER_NAME }}-Setup
+          path:  ${{ steps.build.outputs.SETUP_EXE }}
+          compression-level: 0
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
       - name: Verify plugin loading
         run: |
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
@@ -253,6 +270,10 @@ jobs:
         # After the build dependencies are uninstalled, with only the bundle's bin/ and the Windows
         # directories on PATH: a DLL, Python module or PySide module missing from the bundle fails
         # here (Tests.exe and the docs ran with /ucrt64/bin on PATH).
+        # No Python caches: the next step compares this tree with what Setup.exe installs, and
+        # checks that the uninstaller removes the caches that the installed programs write.
+        env:
+          PYTHONDONTWRITEBYTECODE: 1
         run: |
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
           SYSPATH="$(cygpath -u -S):$(cygpath -u -W)"
@@ -276,6 +297,144 @@ jobs:
             run_bundle "$b" natron-python.exe -c "import sys, encodings, ssl, sqlite3, ctypes, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" || { echo "::error::natron-python failed in $1"; return 1; }
           }
           check_bundle "${INSTALLER_DIR}"
+
+      - name: Install, upgrade, run and uninstall with Setup.exe
+        # The installer, <name>-Setup.exe, a download of its own with the files compressed in it
+        # (Natron.iss, built with NatronSource): install every component silently for the current user, and check that each
+        # unconditional "Source:" of Natron.iss was installed completely (the first install goes
+        # into a folder that already has a bin\keep.dll, which must survive). Then install again over
+        # it (the upgrade path, [InstallDelete]): a stale DLL must be gone, the user's files must
+        # stay. Run the installed programs, then uninstall and check that everything was removed.
+        run: |
+          SETUP_EXE=$(cygpath -u '${{ steps.build.outputs.SETUP_EXE }}')
+          INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
+          ISS=tools/MINGW-packages/mingw-w64-natron-setup/Natron.iss
+          # the drive of the build workspace (D: on windows-2022, C: on windows-11-arm)
+          DRIVE="${NATRON_BUILD_WORKSPACE%%/*}"
+          APP_W="${DRIVE}\\ni"
+          APP=$(cygpath -u "${APP_W}")
+          SYSPATH="$(cygpath -u -S):$(cygpath -u -W)"
+          if [ -d "${INSTALLER_DIR}/Plugins/PySide6" ]; then PYSIDE=PySide6; else PYSIDE=PySide2; fi
+          if [ -e "${APP}" ]; then echo "::error::${APP} already exists"; exit 1; fi
+          errors=0
+          # every path of the portable tree that a Source: of Natron.iss names ("{#Src}\<path>\*" or
+          # "{#Src}\<path>"), and the ones without skipifsourcedoesntexist
+          sources() { grep '^Source: "{#Src}\\' "$ISS" | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g'; }
+          required_sources() { grep '^Source: "{#Src}\\' "$ISS" | grep -v skipifsourcedoesntexist | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g'; }
+          # the entries of the portable tree that no Source: covers (they would not be installed)
+          for e in $(cd "${INSTALLER_DIR}" && find . Plugins Plugins/OFX/Natron Resources -mindepth 1 -maxdepth 1 | sed -e 's@^\./@@' | sort -u); do
+            covered=0
+            while IFS= read -r src; do
+              case "$src" in "$e"|"$e"/*) covered=1 ;; esac
+              case "$e" in "$src"/*) covered=1 ;; esac
+            done < <(sources)
+            if [ "$covered" = 0 ]; then echo "::error::${e} is in the portable tree but no Source: of Natron.iss installs it"; errors=1; fi
+          done
+          # every subdirectory of the portable bin/ (Qt plug-in directories, mesa) needs an
+          # [InstallDelete] entry, so that an upgrade removes its stale files
+          for d in $(cd "${INSTALLER_DIR}/bin" && find . -mindepth 1 -maxdepth 1 -type d | sed -e 's@^\./@@'); do
+            if ! grep -q -F "Type: filesandordirs; Name: \"{app}\\bin\\${d}\"" "$ISS"; then
+              echo "::error::bin/${d} has no [InstallDelete] entry in Natron.iss"; errors=1
+            fi
+          done
+          # all the components of the [Components] section, but sgl (Mesa) only in the x64 Setup.exe
+          # (#if NatronArch == "x64" in Natron.iss)
+          COMPONENTS=$(sed -n -e '/^\[Components\]/,/^\[/s/^Name: "\([a-z]*\)";.*/\1/p' "$ISS" | { if [ "${MSYSTEM_CARCH}" = x86_64 ]; then cat; else grep -v -x sgl; fi; } | paste -s -d, -)
+          echo "Components: ${COMPONENTS}"
+          setup() { # setup <log name>
+            # (no MSYS2 path conversion of the /OPTIONS)
+            MSYS2_ARG_CONV_EXCL='*' "${SETUP_EXE}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER "/DIR=${APP_W}" "/COMPONENTS=${COMPONENTS}" "/LOG=$(cygpath -w "${GITHUB_WORKSPACE}/$1")" || { cat "$1"; echo "::error::Setup.exe failed ($1)"; return 1; }
+          }
+          check_installed() { # every file of each required Source: is installed
+            local src missing
+            while IFS= read -r src; do
+              # a single file (installed under the same path: DestDir "{app}\<its directory>")
+              if [ -f "${INSTALLER_DIR}/${src}" ]; then
+                if ! cmp -s "${INSTALLER_DIR}/${src}" "${APP}/${src}"; then echo "::error::${src} was not installed"; errors=1; fi
+                continue
+              fi
+              if [ ! -d "${INSTALLER_DIR}/${src}" ]; then
+                echo "::error::${src} is missing from the portable tree"; errors=1; continue
+              fi
+              missing=$(comm -23 <(cd "${INSTALLER_DIR}/${src}" && find . -type f | sort) <(cd "${APP}/${src}" 2>/dev/null && find . -type f | sort) | wc -l)
+              echo "${src}: $(cd "${INSTALLER_DIR}/${src}" && find . -type f | wc -l) files, ${missing} not installed"
+              if [ "${missing}" != 0 ]; then echo "::error::${missing} files of ${src} were not installed"; errors=1; fi
+            done < <(required_sources)
+          }
+          # Setup.exe must refuse the folder of a Natron 2.5 or older (Qt Installer Framework:
+          # bin\Natron.exe next to the NatronSetup.exe maintenance tool), and leave it untouched.
+          OLD_W="${DRIVE}\\ni25"
+          OLD=$(cygpath -u "${OLD_W}")
+          if [ -e "${OLD}" ]; then echo "::error::${OLD} already exists"; exit 1; fi
+          mkdir -p "${OLD}/bin"
+          echo old > "${OLD}/bin/Natron.exe"
+          touch "${OLD}/NatronSetup.exe" "${OLD}/bin/old.dll"
+          # exit code 7: PrepareToInstall refused to install
+          rc=0
+          MSYS2_ARG_CONV_EXCL='*' "${SETUP_EXE}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER "/DIR=${OLD_W}" "/COMPONENTS=${COMPONENTS}" "/LOG=$(cygpath -w "${GITHUB_WORKSPACE}/setup-old.log")" || rc=$?
+          if [ "${rc}" != 7 ] || ! grep -q -F 'Refusing the folder of Natron 2.5 or older' setup-old.log; then
+            cat setup-old.log; echo "::error::Setup.exe did not refuse the folder of a Natron 2.5 or older (exit code ${rc})"; errors=1
+          fi
+          if [ ! -e "${OLD}/bin/old.dll" ] || [ "$(cat "${OLD}/bin/Natron.exe")" != old ] || [ -e "${OLD}/unins000.exe" ]; then
+            echo "::error::Setup.exe changed the folder of a Natron 2.5 or older"; errors=1
+          fi
+          rm -rf "${OLD}"
+          # the first install goes into an existing folder that is not a Natron installation (no
+          # bin\Natron.exe): [InstallDelete] must not touch its bin\keep.dll
+          mkdir -p "${APP}/bin"
+          touch "${APP}/bin/keep.dll"
+          setup setup-1.log || exit 1
+          check_installed
+          if [ ! -e "${APP}/bin/keep.dll" ]; then echo "::error::installing into a folder that was not a Natron installation deleted its bin/keep.dll"; errors=1; fi
+          rm -f "${APP}/bin/keep.dll"
+          # upgrade: a stale DLL (as left by an older version) must be removed by [InstallDelete];
+          # the user's own files (a pip console script in bin/, an OFX plug-in next to Natron's)
+          # must stay
+          touch "${APP}/bin/natron-stale-test-1.dll" "${APP}/bin/natron-user-test.exe"
+          mkdir -p "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle"
+          touch "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle/keep"
+          setup setup-2.log || exit 1
+          check_installed
+          if [ -e "${APP}/bin/natron-stale-test-1.dll" ]; then echo "::error::the upgrade left a stale DLL in bin/"; errors=1; fi
+          for f in bin/natron-user-test.exe Plugins/OFX/Natron/UserTest.ofx.bundle/keep; do
+            if [ ! -e "${APP}/$f" ]; then echo "::error::the upgrade deleted the user's $f"; errors=1; fi
+          done
+          rm -rf "${APP}/bin/natron-user-test.exe" "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle"
+          if [ ! -x "${APP}/unins000.exe" ]; then echo "::error::no uninstaller in ${APP}"; errors=1; fi
+          # the installed programs, as a user runs them: they write Python caches (__pycache__) into
+          # the installation, which the uninstaller must remove ([UninstallDelete] in Natron.iss).
+          # NatronRenderer with a script imports the PyPlugs (those of Plugins\PyPlugs and of the OFX
+          # bundles) at startup.
+          before=$(cd "${APP}" && find . -type f | sort)
+          timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/NatronRenderer.exe" -v < /dev/null || { echo "::error::the installed NatronRenderer -v failed"; errors=1; }
+          printf 'print("NatronRenderer script ran")\nimport sys\nsys.exit(0)\n' > installed_renderer.py
+          timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/NatronRenderer.exe" --no-settings "$(cygpath -w "${GITHUB_WORKSPACE}/installed_renderer.py")" < /dev/null || { echo "::error::the installed NatronRenderer failed to run a script"; errors=1; }
+          timeout -k 10 600 env PATH="${APP}/bin:${SYSPATH}" "${APP}/bin/natron-python.exe" -c "import sys, ssl, ${PYSIDE}.QtCore, ${PYSIDE}.QtWidgets; print('natron-python', sys.version.split()[0], ${PYSIDE}.QtCore.qVersion())" < /dev/null || { echo "::error::the installed natron-python failed"; errors=1; }
+          wrote=$(comm -13 <(echo "${before}") <(cd "${APP}" && find . -type f | sort))
+          echo "Files that the installed programs wrote into ${APP_W}:"
+          echo "${wrote}" | sed -n '1,50p'
+          # the uninstall check below must cover the caches of [UninstallDelete]
+          if ! grep -q '^\./Plugins/PyPlugs/__pycache__/' <<< "${wrote}"; then
+            echo "::error::the installed programs wrote no Plugins/PyPlugs/__pycache__: the uninstall check would not test the [UninstallDelete] entries"; errors=1
+          fi
+          # The uninstaller copies itself to %TEMP% and returns at once: wait until no file is left,
+          # and no folder but those that existed before the first install (\ni and \ni\bin, see
+          # above), which the uninstaller keeps: it only removes the folders it created. (It removes some
+          # folders after unins000.exe and unins000.dat: those that still held [UninstallDelete]
+          # files at its first try.)
+          MSYS2_ARG_CONV_EXCL='*' "${APP}/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || { echo "::error::the uninstaller failed"; errors=1; }
+          for _ in $(seq 120); do
+            [ -n "$(find "${APP}" -mindepth 1 ! -path "${APP}/bin" -print -quit 2>/dev/null)" ] || break
+            sleep 2
+          done
+          if [ -e "${APP}" ]; then
+            left=$(find "${APP}" -mindepth 1 ! -path "${APP}/bin")
+            if [ -n "${left}" ]; then
+              echo "::error::the uninstaller left files or folders in ${APP}:"; echo "${left}" | sed -n '1,50p'; errors=1
+            fi
+          fi
+          exit ${errors}
+
 
   natron-tests:
     # Natron-Tests on Natron as users get it (#1959, #1655): on a fresh runner, which never had
@@ -305,7 +464,7 @@ jobs:
       - name: Download the portable zip
         uses: actions/download-artifact@v4
         with:
-          # the portable zip (not the -tests or -unit_tests_failures artifacts)
+          # the portable zip (not the -Setup, -tests or -unit_tests_failures artifacts)
           pattern: Natron-*-Windows-${{ matrix.arch }}
           path: C:/nd
 
@@ -333,13 +492,14 @@ jobs:
           NAME=$(basename "${ZIP}" .zip)
           echo "NAME=${NAME}" >> $GITHUB_ENV
           SYS=$(cygpath -u -S)
-          # unzipped into a new folder with Windows' own tar (bsdtar), nothing from MSYS2 or Git:
-          # Natron runs from there, as a user runs it, with no installation step
+          # unzipped into a new folder named after the zip (the zip has no top-level folder) with
+          # Windows' own tar (bsdtar), nothing from MSYS2 or Git: Natron runs from there, as a user
+          # runs it, with no installation step
           if [ -e /c/nt ]; then echo "::error::C:\\nt already exists"; exit 1; fi
-          mkdir /c/nt
-          "${SYS}/tar.exe" -xf "$(cygpath -w "${ZIP}")" -C 'C:\nt' || { echo "::error::the zip could not be unzipped"; exit 1; }
-          rm -rf /c/nd
           APP=/c/nt/${NAME}
+          mkdir -p "${APP}"
+          "${SYS}/tar.exe" -xf "$(cygpath -w "${ZIP}")" -C "$(cygpath -w "${APP}")" || { echo "::error::the zip could not be unzipped"; exit 1; }
+          rm -rf /c/nd
           OUT=${GITHUB_WORKSPACE}/results
           mkdir -p "${OUT}"
           for f in bin/Natron.exe bin/NatronRenderer.exe bin/ffmpeg.exe bin/idiff.exe Resources/OpenColorIO-Configs/blender/config.ocio; do
@@ -450,7 +610,7 @@ jobs:
           if grep -q '^UNEXPECTED PASS: [1-9]' "${SUMMARY}"; then exit 1; fi
 
   # pre-release tags only (v*-alpha*, -beta*, -rc*, -RC*, as linux_packages.yml and macos_x86_64.yml):
-  # attach the portable zip and the test results to the GitHub pre-release
+  # attach the installer, the portable zip and the test results to the GitHub pre-release
   release:
     name: Attach to the pre-release
     needs: [win-installer, natron-tests]
@@ -469,8 +629,9 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
-          # the portable zips (win-installer's Natron-<version>-Windows-<arch> artifacts) and the test
-          # results (natron-tests' -tests and -unit_tests_failures artifacts), not compare-*
+          # the portable zips and the installers (win-installer's Natron-<version>-Windows-<arch> and
+          # -Setup artifacts) and the test results (natron-tests' -tests and -unit_tests_failures
+          # artifacts), not compare-*
           pattern: Natron-*-Windows-*
           path: assets
           merge-multiple: true
@@ -481,4 +642,4 @@ jobs:
         run: |
           ls -l assets
           shopt -s nullglob
-          .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
+          .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt

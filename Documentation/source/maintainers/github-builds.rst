@@ -44,7 +44,8 @@ Overview
      - the MacPorts SDK, the x86_64 DMG, Natron-Tests on it
    * - *Build Installer* (``build_installer.yml``)
      - Sunday 06:17 UTC; by hand; ``v*`` tags
-     - the Windows portable zip, Natron-Tests on the unzipped Natron
+     - the Windows installer (``Setup.exe``) and portable zip, Natron-Tests
+       on the unzipped Natron
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
@@ -318,25 +319,32 @@ Windows package until the repository is rebuilt and republished (#2042).
 ``tools/MINGW-packages/README.md`` has the full procedure, the list of
 packages and when to rebuild.
 
-The Windows portable zip
-~~~~~~~~~~~~~~~~~~~~~~~~
+The Windows installer and portable zip
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``build_installer.yml`` (*Build Installer*) builds the Windows package with
 ``tools/jenkins/launchBuildMain.sh`` (CMake, UCRT64, GPL only) on
 ``windows-2022``, with the package repository pinned by
-``windows_pacman_repo_version.txt``. The Windows package is a portable zip:
-users unzip it and run Natron in place; there is no installer (no Setup.exe).
-The ``win-installer`` job makes the zip, checks that it holds only the
-portable tree, checks that every plug-in loads (``verify_plugin_loads.cpp``),
-runs the bundle without MSYS2, and compares its file list and DLLs with the
-2.6.0-alpha1 package (the ``compare-<installer>`` artifact). Its artifact is
-the zip itself (so downloading it gives a zip that holds the portable zip).
-The build runs in a short workspace path (``D:/nbw``), because of Windows'
+``windows_pacman_repo_version.txt``. Windows has two separate downloads,
+made from the same portable tree: the installer, ``<name>-Setup.exe``
+(Inno Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the
+files are compressed in it), and the portable zip, which users unzip and run
+in place (its files at its root, so that *Extract All* makes one folder named
+after the zip; no Setup.exe in it). The ``win-installer`` job makes both,
+checks that the zip holds only the portable tree and that its paths stay
+under ``MAX_PATH`` when extracted into a Downloads folder, checks that every
+plug-in loads (``verify_plugin_loads.cpp``), runs the bundle without MSYS2,
+installs, upgrades, runs and uninstalls Natron with the Setup.exe, and
+compares the tree's file list and DLLs with the 2.6.0-alpha1 package (the
+``compare-<installer>`` artifact). Its artifacts are the zip itself (so
+downloading it gives a zip that holds the portable zip) and the Setup.exe
+(``<name>-Setup``). The build runs in a short workspace path (``D:/nbw``), because of Windows'
 260-character ``MAX_PATH``.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it
 (#1959): on a fresh ``windows-latest`` runner that never had MSYS2, it unzips
-the portable zip with Windows' own ``tar`` into a new folder (``C:\nt``) and
+the portable zip with Windows' own ``tar`` into a new folder
+(``C:\nt\<name>``) and
 runs ``runTests.sh`` with the runner's Git Bash against the unzipped
 ``NatronRenderer.exe``. A known failure that passes (``UNEXPECTED PASS``) fails the
 job; other failures are only warnings until the Windows known failures have
@@ -537,7 +545,7 @@ Natron's GitHub releases are made from tags:
   with their Natron-Tests results, to the GitHub pre-release
   (``.github/workflows/attach_to_prerelease.sh``, which creates the
   pre-release if it doesn't exist yet): the Linux archives, the x86_64 DMG,
-  the Windows portable zip.
+  the Windows installer and portable zip.
 
   **The rule:** each Natron pre-release tag is also created on the plug-in
   repositories (``Natron-<version>``), and every package workflow builds the

@@ -651,7 +651,7 @@ fi
 PORTABLE_DIRNAME="${INSTALLER_BASENAME}-no-installer"
 
 if [ "$PKGOS" = "Windows" ]; then
-    # the Windows package is the portable zip itself (there is no installer): no "-no-installer"
+    # the Windows portable zip is a download of its own, next to <name>-Setup.exe: no "-no-installer"
     PORTABLE_DIRNAME="$INSTALLER_BASENAME"
 fi
 

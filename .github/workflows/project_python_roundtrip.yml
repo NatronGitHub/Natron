@@ -120,11 +120,14 @@ jobs:
           [ -n "${RUN_ID}" ] || { echo "::error::no successful Build Installer run on RB-2.6"; exit 1; }
         fi
         echo "Build Installer run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-        # the portable zip (not the -tests, -unit_tests_failures or compare- artifacts), unzipped
+        # the portable zip (not the -Setup, -tests, -unit_tests_failures or compare- artifacts), unzipped
         # with Windows' tar (older runs uploaded the unzipped tree, used as is)
         gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -p 'Natron-*-Windows-x86_64' -D dist
+        # (into a folder named after the zip, which has no top-level folder)
         find dist -maxdepth 2 -type f -name 'Natron-*-Windows-x86_64.zip' | while IFS= read -r z; do
-          "$(cygpath -u -S)/tar.exe" -xf "$(cygpath -w "$z")" -C "$(cygpath -w "$(dirname "$z")")"
+          d="${z%.zip}"
+          mkdir -p "$d"
+          "$(cygpath -u -S)/tar.exe" -xf "$(cygpath -w "$z")" -C "$(cygpath -w "$d")"
           rm "$z"
         done
         RENDERER=$(find dist -name NatronRenderer.exe -path '*/bin/*')
