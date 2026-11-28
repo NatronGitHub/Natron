@@ -60,6 +60,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
@@ -353,4 +354,61 @@ TEST(NodeGroup, ActivateGroupKeepsNodesDeletedBeforeTheGroupDeactivated)
     EXPECT_TRUE( innerDeleted->isActivated() );
 
     groupNode->destroyNode(true, false);
+}
+
+// Node::forceRefreshAllInputRelatedData() on a Group refreshed the nodes after its Input nodes, and the nodes
+// downstream, but not the Group node itself, which it had marked dirty, nor its Input nodes, which the walk
+// upstream skips: they kept stale input-related data (metadata, layer menus...). Both the refresh on project
+// load (NodeCollection::forceComputeInputDependentDataOnAllTrees(), from the output of each tree, here the
+// Group) and the one after a connection (Node::endInputEdition()) go through it (#1989).
+//
+//  Generator --> Group [ Input --> Dot --> Output ]
+TEST(NodeGroup, ForceRefreshAllInputRelatedDataRefreshesTheGroup)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+
+    // destroys the Group (and the nodes inside it) and the Generator, also when an ASSERT fails
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator, project);
+    ASSERT_TRUE( bool(generator) );
+    NodePtr groupNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, project, kNoInitialNodes) );
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+    NodePtr input = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, kNoInitialNodes);
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, group, kNoInitialNodes);
+    NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group, kNoInitialNodes);
+    ASSERT_TRUE( input && dot && output );
+    ASSERT_TRUE( dot->connectInput(input, 0) );
+    ASSERT_TRUE( output->connectInput(dot, 0) );
+    ASSERT_EQ( 1, groupNode->getNInputs() );
+    ASSERT_TRUE( groupNode->connectInput(generator, 0) );
+    ASSERT_EQ( generator, dot->getInput(0) ); // through the Input node and the Group
+
+    // the script names of the dirty nodes, so that a failure says which ones
+    const auto dirtyNodes = [&generator, &groupNode, &input, &dot, &output]() {
+        std::string dirty;
+        for (const NodePtr& node : {generator, groupNode, input, dot, output}) {
+            if ( node->isInputRelatedDataDirty() ) {
+                dirty += node->getScriptName_mt_safe() + " ";
+            }
+        }
+
+        return dirty;
+    };
+
+    // as on project load
+    project->forceComputeInputDependentDataOnAllTrees();
+    EXPECT_EQ( "", dirtyNodes() );
+
+    // as after a change of the input of the Group
+    groupNode->forceRefreshAllInputRelatedData();
+    EXPECT_EQ( "", dirtyNodes() );
 }
