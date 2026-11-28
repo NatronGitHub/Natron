@@ -508,7 +508,11 @@ and runners:
    ``check-minos.sh`` can't see a link to a system library that macOS 14
    doesn't have (e.g. ``/usr/lib/libhvf.dylib``, which FreeType enables with
    a macOS 15.4+ SDK; the overlay's ``freetype`` disables it for a 14.0
-   target).
+   target): ``tools/tart/check-system-libs.sh`` does, and fails the job on a
+   non-weak ``/usr/lib`` or ``/System`` library that isn't in
+   ``tools/tart/macos14-system-libs.txt`` (the libraries of the DMG that passed
+   Natron-Tests on a clean macOS 14; add one only after checking that macOS 14
+   has it).
 3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
    the DMG's ``Natron.app``, with Homebrew moved away and no SDK
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).

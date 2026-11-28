@@ -4,7 +4,9 @@
 #
 # Maintainer decisions: 2026-11-18, Natron 2.6 for macOS runs on macOS 14 (Sonoma) or later;
 # 2026-11-21, macOS 14 is the distribution baseline: every Mach-O file of the DMG has minos 14.0,
-# and the DMG is tested on a clean macOS 14 (tools/tart/natron-test.sh). The release DMGs are built
+# and the DMG loads only system libraries that macOS 14 has (tools/tart/check-system-libs.sh); the
+# GitHub-built arm64 DMG was tested once on a clean macOS 14 (tools/tart/natron-test.sh, #2047),
+# to repeat after a change of the SDK or of this target. The release DMGs are built
 # on GitHub's macOS 15 runners (.github/workflows/macos_dmg.yml: a build runner is at most one
 # macOS release above the target, with Xcode 16.4); the tart SDK image (macOS 14, the Command Line
 # Tools with the macOS 14 SDK, no Xcode) is a maintainer tool, not part of the release path (#2047).
