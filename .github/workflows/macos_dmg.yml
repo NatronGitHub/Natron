@@ -26,7 +26,8 @@ name: macOS DMG
 # 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
 #    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
 #    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
-#    its minos check (tools/tart/check-minos.sh -t 14.0). Never skipped: MacPorts and the runner
+#    its minos check (tools/tart/check-minos.sh -t 14.0), and the system libraries it loads
+#    (tools/tart/check-system-libs.sh: only those of tools/tart/macos14-system-libs.txt). Never skipped: MacPorts and the runner
 #    image are rolling.
 # 3. test: Natron-Tests on a fresh runner, against the DMG's Natron.app, with Homebrew moved away
 #    and no SDK (macos_dmg_tests.yml, which runs tools/tart/run-natron-tests.sh, as
@@ -141,7 +142,8 @@ jobs:
           # (check-minos.sh on the DMG) sees only the minos of the linked binary, not of the objects
           . tools/jenkins/macos-release.sh
           mkdir -p "$RUNNER_TEMP/minos"
-          tools/tart/check-minos.sh -v -t "$NATRON_MACOS_RELEASE_MIN" /opt/osmesa/lib /opt/llvm/lib > "$RUNNER_TEMP/minos/sdk-osmesa-llvm-minos.txt"
+          f=$RUNNER_TEMP/minos/sdk-osmesa-llvm-minos.txt
+          tools/tart/check-minos.sh -v -t "$NATRON_MACOS_RELEASE_MIN" /opt/osmesa/lib /opt/llvm/lib > "$f" || { grep -v "^$NATRON_MACOS_RELEASE_MIN" "$f"; exit 1; }
 
       - name: Build Natron, the plug-ins and the DMG
         run: |
@@ -160,6 +162,13 @@ jobs:
           [ "$archs" = "$ARCH" ] || { echo "::error::Natron is built for $archs, not $ARCH"; exit 1; }
           echo "DMG_DIR=$PWD" >> "$GITHUB_ENV"
           echo "DMG_NAME=${dmg%.dmg}" >> "$GITHUB_ENV"
+
+      - name: Check the system libraries that the DMG loads
+        run: |
+          # every non-weak /usr/lib or /System load must be one that macOS 14 has (the list of the DMG
+          # that passed Natron-Tests on a clean macOS 14): check-minos.sh can't see a link to a newer
+          # system library (/usr/lib/libhvf.dylib, #2047), and the tests run on a newer macOS
+          tools/tart/check-system-libs.sh "$DMG_DIR/$DMG_NAME.dmg"
 
       - name: Upload the DMG
         uses: actions/upload-artifact@v4
