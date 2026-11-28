@@ -32,7 +32,7 @@ binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
 the plugins, build Natron, build the installer/DMG, run unit tests, archive
 artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
 openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (#1203,
-#1280; they have no Makefiles any more), all at ``-O3`` without fast math. To
+#1280; Natron builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
 build them by hand, see "Developing with the MacPorts SDK" in
 ``INSTALL_MACOS.md``.
 
@@ -80,12 +80,12 @@ otherwise it warns and falls back to a MacPorts clang if one is installed, else
 to Apple clang without OpenMP for Natron (the plug-ins still get OpenMP if
 ``libomp`` is installed, and their build stops if it is not).
 
-A MacPorts clang (``clang-mp-*``) is used by the builds that pass ``-fopenmp``
-themselves (Apple's driver has no ``-fopenmp``, only ``-Xpreprocessor
--fopenmp``, and Xcode ships no OpenMP runtime): the deprecated qmake build
-(``NATRON_BUILD_SYSTEM=qmake``), which switches Natron and all the plug-ins
-to it. ``NATRON_MACOS_CLANG=macports`` forces it too. These are
-fallbacks: the release builds use Apple clang.
+A MacPorts clang (``clang-mp-*``) is used by the deprecated qmake build
+(``NATRON_BUILD_SYSTEM=qmake``), which passes ``-fopenmp`` itself (Apple's
+driver has no ``-fopenmp``, only ``-Xpreprocessor -fopenmp``, and Xcode ships
+no OpenMP runtime); it switches Natron and all the plug-ins to that clang.
+``NATRON_MACOS_CLANG=macports`` forces it too. Both are fallbacks: the release
+builds use Apple clang.
 
 MacPorts builds some of its own ports with its own clang (``-fopenmp`` ones
 included). That's fine: MacPorts' clang links with the same system libc++

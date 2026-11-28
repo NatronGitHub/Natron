@@ -13,7 +13,7 @@ source manageLog.sh
 updateBuildOptions
 
 # openfx-misc, openfx-io, openfx-arena and openfx-gmic are built with their CMake builds
-# (function ofx_cmake_build, #1181): they have no Makefiles any more.
+# (function ofx_cmake_build, #1181): Natron builds the plug-ins with CMake only.
 # openfx-arena is built with Natron's ImageMagick 7 (MAGICK7_PREFIX, see common.sh;
 # ARENA_ALLOW_ANY_MAGICK=1 allows another one, e.g. ImageMagick 6).
 
@@ -122,12 +122,12 @@ case "$COMPILE_TYPE" in
     *) PLUGINS_CMAKE_BUILD_TYPE=Release;;
 esac
 
+# The bundles are installed in $TMP_BINARIES_PATH/OFX/Plugins: the CMake build tree (objects,
+# .ofx files) is not needed any more.
 function maybe_cleanup_binary_files() {
     if [ "${MINIMIZE_DISK_USAGE:-}" = "1" ]; then
         echo "Cleaning up files to minimize disk usage..."
-
-        rm -fv `find . -name *.o`
-        rm -fv `find . -name *.ofx`
+        rm -rf build
     fi
 }
 
