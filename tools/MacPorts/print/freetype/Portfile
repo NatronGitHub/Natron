@@ -5,7 +5,7 @@ PortGroup               muniversal 1.0
 
 name                    freetype
 version                 2.15.0
-revision                1
+revision                2
 set docdistname         ${name}-doc-${version}
 use_xz                  yes
 checksums               ${distname}${extract.suffix} \
@@ -81,6 +81,15 @@ configure.args          --with-brotli \
                         --with-harfbuzz=dynamic \
                         --without-librsvg \
                         ac_cv_prog_AWK=/usr/bin/awk
+
+# Natron: no HVF (Apple's /usr/lib/libhvf.dylib, macOS 15.4 and later) when building for an
+# older macOS. configure enables it whenever the SDK has hvf/Scaler.h (Xcode 16.3 and later):
+# libfreetype then links libhvf weakly, but freetype2.pc's Libs.private has -lhvf, so whatever
+# links FreeType statically (openfx-arena's Arena.ofx) needs libhvf, and fails to load on
+# macOS 14 (#2047). Remove this when upstream FreeType does the same.
+if {[vercmp ${macosx_deployment_target} 15.4] < 0} {
+    configure.args-append   ac_cv_header_hvf_Scaler_h=no
+}
 
 variant no_freetype_config description {Don't install the freetype-config script} {}
 if {![variant_isset no_freetype_config]} {
