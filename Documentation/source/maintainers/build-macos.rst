@@ -235,14 +235,19 @@ Minimum macOS version
 
 Natron 2.6 for macOS runs on **macOS 14 (Sonoma) or later** (maintainer
 decision, 2026-11-18), and macOS 14 is the **distribution baseline**
-(2026-11-21): the DMGs are built for macOS 14.0 and tested on a clean macOS
-14. GitHub has no macOS 14 runners, so the release DMGs are built on its
-pinned ``macos-15`` and ``macos-15-intel`` runners with Xcode 16.4 (a build
-runner is at most one macOS release above the deployment target, and moves
-with it). The tart SDK image ``natron-sdk-sonoma`` (made from the stock
-``ghcr.io/cirruslabs/macos-sonoma-base`` image) builds *on* macOS 14, with only
-the Command Line Tools for Xcode 15.3 (macOS 14.4 SDK, Apple clang 15.0.0) and
-no Xcode: it is the local fallback for the arm64 DMG.
+(2026-11-21): the DMGs are built for macOS 14.0. **Every macOS release is
+built on GitHub** (#2047, 2026-11-28): GitHub has no macOS 14 runners, so the
+arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
+``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
+macOS release above the deployment target, and moves with it), with a
+MacPorts and OSMesa SDK built for macOS 14.0 (``macos_arm64.yml``,
+``macos_x86_64.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
+the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
+on a clean macOS 14, before the switch, and stay a maintainer tool (the SDK
+image ``natron-sdk-sonoma``, made from the stock
+``ghcr.io/cirruslabs/macos-sonoma-base`` image, builds *on* macOS 14 with only
+the Command Line Tools for Xcode 15.3; ``natron-test.sh`` tests a DMG on a
+bare macOS 14).
 Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
 ``otool -l``'s ``LC_BUILD_VERSION``) of 14.0 or older:
 
@@ -570,23 +575,24 @@ To run the full suite by hand against a built app::
         FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
         bash runTests.sh "$APP/Contents/MacOS/NatronRenderer"
 
-**Required before every macOS release:** check that the DMG is
-self-contained by running the suite on a bare macOS 14 with
-``tools/tart/natron-test.sh <dmg>``: it uses a throw-away clone of the stock
+**The release DMGs are tested by their GitHub workflows** (see below). To
+check a DMG on a bare macOS 14, the oldest supported macOS (done once for the
+GitHub-built arm64 DMG before releases moved to GitHub, #2047, and useful
+after a change of the SDK or of the deployment target), run the suite with
+``tools/tart/natron-test.sh <dmg>`` on an Apple Silicon Mac: it uses a throw-away clone of the stock
 ``macos-sonoma-base`` tart image without the Command Line Tools, MacPorts or
 Homebrew, copies in only ``Natron.app`` and the Natron-Tests data, and writes
 ``<dmg name>-tests.txt`` and ``<dmg name>-unit_tests_failures.zip`` next to the
-DMG. Attach both to the GitHub release, as for v2.5.0
+DMG, named as the release assets of v2.5.0
 (``Natron-2.5.0-macOS12-x86_64-tests.txt`` and
 ``Natron-2.5.0-macOS12-x86_64-unit_tests_failures.zip``). It exits with status
 1 when a test fails that is not a known failure, or when a known failure
-passes, so it can gate the release.
+passes.
 For the DMGs built on GitHub, ``.github/workflows/macos_arm64.yml`` and
 ``macos_x86_64.yml`` run the same script (``tools/tart/run-natron-tests.sh``,
 through ``macos_dmg_tests.yml``) on a fresh macOS 26 runner, with Homebrew
-moved away and no MacPorts, and attach these files to the release on
-pre-release tags; ``natron-test.sh`` on the GitHub-built arm64 DMG is still
-the macOS 14 check.
+moved away and no MacPorts, and attach these files and the DMG to the
+release on pre-release tags.
 The known failures are listed in Natron-Tests, shared by the three platforms:
 ``known_failures/common.txt``, ``macos.txt``, ``linux.txt``, ``windows.txt``,
 ``arm64.txt`` and ``x86_64.txt`` (one test per line, with its issue).

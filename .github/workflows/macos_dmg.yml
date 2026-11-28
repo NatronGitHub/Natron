@@ -9,8 +9,9 @@ name: macOS DMG
 # macos_sdk.sh): building for the previous macOS release is the well-supported case, while SDKs,
 # toolchains and MacPorts binary archives two releases ahead are not. The build runners (and
 # XCODE_APP in macos_sdk.sh) must move when the target moves. The tests may run on a newer macOS
-# (macos-26, macos-26-intel); the oldest supported macOS is checked in a clean macOS 14 tart VM
-# (tools/tart/natron-test.sh), since GitHub has no macOS 14 image any more.
+# (macos-26, macos-26-intel). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
+# was checked once in a clean macOS 14 tart VM (tools/tart/natron-test.sh, #2047), which is not
+# part of the release path; repeat that after a change of the SDK or of the deployment target.
 #
 # 1. SDK (macos_sdk.yml, up to 4 chained stages of less than 6 hours): the MacPorts SDK of
 #    tools/tart/provision.sh, for macOS 14.0 (every Mach-O file has minos <= 14.0). On macOS 15 the
@@ -22,7 +23,8 @@ name: macOS DMG
 #    ...). A run reuses the SDK of the same key if it is less than 30 days old, else it updates the
 #    newest one (port sync, upgrade outdated, rebuild: 50 minutes with a few upgrades), and only
 #    builds from scratch if there is none (the "sdk" input).
-# 2. dmg: Natron and the plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
+# 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
+#    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
 #    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
 #    its minos check (tools/tart/check-minos.sh -t 14.0). Never skipped: MacPorts and the runner
 #    image are rolling.
@@ -133,6 +135,14 @@ jobs:
           mkdir -p ~/Documents/third_party
           ln -sfn "$GITHUB_WORKSPACE" ~/Documents/third_party/Natron
 
+      - name: Check that OSMesa and LLVM target macOS 14.0
+        run: |
+          # they are static libraries linked into Natron and Shadertoy.ofx: the DMG's check
+          # (check-minos.sh on the DMG) sees only the minos of the linked binary, not of the objects
+          . tools/jenkins/macos-release.sh
+          mkdir -p "$RUNNER_TEMP/minos"
+          tools/tart/check-minos.sh -v -t "$NATRON_MACOS_RELEASE_MIN" /opt/osmesa/lib /opt/llvm/lib > "$RUNNER_TEMP/minos/sdk-osmesa-llvm-minos.txt"
+
       - name: Build Natron, the plug-ins and the DMG
         run: |
           . tools/MacPorts/macports-env.sh
@@ -167,7 +177,9 @@ jobs:
         with:
           overwrite: true
           name: Natron-macOS-${{ inputs.arch }}-minos
-          path: ~/Development/workspace/builds_archive/natron_github_RB2/1/*-minos.txt
+          path: |
+            ~/Development/workspace/builds_archive/natron_github_RB2/1/*-minos.txt
+            ${{ runner.temp }}/minos/sdk-osmesa-llvm-minos.txt
           retention-days: 14
 
       - name: Upload the build log
