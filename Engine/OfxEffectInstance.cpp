@@ -2644,8 +2644,9 @@ OfxEffectInstance::render(const RenderActionArgs& args)
     // wrong, but no error code appropriate, plugin to post message", ofxImageEffect.h) (#2062). In
     // background mode (NatronRenderer), nodes store no persistent message (Node::setPersistentMessage()
     // only prints it), and the plug-in may also have used the non-persistent message(): the generic line
-    // may then follow the plug-in's own message.
-    if ( !getNode()->hasPersistentMessage() ) {
+    // may then follow the plug-in's own message. A fetch refused upstream of a GPU render action (#1998) is not
+    // this plug-in's failure: no message then.
+    if ( !getNode()->hasPersistentMessage() && !isUpstreamOfRefusedGPUWait() ) {
         QString err;
         if (stat == kOfxStatErrImageFormat) {
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
