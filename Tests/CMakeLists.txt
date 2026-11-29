@@ -100,7 +100,9 @@ set(Tests_SOURCES
     OfxSuiteStatus_Test.cpp
     OfxSyncPrivateData_Test.cpp
     OfxTestPlugin_Test.cpp
+    OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
+    OpenGLRenderers_Test.cpp
     ParamRandom_Test.cpp
     PluginGrouping_Test.cpp
     PrecompLoad_Test.cpp
@@ -197,18 +199,19 @@ set_tests_properties(Tests PROPERTIES FIXTURES_SETUP OfxPluginCache TIMEOUT 1800
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
 set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
     ENVIRONMENT "NATRON_TESTS_KEEP_OFX_CACHE=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
-# The render-lock tests of OpenGL renders (Tests/OfxRenderLock_Test.cpp, #1998) on Linux with the default renderer,
-# also when it is a software renderer (Mesa's llvmpipe under Xvfb on CI), which Natron doesn't use for OpenGL
-# rendering otherwise: in the Tests test they are skipped there.
+# The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
+# a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
+# (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_test(NAME TestsOpenGLSoftware COMMAND Tests "--gtest_filter=OfxRenderLockGPU.*")
-    # a skipped test fails it: it exists to run them
+    add_test(NAME TestsOpenGLSoftware COMMAND Tests
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OpenGLRenderers.*")
+    # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
+    # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
+    # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
+    # (FIXTURES_REQUIRED), not at the same time.
     set_tests_properties(TestsOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
         FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
-        ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_KEEP_OFX_CACHE=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}"
-        # not at the same time as TestsOfxCacheCorrupt, which copies the OFX plug-in cache: these tests enable OpenGL
-        # rendering, which deletes that cache until they write it back (ScopedOpenGLRendering in TestUtils.h)
-        RESOURCE_LOCK NatronTestsOfxCache)
+        ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
 endif()
 # A copy of that cache, made unreadable: Natron discards it, scans all the plug-ins again and rewrites it
 # (see OfxCacheCorrupt.cmake).
@@ -274,6 +277,9 @@ add_library(NatronTestPlugin MODULE ${NatronTestPlugin_SOURCES})
 # built with (e.g. the reader and writer contexts of OfxTestPlugin/NatronTestPluginVersions.cpp, only
 # defined with OFX_EXTENSIONS_TUTTLE), as global.pri gives them to OfxTestPlugin/OfxTestPlugin.pro
 target_link_libraries(NatronTestPlugin PRIVATE openfx::Api)
+# OfxTestPlugin/NatronTestPluginGLDraw.cpp draws with OpenGL (global.pri links it into the qmake build)
+find_package(OpenGL REQUIRED)
+target_link_libraries(NatronTestPlugin PRIVATE OpenGL::GL)
 set_target_properties(NatronTestPlugin PROPERTIES
     PREFIX ""
     SUFFIX ".ofx"

@@ -214,6 +214,12 @@ jobs:
           # on users' desktops, e.g. the floating Curve Editor of Tests/gui/test_gl_panel_tab_drag.py (#536)
           OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
             ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
+          # the OpenGL render tests once more without any display: the render contexts then come from EGL (a device
+          # or surfaceless), as in a headless NatronRenderer (#1984)
+          if [ "$(uname)" = Linux ]; then
+            OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
+              env -u DISPLAY -u WAYLAND_DISPLAY ctest -V --no-tests=error -R '^TestsOpenGLSoftware$' -FS OfxPluginCache
+          fi
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()

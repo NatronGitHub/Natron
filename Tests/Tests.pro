@@ -133,7 +133,9 @@ SOURCES += \
     OfxSuiteStatus_Test.cpp \
     OfxSyncPrivateData_Test.cpp \
     OfxTestPlugin_Test.cpp \
+    OpenGLRender_Test.cpp \
     OpenGLRenderFailed_Test.cpp \
+    OpenGLRenderers_Test.cpp \
     ParamRandom_Test.cpp \
     PluginGrouping_Test.cpp \
     PrecompLoad_Test.cpp \

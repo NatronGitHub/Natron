@@ -1,0 +1,513 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// OpenGL plug-ins that really draw (Tests/OpenGLRender_Test.cpp, #1984): filters, kOfxImageEffectRenderFullySafe,
+// with tiles, kOfxImageEffectPropOpenGLRenderSupported "true", whose OpenGL and CPU renders give the same pixels:
+// - net.natron.test.GLDraw, RGBA, its "mode" parameter:
+//   0: output = 0.5 * Source (OpenGL: a quad over the render window textured with clipLoadTexture's Source, in
+//      GL_MODULATE with the colour 0.5);
+//   1: output = 0.5 * the Source pixel at the bottom-left of the render window, fetched with clipGetImage (a CPU
+//      image) during the OpenGL render (OpenGL: glClear with that colour, into the framebuffer the host bound);
+//      it asks for no region of Source in getRegionsOfInterest, so that Natron renders Source during the action;
+//   2: a gradient, output = ((x + 0.5) / 4096, (y + 0.5) / 4096, 0.25, 1) (OpenGL: a quad with those colours at the
+//      corners of the render window), Source unused;
+// - net.natron.test.GLDrawXY: the same with a two-component (XY) output, which HostSupport can't give as an
+//   OpenGL texture: Natron renders it on the CPU (zeros);
+// - net.natron.test.GLDrawNeeded: GLDraw with kOfxImageEffectPropOpenGLRenderSupported "needed" (its CPU render fails);
+// - net.natron.test.TileFetcher: a CPU filter rendered in tiles in parallel (kOfxImageEffectRenderFullySafe, host
+//   frame threading), which asks for no region of Source in getRegionsOfInterest and fetches the render window of
+//   Source in its render action, so that the tiles render Source (#1927). It counts its renders ("TileFetcher.renders")
+//   and the threads they ran on ("TileFetcher.threads", reset when a test sets it to 0); output = Source.
+// Counters ("<label>.*", the label is GLDraw or GLDrawXY): glRenders, cpuRenders, attach, detach, and textureFailed
+// (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
+
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl.h>
+#else
+#include <GL/gl.h>
+#endif
+
+#include <ofxCore.h>
+#include <ofxGPURender.h>
+#include <ofxImageEffect.h>
+#include <ofxNatron.h>
+#include <ofxParam.h>
+#include <ofxProperty.h>
+
+#include "NatronTestPluginRegistry.h"
+
+#ifndef GL_TEXTURE_RECTANGLE
+#define GL_TEXTURE_RECTANGLE 0x84F5
+#endif
+
+namespace {
+OfxHost* gHost = 0;
+const OfxPropertySuiteV1* gPropSuite = 0;
+const OfxImageEffectSuiteV1* gEffectSuite = 0;
+const OfxParameterSuiteV1* gParamSuite = 0;
+const OfxImageEffectOpenGLRenderSuiteV1* gGLSuite = 0;
+
+// (OpenGL clamps the vertex colours to [0, 1]: for images up to 4096 pixels)
+const double kGradientScale = 4096.;
+
+OfxImageClipHandle
+getClip(OfxImageEffectHandle effect,
+        const char* name)
+{
+    OfxImageClipHandle clip = 0;
+
+    return (gEffectSuite->clipGetHandle(effect, name, &clip, 0) == kOfxStatOK) ? clip : 0;
+}
+
+int
+getMode(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle param = 0;
+    int mode = 0;
+
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
+         (gParamSuite->paramGetHandle(paramSet, "mode", &param, 0) == kOfxStatOK) ) {
+        gParamSuite->paramGetValue(param, &mode);
+    }
+
+    return mode;
+}
+
+// the RGBA float pixel (x, y) of an image, nullptr if outside
+const float*
+pixel(OfxPropertySetHandle image,
+      int x,
+      int y)
+{
+    void* data = 0;
+    int bounds[4] = { 0, 0, 0, 0 };
+    int rowBytes = 0;
+
+    gPropSuite->propGetPointer(image, kOfxImagePropData, 0, &data);
+    gPropSuite->propGetIntN(image, kOfxImagePropBounds, 4, bounds);
+    gPropSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes);
+    if ( !data || (x < bounds[0]) || (x >= bounds[2]) || (y < bounds[1]) || (y >= bounds[3]) ) {
+        return 0;
+    }
+
+    return reinterpret_cast<const float*>( static_cast<const char*>(data) + (std::size_t)(y - bounds[1]) * rowBytes ) +
+           (std::size_t)(x - bounds[0]) * 4;
+}
+
+// the CPU render of the render window
+OfxStatus
+renderCPU(OfxImageEffectHandle effect,
+          OfxTime time,
+          const int window[4],
+          int mode,
+          bool xy)
+{
+    OfxPropertySetHandle output = 0;
+    if (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    OfxPropertySetHandle source = 0;
+    if (mode != 2) {
+        gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, 0, &source);
+    }
+    void* data = 0;
+    int bounds[4] = { 0, 0, 0, 0 };
+    int rowBytes = 0;
+    gPropSuite->propGetPointer(output, kOfxImagePropData, 0, &data);
+    gPropSuite->propGetIntN(output, kOfxImagePropBounds, 4, bounds);
+    gPropSuite->propGetInt(output, kOfxImagePropRowBytes, 0, &rowBytes);
+    const int nComps = xy ? 2 : 4;
+    const float* corner = source ? pixel(source, window[0], window[1]) : 0;
+    for (int y = window[1]; y < window[3]; ++y) {
+        if ( (y < bounds[1]) || (y >= bounds[3]) || !data ) {
+            continue;
+        }
+        float* dst = reinterpret_cast<float*>( static_cast<char*>(data) + (std::size_t)(y - bounds[1]) * rowBytes );
+        for (int x = window[0]; x < window[2]; ++x) {
+            if ( (x < bounds[0]) || (x >= bounds[2]) ) {
+                continue;
+            }
+            float* p = dst + (std::size_t)(x - bounds[0]) * nComps;
+            if (xy) {
+                p[0] = p[1] = 0.f;
+                continue;
+            }
+            const float* src = (mode == 0 && source) ? pixel(source, x, y) : (mode == 1 ? corner : 0);
+            for (int c = 0; c < 4; ++c) {
+                if (mode == 2) {
+                    const float v[4] = { (float)( (x + 0.5) / kGradientScale ), (float)( (y + 0.5) / kGradientScale ), 0.25f, 1.f };
+                    p[c] = v[c];
+                } else {
+                    p[c] = src ? 0.5f * src[c] : 0.f;
+                }
+            }
+        }
+    }
+    if (source) {
+        gEffectSuite->clipReleaseImage(source);
+    }
+    gEffectSuite->clipReleaseImage(output);
+
+    return kOfxStatOK;
+}
+
+// the OpenGL render of the render window: the host bound the output texture as the render target, with the viewport
+// on it, and Natron set an orthographic projection of the render window
+OfxStatus
+renderGL(OfxImageEffectHandle effect,
+         OfxTime time,
+         const int window[4],
+         int mode,
+         const std::string& label)
+{
+    const double x1 = window[0], y1 = window[1], x2 = window[2], y2 = window[3];
+
+    if (mode == 0) {
+        OfxPropertySetHandle texture = 0;
+        if ( gGLSuite->clipLoadTexture(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, kOfxBitDepthFloat, 0, &texture) !=
+             kOfxStatOK ) {
+            natronTestIncrementCounter(label + ".textureFailed");
+
+            return kOfxStatErrMemory;
+        }
+        int index = 0, target = GL_TEXTURE_2D;
+        int tb[4] = { 0, 0, 0, 0 };
+        gPropSuite->propGetInt(texture, kOfxImageEffectPropOpenGLTextureIndex, 0, &index);
+        gPropSuite->propGetInt(texture, kOfxImageEffectPropOpenGLTextureTarget, 0, &target);
+        gPropSuite->propGetIntN(texture, kOfxImagePropBounds, 4, tb);
+        const double w = tb[2] - tb[0], h = tb[3] - tb[1];
+        // texture coordinates of the render window corners (normalized, or in pixels for a rectangle texture)
+        double s1 = x1 - tb[0], t1 = y1 - tb[1], s2 = x2 - tb[0], t2 = y2 - tb[1];
+        if ( (target != GL_TEXTURE_RECTANGLE) && (w > 0) && (h > 0) ) {
+            s1 /= w; s2 /= w; t1 /= h; t2 /= h;
+        }
+        glEnable(target);
+        glBindTexture(target, index);
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        glColor4f(0.5f, 0.5f, 0.5f, 0.5f);
+        glBegin(GL_QUADS);
+        glTexCoord2d(s1, t1); glVertex2d(x1, y1);
+        glTexCoord2d(s2, t1); glVertex2d(x2, y1);
+        glTexCoord2d(s2, t2); glVertex2d(x2, y2);
+        glTexCoord2d(s1, t2); glVertex2d(x1, y2);
+        glEnd();
+        glBindTexture(target, 0);
+        glDisable(target);
+        gGLSuite->clipFreeTexture(texture);
+    } else if (mode == 1) {
+        // a CPU image in the OpenGL render: Natron renders Source now, maybe with OpenGL on this context
+        OfxPropertySetHandle source = 0;
+        if (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, 0, &source) != kOfxStatOK) {
+            natronTestIncrementCounter(label + ".textureFailed");
+
+            return kOfxStatErrMemory;
+        }
+        const float* p = pixel(source, window[0], window[1]);
+        const float c[4] = { p ? p[0] : 0.f, p ? p[1] : 0.f, p ? p[2] : 0.f, p ? p[3] : 0.f };
+        gEffectSuite->clipReleaseImage(source);
+        // into the framebuffer and the viewport the host bound (again, after the fetch)
+        glClearColor(0.5f * c[0], 0.5f * c[1], 0.5f * c[2], 0.5f * c[3]);
+        glClear(GL_COLOR_BUFFER_BIT);
+    } else {
+        glDisable(GL_TEXTURE_2D);
+        glBegin(GL_QUADS);
+        glColor4d(x1 / kGradientScale, y1 / kGradientScale, 0.25, 1.); glVertex2d(x1, y1);
+        glColor4d(x2 / kGradientScale, y1 / kGradientScale, 0.25, 1.); glVertex2d(x2, y1);
+        glColor4d(x2 / kGradientScale, y2 / kGradientScale, 0.25, 1.); glVertex2d(x2, y2);
+        glColor4d(x1 / kGradientScale, y2 / kGradientScale, 0.25, 1.); glVertex2d(x1, y2);
+        glEnd();
+    }
+    glFinish();
+
+    return kOfxStatOK;
+}
+
+OfxStatus
+loadSuites()
+{
+    if (!gHost) {
+        return kOfxStatErrMissingHostFeature;
+    }
+    gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
+    gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
+    gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+    gGLSuite = (const OfxImageEffectOpenGLRenderSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenGLRenderSuite, 1);
+
+    return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+}
+
+std::mutex gTileMutex;
+std::set<std::thread::id> gTileThreads; // guarded by gTileMutex
+
+// net.natron.test.TileFetcher
+OfxStatus
+tileFetcherMain(const char* action,
+                const void* handle,
+                OfxPropertySetHandle inArgs,
+                OfxPropertySetHandle outArgs)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        return loadSuites();
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "TileFetcher");
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetInt(props, kOfxImageEffectPluginPropHostFrameThreading, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        OfxPropertySetHandle props;
+        if ( (gEffectSuite->clipDefine(effect, kOfxImageEffectSimpleSourceClipName, &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetRegionsOfInterest) == 0) {
+        const OfxRectD empty = { 0., 0., 0., 0. };
+        gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kOfxImageEffectSimpleSourceClipName, 4, &empty.x1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        OfxTime time = 0.;
+        int window[4] = { 0, 0, 0, 0 };
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, window);
+        {
+            std::lock_guard<std::mutex> k(gTileMutex);
+            if (natronTestGetCounter("TileFetcher.threads") == 0) {
+                gTileThreads.clear();
+            }
+            gTileThreads.insert( std::this_thread::get_id() );
+            natronTestSetCounter( "TileFetcher.threads", (int)gTileThreads.size() );
+        }
+        natronTestIncrementCounter("TileFetcher.renders");
+        // the render window of Source, rendered now (not before the action)
+        const OfxRectD region = { (double)window[0], (double)window[1], (double)window[2], (double)window[3] };
+        OfxPropertySetHandle source = 0;
+        OfxPropertySetHandle output = 0;
+        if ( (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, &region, &source) != kOfxStatOK) ||
+             (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) ) {
+            if (source) {
+                gEffectSuite->clipReleaseImage(source);
+            }
+
+            return kOfxStatFailed;
+        }
+        void* data = 0;
+        int bounds[4] = { 0, 0, 0, 0 };
+        int rowBytes = 0;
+        gPropSuite->propGetPointer(output, kOfxImagePropData, 0, &data);
+        gPropSuite->propGetIntN(output, kOfxImagePropBounds, 4, bounds);
+        gPropSuite->propGetInt(output, kOfxImagePropRowBytes, 0, &rowBytes);
+        for (int y = window[1]; y < window[3]; ++y) {
+            for (int x = window[0]; x < window[2]; ++x) {
+                const float* src = pixel(source, x, y);
+                if ( !data || (x < bounds[0]) || (x >= bounds[2]) || (y < bounds[1]) || (y >= bounds[3]) ) {
+                    continue;
+                }
+                float* dst = reinterpret_cast<float*>( static_cast<char*>(data) + (std::size_t)(y - bounds[1]) * rowBytes ) +
+                             (std::size_t)(x - bounds[0]) * 4;
+                for (int c = 0; c < 4; ++c) {
+                    dst[c] = src ? src[c] : 0.f;
+                }
+            }
+        }
+        gEffectSuite->clipReleaseImage(source);
+        gEffectSuite->clipReleaseImage(output);
+
+        return kOfxStatOK;
+    }
+
+    return kOfxStatReplyDefault;
+}
+
+OfxStatus
+pluginMain(const char* action,
+           OfxImageEffectHandle effect,
+           OfxPropertySetHandle inArgs,
+           OfxPropertySetHandle outArgs,
+           const std::string& label,
+           bool xy,
+           const char* openGLRenderSupported = "true")
+{
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        return loadSuites();
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, label.c_str());
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+        gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, gGLSuite ? openGLRenderSupported : "false");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        OfxPropertySetHandle props;
+        if (gEffectSuite->clipDefine(effect, kOfxImageEffectSimpleSourceClipName, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, xy ? kNatronOfxImageComponentXY : kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        OfxParamSetHandle paramSet = 0;
+        if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "mode", &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionOpenGLContextAttached) == 0) {
+        natronTestIncrementCounter(label + ".attach");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionOpenGLContextDetached) == 0) {
+        natronTestIncrementCounter(label + ".detach");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetRegionsOfInterest) == 0) {
+        if (getMode(effect) != 1) {
+            return kOfxStatReplyDefault;
+        }
+        // nothing: Natron renders Source only when the action fetches it
+        const OfxRectD empty = { 0., 0., 0., 0. };
+        gPropSuite->propSetDoubleN(outArgs, "OfxImageClipPropRoI_" kOfxImageEffectSimpleSourceClipName, 4, &empty.x1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        OfxTime time = 0.;
+        int window[4] = { 0, 0, 0, 0 };
+        int openGLEnabled = 0;
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, window);
+        gPropSuite->propGetInt(inArgs, kOfxImageEffectPropOpenGLEnabled, 0, &openGLEnabled);
+        const int mode = getMode(effect);
+        if (openGLEnabled && gGLSuite) {
+            natronTestIncrementCounter(label + ".glRenders");
+
+            return renderGL(effect, time, window, mode, label);
+        }
+        natronTestIncrementCounter(label + ".cpuRenders");
+        if (std::strcmp(openGLRenderSupported, "needed") == 0) {
+            return kOfxStatFailed; // no CPU render
+        }
+
+        return renderCPU(effect, time, window, mode, xy);
+    }
+
+    return kOfxStatReplyDefault;
+}
+
+OfxStatus
+glDrawMain(const char* action,
+           const void* handle,
+           OfxPropertySetHandle inArgs,
+           OfxPropertySetHandle outArgs)
+{
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDraw", false);
+}
+
+OfxStatus
+glDrawXYMain(const char* action,
+             const void* handle,
+             OfxPropertySetHandle inArgs,
+             OfxPropertySetHandle outArgs)
+{
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDrawXY", true);
+}
+
+OfxStatus
+glDrawNeededMain(const char* action,
+                 const void* handle,
+                 OfxPropertySetHandle inArgs,
+                 OfxPropertySetHandle outArgs)
+{
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDrawNeeded", false, "needed");
+}
+
+void
+setHost(OfxHost* host)
+{
+    gHost = host;
+}
+
+OfxPlugin gPlugins[] = {
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDraw", 1, 0, setHost, glDrawMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawXY", 1, 0, setHost, glDrawXYMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawNeeded", 1, 0, setHost, glDrawNeededMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.TileFetcher", 1, 0, setHost, tileFetcherMain },
+};
+NatronTestPluginRegistrar gRegistrars[] = {
+    NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
+    NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
+};
+} // anonymous namespace

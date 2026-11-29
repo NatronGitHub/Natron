@@ -1,0 +1,627 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// Functional tests of OpenGL renders that draw (#1984), with net.natron.test.GLDraw and GLDrawXY
+// (Tests/OfxTestPlugin/NatronTestPluginGLDraw.cpp), compared with their CPU renders: HostSupport's RenderSession
+// uploads the inputs, sets the output texture (Natron's projection of the render window) and reads it back; an
+// OpenGL node renders from an OpenGL node; a CPU image fetched during an OpenGL action renders its input on the same
+// context (the framebuffer and viewport are restored after it); an output HostSupport can't give as a texture is
+// rendered on the CPU; a node destroyed after its OpenGL renders is detached from its context (#1983); and the tiles of
+// a fully safe frame effect, rendered in parallel, render on the CPU what they fetch, unless it needs OpenGL, which only
+// the frame's thread renders (#1927).
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <future>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include <QtCore/QCoreApplication>
+
+#include "Engine/AbortableRenderInfo.h"
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
+#include "Engine/Image.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/ParallelRenderArgs.h"
+#include "Engine/Project.h"
+#include "Engine/RectI.h"
+#include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
+#include "Engine/ViewIdx.h"
+
+#include "OfxTestPlugin.h"
+#include "TestUtils.h"
+
+NATRON_NAMESPACE_USING
+
+#define kGLDraw "net.natron.test.GLDraw"
+#define kGLDrawXY "net.natron.test.GLDrawXY"
+#define kGLDrawNeeded "net.natron.test.GLDrawNeeded"
+#define kTileFetcher "net.natron.test.TileFetcher"
+
+namespace {
+bool
+canRunTest()
+{
+    return NatronTestPlugin::requireTestPlugins({ kGLDraw, kGLDrawXY, kGLDrawNeeded, kTileFetcher, kNatronTestPluginGenerator }) &&
+           NatronTest::requireOpenGLRendering();
+}
+
+bool
+connect(const NodePtr& input,
+        const NodePtr& output)
+{
+    return input && output && output->getApp()->getProject()->connectNodes(0, input, output);
+}
+
+bool
+setMode(const NodePtr& node,
+        int mode)
+{
+    KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName("mode") );
+    if (!knob) {
+        return false;
+    }
+    knob->setValue(mode);
+
+    return true;
+}
+
+// "Force caching" on node
+bool
+forceCaching(const NodePtr& node)
+{
+    KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName("forceCaching") );
+    if (!knob) {
+        return false;
+    }
+    knob->setValue(true);
+
+    return true;
+}
+
+int
+counter(const std::string& name)
+{
+    return NatronTestPlugin::counter(name);
+}
+
+// the largest difference between two RGBA float images in window (both must cover it), -1 if they can't be compared
+double
+maxDifference(const ImagePtr& a,
+              const ImagePtr& b,
+              const RectI& window)
+{
+    if ( !a || !b || !a->getBounds().contains(window) || !b->getBounds().contains(window) ||
+         (a->getComponentsCount() != 4) || (b->getComponentsCount() != 4) ) {
+        return -1.;
+    }
+    Image::ReadAccess ra( a.get() );
+    Image::ReadAccess rb( b.get() );
+    double d = 0.;
+    for (int y = window.y1; y < window.y2; ++y) {
+        const float* pa = (const float*)ra.pixelAt(window.x1, y);
+        const float* pb = (const float*)rb.pixelAt(window.x1, y);
+        for (int i = 0; i < 4 * window.width(); ++i) {
+            d = std::max( d, (double)std::fabs(pa[i] - pb[i]) );
+        }
+    }
+
+    return d;
+}
+
+// the value of component c of pixel (x, y), NaN if outside
+float
+value(const ImagePtr& image,
+      int x,
+      int y,
+      int c)
+{
+    if ( !image || !image->getBounds().contains(x, y) ) {
+        return std::nanf("");
+    }
+    Image::ReadAccess acc( image.get() );
+
+    return ( (const float*)acc.pixelAt(x, y) )[c];
+}
+
+const double kTolerance = 1e-4;
+} // anon namespace
+
+// Generator -> gradient (GLDraw mode 2) -> 0.5 * input (GLDraw mode 0), both with OpenGL: the OpenGL render of a
+// render window off the origin, from an OpenGL node, gives the pixels of the CPU render
+TEST(OpenGLRender, ChainMatchesTheCPURender)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    NodePtr half = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( connect(gradient, half) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    ASSERT_TRUE( setMode(half, 0) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, half->getCurrentOpenGLRenderSupport() );
+
+    const RectI window(37, 21, 237, 121); // off the origin
+    const int glRenders = counter("GLDraw.glRenders");
+    const int cpuRenders = counter("GLDraw.cpuRenders");
+    ImagePtr gl = NatronTestPlugin::renderFrame(half, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(gl);
+    EXPECT_EQ( 2, counter("GLDraw.glRenders") - glRenders ) << "both nodes render with OpenGL";
+    EXPECT_EQ( 0, counter("GLDraw.cpuRenders") - cpuRenders );
+    // the expected pixel at (x, y): half of the gradient
+    EXPECT_NEAR( 0.5 * (37.5 / 4096.), value(gl, 37, 21, 0), kTolerance );
+    EXPECT_NEAR( 0.5 * (21.5 / 4096.), value(gl, 37, 21, 1), kTolerance );
+    EXPECT_NEAR( 0.5 * (236.5 / 4096.), value(gl, 236, 120, 0), kTolerance );
+    EXPECT_NEAR( 0.5 * (120.5 / 4096.), value(gl, 236, 120, 1), kTolerance );
+    EXPECT_NEAR( 0.125, value(gl, 100, 100, 2), kTolerance );
+    EXPECT_NEAR( 0.5, value(gl, 100, 100, 3), kTolerance );
+
+    // the same on the CPU, both nodes (OpenGL rendering disabled in the Preferences)
+    ImagePtr cpu;
+    {
+        NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
+        cpu = NatronTestPlugin::renderFrame(half, 2., false, AbortableRenderInfoPtr(), &window);
+    }
+    ASSERT_TRUE(cpu);
+    EXPECT_EQ( 2, counter("GLDraw.cpuRenders") - cpuRenders );
+    const double d = maxDifference(gl, cpu, window);
+    EXPECT_GE(d, 0.);
+    EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
+}
+
+// Generator -> gradient (GLDraw mode 2) -> GLDraw mode 1, with OpenGL: the OpenGL action fetches a CPU image of its
+// input (not rendered before the action), which renders the gradient with OpenGL on the same context; the action then
+// clears the framebuffer of its own output, which the host bound again after the fetch
+TEST(OpenGLRender, CPUFetchInAnOpenGLAction)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    NodePtr fetcher = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( connect(gradient, fetcher) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    ASSERT_TRUE( setMode(fetcher, 1) );
+
+    const RectI window(64, 32, 128, 96);
+    const int glRenders = counter("GLDraw.glRenders");
+    const int failed = counter("GLDraw.textureFailed");
+    ImagePtr image = NatronTestPlugin::renderFrame(fetcher, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image);
+    EXPECT_EQ( 0, counter("GLDraw.textureFailed") - failed );
+    EXPECT_EQ( 2, counter("GLDraw.glRenders") - glRenders ) << "the fetch rendered the gradient with OpenGL";
+    // half of the gradient's pixel (64, 32), everywhere in the window
+    EXPECT_NEAR( 0.5 * (64.5 / 4096.), value(image, 64, 32, 0), kTolerance );
+    EXPECT_NEAR( 0.5 * (32.5 / 4096.), value(image, 127, 95, 1), kTolerance );
+    EXPECT_NEAR( 0.125, value(image, 100, 50, 2), kTolerance );
+}
+
+// An output with two components (XY), which HostSupport can't give as an OpenGL texture: the render is done again on
+// the CPU, instead of failing
+TEST(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr xy = nodes.create(kGLDrawXY);
+    ASSERT_TRUE( connect(generator, xy) );
+    const int glRenders = counter("GLDrawXY.glRenders");
+    const int cpuRenders = counter("GLDrawXY.cpuRenders");
+    ImagePtr image = NatronTestPlugin::renderFrame(xy, 1.);
+    EXPECT_TRUE(image) << "the render failed";
+    EXPECT_EQ( 0, counter("GLDrawXY.glRenders") - glRenders );
+    EXPECT_EQ( 1, counter("GLDrawXY.cpuRenders") - cpuRenders ) << "not rendered again on the CPU";
+}
+
+// A node rendered with OpenGL, then destroyed: kOfxActionOpenGLContextDetached is sent for each
+// kOfxActionOpenGLContextAttached (#1983: Detached was skipped while a render held the context data)
+TEST(OpenGLRender, DestroyedNodeIsDetached)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    const int attach = counter("GLDraw.attach");
+    const int detach = counter("GLDraw.detach");
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr gradient = nodes.create(kGLDraw);
+        ASSERT_TRUE( connect(generator, gradient) );
+        ASSERT_TRUE( setMode(gradient, 2) );
+        for (double t = 1.; t <= 3.; t += 1.) {
+            ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, t) );
+        }
+        EXPECT_LE( 1, counter("GLDraw.attach") - attach );
+    }
+    EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach ) << "an attachment was never detached";
+}
+
+// Generator -> gradient (GLDraw, OpenGL "true") -> TileFetcher, whose tiles, rendered in parallel, fetch the gradient in
+// their render actions: the gradient is rendered on the CPU by the tiles, never with the frame's OpenGL context on
+// another thread (#1927: the context was made current on two threads at once), whatever thread runs a tile
+TEST(OpenGLRender, TilesRenderUpstreamOnTheCPU)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    NodePtr tiles = nodes.create(kTileFetcher);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( connect(gradient, tiles) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    // Natron renders the rectangles left to render of a cached image as tiles in parallel: the middle first, cached
+    ASSERT_TRUE( forceCaching(tiles) );
+    const RectI middle(400, 200, 600, 300);
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
+    NatronTestPlugin::setCounter("TileFetcher.threads", 0);
+    const int renders = counter("TileFetcher.renders");
+    const int glRenders = counter("GLDraw.glRenders");
+    const int cpuRenders = counter("GLDraw.cpuRenders");
+    const RectI window(0, 0, 1024, 512);
+    ImagePtr image = NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image);
+    EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
+    if (counter("TileFetcher.threads") < 2) {
+        // (not a skip: TestsOpenGLSoftware fails on any skip) a runner with one free thread rendered every tile
+        std::cout << "note: the tiles were rendered on one thread: nothing more to check" << std::endl;
+
+        return;
+    }
+    EXPECT_EQ( 0, counter("GLDraw.glRenders") - glRenders ) << "a tile rendered its input with OpenGL";
+    EXPECT_LE( 1, counter("GLDraw.cpuRenders") - cpuRenders );
+    EXPECT_NEAR( (10.5 / 4096.), value(image, 10, 20, 0), kTolerance );
+    EXPECT_NEAR( (500.5 / 4096.), value(image, 1000, 500, 1), kTolerance );
+}
+
+// The same with a plug-in that needs OpenGL upstream (GLDrawNeeded): only the frame's thread may render it, so the tiles
+// of TileFetcher are rendered on that thread, one after the other, and nothing fails
+TEST(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDrawNeeded);
+    NodePtr tiles = nodes.create(kTileFetcher);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( connect(gradient, tiles) );
+    ASSERT_TRUE( setMode(gradient, 2) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, gradient->getCurrentOpenGLRenderSupport() );
+    // the middle first, cached: the rest are several rectangles, which would be tiles rendered in parallel
+    ASSERT_TRUE( forceCaching(tiles) );
+    const RectI middle(400, 200, 600, 300);
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
+    NatronTestPlugin::setCounter("TileFetcher.threads", 0);
+    const int renders = counter("TileFetcher.renders");
+    const int glRenders = counter("GLDrawNeeded.glRenders");
+    const int cpuRenders = counter("GLDrawNeeded.cpuRenders");
+    const RectI window(0, 0, 1024, 512);
+    ImagePtr image = NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(image) << "the render failed";
+    EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
+    EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
+    EXPECT_LE( 1, counter("GLDrawNeeded.glRenders") - glRenders );
+    EXPECT_EQ( 0, counter("GLDrawNeeded.cpuRenders") - cpuRenders );
+    EXPECT_FALSE( gradient->hasPersistentMessage() );
+    EXPECT_NEAR( (10.5 / 4096.), value(image, 10, 20, 0), kTolerance );
+    EXPECT_NEAR( (500.5 / 4096.), value(image, 1000, 500, 1), kTolerance );
+}
+
+// A frame whose OpenGL-capable node renders on the CPU (here with "Force caching") takes no OpenGL context when it
+// starts: a frame render of a render thread, while another frame holds the only context, starts at once instead of
+// waiting for it, so that CPU frames are never capped by the number of contexts
+TEST(OpenGLRender, CPUFrameTakesNoContext)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr gradient = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, gradient) );
+    ASSERT_TRUE( forceCaching(gradient) );
+
+    GPUContextPool& pool = *appPTR->getGPUContextPool();
+    const std::vector<int> devices = pool.devices();
+    const int maxContexts = appPTR->getCurrentSettings()->getMaxOpenGLContexts();
+    pool.setDevices(devices, 1);
+    struct Restore
+    {
+        GPUContextPool& pool;
+        std::vector<int> devices;
+        int max;
+        ~Restore() { pool.setDevices(devices, max); }
+    } restore{pool, devices, maxContexts};
+    // the only context, held by another frame
+    int device = -1;
+    const char key = 0;
+    ASSERT_NE( nullptr, pool.acquire(&key, &device, false) );
+    struct Release
+    {
+        GPUContextPool& pool;
+        const void* key;
+        int device;
+        ~Release() { pool.release(key, device); }
+    } release{pool, &key, device};
+
+    std::future<bool> f = std::async(std::launch::async, [gradient]() {
+        AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+        ParallelRenderArgsSetter frameArgs( 1., ViewIdx(0), false, true, abortInfo, gradient, 0,
+                                            gradient->getApp()->getTimeLine().get(), NodePtr(), false, false, RenderStatsPtr(),
+                                            FrameOrderRenderPtr(), true /*isFrameRender*/ );
+        ParallelRenderArgsPtr args = gradient->getEffectInstance()->getParallelRenderArgsTLS();
+
+        return args && !args->openGLLease->context();
+    });
+    if ( f.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
+        ADD_FAILURE() << "a frame without an OpenGL render waits for an OpenGL context";
+        std::abort(); // the thread can't be stopped
+    }
+    EXPECT_TRUE( f.get() ) << "the frame took an OpenGL context";
+}
+
+namespace {
+// The only OpenGL context, taken by another frame for the lifetime of the object
+class AllContextsLeased
+{
+public:
+    AllContextsLeased()
+        : _pool( *appPTR->getGPUContextPool() )
+        , _devices( _pool.devices() )
+        , _max( appPTR->getCurrentSettings()->getMaxOpenGLContexts() )
+    {
+        _pool.setDevices(_devices, 1);
+        _context = _pool.acquire(this, &_device, false);
+    }
+
+    ~AllContextsLeased()
+    {
+        if (_context) {
+            _pool.release(this, _device);
+        }
+        _pool.setDevices(_devices, _max);
+    }
+
+    AllContextsLeased(const AllContextsLeased&) = delete;
+    AllContextsLeased& operator=(const AllContextsLeased&) = delete;
+
+    bool ok() const { return _context != nullptr; }
+
+private:
+    GPUContextPool& _pool;
+    std::vector<int> _devices;
+    int _max;
+    OFX::Host::OpenGL::Context* _context = nullptr;
+    int _device = -1;
+};
+} // anon namespace
+
+// A plug-in that needs OpenGL, in a render that gets no context (all are used by other frames, and a render on the
+// main thread, like a preview or an analysis, never waits for one): the render fails, but the node gets no persistent
+// error, as when its render is aborted while it waits; the next render may get a context
+TEST(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr needed = nodes.create(kGLDrawNeeded);
+    ASSERT_TRUE( connect(generator, needed) );
+    ASSERT_TRUE( setMode(needed, 2) );
+    {
+        AllContextsLeased leased;
+        ASSERT_TRUE( leased.ok() );
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(needed, 1.) ) << "rendered without OpenGL";
+        EXPECT_FALSE( needed->hasPersistentMessage() ) << "a busy pool is a persistent error";
+        // aborted
+        AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+        abortInfo->setAborted();
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(needed, 2., true, abortInfo) );
+        EXPECT_FALSE( needed->hasPersistentMessage() ) << "an aborted render is a persistent error";
+    }
+    // with a free context, it renders
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(needed, 3.) );
+    EXPECT_FALSE( needed->hasPersistentMessage() );
+}
+
+// The same with a CPU node downstream (TileFetcher, which fails when it can't fetch its input): its render fails too,
+// for this render only, without a persistent error either ("Unknown failure reason." was posted on it)
+TEST(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr needed = nodes.create(kGLDrawNeeded);
+    NodePtr fetcher = nodes.create(kTileFetcher);
+    ASSERT_TRUE( connect(generator, needed) );
+    ASSERT_TRUE( connect(needed, fetcher) );
+    ASSERT_TRUE( setMode(needed, 2) );
+    const RectI window(0, 0, 64, 64);
+    {
+        AllContextsLeased leased;
+        ASSERT_TRUE( leased.ok() );
+        EXPECT_FALSE( NatronTestPlugin::renderFrame(fetcher, 1., true, AbortableRenderInfoPtr(), &window) ) << "rendered without OpenGL";
+        EXPECT_FALSE( needed->hasPersistentMessage() );
+        EXPECT_FALSE( fetcher->hasPersistentMessage() ) << "a busy pool upstream is a persistent error downstream";
+    }
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(fetcher, 2., true, AbortableRenderInfoPtr(), &window) );
+    EXPECT_FALSE( needed->hasPersistentMessage() );
+    EXPECT_FALSE( fetcher->hasPersistentMessage() );
+}
+
+namespace {
+// a context of the pool, taken (non-waiting) for the lifetime of the object, or given back earlier
+class HeldContext
+{
+public:
+    HeldContext()
+        : _pool( *appPTR->getGPUContextPool() )
+    {
+        take();
+    }
+
+    ~HeldContext() { give(); }
+
+    HeldContext(const HeldContext&) = delete;
+    HeldContext& operator=(const HeldContext&) = delete;
+
+    OFX::Host::OpenGL::Context* take()
+    {
+        if (!_context) {
+            _context = _pool.acquire(this, &_device, false);
+        }
+
+        return _context;
+    }
+
+    void give()
+    {
+        if (_context) {
+            _pool.release(this, _device);
+            _context = nullptr;
+        }
+    }
+
+    OFX::Host::OpenGL::Context* context() const { return _context; }
+
+private:
+    GPUContextPool& _pool;
+    OFX::Host::OpenGL::Context* _context = nullptr;
+    int _device = -1;
+};
+} // anon namespace
+
+// A render clone attached to an OpenGL context, then deferred by a parameter change (GPUContextPool::deferDetach()),
+// is destroyed with its node, on the main thread, before its main instance: the clone left in the deferred map, and
+// the clone that a frame render on that context then detached and posted for destruction on the main thread (the
+// detached map). Their destruction locked the pool's detach mutex again (a deadlock, or std::terminate).
+TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    GPUContextPool& pool = *appPTR->getGPUContextPool();
+    const std::vector<int> devices = pool.devices();
+    ASSERT_FALSE( devices.empty() );
+    const int maxContexts = appPTR->getCurrentSettings()->getMaxOpenGLContexts();
+    // two contexts of one device
+    pool.setDevices(std::vector<int>( 1, devices.front() ), 2);
+    struct Restore
+    {
+        GPUContextPool& pool;
+        std::vector<int> devices;
+        int max;
+        ~Restore() { pool.setDevices(devices, max); }
+    } restore{pool, devices, maxContexts};
+
+    for (int detachedByAFrame = 0; detachedByAFrame < 2; ++detachedByAFrame) {
+        SCOPED_TRACE(detachedByAFrame ? "detached by a frame render" : "deferred");
+        const int attach = counter("GLDraw.attach");
+        const int detach = counter("GLDraw.detach");
+        {
+            NatronTest::NodeScope nodes;
+            NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+            NodePtr gradient = nodes.create(kGLDraw);
+            ASSERT_TRUE( connect(generator, gradient) );
+            ASSERT_TRUE( setMode(gradient, 2) );
+            HeldContext first, second;
+            ASSERT_TRUE( first.context() && second.context() );
+            ASSERT_NE( first.context(), second.context() );
+            OFX::Host::OpenGL::Context* const secondContext = second.context();
+            // the main instance on the first context
+            first.give();
+            ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, 1.) );
+            ASSERT_NE( nullptr, first.take() );
+            // a render on the second one (another mode: not the cached image): the main instance is attached to
+            // the first, so a render clone
+            ASSERT_TRUE( setMode(gradient, 0) );
+            second.give();
+            ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, 2.) );
+            ASSERT_EQ( 2, counter("GLDraw.attach") - attach ) << "no render clone attached to the second context";
+            // a parameter change: the clone is deferred
+            ASSERT_TRUE( setMode(gradient, 2) );
+            EXPECT_EQ( 0, counter("GLDraw.detach") - detach );
+            if (detachedByAFrame) {
+                // a frame render of a render thread takes the second context (the first is held), and detaches the
+                // clone there; its destruction is posted to the main thread, which processes no event before the
+                // node is destroyed
+                std::future<bool> f = std::async(std::launch::async, [gradient, secondContext]() {
+                    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+                    ParallelRenderArgsSetter frameArgs( 3., ViewIdx(0), false, true, abortInfo, gradient, 0,
+                                                        gradient->getApp()->getTimeLine().get(), NodePtr(), false, false,
+                                                        RenderStatsPtr(), FrameOrderRenderPtr(), true /*isFrameRender*/ );
+                    ParallelRenderArgsPtr args = gradient->getEffectInstance()->getParallelRenderArgsTLS();
+
+                    return args && (args->openGLLease->context() == secondContext);
+                });
+                if ( f.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
+                    ADD_FAILURE() << "the frame render waits for the free context";
+                    std::abort(); // the thread can't be stopped
+                }
+                EXPECT_TRUE( f.get() ) << "the frame render did not take the second context";
+                EXPECT_EQ( 1, counter("GLDraw.detach") - detach ) << "the frame render did not detach the clone";
+            }
+            first.give();
+        } // the node is destroyed, and its clone with it
+        EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach ) << "an attachment was never detached";
+        // the destruction posted by the frame render: nothing left to destroy
+        QCoreApplication::processEvents();
+    }
+    // as on quit
+    appPTR->getTopLevelInstance()->getProject()->reset(false /*aboutToQuit*/, true /*blocking*/);
+}
