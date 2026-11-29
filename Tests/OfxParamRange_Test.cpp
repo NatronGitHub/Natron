@@ -34,6 +34,7 @@
 #include <climits>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -60,17 +61,178 @@ protected:
         return std::dynamic_pointer_cast<KNOB>( _node->getKnobByName(name) );
     }
 
+    // the property set of a parameter instance, as a plug-in gets it
+    OfxPropertySetHandle properties(const std::string& param) const
+    {
+        OFX::Host::Param::Instance* p = NatronTestPlugin::ofxParam(_node, param);
+        OfxPropertySetHandle props = 0;
+
+        if ( !p || (NatronTestPlugin::parameterSuite()->paramGetPropertySet(p->getHandle(), &props) != kOfxStatOK) ) {
+            return 0;
+        }
+
+        return props;
+    }
+
     // a double property of a parameter instance, read through the property suite, as a plug-in does
     bool doubleProperty(const std::string& param,
                         const char* name,
                         int index,
                         double* value) const
     {
-        OFX::Host::Param::Instance* p = NatronTestPlugin::ofxParam(_node, param);
-        OfxPropertySetHandle props = 0;
+        OfxPropertySetHandle props = properties(param);
 
-        return p && (NatronTestPlugin::parameterSuite()->paramGetPropertySet(p->getHandle(), &props) == kOfxStatOK) &&
-               (NatronTestPlugin::propertySuite()->propGetDouble(props, name, index, value) == kOfxStatOK);
+        return props && (NatronTestPlugin::propertySuite()->propGetDouble(props, name, index, value) == kOfxStatOK);
+    }
+
+    // Sets all the values of a double (or integer, if isInt) property of a parameter instance in one call
+    // (propSetDoubleN or propSetIntN), as a plug-in does.
+    bool setProperty(const std::string& param,
+                     const char* name,
+                     const std::vector<double>& values,
+                     bool isInt) const
+    {
+        OfxPropertySetHandle props = properties(param);
+
+        if (!props) {
+            return false;
+        }
+        if (isInt) {
+            std::vector<int> ints( values.begin(), values.end() );
+
+            return NatronTestPlugin::propertySuite()->propSetIntN(props, name, (int)ints.size(), &ints[0]) == kOfxStatOK;
+        }
+
+        return NatronTestPlugin::propertySuite()->propSetDoubleN(props, name, (int)values.size(), &values[0]) == kOfxStatOK;
+    }
+
+    // a double (or integer, if isInt) property of a parameter instance, as a double; NaN if it can't be read
+    double property(const std::string& param,
+                    const char* name,
+                    int index,
+                    bool isInt) const
+    {
+        OfxPropertySetHandle props = properties(param);
+        double d = std::numeric_limits<double>::quiet_NaN();
+        int i = 0;
+
+        if (!props) {
+            return d;
+        }
+        if (isInt) {
+            return NatronTestPlugin::propertySuite()->propGetInt(props, name, index, &i) == kOfxStatOK ? i : d;
+        }
+        NatronTestPlugin::propertySuite()->propGetDouble(props, name, index, &d);
+
+        return d;
+    }
+
+    // A range, and a display range within it, for each of the parameters that share a knob (params, each one
+    // on nDims dimensions): parameter p, dimension i has the range [-2(10p+i+1), 2(100p+i+1)] and half of it
+    // as its display range, so that every value differs. The plug-in sets them in this order,
+    // then sets the range of the first parameter again: each parameter keeps its own range, both in the
+    // knob, whose dimensions keep their number, and in its OFX properties. Then the knob's range changes
+    // on a dimension of the second parameter (dimension 2 of a rectangle, its size's index 0; dimension 4 of
+    // a matrix, its second row's index 1).
+    void checkSharedKnobRanges(const std::string& knobName,
+                               const std::vector<std::string>& params,
+                               int nDims)
+    {
+        KnobIPtr k = _node->getKnobByName(knobName);
+        Knob<int>* isInt = dynamic_cast<Knob<int>*>( k.get() );
+        Knob<double>* isDouble = dynamic_cast<Knob<double>*>( k.get() );
+        const int nParams = (int)params.size();
+
+        ASSERT_TRUE(isInt || isDouble) << knobName;
+        ASSERT_EQ( nParams * nDims, k->getDimension() ) << knobName;
+        std::vector<std::vector<double> > mins(nParams), maxs(nParams), dmins(nParams), dmaxs(nParams);
+        for (int p = 0; p < nParams; ++p) {
+            for (int i = 0; i < nDims; ++i) {
+                mins[p].push_back( -2 * (10 * p + i + 1) );
+                maxs[p].push_back( 2 * (100 * p + i + 1) );
+                dmins[p].push_back(mins[p].back() / 2);
+                dmaxs[p].push_back(maxs[p].back() / 2);
+            }
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int p = 0; p < (pass == 0 ? nParams : 1); ++p) {
+                // kOfxParamPropMin/Max first: setting them resets the display range (ofxParam.h)
+                ASSERT_TRUE( setProperty(params[p], kOfxParamPropMin, mins[p], isInt) ) << params[p];
+                ASSERT_TRUE( setProperty(params[p], kOfxParamPropMax, maxs[p], isInt) ) << params[p];
+                ASSERT_TRUE( setProperty(params[p], kOfxParamPropDisplayMin, dmins[p], isInt) ) << params[p];
+                ASSERT_TRUE( setProperty(params[p], kOfxParamPropDisplayMax, dmaxs[p], isInt) ) << params[p];
+            }
+        }
+
+        const std::size_t knobDims = k->getDimension();
+        if (isInt) {
+            ASSERT_EQ( knobDims, isInt->getMinimums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isInt->getMaximums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isInt->getDisplayMinimums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isInt->getDisplayMaximums().size() ) << knobName;
+        } else {
+            ASSERT_EQ( knobDims, isDouble->getMinimums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isDouble->getMaximums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isDouble->getDisplayMinimums().size() ) << knobName;
+            ASSERT_EQ( knobDims, isDouble->getDisplayMaximums().size() ) << knobName;
+        }
+        for (int p = 0; p < nParams; ++p) {
+            for (int i = 0; i < nDims; ++i) {
+                const int dim = p * nDims + i;
+                const std::string where = params[p] + "[" + std::to_string(i) + "]";
+                if (isInt) {
+                    EXPECT_EQ( mins[p][i], isInt->getMinimum(dim) ) << where;
+                    EXPECT_EQ( maxs[p][i], isInt->getMaximum(dim) ) << where;
+                    EXPECT_EQ( dmins[p][i], isInt->getDisplayMinimum(dim) ) << where;
+                    EXPECT_EQ( dmaxs[p][i], isInt->getDisplayMaximum(dim) ) << where;
+                    // the value is clamped to the dimension's own range
+                    isInt->setValue(100000, ViewSpec::all(), dim);
+                    EXPECT_EQ( maxs[p][i], isInt->getValueAtTime(1., dim) ) << where;
+                    isInt->setValue(-100000, ViewSpec::all(), dim);
+                    EXPECT_EQ( mins[p][i], isInt->getValueAtTime(1., dim) ) << where;
+                } else {
+                    EXPECT_EQ( mins[p][i], isDouble->getMinimum(dim) ) << where;
+                    EXPECT_EQ( maxs[p][i], isDouble->getMaximum(dim) ) << where;
+                    EXPECT_EQ( dmins[p][i], isDouble->getDisplayMinimum(dim) ) << where;
+                    EXPECT_EQ( dmaxs[p][i], isDouble->getDisplayMaximum(dim) ) << where;
+                    isDouble->setValue(1e6, ViewSpec::all(), dim);
+                    EXPECT_EQ( maxs[p][i], isDouble->getValueAtTime(1., dim) ) << where;
+                    isDouble->setValue(-1e6, ViewSpec::all(), dim);
+                    EXPECT_EQ( mins[p][i], isDouble->getValueAtTime(1., dim) ) << where;
+                }
+                // the OFX properties of the parameter (the knob's changes go back to them) are its own
+                EXPECT_EQ( mins[p][i], property(params[p], kOfxParamPropMin, i, isInt) ) << where;
+                EXPECT_EQ( maxs[p][i], property(params[p], kOfxParamPropMax, i, isInt) ) << where;
+                EXPECT_EQ( dmins[p][i], property(params[p], kOfxParamPropDisplayMin, i, isInt) ) << where;
+                EXPECT_EQ( dmaxs[p][i], property(params[p], kOfxParamPropDisplayMax, i, isInt) ) << where;
+            }
+        }
+
+        // A change of the knob's range (from Python or the GUI) goes to the OFX properties of the parameter
+        // that owns the dimension, at its own index, and to no other parameter's.
+        const int p = 1, i = nDims - 2, dim = p * nDims + i;
+        const double newMin = -1000, newMax = 1000, newDMin = -500, newDMax = 500;
+        if (isInt) {
+            isInt->setMinimum(static_cast<int>(newMin), dim);
+            isInt->setMaximum(static_cast<int>(newMax), dim);
+            isInt->setDisplayMinimum(static_cast<int>(newDMin), dim);
+            isInt->setDisplayMaximum(static_cast<int>(newDMax), dim);
+        } else {
+            isDouble->setMinimum(newMin, dim);
+            isDouble->setMaximum(newMax, dim);
+            isDouble->setDisplayMinimum(newDMin, dim);
+            isDouble->setDisplayMaximum(newDMax, dim);
+        }
+        for (int q = 0; q < nParams; ++q) {
+            for (int j = 0; j < nDims; ++j) {
+                const bool changed = (q == p) && (j == i);
+                const std::string where = "knob change: " + params[q] + "[" + std::to_string(j) + "]";
+                EXPECT_EQ( changed ? newMin : mins[q][j], property(params[q], kOfxParamPropMin, j, isInt) ) << where;
+                EXPECT_EQ( changed ? newMax : maxs[q][j], property(params[q], kOfxParamPropMax, j, isInt) ) << where;
+                EXPECT_EQ( changed ? newDMin : dmins[q][j], property(params[q], kOfxParamPropDisplayMin, j, isInt) ) << where;
+                EXPECT_EQ( changed ? newDMax : dmaxs[q][j], property(params[q], kOfxParamPropDisplayMax, j, isInt) ) << where;
+            }
+        }
     }
 };
 } // anonymous namespace
@@ -190,4 +352,22 @@ TEST_F(OfxParamRangeTest, IntUnbounded)
     EXPECT_EQ( INT_MAX, k->getMaximum(0) );
     EXPECT_EQ( INT_MIN, k->getDisplayMinimum(0) );
     EXPECT_EQ( INT_MAX, k->getDisplayMaximum(0) );
+}
+
+// The position and the size of a Natron rectangle (kNatronOfxParamPropTypeRectangle) are the dimensions 0-1
+// and 2-3 of one knob, and the rows of a 3x3 matrix (kNatronOfxParamPropDoubleTypeMatrix3x3) the dimensions
+// 0-2, 3-5 and 6-8: the range and display range of each parameter go to its own dimensions (#2077). They
+// replaced the knob's whole range with the parameter's 2 (3) values: the last parameter's range went to the
+// first dimensions, and clamping a value of the others read past the end of the range.
+TEST_F(OfxParamRangeTest, SharedKnobs)
+{
+    if ( skipped() ) {
+        return;
+    }
+    for (const char* rect : { "intRect", "doubleRect" }) {
+        SCOPED_TRACE(rect);
+        checkSharedKnobRanges( rect, { std::string(rect) + "_position", std::string(rect) + "_size" }, 2 );
+    }
+    SCOPED_TRACE("matrix");
+    checkSharedKnobRanges( "matrix", { "matrix_row1", "matrix_row2", "matrix_row3" }, 3 );
 }

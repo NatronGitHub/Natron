@@ -80,6 +80,38 @@ struct OfxKeyFrames_compare
 
 typedef std::set<double, OfxKeyFrames_compare> OfxKeyFramesSet;
 
+// A parameter may own only some consecutive dimensions of its knob: the position and the size of a Natron
+// rectangle (kNatronOfxParamPropTypeRectangle) are the dimensions 0-1 and 2-3 of one knob, the rows of a
+// 3x3 matrix (kNatronOfxParamPropDoubleTypeMatrix3x3) the dimensions 0-2, 3-5 and 6-8. Its range and display
+// range set only its own dimensions, from first, and leave the others' alone (#2077).
+template <typename T>
+static void
+setKnobRange(Knob<T>& knob,
+             int first,
+             const std::vector<T>& mins,
+             const std::vector<T>& maxs)
+{
+    assert( mins.size() == maxs.size() && first + (int)mins.size() <= knob.getDimension() );
+    for (std::size_t i = 0; i < mins.size(); ++i) {
+        knob.setMinimum(mins[i], first + (int)i);
+        knob.setMaximum(maxs[i], first + (int)i);
+    }
+}
+
+template <typename T>
+static void
+setKnobDisplayRange(Knob<T>& knob,
+                    int first,
+                    const std::vector<T>& mins,
+                    const std::vector<T>& maxs)
+{
+    assert( mins.size() == maxs.size() && first + (int)mins.size() <= knob.getDimension() );
+    for (std::size_t i = 0; i < mins.size(); ++i) {
+        knob.setDisplayMinimum(mins[i], first + (int)i);
+        knob.setDisplayMaximum(maxs[i], first + (int)i);
+    }
+}
+
 static void
 getOfxKeyFrames(KnobI* knob,
                 OfxKeyFramesSet &keyframes,
@@ -391,6 +423,20 @@ OfxParamToKnob::getKnobDimensions(int* first,
     *count = knob ? knob->getDimension() : 0;
 }
 
+bool
+OfxParamToKnob::toOfxDimension(int* dimension) const
+{
+    int first, count;
+
+    getKnobDimensions(&first, &count);
+    if ( (*dimension < first) || (*dimension >= first + count) ) {
+        return false;
+    }
+    *dimension -= first;
+
+    return true;
+}
+
 // The knob that holds the value of a dimension: the master of a linked (slaved) dimension, recursively.
 static KnobIPtr
 getValueKnob(const KnobIPtr& knob,
@@ -659,6 +705,9 @@ OfxParamToKnob::onDisplayMinMaxChanged(double min,
 {
     DYNAMIC_PROPERTY_CHECK();
 
+    if ( !toOfxDimension(&index) ) {
+        return;
+    }
     OFX::Host::Param::Instance* param = getOfxParam();
     assert(param);
     if ( hasDoubleMinMaxProps() ) {
@@ -677,6 +726,9 @@ OfxParamToKnob::onMinMaxChanged(double min,
 {
     DYNAMIC_PROPERTY_CHECK();
 
+    if ( !toOfxDimension(&index) ) {
+        return;
+    }
     OFX::Host::Param::Instance* param = getOfxParam();
     assert(param);
     if ( hasDoubleMinMaxProps() ) {
@@ -3102,7 +3154,7 @@ OfxDouble2DInstance::setDisplayRange()
     if (!knob) {
         return;
     }
-    knob->setDisplayMinimumsAndMaximums(displayMins, displayMaxs);
+    setKnobDisplayRange(*knob, _startIndex, displayMins, displayMaxs);
 }
 
 void
@@ -3117,7 +3169,7 @@ OfxDouble2DInstance::setRange()
     if (!knob) {
         return;
     }
-    knob->setMinimumsAndMaximums(mins, maxs);
+    setKnobRange(*knob, _startIndex, mins, maxs);
 }
 
 KnobIPtr
@@ -3359,7 +3411,7 @@ OfxInteger2DInstance::setDisplayRange()
     if (!knob) {
         return;
     }
-    knob->setDisplayMinimumsAndMaximums(displayMins, displayMaxs);
+    setKnobDisplayRange(*knob, _startIndex, displayMins, displayMaxs);
 }
 
 void
@@ -3375,7 +3427,7 @@ OfxInteger2DInstance::setRange()
     if (!knob) {
         return;
     }
-    knob->setMinimumsAndMaximums(mins, maxs);
+    setKnobRange(*knob, _startIndex, mins, maxs);
 }
 
 void
@@ -3715,7 +3767,7 @@ OfxDouble3DInstance::setDisplayRange()
     if (!knob) {
         return;
     }
-    knob->setDisplayMinimumsAndMaximums(displayMins, displayMaxs);
+    setKnobDisplayRange(*knob, _startIndex, displayMins, displayMaxs);
 }
 
 void
@@ -3730,7 +3782,7 @@ OfxDouble3DInstance::setRange()
     if (!knob) {
         return;
     }
-    knob->setMinimumsAndMaximums(mins, maxs);
+    setKnobRange(*knob, _startIndex, mins, maxs);
 }
 
 void
