@@ -513,21 +513,8 @@ if __name__ == "__main__":
 
 
 def run_renderer(cmd, env):
-    """Runs NatronRenderer, prints its output.
-
-    Returns:
-      True if it exited with status 0.
-    """
-    status, output = natronrunner.run(cmd, env, TIMEOUT)
-    sys.stdout.write(output)
-    if status is None:
-        print("FAILED: timeout")
-        return False
-    print("exit status %d" % status)
-    if status != 0:
-        print("FAILED: the exit status should be 0")
-        return False
-    return True
+    """Runs NatronRenderer (natronrunner.run_ok()); returns True if it exited with status 0."""
+    return natronrunner.run_ok(cmd, env, TIMEOUT) is not None
 
 
 def _write(path, contents):

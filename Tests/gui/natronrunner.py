@@ -162,6 +162,24 @@ def run(cmd, env, timeout, stdin=None):
     return status, out.decode(errors="replace").replace("\r\n", "\n")
 
 
+def run_ok(cmd, env, timeout):
+    """Runs cmd with run(), prints its output, and checks that it exits with status 0.
+
+    Returns:
+      The output, or None (with the reason printed) after a timeout or another exit status.
+    """
+    status, output = run(cmd, env, timeout)
+    sys.stdout.write(output)
+    if status is None:
+        print("FAILED: timeout")
+        return None
+    print("exit status %d" % status)
+    if status != 0:
+        print("FAILED: the exit status should be 0")
+        return None
+    return output
+
+
 def write_png(path, width=320, height=240):
     """Writes an 8-bit RGB test image: a colour gradient with a white square."""
     rows = []
