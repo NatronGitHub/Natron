@@ -183,12 +183,8 @@ struct ComponentsNeeded
 // Each case also renders the node: the cases that don't fail must render (a positive control).
 TEST_F(OfxClipComponentsView, GetClipComponentsStatus)
 {
-    for ( const char* id : { kClipComponentsViewPluginID, kNatronTestPluginGenerator } ) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return;
-        }
+    if ( !NatronTestPlugin::requireTestPlugins({ kClipComponentsViewPluginID, kNatronTestPluginGenerator }) ) {
+        return;
     }
     struct Case
     {

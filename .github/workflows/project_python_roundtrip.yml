@@ -101,12 +101,12 @@ jobs:
         echo "RENDERER=${GITHUB_WORKSPACE}/natron/NatronRenderer" >> "${GITHUB_ENV}"
         echo "OCIO=${GITHUB_WORKSPACE}/natron/Resources/OpenColorIO-Configs/blender/config.ocio" >> "${GITHUB_ENV}"
         # the system libraries that the archive doesn't bundle (INSTALL_LINUX.md), as
-        # tools/docker/natron-test.sh installs them in Rocky Linux; most are on the runner already
+        # tools/docker/natron-test.sh installs them in Rocky Linux; most are on the runner already.
+        # Not the xcb extension, xcb-util and xkbcommon libraries, which the archive bundles (#2024).
         sudo apt-get -qq update
         sudo apt-get -qq install -y --no-install-recommends libgl1 libegl1 libopengl0 libglx0 \
           libx11-6 libx11-xcb1 libxext6 libxrender1 libxi6 libxfixes3 libxrandr2 libxcursor1 libxinerama1 \
-          libxcomposite1 libxdamage1 libxtst6 libsm6 libice6 libxcb1 libxcb-icccm4 libxcb-image0 \
-          libxcb-keysyms1 libxcb-render-util0 libxkbcommon0 libxkbcommon-x11-0 libasound2t64 \
+          libxcomposite1 libxdamage1 libxtst6 libsm6 libice6 libxcb1 libasound2t64 \
           libgomp1 fontconfig fonts-dejavu-core > /dev/null
 
     - name: Download the Windows package
@@ -156,10 +156,7 @@ jobs:
         for p in Spaceship:Natron_2.3.12_Spaceship:Natron_project/Sources BayMax:Natron_2.3.12_BayMax:Robot; do
           IFS=: read -r dir name src <<< "$p"
           zip="assets/$name.zip"
-          if ! python -m zipfile -t "$zip" > /dev/null 2>&1; then
-            rm -f "$zip"
-            curl -fsSL --retry 3 --max-time 1800 -o "$zip" "https://downloads.sourceforge.net/project/natron/Examples/$name.zip" || rm -f "$zip"
-          fi
+          bash Natron/tools/utils/fetch_natron_examples.sh assets "$name.zip" || true
           if [ -f "$zip" ] && python -m zipfile -e "$zip" "Natron-Tests/$dir" && mv "Natron-Tests/$dir/$name/$src" "Natron-Tests/$dir/"; then
             echo "$dir: $(basename "$src") extracted"
           else

@@ -121,17 +121,22 @@ covers the engine (curves, LUTs, images, caches, hashing, knobs and
 expressions, rendering and its threads, tracking, projects, the Python API)
 and the OpenFX host (one ``Ofx*_Test.cpp`` per area). Before every push, build
 locally and run the tests that cover your change (``ctest -R`` or
-``--gtest_filter``); the CI runs the whole suite (see :doc:`github-builds`). When you fix
-a bug that is unit-testable — anything in the color, image, curve, hashing or
-geometry code — add a regression test. Rendering and GUI behavior are harder to
-unit-test: GUI behaviour can be tested by a GUI test script in ``Tests/gui/``, run by
-``Natron --test`` (see :ref:`guiTests`; ``ctest -L gui`` runs them); otherwise, describe your
-manual test steps in the pull request.
+``--gtest_filter``); the CI runs the whole suite (see :doc:`github-builds`). GUI
+behaviour can be tested by a GUI test script in ``Tests/gui/``, run by ``Natron --test``
+(see :ref:`guiTests`; ``ctest -L gui`` runs them); when a bug can't be tested
+automatically, describe your manual test steps in the pull request.
 
-The paragraph above describes the current layout. The test rules, including
-the ``Tests/functional/`` and ``Tests/regression/`` layout that #2052 is
-introducing, how a test is documented, and when one may be removed or fused,
+This describes the current layout. The test rules, including the regression test that
+every bug fix needs, the ``Tests/functional/`` and ``Tests/regression/`` layout that
+#2052 is introducing, how a test is documented, and when one may be removed or fused,
 are in :doc:`guidelines`, "Tests".
+
+Before writing a helper in a test, look in the shared ones: ``Tests/TestUtils.h``
+(skipping a test or a part of it, the plug-ins it needs, creating nodes, destroying
+them and resetting the project when the test ends, a small project format, reading and
+writing files, a deadlock watchdog, a joining thread, OpenGL rendering) and
+``Tests/OfxTestPlugin.h`` (the test plug-ins: whether they are loaded, their counters,
+rendering a frame or a sequence).
 
 Two changes deserve special care because they can silently break users:
 
@@ -189,6 +194,19 @@ version: two test runs at the same time would rewrite each other's (#1569).
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
 Linux CI job does (#1505). Only two ``ctest`` runs in the same build tree at the same time
 share ``<build>/Tests/tests-cache``.
+
+OSMesa renders
+~~~~~~~~~~~~~~
+
+``ShadertoyOSMesaTest.*`` (``Tests/ShadertoyOSMesa_Test.cpp``) renders fixed shaders with
+openfx-misc's Shadertoy on the CPU, through OSMesa (llvmpipe, and softpipe if it can be
+selected), and compares them with ``Tests/data/osmesa/*.pfm`` (largest difference 0.001). This
+is what tests an OSMesa, Mesa or LLVM upgrade of the packages. The tests are skipped without
+Shadertoy or with a Shadertoy built without OSMesa (as in ``ci.yml``), and fail instead with
+``NATRON_TESTS_REQUIRE_OSMESA=1``, which ``tools/jenkins/common.sh`` sets for the release
+builds. After an intended change of the renders (never to hide an OSMesa regression), write new
+ones with ``NATRON_TESTS_OSMESA_OUTPUT_DIR=<dir> Tests --gtest_filter='ShadertoyOSMesaTest.*'``,
+look at them, and copy them to ``Tests/data/osmesa/``.
 
 Debugging and profiling
 -----------------------

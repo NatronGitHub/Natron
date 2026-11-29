@@ -2006,14 +2006,6 @@ OfxEffectInstance::getRegionOfDefinition(U64 /*hash*/,
         if ( !succeeded(stat) || inputRoDFailure.failed() ) {
             return eStatusFailed;
         }
-
-        /// This code is not needed since getRegionOfDefinitionAction in HostSupport does it for us
-        /// plus it is horribly slow (don't know why)
-//        if (stat == kOfxStatReplyDefault) {
-//            calcDefaultRegionOfDefinition(hash, time, scale, view, rod);
-//
-//            return eStatusReplyDefault;
-//        }
     }
 
 

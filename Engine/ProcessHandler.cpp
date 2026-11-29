@@ -384,8 +384,6 @@ ProcessInputChannel::onInputChannelMessageReceived()
         std::cerr << "Error: Unable to interpret message: " << str.toStdString() << std::endl;
         throw std::runtime_error("ProcessInputChannel::onInputChannelMessageReceived() received erroneous message");
     }
-
-    return false;
 }
 
 void
@@ -446,7 +444,6 @@ void
 ProcessInputChannel::initialize()
 {
     _backgroundOutputPipe = new QLocalSocket();
-    QObject::connect( _backgroundOutputPipe, SIGNAL(connected()), this, SLOT(onOutputPipeConnectionMade()) );
     _backgroundOutputPipe->connectToServer(_mainProcessServerName, QLocalSocket::ReadWrite);
     std::cout << "Attempting connection to " << _mainProcessServerName.toStdString() << std::endl;
 
@@ -485,6 +482,8 @@ ProcessInputChannel::initialize()
     if ( !_backgroundOutputPipe->waitForConnected(5000) ) { //< blocking, we wait for the server to respond
         std::cout << "WARNING: The GUI application failed to respond, canceling this process will not be possible"
             " unless it finishes or you kill it." << std::endl;
+    } else {
+        qDebug() << "The output channel was successfully created and connected.";
     }
     // sent now: the main process answers it by connecting to the server
     writeToOutputChannel( QString::fromUtf8(kBgProcessServerCreatedShort) + tmpFileName );
@@ -496,12 +495,6 @@ ProcessInputChannel::initialize()
         _backgroundInputPipe = _backgroundIPCServer->nextPendingConnection();
     }
 } // ProcessInputChannel::initialize
-
-void
-ProcessInputChannel::onOutputPipeConnectionMade()
-{
-    qDebug() << "The output channel was successfully created and connected.";
-}
 
 NATRON_NAMESPACE_EXIT
 

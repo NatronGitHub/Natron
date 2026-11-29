@@ -56,36 +56,8 @@ namespace {
 bool
 canRunTest()
 {
-    for (const char* id : { kNatronTestPluginGenerator, kNatronTestPluginMultiPAR }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginMultiPAR });
 }
-
-// A small project format, so that the renders are quick; the project is reset at the end
-struct SmallProject
-{
-    ProjectPtr project;
-
-    SmallProject()
-        : project( appPTR->getTopLevelInstance()->getProject() )
-    {
-        project->reset(false, true);
-        // setOrAddProjectFormat() only changes the format if it may be auto-set, a user setting
-        project->setAutoSetProjectFormatEnabled(true);
-        project->setOrAddProjectFormat( Format(0, 0, 16, 16, "NodeTreeHash", 1.) );
-    }
-
-    ~SmallProject()
-    {
-        project->reset(false, true);
-    }
-};
 
 // A copy of node made from its serialization, as NodeGraphPrivate::pasteNode() makes it
 NodePtr
@@ -133,7 +105,7 @@ TEST(NodeTreeHash, PastedNodes)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("NodeTreeHash");
     NatronTest::NodeScope scope;
     AppInstancePtr app = appPTR->getTopLevelInstance();
     const NodePtr generator = scope.create(kNatronTestPluginGenerator);
@@ -161,7 +133,7 @@ TEST(NodeTreeHash, PyPlugInstance)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("NodeTreeHash");
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');

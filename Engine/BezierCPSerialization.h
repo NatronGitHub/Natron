@@ -91,81 +91,53 @@ void
 BezierCP::load(Archive & ar,
                const unsigned int version)
 {
-    bool createdDuringToRC2Or3 = appPTR->wasProjectCreatedDuringRC2Or3();
+    ar & ::boost::serialization::make_nvp("X", _imp->x);
+    Curve xCurve;
+    ar & ::boost::serialization::make_nvp("X_animation", xCurve);
+    _imp->curveX->clone(xCurve);
 
-    if ( (version >= BEZIER_CP_FIX_BUG_CURVE_POINTER) || !createdDuringToRC2Or3 ) {
-        ar & ::boost::serialization::make_nvp("X", _imp->x);
-        Curve xCurve;
-        ar & ::boost::serialization::make_nvp("X_animation", xCurve);
-        _imp->curveX->clone(xCurve);
-
-        if (version < BEZIER_CP_FIX_BUG_CURVE_POINTER) {
-            Curve curveBug;
-            ar & ::boost::serialization::make_nvp("Y", curveBug);
-        } else {
-            ar & ::boost::serialization::make_nvp("Y", _imp->y);
-        }
-
-        Curve yCurve;
-        ar & ::boost::serialization::make_nvp("Y_animation", yCurve);
-        _imp->curveY->clone(yCurve);
-
-        ar & ::boost::serialization::make_nvp("Left_X", _imp->leftX);
-        Curve leftCurveX, leftCurveY, rightCurveX, rightCurveY;
-        ar & ::boost::serialization::make_nvp("Left_X_animation", leftCurveX);
-        ar & ::boost::serialization::make_nvp("Left_Y", _imp->leftY);
-        ar & ::boost::serialization::make_nvp("Left_Y_animation", leftCurveY);
-        ar & ::boost::serialization::make_nvp("Right_X", _imp->rightX);
-        ar & ::boost::serialization::make_nvp("Right_X_animation", rightCurveX);
-        ar & ::boost::serialization::make_nvp("Right_Y", _imp->rightY);
-        ar & ::boost::serialization::make_nvp("Right_Y_animation", rightCurveY);
-
-        _imp->curveLeftBezierX->clone(leftCurveX);
-        _imp->curveLeftBezierY->clone(leftCurveY);
-        _imp->curveRightBezierX->clone(rightCurveX);
-        _imp->curveRightBezierY->clone(rightCurveY);
-
-        if (version >= BEZIER_CP_ADD_BROKEN) {
-            ar & ::boost::serialization::make_nvp("Broken", _imp->broken);
-        } else {
-            // For older projects, infer if the tangents are broken.
-            // Fixes https://github.com/NatronGitHub/Natron/issues/202
-
-            // The vector between the two bezier points
-            double vx = _imp->rightX - _imp->leftX;
-            double vy = _imp->rightY - _imp->leftY;
-            double v = std::sqrt(vx * vx + vy *vy);
-            // The normal vector
-            double nx = vy / v;
-            double ny = -vx / v;
-            // The (signed) distance from the position to the segment
-            double d = nx * (_imp->x - _imp->leftX) + ny * (_imp->y - _imp->leftY);
-            _imp->broken = (std::abs(d) < 1e-4);
-        }
-    } else {
-        ar & ::boost::serialization::make_nvp("X", _imp->x);
-        CurvePtr xCurve, yCurve, leftCurveX, leftCurveY, rightCurveX, rightCurveY;
-        ar & ::boost::serialization::make_nvp("X_animation", xCurve);
-        _imp->curveX->clone(*xCurve);
-
-        CurvePtr curveBug;
+    if (version < BEZIER_CP_FIX_BUG_CURVE_POINTER) {
+        Curve curveBug;
         ar & ::boost::serialization::make_nvp("Y", curveBug);
-        ar & ::boost::serialization::make_nvp("Y_animation", yCurve);
-        _imp->curveY->clone(*yCurve);
+    } else {
+        ar & ::boost::serialization::make_nvp("Y", _imp->y);
+    }
 
-        ar & ::boost::serialization::make_nvp("Left_X", _imp->leftX);
-        ar & ::boost::serialization::make_nvp("Left_X_animation", leftCurveX);
-        ar & ::boost::serialization::make_nvp("Left_Y", _imp->leftY);
-        ar & ::boost::serialization::make_nvp("Left_Y_animation", leftCurveY);
-        ar & ::boost::serialization::make_nvp("Right_X", _imp->rightX);
-        ar & ::boost::serialization::make_nvp("Right_X_animation", rightCurveX);
-        ar & ::boost::serialization::make_nvp("Right_Y", _imp->rightY);
-        ar & ::boost::serialization::make_nvp("Right_Y_animation", rightCurveY);
+    Curve yCurve;
+    ar & ::boost::serialization::make_nvp("Y_animation", yCurve);
+    _imp->curveY->clone(yCurve);
 
-        _imp->curveLeftBezierX->clone(*leftCurveX);
-        _imp->curveLeftBezierY->clone(*leftCurveY);
-        _imp->curveRightBezierX->clone(*rightCurveX);
-        _imp->curveRightBezierY->clone(*rightCurveY);
+    ar & ::boost::serialization::make_nvp("Left_X", _imp->leftX);
+    Curve leftCurveX, leftCurveY, rightCurveX, rightCurveY;
+    ar & ::boost::serialization::make_nvp("Left_X_animation", leftCurveX);
+    ar & ::boost::serialization::make_nvp("Left_Y", _imp->leftY);
+    ar & ::boost::serialization::make_nvp("Left_Y_animation", leftCurveY);
+    ar & ::boost::serialization::make_nvp("Right_X", _imp->rightX);
+    ar & ::boost::serialization::make_nvp("Right_X_animation", rightCurveX);
+    ar & ::boost::serialization::make_nvp("Right_Y", _imp->rightY);
+    ar & ::boost::serialization::make_nvp("Right_Y_animation", rightCurveY);
+
+    _imp->curveLeftBezierX->clone(leftCurveX);
+    _imp->curveLeftBezierY->clone(leftCurveY);
+    _imp->curveRightBezierX->clone(rightCurveX);
+    _imp->curveRightBezierY->clone(rightCurveY);
+
+    if (version >= BEZIER_CP_ADD_BROKEN) {
+        ar & ::boost::serialization::make_nvp("Broken", _imp->broken);
+    } else {
+        // For older projects, infer if the tangents are broken.
+        // Fixes https://github.com/NatronGitHub/Natron/issues/202
+
+        // The vector between the two bezier points
+        double vx = _imp->rightX - _imp->leftX;
+        double vy = _imp->rightY - _imp->leftY;
+        double v = std::sqrt(vx * vx + vy *vy);
+        // The normal vector
+        double nx = vy / v;
+        double ny = -vx / v;
+        // The (signed) distance from the position to the segment
+        double d = nx * (_imp->x - _imp->leftX) + ny * (_imp->y - _imp->leftY);
+        _imp->broken = (std::abs(d) < 1e-4);
     }
     if ( (version >= BEZIER_CP_INTRODUCES_OFFSET) && (version < BEZIER_CP_REMOVE_OFFSET) ) {
         int offsetTime;

@@ -709,10 +709,9 @@ public:
 
     void setNodeRequestThreadLocal(const NodeFrameRequestPtr & nodeRequest);
 
-    void setParallelRenderArgsTLS(const ParallelRenderArgsPtr & args);
-
     /**
-     *@returns whether the effect was flagged with canSetValue = true or false
+     * @brief Removes the render args that the last setParallelRenderArgsTLS() call set on this thread (and those of
+     * the RotoPaint nodes they list).
      **/
     void invalidateParallelRenderArgsTLS();
 
