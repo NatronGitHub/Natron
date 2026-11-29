@@ -45,6 +45,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <string>
 #include <thread>
@@ -273,6 +274,36 @@ TEST(NodeGroup, ExportedPyPlugKeepsUsePointInteract)
                                              "    param.setUsePointInteract(True)\n");
     EXPECT_TRUE( output.contains(create) ) << output.toStdString();
     EXPECT_EQ( 1, output.count( QString::fromUtf8("setUsePointInteract") ) ) << output.toStdString();
+
+    groupNode->destroyNode(true, false);
+}
+
+// The PyPlug export writes an infinite parameter range as float("inf"): it wrote "inf", which a PyPlug (a module of
+// its own, without the "from math import *" of __main__) doesn't define, so the exported PyPlug didn't load
+// (NameError). Found by the week review of 2026-11-29 (#2078).
+TEST(NodeGroup, ExportedPyPlugWritesInfiniteRangeAsFloat)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, app->getProject(), kNoInitialNodes);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+
+    KnobPagePtr page = group->getOrCreateUserPageKnob();
+    KnobDoublePtr unbounded = group->createDoubleKnob("unbounded", "Unbounded", 1);
+    ASSERT_TRUE(page && unbounded);
+    page->addKnob(unbounded);
+    unbounded->setMinimum( -std::numeric_limits<double>::infinity() );
+    unbounded->setMaximum( std::numeric_limits<double>::infinity() );
+
+    QString output;
+    group->exportGroupToPython( QString::fromUtf8("fr.inria.test.Unbounded"), QString::fromUtf8("Unbounded"), QString(),
+                                QString(), QString::fromUtf8("Other"), 1, output );
+    EXPECT_TRUE( output.contains( QString::fromUtf8("param.setMinimum(-float(\"inf\"), 0)") ) ) << output.toStdString();
+    EXPECT_TRUE( output.contains( QString::fromUtf8("param.setMaximum(float(\"inf\"), 0)") ) ) << output.toStdString();
+    EXPECT_FALSE( output.contains( QString::fromUtf8("(inf,") ) || output.contains( QString::fromUtf8("(-inf,") ) ) << output.toStdString();
 
     groupNode->destroyNode(true, false);
 }

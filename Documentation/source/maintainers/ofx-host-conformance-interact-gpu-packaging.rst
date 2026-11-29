@@ -319,8 +319,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G7
      - `ofxGPURender.h:199-282 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L199-L282>`__ clipLoadTexture: format honoured, Output clip binds the render target (may be done before Render), region clipped to RoD / default RoI; returns Failed (black), ErrBadHandle, ErrMemory
      - MUST
-     - ofxhIE:4182-4223 -> ``OfxClipInstance::loadTexture`` (OfxClipInstance.cpp:703-719) via the clipGetImage path; output FBO bound before render (EffectInstance.cpp:2650). Every failure returns kOfxStatFailed (ofxhIE:4205-4209): kOfxStatErrMemory is never returned. HostSupport now returns kOfxStatErrMemory for a ``std::bad_alloc`` in clipLoadTexture. Still open: Natron's OpenGL texture path reports an OpenGL out-of-memory as a NULL texture (kOfxStatFailed), not as a ``std::bad_alloc``.
-     - PARTIAL (HostSupport part fixed by `NatronGitHub/openfx#202 <https://github.com/NatronGitHub/openfx/pull/202>`__, in libs/OpenFX since `#1507 <https://github.com/NatronGitHub/Natron/pull/1507>`__)
+     - ofxhIE:4182-4223 -> ``OfxClipInstance::loadTexture`` (OfxClipInstance.cpp:703-719) via the clipGetImage path; output FBO bound before render (EffectInstance.cpp:2650). Every failure returns kOfxStatFailed (ofxhIE:4205-4209): kOfxStatErrMemory is never returned. HostSupport now returns kOfxStatErrMemory for a ``std::bad_alloc`` in clipLoadTexture. Natron's OpenGL texture path reported an OpenGL out-of-memory as a NULL texture (kOfxStatFailed), not as a ``std::bad_alloc``. Fixed (re-checked at Natron 36bea8ea4): ``EffectInstance::convertRAMImageToOpenGLTexture()`` throws ``OpenGLTextureAllocationError`` (a ``std::bad_alloc``) when the texture can't be made (larger than ``GL_MAX_TEXTURE_SIZE``, a PBO that can't be mapped, ``GL_OUT_OF_MEMORY``), so clipLoadTexture returns kOfxStatErrMemory and the frame is rendered again on the CPU (`#1945 <https://github.com/NatronGitHub/Natron/issues/1945>`__, test ``Tests/OpenGLRenderFailed_Test.cpp``). The remaining kOfxStatFailed returns (no image at that time, a NaN time) are the spec's "could not be loaded".
+     - OK (HostSupport part fixed by `NatronGitHub/openfx#202 <https://github.com/NatronGitHub/openfx/pull/202>`__, in libs/OpenFX since `#1507 <https://github.com/NatronGitHub/Natron/pull/1507>`__; Natron part by `#1977 <https://github.com/NatronGitHub/Natron/pull/1977>`__)
 
        Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - G8
@@ -355,8 +355,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G13
      - `ofxGPURender.h:546-617 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L546-L617>`__ CUDA: host descriptor kOfxImageEffectPropCudaRenderSupported / CudaStreamSupported RO, "false" when unsupported; CudaEnabled MAY; CudaStream "will only be set if the host and plug-in both support CUDA streams"
      - DEFAULT / MUST
-     - Host "false" for both (ofxhIE:4716-4717; Natron never sets them). CudaEnabled = 0 in render args. kOfxImageEffectPropCudaStream is declared (NULL) in every Render/Begin/End inArgs (ofxhIE:1480 and the Begin/End lists) although streams are unsupported.
-     - PARTIAL (spec-only)
+     - Host "false" for both (ofxhIE:4716-4717; Natron never sets them). CudaEnabled = 0 in render args. kOfxImageEffectPropCudaStream is declared (NULL) in every Render/Begin/End inArgs (ofxhIE:1480 and the Begin/End lists) although streams are unsupported. Fixed: HostSupport adds it only in a CUDA ``GPURenderScope`` with a stream, when the host and the plug-in both support streams (``cudaStreamsSupported()``); Natron has no CUDA renders, so it is never set.
+     - OK (fixed by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__, in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__)
 
        Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - G14
@@ -570,11 +570,11 @@ Spec-only
 
 17. **G2 PARTIAL: kOfxOpenGLPropPixelDepth is never consulted** (``isOpenGLPixelDepthSupported`` unused; output textures always float, OfxClipInstance.cpp:1046). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
-18. **G7 PARTIAL: clipLoadTexture never returns kOfxStatErrMemory** (all failures -> kOfxStatFailed, ofxhIE:4205-4209). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+18. **G7 PARTIAL: clipLoadTexture never returns kOfxStatErrMemory** (all failures -> kOfxStatFailed, ofxhIE:4205-4209). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `NatronGitHub/openfx#202 <https://github.com/NatronGitHub/openfx/pull/202>`__ (HostSupport) and `#1977 <https://github.com/NatronGitHub/Natron/pull/1977>`__ (an OpenGL texture that can't be made is a ``std::bad_alloc``).
 
 19. **G5 PARTIAL: a plug-in with kOfxImageEffectPropCPURenderSupported "false" and no OpenGL** (CUDA/Metal/OpenCL only) is still rendered on the CPU (OfxHost.cpp:359-372). `#1106 <https://github.com/NatronGitHub/Natron/issues/1106>`__. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
-20. **G13 PARTIAL: kOfxImageEffectPropCudaStream is present (NULL) in Render/Begin/EndSequenceRender inArgs** although "This property will only be set if the host and plug-in both support CUDA streams" (ofxhIE:1480 and the Begin/End lists). `#1145 <https://github.com/NatronGitHub/Natron/issues/1145>`__. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+20. **G13 (fixed): kOfxImageEffectPropCudaStream was present (NULL) in Render/Begin/EndSequenceRender inArgs** although "This property will only be set if the host and plug-in both support CUDA streams" (ofxhIE:1480 and the Begin/End lists). `#1145 <https://github.com/NatronGitHub/Natron/issues/1145>`__. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__ (in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__).
 
 21. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3630-3637); Natron offers kOfxInteractPropScreenPixelRatio as an extension. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
@@ -599,9 +599,9 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the `#1349 <https://github.com/N
    * - verdict
      - count
    * - OK
-     - 42
+     - 44
    * - PARTIAL
-     - 13
+     - 11
    * - WRONG
      - 5
    * - MISSING

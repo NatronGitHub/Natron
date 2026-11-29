@@ -12,7 +12,7 @@ pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}"
 pkgver=1.0
 # Bump pkgrel with every change of Natron.iss (and of the other sources): the package repository
 # and its CI cache only pick up a new Setup.exe through a new pkgrel.
-pkgrel=9
+pkgrel=10
 pkgdesc="Natron Inno Setup"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -43,7 +43,19 @@ build() {
   if [[ ${CARCH} == aarch64 ]]; then
     _natron_arch=arm64
   fi
-  MSYS2_ARG_CONV_EXCL='/D' /c/Program\ Files\ \(x86\)/Inno\ Setup\ 6/ISCC.exe "/DNatronArch=${_natron_arch}" Natron.iss
+  # ISCC: NATRON_ISCC (set by build_pacman_repo.yml), else the newest "Inno Setup */ISCC.exe"
+  local _iscc
+  if [[ -n ${NATRON_ISCC:-} ]]; then
+    _iscc=$(cygpath -u "${NATRON_ISCC}")
+  else
+    _iscc=$(ls -d /c/Program\ Files\ \(x86\)/Inno\ Setup\ */ISCC.exe /c/Program\ Files/Inno\ Setup\ */ISCC.exe 2>/dev/null | sort -V | tail -1)
+  fi
+  if [[ -z ${_iscc} || ! -x ${_iscc} ]]; then
+    echo "Error: Inno Setup's ISCC.exe not found (NATRON_ISCC, Program Files/Inno Setup */)"
+    return 1
+  fi
+  echo "ISCC: ${_iscc}"
+  MSYS2_ARG_CONV_EXCL='/D' "${_iscc}" "/DNatronArch=${_natron_arch}" Natron.iss
 }
 
 package() {

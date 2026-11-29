@@ -17,16 +17,15 @@
 # along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
 # ***** END LICENSE BLOCK *****
 #
-# Build packages and installer for Windows
+# Build the two Windows downloads: the portable zip, which users unzip and run in place, and the
+# installer, <name>-Setup.exe
 #
-# Options:
-# DISABLE_BREAKPAD=1: Disable automatic crash report
 
 set -e # Exit immediately if a command exits with a non-zero status
 set -u # Treat unset variables as an error when substituting.
 #set -x # Print commands and their arguments as they are executed.
 
-echo "*** Windows installer..."
+echo "*** Windows portable zip and installer..."
 
 source common.sh
 source manageBuildOptions.sh
@@ -49,39 +48,16 @@ env MINGW_PREFIX="$SDK_HOME" TMP_BINARIES_PATH="$TMP_BINARIES_PATH" PYVER="$PYVE
 
 source dllVersions.sh
 
-# Pretty architecture/platform identifier (used for breakpad symbol files)
-if [ "$ARCH" = "x86_64" ]; then
-    PKGOS_BITS="${PKGOS}-x86_${BITS}bit"
-else
-    PKGOS_BITS="${PKGOS}-${WIN_ARCH}"
-fi
-
 if [ -z "${NATRON_BUILD_CONFIG:-}" ]; then
     echo "NATRON_BUILD_CONFIG empty"
     exit 1
 fi
-
-DUMP_SYMS="$SDK_HOME/bin/natron_dump_syms_dwarf.exe"
 
 # Qt modules that are GPL-3 only (no LGPL), left out of COMMERCIAL builds with their PySide modules
 # (QtCharts.pyd, ...) and the Qt plug-ins that link them; genDllVersions.sh doesn't bundle their
 # DLLs. check-commercial-bundle.sh (is_gpl_lib) rejects the same modules. GPL builds keep them.
 QT_GPL_LIBS=( Charts DataVisualization NetworkAuth Designer VirtualKeyboard Quick3D Bodymovin )
 
-dump_syms_safe() {
-    if [ $# != 2 ]; then
-        echo "Usage: dump_syms_safe <bin> <output>"
-        exit 1
-    fi
-    dumpfail=0
-    echo "*** dumping syms from $1"
-    "$DUMP_SYMS" "$1" > "$2" || dumpfail=1
-    if [ $dumpfail = 1 ]; then
-        echo "Error: $DUMP_SYMS failed on $1"
-        rm "$2"
-    fi
-    echo "*** dumping syms from $1... done!"
-}
 
 
 if [ -d "${BUILD_ARCHIVE_DIRECTORY}" ]; then
@@ -89,13 +65,10 @@ if [ -d "${BUILD_ARCHIVE_DIRECTORY}" ]; then
 fi
 
 mkdir -p "${BUILD_ARCHIVE_DIRECTORY}"
-# the list of bundled DLLs, for comparing installers
+# the list of bundled DLLs, for comparing packages
 cp dllVersions.txt "${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-dlls.txt"
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    mkdir "${BUILD_ARCHIVE_DIRECTORY}/symbols"
-fi
 
-# If we are in DEBUG_SYMBOLS mode there might already be deployed installer, remove them
+# If we are in DEBUG_SYMBOLS mode there might already be deployed portable trees, remove them
 if [ ! -z "$DEBUG_SCRIPTS" ]; then
     (cd "${TMP_BINARIES_PATH}" ; find . -type d -name 'Natron-*' -exec rm -rf {} \;) || true
 fi
@@ -103,19 +76,29 @@ fi
 
 mkdir -p "${TMP_PORTABLE_DIR}"
 
+# Everything goes into the portable tree ${TMP_PORTABLE_DIR}, from which the two Windows downloads
+# are made (#1498): the portable zip (the tree's contents at the zip's root, no Setup.exe in it),
+# which runs from wherever it is unzipped, so the tree must hold everything Natron needs at run
+# time and rely on nothing in the registry or on PATH; and the installer, Inno Setup's
+# <name>-Setup.exe, a download of its own that has the files compressed in it (Natron.iss, built
+# with NatronSource). The Qt Installer Framework installers are retired (#1133).
 
-# tag symbols we want to keep with 'release'
-VERSION_TAG="${CURRENT_DATE}"
-if [ "${NATRON_BUILD_CONFIG}" = "RELEASE" ] || [ "${NATRON_BUILD_CONFIG}" = "STABLE" ]; then
-    BPAD_TAG="-release"
-    VERSION_TAG="$NATRON_VERSION_FULL"
+# make sure we have mt (to embed the plug-in manifests) and Inno Setup's compiler (ISCC.exe, an x86
+# program, which also runs emulated on ARM64): NATRON_ISCC (set by build_installer.yml), ISCC.exe on
+# PATH, or the newest "Inno Setup */ISCC.exe" in Program Files
+ISCC_BIN="${NATRON_ISCC:+$(cygpath -u "${NATRON_ISCC}")}"
+if [ -z "${ISCC_BIN}" ]; then
+    ISCC_BIN="$(command -v ISCC.exe || true)"
 fi
-
-# Everything goes into the portable tree ${TMP_PORTABLE_DIR}, which is zipped with Inno Setup's
-# Setup.exe: Setup.exe installs from the unzipped tree (Natron.iss, "external" files). The Qt
-# Installer Framework installers and their packages/ tree are retired (#1133).
-
-# make sure we have mt (to embed the plug-in manifests) and the Inno Setup installer
+if [ -z "${ISCC_BIN}" ]; then
+    ISCC_BIN="$(ls -d "/c/Program Files (x86)"/Inno\ Setup\ */ISCC.exe "/c/Program Files"/Inno\ Setup\ */ISCC.exe 2>/dev/null | sort -V | tail -1 || true)"
+fi
+if [ -z "${ISCC_BIN}" ] || [ ! -x "${ISCC_BIN}" ]; then
+    echo "Error: Inno Setup's ISCC.exe not found (NATRON_ISCC, PATH, Program Files/Inno Setup */): install it (choco install innosetup)"
+    exit 1
+fi
+echo "ISCC: ${ISCC_BIN}"
+NATRON_ISS_DIR="$CWD/../MINGW-packages/mingw-w64-natron-setup"
 
 MT_BIN=mt.exe
 if ! which ${MT_BIN}; then
@@ -136,13 +119,6 @@ if ! which ${MT_BIN}; then
         echo "Failed to find mt.exe"
         exit 1
     fi
-fi
-
-# The installer is Inno Setup's Setup.exe (${MINGW_PACKAGE_PREFIX}-natron-setup, from
-# natron-build-deps-common), embedded in the portable zip.
-if [ ! -f "${NATRON_SETUP_EXE:-}" ]; then
-    echo "Error: ${MINGW_PREFIX}/share/natron-setup/Setup.exe not found: install ${MINGW_PACKAGE_PREFIX}-natron-setup (tools/MINGW-packages)"
-    exit 1
 fi
 
 strip_binaries() { # strip_binaries <dir>...
@@ -175,11 +151,6 @@ function installPlugin() {
 
     mkdir -p "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
     cp -a "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"
-
-    # Dump symbols
-    if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-        dump_syms_safe "$bindir/${OFX_BINARY}.ofx" "${BUILD_ARCHIVE_DIRECTORY}/symbols/${OFX_BINARY}.ofx-${VERSION_TAG}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
-    fi
 
     if [ "${#deps[@]}" -gt 0 ]; then
         cp "${deps[@]}" "$bindir/"
@@ -228,15 +199,8 @@ cp "${TMP_BINARIES_PATH}/natron_convert_project.py" "$location/Plugins/"
 # the test program, run below and removed before the zip is made
 cp "${TMP_BINARIES_PATH}/bin/Tests.exe" "$location/bin/"
 
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    cp "${TMP_BINARIES_PATH}/bin/Natron.exe" "$location/bin/Natron-bin.exe"
-    cp "${TMP_BINARIES_PATH}/bin/NatronRenderer.exe" "$location/bin/NatronRenderer-bin.exe"
-    cp "${TMP_BINARIES_PATH}/bin/NatronCrashReporter.exe" "$location/bin/Natron.exe"
-    cp "${TMP_BINARIES_PATH}/bin/NatronRendererCrashReporter.exe" "$location/bin/NatronRenderer.exe"
-else
-    cp "${TMP_BINARIES_PATH}/bin/Natron.exe" "$location/bin/Natron.exe"
-    cp "${TMP_BINARIES_PATH}/bin/NatronRenderer.exe" "$location/bin/NatronRenderer.exe"
-fi
+cp "${TMP_BINARIES_PATH}/bin/Natron.exe" "$location/bin/Natron.exe"
+cp "${TMP_BINARIES_PATH}/bin/NatronRenderer.exe" "$location/bin/NatronRenderer.exe"
 
 if [ -f "${TMP_BINARIES_PATH}/bin/NatronProjectConverter.exe" ]; then
     cp "${TMP_BINARIES_PATH}/bin/NatronProjectConverter.exe" "$location/bin/NatronProjectConverter.exe"
@@ -270,12 +234,6 @@ fi
 cp "${NATRON_DLL[@]}" "$location/bin/"
 
 strip_binaries "$location/bin"
-
-# Dump symbols for crash reporting on Natron binaries
-if [ "${DISABLE_BREAKPAD:-}" != "1" ]; then
-    dump_syms_safe "${TMP_BINARIES_PATH}/bin/Natron.exe" "${BUILD_ARCHIVE_DIRECTORY}/symbols/Natron-${VERSION_TAG}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
-    dump_syms_safe "${TMP_BINARIES_PATH}/bin/NatronRenderer.exe" "${BUILD_ARCHIVE_DIRECTORY}/symbols/NatronRenderer-${VERSION_TAG}${BPAD_TAG:-}-${PKGOS_BITS}.sym"
-fi
 
 # Copy Python distrib
 mkdir -p "${TMP_PORTABLE_DIR}/Plugins"
@@ -334,25 +292,13 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    # get-pip.py of a fixed pypa/get-pip commit (pip 26.3, Python 3.10 or later), checked against
-    # its sha256 before it runs: the bundle's Python runs it (ensurepip is not shipped, see
-    # python-exclude.txt). To update: take the commit of a newer pypa/get-pip tag and its sha256.
-    GET_PIP_COMMIT=8c427468071b5d15717839ffd76c53a96df8b703
-    GET_PIP_SHA256=356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98
-    rm -f get-pip.py
-    $CURL --fail --output get-pip.py "https://raw.githubusercontent.com/pypa/get-pip/${GET_PIP_COMMIT}/public/get-pip.py"
-    if ! echo "${GET_PIP_SHA256}  get-pip.py" | sha256sum -c -; then
-        echo "Error: get-pip.py does not have the expected sha256"
-        exit 1
-    fi
-    # pip and the Python packages that Natron ships, at fixed versions (pure Python)
-    "${NATRON_PYTHON}" get-pip.py pip==26.3
+    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT).
+    # The bundle's Python runs get-pip.py (ensurepip is not shipped, see python-exclude.txt).
+    fetch_get_pip
+    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP"
     rm get-pip.py
-    # Install qtpy
-    "${NATRON_PYTHON}" -m pip install qtpy==2.4.3
-
-    # Useful Python packages
-    "${NATRON_PYTHON}" -m pip install future==1.0.0 six==1.17.0 #psutil
+    # qtpy, and other useful Python packages (no psutil)
+    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true
@@ -362,11 +308,12 @@ if [ -x "${NATRON_PYTHON}" ]; then
 fi
 
 
-# Mesa opengl32.dll is an optional component of the installer (Natron.iss), so that the user can still fallback
-# on a software renderer if OpenGL driver is not good enough.
+# Mesa's opengl32.dll goes to bin/mesa/, not bin/: a user whose OpenGL driver is not good enough
+# can fall back on a software renderer, with the installer's optional component (Natron.iss, sgl),
+# or, with the portable zip, by copying it to bin/ (getstarted-installation-windows.rst).
 # natron-windows-mesa only has x86 builds. On ARM64, MSYS2's mesa package (opengl32.dll and
 # libgallium_wgl.dll, with their dependencies) should be bundled instead, which is not done yet
-# (#1494): the ARM64 installer has no software OpenGL component.
+# (#1494): the ARM64 packages have no software OpenGL.
 if [ "$ARCH" = "x86_64" ]; then
     MESA_SHA256=123500be4539357c8055c7057cf5a11ef2557b893bee2458f595b5febff5dce5
     if [ ! -d "$SRC_PATH/natron-windows-mesa" ]; then
@@ -394,13 +341,14 @@ bash "$CWD"/gen-natron-doc.sh
 echo "Running Tests program..."
 # With only the bundle's bin/ and the Windows directories on PATH (not $SDK_HOME/bin), so that a
 # DLL missing from bin/ makes it fail to start. Starting must succeed; the test results do not
-# fail the build yet.
+# fail the build yet. No Python caches (PYTHONDONTWRITEBYTECODE): Tests.exe loads the PyPlugs, and
+# their __pycache__ would be zipped with the tree (#1923).
 BUNDLE_PATH="${TMP_PORTABLE_DIR}/bin:$(cygpath -u -S):$(cygpath -u -W)"
-if ! $TIMEOUT -s KILL 300 env PATH="$BUNDLE_PATH" "${TMP_PORTABLE_DIR}/bin/Tests.exe" --gtest_list_tests > /dev/null; then
+if ! $TIMEOUT -s KILL 300 env PYTHONDONTWRITEBYTECODE=1 PATH="$BUNDLE_PATH" "${TMP_PORTABLE_DIR}/bin/Tests.exe" --gtest_list_tests > /dev/null; then
     echo "Error: Tests.exe does not start with PATH=$BUNDLE_PATH: a DLL is probably missing from bin/ (genDllVersions.sh)"
     exit 1
 fi
-$TIMEOUT -s KILL 1800 env PATH="$BUNDLE_PATH" "${TMP_PORTABLE_DIR}/bin/Tests.exe" || true
+$TIMEOUT -s KILL 1800 env PYTHONDONTWRITEBYTECODE=1 PATH="$BUNDLE_PATH" "${TMP_PORTABLE_DIR}/bin/Tests.exe" || true
 # MSYS2's Google Test is a DLL, which genDllVersions.sh bundled for Tests.exe only: remove it too (it
 # stays listed in the <installer>-dlls.txt report, copied above)
 rm -f "${TMP_PORTABLE_DIR}/bin/Tests.exe" "${TMP_PORTABLE_DIR}"/bin/libgtest*.dll
@@ -417,19 +365,30 @@ if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
     "$CWD"/check-commercial-bundle.sh "${TMP_PORTABLE_DIR}"
 fi
 
-# Create the installer: the portable zip, with Inno Setup's Setup.exe
-ZIP_INSTALL_DIR="."
-
-# Portable zip, with Setup.exe
+# The portable zip (unless DISABLE_PORTABLE_ARCHIVE=1): the tree's contents at the zip's root, with
+# no top-level folder, so that Explorer's "Extract All" and 7-Zip's "Extract to <name>\" make
+# exactly one folder, named after the zip
 if [ "$DISABLE_PORTABLE_ARCHIVE" != "1" ]; then
-    mkdir -p "${BUILD_ARCHIVE_DIRECTORY}/$ZIP_INSTALL_DIR"
-    cp -a "${NATRON_SETUP_EXE}" "${TMP_BINARIES_PATH}/${PORTABLE_DIRNAME}/Setup.exe"
-    (cd "${TMP_BINARIES_PATH}" && zip -9 -q -r "${PORTABLE_DIRNAME}.zip" "${PORTABLE_DIRNAME}"; mv "${PORTABLE_DIRNAME}.zip" "${BUILD_ARCHIVE_DIRECTORY}/$ZIP_INSTALL_DIR/${PORTABLE_DIRNAME}.zip")
+    (cd "${TMP_PORTABLE_DIR}" && zip -9 -q -r "${TMP_BINARIES_PATH}/${PORTABLE_DIRNAME}.zip" .)
+    mv "${TMP_BINARIES_PATH}/${PORTABLE_DIRNAME}.zip" "${BUILD_ARCHIVE_DIRECTORY}/${PORTABLE_DIRNAME}.zip"
+fi
+
+# The installer: <name>-Setup.exe, next to the zip, with the files of the tree compressed in it.
+# NatronArch: x64 on UCRT64, arm64 on CLANGARM64 (#1494). (MSYS2_ARG_CONV_EXCL: the /D, /O and /F
+# options are not paths; the paths in them are already Windows paths.)
+NATRON_ISS_ARCH=x64
+if [ "$ARCH" = "aarch64" ]; then
+    NATRON_ISS_ARCH=arm64
+fi
+(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
+if [ ! -f "${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe" ]; then
+    echo "Error: ISCC did not make ${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe"
+    exit 1
 fi
 
 echo "*** Artifacts:"
 ls -R  "${BUILD_ARCHIVE_DIRECTORY}"
-echo "*** Windows installer: done!"
+echo "*** Windows portable zip and installer: done!"
 
 # Local variables:
 # mode: shell-script

@@ -133,8 +133,9 @@ createChainNode(const char* pluginID)
 // The generator and the filters are created and connected as one node tree, as when nodes are pasted
 // or a PyPlug is created: connecting them one at a time runs the "input changed" action of each new
 // filter with render args on the whole chain upstream of it, which is quadratic in the length of the
-// chain (5000 filters took 161 s on Linux CI). Their input-related data and their hashes are then
-// computed once for the whole chain. The output is connected as usual, with the chain upstream of it.
+// chain (5000 filters took 161 s on Linux CI). Their hashes are computed once for the whole chain when the
+// tree is complete (#1847), then their input-related data. The output is connected as usual, with the chain
+// upstream of it.
 struct DeepChain
 {
     std::vector<NodePtr> nodes; // from the generator to the output
@@ -163,9 +164,6 @@ struct DeepChain
             }
         }
         project->forceComputeInputDependentDataOnAllTrees();
-        // The connections made while the tree was created did not refresh the hashes downstream, and
-        // forceComputeInputDependentDataOnAllTrees() doesn't either (pasting nodes doesn't refresh them).
-        nodes.front()->incrementKnobsAge();
         NodePtr output = createChainNode(PLUGINID_NATRON_DISKCACHE);
         if ( !output || !project->connectNodes(0, nodes.back(), output) ) {
             return;
@@ -454,6 +452,20 @@ TEST(DeepGraphRender, TooDeepIsReported)
         EXPECT_EQ(eStatusFailed, stat);
         EXPECT_TRUE( isGraphTooDeepError(output) ) << output;
 
+        // the frame range (#1846), with new hashes, so that nothing is cached: it stops at the limit, before the
+        // generator, with the frame range of an effect without inputs
+        chain.nodes.front()->incrementKnobsAge();
+        const EffectInstancePtr outputEffect = chain.output()->getEffectInstance();
+        const int timeDomainsBefore = NatronTestPlugin::counter("Generator.getTimeDomain");
+        double first = 0., last = 0.;
+        testing::internal::CaptureStdout();
+        outputEffect->getFrameRange_public(outputEffect->getHash(), &first, &last);
+        output = testing::internal::GetCapturedStdout();
+        EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.getTimeDomain") - timeDomainsBefore );
+        EXPECT_TRUE( isGraphTooDeepError(output) ) << output;
+        EXPECT_EQ( (double)std::numeric_limits<int>::min(), first );
+        EXPECT_EQ( (double)std::numeric_limits<int>::max(), last );
+
         // on a thread of the global thread pool
         testing::internal::CaptureStdout();
         std::pair<bool, bool> result = renderFrameOnGlobalThreadPool( chain.lastFilter() );
@@ -468,6 +480,15 @@ TEST(DeepGraphRender, TooDeepIsReported)
         output = testing::internal::GetCapturedStdout();
         EXPECT_EQ( 0, NatronTestPlugin::counter("MultiPAR.render") - rendersBefore );
         EXPECT_TRUE( isGraphTooDeepError(output) ) << output;
+    }
+
+    // without the limit, the frame range is computed down to the generator: nothing was cached by the failure
+    {
+        const EffectInstancePtr outputEffect = chain.output()->getEffectInstance();
+        const int timeDomainsBefore = NatronTestPlugin::counter("Generator.getTimeDomain");
+        double first = 0., last = 0.;
+        outputEffect->getFrameRange_public(outputEffect->getHash(), &first, &last);
+        EXPECT_EQ( 1, NatronTestPlugin::counter("Generator.getTimeDomain") - timeDomainsBefore );
     }
 
     // without the limit, the chain renders on every kind of thread
@@ -550,6 +571,24 @@ checkVeryDeepChain(const NodePtr& output,
         const int renders = NatronTestPlugin::counter("MultiPAR.render") - rendersBefore;
         EXPECT_TRUE( (renders == length) || isGraphTooDeepError(out) ) << out;
         printStep(isGraphTooDeepError(out) ? "render on a render thread: too deep" : "render on a render thread: OK");
+    }
+
+    // the frame range, on the main thread, with new hashes so that nothing is cached (#1846)
+    {
+        NodePtr top = lastFilter;
+        while ( top->getInput(0) ) {
+            top = top->getInput(0);
+        }
+        top->incrementKnobsAge();
+        const EffectInstancePtr outputEffect = output->getEffectInstance();
+        const int timeDomainsBefore = NatronTestPlugin::counter("Generator.getTimeDomain");
+        double first = 0., last = 0.;
+        testing::internal::CaptureStdout();
+        outputEffect->getFrameRange_public(outputEffect->getHash(), &first, &last);
+        std::string out = testing::internal::GetCapturedStdout();
+        const bool computed = NatronTestPlugin::counter("Generator.getTimeDomain") > timeDomainsBefore;
+        EXPECT_TRUE( computed || isGraphTooDeepError(out) ) << out;
+        printStep(computed ? "frame range: OK" : "frame range: too deep");
     }
 }
 } // anon namespace
@@ -984,6 +1023,10 @@ private:
 // see callWithLittleStackLeft()
 char* volatile gStackChunk = nullptr;
 
+// The chunks of GraphDepthGuard's safety margin that callWithLittleStackLeft() uses to leave 128 KB of stack (56 of the
+// 64 chunks of 16 KB of the 1 MB margin)
+const int kLittleStackMarginChunks = 56;
+
 // Calls f with about 256 KB of stack left on the main thread, whose stack size can't be changed, to overflow its stack
 // with a short chain: first uses the stack down to GraphDepthGuard's safety margin, then 768 KB of that margin, which is
 // 1 MB on stacks of 8 MB or more (the main thread's on every platform, see StackBounds).
@@ -1098,6 +1141,27 @@ TEST(DeepGraphRender, VeryDeepDotChainRenderArgsAndHash)
         const std::string output = testing::internal::GetCapturedStdout();
         EXPECT_TRUE( isGraphTooDeepError(output) ) << output;
         printStep("render on a render thread");
+    }
+
+    // the frame range, which recurses upstream once per node, with 128 KB of stack left on the main thread and new
+    // hashes (nothing cached): it fails with the "Node graph too deep" error instead of overflowing the stack (#1846)
+    {
+        first->incrementKnobsAge();
+        const EffectInstancePtr rootEffect = root->getEffectInstance();
+        double firstFrame = 0., lastFrame = 0.;
+        testing::internal::CaptureStdout();
+        callWithLittleStackLeft( [&rootEffect, &firstFrame, &lastFrame]() {
+            rootEffect->getFrameRange_public(rootEffect->getHash(), &firstFrame, &lastFrame);
+        }, kLittleStackMarginChunks );
+        const std::string output = testing::internal::GetCapturedStdout();
+        EXPECT_TRUE( isGraphTooDeepError(output) ) << output;
+        printStep("frame range with little stack left");
+
+        // with the whole stack of the main thread, it is computed down to the generator: the failure wasn't cached
+        const int timeDomainsBefore = NatronTestPlugin::counter("Generator.getTimeDomain");
+        rootEffect->getFrameRange_public(rootEffect->getHash(), &firstFrame, &lastFrame);
+        EXPECT_EQ( 1, NatronTestPlugin::counter("Generator.getTimeDomain") - timeDomainsBefore );
+        printStep("frame range");
     }
 }
 

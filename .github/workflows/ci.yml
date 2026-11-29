@@ -119,7 +119,7 @@ jobs:
             python3-dev shiboken6 libshiboken6-dev libpyside6-dev \
             python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-qtpy \
             libwayland-dev libwayland-client0 libwayland-egl1 \
-            extra-cmake-modules clang llvm ccache xvfb wget unzip libgtest-dev \
+            extra-cmake-modules clang llvm ccache xvfb wget unzip libgtest-dev gdb \
             libgl1-mesa-dri mesa-utils x11-utils
           # Fail here rather than in CMake if a package lacks what the Qt6 build needs.
           command -v shiboken6
@@ -212,7 +212,10 @@ jobs:
           cd build
           # the GUI tests (label gui) run in the Fast and Release builds, not twice in the weekly Debug one
           gui=(); [ "$CI_CONFIG" = Debug ] && gui=(-LE gui)
-          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error "${gui[@]}"
+          # in parallel, which the private cache directories of the tests allow (#1505): TestsOfxCache, which
+          # must find the OFX plug-in cache that Tests wrote, runs next to the other tests (the GUI ones still
+          # one at a time, RESOURCE_LOCK NatronGui)
+          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
@@ -284,6 +287,8 @@ jobs:
             ${MINGW_PACKAGE_PREFIX}-expat ${MINGW_PACKAGE_PREFIX}-python
             ${MINGW_PACKAGE_PREFIX}-qt5-base ${MINGW_PACKAGE_PREFIX}-pyside2 ${MINGW_PACKAGE_PREFIX}-shiboken2
             ${MINGW_PACKAGE_PREFIX}-python-qtpy ${MINGW_PACKAGE_PREFIX}-gtest
+            # RenderSoakTest takes the backtraces of a stalled NatronRenderer with gdb
+            ${MINGW_PACKAGE_PREFIX}-gdb
             # shiboken2 needs clang and llvm-tools, see tools/MINGW-packages/mingw-w64-natron-build-deps-qt5
             ${MINGW_PACKAGE_PREFIX}-clang ${MINGW_PACKAGE_PREFIX}-llvm-tools
           )

@@ -389,6 +389,8 @@ public:
     public:
         NestedEventLoopRAII();
         ~NestedEventLoopRAII();
+        NestedEventLoopRAII(const NestedEventLoopRAII&) = delete;
+        NestedEventLoopRAII& operator=(const NestedEventLoopRAII&) = delete;
     };
 
     /// The number of nested event loops currently running, see NestedEventLoopRAII
@@ -634,8 +636,6 @@ public:
     ///Closes the application not saving any projects.
     virtual void exitApp(bool warnUserForSave);
 
-    bool isSpawnedFromCrashReporter() const;
-
     virtual void reloadScriptEditorFonts() {}
 
     void setPluginsUseInputImageCopyToRender(bool b);
@@ -743,8 +743,6 @@ public Q_SLOTS:
     void onMaxPanelsOpenedChanged(int maxPanels);
 
     void onQueueRendersChanged(bool queuingEnabled);
-
-    void onCrashReporterNoLongerResponding();
 
     void onShutDownSignalReceived();
 
@@ -915,6 +913,12 @@ bool interpretPythonScript(const std::string& script, std::string* error, std::s
  * process with its status (as PyRun_SimpleString() does), and error does not contain the script.
  **/
 bool runPythonScriptFile(const std::string& script, std::string* error, std::string* output);
+
+/**
+ * @brief Returns the message and traceback of the pending Python exception, and clears it.
+ * The GIL must be held.
+ **/
+std::string takePythonException();
 
 std::string makeNameScriptFriendlyWithDots(const std::string& str);
 std::string makeNameScriptFriendly(const std::string& str);

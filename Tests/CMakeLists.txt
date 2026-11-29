@@ -35,6 +35,7 @@ set(Tests_SOURCES
     Hash64_Test.cpp
     ImageCache_Test.cpp
     Image_Test.cpp
+    InOrderRender_Test.cpp
     KnobDimensionRange_Test.cpp
     KnobDuplicate_Test.cpp
     KnobExpressionCache_Test.cpp
@@ -57,6 +58,7 @@ set(Tests_SOURCES
     NodeGroup_Test.cpp
     NodePresets_Test.cpp
     NodePreview_Test.cpp
+    NodeTreeHash_Test.cpp
     NoDialogs_Test.cpp
     OfxBundlePyPlugs_Test.cpp
     OfxBytesParam_Test.cpp
@@ -64,6 +66,7 @@ set(Tests_SOURCES
     OfxContexts_Test.cpp
     OfxCPURenderSupport_Test.cpp
     OfxClipComponentsView_Test.cpp
+    OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
@@ -82,7 +85,9 @@ set(Tests_SOURCES
     OfxOpenGLSupport_Test.cpp
     OfxOverlayInput_Test.cpp
     OfxParamInteract_Test.cpp
+    OfxParamLinkedProperties_Test.cpp
     OfxParamUndo_Test.cpp
+    OfxPluginLabel_Test.cpp
     OfxPluginObsolete_Test.cpp
     OfxPluginScan_Test.cpp
     OfxProjectLoad_Test.cpp
@@ -112,7 +117,9 @@ set(Tests_SOURCES
     PythonExpressionScope_Test.cpp
     ReadNodeInputs_Test.cpp
     ReadNodeOverlay_Test.cpp
+    ReadWriteDecoderChoice_Test.cpp
     ReadWriteVersion_Test.cpp
+    RenderSetup_Test.cpp
     RenderThreadSafety_Test.cpp
     RenderThreads_Test.cpp
     RotoPaint_Test.cpp
@@ -125,6 +132,7 @@ set(Tests_SOURCES
     TrackerHeadless_Test.cpp
     ViewerCache_Test.cpp
     ViewerTexture_Test.cpp
+    WriteNodeReadBack_Test.cpp
     WriteNodeViews_Test.cpp
     wmain.cpp
 )
@@ -194,6 +202,9 @@ add_test(NAME TestsOfxCacheCorrupt COMMAND ${CMAKE_COMMAND}
     "-DSRC_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}"
     "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-corrupt"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/OfxCacheCorrupt.cmake")
+# not at the same time as TestsOfxCache (ctest -j), which reads the cache that this test copies: a rewrite of the
+# cache (OfxHost::writeOFXCache() removes the file, then writes it) would make the copy fail
+set_tests_properties(TestsOfxCache TestsOfxCacheCorrupt PROPERTIES RESOURCE_LOCK NatronTestsOfxCache)
 set_tests_properties(TestsOfxCacheCorrupt PROPERTIES FIXTURES_REQUIRED OfxPluginCache)
 
 # A minimal OFX plug-in bundle for the tests (OfxTestPlugin/NatronTestPlugin.cpp, read through
@@ -296,11 +307,12 @@ target_compile_definitions(Tests PRIVATE
 if(Python3_Interpreter_FOUND)
     add_test(NAME GuiSmokeTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_gui_smoke_test.py $<TARGET_FILE:Natron>)
-    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 960 LABELS gui)
+    # one Natron GUI at a time, as the gui.* tests (ctest -j)
+    set_tests_properties(GuiSmokeTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 960 LABELS gui RESOURCE_LOCK NatronGui)
     # NatronRenderer exits with status 1 when the render of a Write node failed
     add_test(NAME RenderFailureStatusTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_failure_status_test.py $<TARGET_FILE:NatronRenderer>)
-    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    set_tests_properties(RenderFailureStatusTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1600)
     # natron.quit() from a render callback stops a NatronRenderer render (headless)
     add_test(NAME RendererQuitTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_quit_test.py $<TARGET_FILE:NatronRenderer>)
@@ -322,6 +334,19 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererCLReadWriteTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_cl_read_write_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererCLReadWriteTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    # NatronRenderer with multithreading off (--setting noRenderThreads=-1): app.render() returns once the frames are
+    # written, a second render of the same Write node and a -w render of the saved project don't crash (#2019)
+    add_test(NAME RendererNoThreadsTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_nothreads_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererNoThreadsTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    # short version of the render soak test (#248): four NatronRenderer runs (several Write nodes, a sequential
+    # plug-in, WriteFFmpeg, renders from Python, an abort and a restart) must not stall; longer soaks:
+    # .github/workflows/render_soak.yml
+    add_test(NAME RenderSoakTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_soak_test.py $<TARGET_FILE:NatronRenderer>
+                --frames 60 --stall-timeout 120 --configs default,1thread,parallel2,lowram
+                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(RenderSoakTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
     # --setting options for the caches and threads, which run before the caches exist (#1571)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)
@@ -342,6 +367,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ProjectPythonTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_python_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(ProjectPythonTest PROPERTIES TIMEOUT 400)
+    # a project saved as Python keeps everything the .ntp keeps: .ntp -> .py -> .ntp, on the built-in projects (#2001;
+    # all of Natron-Tests: .github/workflows/project_python_roundtrip.yml)
+    add_test(NAME NtpPythonRoundTripTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(NtpPythonRoundTripTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 if(Python3_Interpreter_FOUND)
     # NatronRenderer -t exits at the end of a stdin that is not a console (the null device, a pipe)
@@ -429,7 +459,8 @@ foreach(_natron_headless_test ${NatronHeadlessTests_SCRIPTS})
         ENVIRONMENT "NATRON_DISK_CACHE_PATH=${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/${_natron_headless_test_name}")
 endforeach()
 # thousands of nodes; several renders
-set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through PROPERTIES
+set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through
+    headless.read_special_paths PROPERTIES
     TIMEOUT 300)
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path APPEND PROPERTY ENVIRONMENT

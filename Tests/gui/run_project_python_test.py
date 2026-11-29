@@ -26,8 +26,8 @@ Usage: run_project_python_test.py /path/to/NatronRenderer [--debugger]
    added format, a project path, an afterProjectLoad callback), a Dot, a
    Backdrop, a Group with an Input, an Output and a Dot, user parameters with
    keyframes (one linear, one with its own tangents) and an expression, a
-   parametric curve, connections, and a Read of a small image if
-   the openfx-io plug-ins are found (OFX_PLUGIN_PATH). (NatronRenderer keeps the
+   parametric curve, a large whole-number value, connections, and a Read of a
+   small image if the openfx-io plug-ins are found (OFX_PLUGIN_PATH). (NatronRenderer keeps the
    node positions, sizes and colours that the script sets.)
    It saves it with app.saveProjectAsPython() to first.py, and writes the
    state of the project (every node, parameter and project parameter) to
@@ -206,6 +206,11 @@ try:
     twice = grp.createDoubleParam("twice", "Twice")
     page.addParam(twice)
     twice.setExpression("thisNode.amount.get() * 2", False)
+    # a whole number outside the range of int, which the exporter must write
+    # as a float (Python reads an int, which Windows couldn't load, #2029)
+    big = grp.createDoubleParam("big", "Big")
+    page.addParam(big)
+    big.setValue(19565217391.0)
     grp.refreshUserParamsGUI()
     inp = a.createNode("fr.inria.built-in.Input", -1, grp)
     inp.setScriptName("In")
@@ -507,22 +512,9 @@ if __name__ == "__main__":
 """
 
 
-def _run_renderer(cmd, env):
-    """Runs NatronRenderer, prints its output.
-
-    Returns:
-      True if it exited with status 0.
-    """
-    status, output = natronrunner.run(cmd, env, TIMEOUT)
-    sys.stdout.write(output)
-    if status is None:
-        print("FAILED: timeout")
-        return False
-    print("exit status %d" % status)
-    if status != 0:
-        print("FAILED: the exit status should be 0")
-        return False
-    return True
+def run_renderer(cmd, env):
+    """Runs NatronRenderer (natronrunner.run_ok()); returns True if it exited with status 0."""
+    return natronrunner.run_ok(cmd, env, TIMEOUT) is not None
 
 
 def _write(path, contents):
@@ -570,7 +562,7 @@ def _print_differences(path, expected, got):
         print("  %s: %r, expected %r" % (path, got, expected))
 
 
-def _write_test_files(tmp_dir, env):
+def write_test_files(tmp_dir, env):
     """Writes the input files and the scripts, and sets their paths in env.
 
     Args:
@@ -616,7 +608,7 @@ def _check_results(files):
     """Compares the three states, and the files saved from them.
 
     Args:
-      files: the paths, see _write_test_files().
+      files: the paths, see write_test_files().
 
     Returns:
       True if everything matches.
@@ -659,11 +651,11 @@ def main(argv):
     try:
         env = natronrunner.natron_env(
             tmp_dir, NATRON_DISK_CACHE_PATH=os.path.join(tmp_dir, "cache"))
-        files = _write_test_files(tmp_dir, env)
-        if not (_run_renderer(renderer + ["-t", files["build"]], env)
-                and _run_renderer(renderer + ["-t", files["load"]], env)
-                and _run_renderer(renderer + ["-t", "-l", files["onload"],
-                                              files["first"]], env)):
+        files = write_test_files(tmp_dir, env)
+        if not (run_renderer(renderer + ["-t", files["build"]], env)
+                and run_renderer(renderer + ["-t", files["load"]], env)
+                and run_renderer(renderer + ["-t", "-l", files["onload"],
+                                             files["first"]], env)):
             return 1
         if not _check_results(files):
             return 1

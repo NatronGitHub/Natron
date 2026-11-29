@@ -11,6 +11,8 @@ QTDIR="$SDK/qt5"
 FFMPEG="$SDK/ffmpeg-gpl2"
 LIBRAW="$SDK/libraw-gpl2"
 OSMESA="$SDK/osmesa"
+# Natron's ImageMagick 7, for openfx-arena (MAGICK7_PREFIX in tools/jenkins/common.sh)
+MAGICK7="$SDK/magick7"
 # The SDK is built with gcc-toolset-14 (GCC_TOOLSET in tools/jenkins/include/scripts/build-Linux-sdk.sh)
 GCC_TOOLSET="${GCC_TOOLSET:-14}"
 if [ -f "/opt/rh/gcc-toolset-${GCC_TOOLSET}/enable" ]; then
@@ -18,14 +20,14 @@ if [ -f "/opt/rh/gcc-toolset-${GCC_TOOLSET}/enable" ]; then
     . "/opt/rh/gcc-toolset-${GCC_TOOLSET}/enable"
 fi
 PATH="$SDK/bin:$QTDIR/bin:$FFMPEG/bin:$LIBRAW/bin:$PATH"
-LIBRARY_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib:$OSMESA/lib"
-LD_LIBRARY_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib"
-LD_RUN_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib"
+LIBRARY_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib:$OSMESA/lib:$MAGICK7/lib"
+LD_LIBRARY_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib:$MAGICK7/lib"
+LD_RUN_PATH="$SDK/lib:$QTDIR/lib:$FFMPEG/lib:$LIBRAW/lib:$MAGICK7/lib"
 CPATH="$SDK/include:$QTDIR/include:$FFMPEG/include:$LIBRAW/include:$OSMESA/include"
-PKG_CONFIG_PATH="$SDK/lib/pkgconfig:$OSMESA/lib/pkgconfig:$QTDIR/lib/pkgconfig:$FFMPEG/lib/pkgconfig:$LIBRAW/lib/pkgconfig"
+PKG_CONFIG_PATH="$MAGICK7/lib/pkgconfig:$SDK/lib/pkgconfig:$OSMESA/lib/pkgconfig:$QTDIR/lib/pkgconfig:$FFMPEG/lib/pkgconfig:$LIBRAW/lib/pkgconfig"
 export PATH QTDIR LIBRARY_PATH LD_LIBRARY_PATH LD_RUN_PATH CPATH PKG_CONFIG_PATH
 NATRON_PLUGIN_PATH="$NATRON/Gui/Resources/PyPlugs"
-OFX_PLUGIN_PATH="$HOME/Development/OFX/Plugins"
+OFX_PLUGIN_PATH="$HOME/OFX/Plugins"
 OCIO="$HOME/Development/Natron-gforge/OpenColorIO-Configs/blender/config.ocio"
 export NATRON_PLUGIN_PATH OFX_PLUGIN_PATH OCIO
 export LANG="C"
@@ -35,12 +37,10 @@ echo "###################################################################"
 echo "# Compile OFX plugins with:"
 echo "cd \"$TOP_SOURCES\""
 echo 'for d in openfx-io openfx-misc openfx-arena openfx-gmic; do'
-echo ' (cd $d && make CONFIG=release)'
+echo ' extra=; [ $d = openfx-gmic ] && extra=-DGMIC_STATIC_DEPS=OFF # the SDK has no -fPIC static zlib/libpng'
+echo ' (cd $d && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SDK" -DSEEXPR_HOME="$SDK" -DPLUGIN_INSTALLDIR="$OFX_PLUGIN_PATH" $extra && cmake --build build -j4 && cmake --install build)'
 echo 'done'
-echo "# Create links to plugins in $HOME/OFX/Plugins:"
-echo "mkdir -p \"$HOME/OFX/Plugins\""
-echo "cd \"$TOP_SOURCES\""
-echo 'ln -s $PWD/openfx-*/*-release/*.ofx.bundle "$HOME/OFX/Plugins"'
+echo "# (the bundles are installed in \$OFX_PLUGIN_PATH, $OFX_PLUGIN_PATH)"
 echo "# Compile Natron with:"
 echo "cd \"$NATRON\""
 echo 'cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$SDK/qt5;$SDK" -DPython3_EXECUTABLE="$SDK/bin/python3" && cmake --build build -j4'

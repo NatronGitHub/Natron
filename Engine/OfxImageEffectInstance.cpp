@@ -100,8 +100,7 @@ OfxImageEffectInstance::OfxImageEffectInstance(OFX::Host::ImageEffect::ImageEffe
     , _pluginEditHolder()
     , _progressStarted(false)
 {
-    getProps().setGetHook(kNatronOfxExtraCreatedPlanes, (OFX::Host::Property::GetHook*)this);
-
+    getProps().setGetHook(kNatronOfxExtraCreatedPlanes, this);
 }
 
 OfxImageEffectInstance::OfxImageEffectInstance(const OfxImageEffectInstance& other)
@@ -114,6 +113,12 @@ OfxImageEffectInstance::OfxImageEffectInstance(const OfxImageEffectInstance& oth
     , _pluginEditHolder()
     , _progressStarted(false)
 {
+    // A render clone (OfxEffectInstance::createRenderClone()) is a new plug-in instance: HostSupport's copy
+    // constructor gives it a NULL kOfxPropInstanceData and the get hooks of the properties that HostSupport computes
+    // (project size, frame rate...), but not those of Natron's own properties. Without this one, a render clone,
+    // which runs the renders that overlap one on the main instance, would report no extra planes (the project's
+    // default planes and the node's user-created ones).
+    getProps().setGetHook(kNatronOfxExtraCreatedPlanes, this);
 }
 
 OfxImageEffectInstance::~OfxImageEffectInstance()
@@ -1536,7 +1541,14 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 std::cout << it->first << "->" << outArgs.getStringProperty(depthParamName) << "," << outArgs.getStringProperty(componentParamName) << "," << outArgs.getDoubleProperty(parParamName) << " ";
 #       endif
 
-                defaultPrefs.setBitDepth( inputNb, OfxClipInstance::ofxDepthToNatronDepth( outArgs.getStringProperty(depthParamName) ) );
+                // A depth that the plug-in may not set (the property is read-only, see
+                // setupClipPreferencesArgsFromMetadata()) keeps the host's value even if the plug-in wrote it (the
+                // ePluginReadOnlyWarn policy accepts the write): "the host will transparently map all of an effect's
+                // input and output clips to a single depth" (ofxClipPreferences.rst), the deepest of the inputs.
+                const OFX::Host::Property::String* depthProp = outArgs.fetchStringProperty(depthParamName);
+                if ( depthProp && !depthProp->getPluginReadOnly() ) {
+                    defaultPrefs.setBitDepth( inputNb, OfxClipInstance::ofxDepthToNatronDepth( depthProp->getValue() ) );
+                }
                 ImagePlaneDesc plane, pairedPlane;
                 std::string ofxComponentsType = outArgs.getStringProperty(componentParamName);
                 ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(ofxComponentsType, &plane, &pairedPlane);

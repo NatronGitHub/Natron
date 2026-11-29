@@ -3,7 +3,7 @@
 Building and Packaging Natron on macOS
 ======================================
 
-This chapter documents how the **official macOS binaries and ``.dmg`` are
+This chapter documents how the **official macOS binaries and** ``.dmg`` **are
 produced** — the MacPorts-based release/packaging build driven by
 ``tools/jenkins/launchBuildMain.sh``. It is the packaging counterpart to
 :ref:`maint-building` (which explains the CMake source build used for
@@ -25,15 +25,15 @@ producing the styled DMG, signing/notarizing, and testing.
 Overview
 --------
 
-The build system is based on `MacPorts <https://www.macports.org>`_ plus a set
-of **custom ports** in ``tools/MacPorts``. Homebrew is intentionally not used
-for releases (MacPorts is easier to customize and can build universal binaries).
-``launchBuildMain.sh`` performs six steps: checkout sources, build the plugins,
-build Natron, build the installer/DMG, run unit tests, archive artifacts.
-The plugins are built by ``tools/jenkins/build-plugins.sh``: openfx-misc,
-openfx-io and openfx-arena with CMake (#1203, #1280), openfx-gmic with its
-Makefile, all at ``-O3`` without fast math.
-To build them by hand, see "Developing with the MacPorts SDK" in
+The build system is based on `MacPorts <https://www.macports.org>`_ plus a
+set of **custom ports** in ``tools/MacPorts``. Homebrew is intentionally not
+used for releases (MacPorts is easier to customize and can build universal
+binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
+the plugins, build Natron, build the installer/DMG, run unit tests, archive
+artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
+openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (#1203,
+#1280; Natron builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
+build them by hand, see "Developing with the MacPorts SDK" in
 ``INSTALL_MACOS.md``.
 
 Prerequisites
@@ -41,7 +41,12 @@ Prerequisites
 
 - **MacPorts**, up to date (``sudo port selfupdate``).
 - The **Natron custom-ports overlay** registered in MacPorts (see below).
-- A MacPorts **clang** matching the OS default (see *Compiler selection*).
+- The Xcode or Command Line Tools **clang** with MacPorts' ``libomp``, and a MacPorts
+  clang matching the OS default for the qmake build (see *Compiler selection*).
+- **No Homebrew tool on the** ``PATH``: ``which pkg-config qmake cmake python3``
+  must not print anything under ``/opt/homebrew`` (or ``/usr/local`` on an
+  Intel Mac with Homebrew), or the build silently picks up Homebrew headers and
+  libraries.
 - **macOS packaging tools**, verified early by ``launchBuildMain.sh`` and
   documented in ``INSTALL_MACOS.md``:
 
@@ -59,11 +64,15 @@ Prerequisites
    document it in ``INSTALL_MACOS.md`` so the build fails fast with a clear
    message instead of after a multi-hour compile.
 
+.. _maint-macos-compiler:
+
 Compiler selection
 ------------------
 
 The release scripts build Natron and the plug-ins with the system (Xcode or
-Command Line Tools) clang, ``/usr/bin/clang++``, with OpenMP from MacPorts'
+Command Line Tools) clang, ``/usr/bin/clang++``, which must support the C++17
+that Natron and the plug-ins use at the macOS 14.0 deployment target (Apple
+clang 15 or later, see `C++17 in Apple clang`_), with OpenMP from MacPorts'
 ``libomp`` (#1134). ``tools/jenkins/compiler-common.sh`` checks that it
 compiles the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and
 links and runs an OpenMP program with ``libomp`` (``tools/jenkins/omp-probe.cpp``);
@@ -71,12 +80,23 @@ otherwise it warns and falls back to a MacPorts clang if one is installed, else
 to Apple clang without OpenMP for Natron (the plug-ins still get OpenMP if
 ``libomp`` is installed, and their build stops if it is not).
 
-A MacPorts clang (``clang-mp-*``) is used by the builds that pass ``-fopenmp``
-themselves (Apple's driver has no ``-fopenmp``, only ``-Xpreprocessor
--fopenmp``, and Xcode ships no OpenMP runtime): the deprecated qmake build
-(``NATRON_BUILD_SYSTEM=qmake``) and the plug-ins' Makefiles
-(``PLUGINS_BUILD_SYSTEM=make``); either one switches Natron and all the
-plug-ins to it. ``NATRON_MACOS_CLANG=macports`` forces it too.
+A MacPorts clang (``clang-mp-*``) is used by the deprecated qmake build
+(``NATRON_BUILD_SYSTEM=qmake``), which passes ``-fopenmp`` itself (Apple's
+driver has no ``-fopenmp``, only ``-Xpreprocessor -fopenmp``, and Xcode ships
+no OpenMP runtime); it switches Natron and all the plug-ins to that clang.
+``NATRON_MACOS_CLANG=macports`` forces it too. Both are fallbacks: the release
+builds use Apple clang.
+
+MacPorts builds some of its own ports with its own clang (``-fopenmp`` ones
+included). That's fine: MacPorts' clang links with the same system libc++
+(``/usr/lib/libc++.1.dylib``, see the check below) as Apple clang, so the
+libraries it builds are ABI-compatible with Natron and the plug-ins.
+
+Natron's and the plug-ins' own code is not built with MacPorts' clang 22: in
+C++20 its libc++ headers leave ``DBL_MAX``, ``FLT_MIN`` and the other
+``<cfloat>`` macros undefined when ``<cmath>`` is included before
+``<cfloat>`` (``use of undeclared identifier 'DBL_MAX'``; Apple clang and
+C++17 are fine). Use ``std::numeric_limits`` in new code.
 
 The MacPorts clang is chosen to match the OS's default (see
 ``clang_compilers.tcl``): Darwin ≥ 25 (macOS 26+) → clang-22, Darwin 24
@@ -93,17 +113,16 @@ Sanity-check a new OS/compiler combination::
 The packaging build compiles Natron and the plug-ins as C++17 for Qt5 and
 C++20 for Qt6, from ``QT_VERSION_MAJOR``, in one of two ways:
 
-- **CMake builds** (the default: ``NATRON_BUILD_SYSTEM=cmake``,
-  ``PLUGINS_BUILD_SYSTEM=cmake``): ``build-natron.sh`` and ``build-plugins.sh``
+- **CMake builds** (Natron's default, ``NATRON_BUILD_SYSTEM=cmake``, and
+  always for the plug-ins): ``build-natron.sh`` and ``build-plugins.sh``
   drop the ``-std=`` flag from ``$CXX``. Natron's ``CMakeLists.txt`` sets
   ``CMAKE_CXX_STANDARD`` from ``NATRON_QT6`` (with GNU extensions, i.e.
   ``-std=gnu++17``/``gnu++20``), and the plug-ins get ``-DOFX_CXX_STANDARD=17``
   or ``20`` (without GNU extensions).
-- **qmake and Makefile builds** (``NATRON_BUILD_SYSTEM=qmake``,
-  ``PLUGINS_BUILD_SYSTEM=make``): they compile with ``$CXX``, whose
-  ``-std=c++17``/``c++20`` comes from ``CXXSTD`` in
+- **qmake build of Natron** (``NATRON_BUILD_SYSTEM=qmake``): it compiles with
+  ``$CXX``, whose ``-std=c++17``/``c++20`` comes from ``CXXSTD`` in
   ``tools/jenkins/compiler-common.sh`` (``gnu++17``/``gnu++20`` on Windows).
-  The plug-ins' Makefiles keep that standard. qmake takes the standard from
+  qmake takes the standard from
   ``QT_MAJOR_VERSION`` in ``global.pri`` (``CONFIG += c++17`` or ``c++2a``),
   and Qt's ``default_post.prf`` appends ``-std=gnu++1z`` or ``-std=gnu++2a``
   after the other flags (``CONFIG += strict_c++`` is not set), so Natron's
@@ -116,9 +135,70 @@ compiles the Objective-C++ files on macOS 12 to 14 (``compiler-common.sh``).
 
 openfx-arena compiles its poppler-based reader as C++20 with GNU extensions in
 any case, because recent poppler headers require it: ``POPPLER_CXX_STANDARD``
-in its CMake build (``CXX_EXTENSIONS ON``, i.e. ``-std=gnu++20``), and
-``POPPLER_CXXSTD`` (``-std=gnu++2a``, after ``$CXX``'s ``-std``) in its
-Makefiles.
+in its CMake build (``CXX_EXTENSIONS ON``, i.e. ``-std=gnu++20``).
+
+C++17 in Apple clang
+~~~~~~~~~~~~~~~~~~~~
+
+Apple's clang and libc++ gained C++17 in steps, and some of the library also
+needs a minimum deployment target, because it lives in the system's
+``libc++.1.dylib``. The SDK headers mark those parts (``__attribute__((
+availability(macos, strict, introduced = …)))`` in
+``usr/include/c++/v1/__configuration/availability.h``; ``__availability`` in
+older SDKs): using one with a lower ``MACOSX_DEPLOYMENT_TARGET`` is a compile
+error (``'to_chars' is unavailable: introduced in macOS 13.3``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 33 33
+
+   * - C++17 part
+     - Compiler and SDK
+     - Deployment target
+   * - The language
+     - Xcode 15 (Apple clang 15) has every feature, except P0522R0
+       (matching of template template arguments) by default: Xcode 16.3
+       (Apple clang 17; upstream Clang 19), or
+       ``-frelaxed-template-template-args``
+     -
+   * - ``<any>``, ``<optional>``, ``<variant>``
+     - Xcode 10 (Apple clang 10)
+     -
+   * - ``<filesystem>``
+     - Xcode 11 (Apple clang 11)
+     - macOS 10.15
+   * - ``std::to_chars`` for ``float`` and ``double``
+     - Xcode 14.3 (Apple clang 14.0.3, macOS 13.3 SDK)
+     - macOS 13.3
+   * - ``<memory_resource>`` (``std::pmr``)
+     - Xcode 15 (Apple clang 15)
+     - macOS 14.0; not marked in the headers, so a lower target fails only
+       when the program is loaded
+   * - ``std::hardware_destructive_interference_size`` and
+       ``…_constructive_…``
+     - Xcode 16.3 (Apple clang 17; upstream LLVM 19)
+     - none (header-only)
+   * - ``std::from_chars`` for ``float`` and ``double``
+     - Xcode 26 (Apple clang 17; upstream libc++ 20)
+     - **macOS 26.0**
+   * - full-precision ``long double`` ``to_chars``/``from_chars``, the
+       special math functions (only ``std::hermite`` exists), the parallel
+       algorithms (only with ``-fexperimental-library``)
+     - not implemented by libc++
+     - n/a
+
+So **Apple clang 15** (Xcode 15, or the Command Line Tools for Xcode 15.3 of
+the release builds) **is the minimum** for the C++17 that Natron and the
+plug-ins use at the macOS 14.0 target. What it lacks there:
+
+- P0522R0 by default, and the interference sizes (Xcode 16.3);
+- floating-point ``std::from_chars``, which needs a macOS 26.0 target: don't
+  use it while Natron targets macOS 14 (use ``std::strtod`` in the C locale,
+  or another parser);
+- what libc++ never implemented (last row).
+
+The C++20 of the Qt 6 builds has its own deployment-target limits in the same
+header (e.g. ``<format>``'s floating-point output, the time zone database).
 
 The MacPorts overlay
 --------------------
@@ -168,8 +248,7 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   ``compiler-common.sh`` keeps it. qmake gets it as
   ``QMAKE_MACOSX_DEPLOYMENT_TARGET``, the plug-ins' CMake builds as
   ``CMAKE_OSX_DEPLOYMENT_TARGET`` (``OFX_DEPLOY_STRICT_MINOS`` then rejects a
-  bundled library that is too new), and openfx's ``Makefile.master`` reads it
-  from the environment.
+  bundled library that is too new).
 - The bundled libraries, Qt, PySide2 and the Python framework come from
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
   14 that is MacPorts' default, and its binary archives (built for the macOS
@@ -324,9 +403,6 @@ default source in ``/opt/local/etc/macports/sources.conf`` is the HTTPS one.
 #. **Commit the changes,** one commit per port where practical, and mention
    the upstream version in the message.
 
-``tools/MacPorts/skills/macports-natron-upgrade/SKILL.md`` describes the same
-procedure for running it with an AI coding agent.
-
 Running the build
 ------------------
 
@@ -336,7 +412,7 @@ Running the build
     mkdir -p "$workspace"
     cd "$NATRON_SRC/tools/jenkins"     # NATRON_SRC: your Natron checkout
 
-    NOUPDATE=1 WORKSPACE="$workspace" DISABLE_BREAKPAD=1 NATRON_LICENSE=GPL \
+    NOUPDATE=1 WORKSPACE="$workspace" NATRON_LICENSE=GPL \
       GIT_URL=https://github.com/NatronGitHub/Natron.git GIT_BRANCH=RB-2.6 \
       UNIT_TESTS=true BUILD_NAME=natron_github_RB2 BUILD_NUMBER=1 \
       COMPILE_TYPE=release MKJOBS=8 \
@@ -388,8 +464,8 @@ Three artifacts are produced per build and distributed together (generated by
 The DMG (background and layout)
 -------------------------------
 
-The window background and icon layout are written **directly into the DMG's
-``.DS_Store``** by ``dmgbuild`` (``build-OSX-installer.sh``). This replaced the
+The window background and icon layout are written **directly into the DMG's**
+``.DS_Store`` by ``dmgbuild`` (``build-OSX-installer.sh``). This replaced the
 older approach of driving Finder with AppleScript (``osascript``), which
 required GUI Automation (TCC) permission and failed in headless/CI or
 unprivileged sessions with a ``-10004 privilege violation`` — producing a DMG

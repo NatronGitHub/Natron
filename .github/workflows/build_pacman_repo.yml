@@ -57,8 +57,20 @@ jobs:
           update: true
           install: git base-devel
       - name: Install Inno Setup
-        run: choco install innosetup
+        # ISCC.exe, for mingw-w64-natron-setup (its PKGBUILD reads NATRON_ISCC)
         shell: pwsh
+        run: |
+          choco install innosetup --no-progress
+          # the newest "Inno Setup */ISCC.exe" (no pinned version: a new major version is found
+          # too), for the msys2 steps (NATRON_ISCC)
+          $iscc = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "${env:ProgramFiles}\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { $_.VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Output "::error::no Inno Setup */ISCC.exe in Program Files after choco install innosetup"
+            exit 1
+          }
+          Write-Output "ISCC: $($iscc.FullName), version $($iscc.VersionInfo.FileVersion)"
+          "NATRON_ISCC=$($iscc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Prep MSYS2 package version list
         run: |
           pacman -Sl ${MSYSTEM,,} msys > mingw-package-version-list.txt

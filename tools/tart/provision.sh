@@ -393,29 +393,35 @@ step_overlay() {
 }
 
 # OSMesa and LLVM are static libraries linked into Natron: build them for $macos_target too
-# (osmesa-install.sh honours MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS.
+# (osmesa-install.sh honours MACOSX_DEPLOYMENT_TARGET). Rebuilt if built for a newer macOS, or if
+# they are other versions (e.g. the Mesa 18.3.6 / LLVM 6.0.1 of the images made before 2026-11-27).
+# Mesa 25.0.7, the last Mesa with OSMesa, as on Linux (tools/jenkins/include/scripts/pkg/osmesa.sh)
+# and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
+osmesa_version=25.0.7
+osmesa_llvm_version=19.1.7
 osmesa_ok() {
     [ -f /opt/osmesa/lib/libMangledOSMesa32.a ] && [ -x /opt/llvm/bin/llvm-config ] &&
+        grep -qx "Version: $osmesa_version" /opt/osmesa/lib/pkgconfig/osmesa.pc &&
+        [ "$(/opt/llvm/bin/llvm-config --version)" = "$osmesa_llvm_version" ] &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing or built for a macOS newer than $macos_target: rebuilding them"
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, or built for a macOS newer than $macos_target: rebuilding them"
         sudo rm -rf /opt/osmesa /opt/llvm
     fi
     sudo mkdir -p /opt/osmesa /opt/llvm
     sudo chown "$(id -un):staff" /opt/osmesa /opt/llvm
-    $PORT install python27 cmake autoconf automake libtool pkgconfig gsed
-    sudo port select --set python python27
+    $PORT install cmake autoconf automake libtool pkgconfig xz meson ninja python$pyv py$pyv-mako py$pyv-yaml py$pyv-packaging
     mkdir -p "$OSMESA_SRC/build"
-    (cd "$OSMESA_SRC/build" && env LLVM_BUILD=1 MKJOBS="$JOBS" MACOSX_DEPLOYMENT_TARGET="$macos_target" ../osmesa-install.sh)
-    sudo port select --set python none
+    (cd "$OSMESA_SRC/build" && env OSMESA_VERSION="$osmesa_version" LLVM_VERSION="$osmesa_llvm_version" LLVM_BUILD=1 \
+        PYTHON="/opt/local/bin/python$pyver" MKJOBS="$JOBS" MACOSX_DEPLOYMENT_TARGET="$macos_target" ../osmesa-install.sh)
     osmesa_ok
 }
 
 # Natron and the plug-ins are built with Apple clang and MacPorts' libomp (compiler-common.sh);
-# the MacPorts clang is for the qmake and Makefile fallbacks (-fopenmp).
+# the MacPorts clang is for the qmake fallback (-fopenmp).
 step_compiler() {
     $PORT install libomp
     sudo port setrequested libomp
@@ -513,7 +519,7 @@ step_python_qt() {
 }
 
 # Idempotent fixes of installed files that a port upgrade may undo, and the port selections
-# (step_osmesa temporarily selects python27). Never marked done: re-run on every create/update.
+# (images made before 2026-11-27: step_osmesa selected python27). Never marked done: re-run on every create/update.
 step_fixups() {
     system_proxy off   # only step_clt turns it on, for softwareupdate
     [ -e /opt/local/include/minizip-ng ] || sudo ln -s . /opt/local/include/minizip-ng
@@ -705,7 +711,10 @@ deps_order() {
 # A port still too new after its rebuild (prebuilt binaries, or a build system ignoring
 # MACOSX_DEPLOYMENT_TARGET) is listed in rebuild_target.skip with its version, and only rebuilt
 # again when its version changes; the minos check of the DMG (check-minos.sh, natron-build.sh)
-# tells whether that matters. Never marked done: run after every update.
+# tells whether that matters. E.g. librsvg-2.a (not in the DMG) has the objects of the Rust
+# standard library of MacPorts' rust archive, built for the macOS of its builder; librsvg's
+# dylib has minos $macos_target but links the same objects (ld warns).
+# Never marked done: run after every update.
 step_rebuild_target() {
     local skip=$LOGDIR/rebuild_target.skip p v bdeps variants vfile out todo=() failed=() n=0
     touch "$skip"
@@ -838,7 +847,8 @@ step_update() {
         echo "===== installing gtest"
         $PORT install gtest
     fi
-    # rebuild OSMesa/LLVM if missing or built for a newer macOS (delete /opt/osmesa/lib to force a rebuild)
+    # rebuild OSMesa/LLVM if missing, not the versions of step_osmesa, or built for a newer macOS
+    # (delete /opt/osmesa/lib to force a rebuild)
     step_osmesa
     rm -f "$LOGDIR/update.pending"
 }
@@ -866,7 +876,7 @@ step_build() {
     fi
     mkdir -p "$WORKSPACE"
     cd "$NATRON/tools/jenkins"
-    env NOUPDATE=1 WORKSPACE="$WORKSPACE" DISABLE_BREAKPAD=1 NATRON_MACOS_MIN="$macos_target" NATRON_LICENSE="${NATRON_LICENSE:-GPL}" \
+    env NOUPDATE=1 WORKSPACE="$WORKSPACE" NATRON_MACOS_MIN="$macos_target" NATRON_LICENSE="${NATRON_LICENSE:-GPL}" \
         GIT_URL=https://github.com/NatronGitHub/Natron.git GIT_BRANCH="${GIT_BRANCH:-RB-2.6}" \
         UNIT_TESTS="${UNIT_TESTS:-false}" BUILD_NAME=natron_github_RB2 BUILD_NUMBER=1 \
         COMPILE_TYPE=release MKJOBS="$JOBS" \

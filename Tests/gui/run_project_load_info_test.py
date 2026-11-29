@@ -265,24 +265,6 @@ def _write_test_files(tmp_dir, env):
     return script
 
 
-def _run_renderer(cmd, env):
-    """Runs NatronRenderer, prints its output.
-
-    Returns:
-      Its output, or None if it failed or timed out.
-    """
-    status, output = natronrunner.run(cmd, env, TIMEOUT)
-    sys.stdout.write(output)
-    if status is None:
-        print("FAILED: timeout")
-        return None
-    print("exit status %d" % status)
-    if status != 0:
-        print("FAILED: the exit status should be 0")
-        return None
-    return output
-
-
 def _check(steps, output):
     """Compares the steps and the output with the expected ones.
 
@@ -317,8 +299,8 @@ def main(argv):
         env = natronrunner.natron_env(
             tmp_dir, NATRON_DISK_CACHE_PATH=os.path.join(tmp_dir, "cache"))
         script = _write_test_files(tmp_dir, env)
-        output = _run_renderer(
-            cmd_wrapper + [argv[1], "--no-settings", "-t", script], env)
+        output = natronrunner.run_ok(
+            cmd_wrapper + [argv[1], "--no-settings", "-t", script], env, TIMEOUT)
         if output is None:
             return 1
         with open(env["NATRON_TEST_OUTPUT"]) as f:

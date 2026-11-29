@@ -356,6 +356,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     OSGLContextPtr glContext;
     AbortableRenderInfoPtr abortInfo;
     ParallelRenderArgsPtr  frameArgs;
+    // the render args set below if there are none, removed when this returns (#1846)
+    std::unique_ptr<Implementation::ScopedFrameArgs> ownFrameArgs;
     if ( tls->frameArgs.empty() ) {
         qDebug() << QThread::currentThread() << "[BUG]:" << getScriptName_mt_safe().c_str() <<  "Thread-storage for the render of the frame was not set.";
 
@@ -370,7 +372,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         frameArgs->view = args.view;
         frameArgs->isSequentialRender = false;
         frameArgs->isRenderResponseToUserInteraction = true;
-        tls->frameArgs.push_back(frameArgs);
+        ownFrameArgs = std::make_unique<Implementation::ScopedFrameArgs>(tls, frameArgs);
     } else {
         //The hash must not have changed if we did a pre-pass.
         frameArgs = tls->frameArgs.back();
@@ -462,15 +464,27 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     ComponentsNeededMap::iterator foundOutputNeededComps;
     std::bitset<4> processChannels;
     std::list<ImagePlaneDesc> passThroughPlanes;
-    int ptInputNb;
-    double ptTime;
-    int ptView;
+    int ptInputNb = -1;
+    double ptTime = args.time;
+    int ptView = args.view;
     {
-        bool processAllComponentsRequested;
+        bool processAllComponentsRequested = false;
 
         {
 
-            getComponentsNeededAndProduced_public(nodeHash, args.time, args.view, neededComps.get(), &passThroughPlanes, &processAllComponentsRequested, &ptTime, &ptView, &processChannels, &ptInputNb);
+            // the getClipComponents action of a multi-planar effect failed: the render fails, as for the
+            // other actions, with an error message unless the effect posted one (#2063), the same as
+            // OfxEffectInstance::render() posts. Posted here, not where the action is called, so that the
+            // other callers (the layer menus) post nothing.
+            const StatusEnum componentsStatus = getComponentsNeededAndProduced_public(nodeHash, args.time, args.view, neededComps.get(), &passThroughPlanes, &processAllComponentsRequested, &ptTime, &ptView, &processChannels, &ptInputNb);
+            if (componentsStatus != eStatusOK) {
+                if ( !getNode()->hasPersistentMessage() && !aborted() ) {
+                    const QString err = (componentsStatus == eStatusOutOfMemory) ? tr("Out of memory!") : tr("Unknown failure reason.");
+                    setPersistentMessage( eMessageTypeError, err.toStdString() );
+                }
+
+                return eRenderRoIRetCodeFailed;
+            }
 
 
             foundOutputNeededComps = neededComps->find(-1);

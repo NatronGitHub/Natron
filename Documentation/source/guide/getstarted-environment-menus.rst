@@ -58,13 +58,16 @@ Export Project As Group
 Quit
   Quit Natron (in the :menuselection:`Natron` menu on macOS).
 
-Project files are saved in one of two formats, both with the ``.ntp``
-extension:
+Project files are saved in one of three formats:
 
-- *Binary* (the default for new projects): smaller, and faster to load and
-  save. Natron 2.5 and earlier cannot open it.
-- *Text (Natron 2.5 compatible)*: XML, which Natron 2.5 can open, and which you
-  can read or compare with a text tool.
+- *Binary* (``.ntp``, the default for new projects): smaller, and faster to
+  load and save. Natron 2.5 and earlier cannot open it.
+- *Text (Natron 2.5 compatible)* (``.ntp``): XML, which Natron 2.5 can open, and
+  which you can read or compare with a text tool.
+- *Python script* (``.py``): a script that rebuilds the project, easy to read,
+  compare and generate. It keeps the node positions, sizes and colours, but not
+  the window layout, the viewer settings or the node graph zoom (see
+  :ref:`pythonProjects`). Natron 2.5 and earlier cannot open it.
 
 A project keeps its format when it is saved: choose another one with *Save
 Project As..*. The *Save projects as binary by default* preference (General

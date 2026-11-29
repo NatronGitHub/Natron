@@ -80,9 +80,11 @@ public:
                                           int versionMajor, int versionMinor,
                                           const std::string & pluginLabel,
                                           const std::string & grouping) WARN_UNUSED_RETURN;
-    static std::string makePluginLabel(const std::string & shortLabel,
-                                       const std::string & label,
-                                       const std::string & longLabel) WARN_UNUSED_RETURN;
+    // the label Natron shows for the plug-in pluginIdentifier, whose effect descriptor is effect: its label, else
+    // its short label, else its long label, a label equal to pluginIdentifier counting as unset (HostSupport's
+    // default); pluginIdentifier if the plug-in set none
+    static std::string makePluginLabel(const std::string & pluginIdentifier,
+                                       const OFX::Host::ImageEffect::Base & effect) WARN_UNUSED_RETURN;
 };
 
 struct OfxEffectInstancePrivate;
@@ -269,11 +271,11 @@ public:
     virtual SequentialPreferenceEnum getSequentialPreference() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual StatusEnum getPreferredMetadata(NodeMetadata& metadata) OVERRIDE FINAL;
     virtual void onMetadataRefreshed(const NodeMetadata& metadata) OVERRIDE FINAL;
-    virtual void getComponentsNeededAndProduced(double time, ViewIdx view,
-                                                EffectInstance::ComponentsNeededMap* comps,
-                                                double* passThroughTime,
-                                                int* passThroughView,
-                                                int* passThroughInput) OVERRIDE;
+    virtual ComponentsNeededStatusEnum getComponentsNeededAndProduced(double time, ViewIdx view,
+                                                                      EffectInstance::ComponentsNeededMap* comps,
+                                                                      double* passThroughTime,
+                                                                      int* passThroughView,
+                                                                      int* passThroughInput) OVERRIDE WARN_UNUSED_RETURN;
     virtual bool isMultiPlanar() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual EffectInstance::PassThroughEnum isPassThroughForNonRenderedPlanes() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool isViewAware() const OVERRIDE FINAL WARN_UNUSED_RETURN;

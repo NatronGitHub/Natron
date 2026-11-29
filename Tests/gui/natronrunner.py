@@ -66,7 +66,7 @@ def natron_env(out_dir, **variables):
     return env
 
 
-def _descendants(pid):
+def descendants(pid):
     """The pids of all the descendants of pid (needs pgrep, else none)."""
     try:
         out = subprocess.check_output(["pgrep", "-P", str(pid)], stderr=subprocess.DEVNULL)
@@ -75,7 +75,7 @@ def _descendants(pid):
     ret = []
     for child in out.split():
         child = int(child)
-        ret += _descendants(child) + [child]
+        ret += descendants(child) + [child]
     return ret
 
 
@@ -110,7 +110,7 @@ def kill_tree(proc):
     pids = []
     if sys.platform != "win32":  # on Windows, terminate() kills proc at once: taskkill could not find its tree
         # before the wrapper exits: its children are then no longer its descendants
-        pids = _descendants(proc.pid)
+        pids = descendants(proc.pid)
         try:
             proc.terminate()
             proc.wait(timeout=10)
@@ -144,7 +144,7 @@ def run(cmd, env, timeout, stdin=None):
                 out = None
                 pids = []
                 if sys.platform != "win32":  # on Windows, terminate() kills proc at once: taskkill needs its tree
-                    pids = _descendants(proc.pid)
+                    pids = descendants(proc.pid)
                     # a wrapper such as natron-lldb.sh kills its inferior and prints its log: keep reading it
                     proc.terminate()
                     try:
@@ -156,10 +156,28 @@ def run(cmd, env, timeout, stdin=None):
                     out, _ = proc.communicate()
                 status = None
         except BaseException:  # e.g. KeyboardInterrupt, also during the kill: don't leave Natron running
-            _kill(proc, _descendants(proc.pid) if sys.platform != "win32" else [])
+            _kill(proc, descendants(proc.pid) if sys.platform != "win32" else [])
             proc.wait()
             raise
     return status, out.decode(errors="replace").replace("\r\n", "\n")
+
+
+def run_ok(cmd, env, timeout):
+    """Runs cmd with run(), prints its output, and checks that it exits with status 0.
+
+    Returns:
+      The output, or None (with the reason printed) after a timeout or another exit status.
+    """
+    status, output = run(cmd, env, timeout)
+    sys.stdout.write(output)
+    if status is None:
+        print("FAILED: timeout")
+        return None
+    print("exit status %d" % status)
+    if status != 0:
+        print("FAILED: the exit status should be 0")
+        return None
+    return output
 
 
 def write_png(path, width=320, height=240):
@@ -204,6 +222,15 @@ BACKGROUND_TAG = b"<Background_project>1</Background_project>"
 GUI_TAG = b"<Background_project>0</Background_project>"  # saved by the GUI
 DOT_PLUGIN_TAG = b"<Plugin_id>fr.inria.built-in.Dot</Plugin_id>"
 MISSING_PLUGIN_TAG = b"<Plugin_id>fr.inria.built-in.NoSuchPlugin</Plugin_id>"
+# The first or second line of a Python project (NATRON_PROJECT_PYTHON_MAGIC, see Project::isPythonProjectFile())
+PYTHON_PROJECT_MAGIC = b"# Natron Project"
+
+
+def is_python_project(path):
+    """True if path is a Python project (not a script that makes one): the magic line in its first two lines."""
+    with open(path, "rb") as f:
+        head = f.read(256)
+    return PYTHON_PROJECT_MAGIC in [line.strip() for line in head.splitlines()[:2]]
 
 
 def replace_first(data, old, new, after=None):

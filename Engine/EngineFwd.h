@@ -90,6 +90,7 @@ namespace Property {
 class Set;
 }
 namespace ImageEffect {
+class Base;
 class ImageEffectPlugin;
 class Descriptor;
 class ClipDescriptor;
@@ -140,7 +141,6 @@ class Curve;
 class Dimension;
 class DockablePanelI;
 class EffectInstance;
-class ExistenceCheckerThread;
 class FileSystemItem;
 class FileSystemModel;
 class Format;
@@ -348,7 +348,6 @@ typedef std::shared_ptr<BufferableObject> BufferableObjectPtr;
 typedef std::shared_ptr<CacheSignalEmitter> CacheSignalEmitterPtr;
 typedef std::shared_ptr<Curve> CurvePtr;
 typedef std::shared_ptr<EffectInstance> EffectInstancePtr;
-typedef std::shared_ptr<ExistenceCheckerThread> ExistenceCheckerThreadPtr;
 typedef std::shared_ptr<FileSystemItem> FileSystemItemPtr;
 typedef std::shared_ptr<FileSystemModel> FileSystemModelPtr;
 typedef std::shared_ptr<FrameEntry> FrameEntryPtr;
