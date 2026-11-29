@@ -19,7 +19,8 @@
 // The decoder of a Read node and the encoder of a Write node, chosen in their Decoder/Encoder menu, with
 // the openfx-io plug-ins and PNG files (ReadPNG and WritePNG, or ReadOIIO and WriteOIIO): a choice that
 // isn't the default plug-in of the file extension is kept when the project is saved and loaded (#1783). The
-// parameters of a Read node set before its first file name are kept when that file creates its decoder (#1784).
+// parameters of a Read node set before its first file name are kept when that file creates its decoder (#1784). A Python
+// project loads when its ReadOIIO node has a layer that its file does not have (#2099).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -117,7 +118,7 @@ menuEntryID(const NodePtr& node,
     return knob ? knob->getActiveEntry().id : std::string("<none>");
 }
 
-// The value of the plug-in ID parameter of a Read (Write) node, or "<none>"
+// The value of a string parameter (e.g. the plug-in ID of a Read or Write node), or "<none>"
 std::string
 pluginIDKnobValue(const NodePtr& node,
                   const char* knobName)
@@ -328,4 +329,66 @@ TEST(ReadWriteDecoderChoice, ReadGuessesFromItsFirstFile)
     KnobBoolPtr existingInstance = std::dynamic_pointer_cast<KnobBool>( laterRead->getKnobByName("ParamExistingInstance") );
     ASSERT_TRUE(existingInstance);
     EXPECT_FALSE( existingInstance->getValue() );
+}
+
+// A Python project whose ReadOIIO node has an output layer that its file doesn't have (an RGBA file saved
+// with "Color.RGB", as in the TestImageTGA project of Natron-Tests) loads, with the layer of the file: once the
+// script has run, ReadOIIO reads its file and sets its layer under a lock that its getClipComponents takes, and
+// the change was evaluated at once, inside the action: the clip preferences of the WriteOIIO node below asked for the
+// components of the Read node, which deadlocked (#2099).
+TEST(ReadWriteDecoderChoice, PythonProjectWithALayerNotInTheFileLoads)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    project->resetProject();
+
+    NodePtr read = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + "input.png" );
+    ASSERT_TRUE(read);
+    KnobChoicePtr decoderMenu = std::dynamic_pointer_cast<KnobChoice>( read->getKnobByName(kNatronReadNodeParamDecodingPluginChoice) );
+    ASSERT_TRUE(decoderMenu);
+    decoderMenu->setValueFromID(PLUGINID_OFX_READOIIO, 0);
+    decoderMenu.reset();
+    ASSERT_EQ( PLUGINID_OFX_READOIIO, embeddedPluginID(read) );
+    ASSERT_EQ( "Color.RGBA", pluginIDKnobValue(read, "outputLayerChoice") );
+    // the clip preferences of WriteOIIO, below, ask for the components of the Read node (as in TestImageTGA)
+    NodePtr write = createIONode( PLUGINID_NATRON_WRITE, dir.toStdString() + "output.png" );
+    ASSERT_TRUE(write);
+    KnobChoicePtr encoderMenu = std::dynamic_pointer_cast<KnobChoice>( write->getKnobByName(kNatronWriteNodeParamEncodingPluginChoice) );
+    ASSERT_TRUE(encoderMenu);
+    encoderMenu->setValueFromID(PLUGINID_OFX_WRITEOIIO, 0);
+    encoderMenu.reset();
+    ASSERT_EQ( PLUGINID_OFX_WRITEOIIO, embeddedPluginID(write) );
+    ASSERT_TRUE( write->connectInput(read, 0) );
+    write.reset();
+    const std::string readName = read->getScriptName();
+    read.reset();
+
+    const QString name = QString::fromUtf8("LayerNotInTheFile.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    QFile script(dir + name);
+    ASSERT_TRUE( script.open(QIODevice::ReadOnly) );
+    QByteArray content = script.readAll();
+    script.close();
+    // only the layer of the Read node
+    ASSERT_EQ( 1, content.count("\"Color.RGBA\"") );
+    content.replace("\"Color.RGBA\"", "\"Color.RGB\"");
+    ASSERT_TRUE( script.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+    ASSERT_EQ( content.size(), script.write(content) );
+    script.close();
+
+    {
+        NatronTest::Watchdog watchdog("ReadWriteDecoderChoice.PythonProjectWithALayerNotInTheFileLoads");
+        ASSERT_TRUE( project->loadProject(dir, name) );
+    }
+    read = project->getNodeByName(readName);
+    EXPECT_EQ( PLUGINID_OFX_READOIIO, embeddedPluginID(read) );
+    EXPECT_EQ( "Color.RGBA", pluginIDKnobValue(read, "outputLayerChoice") );
 }

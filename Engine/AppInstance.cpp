@@ -986,7 +986,13 @@ AppInstance::runPythonProjectScript(const QString& filePath,
             NodePtr decoder = isRead ? isRead->getEmbeddedReader() : NodePtr();
             KnobIPtr fileKnob = decoder ? decoder->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
             if (fileKnob) {
+                // In a begin/end block of the Read node, which holds the knobs of its decoder, as for the actions
+                // that KnobHolder::endChanges() calls: the parameters that the plug-in sets in the action are
+                // evaluated (getClipPreferences, getClipComponents...) once it has returned. ReadOIIO sets its
+                // layer under a lock that its getClipComponents takes: evaluated at once, it deadlocked (#2099).
+                isRead->beginChanges();
                 decoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(), ViewSpec(0), true);
+                isRead->endChanges();
             }
         }
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
