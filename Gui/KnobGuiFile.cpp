@@ -589,12 +589,9 @@ KnobGuiOutputFile::onRewriteClicked()
         if (!knob) {
             return;
         }
-        // as in KnobGuiFile::onReloadClicked(): commit a path typed but not committed yet (#1722).
-        // onTextEdited() pushes an undo command even if the path is the same: only call it if it changed.
-        if ( _lineEdit && (_lineEdit->text().toStdString() != knob->getValue()) ) {
-            KnobGuiPtr self = shared_from_this(); // see onReloadClicked()
-            onTextEdited();
-        }
+        // as in KnobGuiFile::onReloadClicked(): commit a path typed but not committed yet (#1722)
+        KnobGuiPtr self = shared_from_this(); // see onReloadClicked()
+        onTextEdited();
         knob->rewriteFile();
     }
 }
@@ -662,10 +659,15 @@ KnobGuiOutputFile::onTextEdited()
     if (!knob) {
         return;
     }
+    const std::string oldPattern = knob->getValue();
+    // as KnobGuiFile::onTextEdited(): an unchanged path pushes no undo command
+    if (newPattern == oldPattern) {
+        return;
+    }
     if ( refuseUnsetProjectPath(knob, newPattern, _lineEdit) ) {
         return;
     }
-    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), knob->getValue(), newPattern ) );
+    pushUndoCommand( new KnobUndoCommand<std::string>( shared_from_this(), oldPattern, newPattern ) );
 }
 
 void
