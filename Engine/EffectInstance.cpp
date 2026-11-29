@@ -350,15 +350,6 @@ EffectInstance::setDuringPaintStrokeCreationThreadLocal(bool duringPaintStroke)
 }
 
 void
-EffectInstance::setParallelRenderArgsTLS(const ParallelRenderArgsPtr & args)
-{
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
-
-    assert( args->abortInfo.lock() );
-    tls->frameArgs.push_back(args);
-}
-
-void
 EffectInstance::invalidateParallelRenderArgsTLS()
 {
     EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
