@@ -34,8 +34,6 @@
 
 #include "Global/Macros.h"
 
-#include <utility>
-#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -52,30 +50,6 @@ namespace {
 const int kFirstFrame = 1;
 const int kLastFrame = 12;
 
-// Destroys nodes at the end of a scope (R.1)
-class NodesGuard
-{
-public:
-    explicit NodesGuard(std::vector<NodePtr> nodes)
-        : _nodes( std::move(nodes) )
-    {
-    }
-
-    ~NodesGuard()
-    {
-        for (const NodePtr& node : _nodes) {
-            if (node) {
-                node->destroyNode(true, false);
-            }
-        }
-    }
-
-    NodesGuard(const NodesGuard&) = delete;
-    NodesGuard& operator=(const NodesGuard&) = delete;
-
-private:
-    std::vector<NodePtr> _nodes;
-};
 }
 
 TEST(InOrderRender, PreviousFrameCanRenderIntoAHeldSourceImage)
@@ -85,11 +59,11 @@ TEST(InOrderRender, PreviousFrameCanRenderIntoAHeldSourceImage)
         return;
     }
     // Source: a frame-varying node (SequentialStatus, rendered in parallel), so that each frame has its own image
-    NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginSequentialStatus);
-    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginInOrder);
-    // destroys the nodes at the end of the test, also when an ASSERT returns early
-    const NodesGuard guard{ {node, source, generator} };
+    // destroys the nodes at the end of the test (in the reverse order), also when an ASSERT returns early
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr source = nodes.create(kNatronTestPluginSequentialStatus);
+    NodePtr node = nodes.create(kNatronTestPluginInOrder);
     ASSERT_TRUE(generator && source && node);
     ProjectPtr project = node->getApp()->getProject();
     project->connectNodes(0, generator, source);

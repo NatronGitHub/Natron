@@ -878,20 +878,25 @@ TEST(DeepGraphRender, IterativeTraversalsKeepResults)
     struct Destroy
     {
         std::vector<NodePtr>& nodes;
+        // a destructor must not throw (C.36): a failure is reported as a test failure
         ~Destroy()
         {
-            for (std::vector<NodePtr>::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-                const KnobsVec& knobs = (*it)->getKnobs();
-                for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
-                    for (int i = 0; i < (*k)->getDimension(); ++i) {
-                        if ( !(*k)->getExpression(i).empty() ) {
-                            (*k)->clearExpression(i, true);
+            try {
+                for (std::vector<NodePtr>::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                    const KnobsVec& knobs = (*it)->getKnobs();
+                    for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                        for (int i = 0; i < (*k)->getDimension(); ++i) {
+                            if ( !(*k)->getExpression(i).empty() ) {
+                                (*k)->clearExpression(i, true);
+                            }
                         }
                     }
                 }
-            }
-            for (std::vector<NodePtr>::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
-                (*it)->destroyNode(true, false);
+                for (std::vector<NodePtr>::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
+                    (*it)->destroyNode(true, false);
+                }
+            } catch (const std::exception& e) {
+                ADD_FAILURE() << "destroying the nodes: " << e.what();
             }
         }
     } destroy = { nodes };
@@ -1134,21 +1139,16 @@ TEST(DeepGraphRender, VeryDeepDotChainRenderArgsAndHash)
 }
 
 namespace {
-// The nodes created by a test, destroyed in the reverse order at the end, even if an ASSERT fails
+// The nodes created by a test (createChainNode()), in creation order, destroyed in the reverse order at the end,
+// even if an ASSERT fails
 struct TestNodes
 {
+    NatronTest::NodeScope scope;
     std::vector<NodePtr> nodes;
-
-    ~TestNodes()
-    {
-        for (std::vector<NodePtr>::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
-            (*it)->destroyNode(true, false);
-        }
-    }
 
     NodePtr add(const char* pluginID)
     {
-        NodePtr node = createChainNode(pluginID);
+        NodePtr node = scope.add( createChainNode(pluginID) );
 
         if (node) {
             nodes.push_back(node);
