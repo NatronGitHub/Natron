@@ -211,8 +211,9 @@ class ProcessInputChannel
 public:
 
     /**
-     * @brief Creates a new ProcessInputChannel effectively starting a new thread in order to have our own event loop.
-     * This is required in order to listen properly to the incoming messages.
+     * @brief Starts the thread of this channel, which creates the pipes and then reads the input pipe and writes
+     * the output pipe (it has no event loop, see run()). Returns once the pipes are connected, or the main process
+     * failed to answer in time.
      **/
     ProcessInputChannel(const QString & mainProcessServerName);
 
@@ -224,25 +225,20 @@ public:
      **/
     void writeToOutputChannel(const QString & message);
 
-public Q_SLOTS:
-
-    /**
-     * @brief Called whenever the main process writes something to the background process' input channel.
-     * @returns True if the input channel should close, false otherwise.
-     **/
-    bool onInputChannelMessageReceived();
-
-    /**
-     * @brief Called when the output pipe connection is successfully sealed.
-     **/
-    void onOutputPipeConnectionMade();
-
 private:
 
     /**
-     * @brief Runs the event loop the signal/slots are caught correctly.
+     * @brief Creates the pipes (initialize()), then waits for the messages of the input pipe and writes the queued
+     * output (sendPendingOutput()) until the destructor asks it to return. There is no event loop on this thread:
+     * the sockets are used through their blocking waitFor*() functions.
      **/
     virtual void run() OVERRIDE FINAL;
+
+    /**
+     * @brief Reads a message that the main process wrote to the input pipe. Called by run().
+     * @returns True if the input channel should close (the render was aborted). Throws on an unknown message.
+     **/
+    bool onInputChannelMessageReceived();
 
     /**
      * @brief Called by run(), before the constructor returns.
