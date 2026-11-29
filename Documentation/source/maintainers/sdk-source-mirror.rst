@@ -22,15 +22,17 @@ How the SDK uses the mirror
 https://sourceforge.net/projects/natron/files/Third_Party/Sources.
 
 Each package script calls ``download`` (with the project's own download URL,
-the *master site*) or ``download_github`` (which builds the URL of the GitHub
-archive of a tag), with the file name and its sha256, pinned in the
-script. These functions try the master site first and
-the mirror only if the master site fails. A file whose sha256 differs from the
+the *master site*), ``download_github`` (which builds the URL of the GitHub
+archive of a tag) or ``download_urls`` (several URLs of the same file, e.g.
+the project's site and Debian's archive, tried in order), with the file name
+and its sha256, pinned in the script. These functions try the master site (or
+the URLs) first and the mirror only if they all fail. A file whose sha256 differs from the
 pinned one is deleted and counts as a failed download. The SDK build therefore
 doesn't depend on the mirror while the master sites work, and a wrong file on
 the mirror can't get into the SDK. At the end, ``build-Linux-sdk.sh`` lists
-the files that came from the mirror and the master URLs that failed: fix
-these URLs in the package scripts.
+the files that came from the mirror and their master URLs (the first URL
+given to ``download_urls``): fix these URLs in the package scripts. A file
+that came from a second URL of ``download_urls`` isn't listed.
 
 A few downloads still have no pinned sha256 (an empty third argument, e.g. in
 packages that the SDK doesn't build by default): they accept any file. Add a

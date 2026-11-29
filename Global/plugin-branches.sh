@@ -2,4 +2,3 @@
 IO_BRANCH=master
 MISC_BRANCH=master
 ARENA_BRANCH=master
-CV_BRANCH=master

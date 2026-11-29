@@ -2828,23 +2828,29 @@ Node::getEffectInstance() const
     return _imp->effect;
 }
 
-void
-Node::hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const
+/**
+ * @brief Appends to found the effects downstream of root (root included) that are a T for which isFound() is true, in
+ * the order of the former recursion
+ *     void visit(n) {
+ *         if (n is marked) return;
+ *         mark n;
+ *         if (the effect of n is found) add it to found; else for (output : outputs of n, in order) visit(output);
+ *     }
+ * without its stack frame per node, which overflowed the stack on every connection in a deep chain (#1950)
+ **/
+template <typename T, typename IsFound>
+static void
+findEffectsDownstream(const Node* root,
+                      std::list<T*>* found,
+                      IsFound isFound)
 {
-    // The former recursion
-    //     void visit(n) {
-    //         if (n is marked) return;
-    //         mark n;
-    //         if (n is an output other than a GroupOutput) add it to writers; else for (output : outputs of n, in order) visit(output);
-    //     }
-    // without its stack frame per node, which overflowed the stack on every connection in a deep chain (#1950)
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( this, visited, [writers](const Node* node) {
+    visitNodesDepthFirst( root, visited, [found, &isFound](const Node* node) {
         NodesList outputs;
-        OutputEffectInstance* writer = dynamic_cast<OutputEffectInstance*>( node->_imp->effect.get() );
-        if ( writer && writer->isOutput() && !dynamic_cast<GroupOutput*>(writer) ) {
-            writers->push_back(writer);
+        T* effect = dynamic_cast<T*>( node->getEffectInstance().get() );
+        if ( effect && isFound(effect) ) {
+            found->push_back(effect);
         } else {
             node->getOutputsWithGroupRedirection(outputs);
         }
@@ -2854,27 +2860,18 @@ Node::hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const
 }
 
 void
+Node::hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const
+{
+    findEffectsDownstream( this, writers, [](const OutputEffectInstance* writer) {
+        return writer->isOutput() && !dynamic_cast<const GroupOutput*>(writer);
+    } );
+}
+
+void
 Node::hasViewersConnected(std::list<ViewerInstance* >* viewers) const
 {
-    // The former recursion
-    //     void visit(n) {
-    //         if (n is marked) return;
-    //         mark n;
-    //         if (n is a Viewer) add it to viewers; else for (output : outputs of n, in order) visit(output);
-    //     }
-    // without its stack frame per node, which overflowed the stack on every connection in a deep chain (#1950)
-    std::unordered_set<const Node*> visited;
-
-    visitNodesDepthFirst( this, visited, [viewers](const Node* node) {
-        NodesList outputs;
-        ViewerInstance* viewer = dynamic_cast<ViewerInstance*>( node->_imp->effect.get() );
-        if (viewer) {
-            viewers->push_back(viewer);
-        } else {
-            node->getOutputsWithGroupRedirection(outputs);
-        }
-
-        return outputs;
+    findEffectsDownstream( this, viewers, [](const ViewerInstance*) {
+        return true;
     } );
 }
 

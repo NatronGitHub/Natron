@@ -56,6 +56,7 @@
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -105,26 +106,8 @@ makeDir(const QString& path)
     return QDir().mkpath(path);
 }
 
-QByteArray
-readFile(const QString& path)
-{
-    QFile file(path);
-
-    if ( !file.open(QIODevice::ReadOnly) ) {
-        return QByteArray();
-    }
-
-    return file.readAll();
-}
-
-bool
-writeFile(const QString& path,
-          const QByteArray& contents)
-{
-    QFile file(path);
-
-    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
-}
+using NatronTest::readFile;
+using NatronTest::writeFile;
 
 // The first non-empty <PythonModule> of an XML project (the nodes that are not PyPlugs have an empty one), or a null
 // QByteArray
@@ -179,28 +162,6 @@ public:
 private:
     const KnobBoolPtr _knob;
     const bool _old;
-};
-
-// Resets the project when it goes out of scope, also when an ASSERT_* returns early, so that the next tests get an
-// empty project
-class ScopedProjectReset
-{
-public:
-    explicit ScopedProjectReset(const ProjectPtr& project)
-        : _project(project)
-    {
-    }
-
-    ~ScopedProjectReset()
-    {
-        _project->resetProject();
-    }
-
-    ScopedProjectReset(const ScopedProjectReset&) = delete;
-    ScopedProjectReset& operator=(const ScopedProjectReset&) = delete;
-
-private:
-    const ProjectPtr _project;
 };
 
 // Sets NATRON_PLUGIN_PATH for its lifetime
@@ -406,7 +367,7 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
     ProjectPtr project = app->getProject();
     ASSERT_TRUE( bool(project) );
     for (int loadFromPy = 0; loadFromPy < 2; ++loadFromPy) {
-        const ScopedProjectReset reset(project);
+        const NatronTest::ProjectResetScope reset;
         const ScopedLoadFromPyFile pref( loadFromPy != 0 );
         ASSERT_TRUE( pref.isValid() );
         const QString name = QString::fromUtf8("MovedBundlePyPlug%1.ntp").arg(loadFromPy);

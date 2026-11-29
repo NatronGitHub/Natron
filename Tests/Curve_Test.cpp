@@ -260,5 +260,9 @@ TEST(Curve, SegmentAtNonPeriodic)
     const Curve::Segment u = Curve::segmentAt(keys, true, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max(), 13.);
     EXPECT_EQ(13., u.t);
     EXPECT_EQ(3., u.tcur);
-    EXPECT_THROW( (void)Curve::segmentAt(KeyFrameSet(), false, 0., 6., 2.), std::invalid_argument );
+    // a (void) cast doesn't silence GCC's -Wunused-result (warn_unused_result): keep the result
+    EXPECT_THROW( {
+        const Curve::Segment empty = Curve::segmentAt(KeyFrameSet(), false, 0., 6., 2.);
+        (void)empty;
+    }, std::invalid_argument );
 }

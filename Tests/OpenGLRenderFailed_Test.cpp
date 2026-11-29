@@ -58,15 +58,8 @@ namespace {
 bool
 canRunTest(const char* pluginID)
 {
-    for (const char* id : { pluginID, kNatronTestPluginGenerator }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return NatronTest::requireOpenGLRendering();
+    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator }) &&
+           NatronTest::requireOpenGLRendering();
 }
 
 // The counters of an OpenGL test plug-in, read before and after a render.

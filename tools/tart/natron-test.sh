@@ -64,13 +64,8 @@ log "Natron-Tests: $(git -C "$NATRON_TESTS_SRC" log -1 --format='%h %cs %s')"
     die "$NATRON_TESTS_SRC has no known_failures/common.txt: use a Natron-Tests with the known-failures lists (NatronGitHub/Natron-Tests#3)"
 # runTests.sh downloads two example projects from SourceForge, which is sometimes flaky:
 # fetch them on the host, once (runTests.sh uses them when they are valid zips)
-for z in Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip; do
-    if ! unzip -tqq "$NATRON_TESTS_SRC/$z" > /dev/null 2>&1; then
-        log "downloading $z"
-        curl -fL --retry 3 -o "$NATRON_TESTS_SRC/$z" "https://downloads.sourceforge.net/project/natron/Examples/$z" ||
-            { rm -f "$NATRON_TESTS_SRC/$z"; log "Warning: could not download $z (runTests.sh will try again)"; }
-    fi
-done
+"$(dirname "$0")/../utils/fetch_natron_examples.sh" "$NATRON_TESTS_SRC" Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip ||
+    die "could not download the example projects from SourceForge"
 
 tart_lock
 trap tart_unlock EXIT   # replaced by cleanup once the clone exists

@@ -41,31 +41,25 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// true if both test plug-ins were loaded; otherwise reports the missing one
+// true if pluginID and the Generator were loaded; otherwise reports the missing one
 bool
 pluginsAvailable(const char* pluginID)
 {
-    const char* const ids[] = { pluginID, kNatronTestPluginGenerator };
-    for (const char* id : ids) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator });
 }
 } // anonymous namespace
 
+// A plug-in without multiple clip depths that sets its output depth gets the deepest input depth on every clip,
+// not the one it set (#1385)
 TEST(OfxClipDepth, PluginWithoutMultipleDepthsCannotSetTheDepth)
 {
     if ( !pluginsAvailable(kNatronTestPluginDepthWrite) ) {
         return;
     }
     // a float input; the plug-in supports 8-bit and float images, and sets its output depth to 8 bits
-    NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginDepthWrite);
+    NatronTest::NodeScope nodes; // destroyed at the end, also when an ASSERT returns early
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr node = nodes.create(kNatronTestPluginDepthWrite);
     ASSERT_TRUE( generator && node );
     ASSERT_EQ( eImageBitDepthFloat, generator->getEffectInstance()->getBitDepth(-1) );
     ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, generator, node) );
@@ -76,19 +70,18 @@ TEST(OfxClipDepth, PluginWithoutMultipleDepthsCannotSetTheDepth)
 
     // what the plug-in sees in render: its render fails unless Source and Output are float images
     EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
-
-    node->destroyNode(true, false);
-    generator->destroyNode(true, false);
 }
 
+// A plug-in with multiple clip depths still sets its output depth, and its input keeps its own depth (#1385)
 TEST(OfxClipDepth, PluginWithMultipleDepthsSetsTheOutputDepth)
 {
     if ( !pluginsAvailable(kNatronTestPluginDepthWriteMulti) ) {
         return;
     }
     // a float input; the plug-in supports multiple clip depths, and sets its output depth to 8 bits
-    NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginDepthWriteMulti);
+    NatronTest::NodeScope nodes; // destroyed at the end, also when an ASSERT returns early
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr node = nodes.create(kNatronTestPluginDepthWriteMulti);
     ASSERT_TRUE( generator && node );
     ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, generator, node) );
 
@@ -97,7 +90,4 @@ TEST(OfxClipDepth, PluginWithMultipleDepthsSetsTheOutputDepth)
 
     // its render fails unless Output is an 8-bit image and Source a float image
     EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
-
-    node->destroyNode(true, false);
-    generator->destroyNode(true, false);
 }

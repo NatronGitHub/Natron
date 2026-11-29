@@ -19,7 +19,6 @@
 
 
 # List here the repositories
-GIT_URL_OPENFX_OPENCV_GITHUB=${GIT_URL_OPENFX_OPENCV_GITHUB:-https://github.com/NatronGitHub/openfx-opencv.git}
 GIT_URL_NATRON_GITHUB=${GIT_URL_NATRON_GITHUB:-https://github.com/NatronGitHub/Natron.git}
 GIT_URL_NATRON_GFORGE=${GIT_URL_NATRON_GFORGE:-git+ssh://natron-ci@scm.gforge.inria.fr/gitroot/natron/natron.git}
 GIT_URL_OPENFX_IO_GITHUB=${GIT_URL_OPENFX_IO_GITHUB:-https://github.com/NatronGitHub/openfx-io.git}
@@ -38,13 +37,11 @@ function setGitUrlsForNatronUrl() {
         GIT_URL_OPENFX_ARENA="$GIT_URL_OPENFX_ARENA_GITHUB"
         GIT_URL_OPENFX_GMIC="$GIT_URL_OPENFX_GMIC_GITHUB"
         GIT_URL_OPENFX_MISC="$GIT_URL_OPENFX_MISC_GITHUB"
-        GIT_URL_OPENFX_OPENCV="$GIT_URL_OPENFX_OPENCV_GITHUB"
     else # GIT_URL_NATRON_GITHUB or other
         GIT_URL_OPENFX_IO="$GIT_URL_OPENFX_IO_GITHUB"
         GIT_URL_OPENFX_ARENA="$GIT_URL_OPENFX_ARENA_GITHUB"
         GIT_URL_OPENFX_GMIC="$GIT_URL_OPENFX_GMIC_GITHUB"
         GIT_URL_OPENFX_MISC="$GIT_URL_OPENFX_MISC_GITHUB"
-        GIT_URL_OPENFX_OPENCV="$GIT_URL_OPENFX_OPENCV_GITHUB"
     fi
 }
 
@@ -54,7 +51,6 @@ function setGitUrlsForPluginCI() {
     GIT_URL_OPENFX_ARENA="$GIT_URL_OPENFX_ARENA_GITHUB"
     GIT_URL_OPENFX_GMIC="$GIT_URL_OPENFX_GMIC_GITHUB"
     GIT_URL_OPENFX_MISC="$GIT_URL_OPENFX_MISC_GITHUB"
-    GIT_URL_OPENFX_OPENCV="$GIT_URL_OPENFX_OPENCV_GITHUB"
 }
 
 # Function to determine if a git url is a known Natron repository

@@ -35,9 +35,7 @@ NATRON_NAMESPACE_USING
 
 TEST(OfxClipGetImage, LargerRegionAndSeparateHandles)
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginClipGetImage) || !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginClipGetImage);
-
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginClipGetImage, kNatronTestPluginGenerator }) ) {
         return;
     }
     NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);

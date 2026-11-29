@@ -120,7 +120,7 @@ jobs:
             python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-qtpy \
             libwayland-dev libwayland-client0 libwayland-egl1 \
             extra-cmake-modules clang llvm ccache xvfb wget unzip libgtest-dev gdb \
-            libgl1-mesa-dri mesa-utils x11-utils
+            libgl1-mesa-dri mesa-utils x11-utils openbox
           # Fail here rather than in CMake if a package lacks what the Qt6 build needs.
           command -v shiboken6
           ls /usr/lib/x86_64-linux-gnu/cmake/Shiboken6/Shiboken6Config.cmake \
@@ -215,7 +215,10 @@ jobs:
           # in parallel, which the private cache directories of the tests allow (#1505): TestsOfxCache, which
           # must find the OFX plug-in cache that Tests wrote, runs next to the other tests (the GUI ones still
           # one at a time, RESOURCE_LOCK NatronGui)
-          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
+          # under a window manager (openbox): a bare Xvfb doesn't reparent, decorate and place the windows as
+          # on users' desktops, e.g. the floating Curve Editor of Tests/gui/test_gl_panel_tab_drag.py (#536)
+          OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
+            ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()

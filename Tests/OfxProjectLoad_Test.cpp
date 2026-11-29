@@ -58,6 +58,7 @@
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 #define kNatronTestPluginProjectLoad "net.natron.test.ProjectLoad"
 
@@ -124,14 +125,7 @@ inputNamed(const NodePtr& node,
 bool
 pluginsAvailable()
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginProjectLoad) ||
-         !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginProjectLoad);
-
-        return false;
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginProjectLoad, kNatronTestPluginGenerator });
 }
 
 template <typename KNOB>
@@ -159,26 +153,8 @@ loggedLine(const std::string& output,
 #define kChangedLog "Project load: plug-ins changed parameter values in: "
 #define kAnimatedLog "Project load: plug-ins tried to change animated parameters, which keep their animation, in: "
 
-QByteArray
-readFile(const QString& path)
-{
-    QFile file(path);
-
-    if ( !file.open(QIODevice::ReadOnly) ) {
-        return QByteArray();
-    }
-
-    return file.readAll();
-}
-
-bool
-writeFile(const QString& path,
-          const QByteArray& contents)
-{
-    QFile file(path);
-
-    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
-}
+using NatronTest::readFile;
+using NatronTest::writeFile;
 } // anonymous namespace
 
 // A project with a source connected to the plug-in, whose parameters the user changed after connecting it: after the

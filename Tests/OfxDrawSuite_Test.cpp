@@ -780,9 +780,7 @@ drawOverlay(const NodePtr& node,
 // kOfxInteractActionDraw (kNatronOfxInteractPropDrawSuiteShadows) of both.
 TEST(OfxDrawSuite, OverlayPlugins)
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayV1V2) || !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayV2) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayV1V2);
-
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginOverlayV1V2, kNatronTestPluginOverlayV2 }) ) {
         return;
     }
     if ( !drawSuiteGLAvailable() ) {

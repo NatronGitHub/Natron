@@ -1,8 +1,8 @@
 ; NATRON WINDOWS INSTALLER
-; Bump the pkgrel of PKGBUILD with every change of this file.
+; Compiled by tools/jenkins/build-Windows-installer.sh into <name>-Setup.exe.
 
 ; The architecture of the Natron build that this Setup.exe installs: x64 (MSYS2 UCRT64), or arm64
-; (MSYS2 CLANGARM64, #1494). The PKGBUILD passes /DNatronArch=arm64 for CLANGARM64.
+; (MSYS2 CLANGARM64, #1494). build-Windows-installer.sh passes /DNatronArch=arm64 for CLANGARM64.
 #ifndef NatronArch
   #define NatronArch "x64"
 #endif
@@ -21,17 +21,12 @@
   #define MyAppId "{{B1D54C04-B15B-4015-831A-CA5DACA60BD0}"
   #define MyAppName "Natron"
 #endif
-; Where the files come from. build-Windows-installer.sh defines NatronSource (ISCC
-; /DNatronSource=<portable tree>): the files are compressed into Setup.exe, which is a download of
-; its own, next to the portable zip. Without NatronSource (the natron-setup package), Setup.exe
-; installs the unzipped tree next to it ("external" files).
-#ifdef NatronSource
-  #define Src NatronSource
-  #define Ext ""
-#else
-  #define Src "{src}"
-  #define Ext " external"
+; Where the files come from: the portable tree (ISCC /DNatronSource=<portable tree>), whose files
+; are compressed into Setup.exe, a download of its own, next to the portable zip.
+#ifndef NatronSource
+  #error NatronSource must be the portable tree (ISCC /DNatronSource=<tree>, see build-Windows-installer.sh)
 #endif
+#define Src NatronSource
 #define MyAppPublisher "The Natron developers"
 #define MyAppURL "https://natrongithub.github.io"
 #define MyAppURLSupport "https://github.com/NatronGitHub/Natron/issues"
@@ -173,33 +168,33 @@ Type: filesandordirs; Name: "{app}\Plugins\PySide6"
 Type: filesandordirs; Name: "{app}\Plugins\shiboken6"
 
 [Files]
-Source: "{#Src}\bin\*"; DestDir: "{app}\bin\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\docs\*"; DestDir: "{app}\docs\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\lib\*"; DestDir: "{app}\lib\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
+Source: "{#Src}\bin\*"; DestDir: "{app}\bin\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\docs\*"; DestDir: "{app}\docs\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\lib\*"; DestDir: "{app}\lib\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
 
-Source: "{#Src}\Plugins\PySide\*"; DestDir: "{app}\Plugins\PySide\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Plugins\PySide2\*"; DestDir: "{app}\Plugins\PySide2\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Plugins\shiboken2\*"; DestDir: "{app}\Plugins\shiboken2\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Plugins\PySide6\*"; DestDir: "{app}\Plugins\PySide6\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Plugins\shiboken6\*"; DestDir: "{app}\Plugins\shiboken6\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Plugins\natron_convert_project.py"; DestDir: "{app}\Plugins\"; Components: natron; Flags: ignoreversion{#Ext}
-Source: "{#Src}\Plugins\PyPlugs\*"; DestDir: "{app}\Plugins\PyPlugs\"; Components: pyplugs; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\Arena.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Arena.ofx.bundle\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\CImg.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\CImg.ofx.bundle\"; Components: cimg; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\GMIC.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\GMIC.ofx.bundle\"; Components: gmic; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\IO.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\IO.ofx.bundle\"; Components: io; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\Misc.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Misc.ofx.bundle\"; Components: misc; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\"; Components: stoy; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
+Source: "{#Src}\Plugins\PySide\*"; DestDir: "{app}\Plugins\PySide\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Plugins\PySide2\*"; DestDir: "{app}\Plugins\PySide2\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Plugins\shiboken2\*"; DestDir: "{app}\Plugins\shiboken2\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Plugins\PySide6\*"; DestDir: "{app}\Plugins\PySide6\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Plugins\shiboken6\*"; DestDir: "{app}\Plugins\shiboken6\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Plugins\natron_convert_project.py"; DestDir: "{app}\Plugins\"; Components: natron; Flags: ignoreversion
+Source: "{#Src}\Plugins\PyPlugs\*"; DestDir: "{app}\Plugins\PyPlugs\"; Components: pyplugs; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\Arena.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Arena.ofx.bundle\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\CImg.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\CImg.ofx.bundle\"; Components: cimg; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\GMIC.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\GMIC.ofx.bundle\"; Components: gmic; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\IO.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\IO.ofx.bundle\"; Components: io; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\Misc.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Misc.ofx.bundle\"; Components: misc; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\"; Components: stoy; Flags: ignoreversion recursesubdirs createallsubdirs
 
-Source: "{#Src}\Resources\docs\*"; DestDir: "{app}\Resources\docs\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Resources\etc\*"; DestDir: "{app}\Resources\etc\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Resources\OpenColorIO-Configs\*"; DestDir: "{app}\Resources\OpenColorIO-Configs\"; Components: ocio; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Resources\pixmaps\*"; DestDir: "{app}\Resources\pixmaps\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
-Source: "{#Src}\Resources\poppler\*"; DestDir: "{app}\Resources\poppler\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext} skipifsourcedoesntexist
-Source: "{#Src}\Resources\stylesheets\*"; DestDir: "{app}\Resources\stylesheets\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs{#Ext}
+Source: "{#Src}\Resources\docs\*"; DestDir: "{app}\Resources\docs\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Resources\etc\*"; DestDir: "{app}\Resources\etc\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Resources\OpenColorIO-Configs\*"; DestDir: "{app}\Resources\OpenColorIO-Configs\"; Components: ocio; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Resources\pixmaps\*"; DestDir: "{app}\Resources\pixmaps\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Resources\poppler\*"; DestDir: "{app}\Resources\poppler\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Src}\Resources\stylesheets\*"; DestDir: "{app}\Resources\stylesheets\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
 
 #if NatronArch == "x64"
-Source: "{#Src}\bin\mesa\opengl32.dll"; DestDir: "{app}\bin\"; Components: sgl; Flags: ignoreversion{#Ext} skipifsourcedoesntexist
+Source: "{#Src}\bin\mesa\opengl32.dll"; DestDir: "{app}\bin\"; Components: sgl; Flags: ignoreversion skipifsourcedoesntexist
 #endif
 
 [Registry]

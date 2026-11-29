@@ -106,26 +106,14 @@ toHex(const std::string& s)
     return ret;
 }
 
-QByteArray
-readFile(const QString& path)
-{
-    QFile f(path);
+using NatronTest::readFile;
 
-    if ( !f.open(QIODevice::ReadOnly) ) {
-        return QByteArray();
-    }
-
-    return f.readAll();
-}
-
+// NatronTest::writeFile(), a test failure if the file could not be written
 void
-writeFile(const QString& path,
-          const QByteArray& data)
+writeFileOrFail(const QString& path,
+                const QByteArray& data)
 {
-    QFile f(path);
-
-    ASSERT_TRUE( f.open(QIODevice::WriteOnly | QIODevice::Truncate) );
-    ASSERT_EQ( (qint64)data.size(), f.write(data) );
+    ASSERT_TRUE( NatronTest::writeFile(path, data) ) << "writing " << path.toStdString();
 }
 
 // Saves the project to dir/name in the given format, without changing the project (as saveTemp()):
@@ -553,10 +541,10 @@ TEST(ProjectFileFormat, AutoSaveNames)
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    writeFile( dir + QString::fromUtf8("a.ntp"), QByteArray("<?xml") );
-    writeFile( dir + QString::fromUtf8("a.ntp.binautosave"), QByteArray("x") );
-    writeFile( dir + QString::fromUtf8("b.ntp"), QByteArray("<?xml") );
-    writeFile( dir + QString::fromUtf8("b.ntp.autosave"), QByteArray("x") );
+    writeFileOrFail( dir + QString::fromUtf8("a.ntp"), QByteArray("<?xml") );
+    writeFileOrFail( dir + QString::fromUtf8("a.ntp.binautosave"), QByteArray("x") );
+    writeFileOrFail( dir + QString::fromUtf8("b.ntp"), QByteArray("<?xml") );
+    writeFileOrFail( dir + QString::fromUtf8("b.ntp.autosave"), QByteArray("x") );
     QString found;
     EXPECT_TRUE( project->findAutoSaveForProject( dir, QString::fromUtf8("a.ntp"), &found ) );
     EXPECT_EQ( QString::fromUtf8("a.ntp.binautosave"), found );
@@ -569,9 +557,9 @@ TEST(ProjectFileFormat, AutoSaveNames)
         QFile f(path);
         return f.open(QIODevice::ReadWrite) && f.setFileTime(t, QFileDevice::FileModificationTime);
     };
-    writeFile( dir + QString::fromUtf8("c.ntp"), QByteArray("<?xml") );
-    writeFile( dir + QString::fromUtf8("c.ntp.autosave"), QByteArray("x") );
-    writeFile( dir + QString::fromUtf8("c.ntp.binautosave"), QByteArray("x") );
+    writeFileOrFail( dir + QString::fromUtf8("c.ntp"), QByteArray("<?xml") );
+    writeFileOrFail( dir + QString::fromUtf8("c.ntp.autosave"), QByteArray("x") );
+    writeFileOrFail( dir + QString::fromUtf8("c.ntp.binautosave"), QByteArray("x") );
     ASSERT_TRUE( setTime(dir + QString::fromUtf8("c.ntp"), now.addSecs(-100)) );
     ASSERT_TRUE( setTime(dir + QString::fromUtf8("c.ntp.binautosave"), now.addSecs(-50)) );
     ASSERT_TRUE( setTime(dir + QString::fromUtf8("c.ntp.autosave"), now.addSecs(-10)) ); // by 2.5, after 2.6 crashed
@@ -645,15 +633,15 @@ TEST(ProjectFileFormat, DamagedFiles)
     const QByteArray binary = readFile( dir + QString::fromUtf8("binary.ntp") );
     std::string output;
 
-    writeFile( dir + QString::fromUtf8("damaged-text.ntp"), text.left(text.size() / 2) );
+    writeFileOrFail( dir + QString::fromUtf8("damaged-text.ntp"), text.left(text.size() / 2) );
     EXPECT_FALSE( loadAndCaptureOutput(project, dir, QString::fromUtf8("damaged-text.ntp"), &output) );
     EXPECT_NE( std::string::npos, output.find("Unrecognized or damaged text (XML) project file") ) << output;
 
-    writeFile( dir + QString::fromUtf8("damaged-binary.ntp"), binary.left(binary.size() / 2) );
+    writeFileOrFail( dir + QString::fromUtf8("damaged-binary.ntp"), binary.left(binary.size() / 2) );
     EXPECT_FALSE( loadAndCaptureOutput(project, dir, QString::fromUtf8("damaged-binary.ntp"), &output) );
     EXPECT_NE( std::string::npos, output.find("Unrecognized or damaged binary project file") ) << output;
 
-    writeFile( dir + QString::fromUtf8("garbage.ntp"), QByteArray("this is not a project") );
+    writeFileOrFail( dir + QString::fromUtf8("garbage.ntp"), QByteArray("this is not a project") );
     EXPECT_FALSE( loadAndCaptureOutput(project, dir, QString::fromUtf8("garbage.ntp"), &output) );
     EXPECT_NE( std::string::npos, output.find("it is neither a text (XML) nor a binary project") ) << output;
 
@@ -661,7 +649,7 @@ TEST(ProjectFileFormat, DamagedFiles)
     // a file that can't be opened (#1956): the load fails and says why (Windows has no unreadable files)
     {
         const QString unreadable = dir + QString::fromUtf8("unreadable.ntp");
-        writeFile(unreadable, binary);
+        writeFileOrFail(unreadable, binary);
         ASSERT_TRUE( QFile::setPermissions(unreadable, QFileDevice::WriteOwner | QFileDevice::WriteUser) );
         QFile probe(unreadable);
         if ( probe.open(QIODevice::ReadOnly) ) {
@@ -847,9 +835,9 @@ TEST(ProjectFileFormat, InvalidKnobData)
     EXPECT_EQ( getKnob(project, "Group1", "myInt"), myInt2->getMaster(0).second );
 
     // A curve on a knob that can't animate is read, and ignored with a warning.
-    writeFile( dir + QString::fromUtf8("button-curve.ntp"),
-               replaceAfter( text, { QByteArray("<Name>myButton</Name>") }, QByteArray("<HasAnimation>0</HasAnimation>"),
-                             QByteArray("<HasAnimation>1</HasAnimation>\n") + xmlCurveAfterTheFirst() ) );
+    writeFileOrFail( dir + QString::fromUtf8("button-curve.ntp"),
+                     replaceAfter( text, { QByteArray("<Name>myButton</Name>") }, QByteArray("<HasAnimation>0</HasAnimation>"),
+                                   QByteArray("<HasAnimation>1</HasAnimation>\n") + xmlCurveAfterTheFirst() ) );
     EXPECT_TRUE( loadAndCaptureOutput(project, dir, QString::fromUtf8("button-curve.ntp"), &output) ) << output;
     EXPECT_EQ( 1, countOccurrences(output, "myButton: Warning: animation saved for a parameter that can't be animated, ignoring it") ) << output;
     KnobIPtr button = getKnob(project, "Group1", "myButton");
@@ -873,17 +861,17 @@ TEST(ProjectFileFormat, InvalidKnobData)
     };
     for (const Damage& d : damages) {
         SCOPED_TRACE(d.after);
-        writeFile( dir + QString::fromUtf8("damaged.ntp"),
-                   replaceAfter( text, { QByteArray("<Plugin_script_name>") + d.node + "</Plugin_script_name>", QByteArray("<Name>") + d.knob + "</Name>" },
-                                 d.before, d.after ) );
+        writeFileOrFail( dir + QString::fromUtf8("damaged.ntp"),
+                         replaceAfter( text, { QByteArray("<Plugin_script_name>") + d.node + "</Plugin_script_name>", QByteArray("<Name>") + d.knob + "</Name>" },
+                                       d.before, d.after ) );
         EXPECT_FALSE( loadAndCaptureOutput(project, dir, QString::fromUtf8("damaged.ntp"), &output) );
         EXPECT_NE( std::string::npos, output.find(std::string("Unrecognized or damaged text (XML) project file: node \"") + d.node + "\": parameter \"" +
                                                   d.knob + "\": " + d.error) ) << output;
     }
 
     // A master dimension that the master knob doesn't have: the link isn't restored, and the error says why.
-    writeFile( dir + QString::fromUtf8("link-7.ntp"), replaceAfter( text, { QByteArray("<Name>myInt2</Name>") }, QByteArray("<MasterDimension>0</MasterDimension>"),
-                                                                    QByteArray("<MasterDimension>7</MasterDimension>") ) );
+    writeFileOrFail( dir + QString::fromUtf8("link-7.ntp"), replaceAfter( text, { QByteArray("<Name>myInt2</Name>") }, QByteArray("<MasterDimension>0</MasterDimension>"),
+                                                                          QByteArray("<MasterDimension>7</MasterDimension>") ) );
     EXPECT_FALSE( loadAndCaptureOutput(project, dir, QString::fromUtf8("link-7.ntp"), &output) );
     EXPECT_NE( std::string::npos, output.find("KnobI::restoreLinks(): Could not restore the link of dimension 0 of Group1/myInt2 (1 dimension(s)) to dimension "
                                               "7 of node/knob/track Group1/myInt/ (1 dimension(s))") ) << output;
