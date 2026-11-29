@@ -45,7 +45,9 @@
 //   - "double2DRanged" sets a range (kOfxParamPropMin/Max 0 to 1) but no display range, which the range resets
 //     (Tests/OfxParamRange_Test.cpp);
 //   - "intRect", "intRect2", "doubleRect" and "doubleRect2" are Natron rectangles (kNatronOfxParamPropTypeRectangle):
-//     each one's "_position" and "_size" parameters are one 4-dimensional knob.
+//     each one's "_position" and "_size" parameters are one 4-dimensional knob;
+//   - "matrix_row1", "matrix_row2" and "matrix_row3" are the rows of a Natron 3x3 matrix
+//     (kNatronOfxParamPropDoubleTypeMatrix3x3), one 9-dimensional knob "matrix" (Tests/OfxParamRange_Test.cpp).
 // - net.natron.test.Generator: a generator that fills its output with 0.5, with the pixel aspect ratio of
 //   its "par" parameter (it supports multiple clip PARs, so that it may set its output PAR, and "par" is a
 //   clip preferences slave parameter). If its "fps" parameter (also a slave parameter) is positive, it sets
@@ -716,6 +718,12 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
             }
             gPropSuite->propSetInt(props, kNatronOfxParamPropTypeRectangle, 0, i + 1);
         }
+    }
+    for (int i = 1; i <= 3; ++i) {
+        if (paramsDefine(paramSet, kOfxParamTypeDouble3D, "matrix_row" + std::to_string(i), &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetInt(props, kNatronOfxParamPropDoubleTypeMatrix3x3, 0, i);
     }
 
     return kOfxStatOK;
