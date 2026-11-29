@@ -552,15 +552,16 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **No coverage-only tests.** A test checks behaviour that matters (a
   contract or a past bug); a test written only to raise the coverage figure,
   with no meaningful assertion, isn't added.
-- **Third-party samples stay out of the repository.** A test that needs a file
-  from another project downloads it, with a hash check, from the
+- **Third-party samples stay out of the repository** (openfx-arena's
+  exception: `Differences between the repositories`_). A test that needs a
+  file from another project downloads it, with a hash check, from the
   repository's "test assets" GitHub release; the release notes give its
   provenance: source repository URL, path, commit, SHA-256, licence and
-  notice. A sample whose licence doesn't allow
-  redistribution isn't used.
+  notice. A sample whose licence doesn't allow redistribution isn't used.
 - **Tests are built and run through CMake and ctest,** never from hand-written
-  Makefiles. While RB-2.6 still supports qmake, the test lists of the ``*.pro``
-  files and of ``CMakeLists.txt`` stay in sync.
+  Makefiles (openfx's exceptions: `Differences between the repositories`_).
+  While RB-2.6 still supports qmake, the test lists of the ``*.pro`` files and
+  of ``CMakeLists.txt`` stay in sync.
 - **Every CI configuration that runs tests runs the full set,** the weekly-only
   ones (Debug, Qt 6, other compilers) included. Only tests that need what the
   runner lacks are left out (the GUI tests where there is no display), and the
@@ -633,14 +634,20 @@ Differences between the repositories
        function of ``HostSupport/include`` updates the Python adapters of
        ``HostSupport/python/src``, or says why not in a ``Bindings:`` line.
    * - Saved projects
-     - The plug-ins: a plug-in gets a new major version only if its current
-       major shipped in Natron 2.5.0, the change is incompatible (a project
-       saved with it could no longer be loaded: a parameter removed, renamed or
-       retyped, choice options reordered) and the behaviour differs; the old
-       major then stays registered and unchanged (openfx-arena: each version
-       is a distinct factory class). A bug fix needs no new major, even when it
-       changes renders. New choice options go at the end: Nuke and Resolve
-       restore a choice by its index, Natron by its option id.
+     - The plug-ins: a plug-in gets a new **major** version only if its current
+       major shipped in Natron 2.5.0 and the change either is incompatible (a
+       project saved with it could no longer be loaded: a parameter removed,
+       renamed or retyped, choice options reordered) and the behaviour differs,
+       or changes the default of a parameter or a legitimate behaviour that
+       saved projects rely on (Natron saves only the values that differ from
+       the defaults, so an old project that never touched that parameter
+       would render differently). The old major then stays registered and
+       unchanged (openfx-arena: each version is a distinct factory class). A
+       compatible addition (a new parameter whose default keeps the old
+       behaviour, new choice options at the end) gets a **minor** bump, and so
+       does a plain bug fix, even when it changes renders. New choice options
+       go at the end: Nuke and Resolve restore a choice by its index, Natron by
+       its option id.
        openfx-supportext: a fix that changes plausible output of existing
        projects keeps the old behaviour behind a flag that the plug-in enables
        for its old version (crash, NaN and garbage fixes excepted). Library
@@ -656,6 +663,17 @@ Differences between the repositories
        and ABI`_).
    * - Labels
      - openfx-arena: ``type:`` and ``area:`` labels, no ``func:``.
+   * - Tests
+     - openfx: its pytest suites and check programs run outside ctest until
+       `openfx#394 <https://github.com/NatronGitHub/openfx/pull/394>`_ moves
+       its tests under ctest, with functional/regression and backend labels.
+       After it, only what can't run under ctest stays outside: the
+       pip-installed ofxh of ``extended.yml`` (no CMake test tree), the
+       Makefile build's ``make-build-test.sh`` (no ctest) and Windows'
+       ``openglRenderChecks`` on Mesa (run from the runner's Mesa folder).
+       openfx-arena keeps its third-party test
+       samples (the ReadCDR ``.cdr`` file) in git, with their licence and
+       provenance.
    * - Style
      - Natron: astyle (see `Code (Natron)`_). openfx-io: its ``.clang-format``
        (WebKit-based).
