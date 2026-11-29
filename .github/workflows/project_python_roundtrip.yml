@@ -156,10 +156,7 @@ jobs:
         for p in Spaceship:Natron_2.3.12_Spaceship:Natron_project/Sources BayMax:Natron_2.3.12_BayMax:Robot; do
           IFS=: read -r dir name src <<< "$p"
           zip="assets/$name.zip"
-          if ! python -m zipfile -t "$zip" > /dev/null 2>&1; then
-            rm -f "$zip"
-            curl -fsSL --retry 3 --max-time 1800 -o "$zip" "https://downloads.sourceforge.net/project/natron/Examples/$name.zip" || rm -f "$zip"
-          fi
+          bash Natron/tools/utils/fetch_natron_examples.sh assets "$name.zip" || true
           if [ -f "$zip" ] && python -m zipfile -e "$zip" "Natron-Tests/$dir" && mv "Natron-Tests/$dir/$name/$src" "Natron-Tests/$dir/"; then
             echo "$dir: $(basename "$src") extracted"
           else

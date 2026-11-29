@@ -65,15 +65,9 @@ echo "*** Natron-Tests: $(git -C "$NATRON_TESTS_SRC" log -1 --format='%h %cs %s'
     { echo "Error: $NATRON_TESTS_SRC has no known_failures/linux.txt (NatronGitHub/Natron-Tests#3)"; exit 1; }
 
 # runTests.sh downloads two example projects from SourceForge, which is sometimes slow or flaky:
-# fetch them once, next to the tests (runTests.sh uses them when they are valid zips)
-for z in Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip; do
-    if ! unzip -tqq "$NATRON_TESTS_SRC/$z" > /dev/null 2>&1; then
-        echo "*** downloading $z"
-        { curl -fsSL --retry 3 --max-time 1800 -o "$NATRON_TESTS_SRC/$z" "https://downloads.sourceforge.net/project/natron/Examples/$z" &&
-            unzip -tqq "$NATRON_TESTS_SRC/$z" > /dev/null 2>&1; } ||
-            { rm -f "$NATRON_TESTS_SRC/$z"; echo "Warning: could not download $z (runTests.sh will try again)"; }
-    fi
-done
+# fetch them once, next to the tests (runTests.sh uses them when they are valid zips), and stop at
+# once if that fails (#2068)
+"$(dirname "$0")/../utils/fetch_natron_examples.sh" "$NATRON_TESTS_SRC" Natron_2.3.12_Spaceship.zip Natron_2.3.12_BayMax.zip
 
 # Container only, as root: installs the runtime packages and creates the user that runs RUN.
 # shellcheck disable=SC2016
