@@ -172,7 +172,8 @@ jobs:
   release-tests:
     name: Attach the test results to the release
     needs: [find, test-dmg]
-    if: ${{ !cancelled() && needs.test-dmg.result == 'success' && needs.find.outputs.tag != '' }}
+    # never the results of a natron_tests_ref under test (as linux_packages.yml)
+    if: ${{ !cancelled() && needs.test-dmg.result == 'success' && needs.find.outputs.tag != '' && (inputs.natron_tests_ref || 'master') == 'master' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
