@@ -132,7 +132,9 @@ Build configurations
 GUI tests
 ~~~~~~~~~
 
-The Linux job runs under ``xvfb-run`` with Mesa's llvmpipe, and sets
+The Linux job runs under ``xvfb-run`` with Mesa's llvmpipe, runs the tests under
+the openbox window manager (``.github/workflows/with-window-manager.sh``: windows
+are reparented, decorated and placed as on users' desktops), and sets
 ``NATRON_GUI_TESTS=1`` and ``NATRON_TEST_INTERACTIVE=1``: the GUI tests
 (``Tests/gui``, ctest label ``gui``, see :ref:`guiTests`) run there, the
 interactive ones included, as they can't take a user's keyboard and mouse.
