@@ -141,7 +141,6 @@
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxHost.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/OneViewNode.h"
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/Project.h"
@@ -160,6 +159,11 @@
 #include "sbkversion.h" // shiboken/pyside version
 
 #include "AppManagerPrivate.h"
+
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+// libX11's (not the Xlib header: its macros, e.g. Status and None, clash with Natron's names)
+extern "C" int XInitThreads(void);
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -430,12 +434,16 @@ AppManager::loadFromArgs(const CLArgs& cl)
 #endif
     }
 
-    // This needs to be done BEFORE creating qApp because
-    // on Linux, X11 will create a context that would corrupt
-    // the XUniqueContext created by Qt
-    // scoped_ptr
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+    // libX11 older than 1.8 (e.g. EL9's 1.7) doesn't make itself thread-safe: before any other Xlib call and any
+    // render thread. openfx HostSupport's GLX backend calls Xlib on the render threads, and leaves XInitThreads()
+    // to the host; NatronRenderer has no Qt xcb platform to call it (#1984).
+    XInitThreads();
+#endif
+    // The OpenGL renderers, once, before the OFX plug-in scan: the plug-ins are described with OpenGL rendering
+    // only if a context can be created (kOfxImageEffectPropOpenGLRenderSupported)
     _imp->renderingContextPool.reset( new GPUContextPool() );
-    initializeOpenGLFunctionsOnce(true);
+    _imp->probeOpenGLRendering();
 
     //  QCoreApplication will hold a reference to that appManagerArgc integer until it dies.
     //  Thus ensure that the QCoreApplication is destroyed when returning this function.
@@ -917,16 +925,15 @@ AppManager::loadInternal(const CLArgs& cl)
     _imp->_settings = std::make_shared<Settings>();
     _imp->_settings->initializeKnobsPublic();
 
-    bool hasGLForRendering = hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0);
-    if (_imp->hasInitializedOpenGLFunctions && hasGLForRendering) {
-        OSGLContext::getGPUInfos(_imp->openGLRenderers);
-        for (std::list<OpenGLRendererInfo>::iterator it = _imp->openGLRenderers.begin(); it != _imp->openGLRenderers.end(); ++it) {
-            qDebug() << "Found OpenGL Renderer:" << it->rendererName.c_str() << ", Vendor:" << it->vendorName.c_str()
-                     << ", OpenGL Version:" << it->glVersionString.c_str() << ", Max. Texture Size" << it->maxTextureSize <<
-                ",Max GPU Memory:" << printAsRAM(it->maxMemBytes);;
+    if ( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ) {
+        for (const OpenGLRendererInfo& r : getOpenGLRenderers()) {
+            qDebug() << "Found OpenGL Renderer:" << r.rendererName.c_str() << ", Vendor:" << r.vendorName.c_str()
+                     << ", OpenGL Version:" << r.glVersionString.c_str() << ", Backend:" << r.backend.c_str()
+                     << ", Max. Texture Size" << r.maxTextureSize << ", Max GPU Memory:" << printAsRAM(r.maxMemBytes);
         }
     }
-    _imp->_settings->populateOpenGLRenderers(_imp->openGLRenderers);
+    _imp->_settings->populateOpenGLRenderers( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ?
+                                              getOpenGLRenderers() : std::vector<OpenGLRendererInfo>() );
 
 
     // Settings: we must load these and set the custom settings (using python) ASAP, before creating the OFX Plugin Cache
@@ -968,10 +975,18 @@ AppManager::loadInternal(const CLArgs& cl)
     return initGui(cl);
 } // loadInternal
 
-const std::list<OpenGLRendererInfo>&
+const std::vector<OpenGLRendererInfo>&
 AppManager::getOpenGLRenderers() const
 {
-    return _imp->openGLRenderers;
+    return _imp->renderingContextPool->renderers();
+}
+
+void
+AppManager::setOpenGLFunctionLoader(OpenGLFunctionLoader loader)
+{
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
+
+    _imp->openGLFunctionLoader = loader;
 }
 
 void
@@ -984,12 +999,6 @@ bool
 AppManager::isCopyInputImageForPluginRenderEnabled() const
 {
     return _imp->pluginsUseInputImageCopyToRender;
-}
-
-bool
-AppManager::isOnWayland() const
-{
-    return _imp->onWayland;
 }
 
 bool
@@ -1020,124 +1029,48 @@ AppManager::hasOpenGLForRequirements(OpenGLRequirementsTypeEnum type, QString* m
     return found->second.hasRequirements;
 }
 
-bool
-AppManager::initializeOpenGLFunctionsOnce(bool createOpenGLContext)
+void
+AppManager::setOpenGLContextSaver(const OpenGLContextSaver& saver)
 {
-#ifdef DEBUG
-    // The floating point exceptions that main() traps in debug builds must not be trapped in the OpenGL
-    // driver: Mesa's llvmpipe raises them while it creates a context (SIGFPE in driCreateContextAttribs()
-    // under Xvfb). This runs before the event loop, which does not trap them (see exec()).
-    boost_adaptbx::floating_point::no_exception_trapping noTrap;
-#endif
+    _imp->openGLContextSaver = saver;
+}
+
+std::function<void()>
+AppManager::saveOpenGLContext() const
+{
+    return _imp->openGLContextSaver ? _imp->openGLContextSaver() : std::function<void()>();
+}
+
+void
+AppManager::setViewerOpenGLUnavailable(const QString& error)
+{
     QMutexLocker k(&_imp->openGLFunctionsMutex);
+    AppManagerPrivate::OpenGLRequirementsData& viewerReq = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
 
-    if (!_imp->hasInitializedOpenGLFunctions) {
-        OSGLContextPtr glContext;
-        bool checkRenderingReq = true;
-        if (createOpenGLContext) {
-            try {
-                try {
-                    _imp->initGLAPISpecific();
-                    glContext = _imp->renderingContextPool->attachGLContextToRender(false /*checkIfGLLoaded*/);
-                } catch (const std::exception& e) {
-                    // On Linux, retry once with X11/GLX if Wayland/EGL failed.
-                    if ( !_imp->fallBackToGLX( e.what() ) ) {
-                        throw;
-                    }
-                    const std::string eglError = e.what();
-                    try {
-                        glContext = _imp->renderingContextPool->attachGLContextToRender(false /*checkIfGLLoaded*/);
-                    } catch (const std::exception& e2) {
-                        // Report both failures, not only the last one.
-                        throw std::runtime_error("Wayland/EGL: " + eglError + "; X11/GLX: " + e2.what());
-                    }
-                }
-                if (glContext) {
-                    // Make the context current and check its version
-                    glContext->setContextCurrentNoRender();
-                } else {
-                    AppManagerPrivate::OpenGLRequirementsData& vdata = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
-                    AppManagerPrivate::OpenGLRequirementsData& rdata = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                    rdata.error = tr("Error creating OpenGL context.");
-                    vdata.error = rdata.error;
-                    rdata.hasRequirements = false;
-                    vdata.hasRequirements = false;
-                    AppManagerPrivate::addOpenGLRequirementsString(rdata.error, eOpenGLRequirementsTypeRendering);
-                    AppManagerPrivate::addOpenGLRequirementsString(vdata.error, eOpenGLRequirementsTypeViewer);
-                }
+    viewerReq.hasRequirements = false;
+    viewerReq.error = error;
+    AppManagerPrivate::addOpenGLRequirementsString(viewerReq.error, eOpenGLRequirementsTypeViewer);
+}
 
-
-            } catch (const std::exception& e) {
-                std::cerr << "Error while loading OpenGL: " << e.what() << std::endl;
-                std::cerr << "OpenGL rendering is disabled. " << std::endl;
-                AppManagerPrivate::OpenGLRequirementsData& vdata = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
-                AppManagerPrivate::OpenGLRequirementsData& rdata = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                rdata.hasRequirements = false;
-                vdata.hasRequirements = false;
-                vdata.error = tr("Error while creating OpenGL context: %1").arg(QString::fromUtf8(e.what()));
-                rdata.error = tr("Error while creating OpenGL context: %1").arg(QString::fromUtf8(e.what()));
-                AppManagerPrivate::addOpenGLRequirementsString(rdata.error, eOpenGLRequirementsTypeRendering);
-                AppManagerPrivate::addOpenGLRequirementsString(vdata.error, eOpenGLRequirementsTypeViewer);
-                checkRenderingReq = false;
-            }
-            if (!glContext) {
-                return false;
-            }
+bool
+AppManager::initializeOpenGLFunctionsOnce()
+{
+    {
+        QMutexLocker k(&_imp->openGLFunctionsMutex);
+        if (_imp->hasInitializedOpenGLFunctions) {
+            return false;
         }
-
-        // The following requires a valid OpenGL context to be created
-        _imp->initGl(checkRenderingReq);
-        if (createOpenGLContext) {
-            if (hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering)) {
-                try {
-                    OSGLContext::checkOpenGLVersion();
-                } catch (const std::exception& e) {
-                    AppManagerPrivate::OpenGLRequirementsData& data = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                    data.hasRequirements = false;
-                    if ( !data.error.isEmpty() ) {
-                        data.error = QString::fromUtf8( e.what() );
-                    }
-                }
-            }
-            
-            _imp->renderingContextPool->releaseGLContextFromRender(glContext);
-            glContext->unsetCurrentContextNoRender();
-
-            // Clear created contexts because this context was created with the "default" OpenGL renderer and it might be different from the one
-            // selected by the user in the settings (which are not created yet).
-            _imp->renderingContextPool->clear();
-        } else {
-            updateAboutWindowLibrariesVersion();
-        }
-
-        return true;
+        // with the context of the caller current (a context of Qt's, e.g. the viewer's)
+        _imp->initGl();
     }
+    // (without the lock: these read isOpenGLLoaded())
+    if (_imp->_settings) {
+        _imp->_settings->refreshTexturesModeVisibility();
+    }
+    updateAboutWindowLibrariesVersion();
 
-    return false;
+    return true;
 }
-
-#ifdef __NATRON_WIN32__
-const OSGLContext_wgl_data*
-AppManager::getWGLData() const
-{
-    return _imp->wglInfo.get();
-}
-
-#endif
-#ifdef __NATRON_LINUX__
-const OSGLContext_egl_data*
-AppManager::getEGLData() const
-{
-    return _imp->eglInfo.get();
-}
-
-const OSGLContext_glx_data*
-AppManager::getGLXData() const
-{
-    return _imp->glxInfo.get();
-}
-
-#endif
 
 
 bool

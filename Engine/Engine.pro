@@ -136,11 +136,6 @@ SOURCES += \
     Noise.cpp \
     NonKeyParams.cpp \
     NonKeyParamsSerialization.cpp \
-    OSGLContext.cpp \
-    OSGLContext_mac.cpp \
-    OSGLContext_wayland.cpp \
-    OSGLContext_win.cpp \
-    OSGLContext_x11.cpp \
     OfxClipInstance.cpp \
     OfxDrawSuiteGL.cpp \
     OfxEffectInstance.cpp \
@@ -307,10 +302,6 @@ HEADERS += \
     NoiseTables.h \
     NonKeyParams.h \
     NonKeyParamsSerialization.h \
-    OSGLContext.h \
-    OSGLContext_mac.h \
-    OSGLContext_win.h \
-    OSGLContext_x11.h \
     OfxClipInstance.h \
     OfxDrawSuiteGL.h \
     OfxEffectInstance.h \

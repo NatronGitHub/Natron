@@ -101,7 +101,7 @@ Done: Engine, Gui and the Python bindings compile with Qt 6 (PRs #1186–#1188)
       other, and made ``QMutexLocker`` a template); like ``QMutexLocker``, a
       null mutex locks nothing. ``QtConcurrent::run`` on member functions goes
       through lambdas, ``Variant`` has its own ``QDebug`` operator, Qt is
-      included before X11 in ``OSGLContext_x11.cpp``, and libmv's unused
+      included before X11 in ``OSGLContext_x11.cpp`` (removed by #1984), and libmv's unused
       ``V0``/``V1``/``V2`` macros are gone.
     - ``QtCompat::QEnterEvent`` is the argument type of
       ``QWidget::enterEvent()`` overrides: ``QEnterEvent`` on Qt 6, ``QEvent``

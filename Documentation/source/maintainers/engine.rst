@@ -142,10 +142,11 @@ Application services
 - ``TimeLine``: the current-frame model.
 - ``StandardPaths``, ``ProcInfo``, ``MemoryInfo``, ``Log``: environment,
   process and logging utilities.
-- ``OSGLContext`` (+ ``_mac``/``_win``/``_x11``/``_wayland`` backends, with the
-  ``_xdg`` helper on Linux): off-screen OpenGL contexts for GPU rendering
-  (on Linux the X11 and Wayland backends use the internal ``OSGLContext_glx_data``
-  / ``OSGLContext_egl_data`` structures). ``GPUContextPool`` pools them.
+- ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts of
+  the renders, openfx HostSupport's (``ofxhOpenGLContext.h``): the renderers,
+  the devices of the Preferences, the context of a frame render and the
+  OpenGL render of an instance (see "GPU rendering contexts" in
+  :ref:`maint-rendering`).
 
 The Python API
 --------------

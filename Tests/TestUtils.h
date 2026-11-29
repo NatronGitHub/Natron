@@ -57,7 +57,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -263,18 +263,13 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
-// false, and the test is skipped, if OpenGL rendering can't be enabled. OpenGL may load without any renderer
-// that can render: e.g. on the Linux CI (Xvfb, Mesa llvmpipe), OSGLContext_x11::getGPUInfos() skips the
-// renderers that are not accelerated, so the "OpenGL Rendering" preference is hidden and
+// false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
+// software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
+// (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and
 // Settings::isOpenGLRenderingEnabled() is always false.
 [[nodiscard]] inline bool
 requireOpenGLRendering()
 {
-    if ( !NATRON_NAMESPACE::appPTR->isOpenGLLoaded() ) {
-        skip("OpenGL could not be loaded");
-
-        return false;
-    }
     if ( !NATRON_NAMESPACE::appPTR->hasOpenGLForRequirements(NATRON_NAMESPACE::eOpenGLRequirementsTypeRendering) ||
          NATRON_NAMESPACE::appPTR->getOpenGLRenderers().empty() ) {
         skip("no OpenGL renderer can be used for OpenGL rendering");

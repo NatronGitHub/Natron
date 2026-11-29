@@ -61,7 +61,6 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/PluginMemory.h"
@@ -169,10 +168,6 @@ EffectInstance::convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
                                              ImagePremultiplicationEnum outputPremult,
                                              int channelForAlpha)
 {
-    // Do not do any conversion for OpenGL textures, OpenGL is managing it for us.
-    if (inputImage->getStorageMode() == eStorageModeGLTex) {
-        return inputImage;
-    }
     bool imageConversionNeeded = ( /*!targetIsMultiPlanar &&*/ targetComponents.getNumComponents() != inputImage->getComponents().getNumComponents() ) || targetDepth != inputImage->getBitDepth();
 
     if (!imageConversionNeeded) {
@@ -353,22 +348,19 @@ namespace {
  *   graph: holding one while waiting upstream could deadlock.
  * Another render of an Unsafe plug-in, on another node, may then run while an action waits in clipGetImage.
  *
- * GPU renders (#1998). A GPU render holds a GPU context for the frame (OSGLContext). Natron's frames share their
- * contexts (NATRON_RENDER_SHARED_CONTEXT): OSGLContext::setContextCurrent() waits while another frame owns the
- * context, so it is a lock taken after render locks. The rule: a thread that holds such a context never waits for a
- * render lock or for the pixels of another thread, so that a thread that waits for it may hold render locks.
- * - Before an effect takes its render locks for its own GPU render, it releases its hold on the context, and takes
- *   it again afterwards. It also releases it before it waits for pixels that another thread is rendering, and
- *   before it renders again on the CPU.
- * - Inside a GPU render action (GPURenderAction), the context can't be released: the plug-in's GPU state is in it.
- *   The images rendered upstream for that action never wait: their render locks are only tried
- *   (RenderLock::Mode::eTryLock), they are not released, and pixels being rendered by another thread are not waited
- *   for. When an upstream render would have to wait, GPURenderAction::refuseWait() makes the effect of the action
- *   render the frame again without the GPU, as when an input texture can't be allocated (#1945), or fail if it can
- *   only render on the GPU.
- * - The plug-in lock of a GPU render is never released: the context it needs to wait for it would be held.
- * (With contexts leased exclusively for a whole frame before any render lock, as openfx HostSupport's ContextPool
- * does, the lease comes first in the lock order instead: see "GPU renders" in rendering.rst.)
+ * GPU renders (#1998, #1984). A frame render takes its OpenGL context (OpenGLFrameLease, openfx HostSupport's
+ * ContextPool) when it starts, before any render lock, and holds it for the whole frame: no other frame uses it, so
+ * the context comes first in the lock order, and its thread may wait for render locks and pixels with it. Only that
+ * thread renders with OpenGL: the tiles and the threads of the multi-thread suite render on the CPU (OpenGLParallelWork,
+ * #1927), so they never wait for the context, and the instances are attached on the frame's thread only. Inside a GPU render action (GPURenderAction), the context is current or reserved (HostSupport's
+ * RenderSession suspends it during a fetch), and HostSupport's Attachment may make an instance attached to a context
+ * wait for it before attaching it to another one. So the renders upstream of a GPU render action still never wait,
+ * as a backstop:
+ * - their render locks are only tried (RenderLock::Mode::eTryLock), they are not released, and pixels being rendered
+ *   by another thread are not waited for. When an upstream render would have to wait, GPURenderAction::refuseWait()
+ *   makes the effect of the action render the frame again without the GPU, as when an input texture can't be
+ *   allocated (#1945), or fail if it can only render on the GPU;
+ * - the plug-in lock of a GPU render is never released.
  *
  * Known exceptions, where a render can still wait upstream with render locks (and a GPU context) held by the thread
  * that started it: the threads of the OFX multi-thread suite and the tile threads of an eRenderSafetyFullySafeFrame
@@ -612,6 +604,12 @@ EffectInstance::isUpstreamOfRefusedGPUWait()
     return GPURenderAction::waitWasRefused();
 }
 
+bool
+EffectInstance::isRenderLockHeldByThisThread()
+{
+    return RenderLock::current() != nullptr;
+}
+
 EffectInstance::RenderRoIRetCode
 EffectInstance::renderRoI(const RenderRoIArgs & args,
                           std::map<ImagePlaneDesc, ImagePtr>* outputPlanes)
@@ -645,7 +643,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     //Create the TLS data for this node if it did not exist yet
     EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
     assert(tls);
-    OSGLContextPtr glContext;
+    // the OpenGL context of this render, if it renders with OpenGL (OpenGLFrameLease::contextForThisThread())
+    OFX::Host::OpenGL::Context* glContext = nullptr;
+    const OpenGLFrameLease* glLease = nullptr;
     AbortableRenderInfoPtr abortInfo;
     ParallelRenderArgsPtr  frameArgs;
     // the render args set below if there are none, removed when this returns (#1846)
@@ -668,11 +668,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     } else {
         //The hash must not have changed if we did a pre-pass.
         frameArgs = tls->frameArgs.back();
-        glContext = frameArgs->openGLContext.lock();
         abortInfo = frameArgs->abortInfo.lock();
-        if (!abortInfo) {
-            // If we don't have info to identify the render, we cannot manage the OpenGL context properly, so don't try to render with OpenGL.
-            glContext.reset();
+        if (abortInfo) {
+            // (without info to identify the render, don't render with OpenGL)
+            glLease = frameArgs->openGLLease;
         }
         assert(!frameArgs->request || frameArgs->nodeHash == frameArgs->request->nodeHash);
     }
@@ -768,10 +767,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             // other actions, with an error message unless the effect posted one (#2063), the same as
             // OfxEffectInstance::render() posts. Posted here, not where the action is called, so that the
             // other callers (the layer menus) post nothing. Nor when a fetch was refused upstream of a GPU render
-            // action (#1998): that is not this effect's failure.
+            // action (#1998), or a plug-in upstream that needs OpenGL got no context (#1984): that is not this
+            // effect's failure.
             const StatusEnum componentsStatus = getComponentsNeededAndProduced_public(nodeHash, args.time, args.view, neededComps.get(), &passThroughPlanes, &processAllComponentsRequested, &ptTime, &ptView, &processChannels, &ptInputNb);
             if (componentsStatus != eStatusOK) {
-                if ( !getNode()->hasPersistentMessage() && !aborted() && !isUpstreamOfRefusedGPUWait() ) {
+                if ( !getNode()->hasPersistentMessage() && !aborted() && !isUpstreamOfRefusedGPUWait() &&
+                     !OpenGLFrameLease::neededRenderGotNoContext() ) {
                     const QString err = (componentsStatus == eStatusOutOfMemory) ? tr("Out of memory!") : tr("Unknown failure reason.");
                     setPersistentMessage( eMessageTypeError, err.toStdString() );
                 }
@@ -1113,7 +1114,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // or an input texture that could not be loaded): render again without OpenGL if the plug-in can render on the
     // CPU (not "needed", and kOfxImageEffectPropCPURenderSupported isn't "false"), else fail with a message. This
     // is the rule of openfx HostSupport's OpenGL::gpuFailed() and OpenGL::cpuRetryAllowed() (ofxhOpenGLRender.h).
-    OSGLContextAttacherPtr glContextLocker;
     const auto renderAgainWithoutOpenGL = [&]() -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
             // not a failure of this render: the GPU render action downstream renders again without the GPU
@@ -1126,17 +1126,20 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             }
             throw std::runtime_error("Rendering Failed");
         }
-        // the CPU render must not hold the GPU context of this render while it waits (see RenderLock)
-        if (glContextLocker) {
-            glContextLocker->dettach();
-        }
+        glContext = nullptr;
         std::unique_ptr<RenderRoIArgs> newArgs( new RenderRoIArgs(args) );
         newArgs->allowGPURendering = false;
 
         return renderRoI(*newArgs, outputPlanes);
     };
     StorageModeEnum storage = eStorageModeRAM;
+    bool useOpenGL = false;
 
+    if ( (glLease && glLease->context()) && ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
+                                              ( ( openGLSupport == ePluginOpenGLRenderSupportYes) && args.allowGPURendering) ) ) {
+        // the context of the frame, on its thread only (a tile renders on the CPU)
+        glContext = glLease->contextForThisThread();
+    }
     if ( dynamic_cast<DiskCacheNode*>(this) ) {
         storage = eStorageModeDisk;
     } else if ( glContext && ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
@@ -1159,49 +1162,25 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             return eRenderRoIRetCodeFailed;
         }
 
-        /*
-           We only render using OpenGL if this effect is the preferred input of the calling node (to avoid recursions in the graph
-           since we do not use the cache for textures)
-         */
-        // Make the OpenGL context current to this thread
-        glContextLocker = std::make_shared<OSGLContextAttacher>(glContext, abortInfo
-#ifdef DEBUG
-                                                                  , frameArgs->time
-#endif
-                                                                  );
-        storage = eStorageModeGLTex;
+        useOpenGL = true;
 
         // If the plug-in knows how to render on CPU, check if we actually should not render on CPU instead.
+        // (An OpenGL render is read back into a RAM image, which is not cached, as before #1984.)
         if (openGLSupport == ePluginOpenGLRenderSupportYes) {
             // User want to force caching of this node but we cannot cache OpenGL renders, so fallback on CPU.
-            if ( getNode()->isForceCachingEnabled() ) {
-                storage = eStorageModeRAM;
-                glContextLocker.reset();
-            }
-
-            // If a node has multiple outputs, do not render it on OpenGL since we do not use the cache. We could end-up with this render being executed multiple times.
-            // Also, if the render time is different from the caller render time, don't render using OpenGL otherwise we could computed this render multiple times.
-
-            if (storage == eStorageModeGLTex) {
-                if ( (frameArgs->visitsCount > 1) ||
-                     ( args.time != args.callerRenderTime) ) {
-                    storage = eStorageModeRAM;
-                    glContextLocker.reset();
-                }
-            }
-
-            // Ensure that the texture will be at least smaller than the maximum OpenGL texture size
-            if (storage == eStorageModeGLTex) {
-                int maxTextureSize = appPTR->getGPUContextPool()->getCurrentOpenGLRendererMaxTextureSize();
-                if ( (roi.width() >= maxTextureSize) ||
-                     ( roi.height() >= maxTextureSize) ) {
-                    // Fallback on CPU rendering since the image is larger than the maximum allowed OpenGL texture size
-                    storage = eStorageModeRAM;
-                    glContextLocker.reset();
-                }
+            // If a node has multiple outputs, do not render it on OpenGL since we do not use the cache. We could end-up
+            // with this render being executed multiple times. Also, if the render time is different from the caller
+            // render time, don't render using OpenGL otherwise we could computed this render multiple times.
+            // Ensure that the texture will be at least smaller than the maximum OpenGL texture size.
+            const int maxTextureSize = glContext->info().maxTextureSize;
+            if ( getNode()->isForceCachingEnabled() ||
+                 (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime) ||
+                 (roi.width() >= maxTextureSize) || (roi.height() >= maxTextureSize) ) {
+                useOpenGL = false;
+                glContext = nullptr;
             }
         }
-        if (storage == eStorageModeGLTex) {
+        if (useOpenGL) {
             // OpenGL renders always support render scale...
             if (renderFullScaleThenDownscale) {
                 renderFullScaleThenDownscale = false;
@@ -1218,14 +1197,27 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             }
         }
     } else if (openGLSupport == ePluginOpenGLRenderSupportNeeded) {
-        // No OpenGL context for this render: OpenGL rendering is disabled or not available (or, in a render
-        // without abort info or thread-local render args, Natron can't manage an OpenGL context), and the
-        // plug-in can't render without it: fail, rather than calling it without OpenGL.
-        QString message = getNode()->getOpenGLRenderUnavailableMessage();
-        if ( message.isEmpty() ) {
-            message = tr("%1 needs OpenGL rendering, but no OpenGL context is available for this render.").arg( QString::fromUtf8( getNode()->getLabel().c_str() ) );
+        // No OpenGL context for this render, and the plug-in can't render without it: fail, rather than calling it
+        // without OpenGL.
+        if ( aborted() ) {
+            // (an aborted frame render that waited for a context got none)
+            qDebug() << getScriptName_mt_safe().c_str() << "needs OpenGL rendering: aborted without an OpenGL context";
+
+            return eRenderRoIRetCodeAborted;
         }
-        setPersistentMessage( eMessageTypeError, message.toStdString() );
+        const QString message = getNode()->getOpenGLRenderUnavailableMessage();
+        if ( !message.isEmpty() ) {
+            // OpenGL rendering is disabled or not available: the user must change that
+            setPersistentMessage( eMessageTypeError, message.toStdString() );
+        } else {
+            // No context for this render only: all the contexts are used by other frames, and this render can't
+            // wait for one (a preview, an analysis, an action, the main thread), or it runs in a tile or on another
+            // thread of the frame. Not the node's error: no persistent message, the next render may get one.
+            qDebug() << getScriptName_mt_safe().c_str() << "needs OpenGL rendering, but no OpenGL context is available for this render";
+            // nor the error of the nodes downstream, whose input is missing
+            OpenGLFrameLease::setNeededRenderGotNoContext();
+        }
+
         return eRenderRoIRetCodeFailed;
     }
 
@@ -1271,13 +1263,13 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     const bool isFrameVaryingOrAnimated = isFrameVaryingOrAnimated_Recursive();
     bool createInCache;
     // Do not use the cache for OpenGL rendering
-    if (storage == eStorageModeGLTex) {
+    if (useOpenGL) {
         createInCache = false;
     } else {
         // in Analysis, the node upstream of the analysis node should always cache
         createInCache = (frameArgs->isAnalysis && frameArgs->treeRoot->getEffectInstance().get() == args.caller) ? true : shouldCacheOutput(isFrameVaryingOrAnimated, args.time, args.view, frameArgs->visitsCount);
     }
-    if ( !createInCache && (storage != eStorageModeGLTex) && isFrameOrderAffected &&
+    if ( !createInCache && !useOpenGL && isFrameOrderAffected &&
          (getSequentialPreference() == eSequentialPreferenceOnlySequential) ) {
         // A node downstream may fetch this frame again in a later frame of the render (e.g. a temporal node fetching
         // t-1..t+1): it must come from the cache, since rendering it again would be out of frame order.
@@ -1324,7 +1316,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     ImagePlaneDesc outputClipPrefComps, outputClipPrefCompsPaired;
     getMetadataComponents(-1, &outputClipPrefComps, &outputClipPrefCompsPaired);
     ImagePlanesToRenderPtr planesToRender = std::make_shared<ImagePlanesToRender>();
-    planesToRender->useOpenGL = storage == eStorageModeGLTex;
+    planesToRender->useOpenGL = useOpenGL;
     FramesNeededMapPtr framesNeeded = std::make_shared<FramesNeededMap>();
     if (isFrameOrderAffected && createInCache) {
         // A cache entry with this key, rendered out of order (e.g. in the Viewer), would be returned by
@@ -1382,13 +1374,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 // with full scale
                 unsigned int lookupMipmapLevel = (renderMappedMipmapLevel != mipmapLevel && !isDuringPaintStroke)? mipmapLevel : renderMappedMipmapLevel;
                 for (int n = 0; n < nLookups; ++n) {
-                    getImageFromCacheAndConvertIfNeeded(createInCache, storage, args.returnStorage, n == 0 ? *nonDraftKey : *key, lookupMipmapLevel,
+                    getImageFromCacheAndConvertIfNeeded(createInCache, storage, n == 0 ? *nonDraftKey : *key, lookupMipmapLevel,
                                                         &downscaledImageBounds,
-                                                        &rod, args.roi,
+                                                        &rod,
                                                         args.bitdepth, *it,
                                                         args.inputImagesList,
                                                         frameArgs->stats,
-                                                        glContextLocker,
                                                         &plane.fullscaleImage,
                                                         mayUseCachedImage(n == 0 ? *nonDraftKey : *key));
                     if (plane.fullscaleImage) {
@@ -1415,13 +1406,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 if (!plane.fullscaleImage && renderMappedMipmapLevel != lookupMipmapLevel) {
                     // Not found at requested mipmap level, look at full scale
                     for (int n = 0; n < nLookups; ++n) {
-                        getImageFromCacheAndConvertIfNeeded(createInCache, storage, args.returnStorage, n == 0 ? *nonDraftKey : *key, renderMappedMipmapLevel,
+                        getImageFromCacheAndConvertIfNeeded(createInCache, storage, n == 0 ? *nonDraftKey : *key, renderMappedMipmapLevel,
                                                             &upscaledImageBounds,
-                                                            &rod, roi,
+                                                            &rod,
                                                             args.bitdepth, *it,
                                                             args.inputImagesList,
                                                             frameArgs->stats,
-                                                            glContextLocker,
                                                             &plane.fullscaleImage,
                                                             mayUseCachedImage(n == 0 ? *nonDraftKey : *key));
                         if (plane.fullscaleImage) {
@@ -1488,12 +1478,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     /////////////////////////////////End cache lookup//////////////////////////////////////////////////////////
-
-    /// Release the context from this thread as it may have been used  when calling getImageFromCacheAndConvertIfNeeded
-    /// This will enable all threads to be concurrent again to render input images
-    if (glContextLocker) {
-        glContextLocker->dettach();
-    }
 
     if ( framesNeeded->empty() ) {
         if (requestPassData) {
@@ -1808,11 +1792,11 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                                     &it->imgs,
                                                     &it->inputRois);
             } catch (const OpenGLTextureAllocationError&) {
-                if (storage != eStorageModeGLTex) {
+                if (!useOpenGL) {
                     // not an OpenGL render: rendering again without OpenGL would do the same
                     throw;
                 }
-                // An input could not be loaded into an OpenGL texture (#1945)
+                // An input of this OpenGL render could not be rendered (#1945, #1998)
                 inputTextureFailed = true;
             }
         }
@@ -1854,10 +1838,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     ///For all planes, if needed allocate the associated image
     if (hasSomethingToRender) {
-
-        if (glContextLocker) {
-            glContextLocker->attach();
-        }
         for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planesToRender->planes.begin();
              it != planesToRender->planes.end(); ++it) {
             const ImagePlaneDesc *components = 0;
@@ -2017,24 +1997,22 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
          * Reasons to use a render clone is be because a plug-in is eRenderSafetyInstanceSafe or does not support
          * concurrent GL renders.
          **/
-        bool useRenderClone = safety == eRenderSafetyInstanceSafe || (safety != eRenderSafetyUnsafe && storage == eStorageModeGLTex && !supportsConcurrentOpenGLRenders());
+        bool useRenderClone = safety == eRenderSafetyInstanceSafe || (safety != eRenderSafetyUnsafe && useOpenGL && !supportsConcurrentOpenGLRenders());
         if (useRenderClone) {
-            renderInstance = getOrCreateRenderInstance();
+            // preferably an instance attached to this render's context: attaching it to another one would first wait
+            // for the renders on its context (HostSupport's Attachment)
+            renderInstance = getOrCreateRenderInstance(useOpenGL ? glContext : nullptr);
         } else {
             renderInstance = shared_from_this();
         }
         assert(renderInstance);
 
-        // Upstream of a GPU render action, don't wait for the locks; for this effect's own GPU render, don't hold the
-        // GPU context while waiting for them (see RenderLock)
+        // Upstream of a GPU render action, don't wait for the locks (see RenderLock). The frame's OpenGL context is
+        // held for the whole frame, taken before any render lock: this render may wait for them with it.
         const bool upstreamOfGPUAction = GPURenderAction::isRunning();
         const RenderLock::Mode lockMode = upstreamOfGPUAction ? RenderLock::Mode::eTryLock : RenderLock::Mode::eLock;
         const bool takesNodeLock = (safety == eRenderSafetyInstanceSafe) || (safety == eRenderSafetyUnsafe) ||
                                    ( useRenderClone && ( renderInstance.get() == this ) );
-        const bool releasesGPUContext = glContextLocker && !upstreamOfGPUAction && takesNodeLock;
-        if (releasesGPUContext) {
-            glContextLocker->dettach();
-        }
         if (takesNodeLock) {
             // (the last case: no concurrent OpenGL renders, and the main instance is used, which
             // also happens when the effect makes no render clones, e.g. a single-instance OFX plug-in)
@@ -2046,7 +2024,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             const Plugin* p = getNode()->getPlugin();
             assert(p);
             // not released for a GPU render, nor upstream of one: taking it back would wait with the GPU context held
-            pluginLock.emplace(p->getPluginLock(), storage != eStorageModeGLTex && !upstreamOfGPUAction /*releasable*/, lockMode);
+            pluginLock.emplace(p->getPluginLock(), !useOpenGL && !upstreamOfGPUAction /*releasable*/, lockMode);
         }
         if ( ( nodeLock && !nodeLock->owns() ) || ( pluginLock && !pluginLock->owns() ) ) {
             assert(upstreamOfGPUAction); // only tried there
@@ -2057,9 +2035,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 releaseRenderInstance(renderInstance);
             }
             GPURenderAction::refuseWait();
-        }
-        if (releasesGPUContext) {
-            glContextLocker->attach();
         }
 
 
@@ -2086,39 +2061,56 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
          }*/
 # endif
 
+        // The OpenGL render of the instance (its Begin/Render/EndSequenceRender actions): the context current on this
+        // thread, the instance attached to it (kOfxActionOpenGLContextAttached), the textures (HostSupport's
+        // RenderSession)
+        std::optional<OpenGLRenderScope> glRenderScope;
+        OFX::Host::OpenGL::Attachment* glAttachment = useOpenGL ? renderInstance->getOpenGLAttachment() : nullptr;
         bool attachGLOK = true;
-        if (storage == eStorageModeGLTex) {
-            assert(glContext);
-            Natron::StatusEnum stat = renderInstance->attachOpenGLContext_public(glContext, &planesToRender->glContextData);
-            if (stat == eStatusOutOfMemory) {
-                renderRetCode = eRenderRoIStatusRenderOutOfGPUMemory;
+        if (useOpenGL) {
+            assert(glContext && glAttachment);
+            if (glAttachment) {
+                glRenderScope.emplace(*glAttachment, *glContext);
+            }
+            if ( !glRenderScope || !glRenderScope->ok() ) {
                 attachGLOK = false;
-            } else if (stat == eStatusFailed) {
-                // kOfxActionOpenGLContextAttached returned kOfxStatFailed: "the host should not attempt to
-                // run the plug-in in OpenGL render mode" (ofxGPURender.h). Don't try OpenGL again for this
-                // node, and render on the CPU now if the plug-in can (as when it runs out of GPU memory).
-                // (log it once: other frames may be in flight with the same failure)
-                const bool firstFailure = getNode()->setOpenGLContextAttachFailed();
-                if (openGLSupport == ePluginOpenGLRenderSupportYes) {
-                    if (firstFailure) {
-                        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ), QDateTime::currentDateTime(),
-                                                         tr("Attaching the OpenGL context failed: rendering without OpenGL.") );
-                    }
+                const OfxStatus stat = glRenderScope ? glRenderScope->status() : kOfxStatFailed;
+                glRenderScope.reset();
+                if ( (stat == kOfxStatErrMemory) || (glAttachment && !glAttachment->failed()) ) {
+                    // out of memory, or the context couldn't be made current: render on the CPU if the plug-in can
                     renderRetCode = eRenderRoIStatusRenderOutOfGPUMemory;
                 } else {
-                    if (firstFailure) {
-                        setPersistentMessage( eMessageTypeError, tr("%1 needs OpenGL rendering, but it failed to attach the OpenGL context.")
-                                              .arg( QString::fromUtf8( getNode()->getLabel().c_str() ) ).toStdString() );
+                    // kOfxActionOpenGLContextAttached returned kOfxStatFailed: "the host should not attempt to
+                    // run the plug-in in OpenGL render mode" (ofxGPURender.h). Don't try OpenGL again for this
+                    // node, and render on the CPU now if the plug-in can (as when it runs out of GPU memory).
+                    // (log it once: other frames may be in flight with the same failure)
+                    const bool firstFailure = getNode()->setOpenGLContextAttachFailed();
+                    if (openGLSupport == ePluginOpenGLRenderSupportYes) {
+                        if (firstFailure) {
+                            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ), QDateTime::currentDateTime(),
+                                                             tr("Attaching the OpenGL context failed: rendering without OpenGL.") );
+                        }
+                        renderRetCode = eRenderRoIStatusRenderOutOfGPUMemory;
+                    } else {
+                        if (firstFailure) {
+                            setPersistentMessage( eMessageTypeError, tr("%1 needs OpenGL rendering, but it failed to attach the OpenGL context.")
+                                                  .arg( QString::fromUtf8( getNode()->getLabel().c_str() ) ).toStdString() );
+                        }
+                        renderRetCode = eRenderRoIStatusRenderFailed;
                     }
-                    renderRetCode = eRenderRoIStatusRenderFailed;
                 }
-                attachGLOK = false;
+            } else {
+                planesToRender->glContextData = glRenderScope->contextData();
+                if (planesToRender->glContextData) {
+                    // kNatronOfxImageEffectPropOpenGLContextData: the plug-in renders on several contexts at once
+                    renderInstance->setSupportsConcurrentOpenGLRenders();
+                }
             }
         }
         if (attachGLOK) {
             // the renders upstream that a GPU render action needs don't wait (see RenderLock)
             std::optional<GPURenderAction> gpuRenderAction;
-            if (storage == eStorageModeGLTex) {
+            if (useOpenGL) {
                 gpuRenderAction.emplace( renderInstance.get() );
             }
             renderRetCode = renderRoIInternal(renderInstance.get(),
@@ -2145,15 +2137,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               outputClipPrefComps,
                                               neededComps,
                                               processChannels);
-            if (storage == eStorageModeGLTex) {
-                // If the plug-in doesn't support concurrent OpenGL renders, release the lock that was taken in the call to attachOpenGLContext_public() above.
-                // For safe plug-ins, we call dettachOpenGLContext_public when the effect is destroyed in Node::deactivate() with the function EffectInstance::dettachAllOpenGLContexts().
-                // If we were the last render to use this context, clear the data now
-                if ( planesToRender->glContextData->getHasTakenLock() || !supportsConcurrentOpenGLRenders() || planesToRender->glContextData.use_count() == 1) {
-                    renderInstance->dettachOpenGLContext_public(glContext, planesToRender->glContextData);
-                }
-            }
         }
+        // the textures freed and the context released before the render locks (and the instance)
+        glRenderScope.reset();
         if (useRenderClone) {
             releaseRenderInstance(renderInstance);
         }
@@ -2190,25 +2176,14 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         if (renderRetCode == eRenderRoIStatusImageRendered) {
             guard->setRendered();
         }
-        bool gpuContextReleased = false;
         if ( guard->isBeingRenderedElsewhere() ) {
             if ( GPURenderAction::isRunning() ) {
                 // don't wait for the other thread: the GPU render action downstream renders again without the GPU
                 GPURenderAction::refuseWait();
             }
             downstreamRenderLock.release();
-            if (glContextLocker) {
-                // don't hold the GPU context while waiting (see RenderLock)
-                glContextLocker->dettach();
-                gpuContextReleased = true;
-            }
         }
         regionsComplete = guard->waitForPendingRegions();
-        if (gpuContextReleased && regionsComplete) {
-            // for the conversions of the output planes below (if the regions are not complete, the render below
-            // runs without it)
-            glContextLocker->attach();
-        }
     }
     guard.reset();
 
@@ -2327,7 +2302,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         //We have to return the downscale image, so make sure it has been computed
         if ( (renderRetCode != eRenderRoIStatusRenderFailed) &&
              renderFullScaleThenDownscale &&
-             ( it->second.fullscaleImage->getMipmapLevel() != mipmapLevel && it->second.fullscaleImage->getStorageMode() != eStorageModeGLTex) &&
+             ( it->second.fullscaleImage->getMipmapLevel() != mipmapLevel ) &&
              !hasSomethingToRender ) {
             assert(it->second.fullscaleImage->getMipmapLevel() == 0);
             if (it->second.downscaleImage == it->second.fullscaleImage) {
@@ -2364,27 +2339,6 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             const RectI downscaledOriginalRoI = originalRoI.toNewMipmapLevel(originalRoIMipmapLevel, args.mipmapLevel, par, rod);
             it->second.downscaleImage = convertPlanesFormatsIfNeeded(getApp(), it->second.downscaleImage, downscaledOriginalRoI, *comp, args.bitdepth, useAlpha0ForRGBToRGBAConversion, planesToRender->outputPremult, -1);
             assert(it->second.downscaleImage->getComponents() == *comp && it->second.downscaleImage->getBitDepth() == args.bitdepth);
-
-            StorageModeEnum imageStorage = it->second.downscaleImage->getStorageMode();
-            if ( args.returnStorage == eStorageModeGLTex && (imageStorage != eStorageModeGLTex) ) {
-                if (!glContextLocker) {
-                    // Make the OpenGL context current to this thread since we may use it for convertRAMImageToOpenGLTexture
-                    glContextLocker = std::make_shared<OSGLContextAttacher>(glContext, abortInfo
-#ifdef DEBUG
-                                                                              , frameArgs->time
-#endif
-                                                                              );
-                }
-                glContextLocker->attach();
-                it->second.downscaleImage = convertRAMImageToOpenGLTexture(it->second.downscaleImage);
-            } else if ( args.returnStorage != eStorageModeGLTex && (imageStorage == eStorageModeGLTex) ) {
-                assert(args.returnStorage == eStorageModeRAM);
-                assert(glContextLocker);
-                if (glContextLocker) {
-                    glContextLocker->attach();
-                }
-                it->second.downscaleImage = convertOpenGLTextureToCachedRAMImage(it->second.downscaleImage);
-            }
 
             outputPlanes->insert( std::make_pair(*comp, it->second.downscaleImage) );
         }
@@ -2531,7 +2485,10 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
 
 
     if (renderStatus != eRenderingFunctorRetFailed) {
-        if ( (safety == eRenderSafetyFullySafeFrame) && (planesToRender->rectsToRender.size() > 1) && !planesToRender->useOpenGL ) {
+        // The tiles in parallel, without OpenGL for what they render (OpenGLParallelWork, #1927); with a plug-in that
+        // needs OpenGL upstream, which only the frame's thread may render, one after the other on this thread
+        if ( (safety == eRenderSafetyFullySafeFrame) && (planesToRender->rectsToRender.size() > 1) && !planesToRender->useOpenGL &&
+             !frameArgs->upstreamNeedsOpenGL ) {
             QThread* currentThread = QThread::currentThread();
             std::unique_ptr<Implementation::TiledRenderingFunctorArgs> tiledArgs(new Implementation::TiledRenderingFunctorArgs);
             tiledArgs->renderFullScaleThenDownscale = renderFullScaleThenDownscale;
@@ -2553,6 +2510,8 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
             tiledArgs->compsNeeded = compsNeeded;
 
             std::function<RenderingFunctorRetEnum(const RectToRender&)> render = [&](const RectToRender& rect) {
+                const OpenGLParallelWork parallelWork; // (also when QtConcurrent runs a tile on this thread)
+
                 return self->_imp->tiledRenderingFunctor(*tiledArgs, rect, currentThread);
             };
 

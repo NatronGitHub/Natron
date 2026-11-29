@@ -245,7 +245,7 @@ Cross-platform and toolkit shims
 Portability code is concentrated rather than scattered: ``Global/QtCompat.h``
 for Qt-version differences, ``Global/StrUtils`` and ``FStreamsSupport`` for
 string/stream portability (including a MinGW ``fstream`` workaround), the
-``OSGLContext_*`` files for per-platform OpenGL contexts, and the ``glad`` loader
+openfx HostSupport's OpenGL backends (``Engine/GPUContextPool.h``) for the off-screen render contexts, and the ``glad`` loader
 in ``Global/GLIncludes.h`` to obtain GL entry points. When you hit a
 platform difference, add it to the appropriate shim rather than sprinkling
 ``#ifdef`` blocks through business logic.

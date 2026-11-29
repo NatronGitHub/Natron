@@ -47,7 +47,7 @@
 
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
@@ -71,6 +71,7 @@ struct GLCounters
         , cpuRenders( NatronTestPlugin::counter(id + ".cpuRenders") )
         , textureOK( NatronTestPlugin::counter(id + ".textureOK") )
         , textureErrMemory( NatronTestPlugin::counter(id + ".textureErrMemory") )
+        , textureFailed( NatronTestPlugin::counter(id + ".textureFailed") )
     {
     }
 
@@ -79,9 +80,10 @@ struct GLCounters
     int cpuRendersSince() const { return NatronTestPlugin::counter(id + ".cpuRenders") - cpuRenders; }
     int textureOKSince() const { return NatronTestPlugin::counter(id + ".textureOK") - textureOK; }
     int textureErrMemorySince() const { return NatronTestPlugin::counter(id + ".textureErrMemory") - textureErrMemory; }
+    int textureFailedSince() const { return NatronTestPlugin::counter(id + ".textureFailed") - textureFailed; }
 
     const std::string id;
-    const int glRenders, cpuRenders, textureOK, textureErrMemory;
+    const int glRenders, cpuRenders, textureOK, textureErrMemory, textureFailed;
 };
 
 // A net.natron.test.Generator connected to the input of a new node of pluginID; wide sets the generator's
@@ -250,9 +252,9 @@ TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
 }
 
 // The same, with the input region asked for in the OpenGL render only (clipLoadTexture's bounds), so that Natron
-// renders the input during the action: clipLoadTexture
-// returns kOfxStatErrMemory, and the frame is rendered again on the CPU, although the plug-in ignores the
-// failure and returns kOfxStatOK.
+// renders the input during the action: clipLoadTexture fails (openfx HostSupport's RenderSession gives kOfxStatFailed
+// for a texture OpenGL can't create, kOfxStatErrMemory only when OpenGL runs out of memory), and the frame is rendered
+// again on the CPU, although the plug-in ignores the failure and returns kOfxStatOK.
 TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLTextureFailedInRender) ) {
@@ -268,7 +270,9 @@ TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
     ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
     EXPECT_EQ( 1, counters.glRendersSince() );
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
-    EXPECT_EQ( 1, counters.textureErrMemorySince() );
+    // the clipLoadTexture of the OpenGL render failed (kOfxStatFailed: OpenGL can't create such a texture)
+    EXPECT_EQ( 1, counters.textureFailedSince() + counters.textureErrMemorySince() );
+    EXPECT_EQ( 1, counters.textureFailedSince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
 

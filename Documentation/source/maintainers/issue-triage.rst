@@ -78,7 +78,7 @@ the backlog:
 - `#516 <https://github.com/NatronGitHub/Natron/issues/516>`_ (closed) — *Won't open on
   Ubuntu 20.04 with amdgpu-pro drivers* (confirmed, engine+gui, hard). A
   cannot-launch bug for a whole class of users; likely an OpenGL context issue
-  (see ``OSGLContext_*``).
+  (see ``Engine/GPUContextPool.cpp`` and openfx HostSupport's ``ofxhOpenGLContext.h``).
 - `#845 <https://github.com/NatronGitHub/Natron/issues/845>`_ (closed),
   `#1008 <https://github.com/NatronGitHub/Natron/issues/1008>`_,
   `#907 <https://github.com/NatronGitHub/Natron/issues/907>`_ (closed) — *crashes on
@@ -183,19 +183,18 @@ maintainer, not confirmed root causes.
 
 **OpenGL "won't open" / startup crashes — #516, #845, #1008.**
 These reporters run AMD GPUs or particular Linux GL stacks, and the failure is at
-launch, before a project loads. ``Engine/OSGLContext.cpp`` throws on
-context-creation failure — a ``std::logic_error`` when no matching framebuffer
-config is found (``chooseFBConfig``), and a ``std::runtime_error`` when the GL
-version is insufficient (``checkOpenGLVersion``). If either exception is not
-caught and turned into a graceful fallback, startup aborts.
+launch, before a project loads. Since `#1984 <https://github.com/NatronGitHub/Natron/issues/1984>`_
+the render contexts are openfx HostSupport's, probed once at startup
+(``GPUContextPool::probe()``): a failed probe disables OpenGL rendering with a
+message instead of aborting, and the viewer's OpenGL is checked separately, in a
+context of Qt's (``GuiApplicationManager::initializeQApp()``).
 
 Suggested approach: reproduce with a forced software/GL-fallback path, then catch
 context-creation failures and fall back to software rendering with a clear
 user-facing message. The README already documents ``LIBGL_ALWAYS_SOFTWARE=1`` on
 Linux — wiring an automatic fallback would fix a whole class of "won't launch"
-reports. Also review the per-platform backends (``OSGLContext_x11`` /
-``OSGLContext_win``) and ``GPUContextPool`` initialization order relative to the
-main window.
+reports. Also review the order of the startup probe and of the viewer's OpenGL
+check relative to the main window.
 
 **Silent render stall with CPU→0 — #248.** The reporter sees rendering stop after
 50–70 frames with CPU near zero (a wait, not a busy loop) — the signature of a

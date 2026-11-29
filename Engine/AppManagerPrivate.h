@@ -49,14 +49,6 @@
 #include <QTemporaryDir>
 
 
-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-#include "Engine/OSGLContext_wayland.h"
-#include "Engine/OSGLContext_x11.h"
-#elif defined(Q_OS_WIN32)
-#include "Engine/OSGLContext_win.h"
-#elif defined(Q_OS_DARWIN)
-#include "Engine/OSGLContext_mac.h"
-#endif
 
 #include "Engine/AppManager.h"
 #include "Engine/Cache.h"
@@ -210,19 +202,10 @@ public:
     bool hasInitializedOpenGLFunctions;
     mutable QMutex openGLFunctionsMutex;
 
-    bool onWayland;
-
-#ifdef Q_OS_WIN32
-    std::unique_ptr<OSGLContext_wgl_data> wglInfo;
-#endif
-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-    std::unique_ptr<OSGLContext_egl_data> eglInfo;
-
-    std::unique_ptr<OSGLContext_glx_data> glxInfo;
-#endif
+    AppManager::OpenGLFunctionLoader openGLFunctionLoader;
+    AppManager::OpenGLContextSaver openGLContextSaver;
 
     std::unique_ptr<GPUContextPool> renderingContextPool;
-    std::list<OpenGLRendererInfo> openGLRenderers;
     std::unique_ptr<QCoreApplication> _qApp;
 
 public:
@@ -253,12 +236,11 @@ public:
 
     void declareSettingsToPython();
 
-    void initGl(bool checkRenderingReq);
+    /// loads glad from the current context (the viewer's OpenGL), and checks the viewer's requirements
+    void initGl();
 
-    void initGLAPISpecific();
-
-    // If the Wayland/EGL off-screen context failed, switch to X11/GLX. Returns false if not possible.
-    bool fallBackToGLX(const char* reason);
+    /// lists the OpenGL renderers and checks the rendering requirements (once, at startup, before the plug-in scan)
+    void probeOpenGLRendering();
 
     void tearDownGL();
 

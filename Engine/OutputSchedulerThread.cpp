@@ -966,7 +966,7 @@ OutputSchedulerThread::startRender()
                                                 false,
                                                 ViewIdx(0),
                                                 false /*useOpenGL*/,
-                                                EffectInstance::OpenGLContextEffectDataPtr() ) == eStatusFailed) {
+                                                nullptr ) == eStatusFailed) {
             l.unlock();
 
             // e.g. a movie writer that can't open its output file. Not notifyRenderFailure(): this is
@@ -1043,7 +1043,7 @@ OutputSchedulerThread::stopRender()
                                               false,
                                               ViewIdx(0),
                                               false /*use OpenGL render*/,
-                                              EffectInstance::OpenGLContextEffectDataPtr() ) == eStatusFailed) {
+                                              nullptr ) == eStatusFailed) {
             // e.g. a movie writer that can't finish its file
             handleRenderFailure( "Error while rendering: " + _imp->outputEffect.lock()->getNode()->getScriptName_mt_safe() +
                                  " could not end the render of the sequence" );
@@ -2100,7 +2100,8 @@ private:
                                                          false,
                                                          false,
                                                          stats,
-                                                         _imp->scheduler->getFrameOrderRender() );
+                                                         _imp->scheduler->getFrameOrderRender(),
+                                                         true /*isFrameRender*/ );
 
                 StatusEnum stat = activeInputToRender->getRegionOfDefinition_public(activeInputToRenderHash, time, scale, viewsToRender[view], &rod, &isProjectFormat);
                 if (stat == eStatusFailed) {
@@ -2244,7 +2245,9 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
                                                  NodePtr(),
                                                  false,
                                                  false,
-                                                 it->stats);
+                                                 it->stats,
+                                                 FrameOrderRenderPtr(),
+                                                 true /*isFrameRender*/);
         RectD rod;
         ///Writers render to scale 1 always
         const RenderScale scale;
