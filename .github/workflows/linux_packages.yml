@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       natron_tests_ref:
-        description: 'Natron-Tests branch, tag or commit to test with (default master), e.g. the branch of a Natron-Tests pull request'
+        description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
         required: false
         default: master
       rebuild_sdk:
