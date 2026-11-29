@@ -20,12 +20,14 @@
 # Usage: fetch_natron_examples.sh <directory> <zip>...
 # Downloads example projects (Natron_2.3.12_Spaceship.zip, Natron_2.3.12_BayMax.zip) from SourceForge
 # into <directory>, where Natron-Tests' runTests.sh uses them when they are valid zips (a valid zip
-# already there is kept). The package workflows, tools/docker/natron-test.sh, tools/tart/natron-test.sh
-# and download_baymax.sh use it.
+# already there is kept). Used by tools/docker/natron-test.sh (linux_packages.yml),
+# tools/tart/natron-test.sh, macos_dmg_tests.yml (called by macos_x86_64.yml and macos_arm64.yml),
+# project_python_roundtrip.yml and download_baymax.sh (render_soak.yml); not by build_installer.yml's
+# natron-tests job, where runTests.sh downloads them.
 # SourceForge redirects each download to a mirror it picks, with a signed URL that the other mirrors
-# accept too: that mirror is tried first, then a few others. A mirror slower than 100 kB/s for a
-# minute is given up (the BayMax zip is 160 MB; on GitHub's runners a slow mirror took 30 minutes
-# per try, #2068). Exit status 1, with an error naming the zip, if a zip could not be downloaded.
+# accept too: that mirror is tried first, then a few others. A mirror slower than 300 kB/s for a
+# minute is given up, and any download after 15 minutes (the BayMax zip is 160 MB, 9 minutes at
+# 300 kB/s; on GitHub's runners a slow mirror took 30 minutes per try, #2068). Exit status 1, with an error naming the zip, if a zip could not be downloaded.
 set -euo pipefail
 
 dir="${1:?usage: $0 <directory> <zip>...}"
@@ -55,7 +57,7 @@ for zip in "$@"; do
         [ "$host" = __auto__ ] || try=$(printf '%s' "$location" | sed -E "s#https?://[^/]+/#https://${host}/#")
         echo "downloading $zip (mirror: $host)"
         rm -f "$file"
-        if curl -fsSL --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 900 -o "$file" "$try" &&
+        if curl -fsSL --connect-timeout 30 --speed-limit 300000 --speed-time 60 --max-time 900 -o "$file" "$try" &&
                 valid_zip "$file"; then
             ok=true
             break

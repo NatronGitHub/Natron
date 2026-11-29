@@ -486,9 +486,11 @@ from Natron-Tests' ``master``: ``linux_packages.yml`` (``test`` and
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
 ``-unit_tests_failures.zip`` (the outputs and references of the failed
 tests). The example projects that some tests render (BayMax, Spaceship) come
-from SourceForge: ``tools/utils/fetch_natron_examples.sh`` downloads them
-first, trying several mirrors and giving up on a slow one, and the job fails
-at once if it can't (#2068).
+from SourceForge: in the Linux and macOS jobs (and the round-trip and soak
+workflows), ``tools/utils/fetch_natron_examples.sh`` downloads them first,
+trying several mirrors and giving up on a slow one, and the Natron-Tests job
+fails at once if it can't (#2068). The Windows ``natron-tests`` job leaves the
+download to ``runTests.sh``.
 
 **Known failures.** Natron-Tests lists the tests that are expected to fail in
 ``known_failures/``: ``common.txt`` (every platform, where most of them should
