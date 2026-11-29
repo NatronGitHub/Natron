@@ -20,7 +20,8 @@
 #define NATRON_TESTS_TESTUTILS_H
 
 // Helpers shared by the tests (Tests/*_Test.cpp): skipping a test, the plug-ins it needs, the nodes
-// it creates and the project it changes. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
+// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog
+// and a joining thread. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -352,6 +353,7 @@ private:
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.
+// Stops (and joins its thread) when destroyed, also when the test exits early.
 class Watchdog
 {
     std::atomic<bool> _done;
