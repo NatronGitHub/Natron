@@ -274,7 +274,11 @@ newTrack(const TrackerContextPtr& ctx,
     } catch (...) {
         error = "Unknown error while creating the track";
     }
-    ctx->getNode()->getApp()->appendPlainTextToScriptEditor(error);
+    NodePtr node = ctx->getNode();
+    AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+    if (app) {
+        app->appendPlainTextToScriptEditor(error);
+    }
 
     return 0;
 }
