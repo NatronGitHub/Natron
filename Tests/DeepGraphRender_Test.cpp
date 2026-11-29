@@ -62,6 +62,7 @@
 #include "Engine/ThreadPool.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -212,28 +213,6 @@ struct MaxGraphDepthSetter
     }
 };
 
-// Starts from an empty project (other tests may have left nodes in it) with a 16x16 format, and resets
-// the project at the end, even if an ASSERT fails. The generator's RoD is the project format: with
-// the default HD format, each render of a chain of 5000 filters took minutes.
-struct SmallProject
-{
-    ProjectPtr project;
-
-    SmallProject()
-        : project( appPTR->getTopLevelInstance()->getProject() )
-    {
-        project->reset(false, true);
-        // setOrAddProjectFormat() only changes the format if it may be auto-set, a user setting
-        project->setAutoSetProjectFormatEnabled(true);
-        project->setOrAddProjectFormat( Format(0, 0, 16, 16, "DeepGraphRender", 1.) );
-    }
-
-    ~SmallProject()
-    {
-        project->reset(false, true);
-    }
-};
-
 // Prints the time since the previous call on stderr (stdout is captured by some tests)
 void
 printStep(const char* step)
@@ -332,7 +311,7 @@ TEST(DeepGraphRender, RenderThread)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     appPTR->clearAllCaches();
     DeepChain chain;
     ASSERT_TRUE( chain.isValid() );
@@ -348,7 +327,7 @@ TEST(DeepGraphRender, GlobalThreadPool)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     appPTR->clearAllCaches();
     DeepChain chain;
     ASSERT_TRUE( chain.isValid() );
@@ -426,7 +405,7 @@ TEST(DeepGraphRender, TooDeepIsReported)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     appPTR->clearAllCaches();
     DeepChain chain;
     ASSERT_TRUE( chain.isValid() );
@@ -609,7 +588,7 @@ TEST(DeepGraphRender, VeryDeepChain)
     const QString path = dir.path() + QLatin1Char('/');
     const QString name = QString::fromUtf8("deep.ntp");
     // declared after dir, so that the project is reset before the directory it was saved to is removed
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     const ProjectPtr& project = smallProject.project;
     ASSERT_EQ( 0, (int)project->getNodes().size() );
     {
@@ -674,7 +653,7 @@ TEST(DeepGraphRender, RenderTimeIsLinear)
     // the other tests render kChainLength filters, and a chain of 2000 filters rendered on macOS arm64.
     const int shortLength = 50;
     const int longLength = 24 * shortLength;
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
 
     // the shortest of a few renders of a chain, each from empty caches. One chain at a time: the
     // render used to walk every node of the project for each rendered node.
@@ -711,7 +690,7 @@ TEST(DeepGraphRender, DotsUseTheCacheOfTheirInput)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     const int length = 3;
     DeepChain chain(length, PLUGINID_NATRON_DOT);
     ASSERT_TRUE( chain.isValid() );
@@ -750,7 +729,7 @@ TEST(DeepGraphRender, DotChain)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     const int length = 1000 / kStackFrameScale;
     appPTR->clearAllCaches();
     DeepChain chain(length, PLUGINID_NATRON_DOT);
@@ -905,7 +884,7 @@ TEST(DeepGraphRender, IterativeTraversalsKeepResults)
 
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     std::vector<NodePtr> nodes;
     struct Destroy
     {
@@ -1060,7 +1039,7 @@ TEST(DeepGraphRender, VeryDeepDotChainRenderArgsAndHash)
         return;
     }
     const int length = kVeryDeepDotChainLength;
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     printStep("start");
     DeepChain chain(length, PLUGINID_NATRON_DOT);
     ASSERT_TRUE( chain.isValid() );
@@ -1282,7 +1261,7 @@ TEST(DeepGraphRender, NodesOnPathsUpstreamOfDiamonds)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     TestNodes nodes;
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ProjectPtr project = app->getProject();
@@ -1423,7 +1402,7 @@ TEST(DeepGraphRender, InputRelatedDataOfOtherOutputsOfInputsRefreshedUpstream)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     TestNodes nodes;
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ProjectPtr project = app->getProject();
@@ -1487,7 +1466,7 @@ TEST(DeepGraphRender, VeryDeepDotChainInputRelatedData)
     if ( !canRunTest() ) {
         return;
     }
-    SmallProject smallProject;
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     printStep("start");
     DeepChain chain(kVeryDeepDotChainLength, PLUGINID_NATRON_DOT);
     ASSERT_TRUE( chain.isValid() );
