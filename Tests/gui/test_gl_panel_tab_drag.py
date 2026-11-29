@@ -27,6 +27,26 @@ from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
+
+def opengl_widget_class():
+    """QOpenGLWidget, or None if this PySide doesn't have it.
+
+    Qt 6 moved it to QtOpenGLWidgets, which CI's PySide6 packages don't install.
+    """
+    if hasattr(QtWidgets, "QOpenGLWidget"):  # PySide2
+        return QtWidgets.QOpenGLWidget
+    try:
+        return importlib.import_module("PySide6.QtOpenGLWidgets").QOpenGLWidget
+    except ImportError:
+        return None
+
+
+# imported before any widget is wrapped: PySide gives a widget the Python type of its most derived class
+# that it knows, so QApplication.allWidgets() returns the OpenGL views as QOpenGLWidget objects only if
+# PySide6.QtOpenGLWidgets is already loaded (a wrapper keeps its type, and shiboken6.wrapInstance()
+# returns the existing wrapper)
+QOpenGLWidget = opengl_widget_class()
+
 CURVE_EDITOR = "Curve Editor"  # the tab labels
 DOPE_SHEET = "Dope Sheet"
 VIEWER = "Viewer1"
@@ -132,30 +152,14 @@ def drag_tab_to(label, global_pos, steps=20):
     wait_idle()
 
 
-def opengl_widget_class():
-    """QOpenGLWidget, or None if this PySide doesn't have it.
-
-    Qt 6 moved it to QtOpenGLWidgets, which CI's PySide6 packages don't install.
-    """
-    if hasattr(QtWidgets, "QOpenGLWidget"):  # PySide2
-        return QtWidgets.QOpenGLWidget
-    try:
-        return importlib.import_module("PySide6.QtOpenGLWidgets").QOpenGLWidget
-    except ImportError:
-        return None
-
-
 def framebuffer(gl, what):
     """The framebuffer of gl (QOpenGLWidget::grabFramebuffer(), which renders it), or None without QOpenGLWidget.
 
     A null framebuffer (an OpenGL failure) fails the test: GuiApp.saveScreenshot() would skip it.
     """
-    cls = opengl_widget_class()
-    if cls is None:
+    if QOpenGLWidget is None:
         return None
-    if not isinstance(gl, cls):
-        shiboken = importlib.import_module("shiboken6" if cls.__module__.startswith("PySide6") else "shiboken2")
-        gl = shiboken.wrapInstance(shiboken.getCppPointer(gl)[0], cls)
+    check(isinstance(gl, QOpenGLWidget), "the %s is a %s, not a QOpenGLWidget" % (what, type(gl).__name__))
     fb = gl.grabFramebuffer()
     check(not fb.isNull() and fb.width() > 0, "no framebuffer for the %s" % what)
     return fb
