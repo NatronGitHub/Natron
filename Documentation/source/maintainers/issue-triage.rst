@@ -35,6 +35,8 @@ Issues are (mostly) labeled along several axes, which makes triage tractable:
   ``difficulty:hard`` (3).
 - **Status** — ``status:confirmed`` (21), ``status:in-progress`` (5),
   ``status:fix-commited`` (1).
+- **Maintainer input** — ``decision-needed``: a question or a decision for
+  the maintainer.
 
 The counts above predate the current rule: every open issue has one ``prio:``
 and one ``difficulty:`` label, each value on about a third of the open issues,
