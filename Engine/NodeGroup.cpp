@@ -31,7 +31,7 @@
 #include <limits>
 #include <algorithm> // min, max
 #include <cassert>
-#include <cmath> // fabs
+#include <cmath> // fabs, isinf, isnan
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <limits>
@@ -1849,12 +1849,20 @@ shortestText(T value)
 
 // A double, exactly (see shortestText()). A whole number is written as a float literal when it is outside the range
 // of int: Python would read an int, which shiboken can't convert where a 32-bit C long is involved (Windows, #2029).
+// An infinity or a NaN (e.g. the range of an unbounded user parameter) is float("inf") or float("nan"): the "inf" and
+// "nan" of QString::number() are names, which a Python project finds in __main__ (from math import *, see
+// AppManager.cpp), but a PyPlug, a module of its own, doesn't (NameError when it is loaded).
 static QString
 doubleToPython(double value)
 {
+    if ( std::isnan(value) ) {
+        return QString::fromUtf8("float(\"nan\")");
+    }
+    if ( std::isinf(value) ) {
+        return QString::fromUtf8(value < 0 ? "-float(\"inf\")" : "float(\"inf\")");
+    }
     QString text = shortestText(value);
-    const bool isWholeNumber = !text.contains( QLatin1Char('.') ) && !text.contains( QLatin1Char('e') ) &&
-                               !text.contains( QLatin1Char('n') ); // not inf nor nan
+    const bool isWholeNumber = !text.contains( QLatin1Char('.') ) && !text.contains( QLatin1Char('e') );
     if ( isWholeNumber && (std::fabs(value) > std::numeric_limits<int>::max()) ) {
         text += QString::fromUtf8(".0");
     }
