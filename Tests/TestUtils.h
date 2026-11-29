@@ -20,7 +20,8 @@
 #define NATRON_TESTS_TESTUTILS_H
 
 // Helpers shared by the tests (Tests/*_Test.cpp): skipping a test, the plug-ins it needs, the nodes
-// it creates and the project it changes. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
+// it creates and the project it changes, reading and writing files, OpenGL rendering, a deadlock watchdog
+// and a joining thread. The helpers for the OFX test plug-ins are in OfxTestPlugin.h.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -206,6 +207,61 @@ struct ProjectResetScope
     }
 };
 
+// Starts from an empty project (other tests may have left nodes in it) with a 16x16 format, so that renders are
+// quick, and resets the project when the test ends, also when an ASSERT fails. A generator's RoD is the project
+// format: with the default HD format, each render of a chain of 5000 filters took minutes (DeepGraphRender_Test).
+class SmallProjectScope
+{
+public:
+    // formatName names the project format, e.g. the test suite
+    explicit SmallProjectScope(const char* formatName)
+        : project( NATRON_NAMESPACE::appPTR->getTopLevelInstance()->getProject() )
+    {
+        project->reset(false, true);
+        // setOrAddProjectFormat() only changes the format if it may be auto-set, a user setting
+        project->setAutoSetProjectFormatEnabled(true);
+        project->setOrAddProjectFormat( NATRON_NAMESPACE::Format(0, 0, 16, 16, formatName, 1.) );
+    }
+
+    SmallProjectScope(const SmallProjectScope&) = delete;
+    SmallProjectScope& operator=(const SmallProjectScope&) = delete;
+
+    // a destructor must not throw (C.36): a failure is reported as a test failure
+    ~SmallProjectScope()
+    {
+        try {
+            project->reset(false, true);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "resetting the project: " << e.what();
+        }
+    }
+
+    const NATRON_NAMESPACE::ProjectPtr project;
+};
+
+// The contents of the file, or a null QByteArray if it can't be read
+inline QByteArray
+readFile(const QString& path)
+{
+    QFile file(path);
+
+    if ( !file.open(QIODevice::ReadOnly) ) {
+        return QByteArray();
+    }
+
+    return file.readAll();
+}
+
+// Writes contents to the file, replacing it; false if it could not be written completely
+[[nodiscard]] inline bool
+writeFile(const QString& path,
+          const QByteArray& contents)
+{
+    QFile file(path);
+
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
+}
+
 // false, and the test is skipped, if OpenGL rendering can't be enabled. OpenGL may load without any renderer
 // that can render: e.g. on the Linux CI (Xvfb, Mesa llvmpipe), OSGLContext_x11::getGPUInfos() skips the
 // renderers that are not accelerated, so the "OpenGL Rendering" preference is hidden and
@@ -297,6 +353,7 @@ private:
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.
+// Stops (and joins its thread) when destroyed, also when the test exits early.
 class Watchdog
 {
     std::atomic<bool> _done;

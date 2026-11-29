@@ -41,10 +41,7 @@
 #include "Global/Macros.h"
 
 #include <atomic>
-#include <chrono>
-#include <cstdlib>
 #include <functional>
-#include <iostream>
 #include <limits>
 #include <list>
 #include <string>
@@ -69,36 +66,7 @@ namespace {
 // the tests make the Input nodes of their groups
 const NatronTest::GroupInitialNodes kNoInitialNodes = NatronTest::GroupInitialNodes::eNone;
 
-// If the threads deadlock, nothing else can report it: abort after a while.
-// Stops (and joins its thread) when destroyed, also when the test exits early.
-class Watchdog
-{
-    std::atomic<bool> _done;
-    std::thread _thread;
-
-public:
-    explicit Watchdog(const std::string& testName)
-        : _done(false)
-    {
-        _thread = std::thread([this, testName]() {
-            for (int i = 0; i < 600 && !_done; ++i) {
-                std::this_thread::sleep_for( std::chrono::milliseconds(100) );
-            }
-            if (!_done) {
-                std::cerr << testName << ": deadlock? (total time of 60 s exceeded)" << std::endl;
-                std::abort();
-            }
-        });
-    }
-
-    ~Watchdog()
-    {
-        _done = true;
-        if ( _thread.joinable() ) {
-            _thread.join();
-        }
-    }
-};
+using NatronTest::Watchdog;
 
 // Calls f() in a loop on another thread, as a render thread does, until destroyed (also when the test exits early).
 class RenderThreadLoop

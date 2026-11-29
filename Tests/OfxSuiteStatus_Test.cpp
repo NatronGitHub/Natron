@@ -493,15 +493,7 @@ private:
 bool
 canRunActionStatusTest()
 {
-    for ( const char* id : { kNatronTestPluginActionStatus, kNatronTestPluginGenerator } ) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginActionStatus, kNatronTestPluginGenerator });
 }
 
 // a net.natron.test.ActionStatus node, with a net.natron.test.Generator on its Source input, destroyed

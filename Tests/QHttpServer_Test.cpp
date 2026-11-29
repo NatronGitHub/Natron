@@ -607,6 +607,8 @@ TEST(QHttpServer, SurvivesNestedEventLoopInHandler)
     EXPECT_TRUE( processEventsUntil([&server]() { return server.sockets() == 0; }) );
 }
 
+// The server keeps at most setMaxConnections() connections open at a time and closes the ones beyond it; once
+// one closes, a new connection is answered (#1914)
 TEST(QHttpServer, LimitsConnections)
 {
     LoopbackHttpServer server;

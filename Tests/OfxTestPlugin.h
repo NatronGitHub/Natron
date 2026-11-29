@@ -27,6 +27,7 @@
 
 #include "Global/Macros.h"
 
+#include <initializer_list>
 #include <iostream>
 #include <list>
 #include <map>
@@ -107,6 +108,22 @@ reportMissing(const char* pluginID)
     }
 #endif
     NatronTest::skip(std::string("test plug-in ") + pluginID + " not found (NatronTestPlugin.ofx.bundle, built with the tests)");
+}
+
+// false if one of the test plug-ins was not loaded, after reportMissing() on the first missing one (the test
+// fails or is skipped); the caller returns
+[[nodiscard]] inline bool
+requireTestPlugins(std::initializer_list<const char*> pluginIDs)
+{
+    for (const char* id : pluginIDs) {
+        if ( !isAvailable(id) ) {
+            reportMissing(id);
+
+            return false;
+        }
+    }
+
+    return true;
 }
 
 #ifdef NATRON_TESTS_OFX_PLUGIN_BINARY

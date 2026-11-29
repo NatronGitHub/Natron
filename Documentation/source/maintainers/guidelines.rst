@@ -524,6 +524,11 @@ These rules apply to the unit and script tests of every repository (Natron's
   ``TestsFunctional`` and ``TestsRegression`` programs are linked from one
   object library, and special programs (the cache tests, software OpenGL) keep
   their own binaries.
+- **Every bug fix comes with a regression test** that fails without the fix
+  and passes with it, in the same commit (fixes of the tests themselves and of
+  build warnings excepted). When a bug can't be tested
+  automatically (e.g. it needs hardware that CI lacks), the pull request says
+  why and how it was checked.
 - **Every test says what it checks and why,** in a docstring or comment with
   a link (issue, pull request or specification section).
 - **One test per behaviour.** Tests of the same code path with the same kind
@@ -547,15 +552,16 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **No coverage-only tests.** A test checks behaviour that matters (a
   contract or a past bug); a test written only to raise the coverage figure,
   with no meaningful assertion, isn't added.
-- **Third-party samples stay out of the repository.** A test that needs a file
-  from another project downloads it, with a hash check, from the
+- **Third-party samples stay out of the repository** (openfx-arena's
+  exception: `Differences between the repositories`_). A test that needs a
+  file from another project downloads it, with a hash check, from the
   repository's "test assets" GitHub release; the release notes give its
   provenance: source repository URL, path, commit, SHA-256, licence and
-  notice. A sample whose licence doesn't allow
-  redistribution isn't used.
+  notice. A sample whose licence doesn't allow redistribution isn't used.
 - **Tests are built and run through CMake and ctest,** never from hand-written
-  Makefiles. While RB-2.6 still supports qmake, the test lists of the ``*.pro``
-  files and of ``CMakeLists.txt`` stay in sync.
+  Makefiles (openfx's exceptions: `Differences between the repositories`_).
+  While RB-2.6 still supports qmake, the test lists of the ``*.pro`` files and
+  of ``CMakeLists.txt`` stay in sync.
 - **Every CI configuration that runs tests runs the full set,** the weekly-only
   ones (Debug, Qt 6, other compilers) included. Only tests that need what the
   runner lacks are left out (the GUI tests where there is no display), and the
@@ -628,14 +634,20 @@ Differences between the repositories
        function of ``HostSupport/include`` updates the Python adapters of
        ``HostSupport/python/src``, or says why not in a ``Bindings:`` line.
    * - Saved projects
-     - The plug-ins: a plug-in gets a new major version only if its current
-       major shipped in Natron 2.5.0, the change is incompatible (a project
-       saved with it could no longer be loaded: a parameter removed, renamed or
-       retyped, choice options reordered) and the behaviour differs; the old
-       major then stays registered and unchanged (openfx-arena: each version
-       is a distinct factory class). A bug fix needs no new major, even when it
-       changes renders. New choice options go at the end: Nuke and Resolve
-       restore a choice by its index, Natron by its option id.
+     - The plug-ins: a plug-in gets a new **major** version only if its current
+       major shipped in Natron 2.5.0 and the change either is incompatible (a
+       project saved with it could no longer be loaded: a parameter removed,
+       renamed or retyped, choice options reordered) and the behaviour differs,
+       or changes the default of a parameter or a legitimate behaviour that
+       saved projects rely on (Natron saves only the values that differ from
+       the defaults, so an old project that never touched that parameter
+       would render differently). The old major then stays registered and
+       unchanged (openfx-arena: each version is a distinct factory class). A
+       compatible addition (a new parameter whose default keeps the old
+       behaviour, new choice options at the end) gets a **minor** bump, and so
+       does a plain bug fix, even when it changes renders. New choice options
+       go at the end: Nuke and Resolve restore a choice by its index, Natron by
+       its option id.
        openfx-supportext: a fix that changes plausible output of existing
        projects keeps the old behaviour behind a flag that the plug-in enables
        for its old version (crash, NaN and garbage fixes excepted). Library
@@ -651,6 +663,89 @@ Differences between the repositories
        and ABI`_).
    * - Labels
      - openfx-arena: ``type:`` and ``area:`` labels, no ``func:``.
+   * - Tests
+     - openfx: its pytest suites and check programs run outside ctest until
+       `openfx#394 <https://github.com/NatronGitHub/openfx/pull/394>`_ moves
+       its tests under ctest, with functional/regression and backend labels.
+       After it, only what can't run under ctest stays outside: the
+       pip-installed ofxh of ``extended.yml`` (no CMake test tree), the
+       Makefile build's ``make-build-test.sh`` (no ctest) and Windows'
+       ``openglRenderChecks`` on Mesa (run from the runner's Mesa folder).
+       openfx-arena keeps its third-party test
+       samples (the ReadCDR ``.cdr`` file) in git, with their licence and
+       provenance.
    * - Style
      - Natron: astyle (see `Code (Natron)`_). openfx-io: its ``.clang-format``
        (WebKit-based).
+
+History of the rule decisions
+-----------------------------
+
+The rules above are the current ones. The dates of the maintainer's decisions,
+and the rule each one replaced, so that the rules themselves need no dates:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
+
+   * - Date
+     - Decision
+   * - 2026-11-18
+     - The Linux packages target Rocky Linux 9 (EL9, glibc 2.34, VFX Reference
+       Platform CY2027).
+   * - 2026-11-19
+     - Two independent reviewers, then the maintainer, review every pull
+       request (it replaced merging as soon as CI passed).
+   * - 2026-11-20
+     - COMMERCIAL-build issues are ``prio:low`` and never block a release.
+   * - 2026-11-21
+     - macOS 14 is the macOS baseline. Scheduled workflows run weekly, never
+       nightly (they replaced the nightly runs).
+   * - 2026-11-22
+     - Never enable auto-merge: the maintainer approves every merge. Engine
+       and Python API changes get their own issue and pull request.
+       Deprecated things are removed unless they are upstream OpenFX API or
+       the public API of an official release. No over-engineering.
+       Natron-Tests' known failures: common and per-platform lists.
+   * - 2026-11-23
+     - External pull requests and issues get two reviewers. macOS CI builds
+       target the runner's macOS; only release builds target 14.0. The system
+       clang on macOS. Qt 6 builds locally only on RB-2.7. Descriptions for
+       one maintainer reading them cold. Never re-run a macOS job that was
+       cancelled or got no runner.
+   * - 2026-11-24
+     - Issue triage in thirds (``prio:`` and ``difficulty:``). A Windows job
+       without a runner counts as green. Pull requests carry the labels of
+       their issues.
+   * - 2026-11-25
+     - CHANGELOG lines in the pull request descriptions (it replaced editing
+       ``CHANGELOG.md`` in each pull request). Fewer pull requests, more
+       issues fixed in each. Drafts run no CI (#1837; it reversed the
+       2026-11-24 decision that drafts run CI). Each review round is posted on
+       the pull request. Rebase before marking ready. Never silence
+       deprecation warnings. A plug-in's compatible addition (a new parameter
+       keeping the old default, new choice options at the end) gets a minor
+       version bump.
+   * - 2026-11-26
+     - Week-review pull requests get Reviewer C. The author resolves the
+       threads it answered. No duplicate line comments. Once the maintainer
+       has approved a pull request, the coordinating session merges it when
+       the reviewers say "merge", CI passes and it is rebased.
+   * - 2026-11-27
+     - A reconcile pass ends each review round.
+   * - 2026-11-28
+     - Test rules: functional and regression tests in separate directories
+       (#2052). A declined finding stays open (it replaced resolving every
+       answered thread). Marking a pull request ready runs CI on the rebased
+       head. The ``Assisted-by`` trailer. openfx moves its tests under ctest.
+       A plug-in's new default needs a new major. openfx-arena keeps its
+       ReadCDR test sample in git, an exception to the test-assets rule.
+   * - 2026-11-29
+     - The review cycle runs locally, in review files, and ends with one push
+       and one "Final reconciled review" comment (it replaced posting each
+       review round on the pull request, 2026-11-25). Every fix is reviewed
+       by Reviewers A and B, and Reviewer C reconciles. A pull request is
+       marked ready only after its push's draft run has finished. Findings
+       that a pull request doesn't resolve become issues (``type:bug``, or
+       ``decision-needed`` for anything that needs the maintainer's input)
+       (#2098).
