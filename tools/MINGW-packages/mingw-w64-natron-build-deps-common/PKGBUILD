@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 pkgver=2026.11
-pkgrel=6
+pkgrel=7
 pkgdesc="Minimal package set for building Natron installer for any version of Qt"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -61,10 +61,10 @@ depends=(
   "${MINGW_PACKAGE_PREFIX}-pkgconf"
   "${MINGW_PACKAGE_PREFIX}-python-sphinx"
   "${MINGW_PACKAGE_PREFIX}-python-sphinx_rtd_theme"
-  "${MINGW_PACKAGE_PREFIX}-natron-setup"
   "${MINGW_PACKAGE_PREFIX}-ntldd"   # DLL dependency lists for bundling
-  # No qt-installer-framework: the Windows installer is Inno Setup (natron-setup),
-  # and the Qt IFW installers are being retired in favour of portable zips.
+  # No qt-installer-framework: the Windows installer is Inno Setup's Setup.exe, which
+  # build-Windows-installer.sh compiles with Inno Setup (installed by build_installer.yml with
+  # choco, not an MSYS2 package).
 )
 
 # these should be empty, but saneman in CI complains, so we keep them here

@@ -93,7 +93,9 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
   ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
-  macOS plug-ins, so ``BaseTest.*`` is filtered out.
+  macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
+  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoakTest``
+  and several ``headless.*`` ones).
 
 The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
 to ``master``, ``RB-*`` and ``v*`` tags only: a topic branch is built once,
@@ -178,7 +180,7 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - SDK (reused, updated or rebuilt), DMG, Natron-Tests
    * - 06:17
      - ``build_installer.yml``
-     - UCRT64 only, GPL only
+     - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only
    * - 13:37
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
@@ -287,9 +289,12 @@ Windows
 
 Natron is never built with MSVC: CI and the packages use MSYS2 **UCRT64**
 (gcc, x86-64). Native Windows on ARM64 (#1494) uses MSYS2 **CLANGARM64**
-(clang, libc++, LLVM's libomp) on GitHub's ``windows-11-arm`` runner; it isn't
-released yet, so it is built by hand only (``windows_arm64.yml``, or the
-``msystem`` input of ``build_pacman_repo.yml`` and ``build_installer.yml``).
+(clang, libc++, LLVM's libomp) on GitHub's ``windows-11-arm`` runner:
+``build_installer.yml`` builds its packages in the weekly and tag runs, next
+to the x86_64 ones (and by hand with its ``msystem`` input); its package
+repository is built by hand (the ``msystem`` input of
+``build_pacman_repo.yml``), and ``windows_arm64.yml`` runs its unit tests by
+hand.
 
 The package repository
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -326,8 +331,9 @@ The Windows installer and portable zip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``build_installer.yml`` (*Build Installer*) builds the Windows package with
-``tools/jenkins/launchBuildMain.sh`` (CMake, UCRT64, GPL only) on
-``windows-2022``, with the package repository pinned by
+``tools/jenkins/launchBuildMain.sh`` (CMake, GPL only), in UCRT64 on
+``windows-2022`` and, in the weekly and tag runs (or with ``msystem``), in
+CLANGARM64 on ``windows-11-arm``, with the package repository pinned by
 ``windows_pacman_repo_version.txt``. Windows has two separate downloads,
 made from the same portable tree: the installer, ``<name>-Setup.exe``
 (Inno Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the
@@ -341,11 +347,13 @@ installs, upgrades, runs and uninstalls Natron with the Setup.exe, and
 compares the tree's file list and DLLs with the 2.6.0-alpha1 package (the
 ``compare-<installer>`` artifact). Its artifacts are the zip itself (so
 downloading it gives a zip that holds the portable zip) and the Setup.exe
-(``<name>-Setup``). The build runs in a short workspace path (``D:/nbw``), because of Windows'
+(``<name>-Setup``). The build runs in a short workspace path (``D:/nbw``; ``C:/nbw`` on
+``windows-11-arm``, which has no ``D:`` drive), because of Windows'
 260-character ``MAX_PATH``.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it
-(#1959): on a fresh ``windows-latest`` runner that never had MSYS2, it unzips
+(#1959): on a fresh runner that never had MSYS2 (``windows-latest``, or
+``windows-11-arm`` for ARM64), it unzips
 the portable zip with Windows' own ``tar`` into a new folder
 (``C:\nt\<name>``) and
 runs ``runTests.sh`` with the runner's Git Bash against the unzipped
@@ -434,16 +442,18 @@ plug-ins on machines without a GPU) is OSMesa, built by `osmesa-install
 differently:
 
 - **Linux**: the SDK step ``tools/jenkins/include/scripts/pkg/osmesa.sh``,
-  which pins the Mesa, GLU, mesa-demos and LLVM tarballs (with their sha256)
-  and the osmesa-install commit (``OSMESA_INSTALL_COMMIT``). It builds Mesa
-  18.3.6 with LLVM 6.0.1 today. Changing it changes the SDK hash, so the next
-  run of ``linux_packages.yml`` rebuilds the SDK.
+  which pins the Mesa, GLU and LLVM tarballs and the Python wheels of Mesa's
+  meson build (with their sha256), and the osmesa-install commit
+  (``OSMESA_INSTALL_COMMIT``). It builds Mesa 25.0.7 with LLVM 19.1.7
+  (#1974). Changing it changes the SDK hash, so the next run of
+  ``linux_packages.yml`` rebuilds the SDK.
 - **macOS**: the ``osmesa`` step of ``tools/tart/provision.sh``, with the
   osmesa-install checkout of the tart host, or on GitHub the commit pinned
   by ``NATRON_OSMESA_INSTALL_COMMIT`` in ``tools/jenkins/macos-release.sh``,
   built for ``MACOSX_DEPLOYMENT_TARGET=14.0`` (rebuilt if it was built for a
-  newer macOS) with osmesa-install's default Mesa and LLVM: Mesa 18.3.6 and
-  LLVM 6.0.1 at the pinned commit.
+  newer macOS, or for other versions) with the Mesa and LLVM versions of
+  ``provision.sh`` (``osmesa_version``, ``osmesa_llvm_version``): Mesa 25.0.7
+  and LLVM 19.1.7 (#1974).
 - **Windows**: the ``mingw-w64-osmesa`` package of the package repository
   (Mesa 25.0.7, the last Mesa with OSMesa, with MSYS2's static LLVM, see
   above).
@@ -452,16 +462,15 @@ osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 19.1.7 (releases ``osmesa-mesa-<Mesa>-llvm-<LLVM>``), whose Linux archives
 pass a `piglit <https://gitlab.freedesktop.org/mesa/piglit>`_ release gate
 before they are published (osmesa-install's ``README.md``, "Testing with
-piglit"). Moving the Linux and macOS SDKs to Mesa 25.0.7 and LLVM 19.1.7,
-and then to these prebuilt archives instead of building LLVM, is tracked in
-#1978.
+piglit"). The Linux and macOS SDKs build these versions themselves (#1974);
+using the prebuilt archives instead of building LLVM is tracked in #1978.
 
 **Bumping a pin**: update the osmesa-install commit and the version
-variables in every place above (``pkg/osmesa.sh``, ``macos-release.sh``, the
-``mingw-w64-osmesa`` PKGBUILD), then rebuild what uses them: the Linux SDK
-(automatic, through its hash), the macOS SDK (``sdk=scratch``), the Windows
-package repository (bump ``windows_pacman_repo_version.txt`` and republish),
-and the tart SDK image.
+variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
+``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD), then rebuild what
+uses them: the Linux SDK (automatic, through its hash), the macOS SDK
+(``sdk=scratch``), the Windows package repository (bump
+``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
 
 Natron-Tests
 ------------
@@ -471,11 +480,17 @@ regression suite: ``runTests.sh`` renders each test project with
 ``NatronRenderer`` and compares the result with its reference images. The
 package workflows run it on the packaged Natron, with its bundled plug-ins,
 from Natron-Tests' ``master``: ``linux_packages.yml`` (``test`` and
-``test_latest``), ``macos_x86_64.yml`` (``test``), ``build_installer.yml``
-(``natron-tests``), and ``tools/tart/natron-test.sh`` for the arm64 DMG. Each
+``test_latest``), ``macos_dmg_tests.yml`` (called by ``macos_x86_64.yml`` and
+``macos_arm64.yml``), ``build_installer.yml`` (``natron-tests``), and
+``tools/tart/natron-test.sh`` for the arm64 DMG in a tart VM. Each
 uploads ``<package>-tests.txt``, ``-tests-summary.txt`` and
 ``-unit_tests_failures.zip`` (the outputs and references of the failed
-tests).
+tests). The example projects that some tests render (BayMax, Spaceship) come
+from SourceForge: in the Linux and macOS jobs (and the round-trip and soak
+workflows), ``tools/utils/fetch_natron_examples.sh`` downloads them first,
+trying several mirrors and giving up on a slow one, and the Natron-Tests job
+fails at once if it can't (#2068). The Windows ``natron-tests`` job leaves the
+download to ``runTests.sh``.
 
 **Known failures.** Natron-Tests lists the tests that are expected to fail in
 ``known_failures/``: ``common.txt`` (every platform, where most of them should

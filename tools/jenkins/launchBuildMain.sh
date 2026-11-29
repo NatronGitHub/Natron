@@ -314,7 +314,7 @@ else
 fi
 
 # Ensure the git urls are set
-if [ -z "$GIT_URL_NATRON" ] || [ -z "$GIT_URL_OPENFX_IO" ] || [ -z "$GIT_URL_OPENFX_MISC" ] || [ -z "$GIT_URL_OPENFX_ARENA" ] || [ -z "$GIT_URL_OPENFX_GMIC" ] || [ -z "$GIT_URL_OPENFX_OPENCV" ]; then
+if [ -z "$GIT_URL_NATRON" ] || [ -z "$GIT_URL_OPENFX_IO" ] || [ -z "$GIT_URL_OPENFX_MISC" ] || [ -z "$GIT_URL_OPENFX_ARENA" ] || [ -z "$GIT_URL_OPENFX_GMIC" ]; then
     echo "Git URLs not set, please check gitRepositories.sh"
     exit 1
 fi
@@ -350,7 +350,6 @@ setBuildOption "GIT_URL_OPENFX_IO" "$GIT_URL_OPENFX_IO"
 setBuildOption "GIT_URL_OPENFX_MISC" "$GIT_URL_OPENFX_MISC"
 setBuildOption "GIT_URL_OPENFX_ARENA" "$GIT_URL_OPENFX_ARENA"
 setBuildOption "GIT_URL_OPENFX_GMIC" "$GIT_URL_OPENFX_GMIC"
-setBuildOption "GIT_URL_OPENFX_OPENCV" "$GIT_URL_OPENFX_OPENCV"
 
 BUILDS_ARCHIVE_PATH="$WORKSPACE/builds_archive"
 
@@ -441,8 +440,6 @@ if [ "$TYPE" = "RELEASE" ]; then
     setBuildOption "OPENFX_ARENA_GIT_COMMIT" ""
     setBuildOption "OPENFX_GMIC_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
     setBuildOption "OPENFX_GMIC_GIT_COMMIT" ""
-    setBuildOption "OPENFX_OPENCV_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
-    setBuildOption "OPENFX_OPENCV_GIT_COMMIT" ""
 elif [ "$TYPE" = "SNAPSHOT" ] || [ "$TYPE" = "NATRON_CI" ]; then
     # Use the user defined variables
     if [ "$TYPE" = "SNAPSHOT" ]; then
@@ -464,8 +461,6 @@ elif [ "$TYPE" = "PLUGIN_CI" ]; then
     setBuildOption "OPENFX_ARENA_GIT_COMMIT" ""
     setBuildOption "OPENFX_GMIC_GIT_BRANCH" ""
     setBuildOption "OPENFX_GMIC_GIT_COMMIT" ""
-    setBuildOption "OPENFX_OPENCV_GIT_BRANCH" ""
-    setBuildOption "OPENFX_OPENCV_GIT_COMMIT" ""
     if [ "$GIT_URL" = "$GIT_URL_OPENFX_IO" ]; then
         setBuildOption "OPENFX_IO_GIT_BRANCH" "$GIT_BRANCH"
         setBuildOption "OPENFX_IO_GIT_COMMIT" "$GIT_COMMIT"
@@ -478,9 +473,6 @@ elif [ "$TYPE" = "PLUGIN_CI" ]; then
     elif [ "$GIT_URL" = "$GIT_URL_OPENFX_GMIC" ]; then
         setBuildOption "OPENFX_GMIC_GIT_BRANCH" "$GIT_BRANCH"
         setBuildOption "OPENFX_GMIC_GIT_COMMIT" "$GIT_COMMIT"
-    elif [ "$GIT_URL" = "$GIT_URL_OPENFX_OPENCV" ]; then
-        setBuildOption "OPENFX_OPENCV_GIT_BRANCH" "$GIT_BRANCH"
-        setBuildOption "OPENFX_OPENCV_GIT_COMMIT" "$GIT_COMMIT"
     else
         echo "Unknown plug-in repository URL $GIT_URL"
         exit 1
@@ -548,7 +540,6 @@ if [ "$TYPE" = "SNAPSHOT" ] || [ "$TYPE" = "NATRON_CI" ]; then
     MISC_BRANCH="master"
     ARENA_BRANCH="master"
     GMIC_BRANCH="master"
-    CV_BRANCH="master"
     # If the already checkout-out Natron branch overrides it, do it now
     if [ -f "$TMP_PATH/Natron/Global/plugin-branches.sh" ]; then
     . "$TMP_PATH/Natron/Global/plugin-branches.sh"
@@ -563,8 +554,6 @@ if [ "$TYPE" = "SNAPSHOT" ] || [ "$TYPE" = "NATRON_CI" ]; then
     setBuildOption "OPENFX_ARENA_GIT_COMMIT" ""
     setBuildOption "OPENFX_GMIC_GIT_BRANCH" "$GMIC_BRANCH"
     setBuildOption "OPENFX_GMIC_GIT_COMMIT" ""
-    setBuildOption "OPENFX_OPENCV_GIT_BRANCH" "$CV_BRANCH"
-    setBuildOption "OPENFX_OPENCV_GIT_COMMIT" ""
 fi
 
 updateBuildOptions
@@ -676,12 +665,6 @@ fi
 
 if $BUILD_1 && [ -n "$OPENFX_GMIC_GIT_BRANCH" ] && [ "$FAIL" != "1" ]; then
     checkoutRepository "$GIT_URL_OPENFX_GMIC" "openfx-gmic" "$OPENFX_GMIC_GIT_BRANCH" "$OPENFX_GMIC_GIT_COMMIT" "OPENFX_GMIC_GIT_BRANCH" "$TAR_SOURCES" || FAIL=$?
-fi
-
-# Force deactivate of openfx-opencv for now.
-OPENFX_OPENCV_GIT_BRANCH=""
-if $BUILD_1 && [ -n "$OPENFX_OPENCV_GIT_BRANCH" ] && [ "$FAIL" != "1" ]; then
-    checkoutRepository "$GIT_URL_OPENFX_OPENCV" "openfx-opencv" "$OPENFX_OPENCV_GIT_BRANCH" "$OPENFX_OPENCV_GIT_COMMIT" "OPENFX_OPENCV_GIT_BRANCH" "$TAR_SOURCES" || FAIL=$?
 fi
 
 dumpBuildOptions
