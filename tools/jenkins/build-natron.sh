@@ -647,7 +647,7 @@ if [ "$PKGOS" = "Linux" ]; then
     else
         # DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and
         # more than the whole 30-minute limit with it: it runs in CI (ci.yml), without valgrind
-        env GTEST_FILTER=-DeepGraphRender.VeryDeepChain LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" ${TEST_BINARY_TO_RUN}
+        env NATRON_TESTS_UNDER_VALGRIND=1 GTEST_FILTER=-DeepGraphRender.VeryDeepChain LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" ${TEST_BINARY_TO_RUN}
     fi
     rm -f lib || true
     # ITS NOT POSSIBLE TO RUN THE WIN TESTS HERE, DO IT IN THE INSTALLER SCRIPT

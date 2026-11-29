@@ -581,12 +581,28 @@ TEST_F(BaseTest, ProjectFormatNotAutoSetDuringSequenceRender)
         std::cout << "Warning: the render finished too early, not testing the auto-set during the render" << std::endl;
     }
     // Wait for the render to finish and process the queued renderFinished signal, without sleeping,
-    // so that the signal is handled while the render engine may still be active.
+    // so that the signal is handled while the render engine may still be active. Natively the 200 frames
+    // take less than a second. Under valgrind (NATRON_TESTS_UNDER_VALGRIND, set by the Linux packages'
+    // scripts next to their valgrind call), they take 36 to 93 s on x86_64, and a slow runner took more
+    // than 120 s: the limit is 5 minutes there.
+    const qint64 renderLimit = std::getenv("NATRON_TESTS_UNDER_VALGRIND") ? 300000 : 120000;
     timer.restart();
-    while ( output->isDoingSequentialRender() && timer.elapsed() < 120000 ) {
+    while ( output->isDoingSequentialRender() && timer.elapsed() < renderLimit ) {
         QCoreApplication::processEvents();
     }
-    EXPECT_FALSE( output->isDoingSequentialRender() );
+    if ( output->isDoingSequentialRender() ) {
+        // Fail this test only: abort the render, so that it doesn't run during the next tests.
+        ADD_FAILURE() << "the render did not finish in " << renderLimit / 1000 << " s";
+        RenderEnginePtr engine = output->getRenderEngine();
+        if (engine) {
+            engine->abortRenderingNoRestart();
+        }
+        timer.restart();
+        while ( output->isDoingSequentialRender() && timer.elapsed() < 30000 ) {
+            QCoreApplication::processEvents();
+        }
+        EXPECT_FALSE( output->isDoingSequentialRender() ) << "the render did not stop after the abort";
+    }
     if (reader) {
         timer.restart();
         while ( project->isAutoSetProjectFormatEnabled() && timer.elapsed() < 2000 ) {
