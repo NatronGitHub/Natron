@@ -34,6 +34,8 @@
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <string>
+#include <vector>
 
 #include <QMetaType>
 #include <QMutex>
@@ -113,6 +115,42 @@ struct BufferedFrameCompare_less
 };
 
 typedef std::multimap<BufferedFrameKey, BufferedFrame, BufferedFrameCompare_less> FrameBuffer;
+
+/**
+ * @brief Checks the parameters of the Python callback cb of a render: returns why it can't be called as
+ * callback(expectedArgs...), or an empty string. name is the callback's name in the messages ("Wrong signature of
+ * <name> callback"), description its name in the signature help ("The <description> callback supports...").
+ **/
+static std::string
+renderCallbackSignatureError(const std::string& cb,
+                             const std::string& name,
+                             const std::string& description,
+                             const std::vector<std::string>& expectedArgs)
+{
+    std::vector<std::string> args;
+    std::string error;
+    try {
+        NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
+    } catch (const std::exception& e) {
+        return "Failed to get signature of " + name + " callback: " + e.what();
+    }
+    if ( !error.empty() ) {
+        return "Failed to get signature of " + name + " callback: " + error;
+    }
+    if (args != expectedArgs) {
+        std::string signature;
+        for (std::vector<std::string>::const_iterator it = expectedArgs.begin(); it != expectedArgs.end(); ++it) {
+            if ( it != expectedArgs.begin() ) {
+                signature += ", ";
+            }
+            signature += *it;
+        }
+
+        return "Wrong signature of " + name + " callback: The " + description + " callback supports the following signature(s):\n- callback(" + signature + ")";
+    }
+
+    return std::string();
+}
 
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
@@ -1534,28 +1572,10 @@ OutputSchedulerThread::notifyFrameRendered(int frame,
     if ( isLastView && effect->isWriter() ) {
         std::string cb = effect->getNode()->getAfterFrameRenderCallback();
         if ( !cb.empty() ) {
-            std::vector<std::string> args;
-            std::string error;
-            try {
-                NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
-            } catch (const std::exception& e) {
+            const std::string signatureError = renderCallbackSignatureError( cb, "onFrameRendered", "after frame render", {"frame", "thisNode", "app"} );
+            if ( !signatureError.empty() ) {
                 // a failed callback fails the render, as when it raises (#817)
-                notifyRenderFailure( std::string("Failed to get signature of onFrameRendered callback: ") + e.what() );
-
-                return;
-            }
-
-            if ( !error.empty() ) {
-                notifyRenderFailure("Failed to get signature of onFrameRendered callback: " + error);
-
-                return;
-            }
-
-            std::string signatureError;
-            signatureError.append("The after frame render callback supports the following signature(s):\n");
-            signatureError.append("- callback(frame, thisNode, app)");
-            if ( (args.size() != 3) || (args[0] != "frame") || (args[1] != "thisNode") || (args[2] != "app") ) {
-                notifyRenderFailure("Wrong signature of onFrameRendered callback: " + signatureError);
+                notifyRenderFailure(signatureError);
 
                 return;
             }
@@ -2009,29 +2029,11 @@ private:
         NodePtr outputNode = output->getNode();
         std::string cb = outputNode->getBeforeFrameRenderCallback();
         if ( !cb.empty() ) {
-            std::vector<std::string> args;
-            std::string error;
-            try {
-                NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
-            } catch (const std::exception& e) {
+            const std::string signatureError = renderCallbackSignatureError( cb, "beforeFrameRendered", "before frame render", {"frame", "thisNode", "app"} );
+            if ( !signatureError.empty() ) {
                 // the frame is not rendered: fail the render, as when the callback raises. It used to wait forever
                 // for that frame (#817)
-                _imp->scheduler->notifyRenderFailure( std::string("Failed to get signature of beforeFrameRendered callback: ") + e.what() );
-
-                return;
-            }
-
-            if ( !error.empty() ) {
-                _imp->scheduler->notifyRenderFailure("Failed to get signature of beforeFrameRendered callback: " + error);
-
-                return;
-            }
-
-            std::string signatureError;
-            signatureError.append("The before frame render callback supports the following signature(s):\n");
-            signatureError.append("- callback(frame, thisNode, app)");
-            if ( (args.size() != 3) || (args[0] != "frame") || (args[1] != "thisNode") || (args[2] != "app") ) {
-                _imp->scheduler->notifyRenderFailure("Wrong signature of beforeFrameRendered callback: " + signatureError);
+                _imp->scheduler->notifyRenderFailure(signatureError);
 
                 return;
             }
@@ -2467,32 +2469,12 @@ DefaultScheduler::aboutToStartRender()
 
     std::string cb = effect->getNode()->getBeforeRenderCallback();
     if ( !cb.empty() ) {
-        std::vector<std::string> args;
-        std::string error;
-        try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
-        } catch (const std::exception& e) {
-            effect->getApp()->appendToScriptEditor( std::string("Failed to get signature of beforeRender callback: ")
-                                                    + e.what() );
+        const std::string signatureError = renderCallbackSignatureError( cb, "beforeRender", "beforeRender", {"thisNode", "app"} );
+        if ( !signatureError.empty() ) {
+            effect->getApp()->appendToScriptEditor(signatureError);
 
             return;
         }
-
-        if ( !error.empty() ) {
-            effect->getApp()->appendToScriptEditor("Failed to get signature of beforeRender callback: " + error);
-
-            return;
-        }
-
-        std::string signatureError;
-        signatureError.append("The beforeRender callback supports the following signature(s):\n");
-        signatureError.append("- callback(thisNode, app)");
-        if ( (args.size() != 2) || (args[0] != "thisNode") || (args[1] != "app") ) {
-            effect->getApp()->appendToScriptEditor("Failed to run beforeRender callback: " + signatureError);
-
-            return;
-        }
-
 
         std::stringstream ss;
         std::string appStr = effect->getApp()->getAppIDString();
@@ -2526,32 +2508,12 @@ DefaultScheduler::onRenderStopped(bool aborted)
 
     std::string cb = effect->getNode()->getAfterRenderCallback();
     if ( !cb.empty() ) {
-        std::vector<std::string> args;
-        std::string error;
-        try {
-            NATRON_PYTHON_NAMESPACE::getFunctionArguments(cb, &error, &args);
-        } catch (const std::exception& e) {
-            effect->getApp()->appendToScriptEditor( std::string("Failed to get signature of afterRender callback: ")
-                                                    + e.what() );
+        const std::string signatureError = renderCallbackSignatureError( cb, "afterRender", "after render", {"aborted", "thisNode", "app"} );
+        if ( !signatureError.empty() ) {
+            effect->getApp()->appendToScriptEditor(signatureError);
 
             return;
         }
-
-        if ( !error.empty() ) {
-            effect->getApp()->appendToScriptEditor("Failed to get signature of afterRender callback: " + error);
-
-            return;
-        }
-
-        std::string signatureError;
-        signatureError.append("The after render callback supports the following signature(s):\n");
-        signatureError.append("- callback(aborted, thisNode, app)");
-        if ( (args.size() != 3) || (args[0] != "aborted") || (args[1] != "thisNode") || (args[2] != "app") ) {
-            effect->getApp()->appendToScriptEditor("Wrong signature of afterRender callback: " + signatureError);
-
-            return;
-        }
-
 
         std::stringstream ss;
         std::string appStr = effect->getApp()->getAppIDString();
