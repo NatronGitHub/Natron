@@ -82,6 +82,7 @@ target_link_libraries(NatronEngine
 target_link_libraries(NatronEngine
     PUBLIC
         HostSupport
+        HostSupportOpenGL
         Boost::headers
         Boost::serialization
         PkgConfig::Cairo

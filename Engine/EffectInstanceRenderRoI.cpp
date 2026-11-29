@@ -1112,7 +1112,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // OpenGL failed (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory or kOfxStatErrMemory from the OpenGL render,
     // or an input texture that could not be loaded): render again without OpenGL if the plug-in can render on the
     // CPU (not "needed", and kOfxImageEffectPropCPURenderSupported isn't "false"), else fail with a message. This
-    // is the rule of openfx HostSupport's OpenGL::openGLFailed() and OpenGL::cpuRetryAllowed() (ofxhOpenGLRender.h).
+    // is the rule of openfx HostSupport's OpenGL::gpuFailed() and OpenGL::cpuRetryAllowed() (ofxhOpenGLRender.h).
     OSGLContextAttacherPtr glContextLocker;
     const auto renderAgainWithoutOpenGL = [&]() -> RenderRoIRetCode {
         if ( GPURenderAction::waitWasRefused() ) {
