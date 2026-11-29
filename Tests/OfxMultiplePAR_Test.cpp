@@ -54,9 +54,7 @@ createGenerator(double par)
 
 TEST(OfxMultiplePAR, EachInputGetsItsOwnPAR)
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginMultiPAR) || !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginMultiPAR);
-
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginMultiPAR, kNatronTestPluginGenerator }) ) {
         return;
     }
     // a square-pixel and an anamorphic generator, connected in both orders

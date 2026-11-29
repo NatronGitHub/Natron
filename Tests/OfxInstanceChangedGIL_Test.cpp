@@ -186,9 +186,7 @@ public:
 // lock and needs the GIL; the fetch renders the input at another frame, which needs that render lock.
 TEST(OfxInstanceChangedGIL, FetchWhileAnotherRenderNeedsTheGIL)
 {
-    if ( !NatronTestPlugin::isAvailable(kGILWaitSource) || !NatronTestPlugin::isAvailable(kGILWaitAnalysis) ) {
-        NatronTestPlugin::reportMissing(kGILWaitAnalysis);
-
+    if ( !NatronTestPlugin::requireTestPlugins({ kGILWaitSource, kGILWaitAnalysis }) ) {
         return;
     }
     TestCleanup cleanup("OfxInstanceChangedGIL.FetchWhileAnotherRenderNeedsTheGIL");
@@ -273,9 +271,7 @@ TEST(OfxInstanceChangedGIL, MultiThreadSuiteThreadsNeedTheGIL)
 // on another thread holds until it has read a parameter with a Python expression (#1862).
 TEST(OfxInstanceChangedGIL, SuiteMutexHeldByARenderThatNeedsTheGIL)
 {
-    if ( !NatronTestPlugin::isAvailable(kGILWaitSource) || !NatronTestPlugin::isAvailable(kGILWaitAnalysis) ) {
-        NatronTestPlugin::reportMissing(kGILWaitAnalysis);
-
+    if ( !NatronTestPlugin::requireTestPlugins({ kGILWaitSource, kGILWaitAnalysis }) ) {
         return;
     }
     TestCleanup cleanup("OfxInstanceChangedGIL.SuiteMutexHeldByARenderThatNeedsTheGIL");
