@@ -341,8 +341,9 @@ don't run.
     With the *Load PyPlugs in projects from .py if possible* preference (*Python* tab) checked
     (the default), Natron runs the installed PyPlug file again for each PyPlug node of a project,
     and asks whether to use it when its version differs from the one saved in the project. When it
-    is unchecked, or when the PyPlug file isn't found, Natron loads each PyPlug node from the
-    content saved in the project. From Natron 2.2.3 to the 2.6 betas, the preference had the opposite
+    is unchecked, or when the PyPlug file isn't found or can't be imported, Natron loads each
+    PyPlug node from the content saved in the project (see :ref:`natronPath` for where the file is
+    looked for). From Natron 2.2.3 to the 2.6 betas, the preference had the opposite
     effect (`#1646 <https://github.com/NatronGitHub/Natron/issues/1646>`_).
 
 .. _pyplugWriting-menus:
