@@ -387,9 +387,15 @@ public:
 
     bool isAutoScrollEnabled() const;
 
-    GLRendererID getActiveOpenGLRendererID() const;
+    /// the Preferences of the OpenGL renderers (GPUContextPool::renderers()), at startup before the settings are restored
+    void populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& renderers);
 
-    void populateOpenGLRenderers(const std::list<OpenGLRendererInfo>& renderers);
+    /// hides the viewer's texture bit depth setting if the viewer's OpenGL has no float textures
+    void refreshTexturesModeVisibility();
+
+    /// the OpenGL devices from openGLDevices (and from Natron 2.5's chooseOpenGLRenderer), applied to the GPUContextPool
+    /// (called by restoreSettings()); warns about the stored devices that are gone
+    void restoreOpenGLDevices();
 
     bool isOpenGLRenderingEnabled() const;
 
@@ -470,6 +476,14 @@ private:
     KnobChoicePtr _availableOpenGLRenderers;
     KnobIntPtr _nOpenGLContexts;
     KnobChoicePtr _enableOpenGL;
+    // the enabled OpenGL devices: their OpenGLRendererInfo::key(), one per line (empty: the default device)
+    KnobStringPtr _openGLDevices;
+    // one checkbox per renderer (not saved: _openGLDevices is), in the order of AppManager::getOpenGLRenderers()
+    std::vector<KnobBoolPtr> _openGLDeviceKnobs;
+    bool _updatingOpenGLDevices = false;
+
+    /// the enabled devices (indices in AppManager::getOpenGLRenderers()) to the checkboxes and to the GPUContextPool
+    void applyOpenGLDevices(const std::vector<int>& enabled);
 
 
 

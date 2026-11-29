@@ -33,6 +33,7 @@
 #include <map>
 #include <list>
 #include <functional>
+#include <memory>
 
 #include <QMutex>
 
@@ -118,8 +119,12 @@ public:
     ///Various stats local to the render of a frame
     RenderStatsPtr stats;
 
-    ///The OpenGL context to use for the render of this frame
-    OSGLContextWPtr openGLContext;
+    ///The OpenGL context of the render of this frame (owned by its ParallelRenderArgsSetter), nullptr if none
+    const OpenGLFrameLease* openGLLease;
+
+    ///A plug-in that needs OpenGL is upstream of this node in the frame: the node renders its tiles and the thread
+    ///functions of its plug-in on the frame's thread, one after the other (OpenGLParallelWork, #1927)
+    bool upstreamNeedsOpenGL;
 
     ///The texture index of the viewer being rendered, only useful for abortable renders
     int textureIndex;
@@ -307,7 +312,8 @@ class ParallelRenderArgsSetter
 
 protected:
 
-    OSGLContextWPtr _openGLContext;
+    /// the OpenGL context of the frame (declared first: released after the thread-local storage is reset)
+    std::unique_ptr<OpenGLFrameLease> _openGLLease;
 
 public:
 
@@ -317,6 +323,9 @@ public:
      * We do this because TLS is needed to know the correct frame, view at which the frame is evaluated (i.e rendered)
      * even in nodes that do not belong in the tree. The reason why is because the nodes in the tree may have parameters
      * relying on other nodes that do not belong in the tree through expressions.
+     * isFrameRender: the render of a frame by a render thread (a render on disk, the viewer's), which may wait for an
+     * OpenGL context (OpenGLFrameLease). The other render args (actions, previews, analysis) never wait for one: they
+     * take a free context or render on the CPU.
      **/
     ParallelRenderArgsSetter(double time,
                              ViewIdx view,
@@ -330,7 +339,8 @@ public:
                              bool isAnalysis,
                              bool draftMode,
                              const RenderStatsPtr& stats,
-                             const FrameOrderRenderPtr& frameOrderRender = FrameOrderRenderPtr());
+                             const FrameOrderRenderPtr& frameOrderRender = FrameOrderRenderPtr(),
+                             bool isFrameRender = false);
 
     void updateNodesRequest(const FrameRequestMap& request);
 

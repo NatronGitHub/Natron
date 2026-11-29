@@ -98,7 +98,7 @@ jobs:
             pkgs+=(build-essential libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev
                    qt5-qmake qtbase5-dev qtdeclarative5-dev
                    python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
-                   libwayland-dev libwayland-client0 libwayland-egl1 extra-cmake-modules libgtest-dev)
+                   libgtest-dev)
           fi
           sudo apt-get install -y "${pkgs[@]}"
           # the watchdog attaches gdb to NatronRenderer, which is not its child

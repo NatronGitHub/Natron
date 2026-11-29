@@ -259,9 +259,6 @@ public:
      **/
     bool copyAndResizeIfNeeded(const RectI& newBounds, bool fillWithBlackAndTransparent, bool setBitmapTo1, ImagePtr* output);
 
-
-    static void applyTextureMapping(const RectI& bounds, const RectI& roi);
-
 private:
 
     static void resizeInternal(const Image* srcImg,
@@ -737,11 +734,11 @@ public:
      * For example if the image comps is eImageComponentAlpha, then only the alpha value 'a' will
      * be used.
      **/
-    void fill( const RectI & roi, float r, float g, float b, float a, const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void fill( const RectI & roi, float r, float g, float b, float a );
 
-    void fillZero( const RectI& roi, const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void fillZero( const RectI& roi );
 
-    void fillBoundsZero( const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void fillBoundsZero();
 
     /**
      * @brief Same as fill(const RectI&,float,float,float,float) but fills the R,G and B
@@ -749,17 +746,16 @@ public:
      **/
     void fill( const RectI & rect,
                float colorValue = 0.f,
-               float alphaValue = 1.f,
-               const OSGLContextPtr& glContext = OSGLContextPtr() )
+               float alphaValue = 1.f )
     {
-        fill(rect, colorValue, colorValue, colorValue, alphaValue, glContext);
+        fill(rect, colorValue, colorValue, colorValue, alphaValue);
     }
 
     /**
      * @brief Copies the content of the portion defined by roi of the other image pixels into this image.
      * The internal bitmap will be copied as well
      **/
-    void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true, const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true );
 
     /**
      * @brief Downscales a portion of this image into output.
@@ -872,8 +868,7 @@ public:
                                   ImagePremultiplicationEnum originalImagePremult,
                                   std::bitset<4> processChannels,
                                   const ImagePtr& originalImage,
-                                  bool ignorePremult,
-                                  const OSGLContextPtr& glContext = OSGLContextPtr() );
+                                  bool ignorePremult );
 
     /**
      * @brief Mask the image by the given mask and also disolves it to the originalImg with the given mix.
@@ -883,8 +878,7 @@ public:
                        const Image* originalImg,
                        bool masked,
                        bool maskInvert,
-                       float mix,
-                       const OSGLContextPtr& glContext = OSGLContextPtr() );
+                       float mix );
 
     /**
      * @brief Eeturns true if image contains NaNs or infinite values, and fix them.

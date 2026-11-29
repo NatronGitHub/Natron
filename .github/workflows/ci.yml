@@ -136,8 +136,7 @@ jobs:
           sudo apt-get install -y build-essential libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
             qt5-qmake qtbase5-dev qtdeclarative5-dev \
             python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
-            libwayland-dev libwayland-client0 libwayland-egl1 \
-            extra-cmake-modules clang ccache libgtest-dev gdb \
+            clang ccache libgtest-dev gdb \
             libgl1-mesa-dri mesa-utils x11-utils openbox
 
       # The GUI tests need an OpenGL context (Mesa llvmpipe under Xvfb, see #536); without one,

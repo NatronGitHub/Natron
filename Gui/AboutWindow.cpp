@@ -47,7 +47,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Global/GitVersion.h"
 
 #include "Engine/AppManager.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
@@ -586,13 +586,12 @@ AboutWindow::updateLibrariesVersions()
                        .arg( appPTR->getMd4cVersion() )
                        .arg( appPTR->getCeresVersion() )
                        .arg( appPTR->getOpenMVGVersion() );
-    std::list<OpenGLRendererInfo> openGLRenderers;
-    OSGLContext::getGPUInfos(openGLRenderers);
+    const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         libsText += (QLatin1String("<h3>") +
                      tr("OpenGL renderers:") +
                      QLatin1String("</h3>"));
-        for (std::list<OpenGLRendererInfo>::iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
+        for (std::vector<OpenGLRendererInfo>::const_iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
             libsText += (QLatin1String("<p>") +
                          tr("%1 from %2").arg( QString::fromUtf8( it->rendererName.c_str() ) )
                                         .arg( QString::fromUtf8( it->vendorName.c_str() ) ) +

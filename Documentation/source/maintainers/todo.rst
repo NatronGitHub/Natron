@@ -85,7 +85,7 @@ open; the earlier startup and shutdown/lifecycle crashes
 `#1029 <https://github.com/NatronGitHub/Natron/issues/1029>`_,
 `#1057 <https://github.com/NatronGitHub/Natron/issues/1057>`_) are closed. Several involved OpenGL context creation
 (`#516 <https://github.com/NatronGitHub/Natron/issues/516>`_, amdgpu-pro, closed) — a
-good place to add defensive checks and clearer diagnostics in ``OSGLContext_*``.
+good place to add defensive checks and clearer diagnostics in the startup probe (``GPUContextPool::probe()``).
 
 **Invest in the crash-reporting pipeline (P1).**
 A large tail of issues are "random crashes" with no stack trace

@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
 #include <string>
 #include <vector>
@@ -652,9 +653,30 @@ public:
 
     QString getPySideVersion() const;
 
-    bool initializeOpenGLFunctionsOnce(bool createOpenGLContext = false);
+    /// the loader of the OpenGL functions of the viewer's contexts (Qt's: QOpenGLContext::getProcAddress()),
+    /// given by the GUI before any viewer is created; glad's own loader if none
+    typedef void* (*OpenGLFunctionLoader)(const char* name);
+    void setOpenGLFunctionLoader(OpenGLFunctionLoader loader);
 
-    const std::list<OpenGLRendererInfo>& getOpenGLRenderers() const;
+    /**
+     * @brief Loads glad's OpenGL functions, used by the viewer and the other OpenGL widgets, from the context current on
+     * this thread (a context of Qt's, see setOpenGLFunctionLoader()), once, and checks the viewer's OpenGL requirements.
+     * The renders don't use glad: their contexts are HostSupport's (GPUContextPool).
+     **/
+    bool initializeOpenGLFunctionsOnce();
+
+    /// No OpenGL context for the viewer could be made current: the viewer's requirements are not met, with error
+    void setViewerOpenGLUnavailable(const QString& error);
+
+    /// Saves the OpenGL context current on the main thread for Qt (the GUI's), and returns what makes it current
+    /// again; the GUI gives it (QOpenGLContext). Used around the main thread's use of HostSupport's contexts
+    /// (MainThreadOpenGLGuard).
+    typedef std::function<std::function<void()>()> OpenGLContextSaver;
+    void setOpenGLContextSaver(const OpenGLContextSaver& saver);
+    std::function<void()> saveOpenGLContext() const;
+
+    /// the OpenGL renderers that can render (GPUContextPool::renderers()), listed at startup
+    const std::vector<OpenGLRendererInfo>& getOpenGLRenderers() const;
 
     void refreshOpenGLRenderingFlagOnAllInstances();
 
@@ -669,16 +691,6 @@ public:
 
     virtual void updateAboutWindowLibrariesVersion() {}
 
-    bool isOnWayland() const;
-
-#ifdef __NATRON_WIN32__
-    const OSGLContext_wgl_data* getWGLData() const;
-#endif
-#ifdef __NATRON_LINUX__
-    const OSGLContext_egl_data* getEGLData() const;
-
-    const OSGLContext_glx_data* getGLXData() const;
-#endif
 
     const IOPluginsMap& getFileFormatsForReadingAndReader() const;
     const IOPluginsMap& getFileFormatsForWritingAndWriter() const;

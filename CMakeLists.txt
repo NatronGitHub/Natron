@@ -471,10 +471,9 @@ if(NATRON_SYSTEM_LIBS)
 endif()
 
 if(UNIX AND NOT APPLE)
-    find_package(ECM NO_MODULE)
-    set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_MODULE_PATH})
+    # XInitThreads() (AppManager); the OpenGL contexts are openfx HostSupport's, which loads EGL, libGL and
+    # libX11 at run time
     find_package(X11 REQUIRED)
-    find_package(Wayland COMPONENTS Client Egl)
 elseif(APPLE)
     enable_language(OBJCXX)
 elseif(WIN32)

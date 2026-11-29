@@ -50,10 +50,6 @@ add_custom_command(OUTPUT ${PyEngine_SOURCES}
 
 if(UNIX AND NOT APPLE)
     set(XDG_LIBS ${X11_LIBRARIES})
-    if(Wayland_FOUND)
-        set(XDG_LIBS Wayland::Client Wayland::Egl ${XDG_LIBS})
-        set(XDG_DEFS __NATRON_WAYLAND__)
-    endif()
 endif()
 
 
@@ -97,7 +93,7 @@ target_link_libraries(NatronEngine
         # library becomes a crash at run time instead of a link error.
         Python3::Python
         ${XDG_LIBS}
-        # LibraryBinary.cpp, OSGLContext_x11/wayland.cpp and glad use dlopen/dlsym:
+        # LibraryBinary.cpp and glad use dlopen/dlsym:
         # libdl is separate in glibc < 2.34
         ${CMAKE_DL_LIBS}
 )
@@ -107,7 +103,7 @@ if(WIN32)
     target_link_libraries(NatronEngine PRIVATE mpr)
 endif()
 if(APPLE)
-    # Global/ProcInfo.cpp uses CoreFoundation, Engine/OSGLContext_mac.cpp uses CGL
+    # Global/ProcInfo.cpp uses CoreFoundation; the OpenGL framework is glad's (and HostSupport's CGL backend's)
     # (global.pri links these frameworks into every qmake target).
     target_link_libraries(NatronEngine PRIVATE "-framework CoreFoundation" "-framework OpenGL")
 endif()
@@ -129,5 +125,4 @@ set_property(SOURCE ../libs/SequenceParsing/SequenceParsing.cpp
 target_compile_definitions(NatronEngine
     PRIVATE
         QT_NO_KEYWORDS
-        ${XDG_DEFS}
 )

@@ -67,6 +67,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/NodeMetadata.h"
@@ -250,6 +251,9 @@ struct OfxEffectInstancePrivate
     int nbSourceClips;
     mutable QMutex supportsConcurrentGLRendersMutex;
     bool supportsConcurrentGLRenders;
+    // the OpenGL contexts the instance is attached to (created on its first OpenGL render), protected by
+    // supportsConcurrentGLRendersMutex; destroyed before the instance (which it sends Detached to)
+    std::unique_ptr<OFX::Host::OpenGL::Attachment> glAttachment;
     bool isOutput; //if the OfxNode can output a file somehow
     bool penDown; // true when the overlay trapped a penDow action
     // atomic: a single-instance plug-in's instance is suspended and resumed on the main thread while
@@ -319,6 +323,7 @@ struct OfxEffectInstancePrivate
         , nbSourceClips(0)
         , supportsConcurrentGLRendersMutex()
         , supportsConcurrentGLRenders(false)
+        , glAttachment()
         , isOutput(false)
         , penDown(false)
         , created(false)
@@ -377,6 +382,7 @@ struct OfxEffectInstancePrivate
         , nbSourceClips(other.nbSourceClips)
         , supportsConcurrentGLRendersMutex()
         , supportsConcurrentGLRenders(other.supportsConcurrentGLRenders)
+        , glAttachment()
         , isOutput(other.isOutput)
         , penDown(other.penDown)
         , created( other.created.load() )
@@ -852,7 +858,12 @@ OfxEffectInstance::~OfxEffectInstance()
     // The render clones (createRenderClone()) share the parameter and clip instances of this instance,
     // which _imp->effect owns: destroy them first. Otherwise ~EffectInstance() destroys them, after
     // this object and its parameters are gone, and their destroyInteracts() reads freed parameters (#1801).
-    clearRenderInstances();
+    // (detached now, also the ones whose detach was deferred: without the GIL, which a render thread detaching them may
+    // need while it holds GPUContextPool's lock)
+    {
+        PythonGILUnlocker gilUnlocker;
+        clearRenderInstances(false);
+    }
 
     // "kOfxActionEndInstanceEdit ... \post no user interface is open on the instance": the last editor
     // is closed before the instance is destroyed (e.g. when the project is closed with the panel open).
@@ -866,6 +877,12 @@ OfxEffectInstance::~OfxEffectInstance()
     }
 
     destroyInteracts();
+    // kOfxActionOpenGLContextDetached on its contexts, before the instance is destroyed
+    {
+        PythonGILUnlocker gilUnlocker;
+        MainThreadOpenGLGuard mainThreadContext;
+        _imp->glAttachment.reset();
+    }
     if (_imp->effect) {
         // (nothing is sent if the instance is suspended, see suspendSingleInstance())
         _imp->effect->destroyInstanceAction();
@@ -959,6 +976,17 @@ OfxEffectInstance::suspendSingleInstance()
     }
 
     destroyInteracts();
+    // kOfxActionOpenGLContextDetached before the plug-in instance is destroyed (a new one is attached again)
+    {
+        std::unique_ptr<OFX::Host::OpenGL::Attachment> attachment;
+        {
+            QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
+            attachment.swap(_imp->glAttachment);
+        }
+        PythonGILUnlocker gilUnlocker;
+        MainThreadOpenGLGuard mainThreadContext;
+        attachment.reset();
+    }
     // the host instance stays, but the plug-in gets no action until resumeSingleInstance()
     ignore_result( _imp->effect->destroyInstanceAction() );
     _imp->effect->setSuspendState(OfxImageEffectInstance::eSuspendStateSuspended);
@@ -2430,34 +2458,6 @@ OfxEffectInstance::isIdentity(double time,
     //throw std::runtime_error("isIdentity failed");
 } // isIdentity
 
-class OfxGLContextEffectData
-    : public EffectInstance::OpenGLContextEffectData
-{
-    void* _dataHandle;
-
-public:
-
-    OfxGLContextEffectData()
-        : EffectInstance::OpenGLContextEffectData()
-        , _dataHandle(0)
-    {
-    }
-
-    void setDataHandle(void *dataHandle)
-    {
-        _dataHandle = dataHandle;
-    }
-
-    void* getDataHandle() const
-    {
-        return _dataHandle;
-    }
-
-    virtual ~OfxGLContextEffectData() {}
-};
-
-typedef std::shared_ptr<OfxGLContextEffectData> OfxGLContextEffectDataPtr;
-
 StatusEnum
 OfxEffectInstance::beginSequenceRender(double first,
                                        double last,
@@ -2469,7 +2469,7 @@ OfxEffectInstance::beginSequenceRender(double first,
                                        bool draftMode,
                                        ViewIdx view,
                                        bool isOpenGLRender,
-                                       const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                       void* glContextData)
 {
     assert(isSupportedRenderScale(supportsRenderScaleMaybe(), scale));
 
@@ -2482,8 +2482,7 @@ OfxEffectInstance::beginSequenceRender(double first,
 
         SET_CAN_SET_VALUE(false);
 
-        OfxGLContextEffectData* isOfxGLData = dynamic_cast<OfxGLContextEffectData*>( glContextData.get() );
-        void* oglData = isOfxGLData ? isOfxGLData->getDataHandle() : 0;
+        void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
@@ -2511,7 +2510,7 @@ OfxEffectInstance::endSequenceRender(double first,
                                      bool draftMode,
                                      ViewIdx view,
                                      bool isOpenGLRender,
-                                     const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                     void* glContextData)
 {
     assert(isSupportedRenderScale(supportsRenderScaleMaybe(), scale));
 
@@ -2523,8 +2522,7 @@ OfxEffectInstance::endSequenceRender(double first,
                                             mipmapLevel);
         SET_CAN_SET_VALUE(false);
 
-        OfxGLContextEffectData* isOfxGLData = dynamic_cast<OfxGLContextEffectData*>( glContextData.get() );
-        void* oglData = isOfxGLData ? isOfxGLData->getDataHandle() : 0;
+        void* oglData = glContextData;
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
@@ -2608,8 +2606,41 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                              args.originalScale.toMipmapLevel(),
                                              firstPlane.first,
                                              args.inputImages);
-        OfxGLContextEffectData* isOfxGLData = dynamic_cast<OfxGLContextEffectData*>( args.glContextData.get() );
-        void* oglData = isOfxGLData ? isOfxGLData->getDataHandle() : 0;
+        void* oglData = args.glContextData;
+
+        // An OpenGL render: the output image of this action is HostSupport's render target, read back after the
+        // action (RenderSession), and the inputs are uploaded by clipLoadTexture (OfxClipInstance::loadTexture())
+        OpenGLRenderScope* glScope = args.useOpenGL ? OpenGLRenderScope::current() : nullptr;
+        // the output image of an OpenGL render, released when the action ends, also on an exception
+        struct ImageReference
+        {
+            OFX::Host::ImageEffect::Image* image = nullptr;
+            ImageReference() = default;
+            ImageReference(const ImageReference&) = delete;
+            ImageReference& operator=(const ImageReference&) = delete;
+            ~ImageReference()
+            {
+                if (image) {
+                    image->releaseReference();
+                }
+            }
+        } glOutput;
+        if (args.useOpenGL) {
+            assert( glScope && glScope->ok() );
+            glOutput.image = ( glScope && glScope->ok() ) ? _imp->outputClip->getImage( (OfxTime)args.time, nullptr ) : nullptr;
+            if (!glOutput.image) {
+                return eStatusFailed;
+            }
+            try {
+                glScope->setOutput( *glOutput.image, ofxRoI, getNode()->isGLFinishRequiredBeforeRender() );
+            } catch (const std::exception& e) {
+                // the output texture can't be created (out of OpenGL memory, or no texture format for the output
+                // image, e.g. two components): render again without OpenGL (#1945)
+                qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
+
+                return eStatusOutOfMemory;
+            }
+        }
 
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
@@ -2625,6 +2656,27 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                                            args.view,
                                            viewsCount,
                                            ofxPlanes );
+        if (glOutput.image) {
+            if ( glScope->session().inputFailed() || glScope->contextLost() ) {
+                // An input couldn't be given as a texture (#1945), or the context was lost after a fetch: render again
+                // without OpenGL, whatever the action returned (the plug-in rendered with a black input)
+                setThreadLocalOpenGLInputTextureFailed();
+            } else if (stat == kOfxStatOK) {
+                // NATRON_OPENGL_RENDER_LOG=1: a line per OpenGL render action, to check that a render used OpenGL
+                // (e.g. NatronRenderer on Natron-Tests' GPU projects)
+                static const bool logGLRenders = qgetenv("NATRON_OPENGL_RENDER_LOG") == "1";
+                if (logGLRenders) {
+                    std::cerr << "OpenGL render: " << getScriptName_mt_safe() << " frame " << args.time << " ("
+                              << glScope->session().context().info().renderer << ")" << std::endl;
+                }
+                try {
+                    glScope->session().readOutput();
+                } catch (const std::exception& e) {
+                    qDebug() << getScriptName_mt_safe().c_str() << "OpenGL render:" << e.what() << "- rendering on the CPU";
+                    stat = kOfxStatErrMemory;
+                }
+            }
+        }
     }
 
     if ( args.useOpenGL && ( (stat == kOfxStatGPURenderFailed) || (stat == kOfxStatGPUOutOfMemory) || (stat == kOfxStatErrMemory) ) ) {
@@ -2644,9 +2696,10 @@ OfxEffectInstance::render(const RenderActionArgs& args)
     // wrong, but no error code appropriate, plugin to post message", ofxImageEffect.h) (#2062). In
     // background mode (NatronRenderer), nodes store no persistent message (Node::setPersistentMessage()
     // only prints it), and the plug-in may also have used the non-persistent message(): the generic line
-    // may then follow the plug-in's own message. A fetch refused upstream of a GPU render action (#1998) is not
-    // this plug-in's failure: no message then.
-    if ( !getNode()->hasPersistentMessage() && !isUpstreamOfRefusedGPUWait() ) {
+    // may then follow the plug-in's own message. A fetch refused upstream of a GPU render action (#1998), or an input
+    // that needs OpenGL and got no context for this render (#1984), is not this plug-in's failure: no message then.
+    if ( !getNode()->hasPersistentMessage() && !isUpstreamOfRefusedGPUWait() &&
+         !OpenGLFrameLease::neededRenderGotNoContext() ) {
         QString err;
         if (stat == kOfxStatErrImageFormat) {
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
@@ -3857,54 +3910,48 @@ OfxEffectInstance::supportsConcurrentOpenGLRenders() const
     return _imp->supportsConcurrentGLRenders;
 }
 
-StatusEnum
-OfxEffectInstance::attachOpenGLContext(EffectInstance::OpenGLContextEffectDataPtr* data)
+void
+OfxEffectInstance::setSupportsConcurrentOpenGLRenders()
 {
-    OfxGLContextEffectDataPtr ofxData( new OfxGLContextEffectData() );
+    QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
 
-    *data = ofxData;
-    void* ofxGLData = 0;
-    OfxStatus stat = effectInstance()->contextAttachedAction(ofxGLData);
-
-    // If the plug-in use the Natron property kNatronOfxImageEffectPropOpenGLContextData, that means it can handle
-    // concurrent OpenGL renders.
-    if (ofxGLData) {
-        ofxData->setDataHandle(ofxGLData);
-        QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
-        if (!_imp->supportsConcurrentGLRenders) {
-            _imp->supportsConcurrentGLRenders = true;
-        }
-    }
-    if (stat == kOfxStatFailed) {
-        return eStatusFailed;
-    } else if (stat == kOfxStatErrMemory) {
-        return eStatusOutOfMemory;
-    } else if (stat == kOfxStatReplyDefault) {
-        return eStatusReplyDefault;
-    } else {
-        return eStatusOK;
-    }
+    _imp->supportsConcurrentGLRenders = true;
 }
 
-StatusEnum
-OfxEffectInstance::dettachOpenGLContext(const EffectInstance::OpenGLContextEffectDataPtr& data)
+OFX::Host::OpenGL::Attachment*
+OfxEffectInstance::getOpenGLAttachment()
 {
-    OfxGLContextEffectData* isOfxData = dynamic_cast<OfxGLContextEffectData*>( data.get() );
-    void* ofxGLData = isOfxData ? isOfxData->getDataHandle() : 0;
-    OfxStatus stat = effectInstance()->contextDetachedAction(ofxGLData);
+    QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
 
-    if (isOfxData) {
-        // the context data can not be used anymore, reset it.
-        isOfxData->setDataHandle(NULL);
+    if ( !_imp->glAttachment && _imp->effect ) {
+        _imp->glAttachment = std::make_unique<OFX::Host::OpenGL::Attachment>(*_imp->effect);
     }
-    if (stat == kOfxStatFailed) {
-        return eStatusFailed;
-    } else if (stat == kOfxStatErrMemory) {
-        return eStatusOutOfMemory;
-    } else if (stat == kOfxStatReplyDefault) {
-        return eStatusReplyDefault;
-    } else {
-        return eStatusOK;
+
+    return _imp->glAttachment.get();
+}
+
+const OFX::Host::OpenGL::Context*
+OfxEffectInstance::getAttachedOpenGLContext() const
+{
+    QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
+
+    return _imp->glAttachment ? _imp->glAttachment->context() : nullptr;
+}
+
+void
+OfxEffectInstance::dettachAllOpenGLContexts()
+{
+    OFX::Host::OpenGL::Attachment* attachment;
+    {
+        QMutexLocker k(&_imp->supportsConcurrentGLRendersMutex);
+        attachment = _imp->glAttachment.get();
+    }
+    if (attachment) {
+        // kOfxActionOpenGLContextDetached on each context, made current on this thread (which holds none). It waits
+        // while a render holds the context: without the GIL, which that render may need (a Python expression).
+        PythonGILUnlocker gilUnlocker;
+        MainThreadOpenGLGuard mainThreadContext;
+        attachment->detach();
     }
 }
 

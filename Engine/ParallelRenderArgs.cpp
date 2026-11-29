@@ -26,6 +26,8 @@
 #include "ParallelRenderArgs.h"
 
 #include <cassert>
+#include <functional>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -40,7 +42,6 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GraphDepthGuard.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/ViewIdx.h"
@@ -736,25 +737,62 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
                                                    bool isAnalysis,
                                                    bool draftMode,
                                                    const RenderStatsPtr& stats,
-                                                   const FrameOrderRenderPtr& frameOrderRender)
+                                                   const FrameOrderRenderPtr& frameOrderRender,
+                                                   bool isFrameRender)
 {
     assert(treeRoot);
-
-    // Ensure this thread gets an OpenGL context for the render of the frame
-    OSGLContextPtr glContext;
-    try {
-        glContext = appPTR->getGPUContextPool()->attachGLContextToRender();
-    } catch (const std::exception& /*e*/) {
-
-    }
-
-    _openGLContext = glContext;
-
 
     bool doNanHandling = appPTR->getCurrentSettings()->isNaNHandlingEnabled();
 
     FindDependenciesMap dependenciesMap;
     getAllUpstreamNodesWithDependencies(treeRoot, dependenciesMap);
+
+    // The OpenGL context of the frame, for its whole render, taken now, before any render lock (#1984), only if a node
+    // of the tree will render with OpenGL, so that the frames that render on the CPU are never capped by the number
+    // of contexts. The rule of renderRoI() is applied as far as it is known now, to the nodes whose images the
+    // tree renders (not the expression dependencies): a plug-in that needs OpenGL; or one
+    // that can use it (OpenGL enabled for it in the Preferences, the project and the node), visited once in the tree
+    // and without "Force caching". The rest is only known during the render, and assumed to allow OpenGL: the render
+    // window (not over the maximum texture size), the render time (that of the node downstream), and whether its image
+    // is cached already.
+    bool openGLNeeded = false;
+    for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end() && !openGLNeeded; ++it) {
+        if (!it->second.recursed) {
+            // only an expression dependency of the tree: its images are not rendered (a disabled or identity node
+            // is counted: whether it is, at the time of the render, is only known later)
+            continue;
+        }
+        const PluginOpenGLRenderSupport glSupport = it->first->getCurrentOpenGLRenderSupport();
+        openGLNeeded = (glSupport == ePluginOpenGLRenderSupportNeeded) ||
+                       ( (glSupport == ePluginOpenGLRenderSupportYes) && (it->second.visitCounter <= 1) &&
+                         !it->first->isForceCachingEnabled() );
+    }
+    _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, isFrameRender, abortInfo);
+    const OpenGLFrameLease* glLease = _openGLLease.get();
+
+    // The nodes with a plug-in that needs OpenGL upstream of them: they render their tiles and their thread functions
+    // on the frame's thread (OpenGLParallelWork, #1927)
+    std::map<const Node*, bool> upstreamNeedsOpenGL;
+    if ( glLease->context() ) {
+        std::function<bool(const NodePtr&)> needs = [&](const NodePtr& node) -> bool {
+            std::map<const Node*, bool>::iterator found = upstreamNeedsOpenGL.find( node.get() );
+            if ( found != upstreamNeedsOpenGL.end() ) {
+                return found->second;
+            }
+            upstreamNeedsOpenGL[node.get()] = false; // (a graph is acyclic: only against a broken one)
+            bool ret = false;
+            for (int i = 0; i < node->getNInputs() && !ret; ++i) {
+                NodePtr input = node->getInput(i);
+                ret = input && ( (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) || needs(input) );
+            }
+            upstreamNeedsOpenGL[node.get()] = ret;
+
+            return ret;
+        };
+        for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
+            needs(it->first);
+        }
+    }
 
 
     for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
@@ -776,10 +814,11 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
         {
             U64 nodeHash = node->getHashValue();
             liveInstance->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,
-                                                   abortInfo, treeRoot, it->second.visitCounter, NodeFrameRequestPtr(), glContext,  textureIndex, timeline, isAnalysis, duringPaintStrokeCreation, rotoPaintNodes, safety, glSupport, doNanHandling, draftMode, stats);
+                                                   abortInfo, treeRoot, it->second.visitCounter, NodeFrameRequestPtr(), glLease,  textureIndex, timeline, isAnalysis, duringPaintStrokeCreation, rotoPaintNodes, safety, glSupport, doNanHandling, draftMode, stats);
             if (frameOrderRender) {
                 liveInstance->getParallelRenderArgsTLS()->frameOrderRender = frameOrderRender;
             }
+            liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = upstreamNeedsOpenGL[node.get()];
         }
         for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
             U64 nodeHash = (*it2)->getHashValue();
@@ -789,7 +828,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
             (*it2)->getOutputs_mt_safe(outputs);
             int visitsCounter = (int)outputs.size();
 
-            (*it2)->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, visitsCounter, NodeFrameRequestPtr(), glContext, textureIndex, timeline, isAnalysis, activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(),doNanHandling, draftMode, stats);
+            (*it2)->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, visitsCounter, NodeFrameRequestPtr(), glLease, textureIndex, timeline, isAnalysis, activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(),doNanHandling, draftMode, stats);
             if (frameOrderRender) {
                 (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = frameOrderRender;
             }
@@ -808,7 +847,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
                 assert(childLiveInstance);
                 RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
                 PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
-                childLiveInstance->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, 1, NodeFrameRequestPtr(), glContext, textureIndex, timeline, isAnalysis, false, NodesList(), childSafety, childGlSupport, doNanHandling, draftMode, stats);
+                childLiveInstance->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, 1, NodeFrameRequestPtr(), glLease, textureIndex, timeline, isAnalysis, false, NodesList(), childSafety, childGlSupport, doNanHandling, draftMode, stats);
             }
         }
 
@@ -883,11 +922,7 @@ ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
            }*/
     }
 
-    OSGLContextPtr glContext = _openGLContext.lock();
-    if (glContext) {
-        // This render is going to end, release the OpenGL context so that another frame render may use it
-        appPTR->getGPUContextPool()->releaseGLContextFromRender(glContext);
-    }
+    // the OpenGL context of the frame is released by _openGLLease, after the thread-local storage
 }
 
 FrameOrderRender::FrameOrderRender(const std::set<const Node*>& affectedNodes)
@@ -958,7 +993,8 @@ ParallelRenderArgs::ParallelRenderArgs()
     , visitsCount(0)
     , rotoPaintNodes()
     , stats()
-    , openGLContext()
+    , openGLLease(nullptr)
+    , upstreamNeedsOpenGL(false)
     , textureIndex(0)
     , currentThreadSafety(eRenderSafetyInstanceSafe)
     , currentOpenglSupport(ePluginOpenGLRenderSupportNone)

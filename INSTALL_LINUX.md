@@ -409,8 +409,7 @@ For Ubuntu 24.04 (Python 3.12, Qt 5.15), these are the packages that the Linux C
 sudo apt install build-essential cmake libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
   qt5-qmake qtbase5-dev qtdeclarative5-dev \
   python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
-  libwayland-dev libwayland-client0 libwayland-egl1 \
-  extra-cmake-modules clang libgtest-dev
+  clang libgtest-dev
 ```
 
 (`qt5-qmake` is only needed for the deprecated qmake build. `libgtest-dev` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
@@ -421,8 +420,7 @@ For a Qt 6 build (`-DNATRON_QT6=ON`), replace the Qt 5 and PySide2 packages with
 sudo apt install build-essential cmake libboost-serialization-dev libexpat1-dev libcairo2-dev \
   qt6-base-dev \
   python3-dev libshiboken6-dev shiboken6 libpyside6-dev python3-pyside6.qtwidgets python3-qtpy \
-  libwayland-dev libwayland-client0 libwayland-egl1 \
-  extra-cmake-modules clang libgtest-dev
+  clang libgtest-dev
 ```
 
 For Ubuntu 22.04 using Python 3.10 and Qt 5.15, install the required dependencies (its googletest is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`, see [Build](#build)):

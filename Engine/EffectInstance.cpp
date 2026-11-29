@@ -63,7 +63,6 @@
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GraphDepthGuard.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
@@ -280,7 +279,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
                                          const NodePtr & treeRoot,
                                          int visitsCount,
                                          const NodeFrameRequestPtr & nodeRequest,
-                                         const OSGLContextPtr& glContext,
+                                         const OpenGLFrameLease* glLease,
                                          int textureIndex,
                                          const TimeLine* timeline,
                                          bool isAnalysis,
@@ -321,7 +320,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
     args->draftMode = draftMode;
     args->tilesSupported = getNode()->getCurrentSupportTiles();
     args->stats = stats;
-    args->openGLContext = glContext;
+    args->openGLLease = glLease;
     argsList.push_back(args);
 }
 
@@ -694,16 +693,16 @@ EffectInstance::getThreadLocalRegionsOfInterests(RoIMap & roiMap) const
     return true;
 }
 
-OSGLContextPtr
-EffectInstance::getThreadLocalOpenGLContext() const
+const OpenGLFrameLease*
+EffectInstance::getThreadLocalOpenGLFrameLease() const
 {
     EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
-        return OSGLContextPtr();
+        return nullptr;
     }
 
-    return tls->frameArgs.back()->openGLContext.lock();
+    return tls->frameArgs.back()->openGLLease;
 }
 
 void
@@ -844,8 +843,6 @@ EffectInstance::getImage(int inputNb,
 
     ///Try to find in the input images thread-local storage if we already pre-computed the image
     EffectInstance::InputImagesMap inputImagesThreadLocal;
-    OSGLContextPtr glContext;
-    AbortableRenderInfoPtr renderInfo;
     if ( !tls || ( !tls->currentRenderArgs.validArgs && tls->frameArgs.empty() ) ) {
         /*
            This is either a huge bug or an unknown thread that called clipGetImage from the OpenFX plug-in.
@@ -875,8 +872,6 @@ EffectInstance::getImage(int inputNb,
             nodeHash = frameRenderArgs->nodeHash;
             duringPaintStroke = frameRenderArgs->isDuringPaintStrokeCreation;
             isAnalysisPass = frameRenderArgs->isAnalysis;
-            glContext = frameRenderArgs->openGLContext.lock();
-            renderInfo = frameRenderArgs->abortInfo.lock();
         } else {
             //This is a bug, when entering here, frameArgs TLS should always have been set, except for unknown threads.
             nodeHash = getHash();
@@ -894,12 +889,6 @@ EffectInstance::getImage(int inputNb,
             inputImagesThreadLocal = renderArgs.inputImages;
             thisRod = renderArgs.rod;
         }
-    }
-
-    if ( (!glContext || !renderInfo) && returnStorage == eStorageModeGLTex ) {
-        qDebug() << "[BUG]: " << getScriptName_mt_safe().c_str() << "is doing an OpenGL render but no context is bound to the current render.";
-
-        return ImagePtr();
     }
 
 
@@ -1048,10 +1037,6 @@ EffectInstance::getImage(int inputNb,
         if ( inputImg && inputImagesThreadLocal.empty() ) {
             ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
             tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
-        }
-
-        if ( returnStorage == eStorageModeGLTex && (inputImg->getStorageMode() != eStorageModeGLTex) ) {
-            inputImg = convertRAMImageToOpenGLTexture(inputImg);
         }
 
         if (mapToClipPrefs) {
@@ -1483,7 +1468,6 @@ getOrCreateFromCacheInternal(const ImageKey & key,
     if (!useCache) {
         *image = std::make_shared<Image>(key, params);
     } else {
-        assert(params->getStorageInfo().mode != eStorageModeGLTex);
 
         if (params->getStorageInfo().mode == eStorageModeRAM) {
             appPTR->getImageOrCreate(key, params, image);
@@ -1519,138 +1503,17 @@ getOrCreateFromCacheInternal(const ImageKey & key,
     }
 }
 
-ImagePtr
-EffectInstance::convertOpenGLTextureToCachedRAMImage(const ImagePtr& image)
-{
-    assert(image->getStorageMode() == eStorageModeGLTex);
-
-    ImageParamsPtr params = std::make_shared<ImageParams>( *image->getParams() );
-    CacheEntryStorageInfo& info = params->getStorageInfo();
-    info.mode = eStorageModeRAM;
-
-    ImagePtr ramImage;
-    getOrCreateFromCacheInternal(image->getKey(), params, true /*useCache*/, &ramImage);
-    if (!ramImage) {
-        return ramImage;
-    }
-
-    OSGLContextPtr context = getThreadLocalOpenGLContext();
-    assert(context);
-    if (!context) {
-        throw std::runtime_error("No OpenGL context attached");
-    }
-
-    ramImage->pasteFrom(*image, image->getBounds(), false, context);
-    ramImage->markForRendered(image->getBounds());
-
-    return ramImage;
-}
-
-ImagePtr
-EffectInstance::convertRAMImageToOpenGLTexture(const ImagePtr& image)
-{
-    assert(image->getStorageMode() != eStorageModeGLTex);
-
-    ImageParamsPtr params = std::make_shared<ImageParams>( *image->getParams() );
-    CacheEntryStorageInfo& info = params->getStorageInfo();
-    info.mode = eStorageModeGLTex;
-    info.textureTarget = GL_TEXTURE_2D;
-
-    RectI bounds = image->getBounds();
-    OSGLContextPtr context = getThreadLocalOpenGLContext();
-    assert(context);
-    if (!context) {
-        throw std::runtime_error("No OpenGL context attached");
-    }
-
-    // The texture can't be created (#1945): the caller renders without OpenGL, as when the plug-in runs out of
-    // GPU memory (clipLoadTexture returns the exception, a std::bad_alloc, as kOfxStatErrMemory).
-    GLint maxTextureSize = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
-    if ( (bounds.width() > maxTextureSize) || (bounds.height() > maxTextureSize) ) {
-        throw OpenGLTextureAllocationError();
-    }
-
-    bool useTmpImage = image->getComponentsCount() != 4;
-    ImagePtr tmpImg;
-    if (useTmpImage) {
-        tmpImg = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), image->getRoD(), bounds, 0, image->getPixelAspectRatio(), image->getBitDepth(), image->getPremultiplication(), image->getFieldingOrder(), false, eStorageModeRAM);
-        tmpImg->setKey(image->getKey());
-        if (tmpImg->getComponents() == image->getComponents()) {
-            tmpImg->pasteFrom(*image, bounds);
-        } else {
-            image->convertToFormat(bounds, eViewerColorSpaceLinear, eViewerColorSpaceLinear, -1, false, false, tmpImg.get());
-        }
-    }
-
-    Image::ReadAccess racc( tmpImg ? tmpImg.get() : image.get() );
-    const unsigned char* srcdata = racc.pixelAt(bounds.x1, bounds.y1);
-    assert(srcdata);
-
-    GLuint pboID = context->getPBOId();
-    assert(pboID != 0);
-    glEnable(GL_TEXTURE_2D);
-    // bind PBO to update texture source; unbound on every exit, so that later pixel transfers in this context
-    // don't read from it (it is good idea to release PBOs with ID 0 after use: once bound with 0, all pixel
-    // operations are back to normal ways)
-    glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, pboID);
-    struct PBOUnbinder
-    {
-        ~PBOUnbinder()
-        {
-            glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, 0);
-        }
-    } pboUnbinder;
-
-    std::size_t dataSize = bounds.area() * 4 * info.dataTypeSize;
-
-    // Note that glMapBufferARB() causes sync issue.
-    // If GPU is working with this buffer, glMapBufferARB() will wait(stall)
-    // until GPU to finish its job. To avoid waiting (idle), you can call
-    // first glBufferDataARB() with NULL pointer before glMapBufferARB().
-    // If you do that, the previous data in PBO will be discarded and
-    // glMapBufferARB() returns a new allocated pointer immediately
-    // even if GPU is still working with the previous data.
-    glBufferDataARB(GL_PIXEL_UNPACK_BUFFER_ARB, dataSize, 0, GL_DYNAMIC_DRAW_ARB);
-
-    GLvoid* gpuData = glMapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, GL_WRITE_ONLY_ARB);
-    if (!gpuData) {
-        // the buffer could not be allocated: the texture would hold garbage
-        throw OpenGLTextureAllocationError();
-    }
-    // update data directly on the mapped buffer
-    memcpy(gpuData, srcdata, dataSize);
-    if (glUnmapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB) != GL_TRUE) { // release the mapped buffer
-        // the buffer contents were lost (e.g. a display mode change)
-        throw OpenGLTextureAllocationError();
-    }
-    glCheckError();
-
-    // The creation of the image will use glTexImage2D and will get filled with the PBO
-    ImagePtr gpuImage;
-    getOrCreateFromCacheInternal(image->getKey(), params, false /*useCache*/, &gpuImage);
-    if ( !gpuImage || gpuImage->isGLTextureAllocationFailed() ) {
-        // glTexImage2D failed (GL_OUT_OF_MEMORY): the texture is unusable (gpuImage, if any, deletes it)
-        throw OpenGLTextureAllocationError();
-    }
-
-    return gpuImage;
-} // convertRAMImageToOpenGLTexture
-
 void
 EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                                                     StorageModeEnum storage,
-                                                    StorageModeEnum returnStorage,
                                                     const ImageKey & key,
                                                     unsigned int mipmapLevel,
                                                     const RectI* boundsParam,
                                                     const RectD* rodParam,
-                                                    const RectI& roi,
                                                     ImageBitDepthEnum bitdepth,
                                                     const ImagePlaneDesc & components,
                                                     const EffectInstance::InputImagesMap & inputImages,
                                                     const RenderStatsPtr & stats,
-                                                    const OSGLContextAttacherPtr& glContextAttacher,
                                                     ImagePtr* image,
                                                     bool lookupPersistentCache)
 {
@@ -1675,7 +1538,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
 
     if (!isCached && lookupPersistentCache) {
         // For textures, we lookup for a RAM image, if found we convert it to a texture
-        if ( (storage == eStorageModeRAM) || (storage == eStorageModeGLTex) ) {
+        if (storage == eStorageModeRAM) {
             isCached = appPTR->getImage(key, &cachedImages);
         } else if (storage == eStorageModeDisk) {
             isCached = appPTR->getImage_diskCache(key, &cachedImages);
@@ -1811,56 +1674,14 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 imageToConvert = img;
             }
 
-            if (storage == eStorageModeGLTex) {
-
-                // When using the GPU, we don't want to retrieve partially rendered image because rendering the portion
-                // needed then reading it back to put it in the CPU image would take much more effort than just computing
-                // the GPU image.
-                std::list<RectI> restToRender;
-                imageToConvert->getRestToRender(roi, restToRender);
-                if ( restToRender.empty() ) {
-                    if (returnStorage == eStorageModeGLTex) {
-                        assert(glContextAttacher);
-                        glContextAttacher->attach();
-                        *image = convertRAMImageToOpenGLTexture(imageToConvert);
-                    } else {
-                        assert(returnStorage == eStorageModeRAM && (imageToConvert->getStorageMode() == eStorageModeRAM || imageToConvert->getStorageMode() == eStorageModeDisk));
-                        // If renderRoI must return a RAM image, don't convert it back again!
-                        *image = imageToConvert;
-                    }
-                }
-            } else {
-                *image = imageToConvert;
-            }
+            *image = imageToConvert;
             //assert(imageToConvert->getBounds().contains(bounds));
             if ( stats && stats->isInDepthProfilingEnabled() ) {
                 stats->addCacheInfosForNode(getNode(), false, true);
             }
         } else if (*image) { //  else if (imageToConvert && !*image)
             ///Ensure the image is allocated
-            if ( (*image)->getStorageMode() != eStorageModeGLTex ) {
-                (*image)->allocateMemory();
-
-                if (storage == eStorageModeGLTex) {
-
-                    // When using the GPU, we don't want to retrieve partially rendered image because rendering the portion
-                    // needed then reading it back to put it in the CPU image would take much more effort than just computing
-                    // the GPU image.
-                    std::list<RectI> restToRender;
-                    (*image)->getRestToRender(roi, restToRender);
-                    if ( restToRender.empty() ) {
-                        // If renderRoI must return a RAM image, don't convert it back again!
-                        if (returnStorage == eStorageModeGLTex) {
-                            assert(glContextAttacher);
-                            glContextAttacher->attach();
-                            *image = convertRAMImageToOpenGLTexture(*image);
-                        }
-                    } else {
-                        image->reset();
-                        return;
-                    }
-                }
-            }
+            (*image)->allocateMemory();
 
             if ( stats && stats->isInDepthProfilingEnabled() ) {
                 stats->addCacheInfosForNode(getNode(), false, false);
@@ -2450,32 +2271,6 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
     actionArgs.roi = renderMappedRectToRender;
 
 
-    // Setup the context when rendering using OpenGL
-    OSGLContextPtr glContext;
-    std::unique_ptr<OSGLContextAttacher> glContextAttacher;
-    if (planes.useOpenGL) {
-        // Setup the viewport and the framebuffer
-        glContext = frameArgs->openGLContext.lock();
-        AbortableRenderInfoPtr abortInfo = frameArgs->abortInfo.lock();
-        assert(abortInfo);
-        assert(glContext);
-
-        // Ensure the context is current
-        // scoped_ptr
-        glContextAttacher.reset( new OSGLContextAttacher(glContext, abortInfo
-#ifdef DEBUG
-                                                         , frameArgs->time
-#endif
-                                                         ) );
-        glContextAttacher->attach();
-
-
-        GLuint fboID = glContext->getFBOId();
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        glCheckError();
-    }
-
-
     if (tls->currentRenderArgs.isIdentity) {
         std::list<ImagePlaneDesc> comps;
 
@@ -2503,11 +2298,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                                                                                                        outputClipPrefDepth,
                                                                                                        false,
                                                                                                        _publicInterface,
-                                                                                                       planes.useOpenGL ? eStorageModeGLTex : eStorageModeRAM,
+                                                                                                       eStorageModeRAM,
                                                                                                        time) );
         if (!tls->currentRenderArgs.identityInput) {
             for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
-                it->second.renderMappedImage->fillZero(renderMappedRectToRender, glContext);
+                it->second.renderMappedImage->fillZero(renderMappedRectToRender);
 
                 if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
                     frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  NodePtr(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
@@ -2530,7 +2325,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                 return eRenderingFunctorRetFailed;
             } else if ( identityPlanes.empty() ) {
                 for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
-                    it->second.renderMappedImage->fillZero(renderMappedRectToRender, glContext);
+                    it->second.renderMappedImage->fillZero(renderMappedRectToRender);
 
                     if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
                         frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  tls->currentRenderArgs.identityInput->getNode(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
@@ -2544,13 +2339,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                 std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.begin();
                 for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it, ++idIt) {
                     if ( renderFullScaleThenDownscale && ( idIt->second->getMipmapLevel() > it->second.fullscaleImage->getMipmapLevel() ) ) {
-                        // We cannot be rendering using OpenGL in this case
-                        assert(!planes.useOpenGL);
-
-
                         if ( !idIt->second->getBounds().contains(renderMappedRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
-                            it->second.fullscaleImage->fillZero(renderMappedRectToRender, glContext);
+                            it->second.fullscaleImage->fillZero(renderMappedRectToRender);
                         }
 
                         ///Convert format first if needed
@@ -2590,7 +2381,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     } else {
                         if ( !idIt->second->getBounds().contains(downscaledRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
-                            it->second.downscaleImage->fillZero(downscaledRectToRender, glContext);
+                            it->second.downscaleImage->fillZero(downscaledRectToRender);
                         }
 
                         ///Convert format if needed or copy
@@ -2600,7 +2391,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                             const RectI convertWindow = idIt->second->getBounds().intersect(downscaledRectToRender);
                             idIt->second->convertToFormat( convertWindow, colorspace, dstColorspace, 3, false, false, it->second.downscaleImage.get() );
                         } else {
-                            it->second.downscaleImage->pasteFrom(*(idIt->second), downscaledRectToRender, false, glContext);
+                            it->second.downscaleImage->pasteFrom(*(idIt->second), downscaledRectToRender, false);
                         }
                     }
 
@@ -2628,9 +2419,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
             prefComp = outputClipPrefsComps;
         }
 
-        // OpenGL render never use the cache and bitmaps, all images are local to a render.
         if ( ( it->second.renderMappedImage->usesBitMap() || ( prefComp != it->second.renderMappedImage->getComponents() ) ||
-               ( outputClipPrefDepth != it->second.renderMappedImage->getBitDepth() ) ) && !_publicInterface->isPaintingOverItselfEnabled() && !planes.useOpenGL ) {
+               ( outputClipPrefDepth != it->second.renderMappedImage->getBitDepth() ) ) && !_publicInterface->isPaintingOverItselfEnabled() ) {
             it->second.tmpImage = std::make_shared<Image>(prefComp,
                                                             it->second.renderMappedImage->getRoD(),
                                                             actionArgs.roi,
@@ -2676,46 +2466,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
         }
         actionArgs.outputPlanes = *it;
 
-        int textureTarget = 0;
         if (planes.useOpenGL) {
-            actionArgs.glContextData = planes.glContextData;
-
-            // Effects that render multiple planes at once are NOT supported by the OpenGL render suite
-            // We only bind to the framebuffer color attachment 0 the "main" output image plane
+            // Effects that render several planes at once are not supported by the OpenGL render suite: the "main"
+            // output plane is the render target (OfxEffectInstance::render(), OpenGLRenderScope::setOutput())
             assert(actionArgs.outputPlanes.size() == 1);
-
-            const ImagePtr& mainImagePlane = actionArgs.outputPlanes.front().second;
-            assert(mainImagePlane->getStorageMode() == eStorageModeGLTex);
-            textureTarget = mainImagePlane->getGLTextureTarget();
-            glEnable(textureTarget);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture( textureTarget, mainImagePlane->getGLTextureID() );
-            glCheckError();
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textureTarget, mainImagePlane->getGLTextureID(), 0 /*LoD*/);
-            glCheckError();
-            glCheckFramebufferError();
-
-            // setup the output viewport
-            RectI imageBounds = mainImagePlane->getBounds();
-            glViewport( actionArgs.roi.x1 - imageBounds.x1, actionArgs.roi.y1 - imageBounds.y1, actionArgs.roi.width(), actionArgs.roi.height() );
-
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-            glOrtho(actionArgs.roi.x1, actionArgs.roi.x2, actionArgs.roi.y1, actionArgs.roi.y2, -1, 1);
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-
-
-            glCheckError();
-
-            // Enable scissor to make the plug-in doesn't render outside of the viewport...
-            glEnable(GL_SCISSOR_TEST);
-            glScissor( actionArgs.roi.x1 - imageBounds.x1, actionArgs.roi.y1 - imageBounds.y1, actionArgs.roi.width(), actionArgs.roi.height() );
-
-            if (_publicInterface->getNode()->isGLFinishRequiredBeforeRender()) {
-                // Ensure that previous asynchronous operations are done (e.g: glTexImage2D) some plug-ins seem to require it (Hitfilm Ignite plugin-s)
-                glFinish();
-            }
+            actionArgs.glContextData = planes.glContextData;
         }
 
         StatusEnum st;
@@ -2742,16 +2497,6 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     st = eStatusOutOfMemory;
                 }
             }
-        }
-
-        if (planes.useOpenGL) {
-            glDisable(GL_SCISSOR_TEST);
-            glCheckError();
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(textureTarget, 0);
-            glCheckError();
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glCheckError();
         }
 
         renderAborted = _publicInterface->aborted();
@@ -2941,9 +2686,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     }
                 }
 
-                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true, glContext);
+                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true);
                 if (useMaskMix) {
-                    it->second.downscaleImage->applyMaskMix(actionArgs.roi, maskImage.get(), originalInputImage.get(), doMask, false, mix, glContext);
+                    it->second.downscaleImage->applyMaskMix(actionArgs.roi, maskImage.get(), originalInputImage.get(), doMask, false, mix);
                 }
             } // if (renderFullScaleThenDownscale) {
         } // if (it->second.isAllocatedOnTheFly) {
@@ -4126,7 +3871,7 @@ EffectInstance::beginSequenceRender_public(double first,
                                            bool draftMode,
                                            ViewIdx view,
                                            bool isOpenGLRender,
-                                           const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                           void* glContextData)
 {
     NON_RECURSIVE_ACTION();
     REPORT_CURRENT_THREAD_ACTION( kOfxImageEffectActionBeginSequenceRender, getNode() );
@@ -4149,7 +3894,7 @@ EffectInstance::endSequenceRender_public(double first,
                                          bool draftMode,
                                          ViewIdx view,
                                          bool isOpenGLRender,
-                                         const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                         void* glContextData)
 {
     NON_RECURSIVE_ACTION();
     REPORT_CURRENT_THREAD_ACTION( kOfxImageEffectActionEndSequenceRender, getNode() );
@@ -4162,16 +3907,38 @@ EffectInstance::endSequenceRender_public(double first,
 }
 
 EffectInstancePtr
-EffectInstance::getOrCreateRenderInstance()
+EffectInstance::getOrCreateRenderInstance(const OFX::Host::OpenGL::Context* glContext)
 {
+    // an instance attached to another OpenGL context would have to wait for that context (Attachment)
+    const auto fits = [glContext](const EffectInstance* instance) {
+        if (!glContext) {
+            return true;
+        }
+        const OFX::Host::OpenGL::Context* attached = instance->getAttachedOpenGLContext();
+
+        return !attached || (attached == glContext);
+    };
     QMutexLocker k(&_imp->renderClonesMutex);
-    if (!_imp->isDoingInstanceSafeRender) {
+    if ( !_imp->isDoingInstanceSafeRender && fits(this) ) {
         // The main instance is not rendering, use it
         _imp->isDoingInstanceSafeRender = true;
         return shared_from_this();
     }
     // Ok get a clone
-    if (!_imp->renderClonesPool.empty()) {
+    for (std::list<EffectInstancePtr>::iterator it = _imp->renderClonesPool.begin(); it != _imp->renderClonesPool.end(); ++it) {
+        if ( fits( it->get() ) ) {
+            EffectInstancePtr ret = *it;
+            _imp->renderClonesPool.erase(it);
+            ret->_imp->isDoingInstanceSafeRender = true;
+            refreshRenderCloneState(ret);
+            return ret;
+        }
+    }
+    // No idle instance fits: a new clone, unless there are already as many clones as contexts (then one switches,
+    // waiting for its context, rather than the clones growing with each context they were used on)
+    const bool enoughClones = glContext && appPTR->getGPUContextPool() &&
+                              ( (int)_imp->renderClonesPool.size() >= appPTR->getGPUContextPool()->maxContexts() );
+    if ( (!glContext || enoughClones) && !_imp->renderClonesPool.empty() ) {
         EffectInstancePtr ret =  _imp->renderClonesPool.front();
         _imp->renderClonesPool.pop_front();
         ret->_imp->isDoingInstanceSafeRender = true;
@@ -4191,12 +3958,30 @@ EffectInstance::getOrCreateRenderInstance()
 }
 
 void
-EffectInstance::clearRenderInstances()
+EffectInstance::clearRenderInstances(bool deferOpenGLDetach)
 {
     std::list<EffectInstancePtr> clones;
     {
         QMutexLocker k(&_imp->renderClonesMutex);
         clones.swap(_imp->renderClonesPool);
+    }
+    // A clone attached to an OpenGL context is detached later, by the next frame render that takes that context:
+    // here (often the main thread, on a parameter change) its detach would wait for the render thread holding the
+    // context (GPUContextPool::deferDetach())
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+    if (pool && !deferOpenGLDetach && !_imp->mainInstance) {
+        // the clones deferred before (a clone has none)
+        pool->detachDeferredClonesOf(this);
+    }
+    if (pool && deferOpenGLDetach) {
+        for (std::list<EffectInstancePtr>::iterator it = clones.begin(); it != clones.end(); ) {
+            if ( (*it)->getAttachedOpenGLContext() ) {
+                pool->deferDetach(this, *it);
+                it = clones.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
     // the clones are destroyed here, outside the lock: their destructor calls the plug-in
 }
@@ -4215,97 +4000,6 @@ EffectInstance::releaseRenderInstance(const EffectInstancePtr& instance)
 
     // Make this instance available again
     _imp->renderClonesPool.push_back(instance);
-}
-
-/**
- * @brief This function calls the implementation specific attachOpenGLContext()
- **/
-StatusEnum
-EffectInstance::attachOpenGLContext_public(const OSGLContextPtr& glContext,
-                                           EffectInstance::OpenGLContextEffectDataPtr* data)
-{
-    NON_RECURSIVE_ACTION();
-    bool concurrentGLRender = supportsConcurrentOpenGLRenders();
-    std::unique_ptr<QtCompat::MutexLock> locker;
-    if (concurrentGLRender) {
-        locker.reset( new QtCompat::MutexLock(&_imp->attachedContextsMutex) );
-    } else {
-        _imp->attachedContextsMutex.lock();
-    }
-
-    OpenGLContextEffectsMap::iterator found = _imp->attachedContexts.find(glContext);
-    if ( found != _imp->attachedContexts.end() ) {
-        // The context is already attached
-        *data = found->second;
-
-        return eStatusOK;
-    }
-
-
-    StatusEnum ret = attachOpenGLContext(data);
-
-    if ( (ret == eStatusOK) || (ret == eStatusReplyDefault) ) {
-        if (!concurrentGLRender) {
-            (*data)->setHasTakenLock(true);
-        }
-        _imp->attachedContexts.insert( std::make_pair(glContext, *data) );
-    } else if (!concurrentGLRender) {
-        // the lock taken above without a locker (concurrent renders: the locker releases it)
-        _imp->attachedContextsMutex.unlock();
-    }
-
-    // Take the lock until dettach is called for plug-ins that do not support concurrent GL renders
-    return ret;
-}
-
-void
-EffectInstance::dettachAllOpenGLContexts()
-{
-    QMutexLocker locker(&_imp->attachedContextsMutex);
-
-    for (EffectInstance::OpenGLContextEffectsMap::iterator it = _imp->attachedContexts.begin(); it != _imp->attachedContexts.end(); ++it) {
-        OSGLContextPtr context = it->first.lock();
-        if (!context) {
-            continue;
-        }
-        context->setContextCurrentNoRender();
-        if (it->second.use_count() == 1) {
-            // If no render is using it, dettach the context
-            dettachOpenGLContext(it->second);
-        }
-    }
-    if ( !_imp->attachedContexts.empty() ) {
-        OSGLContext::unsetCurrentContextNoRender();
-    }
-    _imp->attachedContexts.clear();
-}
-
-/**
- * @brief This function calls the implementation specific dettachOpenGLContext()
- **/
-StatusEnum
-EffectInstance::dettachOpenGLContext_public(const OSGLContextPtr& glContext, const EffectInstance::OpenGLContextEffectDataPtr& data)
-{
-    NON_RECURSIVE_ACTION();
-    bool concurrentGLRender = supportsConcurrentOpenGLRenders();
-    std::unique_ptr<QtCompat::MutexLock> locker;
-    if (concurrentGLRender) {
-        locker.reset( new QtCompat::MutexLock(&_imp->attachedContextsMutex) );
-    }
-
-
-    bool mustUnlock = data->getHasTakenLock();
-    EffectInstance::OpenGLContextEffectsMap::iterator found = _imp->attachedContexts.find(glContext);
-    if ( found != _imp->attachedContexts.end() ) {
-        _imp->attachedContexts.erase(found);
-    }
-
-    StatusEnum ret = dettachOpenGLContext(data);
-    if (mustUnlock) {
-        _imp->attachedContextsMutex.unlock();
-    }
-
-    return ret;
 }
 
 bool

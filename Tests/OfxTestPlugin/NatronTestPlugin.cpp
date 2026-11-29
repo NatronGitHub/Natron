@@ -77,8 +77,8 @@
 //   loads the Source texture, ignores a failure, writes nothing and returns kOfxStatOK (a black frame).
 //   net.natron.test.GLTextureFailedInRender asks for an empty region of Source and loads that large region in
 //   the OpenGL render (with the bounds argument of clipLoadTexture), which Natron renders then. They count the
-//   clipLoadTexture calls that returned kOfxStatOK and kOfxStatErrMemory ("<id>.textureOK",
-//   "<id>.textureErrMemory").
+//   clipLoadTexture calls that returned kOfxStatOK, kOfxStatErrMemory and kOfxStatFailed ("<id>.textureOK",
+//   "<id>.textureErrMemory", "<id>.textureFailed").
 //   The CPU renders of these plug-ins fill the output with 1.
 // - net.natron.test.Generator: its "wide" parameter sets its region of definition to (0, 0, kWideWidth, 1).
 // - net.natron.test.Question: the "ask", "askFromThread" and "askHost" push buttons post a kOfxMessageQuestion
@@ -1575,6 +1575,8 @@ gpuRenderFailedMain(const char* action,
                     glSuite->clipFreeTexture(texture);
                 } else if (stat == kOfxStatErrMemory) {
                     incrementCounter(id + ".textureErrMemory");
+                } else if (stat == kOfxStatFailed) {
+                    incrementCounter(id + ".textureFailed");
                 }
 
                 // a plug-in that goes on without its input: a black frame

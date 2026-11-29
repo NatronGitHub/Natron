@@ -296,7 +296,7 @@ requireOpenGLRenderLock(NatronTest::ScopedOpenGLRendering& enabler)
     // TestsOpenGLSoftware exists to run these tests: there, no OpenGL rendering (e.g. no X display) is a failure
     const char* softwareRenderer = std::getenv("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER");
     if ( softwareRenderer && (std::string(softwareRenderer) == "1") &&
-         ( !appPTR->isOpenGLLoaded() || appPTR->getOpenGLRenderers().empty() ) ) {
+         ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) || appPTR->getOpenGLRenderers().empty() ) ) {
         ADD_FAILURE() << "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER is set, but OpenGL rendering can't be used (is there an X display?)";
 
         return false;

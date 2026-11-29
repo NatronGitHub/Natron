@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <optional>
 #include <cstdarg>
 #include <cstdint> // std::uint64_t
 #include <memory>
@@ -106,6 +107,8 @@ CLANG_DIAG_ON(unknown-pragmas)
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
@@ -370,13 +373,13 @@ OfxHost::setProperties()
     _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1 );
     _properties.setIntProperty(kOfxImageEffectInstancePropSequentialRender, 2); // OFX 1.2
 #ifdef OFX_SUPPORTS_OPENGLRENDER
-    // all host properties should be static and not depend on the settings, or the plugin cache may be wrong
-    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "true"); // OFX 1.3
-    //if (appPTR->getCurrentSettings()->isOpenGLRenderingEnabled()) {
-    //    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "true"); // OFX 1.3
-    //} else {
-    //    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "false"); // OFX 1.3
-    //}
+    // "true" only if the startup probe found an OpenGL renderer (before the plug-in scan): then a plug-in that needs
+    // OpenGL fails kOfxActionDescribe ("Effects that cannot run without OpenGL support should examine this in
+    // kOfxActionDescribe action and return a kOfxStatErrMissingHostFeature status flag if it is not set to "true"",
+    // ofxGPURender.h). It doesn't depend on the settings: the plug-in cache, which keeps the descriptions, has one
+    // file per value (getCacheFilePath()).
+    _properties.setStringProperty( kOfxImageEffectPropOpenGLRenderSupported,
+                                   appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? "true" : "false" ); // OFX 1.3
 #endif
     _properties.setIntProperty(kOfxImageEffectPropRenderQualityDraft, 1); // OFX 1.4
     _properties.setStringProperty(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginBottomLeft); // OFX 1.4
@@ -906,10 +909,14 @@ static QString
 getCacheFilePath()
 {
     QString ofxCachePath = getOFXCacheDirPath() + QLatin1Char('/');
+    // the plug-ins are described with or without OpenGL rendering (kOfxImageEffectPropOpenGLRenderSupported, see
+    // setProperties()): one cache per case, e.g. when the GPU is gone
     QString ofxCacheFilePath = ofxCachePath + QString::fromUtf8("OFXCache_") +
                                QString::fromUtf8(NATRON_VERSION_STRING) + QString::fromUtf8("_") +
                                QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) + QString::fromUtf8("_") +
-                               QString::number(NATRON_BUILD_NUMBER) + QString::fromUtf8(".xml");
+                               QString::number(NATRON_BUILD_NUMBER) +
+                               ( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? QString() : QString::fromUtf8("_nogl") ) +
+                               QString::fromUtf8(".xml");
 
     return ofxCacheFilePath;
 }
@@ -1586,6 +1593,8 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
         SpawnedThreadEffect_RAII spawnedEffect(tls, effect);
+        // what the thread function renders (clipGetImage) is on the CPU (#1927)
+        const OpenGLParallelWork parallelWork;
         func(threadIndex, threadMax, customArg);
     } catch (const std::bad_alloc & ba) {
         ret =  kOfxStatErrMemory;
@@ -1706,7 +1715,17 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     // "nThreads can be more than the value returned by multiThreadNumCPUs, however
     // the threads will be limited to the number of CPUs returned by multiThreadNumCPUs."
 
-    if ( (nThreads == 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
+    // A plug-in that needs OpenGL upstream of the effect in the frame: only the frame's thread may render it, so the
+    // thread functions run one after the other on this thread, and what they render may use OpenGL (#1927)
+    bool upstreamNeedsOpenGL = false;
+    {
+        OfxImageEffectInstance* caller = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
+        OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
+        ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+        upstreamNeedsOpenGL = frameArgs && frameArgs->upstreamNeedsOpenGL;
+    }
+
+    if ( upstreamNeedsOpenGL || (nThreads == 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
         // Run the thread functions one after the other in the calling thread. Inside func(i, ...),
         // multiThreadIndex() must give i ("the same as the threadIndex argument passed to the
         // OfxThreadFunctionV1", ofxMultiThread.h) and multiThreadIsSpawnedThread() 1, as in the
@@ -1716,6 +1735,11 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             tls->threadIndexes.push_back( (int)i );
             OfxStatus stat = kOfxStatOK;
             try {
+                // as in the spawned threads, the CPU, unless OpenGL is needed upstream (see above)
+                std::optional<OpenGLParallelWork> parallelWork;
+                if (!upstreamNeedsOpenGL) {
+                    parallelWork.emplace();
+                }
                 func(i, nThreads, customArg);
             } catch (const std::bad_alloc &) {
                 stat = kOfxStatErrMemory;

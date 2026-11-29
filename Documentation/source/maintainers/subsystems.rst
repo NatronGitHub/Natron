@@ -130,7 +130,7 @@ GPU rendering path
 
 Beyond the OpenGL *viewer*, effects can render on the GPU. Natron implements the
 OpenFX OpenGL-render suite so capable plug-ins render into GL textures, using the
-off-screen contexts from ``OSGLContext`` / ``GPUContextPool``
+off-screen contexts of openfx HostSupport (``GPUContextPool``, #1984)
 (:ref:`maint-rendering`). Natron's own GL helpers include ``GLShader``
 (shader-program wrapper) and ``DefaultShaders``; the Shadertoy node is a notable
 GPU effect. Whether a given render runs on CPU or GPU depends on plug-in support
