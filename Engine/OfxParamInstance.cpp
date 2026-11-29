@@ -2904,11 +2904,6 @@ OfxDouble2DInstance::OfxDouble2DInstance(const OfxEffectInstancePtr& node,
     setDisplayRange();
 
     const std::string & doubleType = getDoubleType();
-    if ( (doubleType == kOfxParamDoubleTypeNormalisedXY) ||
-         ( doubleType == kOfxParamDoubleTypeNormalisedXYAbsolute) ) {
-        dblKnob->setValueIsNormalized(0, eValueIsNormalizedX);
-        dblKnob->setValueIsNormalized(1, eValueIsNormalizedY);
-    }
     // disable slider if the type is an absolute position
     if ( (doubleType == kOfxParamDoubleTypeXYAbsolute) ||
          ( doubleType == kOfxParamDoubleTypeNormalisedXYAbsolute) ||
