@@ -770,7 +770,8 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
     // destroyNode()): the internal app of a Precomp node quits when the Precomp node is
     // destroyed (#1501), and its project is gone with it. The node is then not removed from the
     // project (deactivate() and the input changes it causes need the app and the project), but
-    // its renders, cache entries, Python variable and effect are still cleaned up below.
+    // its renders, cache entries and effect are still cleaned up below (its Python variable is
+    // deleted by deactivate() only, see below).
     AppInstancePtr app = getApp();
 
     ///Remove the node from the project
