@@ -206,6 +206,29 @@ struct ProjectResetScope
     }
 };
 
+// The contents of the file, or a null QByteArray if it can't be read
+inline QByteArray
+readFile(const QString& path)
+{
+    QFile file(path);
+
+    if ( !file.open(QIODevice::ReadOnly) ) {
+        return QByteArray();
+    }
+
+    return file.readAll();
+}
+
+// Writes contents to the file, replacing it; false if it could not be written completely
+[[nodiscard]] inline bool
+writeFile(const QString& path,
+          const QByteArray& contents)
+{
+    QFile file(path);
+
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
+}
+
 // false, and the test is skipped, if OpenGL rendering can't be enabled. OpenGL may load without any renderer
 // that can render: e.g. on the Linux CI (Xvfb, Mesa llvmpipe), OSGLContext_x11::getGPUInfos() skips the
 // renderers that are not accelerated, so the "OpenGL Rendering" preference is hidden and

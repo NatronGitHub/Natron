@@ -56,6 +56,7 @@
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -105,26 +106,8 @@ makeDir(const QString& path)
     return QDir().mkpath(path);
 }
 
-QByteArray
-readFile(const QString& path)
-{
-    QFile file(path);
-
-    if ( !file.open(QIODevice::ReadOnly) ) {
-        return QByteArray();
-    }
-
-    return file.readAll();
-}
-
-bool
-writeFile(const QString& path,
-          const QByteArray& contents)
-{
-    QFile file(path);
-
-    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
-}
+using NatronTest::readFile;
+using NatronTest::writeFile;
 
 // The first non-empty <PythonModule> of an XML project (the nodes that are not PyPlugs have an empty one), or a null
 // QByteArray
