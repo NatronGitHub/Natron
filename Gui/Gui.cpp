@@ -80,11 +80,7 @@ get_icon(const std::string &name)
 
 Gui::Gui(const GuiAppInstancePtr& app,
          QWidget* parent)
-#ifndef __NATRON_WIN32__
     : QMainWindow(parent)
-#else
-    : DocumentWindow(parent)
-#endif
     , SerializableWindow()
     , _imp( new GuiPrivate(app, this) )
 
