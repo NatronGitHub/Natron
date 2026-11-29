@@ -314,8 +314,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G6
      - `ofxGPURender.h:171-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L171-L191>`__ "If a plug-in returns kOfxStatGLRenderFailed, the host should retry the render with OpenGL rendering disabled"; GLOutOfMemory: "may ... free resources on the GPU and retry"
      - SHOULD / MAY
-     - ``OfxEffectInstance::render`` maps every non-OK status to eStatusFailed (OfxEffectInstance.cpp:2126-2147); only an attach returning kOfxStatErrMemory leads to the CPU retry (EffectInstanceRenderRoI.cpp:1626-1636, 1720-1729). 1001/1002 appear nowhere in Engine. Re-verified: still open.
-     - MISSING (`#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__)
+     - ``OfxEffectInstance::render`` maps every non-OK status to eStatusFailed (OfxEffectInstance.cpp:2126-2147); only an attach returning kOfxStatErrMemory leads to the CPU retry (EffectInstanceRenderRoI.cpp:1626-1636, 1720-1729). 1001/1002 appear nowhere in Engine. Fixed (re-checked at Natron ca09a724b): in an OpenGL render, kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory and, since `#1945 <https://github.com/NatronGitHub/Natron/issues/1945>`__, kOfxStatErrMemory (the status of a failed clipLoadTexture, G7) give eStatusOutOfMemory (OfxEffectInstance.cpp:2639), and ``renderRoI`` renders the frame again without OpenGL if the plug-in can render on the CPU, else fails with a persistent message (EffectInstanceRenderRoI.cpp:819-835, 1892-1896); test ``Tests/OpenGLRenderFailed_Test.cpp``. GPUOutOfMemory goes straight to the CPU: the GPU resources are not freed for an OpenGL retry, which the spec allows ("may").
+     - OK (fixed by `#1411 <https://github.com/NatronGitHub/Natron/pull/1411>`__)
    * - G7
      - `ofxGPURender.h:199-282 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L199-L282>`__ clipLoadTexture: format honoured, Output clip binds the render target (may be done before Render), region clipped to RoD / default RoI; returns Failed (black), ErrBadHandle, ErrMemory
      - MUST
@@ -535,7 +535,7 @@ Crash or data loss
 Wrong results / wrong behaviour
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-2. **G6 MISSING: no CPU retry on kOfxStatGLRenderFailed / GLOutOfMemory** (`#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__, re-verified open). ``OfxEffectInstance::render`` collapses every failure to eStatusFailed (OfxEffectInstance.cpp:2126-2147); the CPU retry (EffectInstanceRenderRoI.cpp:1720-1729) only follows an attach that returned kOfxStatErrMemory. Second check: no 1001/1002/kOfxStatGPU\* in Engine; HS renderAction returns the plug-in status unchanged. **Issue:** `#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__.
+2. **G6 MISSING: no CPU retry on kOfxStatGLRenderFailed / GLOutOfMemory** (`#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__, re-verified open). ``OfxEffectInstance::render`` collapses every failure to eStatusFailed (OfxEffectInstance.cpp:2126-2147); the CPU retry (EffectInstanceRenderRoI.cpp:1720-1729) only follows an attach that returned kOfxStatErrMemory. Second check: no 1001/1002/kOfxStatGPU\* in Engine; HS renderAction returns the plug-in status unchanged. **Issue:** `#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__. **Fixed** by `#1411 <https://github.com/NatronGitHub/Natron/pull/1411>`__ (and kOfxStatErrMemory by `#1945 <https://github.com/NatronGitHub/Natron/issues/1945>`__).
 
 3. **G10 PARTIAL: kOfxActionOpenGLContextAttached returning kOfxStatFailed fails the render** instead of "the host should not attempt to run the plug-in in OpenGL render mode": EffectInstanceRenderRoI.cpp:1632-1634 -> throw "Rendering Failed" (:1715-1719), and nothing disables GL for that instance, so every render repeats it. Second check: ``attachOpenGLContext`` maps Failed -> eStatusFailed (OfxEffectInstance.cpp:3256-3263); no other caller. Related to `#1359 <https://github.com/NatronGitHub/Natron/issues/1359>`__. **Issue:** `#1384 <https://github.com/NatronGitHub/Natron/issues/1384>`__.
 
@@ -599,13 +599,13 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the `#1349 <https://github.com/N
    * - verdict
      - count
    * - OK
-     - 44
+     - 45
    * - PARTIAL
      - 11
    * - WRONG
      - 5
    * - MISSING
-     - 4
+     - 3
    * - N/A
      - 8
 
