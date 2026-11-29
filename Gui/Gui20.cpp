@@ -1256,8 +1256,8 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
     const QString binaryHint = tr("Binary: faster to save and to parse, and smaller. Needs %1 2.6 or later.").arg(appName);
     const QString textHint = tr("Text (XML): compatible with %1 2.5 and earlier, readable and diffable.").arg(appName);
     const QString pythonHint = tr("Python script (.py): a script that rebuilds the project, easy to read, diff and generate. "
-                                  "It has no GUI data (window layout, viewer settings) and no "
-                                  "keyframe tangents (they are computed again). Needs %1 2.6 or later.").arg(appName);
+                                  "It keeps the node positions, sizes and colours, but not the window layout, the viewer "
+                                  "settings or the node graph zoom. Needs %1 2.6 or later.").arg(appName);
     // the entries, in the order of the menu
     struct FormatEntry
     {
