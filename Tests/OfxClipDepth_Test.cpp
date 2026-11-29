@@ -49,6 +49,8 @@ pluginsAvailable(const char* pluginID)
 }
 } // anonymous namespace
 
+// A plug-in without multiple clip depths that sets its output depth gets the deepest input depth on every clip,
+// not the one it set (#1385)
 TEST(OfxClipDepth, PluginWithoutMultipleDepthsCannotSetTheDepth)
 {
     if ( !pluginsAvailable(kNatronTestPluginDepthWrite) ) {
@@ -72,6 +74,7 @@ TEST(OfxClipDepth, PluginWithoutMultipleDepthsCannotSetTheDepth)
     generator->destroyNode(true, false);
 }
 
+// A plug-in with multiple clip depths still sets its output depth, and its input keeps its own depth (#1385)
 TEST(OfxClipDepth, PluginWithMultipleDepthsSetsTheOutputDepth)
 {
     if ( !pluginsAvailable(kNatronTestPluginDepthWriteMulti) ) {
