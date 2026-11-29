@@ -321,6 +321,32 @@ MultipleKnobEditsUndoCommand::createCopyForKnob(const KnobIPtr & originalKnob)
     return copy;
 }
 
+namespace {
+// Sets back, or again, a value change without its own time (setKeyFrame false): for an animated dimension, at the time
+// of the change (the current frame of the first redo), not at the current frame, which may have changed since; else
+// the static value. Returns the Knob<T>::setValue() return code.
+template <typename T>
+int
+setChangeValue(const KnobGuiPtr& knobUI,
+               int dimension,
+               const T& v,
+               double time,
+               bool atTime,
+               ValueChangedReasonEnum reason)
+{
+    KeyFrame k;
+
+    if (atTime) {
+        bool refreshGui = time == knobUI->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
+        bool keyAdded = knobUI->setValueAtTime<T>(dimension, v, time, ViewIdx(0), &k, refreshGui, reason);
+
+        return keyAdded ? KnobHelper::eValueChangedReturnCodeKeyframeAdded : KnobHelper::eValueChangedReturnCodeKeyframeModified;
+    }
+
+    return knobUI->setValue<T>(dimension, v, &k, true, reason);
+}
+}  // namespace
+
 void
 MultipleKnobEditsUndoCommand::undo()
 {
@@ -382,26 +408,25 @@ MultipleKnobEditsUndoCommand::undo()
                         int oldValue = it2->oldValue.toInt();
                         if (isInt->getValueAtTime(it2->time, it2->dimension) != oldValue) {
                             //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toInt();
-                            knobUI->setValue<int>(it2->dimension, oldValue, &k, true, _reason);
+                            setChangeValue<int>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
                         }
                     } else if (isBool) {
                         bool oldValue = it2->oldValue.toBool();
                         if (isBool->getValueAtTime(it2->time, it2->dimension) != oldValue) {
                             //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toBool();
-                            knobUI->setValue<bool>(it2->dimension, oldValue, &k, true, _reason);
+                            setChangeValue<bool>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
                         }
                     } else if (isDouble) {
                         double oldValue = it2->oldValue.toDouble();
                         if (isDouble->getValueAtTime(it2->time, it2->dimension) != oldValue) {
                             //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toDouble();
-                            knobUI->setValue<double>(it2->dimension, oldValue, &k, true, _reason);
+                            setChangeValue<double>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
                         }
                     } else if (isString) {
                         std::string oldValue = KnobBytes::stringFromVariant(knob.get(), it2->oldValue);
                         if (isString->getValueAtTime(it2->time, it2->dimension) != oldValue) {
                             //qDebug() << "Undo" << knob->getName().c_str() << "[" << it2->dimension << "] to " << it2->oldValue.toString();
-                            knobUI->setValue<std::string>(it2->dimension, oldValue,
-                                                          &k, true, _reason);
+                            setChangeValue<std::string>(knobUI, it2->dimension, oldValue, it2->time, knob->isAnimated(it2->dimension), _reason);
                         }
                     } else {
                         assert(false);
@@ -448,6 +473,13 @@ MultipleKnobEditsUndoCommand::redo()
             //qDebug() << "redo: value change" << it2->dimension << it2->time << it2->setKeyFrame << "new:" << it2->newValue << "old:" << it2->oldValue;
             KeyFrame k;
             if (!firstRedoCalled) {
+                // A change without its own time (an edit of an overlay or a plug-in, see Knob<T>::setValue()) is made at
+                // the current time: read the old value there, not at time 0, which is another value of an animated
+                // parameter (the undo of a drag on a keyframe restored the value at time 0, and a value equal to it
+                // was not set).
+                if (!it2->setKeyFrame) {
+                    it2->time = knob->getCurrentTime();
+                }
                 //qDebug() << "redo: !firstRedoCalled (not the first redo), setting old value";
                 if (isInt) {
                     it2->oldValue.setValue( isInt->getValueAtTime(it2->time, it2->dimension) );
@@ -482,31 +514,35 @@ MultipleKnobEditsUndoCommand::redo()
                 }
                 it2->setValueRetCode = keyAdded ? KnobHelper::eValueChangedReturnCodeKeyframeAdded : KnobHelper::eValueChangedReturnCodeKeyframeModified;
             } else {
+                const bool animated = knob->isAnimated(it2->dimension);
+                // the second and later redos: at the time of the change if it keyed the dimension
+                const bool redoAtTime = firstRedoCalled &&
+                                        ( animated || (it2->setValueRetCode == KnobHelper::eValueChangedReturnCodeKeyframeAdded) );
+                // An animated dimension is set (keyed) even at its current value, as Knob<T>::setValue() does without an
+                // undo command: e.g. both dimensions of a point that an overlay drags horizontally get a key.
+                const bool setAnyway = animated || redoAtTime;
                 if (isInt) {
                     int newValue = it2->newValue.toInt();
-                    if (isInt->getValueAtTime(it2->time, it2->dimension) != newValue) {
-                        it2->setValueRetCode = knobUI->setValue<int>(it2->dimension, newValue, &k, true, _reason);
+                    if ( setAnyway || (isInt->getValueAtTime(it2->time, it2->dimension) != newValue) ) {
+                        it2->setValueRetCode = setChangeValue<int>(knobUI, it2->dimension, newValue, it2->time, redoAtTime, _reason);
                     }
                 } else if (isBool) {
                     bool newValue = it2->newValue.toBool();
-                    if (isBool->getValueAtTime(it2->time, it2->dimension) != newValue) {
-                        it2->setValueRetCode = knobUI->setValue<bool>(it2->dimension, newValue, &k, true, _reason);
+                    if ( setAnyway || (isBool->getValueAtTime(it2->time, it2->dimension) != newValue) ) {
+                        it2->setValueRetCode = setChangeValue<bool>(knobUI, it2->dimension, newValue, it2->time, redoAtTime, _reason);
                     }
                 } else if (isDouble) {
                     double newValue = it2->newValue.toDouble();
-                    if (isDouble->getValueAtTime(it2->time, it2->dimension) != newValue) {
-                        it2->setValueRetCode = knobUI->setValue<double>(it2->dimension, newValue, &k, true, _reason);
+                    if ( setAnyway || (isDouble->getValueAtTime(it2->time, it2->dimension) != newValue) ) {
+                        it2->setValueRetCode = setChangeValue<double>(knobUI, it2->dimension, newValue, it2->time, redoAtTime, _reason);
                     }
                 } else if (isString) {
                     std::string newValue = KnobBytes::stringFromVariant(knob.get(), it2->newValue);
-                    if (isString->getValueAtTime(it2->time, it2->dimension) != newValue) {
-                        it2->setValueRetCode = knobUI->setValue<std::string>(it2->dimension, newValue, &k, true, _reason);
+                    if ( setAnyway || (isString->getValueAtTime(it2->time, it2->dimension) != newValue) ) {
+                        it2->setValueRetCode = setChangeValue<std::string>(knobUI, it2->dimension, newValue, it2->time, redoAtTime, _reason);
                     }
                 } else {
                     assert(false);
-                }
-                if (!firstRedoCalled && !it2->setKeyFrame) {
-                    it2->time = knob->getCurrentTime();
                 }
             }
         }
