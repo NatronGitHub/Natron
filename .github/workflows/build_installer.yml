@@ -4,12 +4,14 @@ name: Build Installer
 # compressed in it), and the portable zip, which users unzip and run in place (its files at its
 # root, no Setup.exe in it). Built weekly (Sunday, on the default branch), on demand, and for
 # release tags; never on pull requests. On pre-release tags, both and the test results are
-# attached to the GitHub pre-release (the release job). The weekly run is never
-# skipped, even if the branch didn't change: MSYS2 (setup-msys2 with update: true) is a rolling
-# toolchain. Every run uses the package repository pinned by
-# tools/MINGW-packages/windows_pacman_repo_version.txt (natron_package_repo-<version>.zip on the
-# windows-mingw-package-repo release) and fails at once if that zip isn't published; a manual run
-# can use the artifact of a "Build pacman repo" run instead (pacman_repo_run_id).
+# attached to the GitHub pre-release (the release job). On RB-2.6, the weekly and on-demand runs
+# whose packages and Natron-Tests passed replace the Windows assets of the rolling natron_testing
+# pre-release (the natron_testing job). The weekly run is never skipped, even if the branch
+# didn't change: MSYS2 (setup-msys2 with update: true) is a rolling toolchain. Every run uses the
+# package repository pinned by tools/MINGW-packages/windows_pacman_repo_version.txt
+# (natron_package_repo-<version>.zip on the windows-mingw-package-repo release) and fails at once
+# if that zip isn't published; a manual run can use the artifact of a "Build pacman repo" run
+# instead (pacman_repo_run_id).
 # Natron-Tests run in the natron-tests job, on a fresh runner, against the Natron of the zip,
 # unzipped there (#1959); win-installer installs, upgrades, runs and uninstalls Setup.exe.
 # GPL only: COMMERCIAL (non-GPL) builds are never made in CI, weekly builds or releases, only by hand
@@ -647,3 +649,64 @@ jobs:
           ls -l assets
           shopt -s nullglob
           .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" assets/*-Setup.exe assets/*.zip assets/*-tests.txt assets/*-tests-summary.txt
+
+  # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
+  # Windows assets of the rolling natron_testing pre-release under stable names
+  # (attach_to_prerelease.sh -r; see "The natron_testing pre-release" in
+  # Documentation/source/maintainers/github-builds.rst), per architecture that was built:
+  # Natron-<branch>-Windows-<arch>-Setup.exe and .zip, each with its .sha256, -commit.txt, and
+  # their Natron-Tests results, -tests-summary.txt, -tests.txt and -tests-failures.zip (with its
+  # .sha256). A package is published only if its tests passed, and always with its test results,
+  # so that the results on the release are those of the package there. As in linux_packages.yml,
+  # all or nothing: the result of a matrix job is success only if every architecture succeeded
+  # (built, installed with Setup.exe, Natron-Tests finished with no unexpected pass; other
+  # failures are only warnings, see "Check the Natron-Tests results", and are listed in
+  # -tests.txt), with Natron-Tests master (not a natron_tests_ref under test). The release notes
+  # are never changed.
+  natron_testing:
+    name: Publish to natron_testing
+    needs: [win-installer, natron-tests]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.win-installer.result == 'success' && needs.natron-tests.result == 'success' }}
+    runs-on: ubuntu-24.04
+    # one natron_testing publish of this workflow at a time (never a group shared with the other
+    # package workflows, which publish other assets)
+    concurrency:
+      group: natron_testing-${{ github.workflow }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          # as the release job: the zips, the installers and the test results, not compare-*
+          pattern: Natron-*-Windows-*
+          path: assets
+          merge-multiple: true
+      - name: Replace the natron_testing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l assets
+          shopt -s nullglob
+          n=0
+          for arch in x86_64 arm64; do
+            zips=(assets/Natron-*-Windows-"$arch".zip)
+            [ ${#zips[@]} != 0 ] || continue
+            [ ${#zips[@]} = 1 ] || { echo "Error: ${#zips[@]} portable zips for $arch"; exit 1; }
+            build=$(basename "${zips[0]}" .zip)
+            for f in "assets/$build-Setup.exe" "assets/$build-tests-summary.txt" "assets/$build-tests.txt"; do
+              [ -f "$f" ] || { echo "Error: no $f"; exit 1; }
+            done
+            failures=()
+            [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+            .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-Windows-$arch" natron_testing \
+              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"
+            n=$((n + 1))
+          done
+          [ $n != 0 ] || { echo "Error: no portable zip"; exit 1; }

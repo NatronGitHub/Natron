@@ -18,9 +18,10 @@ name: Linux packages
 # Weekly (Sunday), on demand, and on pre-release tags (v2.6.0-rc1, -beta1, -alpha.1, ...), whose release gets the
 # archives and the test results; never on pull requests. The archives and the test results are
 # kept 14 days as workflow artifacts. On RB-2.6, the weekly and on-demand runs whose packages and
-# Natron-Tests all passed also replace the archives of the rolling natron_testing pre-release, for
-# the plug-ins' CI (#1925, see the natron_testing job). Never skipped: the plug-ins are built from their moving
-# branches (Global/plugin-branches.sh). GPL only (no COMMERCIAL build, see tools/jenkins/README.md).
+# Natron-Tests all passed also replace the archives and their test results on the rolling
+# natron_testing pre-release, for the plug-ins' CI and the testers (#1925, see the natron_testing
+# job). Never skipped: the plug-ins are built from their moving branches
+# (Global/plugin-branches.sh). GPL only (no COMMERCIAL build, see tools/jenkins/README.md).
 on:
   workflow_dispatch:
     inputs:
@@ -416,56 +417,69 @@ jobs:
         .github/workflows/attach_to_prerelease.sh "$GITHUB_REF_NAME" dist/*.tar.xz dist/*-tests.txt dist/*-tests-summary.txt dist/*-unit_tests_failures.zip
 
   # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
-  # assets of the rolling public pre-release natron_testing, which the plug-in repositories' CI
-  # downloads without a token (#1925; Documentation/source/devel/guitesting.rst):
-  # Natron-RB-2.6-Linux-<arch>.tar.xz (the portable archive, renamed), natron_testing-commit.txt
-  # (the Natron commit they were built from, whose Tests/gui/natronheadless.py and natrontest.py
-  # the plug-in tests use) and Natron-RB-2.6-Linux-<arch>-commits.txt (the commits of Natron and of
-  # the bundled plug-ins, per arch: the plug-ins are built from moving branches). The release and its tag are created at the first run; later runs only
-  # replace the assets (the tag doesn't move: the commit is in natron_testing-commit.txt).
+  # Linux assets of the rolling public pre-release natron_testing, which the plug-in repositories'
+  # CI downloads without a token (#1925; Documentation/source/devel/guitesting.rst), under stable
+  # names (attach_to_prerelease.sh -r), per arch: Natron-<branch>-Linux-<arch>.tar.xz (the
+  # portable archive) with its .sha256 and -commit.txt, -commits.txt (the commits of Natron and of
+  # the bundled plug-ins: the plug-ins are built from moving branches), and the Natron-Tests
+  # results of the Rocky Linux 9 test job: -tests-summary.txt, -tests.txt and -tests-failures.zip
+  # (with its .sha256). Then natron_testing-commit.txt (the Natron commit they were built from,
+  # whose Tests/gui/natronheadless.py and natrontest.py the plug-in tests use), last, once the
+  # archives are in place. The release and its tag are created at the first run; later runs only
+  # replace these assets (the tag doesn't move: the commit is in natron_testing-commit.txt), never
+  # the release notes, which are maintained by hand. The other package workflows
+  # (macos_x86_64.yml, build_installer.yml) publish theirs the same way.
   natron_testing:
     needs: [package, test, test_latest]
     # all or nothing, so that both archives match natron_testing-commit.txt: the result of a matrix
     # job is success only if every arch succeeded (package: built and checked, test and
     # test_latest: Natron-Tests passed on Rocky Linux 9 and on the latest Ubuntu, known failures
     # excepted; the plug-ins' CI runs on recent Ubuntu runners), with Natron-Tests master (not a
-    # natron_tests_ref under test)
+    # natron_tests_ref under test). A package is published only if its tests passed, and always
+    # with its test results, so that the results on the release are those of the package there.
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.package.result == 'success' && needs.test.result == 'success' && needs.test_latest.result == 'success' }}
     runs-on: ubuntu-24.04
+    # one natron_testing publish of this workflow at a time (never a group shared with the other
+    # package workflows, which publish other assets)
+    concurrency:
+      group: natron_testing-${{ github.workflow }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: .github/workflows/attach_to_prerelease.sh
+        sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v4
       with:
-        name: Natron-Linux-x86_64
-        path: dist/x86_64
-    - uses: actions/download-artifact@v4
-      with:
-        name: Natron-Linux-aarch64
-        path: dist/aarch64
+        pattern: Natron-Linux-*
+        path: dist
     - name: Replace the natron_testing assets
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GH_REPO: ${{ github.repository }}
       run: |
-        assets=()
         for arch in x86_64 aarch64; do
-            src=(dist/"$arch"/*.tar.xz)
-            [ ${#src[@]} = 1 ] && [ -f "${src[0]}" ] || { echo "Error: expected one archive in dist/$arch"; ls -l "dist/$arch"; exit 1; }
-            dst="dist/Natron-$GITHUB_REF_NAME-Linux-$arch.tar.xz"
-            mv "${src[0]}" "$dst"
-            assets+=("$dst")
-            commits=(dist/"$arch"/*-commits.txt)
-            [ ${#commits[@]} = 1 ] && [ -f "${commits[0]}" ] || { echo "Error: expected one commits file in dist/$arch"; ls -l "dist/$arch"; exit 1; }
-            dst="dist/Natron-$GITHUB_REF_NAME-Linux-$arch-commits.txt"
-            mv "${commits[0]}" "$dst"
-            assets+=("$dst")
+            src=(dist/Natron-Linux-"$arch"/*-no-installer.tar.xz)
+            [ ${#src[@]} = 1 ] && [ -f "${src[0]}" ] || { echo "Error: expected one archive in dist/Natron-Linux-$arch"; ls -l "dist/Natron-Linux-$arch"; exit 1; }
+            # the name of the build, as natron-test.sh names the test results
+            build=$(basename "${src[0]}" -no-installer.tar.xz)
+            mv "${src[0]}" "dist/$build.tar.xz"
+            commits=(dist/Natron-Linux-"$arch"/*-commits.txt)
+            [ ${#commits[@]} = 1 ] && [ -f "${commits[0]}" ] || { echo "Error: expected one commits file in dist/Natron-Linux-$arch"; ls -l "dist/Natron-Linux-$arch"; exit 1; }
+            mv "${commits[0]}" "dist/$build-commits.txt"
+            results=dist/Natron-Linux-$arch-tests
+            for f in "$results/$build-tests-summary.txt" "$results/$build-tests.txt"; do
+                [ -f "$f" ] || { echo "Error: no $f"; ls -l "$results"; exit 1; }
+            done
+            failures=()
+            [ ! -f "$results/$build-unit_tests_failures.zip" ] || failures=("$results/$build-unit_tests_failures.zip")
+            .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-Linux-$arch" natron_testing \
+                "dist/$build.tar.xz" "dist/$build-commits.txt" \
+                "$results/$build-tests-summary.txt" "$results/$build-tests.txt" "${failures[@]}"
         done
         # first and only line: the Natron commit (the per-arch commits files also have it)
         echo "$GITHUB_SHA" > dist/natron_testing-commit.txt
-        ls -l "${assets[@]}" dist/natron_testing-commit.txt
-        gh release view natron_testing > /dev/null 2>&1 ||
-            gh release create natron_testing --prerelease --target "$GITHUB_SHA" \
-                --title "Natron $GITHUB_REF_NAME builds for automated testing" \
-                --notes "Rolling builds of Natron $GITHUB_REF_NAME for the plug-ins' CI, not releases: the Linux portable archives, replaced by the weekly and on-demand runs of the Linux packages workflow (.github/workflows/linux_packages.yml) whose packages and Natron-Tests passed. natron_testing-commit.txt is the Natron commit they were built from (the natron_testing tag doesn't move), and Natron-$GITHUB_REF_NAME-Linux-<arch>-commits.txt the commits of Natron and of the bundled plug-ins. See \"Testing plug-ins with a Natron build\" in Documentation/source/devel/guitesting.rst."
-        gh release upload natron_testing --clobber "${assets[@]}" dist/natron_testing-commit.txt
+        .github/workflows/attach_to_prerelease.sh natron_testing dist/natron_testing-commit.txt
