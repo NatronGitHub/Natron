@@ -781,8 +781,8 @@ newShape(const RotoContextPtr& ctx,
 
 // A shape or a stroke needs internal nodes (RotoDrawableItem::createNodes()), whose creation throws if it fails: a C++
 // exception must not go through the Python interpreter, which it leaves broken ("SystemError: unknown opcode",
-// then a hang or a crash, #1828). Print the error and return null (None), as App.createNode() does (a Python
-// exception set with PyErr_SetString() doesn't reach the script: the binding of these functions returns None).
+// then a hang or a crash, #1828). Print the error and return null (None), as App.createNode() does: the Python
+// reference documents None (Roto.rst), not an exception.
 template <typename MakeShape>
 static auto
 makeShape(const RotoContextPtr& context,
@@ -797,8 +797,9 @@ makeShape(const RotoContextPtr& context,
         error = "Unknown error while creating the shape";
     }
     NodePtr node = context->getNode();
-    if (node) {
-        node->getApp()->appendPlainTextToScriptEditor(error);
+    AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+    if (app) {
+        app->appendPlainTextToScriptEditor(error);
     }
 
     return decltype( make() )();

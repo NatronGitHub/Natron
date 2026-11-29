@@ -61,8 +61,6 @@ import tempfile
 import natronrunner
 
 BINARY_MAGIC = b"\x01\x16serialization::archive"
-# The first or second line of a Python project (NATRON_PROJECT_PYTHON_MAGIC)
-PYTHON_MAGIC = b"# Natron Project"
 # Given to the -t prompt, which must not start after convert_and_quit()
 PROMPT_STDIN = 'import sys; sys.stdout.write("PROMPT STARTED\\n")\n'
 PROMPT_MARKER = "PROMPT STARTED"
@@ -221,7 +219,7 @@ def file_format(path):
         return "binary"
     if head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<?xml"):
         return "text"
-    if PYTHON_MAGIC in [line.strip() for line in head.splitlines()[:2]]:
+    if natronrunner.is_python_project(path):
         return "python"
     return None
 

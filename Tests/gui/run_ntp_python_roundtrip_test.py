@@ -79,8 +79,6 @@ import run_project_python_test
 TIMEOUT = 600  # seconds, for each run of NatronRenderer (BayMax takes the longest)
 DATA_DIR = os.path.join(os.path.dirname(natronrunner.HERE), "data")
 DEFAULT_ALLOWLIST = os.path.join(natronrunner.HERE, "ntp_python_roundtrip_allowlist.txt")
-# The first or second line of a Python project (NATRON_PROJECT_PYTHON_MAGIC)
-PYTHON_MAGIC = b"# Natron Project"
 # The difference of a project whose Python project doesn't load (step 3)
 LOAD_FAILURE_PATH = "/(PythonProjectLoad)"
 # The exit status of SAVE when the project loaded with errors
@@ -447,12 +445,6 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
             os.remove(python_file)
 
 
-def _is_python_project(path):
-    """True if path is a Python project (not a script that makes one)."""
-    with open(path, "rb") as f:
-        return any(line.strip() == PYTHON_MAGIC for line in f.read(256).splitlines()[:2])
-
-
 def _builtin_corpus(renderer, env, tmp_dir):
     """Builds the project of run_project_python_test.py; returns the built-in corpus.
 
@@ -467,7 +459,7 @@ def _builtin_corpus(renderer, env, tmp_dir):
     corpus = [(files["textntp"], "ProjectPythonTest.ntp", False), (files["first"], "ProjectPythonTest.py", False)]
     for name in sorted(os.listdir(DATA_DIR)):
         path = os.path.join(DATA_DIR, name)
-        if name.endswith(".ntp") or (name.endswith(".py") and _is_python_project(path)):
+        if name.endswith(".ntp") or (name.endswith(".py") and natronrunner.is_python_project(path)):
             corpus.append((path, "Tests/data/" + name, False))
     return corpus
 
