@@ -43,9 +43,6 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/EngineFwd.h"
 
 #include "Gui/SerializableWindow.h"
-#ifdef __NATRON_WIN32__
-#include "Gui/FileTypeMainWindow_win.h"
-#endif
 #include "Gui/RegisteredTabs.h"
 #include "Gui/GuiFwd.h"
 
@@ -57,12 +54,8 @@ NATRON_NAMESPACE_ENTER
 struct GuiPrivate;
 
 class Gui
-#ifndef __NATRON_WIN32__
     : public QMainWindow
-#else
-    : public DocumentWindow
-#endif
-      , public SerializableWindow
+    , public SerializableWindow
 {
 GCC_DIAG_SUGGEST_OVERRIDE_OFF
     Q_OBJECT
@@ -488,13 +481,6 @@ public:
 
     RenderStatsDialog* getRenderStatsDialog() const;
     RenderStatsDialog* getOrCreateRenderStatsDialog();
-
-#ifdef __NATRON_WIN32__
-    /**
-     * @param filePath file that was selected in the explorer
-     */
-    virtual void ddeOpenFile(const QString& filePath) OVERRIDE FINAL;
-#endif
 
 
     AppInstancePtr createNewProject();

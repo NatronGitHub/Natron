@@ -685,6 +685,11 @@ TabWidget::closePane()
     if (container) {
         closeSplitterAndMoveOtherSplitToParent(container);
     }
+
+    // Give up the name and remove the app.<name> variable: a closed pane may stay alive (FloatingWidget
+    // orphans its pane instead of deleting it), and Gui::getAvailablePaneName() gives the name to the
+    // next pane. Last: moving the tabs above needs the name.
+    setObjectName_mt_safe( QString() );
 } // closePane
 
 void
@@ -1996,6 +2001,9 @@ TabWidget::setObjectName_mt_safe(const QString & str)
         return;
     }
     std::string oldName = objectName_mt_safe().toStdString();
+    if ( strs.empty() && oldName.empty() ) {
+        return; // a closed pane (closePane() runs twice for a floating one): nothing to do
+    }
     {
         QMutexLocker l(&_imp->tabWidgetStateMutex);
 
@@ -2013,7 +2021,9 @@ TabWidget::setObjectName_mt_safe(const QString & str)
         ss << "if hasattr(" << appID << ", '"  << oldName << "'):\n";
         ss << "    del " << appID << "." << oldName << "\n";
     }
-    ss << appID << "." << strs << " = " << appID << ".getTabWidget('" << strs << "')\n";
+    if ( !strs.empty() ) { // an empty name: the pane is closed (closePane(), Gui::wipeLayout()), no variable
+        ss << appID << "." << strs << " = " << appID << ".getTabWidget('" << strs << "')\n";
+    }
 
     std::string script = ss.str();
     std::string err;

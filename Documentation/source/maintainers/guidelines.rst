@@ -299,13 +299,24 @@ The process, for every pull request, code or documentation:
 1. **Open it as a draft.** Drafts run no CI. A reproduction that must run on
    CI on its own goes into a separate draft marked "[do not merge]", which is
    never marked ready.
-2. **Two independent reviewers** review the draft. The author fixes the
-   findings and the reviewers review again, until both say "merge" (see
-   `Reviews`_).
-3. **Rebase it on the latest base branch** (RB-2.6 for Natron, ``master``
-   for the openfx repositories) and force-push with lease (the pull request's
-   branch only), then mark it ready: marking it ready runs CI on the rebased
-   head. If that run fails, the pull request goes back to draft (step 5).
+2. **Two independent reviewers** review the branch locally, and a third
+   reconciles. The author fixes the findings locally and the reviewers review
+   again, until all say "merge" on the same head (see `Reviews`_).
+3. **Rebase, test and push once.** Rebase it on the latest base branch
+   (RB-2.6 for Natron, ``master`` for the openfx repositories), run the
+   affected tests locally on the rebased head (see `CI and packages`_), and
+   push all the changes of the review cycle in one push (force-push with
+   lease, on the pull request's branch only). If the rebase resolved a
+   conflict, the reviewers review the rebased head again; a rebase without
+   conflicts keeps their verdicts, which then apply to the rebased head. Post
+   the final reconciled review, which names the pushed sha (see `Reviews`_).
+   If the push started a workflow run on the draft (skipped), wait until it
+   has finished, then mark the pull request ready, which runs CI on the
+   rebased head. Check that a real (not skipped) CI run started; if not, undo
+   "ready" and mark it ready once more.
+   *Why: a "ready" run started seconds after a push is cancelled by the
+   push's skipped draft run.* If CI fails, the pull request goes back to
+   draft (step 5).
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes:** the maintainer reviews it. **Only after the maintainer's
    approval** is it merged, and only when the reviewers say "merge" on the
@@ -370,7 +381,7 @@ Descriptions and the CHANGELOG
   problem in terms of what users see, what changes, what was tested, and what
   the maintainer must decide or check. Link issues instead of restating them;
   no outside context ("as discussed"). Everything else (file:line details,
-  alternatives, full test matrices, guideline citations, review rounds) goes
+  alternatives, full test matrices, guideline citations) goes
   in a collapsed ``<details>`` block.
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
@@ -388,35 +399,58 @@ Descriptions and the CHANGELOG
 Reviews
 -------
 
-- **Each review round is posted on the pull request**, as a GitHub review with
-  state *Comment* (the maintainer's account can't approve its own pull
-  requests): one short summary per reviewer and round ("Reviewer A, round N,
-  at <sha>: merge / merge after fixes / changes needed", at most three lines of
-  blocking findings, the rest in ``<details>`` with the guideline links), and
-  comments on the lines each finding is about.
-- **The author answers each finding** with the commit that fixes it, or the
-  reason it stays as is. A thread answered with its fixing commit is
-  **resolved by the author**, so that only the open findings stay unresolved;
-  a reviewer who finds the fix incomplete reopens it. A **declined** finding
-  (answered with the reason it stays as is) stays open, for the reviewer or
-  the maintainer to resolve.
-- **No duplicate line comments.** Before posting a line comment, read the
-  comments already on the pull request. If one on the same lines makes the
-  finding, reply in that thread ("Reviewer B: agreed; also …") instead, or edit
-  your own earlier comment when your finding changed. A re-review round reuses
-  its earlier threads.
-- **Reconcile after each round.** Reviewers review independently and in
-  parallel; then each reads the other reviewers' reviews of that round.
-  Duplicate threads on the same finding are merged (the later one becomes a
-  one-line "Same as …" pointer, and the author answers once). In the others'
-  threads, each reviewer says briefly whether it agrees, disagrees (with a
-  reason) or has something to add, and may then change its verdict. The round
-  ends when every reviewer has done this.
-- **Week-review pull requests get a third reviewer.** A week-review pull
-  request is a cleanup from reviewing a past period's code (duplication,
-  over-engineering, clarity, readability), with the bugs found on the way. It
-  merges only when all three reviewers say "merge". Reviewer C reviews
-  correctness only, commit by commit, after reading the other reviews:
+- **The review cycle runs locally.** Reviewers review the branch
+  independently, and write their findings (a verdict line "Reviewer A, round
+  N, at <sha>: merge / merge after fixes / changes needed", then each finding
+  with file:line and the guideline links) in local review files, one per
+  reviewer and round, not on GitHub. The author fixes locally and answers
+  each finding with the commit that fixes it, or the reason it stays as is.
+  *Why: posting every round on GitHub hits GitHub's limits on new comments and
+  buries the maintainer in notifications.*
+- **Reconcile after each round.** Each reviewer then reads the other
+  reviewers' findings and the author's answers, says briefly whether it
+  agrees, disagrees (with a reason) or has something to add, and may change
+  its verdict. The cycle ends when every reviewer, Reviewer C included, says
+  "merge" on the same head.
+- **Every fix is reviewed.** Every fix commit, including small follow-ups made
+  after the reviewers' last verdict, is reviewed by Reviewers A and B, and a
+  third reviewer, Reviewer C, then reconciles: reads the other reviewers'
+  findings and the author's answers, checks each fix and gives the final
+  verdict. A pull request is never marked ready on a head that its reviewers
+  have not reviewed (a rebase without conflicts excepted).
+- **One push, one comment per cycle.** All the changes of a cycle go up in one
+  push, and the cycle ends with one pull-request comment titled **"Final
+  reconciled review at <sha>"** (the pushed sha): one line per reviewer with
+  its final verdict and the sha it reviewed, the findings fixed (with their
+  commits) and declined (with the reason), and the maintainer's open decisions
+  (in a short ``<details>`` at most). It is a plain comment, or a review with
+  state *Comment* (never Approve or Request changes) when it needs line
+  comments, which go only where a reader of the code needs one (an open
+  decision, a declined finding). Nothing else is posted, apart from the
+  answers in existing threads (see Threads below): no per-round reviews, no
+  "agreed" replies. Only the person coordinating the reviews posts, one post
+  at a time and at least 10 seconds apart; when GitHub refuses a post (its
+  rate limit), retry a few times, spaced out, then tell the maintainer. Every
+  pull request gets this comment before it is marked ready; a later cycle
+  (after CI or the maintainer's review) ends the same way.
+- **Threads:** the author resolves a thread answered with its fixing commit; a
+  **declined** finding stays open, for the reviewer or the maintainer to
+  resolve. Before posting a line comment, read the existing ones and reply in
+  the existing thread instead of duplicating it. Answer the maintainer's and
+  external comments once, all together, with the cycle's push. When a
+  reviewer finds a fix incomplete, its thread is reopened with the next
+  cycle's post.
+- **Unresolved findings become issues.** A bug or a question that a pull
+  request or its review finds and does not resolve itself (a declined
+  finding, a pre-existing bug, an open decision) becomes an issue: labelled
+  ``type:bug`` for a bug, ``decision-needed`` for anything that needs the
+  maintainer's input (a question or a decision); the final reconciled review
+  links it.
+- **On week-review pull requests, Reviewer C also reviews correctness.** A
+  week-review pull request is a cleanup from reviewing a past period's code
+  (duplication, over-engineering, clarity, readability), with the bugs found
+  on the way. There, Reviewer C does a correctness review, commit by
+  commit, after reading the other reviews:
 
   - every refactor keeps the behaviour exactly (arguments, defaults, edge
     cases, which copy won where copies had drifted, errors, side effects,
@@ -429,11 +463,15 @@ Reviews
   - on a pull request that is already merged: a comment, and the real bugs
     become a fix pull request.
 
-  The maintainer may also ask for a third reviewer on any other pull request.
-- **External pull requests and issues get two independent reviewers too.**
+  The maintainer may also ask for this correctness review on any other pull
+  request.
+- **External pull requests are reviewed the same way; an issue gets two
+  independent reviewers.**
   For an issue: is the bug real and reproduced, what is the root cause, its
-  priority, and does it block a release. Their combined findings go to the
-  contributor as one concise comment, posted once the maintainer approves it;
+  priority, and does it block a release. For an external pull request or an
+  issue, the combined findings go to the contributor as one concise comment
+  (for a pull request, the final reconciled review), posted once the
+  maintainer approves it;
   a pull request that needs changes goes back to draft until it is updated.
 
 Issues

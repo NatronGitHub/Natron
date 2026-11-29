@@ -108,7 +108,6 @@ SOURCES += \
     EditExpressionDialog.cpp \
     EditScriptDialog.cpp \
     ExportGroupTemplateDialog.cpp \
-    FileTypeMainWindow_win.cpp \
     FloatingWidget.cpp \
     GroupBoxLabel.cpp \
     Gui.cpp \
@@ -260,7 +259,6 @@ HEADERS += \
     EditExpressionDialog.h \
     EditScriptDialog.h \
     ExportGroupTemplateDialog.h \
-    FileTypeMainWindow_win.h \
     FloatingWidget.h \
     GroupBoxLabel.h \
     Gui.h \
