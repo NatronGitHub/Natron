@@ -189,6 +189,48 @@ Node::getOutputsWithGroupRedirection(NodesList& outputs) const
     }
 }
 
+void
+Node::getInputRelatedDataOutputs(NodesList& outputs) const
+{
+    // The cases of applyNodeRedirectionsDownstream(), one hop at a time: the walks visit the Group, Input and Output
+    // nodes that it jumps over (#2100).
+    NodeGroup* isGrp = isEffectGroup();
+    if (isGrp) {
+        std::vector<NodePtr> inputs;
+        isGrp->getInputs(&inputs, false);
+        outputs.insert( outputs.end(), inputs.begin(), inputs.end() );
+
+        return;
+    }
+    NodePtr container; // the node whose outputs are the outputs of this one
+    if ( dynamic_cast<GroupOutput*>( _imp->effect.get() ) ) {
+        NodeCollectionPtr collection = getGroup();
+        NodeGroup* group = dynamic_cast<NodeGroup*>( collection.get() );
+        if (group) {
+            container = group->getNode();
+            if (!container) {
+                return;
+            }
+        }
+    } else {
+        PrecompNodePtr isInPrecomp = isPartOfPrecomp();
+        if ( isInPrecomp && (isInPrecomp->getOutputNode().get() == this) ) {
+            container = isInPrecomp->getNode();
+        }
+    }
+    NodesWList containerOutputs;
+    if (container) {
+        container->getOutputs_mt_safe(containerOutputs);
+    } else {
+        getOutputs_mt_safe(containerOutputs);
+    }
+    for (NodesWList::const_iterator it = containerOutputs.begin(); it != containerOutputs.end(); ++it) {
+        NodePtr output = it->lock();
+        if (output) {
+            outputs.push_back(output);
+        }
+    }
+}
 
 NodePtr
 Node::getInput(int index) const

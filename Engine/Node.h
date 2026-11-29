@@ -1464,6 +1464,15 @@ private:
 
     void refreshInputRelatedDataRecursiveInternal(InputRelatedDataRefresh& refresh);
 
+    // The nodes that the walks of the input-related data (markInputRelatedDataDirtyRecursive(),
+    // refreshInputRelatedDataRecursiveInternal()) visit after this one: its outputs, one node at a time. Unlike
+    // getOutputsWithGroupRedirection(), they don't jump over the containers: from a Group node, its Input nodes; from
+    // an Output node (or the output node of a Precomp), the outputs of its Group (or Precomp) node; else the outputs
+    // of this node, Group nodes included (#2100). The outputs of a Group node are not listed: their data depends on
+    // the inputs of the Group only through its Input nodes, so a Group without Input nodes, or whose Input nodes lead
+    // to nothing, doesn't reach them, which is correct.
+    void getInputRelatedDataOutputs(NodesList& outputs) const;
+
     void refreshInputRelatedDataRecursive();
 
     void refreshAllInputRelatedData(bool canChangeValues);
