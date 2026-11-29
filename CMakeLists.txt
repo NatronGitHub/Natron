@@ -544,12 +544,17 @@ set(OFX_SUPPORTS_OPENGLRENDER ON)
 set(OFX_SUPPORTS_MULTITHREAD ON)
 set(OFX_SUPPORTS_DIALOG ON)
 set(OFX_SUPPORTS_PARAMETRIC ON)
+# openfx::HostSupportOpenGL (target OfxHostOpenGL, libs/OpenFX/HostSupport/src/opengl): offscreen
+# OpenGL contexts (CGL, WGL, EGL, GLX), textures and renders (#1984). EGL, libGL and libX11 are
+# loaded at run time; HostSupport/HostSupport.pro builds the same sources.
+set(OFX_HOSTSUPPORT_OPENGL ON)
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
 add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)
 target_sources(OfxHost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extensions/ofxhParametricParam.cpp)
 target_include_directories(OfxHost PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extensions>)
 add_library(HostSupport ALIAS OfxHost)
+add_library(HostSupportOpenGL ALIAS OfxHostOpenGL)
 
 # Release flavour, read by Global/Macros.h. Set after the bundled libs and
 # HostSupport so that changing the build number does not rebuild them.

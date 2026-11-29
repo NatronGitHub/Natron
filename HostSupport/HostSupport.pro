@@ -85,6 +85,27 @@ SOURCES += \
     ../libs/OpenFX/HostSupport/src/ofxhUtilities.cpp \
     ../libs/OpenFX_extensions/ofxhParametricParam.cpp
 
+# openfx::HostSupportOpenGL (CMake: OFX_HOSTSUPPORT_OPENGL, target OfxHostOpenGL): offscreen OpenGL
+# contexts (CGL, WGL, EGL, GLX), textures and renders (#1984). It is built into this library:
+# EGL, libGL and libX11 are loaded at run time; the OpenGL framework (macOS) and opengl32 and
+# gdi32 (Windows) are linked by global.pri. These lists must match openfx's HostSupport/src/opengl (and src/ for the core
+# sources above): tools/utils/checkQmakeSources.py checks it.
+SOURCES += \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLCGL.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLContext.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLEGL.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLGLX.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLRender.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLTexture.cpp \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLWGL.cpp
+
+HEADERS += \
+    ../libs/OpenFX/HostSupport/include/ofxhOpenGLContext.h \
+    ../libs/OpenFX/HostSupport/include/ofxhOpenGLRender.h \
+    ../libs/OpenFX/HostSupport/include/ofxhOpenGLTexture.h \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLFunctions.h \
+    ../libs/OpenFX/HostSupport/src/opengl/ofxhOpenGLX11.h
+
 HEADERS += \
     ../libs/OpenFX/HostSupport/include/ofxhArchDirs.h \
     ../libs/OpenFX/HostSupport/include/ofxhBinary.h \
@@ -103,6 +124,7 @@ HEADERS += \
     ../libs/OpenFX/HostSupport/include/ofxhTimeLine.h \
     ../libs/OpenFX/HostSupport/include/ofxhUtilities.h \
     ../libs/OpenFX/HostSupport/include/ofxhXml.h \
+    ../libs/OpenFX/HostSupport/src/gpu/ofxhGPUSupport.h \
     ../libs/OpenFX/include/ofx-native-v1.5_aces-v1.3_ocio-v2.3.h \
     ../libs/OpenFX/include/ofxColour.h \
     ../libs/OpenFX/include/ofxCore.h \
