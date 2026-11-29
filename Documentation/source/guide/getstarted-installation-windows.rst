@@ -16,33 +16,39 @@ Download
 --------
 
 Go to https://natrongithub.github.io/#download and download the latest version
-for Windows. It is a ZIP file, ``Natron-<version>-Windows-x86_64.zip``.
+for Windows. There are two downloads; choose one:
 
-Extract the ZIP file: right-click it in File Explorer and select *Extract
-All…*. This creates a folder that holds another folder with the same name,
-``Natron-<version>-Windows-x86_64``. That inner folder holds a copy of Natron
-that is ready to run, and its installer, ``Setup.exe``.
+- **Installer (Setup.exe):** ``Natron-<version>-Windows-x86_64-Setup.exe``.
+  It installs Natron, adds it to the Start menu, makes it open Natron project
+  files (``.ntp``), and can uninstall it. Choose this one if you are not sure.
+- **Portable zip:** ``Natron-<version>-Windows-x86_64.zip``. You unzip it and
+  run Natron where it is, without installing anything: to try a new version
+  next to the installed one, or on a computer where you can't install
+  software.
 
-Always extract the ZIP file first. Don't start ``Setup.exe`` from inside the
-ZIP file: the installer copies Natron from the folder next to it.
+The ARM64 files (``Natron-<version>-Windows-arm64-Setup.exe`` and
+``Natron-<version>-Windows-arm64.zip``), for Windows on Arm, are a preview.
 
-Windows may show a *Windows protected your PC* warning when you start
-``Setup.exe`` or Natron for the first time, because the Natron programs are
-not signed. Click *More info*, then *Run anyway*.
+Windows may show a *Windows protected your PC* warning the first time you start
+``Setup.exe`` or Natron, because the Natron programs are not signed. Click
+*More info*, then *Run anyway*.
+
+Natron and its plug-ins are licensed under the GNU GPL version 2 or later.
+Help → About lists the licenses of all the components included in Natron.
+
+Installer (Setup.exe)
+---------------------
 
 Install
--------
+~~~~~~~
 
-Double-click ``Setup.exe`` in the extracted folder. The installer asks a few
-questions:
+Double-click the downloaded ``Setup.exe``. The installer asks a few questions:
 
 #. **For all users or only for you.** Installing for all users needs
    administrator rights, and Natron goes to ``C:\Program Files\Natron``.
    Installing only for you puts Natron in your user folder
    (``%LOCALAPPDATA%\Programs\Natron``).
-#. **The license.** Natron and its plug-ins are licensed under the GNU GPL
-   version 2 or later. Help → About lists the licenses of all the components
-   included in Natron.
+#. **The license.**
 #. **The installation folder.** Keep the default.
 #. **The components.** Natron and the OpenFX IO and Misc plug-ins are always
    installed. The PyPlugs, the OpenColorIO configurations, and the CImg,
@@ -53,42 +59,13 @@ questions:
    Natron (see `Software OpenGL`_).
 #. **The Start menu folder,** and whether to add a desktop icon.
 
-The installer also makes Natron open Natron project files (``.ntp``). At the
-end, it can start Natron. Later, start Natron from the Start menu, or from the
-desktop icon.
-
-When the installation is complete, you can delete the ZIP file and the
-extracted folder.
-
-Run without installing
-----------------------
-
-Natron also runs straight from the extracted folder: double-click
-``bin\Natron.exe``. Use this to try a new version next to the installed one,
-or on a computer where you can't install software. This copy adds no Start
-menu entry, and double-clicking a ``.ntp`` file doesn't start it. It uses the
-same settings as the installed Natron (see `Your files`_). To remove it,
-delete the folder.
-
-Your files
-----------
-
-Natron keeps your files outside its installation folder, and all the copies of
-Natron that you run share them:
-
-* the settings, in the registry key ``HKEY_CURRENT_USER\Software\INRIA\Natron``;
-* the disk cache, in ``%LOCALAPPDATA%\INRIA\Natron\cache``, unless you chose
-  another folder in Edit → Preferences → Caching;
-* the auto-saved projects, in ``%LOCALAPPDATA%\INRIA\Natron\Autosaves``;
-* your Python scripts and PyPlugs, in ``C:\Users\<username>\.Natron`` (see
-  :ref:`natronPath`).
-
-Keep the OpenFX plug-ins that you add yourself outside the Natron folder: put
-them in ``C:\Program Files\Common Files\OFX\Plugins``, or add their folder in
-Edit → Preferences → Plug-ins → *OpenFX plug-ins search path*.
+The installer also makes Natron open Natron project files (``.ntp``), with
+Natron's project icon. At the end, it can start Natron. Later, start Natron
+from the Start menu, or from the desktop icon. You can delete ``Setup.exe``
+once Natron is installed.
 
 Update
-------
+~~~~~~
 
 To update Natron, run ``Setup.exe`` of the new version in the same way. If
 Natron is already installed, the installer doesn't ask for a folder: it
@@ -112,15 +89,89 @@ one, select *Open with → Choose another app*, select Natron, then select
 *Always*.
 
 Uninstall
----------
+~~~~~~~~~
 
 To uninstall Natron, open *Settings → Apps → Installed apps* (*Apps &
 features* on Windows 10), select Natron, and select *Uninstall*. You can also
 use the *Uninstall Natron* shortcut in the Natron folder of the Start menu.
 Then delete the Natron folder, if it is still there.
 
-Uninstalling doesn't remove your files (see `Your files`_): delete them too
-if you don't need them any more.
+Portable zip
+------------
+
+Run
+~~~
+
+#. Extract the ZIP file: right-click it in File Explorer and select *Extract
+   All…*. This creates one folder, named after the ZIP file
+   (``Natron-<version>-Windows-x86_64``): that folder is Natron. Always
+   extract the ZIP file first: Natron doesn't run from inside it.
+
+   If *Extract All* reports that a path is too long, extract to a short
+   folder instead, such as ``C:\Natron`` (choose it in the *Extract All*
+   dialog): Windows limits paths to 260 characters.
+#. Move that folder where you want to keep Natron, for example to
+   ``C:\Users\<username>\Natron``.
+#. Start Natron: double-click ``bin\Natron.exe`` in that folder.
+
+Everything Natron needs is in its folder: its plug-ins, Python, the PyPlugs and
+the OpenColorIO configurations. Nothing is written to the registry or to
+``PATH`` when you unzip it, so you can keep several versions side by side,
+each in its own folder, next to an installed Natron.
+
+What the installer does that the zip doesn't
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Unzipping Natron adds no Start menu entry, no desktop icon and no uninstall
+entry, and double-clicking a Natron project file (``.ntp``) doesn't start this
+copy of Natron. Project files also keep the generic file icon, even after you
+make them open with it, and you can't leave out a set of plug-ins (all the
+bundled OpenFX plug-ins, PyPlugs and OpenColorIO configurations are always
+there). To set up the rest by hand:
+
+- **Start menu or taskbar:** right-click ``bin\Natron.exe``, then select *Pin
+  to Start* or *Pin to taskbar* (on Windows 11, first *Show more options*).
+- **Desktop icon:** right-click ``bin\Natron.exe``, select *Send to → Desktop
+  (create shortcut)* (on Windows 11, first *Show more options*).
+- **Open ``.ntp`` files with this Natron:** right-click a ``.ntp`` file, select
+  *Open with → Choose another app*, then *Choose an app on your PC* (or *More
+  apps → Look for another app on this PC*), select ``bin\Natron.exe``, and
+  select *Always*.
+
+If you move the Natron folder, or replace it with a new version in another
+folder, do these again.
+
+Update and remove
+~~~~~~~~~~~~~~~~~
+
+To update, extract the ZIP file of the new version, and either keep it next to
+the old one or delete the old Natron folder and put the new one in its place
+(quit Natron first). Don't extract a new version over an old one: files of the
+old version would stay behind. The new version uses the settings of the old
+one.
+
+To remove it, quit Natron and delete its folder, then remove any shortcut you
+made to it.
+
+Your files
+----------
+
+Natron keeps your files outside its installation folder, and all the copies of
+Natron that you run, installed or unzipped, share them:
+
+* the settings, in the registry key ``HKEY_CURRENT_USER\Software\INRIA\Natron``;
+* the disk cache, in ``%LOCALAPPDATA%\INRIA\Natron\cache``, unless you chose
+  another folder in Edit → Preferences → Caching;
+* the auto-saved projects, in ``%LOCALAPPDATA%\INRIA\Natron\Autosaves``;
+* your Python scripts and PyPlugs, in ``C:\Users\<username>\.Natron`` (see
+  :ref:`natronPath`).
+
+Uninstalling Natron or deleting its folder doesn't remove them: delete them
+too if you don't need them any more.
+
+Keep the OpenFX plug-ins that you add yourself outside the Natron folder: put
+them in ``C:\Program Files\Common Files\OFX\Plugins``, or add their folder in
+Edit → Preferences → Plug-ins → *OpenFX plug-ins search path*.
 
 Software OpenGL
 ---------------
@@ -129,11 +180,8 @@ If your graphics driver doesn't provide the OpenGL features that Natron needs,
 use the software OpenGL renderer that comes with Natron. It is much slower
 than a graphics card.
 
-- If you installed Natron: start ``Setup.exe`` from the extracted folder again
-  (extract the ZIP file again if you deleted it), and select the *OpenGL
-  Software Renderer (FOR LEGACY HARDWARE ONLY)* component.
-- If you run Natron without installing it: copy ``bin\mesa\opengl32.dll`` to
-  ``bin\``.
-
-To use the graphics card again, run ``Setup.exe`` again without that
-component. Without installing, delete ``bin\opengl32.dll``.
+- If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
+  Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
+  card again, run it again without that component.
+- With the portable zip: copy ``bin\mesa\opengl32.dll`` to ``bin\`` in the
+  Natron folder. To use the graphics card again, delete ``bin\opengl32.dll``.

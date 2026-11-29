@@ -70,11 +70,11 @@ Build system: CMake replaces qmake
   been shown to be equivalent. Until then, **keep the source lists in sync**
   between the ``*.pro``/``*.pri`` files and ``CMakeLists.txt``; CI checks it
   (``tools/utils/checkQmakeSources.py``).
-- The plug-ins' Makefiles stay as fallbacks of Natron RB-2.6's release
-  scripts; their CI builds with CMake, and their weekly runs check that the
-  Makefiles still build. **Keep the Makefiles in sync with CMake by hand:** a
-  new source file, resource or test goes into both. No hand-written Xcode or
-  Visual Studio projects.
+- **Natron builds the plug-ins with CMake only** (decided 2026-11-28): its
+  release scripts have no Makefile fallback, and openfx-supportext,
+  openfx-misc, openfx-io, openfx-arena and openfx-gmic remove their Makefiles
+  (openfx keeps its upstream ``Makefile``). No hand-written Makefiles, Xcode
+  or Visual Studio projects.
 - **The plug-ins' CMake builds use the shared helpers,** openfx's
   ``cmake/OpenFX.cmake`` and SupportExt's (``cmake/SupportExt.cmake``), never
   copies or forks of them; a missing feature is reported to the repository
@@ -258,8 +258,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
   dependency cache per OS. User-facing artifacts are kept at least 14 days.
-- **Pre-release packages** (macOS DMG, Linux portable archive, Windows zip with
-  Setup.exe) are built weekly, on demand and on pre-release tags, never on
+- **Pre-release packages** (macOS DMG, Linux portable archive, Windows
+  installer and portable zip) are built weekly, on demand and on pre-release tags, never on
   pull requests. Only Natron attaches them to a GitHub pre-release; the plug-in
   repositories only upload CI artifacts. Each Natron pre-release tag is also
   created on the plug-in repositories, and every package workflow builds the

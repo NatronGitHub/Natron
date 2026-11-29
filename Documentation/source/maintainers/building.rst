@@ -395,6 +395,9 @@ The installers are built by ``tools/jenkins/launchBuildMain.sh``, which calls
 ``build-plugins.sh``, ``build-natron.sh`` and ``build-<OS>-installer.sh``
 (macOS: through ``tools/tart``; Linux: in the SDK Docker image, by
 ``linux_packages.yml`` on GitHub Actions; Windows: ``build_installer.yml``).
+``build-plugins.sh`` builds openfx-misc, openfx-io, openfx-arena and
+openfx-gmic with their CMake builds only (no Makefile fallback); a plug-in
+checkout without one is an error.
 ``build-natron.sh`` builds Natron with CMake:
 
 - it configures with ``-DNATRON_INSTALL_LAYOUT=PORTABLE``, the release flavour
@@ -479,5 +482,5 @@ its prefix to ``CMAKE_PREFIX_PATH``), or configure with
 ``-DNATRON_BUILD_TESTS=OFF``. The configure log says which one is used
 (``Tests: Google Test 1.18.0 (<prefix>/lib/cmake/GTest)``). Only Google Test is
 linked, not Google Mock, which no test uses. The release scripts don't ship it:
-it is a static library on macOS and in the Linux SDK, and the Windows installer
-removes ``libgtest.dll`` with ``Tests.exe``.
+it is a static library on macOS and in the Linux SDK, and the Windows packaging
+script removes ``libgtest.dll`` with ``Tests.exe``.

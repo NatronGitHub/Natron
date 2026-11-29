@@ -650,8 +650,8 @@ if [ "$COMPILE_TYPE" = "debug" ]; then
 fi
 PORTABLE_DIRNAME="${INSTALLER_BASENAME}-no-installer"
 
-if [ "$PKGOS" = "Windows" ] && [ -f "${NATRON_SETUP_EXE:-}" ]; then
-    # Windows portable has installer, don't append "no-installer"
+if [ "$PKGOS" = "Windows" ]; then
+    # the Windows portable zip is a download of its own, next to <name>-Setup.exe: no "-no-installer"
     PORTABLE_DIRNAME="$INSTALLER_BASENAME"
 fi
 
@@ -686,6 +686,10 @@ fi
 
 dumpBuildOptions
 
+if [ "$FAIL" -ne "0" ]; then
+    echo "checking out the sources failed with status $FAIL"
+    exit $FAIL
+fi
 
 # Build plug-ins
 if $BUILD_2 && [ "$FAIL" = "0" ]; then

@@ -26,7 +26,7 @@ This directory contains various tools to help building and maintaining Natron.
 
 - **jenkins**
 
-  The release build scripts: `launchBuildMain.sh` checks out, builds and packages Natron and the plug-ins (the macOS DMG, the Linux portable archive, the Windows portable zip with Inno Setup's `Setup.exe`), and runs the unit tests. See [jenkins/README.md](jenkins/README.md).
+  The release build scripts: `launchBuildMain.sh` checks out, builds and packages Natron and the plug-ins (the macOS DMG, the Linux portable archive, the Windows installer, `<name>-Setup.exe` (Inno Setup), and portable zip, two separate downloads), and runs the unit tests. See [jenkins/README.md](jenkins/README.md).
 
   `./include/scripts/build-Linux-sdk.sh` builds and installs all the Natron dependencies of the Linux SDK to `/opt/Natron-sdk`, which must be a user-writable directory. It is normally run inside the Rocky Linux 9 Docker image (see **docker** below).
 

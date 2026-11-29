@@ -31,7 +31,7 @@
 #include <limits>
 #include <algorithm> // min, max
 #include <cassert>
-#include <cmath> // fabs
+#include <cmath> // fabs, isinf, isnan
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <limits>
@@ -1821,52 +1821,53 @@ escapeString(const std::string& str)
 #define WRITE_INDENT(x)                                 \
     for (int _i = 0; _i < x; ++_i) { ts << "    "; }
 #define WRITE_STRING(str) ts << str << "\n"
-//#define NUM(n) QString::number(n)
 #define NUM_INT(n) QString::number(n, 10)
 #define NUM_VALUE(n) doubleToPython(n)
 #define NUM_TIME(n) doubleToPython(n)
-#define NUM_COLOR(n) floatToPython( static_cast<float>(n) )
+#define NUM_COLOR(n) shortestText( static_cast<float>(n) )
 
 /* *INDENT-ON* */
 
-// The shortest of value with 15, 16 or 17 significant digits that Python reads as value: 16 digits, which the
-// exporter wrote before, change some values in their last bit (e.g. 0.1 + 0.2), and 17 digits always give the
-// same value (std::numeric_limits<double>::max_digits10), as the .ntp files have it.
-// A whole number is written as a float literal when it is outside the range of int: Python would read an int, which
-// shiboken can't convert where a 32-bit C long is involved (Windows, #2029).
+// The shortest text that Python reads as a number that is value again as a T (a double or a float): the shortest
+// of digits10 to max_digits10 significant digits. For a double, 16 digits, which the exporter wrote before, change
+// some values in their last bit (e.g. 0.1 + 0.2), and 17 digits always give the same value, as the .ntp files have
+// it; node colours are floats (NodeGuiSerialization, Node::setColor() without a GUI), so 0.8f is "0.8", not
+// "0.800000011920929" (#2008).
+template <typename T>
+static QString
+shortestText(T value)
+{
+    for (int precision = std::numeric_limits<T>::digits10; precision < std::numeric_limits<T>::max_digits10; ++precision) {
+        const QString text = QString::number(static_cast<double>(value), 'g', precision);
+        if (static_cast<T>( text.toDouble() ) == value) {
+            return text;
+        }
+    }
+
+    return QString::number(static_cast<double>(value), 'g', std::numeric_limits<T>::max_digits10);
+}
+
+// A double, exactly (see shortestText()). A whole number is written as a float literal when it is outside the range
+// of int: Python would read an int, which shiboken can't convert where a 32-bit C long is involved (Windows, #2029).
+// An infinity or a NaN (e.g. the range of an unbounded user parameter) is float("inf") or float("nan"): the "inf" and
+// "nan" of QString::number() are names, which a Python project finds in __main__ (from math import *, see
+// AppManager.cpp), but a PyPlug, a module of its own, doesn't (NameError when it is loaded).
 static QString
 doubleToPython(double value)
 {
-    QString text = QString::number(value, 'g', std::numeric_limits<double>::max_digits10);
-    for (int precision = std::numeric_limits<double>::digits10; precision < std::numeric_limits<double>::max_digits10; ++precision) {
-        const QString shorter = QString::number(value, 'g', precision);
-        if (shorter.toDouble() == value) {
-            text = shorter;
-            break;
-        }
+    if ( std::isnan(value) ) {
+        return QString::fromUtf8("float(\"nan\")");
     }
-    const bool isWholeNumber = !text.contains( QLatin1Char('.') ) && !text.contains( QLatin1Char('e') ) &&
-                               !text.contains( QLatin1Char('n') ); // not inf nor nan
+    if ( std::isinf(value) ) {
+        return QString::fromUtf8(value < 0 ? "-float(\"inf\")" : "float(\"inf\")");
+    }
+    QString text = shortestText(value);
+    const bool isWholeNumber = !text.contains( QLatin1Char('.') ) && !text.contains( QLatin1Char('e') );
     if ( isWholeNumber && (std::fabs(value) > std::numeric_limits<int>::max()) ) {
         text += QString::fromUtf8(".0");
     }
 
     return text;
-}
-
-// The shortest text that Python reads as a value that becomes value again as a float: node colours are floats
-// (NodeGuiSerialization, Node::setColor() without a GUI), so 0.8f is "0.8", not "0.800000011920929" (#2008).
-static QString
-floatToPython(float value)
-{
-    for (int precision = std::numeric_limits<float>::digits10; precision < std::numeric_limits<float>::max_digits10; ++precision) {
-        const QString text = QString::number(value, 'g', precision);
-        if (static_cast<float>( text.toDouble() ) == value) {
-            return text;
-        }
-    }
-
-    return QString::number(value, 'g', std::numeric_limits<float>::max_digits10);
 }
 
 // The Python name of an interpolation, e.g. "NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeSmooth"

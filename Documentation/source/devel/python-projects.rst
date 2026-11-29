@@ -166,10 +166,37 @@ Limitations
   that saving the same project twice writes the same file.
 - A keyframe whose tangents Natron would compute differently (edited, or computed by an older Natron)
   gets them explicitly, and reloads as a free keyframe: Natron no longer recomputes them when its
-  neighbours change.
+  neighbours change (`#2009 <https://github.com/NatronGitHub/Natron/issues/2009>`_).
 - A missing plug-in or PyPlug stops the load, where a *.ntp* file would load the rest of the project.
 - Saving a reloaded project again writes the same file, except that the tangents of animated Roto shapes
   may change in their last digit (Natron stores them relative to their point).
+
+These losses are known, each tracked by an issue:
+
+- Clones: a clone is saved as a copy, which no longer follows its original
+  (`#2016 <https://github.com/NatronGitHub/Natron/issues/2016>`_).
+- The current frame: a Python project opens at frame 1
+  (`#2012 <https://github.com/NatronGitHub/Natron/issues/2012>`_).
+- The visibility and enabled state that a plug-in gives its parameters
+  (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_), and the order of the pages of a
+  node without user pages (`#2018 <https://github.com/NatronGitHub/Natron/issues/2018>`_).
+- The parameters that a Read node's decoder sets from its file (frame range, premultiplication,
+  colorspace), which it sets again when the project is loaded, and on Write nodes the encoder's
+  defaults (`#2010 <https://github.com/NatronGitHub/Natron/issues/2010>`_). The decoder chosen in the
+  *Decoder* menu is kept since Natron 2.6
+  (`#1783 <https://github.com/NatronGitHub/Natron/issues/1783>`_).
+- A PyPlug instance gets the parameter definitions (help, menu entries, ranges, user parameters) of
+  the installed PyPlug, not those saved with it
+  (`#2014 <https://github.com/NatronGitHub/Natron/issues/2014>`_).
+- Parameter values that a plug-in set rather than the user, e.g. a mask channel
+  (`#2017 <https://github.com/NatronGitHub/Natron/issues/2017>`_).
+- Roto: the centers of the shapes and strokes, and their control-point curves
+  (`#2015 <https://github.com/NatronGitHub/Natron/issues/2015>`_).
+- The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are
+  missing (`#2013 <https://github.com/NatronGitHub/Natron/issues/2013>`_).
+- The font of the node labels of projects saved by Natron 2.0 to 2.3, and the automatic part of
+  the labels (e.g. the Merge operation), which is generated again
+  (`#2011 <https://github.com/NatronGitHub/Natron/issues/2011>`_).
 
 Compatibility
 -------------

@@ -204,6 +204,15 @@ BACKGROUND_TAG = b"<Background_project>1</Background_project>"
 GUI_TAG = b"<Background_project>0</Background_project>"  # saved by the GUI
 DOT_PLUGIN_TAG = b"<Plugin_id>fr.inria.built-in.Dot</Plugin_id>"
 MISSING_PLUGIN_TAG = b"<Plugin_id>fr.inria.built-in.NoSuchPlugin</Plugin_id>"
+# The first or second line of a Python project (NATRON_PROJECT_PYTHON_MAGIC, see Project::isPythonProjectFile())
+PYTHON_PROJECT_MAGIC = b"# Natron Project"
+
+
+def is_python_project(path):
+    """True if path is a Python project (not a script that makes one): the magic line in its first two lines."""
+    with open(path, "rb") as f:
+        head = f.read(256)
+    return PYTHON_PROJECT_MAGIC in [line.strip() for line in head.splitlines()[:2]]
 
 
 def replace_first(data, old, new, after=None):
