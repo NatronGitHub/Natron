@@ -19,6 +19,10 @@ name: macOS arm64 DMG
 on:
   workflow_dispatch:
     inputs:
+      natron_tests_ref:
+        description: 'Natron-Tests branch, tag or commit to test with (default master), e.g. the branch of a Natron-Tests pull request'
+        required: false
+        default: master
       sdk:
         description: 'SDK: reuse (same definition, < 30 days old; else update the newest), update (the newest), or scratch (rebuild it)'
         type: choice
@@ -63,6 +67,7 @@ jobs:
       build_runner: macos-15
       test_runner: macos-26
       sdk: ${{ inputs.sdk || 'reuse' }}
+      natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
 
   release:
     name: Attach to the release
@@ -162,6 +167,7 @@ jobs:
       artifact: Natron-macOS-dmg-to-test
       runner: macos-26
       results: Natron-macOS-arm64-tests
+      natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
 
   release-tests:
     name: Attach the test results to the release
@@ -198,14 +204,14 @@ jobs:
   # Documentation/source/maintainers/github-builds.rst): Natron-<branch>-macOS-arm64.dmg, its
   # .sha256 and -commit.txt, and its Natron-Tests results, -tests-summary.txt, -tests.txt and
   # -tests-failures.zip (with its .sha256). The DMG is published only if its tests passed (known
-  # failures excepted) with Natron-Tests master, and always with its test results, so that the
-  # results on the release are those of the DMG there. The release notes are never changed.
-  # macos_x86_64.yml has the same job for the x86_64 DMG.
+  # failures excepted) with Natron-Tests master (not a natron_tests_ref under test), and always
+  # with its test results, so that the results on the release are those of the DMG there. The
+  # release notes are never changed. macos_x86_64.yml has the same job for the x86_64 DMG.
   natron_testing:
     name: Publish to natron_testing
     needs: build
     # build (macos_dmg.yml) succeeds only if its dmg and test jobs both passed
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     # one natron_testing publish of this workflow at a time (never a group shared with the other
     # package workflows, which publish other assets)
