@@ -75,7 +75,7 @@ The release installer (`.github/workflows/build_installer.yml`, which runs `tool
 
 The bundled DLLs are not listed by hand: `tools/jenkins/genDllVersions.sh` reads the import tables of the shipped binaries, Qt plug-ins and Python modules with `ntldd`, and bundles their dependency closure (the toolchain runtime included: libstdc++, libgcc_s and libgomp on UCRT64; libc++, libunwind and libomp on clang). Its report, `<installer>-dlls.txt` in the build archive, lists each DLL and where it comes from. A COMMERCIAL build fails if a GPL library would be bundled. `build_installer.yml` compares the file list and the DLLs of the new portable zip with the 2.6.0-alpha1 installer (the `compare-<installer>` artifact and the job summary).
 
-A local installer build runs the same command as `build_installer.yml`, from `tools/jenkins` in a UCRT64 shell with `${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5` installed (see `install_natron_pacman_repo.sh` and "The package repository" below):
+A local installer build runs the same command as `build_installer.yml`, from `tools/jenkins` in a UCRT64 shell with `${MINGW_PACKAGE_PREFIX}-natron-build-deps-qt5` installed (see `install_natron_pacman_repo.sh` and "The package repository" below), and Inno Setup 6 or later in `Program Files` (`choco install innosetup`, or the installer from [jrsoftware.org](https://jrsoftware.org/isinfo.php)): its `ISCC.exe` compiles `tools/jenkins/include/natron-setup/Natron.iss` into `<name>-Setup.exe`:
 
 ```
 mkdir -p $HOME/natron-build
@@ -99,7 +99,7 @@ The zip is looked up in this order:
 
 A manual run of `build_installer.yml` can instead use the `natron_package_repo-<version>` artifact of a "Build pacman repo" run (input `pacman_repo_run_id`): the script then uses the repository that is already there. The repository of another MSYS2 environment than UCRT64 would be `natron_package_repo-<msystem>-<version>.zip` (e.g. `clangarm64`).
 
-A download that fails, or that isn't a valid zip, is removed before trying the next location. If no zip is found, `build_installer.yml` fails at once (it sets `NATRON_REPO_NO_LOCAL_BUILD=1`), with an error that names the missing zip. Elsewhere (a local run of the script), the script builds the whole repository locally with `build_natron_package_repo.sh`, which takes hours, and needs Inno Setup 6 (`ISCC.exe`, used by `mingw-w64-natron-setup`), which `build_pacman_repo.yml` installs (`build_installer.yml` installs it too, for `build-Windows-installer.sh`). The version is not pinned yet: `build_pacman_repo.yml` runs `choco install innosetup` without `--version`, so it gets whatever Chocolatey's latest is, and an Inno Setup 7 would break the build because the PKGBUILD hard-codes `Inno Setup 6/ISCC.exe`. It should be pinned to an exact 6.x release (Chocolatey needs a full version number, e.g. `choco install innosetup --version 6.4.3`; check which ones Chocolatey has).
+A download that fails, or that isn't a valid zip, is removed before trying the next location. If no zip is found, `build_installer.yml` fails at once (it sets `NATRON_REPO_NO_LOCAL_BUILD=1`), with an error that names the missing zip. Elsewhere (a local run of the script), the script builds the whole repository locally with `build_natron_package_repo.sh`, which takes hours.
 
 `build_natron_package_repo.sh` downloads and verifies each package's sources (`makepkg --verifysource`) before building it, and retries that step once: the ffmpeg.org download times out from time to time. A build failure is not retried.
 
@@ -120,7 +120,6 @@ The repository is built in MSYS2 UCRT64, and in CLANGARM64 for Windows on ARM64 
 | `natron_seexpr-git` 2.11 | SeExpr 2.11 (the SeExpr 1 API), with Natron's build patches, for openfx-io. |
 | `natron_imagemagick` 7.1.2-36 | ImageMagick 7, static, Q32 HDRI, no modules, with Magick++ and OpenMP (libgomp on UCRT64, libomp on CLANGARM64), with only the coders and delegates openfx-arena uses. MSYS2's imagemagick is a shared Q16 build with modules. |
 | `osmesa` (Mesa 25.0.7) | Off-screen Mesa (llvmpipe) and GLU, built by [osmesa-install](https://github.com/devernay/osmesa-install) into `${MINGW_PREFIX}/osmesa`. MSYS2's Mesa no longer has OSMesa. It links MSYS2's static LLVM libraries and depends on the exact LLVM version it was built with: **rebuild it on every MSYS2 LLVM update** (until the repository also snapshots MSYS2's own packages, #1133). Only static libraries are shipped. |
-| `natron-setup` | The Inno Setup installer, `${MINGW_PREFIX}/share/natron-setup/Setup.exe`, which installs the unzipped tree next to it ("external" files): for x64 on UCRT64, for arm64 on CLANGARM64 (`NatronArch` in `Natron.iss`: `ArchitecturesAllowed=arm64`, and no Mesa component yet). The Windows packages don't use it any more: `build-Windows-installer.sh` compiles the same `Natron.iss` (from the source tree, with `/DNatronSource=<tree>`) into `<name>-Setup.exe`, a download of its own with the files compressed in it, next to the portable zip. |
 | `natron-build-deps-common`, `-qt5`, `-qt6` | Meta-packages that install everything needed to build Natron, the plug-ins and the installer. |
 
 OpenColorIO, OpenEXR, Imath, poppler (with the private headers that ReadPDF uses) and SoX now come from MSYS2. The Breakpad tools (`dump_syms`, `breakdown`) are gone: releases ship no crash reporter until #1183.
@@ -172,7 +171,7 @@ What is built differently there:
 - `qt5-base`: Natron's, with the QMutex fix (see the table above).
 - `natron_libraw-*`: `-lomp` is added to the link with clang, as MSYS2's libraw does.
 - `natron_libtiff-lgpl`: `prepare()` runs `autoreconf -fiv` with clang, as MSYS2's libtiff does (libtool's clang support).
-- `natron-setup` and `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
+- `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
 
 Not verified on ARM64 hardware yet (#1494): OSMesa (llvmpipe) for Shadertoy, the OpenMP link of the static ImageMagick in openfx-arena, and a software OpenGL (Mesa `opengl32.dll`) component for the installer (MSYS2's mesa has an ARM64 `opengl32.dll`, but its `libgallium_wgl.dll` needs LLVM's DLL).
 
