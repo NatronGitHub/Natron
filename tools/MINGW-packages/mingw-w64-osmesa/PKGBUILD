@@ -3,71 +3,112 @@
 # OSMesa (off-screen Mesa, llvmpipe driver) and GLU, built by osmesa-install
 # (https://github.com/devernay/osmesa-install), installed in the private prefix
 # ${MINGW_PREFIX}/osmesa. Mesa 25.0 is the last Mesa with OSMesa. On Windows,
-# osmesa-install only builds static libraries, linked with MSYS2's static LLVM.
+# osmesa-install only builds static libraries.
 # This replaces the old prebuilt MINGW64 package (Mesa 17.1.10 and LLVM 3.9.1),
 # which was downloaded from SourceForge because it could no longer be built.
+#
+# UCRT64 packages osmesa-install's prebuilt archive (release
+# osmesa-mesa-25.0.7-llvm-19.1.7, the same Mesa and LLVM build as its Linux and
+# macOS archives): OSMesa and GLU in
+# ${MINGW_PREFIX}/osmesa, and the static LLVM they were built with in
+# ${MINGW_PREFIX}/llvm (osmesa.pc and OSMesaConfig.cmake look for it in
+# ../llvm). So the package doesn't depend on MSYS2's rolling llvm, which broke
+# the package repository on every MSYS2 LLVM update (#2042).
+# CLANGARM64 has no archive yet (#1978): it still builds osmesa-install from
+# source against MSYS2's static LLVM, and pins that exact LLVM version, so it
+# must be rebuilt on every MSYS2 LLVM update. Move it to the archive once
+# osmesa-install publishes a Windows ARM64 one.
 
 _realname=osmesa-install
 _osmesa=25.0.7
+_llvm=19.1.7
+_release=osmesa-mesa-${_osmesa}-llvm-${_llvm}
 pkgbase=mingw-w64-${_realname}
 pkgname="${MINGW_PACKAGE_PREFIX}-osmesa"
+# osmesa-install commit of the CLANGARM64 source build (UCRT64's archive is
+# osmesa-install 5e66451, the release tag; pkgver is kept so that it doesn't go down)
 gitcommit=7b47351
 pkgver=0.${gitcommit}.${_osmesa}
-pkgrel=1
+pkgrel=2
 pkgdesc="OSMesa, off-screen Mesa with the llvmpipe driver, and GLU (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
 url="https://github.com/devernay/osmesa-install"
 license=('spdx:MIT' 'spdx:SGI-B-2.0')  # Mesa; GLU
-# OSMesa links MSYS2's static LLVM libraries, which must be the exact LLVM
-# version it was built with: package() pins it. Rebuild this package on every
-# MSYS2 LLVM update.
-depends=("${MINGW_PACKAGE_PREFIX}-llvm"
-         "${MINGW_PACKAGE_PREFIX}-zstd"
-         "${MINGW_PACKAGE_PREFIX}-libxml2"
-         "${MINGW_PACKAGE_PREFIX}-zlib")
-makedepends=("git"
-             "curl"
-             "xz"
-             "make"
-             "patch"
-             "diffutils"
-             "tar"
-             "bison"
-             "flex"
-             "autoconf"
-             "automake"
-             "libtool"
-             "${MINGW_PACKAGE_PREFIX}-cc"
-             "${MINGW_PACKAGE_PREFIX}-binutils"
-             "${MINGW_PACKAGE_PREFIX}-pkgconf"
-             "${MINGW_PACKAGE_PREFIX}-cmake"
-             "${MINGW_PACKAGE_PREFIX}-meson"
-             "${MINGW_PACKAGE_PREFIX}-ninja"
-             "${MINGW_PACKAGE_PREFIX}-python"
-             "${MINGW_PACKAGE_PREFIX}-python-mako"
-             "${MINGW_PACKAGE_PREFIX}-python-yaml"
-             "${MINGW_PACKAGE_PREFIX}-python-packaging"
-             "${MINGW_PACKAGE_PREFIX}-zlib"
-             "${MINGW_PACKAGE_PREFIX}-llvm"
-             "${MINGW_PACKAGE_PREFIX}-freeglut")
 options=('staticlibs' '!strip')
-source=("${_realname}"::"git+https://github.com/devernay/osmesa-install#commit=${gitcommit}")
-sha256sums=('SKIP')
+
+if [[ "${MSYSTEM}" == "UCRT64" ]]; then
+  _archive=${_realname}-${_release}-windows-ucrt64-x86_64
+  license+=('spdx:Apache-2.0 WITH LLVM-exception')  # the bundled LLVM
+  # The libraries are static and the archive's LLVM has no zlib, zstd or
+  # libxml2, so they need no other package. llvm/bin/llvm-config.exe (used by
+  # build-plugins.sh) imports libstdc++-6, libgcc_s_seh-1 and libwinpthread-1.
+  depends=("${MINGW_PACKAGE_PREFIX}-cc-libs")
+  makedepends=()
+  # A pre-release until piglit's OpenGL tests have run on its binaries
+  # (devernay/osmesa-install#26): pin the tag and the sha256 (from the
+  # release's SHA256SUMS), never /releases/latest.
+  source=("https://github.com/devernay/osmesa-install/releases/download/${_release}/${_archive}.tar.xz")
+  sha256sums=('2f0b4ae619e3fae14c191a6f83921a80292f307b5bd55dda50605045bf1e3ae8')
+else
+  # OSMesa links MSYS2's static LLVM libraries, which must be the exact LLVM
+  # version it was built with: package() pins it. Rebuild this package on every
+  # MSYS2 LLVM update.
+  depends=("${MINGW_PACKAGE_PREFIX}-llvm"
+           "${MINGW_PACKAGE_PREFIX}-zstd"
+           "${MINGW_PACKAGE_PREFIX}-libxml2"
+           "${MINGW_PACKAGE_PREFIX}-zlib")
+  makedepends=("git"
+               "curl"
+               "xz"
+               "make"
+               "patch"
+               "diffutils"
+               "tar"
+               "bison"
+               "flex"
+               "autoconf"
+               "automake"
+               "libtool"
+               "${MINGW_PACKAGE_PREFIX}-cc"
+               "${MINGW_PACKAGE_PREFIX}-binutils"
+               "${MINGW_PACKAGE_PREFIX}-pkgconf"
+               "${MINGW_PACKAGE_PREFIX}-cmake"
+               "${MINGW_PACKAGE_PREFIX}-meson"
+               "${MINGW_PACKAGE_PREFIX}-ninja"
+               "${MINGW_PACKAGE_PREFIX}-python"
+               "${MINGW_PACKAGE_PREFIX}-python-mako"
+               "${MINGW_PACKAGE_PREFIX}-python-yaml"
+               "${MINGW_PACKAGE_PREFIX}-python-packaging"
+               "${MINGW_PACKAGE_PREFIX}-zlib"
+               "${MINGW_PACKAGE_PREFIX}-llvm"
+               "${MINGW_PACKAGE_PREFIX}-freeglut")
+  source=("${_realname}"::"git+https://github.com/devernay/osmesa-install#commit=${gitcommit}")
+  sha256sums=('SKIP')
+fi
 
 prepare() {
+  if [[ "${MSYSTEM}" == "UCRT64" ]]; then
+    # the archive must be the Mesa and LLVM this package says it is (llvm-config.h has CRLFs)
+    cd "${srcdir}/${_archive}"
+    grep -qx "Version: ${_osmesa}" osmesa/lib/pkgconfig/osmesa.pc
+    grep -q "^#define LLVM_VERSION_STRING \"${_llvm}\"" llvm/include/llvm/Config/llvm-config.h
+    return
+  fi
   cd "${srcdir}/${_realname}"
   # osmesa_mt_test, the multithreading test that osmesa-install builds (as C++) and runs, passes
   # the thread number through a void* as a long, which is 32 bits on 64-bit Windows: g++
   # -fpermissive only warns, clang (CLANGARM64, #1494) stops with "cast from pointer to smaller
-  # type 'long' loses information". Use intptr_t. The test isn't installed: the UCRT64 package
-  # is unchanged.
+  # type 'long' loses information". Use intptr_t. The test isn't installed.
   grep -q '(int)(long)arg' osdemo/osmesa_mt_test.c
   sed -i -e 's|(int)(long)arg|(int)(intptr_t)arg|' -e 's|(void \*)(long)i|(void *)(intptr_t)i|' \
     -e 's|^#include <stdlib.h>$|#include <stdlib.h>\n#include <stdint.h>|' osdemo/osmesa_mt_test.c
 }
 
 build() {
+  # UCRT64: nothing to build
+  [[ "${MSYSTEM}" == "UCRT64" ]] && return
+
   cd "${srcdir}/${_realname}"
   [[ -d "build" ]] && rm -rf "build"
   mkdir -p build && cd build
@@ -98,6 +139,19 @@ build() {
 }
 
 package() {
+  if [[ "${MSYSTEM}" == "UCRT64" ]]; then
+    cd "${srcdir}/${_archive}"
+    # osmesa/ and llvm/ side by side, as in the archive: osmesa.pc and
+    # OSMesaConfig.cmake are relocatable and find LLVM in ../llvm.
+    # tools/jenkins/common.sh takes ${MINGW_PREFIX}/llvm as LLVM_PATH (its
+    # llvm-config) before MSYS2's llvm.
+    mkdir -p "${pkgdir}${MINGW_PREFIX}"
+    cp -R osmesa llvm "${pkgdir}${MINGW_PREFIX}/"
+    install -Dm644 -t "${pkgdir}${MINGW_PREFIX}/share/licenses/osmesa" licenses/*
+    install -Dm644 -t "${pkgdir}${MINGW_PREFIX}/share/doc/osmesa" README.txt link-flags.txt
+    return
+  fi
+
   # pin the exact LLVM version the static libraries were built against
   local _llvmver=$(pacman -Q "${MINGW_PACKAGE_PREFIX}-llvm" | cut -d' ' -f2 | sed 's/-[^-]*$//')
   depends=("${MINGW_PACKAGE_PREFIX}-llvm=${_llvmver}"

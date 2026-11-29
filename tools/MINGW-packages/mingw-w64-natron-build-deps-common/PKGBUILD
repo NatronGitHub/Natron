@@ -24,7 +24,9 @@ depends=(
   # Google Test, for Natron's Tests.exe (build-Windows-installer.sh doesn't ship libgtest.dll)
   "${MINGW_PACKAGE_PREFIX}-gtest"
 
-  # openfx-misc deps (llvm-config, used by build-plugins.sh with OSMesa)
+  # openfx-misc deps (OSMesa for Shadertoy). On UCRT64, build-plugins.sh uses the llvm-config of
+  # the osmesa package (${MINGW_PREFIX}/llvm, #2042); MSYS2's llvm is still needed for clang
+  # (shiboken), and on CLANGARM64 for the llvm-config that its osmesa was built with.
   "${MINGW_PACKAGE_PREFIX}-osmesa"
   "${MINGW_PACKAGE_PREFIX}-llvm"
   # openfx-io deps (OpenColorIO, OpenEXR and Imath are MSYS2's own)
