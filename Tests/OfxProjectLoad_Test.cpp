@@ -125,14 +125,7 @@ inputNamed(const NodePtr& node,
 bool
 pluginsAvailable()
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginProjectLoad) ||
-         !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginProjectLoad);
-
-        return false;
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginProjectLoad, kNatronTestPluginGenerator });
 }
 
 template <typename KNOB>

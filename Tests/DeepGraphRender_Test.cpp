@@ -252,18 +252,7 @@ renderFrameOnGlobalThreadPool(const NodePtr& node)
 bool
 canRunTest()
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
-
-        return false;
-    }
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginMultiPAR) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginMultiPAR);
-
-        return false;
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginMultiPAR });
 }
 } // anon namespace
 

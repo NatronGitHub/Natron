@@ -41,20 +41,11 @@
 NATRON_NAMESPACE_USING
 
 namespace {
-// true if both test plug-ins were loaded; otherwise reports the missing one
+// true if pluginID and the Generator were loaded; otherwise reports the missing one
 bool
 pluginsAvailable(const char* pluginID)
 {
-    const char* const ids[] = { pluginID, kNatronTestPluginGenerator };
-    for (const char* id : ids) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator });
 }
 } // anonymous namespace
 

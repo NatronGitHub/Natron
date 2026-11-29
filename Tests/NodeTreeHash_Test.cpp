@@ -56,15 +56,7 @@ namespace {
 bool
 canRunTest()
 {
-    for (const char* id : { kNatronTestPluginGenerator, kNatronTestPluginMultiPAR }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginMultiPAR });
 }
 
 // A copy of node made from its serialization, as NodeGraphPrivate::pasteNode() makes it

@@ -80,12 +80,9 @@ private:
 
 TEST(InOrderRender, PreviousFrameCanRenderIntoAHeldSourceImage)
 {
-    for (const char* id : { kNatronTestPluginInOrder, kNatronTestPluginSequentialStatus, kNatronTestPluginGenerator }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return;
-        }
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInOrder, kNatronTestPluginSequentialStatus,
+                                                  kNatronTestPluginGenerator }) ) {
+        return;
     }
     // Source: a frame-varying node (SequentialStatus, rendered in parallel), so that each frame has its own image
     NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);

@@ -53,13 +53,7 @@ namespace {
 bool
 canRunTest()
 {
-    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
-        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
-
-        return false;
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator });
 }
 
 // renderRoI() on the effect of node, without any render args on this thread (no ParallelRenderArgsSetter, no request
