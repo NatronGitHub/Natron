@@ -1061,15 +1061,6 @@ Gui::centerOpenedViewersOn(SequenceTime left,
     }
 }
 
-#ifdef __NATRON_WIN32__
-void
-Gui::ddeOpenFile(const QString& filePath)
-{
-    getApp()->handleFileOpenEvent( filePath.toStdString() );
-}
-
-#endif
-
 bool
 Gui::isFocusStealingPossible()
 {
