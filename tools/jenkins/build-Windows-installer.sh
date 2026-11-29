@@ -88,7 +88,9 @@ mkdir -p "${TMP_PORTABLE_DIR}"
 # in Program Files (no pinned version: a new major version is found too)
 ISCC_BIN="$(command -v ISCC.exe || true)"
 if [ -z "${ISCC_BIN}" ]; then
-    ISCC_BIN="$(ls -d "/c/Program Files (x86)"/Inno\ Setup\ */ISCC.exe "/c/Program Files"/Inno\ Setup\ */ISCC.exe 2>/dev/null | sort -V | tail -1 || true)"
+    # (sorted on the "Inno Setup <version>" folder, whichever Program Files it is in)
+    ISCC_BIN="$(ls -d "/c/Program Files (x86)"/Inno\ Setup\ */ISCC.exe "/c/Program Files"/Inno\ Setup\ */ISCC.exe 2>/dev/null |
+        sed -e 's@^.*/Inno Setup \([^/]*\)/ISCC\.exe$@\1\t&@' | sort -V | tail -1 | cut -f2 || true)"
 fi
 if [ -z "${ISCC_BIN}" ] || [ ! -x "${ISCC_BIN}" ]; then
     echo "Error: Inno Setup's ISCC.exe not found (PATH, Program Files/Inno Setup */): install it (choco install innosetup)"
