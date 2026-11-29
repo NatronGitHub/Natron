@@ -524,6 +524,11 @@ These rules apply to the unit and script tests of every repository (Natron's
   ``TestsFunctional`` and ``TestsRegression`` programs are linked from one
   object library, and special programs (the cache tests, software OpenGL) keep
   their own binaries.
+- **Every bug fix comes with a regression test** that fails without the fix
+  and passes with it, in the same commit (fixes of the tests themselves and of
+  build warnings excepted). When a bug can't be tested
+  automatically (e.g. it needs hardware that CI lacks), the pull request says
+  why and how it was checked.
 - **Every test says what it checks and why,** in a docstring or comment with
   a link (issue, pull request or specification section).
 - **One test per behaviour.** Tests of the same code path with the same kind
