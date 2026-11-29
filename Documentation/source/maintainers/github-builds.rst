@@ -101,8 +101,9 @@ through its pull request. In addition:
 
 - **Draft pull requests run no CI.** A draft is rebased on the latest base
   branch before it is marked ready, so its earlier runs would be redone
-  anyway; marking it ready (``ready_for_review``) starts the run. To test a
-  draft, run the workflow by hand (see `How to`_).
+  anyway; marking it ready (``ready_for_review``) starts the run. A change
+  that only a weekly or package workflow builds is tested by running that
+  workflow by hand on its branch (see `How to`_).
 - **macOS is informative.** Its job starts only after Linux and Windows have
   passed (``needs:``), because macOS runners are scarce, and it is never a
   required check (see :doc:`guidelines` for what counts as green CI).
@@ -582,12 +583,12 @@ are only called by the package workflows): in the
     gh run list -R NatronGitHub/Natron --branch <branch>
 
 ``build=fast`` is the pull-request build (Linux, Windows, then macOS); without
-it, ``ci.yml`` builds Debug and Release, as the weekly run. Before marking a
-draft pull request ready (see :doc:`guidelines`), use this to validate its
-rebased head, and to run the package workflows on a change that only they
-build (``tools/jenkins``, ``tools/docker``, ``tools/tart``, ``tools/MacPorts``,
-``tools/MINGW-packages``). Don't dispatch a run on a
-commit that already has one, and poll runs sparingly: all of them share the
+it, ``ci.yml`` builds Debug and Release, as the weekly run. Use this only to
+run the package or weekly-only workflows on a change that they alone build
+(``tools/jenkins``, ``tools/docker``, ``tools/tart``, ``tools/MacPorts``,
+``tools/MINGW-packages``); marking a pull request ready runs the
+pull-request CI (see :doc:`guidelines`). Don't dispatch a run on a commit
+that already has one, and poll runs sparingly: all of them share the
 repository's API and runner quotas.
 
 **New workflows.** GitHub offers *Run workflow*, and runs the ``schedule:``
