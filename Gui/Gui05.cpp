@@ -369,6 +369,10 @@ Gui::wipeLayout()
         while ( (*it)->count() > 0 ) {
             (*it)->removeTab(0, false);
         }
+        // as TabWidget::closePane() does: the restored layout may reuse the name before the deferred delete,
+        // and ~FloatingWidget(), which runs after the restore, calls closePane() on its old pane, which would
+        // otherwise delete the app.<name> variable of the restored pane of that name
+        (*it)->setObjectName_mt_safe( QString() );
         //(*it)->setParent(NULL);
         (*it)->deleteLater();
     }
