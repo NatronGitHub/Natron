@@ -677,3 +677,75 @@ Differences between the repositories
    * - Style
      - Natron: astyle (see `Code (Natron)`_). openfx-io: its ``.clang-format``
        (WebKit-based).
+
+History of the rule decisions
+-----------------------------
+
+The rules above are the current ones. The dates of the maintainer's decisions,
+and the rule each one replaced, so that the rules themselves need no dates:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
+
+   * - Date
+     - Decision
+   * - 2026-11-18
+     - The Linux packages target Rocky Linux 9 (EL9, glibc 2.34, VFX Reference
+       Platform CY2027).
+   * - 2026-11-19
+     - Two independent reviewers, then the maintainer, review every pull
+       request (it replaced merging as soon as CI passed).
+   * - 2026-11-20
+     - COMMERCIAL-build issues are ``prio:low`` and never block a release.
+   * - 2026-11-21
+     - macOS 14 is the macOS baseline. Scheduled workflows run weekly, never
+       nightly (they replaced the nightly runs).
+   * - 2026-11-22
+     - Never enable auto-merge: the maintainer approves every merge. Engine
+       and Python API changes get their own issue and pull request.
+       Deprecated things are removed unless they are upstream OpenFX API or
+       the public API of an official release. No over-engineering.
+       Natron-Tests' known failures: common and per-platform lists.
+   * - 2026-11-23
+     - External pull requests and issues get two reviewers. macOS CI builds
+       target the runner's macOS; only release builds target 14.0. The system
+       clang on macOS. Qt 6 builds locally only on RB-2.7. Descriptions for
+       one maintainer reading them cold. Never re-run a macOS job that was
+       cancelled or got no runner.
+   * - 2026-11-24
+     - Issue triage in thirds (``prio:`` and ``difficulty:``). A Windows job
+       without a runner counts as green. Pull requests carry the labels of
+       their issues.
+   * - 2026-11-25
+     - CHANGELOG lines in the pull request descriptions (it replaced editing
+       ``CHANGELOG.md`` in each pull request). Fewer pull requests, more
+       issues fixed in each. Drafts run no CI (#1837; it reversed the
+       2026-11-24 decision that drafts run CI). Each review round is posted on
+       the pull request. Rebase before marking ready. Never silence
+       deprecation warnings. A plug-in's compatible addition (a new parameter
+       keeping the old default, new choice options at the end) gets a minor
+       version bump.
+   * - 2026-11-26
+     - Week-review pull requests get Reviewer C. The author resolves the
+       threads it answered. No duplicate line comments. Once the maintainer
+       has approved a pull request, the coordinating session merges it when
+       the reviewers say "merge", CI passes and it is rebased.
+   * - 2026-11-27
+     - A reconcile pass ends each review round.
+   * - 2026-11-28
+     - Test rules: functional and regression tests in separate directories
+       (#2052). A declined finding stays open (it replaced resolving every
+       answered thread). Marking a pull request ready runs CI on the rebased
+       head. The ``Assisted-by`` trailer. openfx moves its tests under ctest.
+       A plug-in's new default needs a new major. openfx-arena keeps its
+       ReadCDR test sample in git, an exception to the test-assets rule.
+   * - 2026-11-29
+     - The review cycle runs locally, in review files, and ends with one push
+       and one "Final reconciled review" comment (it replaced posting each
+       review round on the pull request, 2026-11-25). Every fix is reviewed
+       by Reviewers A and B, and Reviewer C reconciles. A pull request is
+       marked ready only after its push's draft run has finished. Findings
+       that a pull request doesn't resolve become issues (``type:bug``, or
+       ``decision-needed`` for anything that needs the maintainer's input)
+       (#2098).
