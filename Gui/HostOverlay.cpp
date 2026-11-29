@@ -33,6 +33,8 @@
 #include "Gui/TextRenderer.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiAppInstance.h"
+#include "Gui/KnobGui.h"
+#include "Gui/KnobUndoCommand.h" // MultipleKnobEditsUndoCommand
 
 #include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
@@ -79,13 +81,44 @@ NATRON_NAMESPACE_ENTER
 // OpenFX plugins are not affected, because instanceChanged does not pass the dimension information.
 namespace {
 
-void nonBlockingSetValues(Natron::KnobDoublePtr& knob, const double x, const double y, const ValueChangedReasonEnum reason) {
-    knob->setValue(x, ViewSpec::all(), 0, reason, nullptr);
-    knob->setValue(y, ViewSpec::all(), 1, reason, nullptr);
+// The handles change a parameter as the user does in its settings panel: eValueChangedReasonNatronGuiEdited, which
+// reaches an OpenFX plug-in as kOfxChangeUserEdited, with a keyframe, so that an animated parameter is keyed at the
+// current time (auto-keying). That reason makes no undo command in Knob<T>::setValue(), so the handle pushes one, as
+// the edits of an overlay make (KnobGui::onAppendParamEditChanged()): the commands of one drag (the overlay gesture
+// that starts at the pen down) are merged into one undo step by MultipleKnobEditsUndoCommand::mergeWith().
+// Without the GUI of the parameter (no settings panel yet), or for a parameter that can't undo (kOfxParamPropCanUndo
+// is 0), the value is set without undo, as in Knob<T>::setValue().
+// The callers bracket their writes with setMultipleParamsEditLevel(): that bracket no longer makes the handle's undo
+// command (the reason is not eValueChangedReasonPluginEdited), it only gathers the parameters that the plug-in sets
+// itself in kOfxActionInstanceChanged into the drag's undo command.
+void setValueFromHandle(const KnobDoublePtr& knob, int dimension, double value)
+{
+    KnobGuiPtr knobGui = std::dynamic_pointer_cast<KnobGui>( knob->getKnobGuiPointer() );
+    if ( !knobGui || !knob->getCanUndo() ) {
+        KeyFrame k;
+        knob->setValue(value, ViewSpec::all(), dimension, eValueChangedReasonNatronGuiEdited, &k);
+
+        return;
+    }
+    // no undo command that would undo nothing: a static dimension (not animated, no expression, not linked) set to
+    // its value, as in Knob<T>::setValue() (#1443); an animated dimension is keyed even at its interpolated value
+    if ( !knob->isAnimated(dimension) && knob->getExpression(dimension).empty() && !knob->isSlave(dimension) &&
+         (knob->getValue(dimension) == value) ) {
+        return;
+    }
+    Variant v;
+    v.setValue(value);
+    knobGui->pushUndoCommand( new MultipleKnobEditsUndoCommand(knobGui, eValueChangedReasonNatronGuiEdited, true /*createNew*/,
+                                                               false /*setKeyFrame: at the current time*/, v, dimension, 0.) );
 }
 
-inline void nonBlockingSetValues(Natron::KnobDoublePtr& knob, const OfxPointD& point, const ValueChangedReasonEnum reason) {
-    nonBlockingSetValues(knob, point.x, point.y, reason);
+void nonBlockingSetValues(const KnobDoublePtr& knob, const double x, const double y) {
+    setValueFromHandle(knob, 0, x);
+    setValueFromHandle(knob, 1, y);
+}
+
+inline void nonBlockingSetValues(const KnobDoublePtr& knob, const OfxPointD& point) {
+    nonBlockingSetValues(knob, point.x, point.y);
 }
 
 }  // namespace
@@ -1716,8 +1749,9 @@ PositionInteract::penMotion(double time,
 
     if ( (_state != ePositionInteractStateInactive) && _interactiveDrag && valuesChanged ) {
         double p[2];
-        p[0] = fround(lastPenPos.x(), pscale.x);
-        p[1] = fround(lastPenPos.y(), pscale.y);
+        // the point follows the pen (lastPenPos is the position of the previous event)
+        p[0] = fround(penPos.x(), pscale.x);
+        p[1] = fround(penPos.y(), pscale.y);
         for (int i = 0; i < 2; ++i) {
             if (knob->getValueIsNormalized(i) != eValueIsNormalizedNone) {
                 p[i] = knob->normalize(i, time, p[i]);
@@ -1725,9 +1759,10 @@ PositionInteract::penMotion(double time,
         }
 
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+        // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         // Do not use setValues(x,y) (see note at the top of this file).
-        nonBlockingSetValues(knob, p[0], p[1], eValueChangedReasonNatronGuiEdited);
+        nonBlockingSetValues(knob, p[0], p[1]);
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
 
@@ -2167,34 +2202,34 @@ TransformInteract::penMotion(double time,
     if ( (_mouseState != TransformInteract::eReleased) && _interactiveDrag && valuesChanged ) {
         // no need to redraw overlay since it is slave to the parameters
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+        // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
-        KeyFrame k;
         if (centerChanged) {
             KnobDoublePtr knob = _center.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, center, eValueChangedReasonNatronGuiEdited);
+            nonBlockingSetValues(knob, center);
         }
         if (translateChanged) {
             KnobDoublePtr knob = _translate.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, translate, eValueChangedReasonNatronGuiEdited);
+            nonBlockingSetValues(knob, translate);
         }
         if (scaleChanged) {
             KnobDoublePtr knob = _scale.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, scale, eValueChangedReasonNatronGuiEdited);
+            nonBlockingSetValues(knob, scale);
         }
         if (rotateChanged) {
             KnobDoublePtr knob = _rotate.lock();
-            knob->setValue(rotate, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, &k);
+            setValueFromHandle(knob, 0, rotate);
         }
         if (skewXChanged) {
             KnobDoublePtr knob = _skewX.lock();
-            knob->setValue(skewX, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, &k);
+            setValueFromHandle(knob, 0, skewX);
         }
         if (skewYChanged) {
             KnobDoublePtr knob = _skewY.lock();
-            knob->setValue(skewY, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, &k);
+            setValueFromHandle(knob, 0, skewY);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     } else if (didSomething || valuesChanged) {
@@ -2298,17 +2333,18 @@ CornerPinInteract::penMotion(double time,
         // no need to redraw overlay since it is slave to the parameters
 
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+        // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         if (_useFromDrag) {
             KnobDoublePtr knob = _from[_dragging].lock();
             assert(knob);
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, from[_dragging], eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, from[_dragging]);
         } else {
             KnobDoublePtr knob = _to[_dragging].lock();
             assert(knob);
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, to[_dragging], eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, to[_dragging]);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -2363,8 +2399,9 @@ PositionInteract::penUp(double time,
         if (!_interactiveDrag) {
             KnobDoublePtr knob = _param.lock();
             double p[2];
-            p[0] = fround(lastPenPos.x(), pscale.x);
-            p[1] = fround(lastPenPos.y(), pscale.y);
+            // the release point
+            p[0] = fround(penPos.x(), pscale.x);
+            p[1] = fround(penPos.y(), pscale.y);
             for (int i = 0; i < 2; ++i) {
                 if (knob->getValueIsNormalized(i) != eValueIsNormalizedNone) {
                     p[i] = knob->normalize(i, time, p[i]);
@@ -2372,9 +2409,10 @@ PositionInteract::penUp(double time,
             }
 
             EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+            // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
             holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, p[0], p[1], eValueChangedReasonNatronGuiEdited);
+            nonBlockingSetValues(knob, p[0], p[1]);
             holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
         }
 
@@ -2401,42 +2439,35 @@ TransformInteract::penUp(double /*time*/,
 
     if ( !_interactiveDrag && (_mouseState != TransformInteract::eReleased) ) {
         // no need to redraw overlay since it is slave to the parameters
-
-        /*
-           Give eValueChangedReasonPluginEdited reason so that the command uses the undo/redo stack
-           see Knob::setValue
-         */
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+        // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         {
             KnobDoublePtr knob = _center.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _centerDrag, eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, _centerDrag);
         }
         {
             KnobDoublePtr knob = _translate.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _translateDrag, eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, _translateDrag);
         }
         {
             KnobDoublePtr knob = _scale.lock();
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _scaleParamDrag, eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, _scaleParamDrag);
         }
         {
             KnobDoublePtr knob = _rotate.lock();
-            KeyFrame k;
-            knob->setValue(_rotateDrag, ViewSpec::all(),  0, eValueChangedReasonPluginEdited, &k);
+            setValueFromHandle(knob, 0, _rotateDrag);
         }
         {
             KnobDoublePtr knob = _skewX.lock();
-            KeyFrame k;
-            knob->setValue(_skewXDrag, ViewSpec::all(), 0, eValueChangedReasonPluginEdited, &k);
+            setValueFromHandle(knob, 0, _skewXDrag);
         }
         {
             KnobDoublePtr knob = _skewY.lock();
-            KeyFrame k;
-            knob->setValue(_skewYDrag, ViewSpec::all(),  0, eValueChangedReasonPluginEdited, &k);
+            setValueFromHandle(knob, 0, _skewYDrag);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     } else if (_mouseState != TransformInteract::eReleased) {
@@ -2471,17 +2502,18 @@ CornerPinInteract::penUp(double /*time*/,
     if ( !_interactiveDrag && (_dragging != -1) ) {
         // no need to redraw overlay since it is slave to the parameters
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
+        // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         if (_useFromDrag) {
             KnobDoublePtr knob = _from[_dragging].lock();
             assert(knob);
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _fromDrag[_dragging], eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, _fromDrag[_dragging]);
         } else {
             KnobDoublePtr knob = _to[_dragging].lock();
             assert(knob);
             // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _toDrag[_dragging], eValueChangedReasonPluginEdited);
+            nonBlockingSetValues(knob, _toDrag[_dragging]);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
