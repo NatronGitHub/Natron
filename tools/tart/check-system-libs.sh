@@ -13,7 +13,7 @@
 #   -l LIST   default: macos14-system-libs.txt next to this script (one path per line, # comments)
 #
 # Output: one "library<TAB>file" line per load that LIST doesn't allow. Exit status: 0 if all are
-# allowed, 1 otherwise, 2 on usage errors. Used by .github/workflows/macos_dmg.yml.
+# allowed, 1 otherwise, 2 on usage errors or if otool fails on a file. Used by .github/workflows/macos_dmg.yml.
 # When a new library is needed (a new dependency, or macOS-version-specific API in a port), check
 # that macOS 14 has it (natron-test.sh on the DMG) before adding it to LIST.
 set -euo pipefail
@@ -60,9 +60,10 @@ xargs -0 file -N -F $'\t' < "$tmp/files" |
     awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}' > "$tmp/macho"
 : > "$tmp/loads"
 while IFS= read -r f; do
-    otool -l "$f" 2> /dev/null | awk -v f="$f" '
+    otool -l "$f" > "$tmp/otool" 2> /dev/null || { echo "check-system-libs.sh: otool failed on $f" >&2; exit 2; }
+    awk -v f="$f" '
         $1 == "cmd" { cmd = $2 }
-        $1 == "name" && (cmd == "LC_LOAD_DYLIB" || cmd == "LC_REEXPORT_DYLIB") && $2 ~ /^\/(usr\/lib|System)\// { print $2 "\t" f }' >> "$tmp/loads"
+        $1 == "name" && (cmd == "LC_LOAD_DYLIB" || cmd == "LC_REEXPORT_DYLIB") && $2 ~ /^\/(usr\/lib|System)\// { print $2 "\t" f }' "$tmp/otool" >> "$tmp/loads"
 done < "$tmp/macho"
 if [ "$PRINT" = 1 ]; then
     cut -f1 "$tmp/loads" | sort -u
