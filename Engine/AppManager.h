@@ -272,15 +272,19 @@ public:
     void waitForCacheThreads();
 
     /**
-     * @brief Gives the cache ID of a destroyed node to no other node of this process. The removal of the cache
-     * entries of the destroyed node is asynchronous: it would also remove those of the new node (#1848).
+     * @brief Gives this cache ID to a node, if no live node of this process (in any group or project) has it and
+     * it was not retired (see releaseCacheID()). Returns false if the cache ID is taken. The cache entries
+     * of a node are removed by its cache ID: two nodes with the same cache ID would remove each other's (#1855).
      **/
-    void retireCacheID(const std::string& cacheID);
+    bool reserveCacheID(const std::string& cacheID) WARN_UNUSED_RETURN;
 
     /**
-     * @brief Returns true if retireCacheID() was called with this cache ID.
+     * @brief Releases the cache ID of a destroyed node, given by reserveCacheID(). If retire is true, no other node
+     * of this process gets it: the removal of the cache entries of the destroyed node is asynchronous, it would also
+     * remove those of the new node (#1848). Else (the project closes, its cache entries stay), the next node that
+     * asks for it, e.g. the same node when the project is opened again, gets it.
      **/
-    bool isCacheIDRetired(const std::string& cacheID) const;
+    void releaseCacheID(const std::string& cacheID, bool retire);
 
     SettingsPtr getCurrentSettings() const WARN_UNUSED_RETURN;
     const KnobFactory & getKnobFactory() const WARN_UNUSED_RETURN;

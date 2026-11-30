@@ -163,6 +163,7 @@ public:
         , scriptName()
         , label()
         , cacheID()
+        , cacheIDReserved(false)
         , deactivatedState()
         , nodesDeactivatedWithGroup()
         , activatedMutex()
@@ -351,9 +352,11 @@ public:
     ///The cacheID is the first script name that was given to a node
     ///it is then used in the cache to identify images that belong to this node
     ///In order for the cache to be persistent, the cacheID is serialized with the node
-    ///and 2 nodes of a group cannot have the same cacheID. A node is never assigned the cacheID of a node
-    ///destroyed by this process either (see AppManager::retireCacheID()).
-    std::string cacheID;
+    ///and 2 live nodes of this process (in any group or project) cannot have the same cacheID. A node is never
+    ///assigned a retired cacheID either: that of a node destroyed by this process while its project was open
+    ///(see AppManager::reserveCacheID() and AppManager::releaseCacheID()).
+    std::string cacheID; // protected by nameMutex
+    bool cacheIDReserved; // cacheID was given by AppManager::reserveCacheID() and not released yet, protected by nameMutex
     DeactivatedState deactivatedState;
     // For a group: the nodes in it that were active when deactivate() deactivated them with the
     // group, i.e. the nodes that activate() activates again. Main thread only.

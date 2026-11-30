@@ -806,11 +806,23 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
 
     ///Remove all images in the cache associated to this node
     ///This will not remove from the disk cache if the project is closing
-    if ( removeAllImagesFromCache(false) ) {
+    const bool cacheEntriesRemoved = removeAllImagesFromCache(false);
+    {
         // The cleaner threads of the caches remove the entries later: a node created in the meantime must not get
         // this cache ID, else they would remove its entries too (#1848). When the project closes, nothing is removed
-        // (the disk cache keeps its entries for the next time the project is opened): the cache ID is not retired.
-        appPTR->retireCacheID( getCacheID() );
+        // (the disk cache keeps its entries for the next time the project is opened): the cache ID is not retired,
+        // and the node gets it again then (#1855).
+        std::string cacheID;
+        bool reserved;
+        {
+            QMutexLocker l(&_imp->nameMutex);
+            reserved = _imp->cacheIDReserved;
+            _imp->cacheIDReserved = false;
+            cacheID = _imp->cacheID;
+        }
+        if (reserved) {
+            appPTR->releaseCacheID(cacheID, cacheEntriesRemoved);
+        }
     }
 
     if (app) {
