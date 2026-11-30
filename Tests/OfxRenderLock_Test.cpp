@@ -111,13 +111,9 @@ waitForCounter(const char* name)
 bool
 requireRenderLockPlugins()
 {
-    for (const char* id : { kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe, kNatronTestPluginRenderLockInstanceSafe,
-                            kNatronTestPluginRenderLockUnsafeGL }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe,
+                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL }) ) {
+        return false;
     }
     for (const char* label : { "Unsafe", "InstanceSafe", "UnsafeGL", "Test" }) {
         for (const char* counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",

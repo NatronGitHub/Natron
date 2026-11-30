@@ -51,17 +51,7 @@ namespace {
 bool
 pluginsAvailable()
 {
-    const char* const ids[] = { kNatronTestPluginAlphaGenerator, kNatronTestPluginMasked, kNatronTestPluginGenerator };
-
-    for (int i = 0; i < 3; ++i) {
-        if ( !NatronTestPlugin::isAvailable(ids[i]) ) {
-            NatronTestPlugin::reportMissing(ids[i]);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginAlphaGenerator, kNatronTestPluginMasked, kNatronTestPluginGenerator });
 }
 
 int
