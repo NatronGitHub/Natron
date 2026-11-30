@@ -1398,6 +1398,12 @@ RotoPaint::getRegionOfDefinition(U64 hash,
 {
     StatusEnum st = EffectInstance::getRegionOfDefinition(hash, time, scale, view, rod);
 
+    if (st == eStatusFailed) {
+        // the RoD of an input failed (e.g. a Read whose file is missing): so does this one, as for the other
+        // effects (#1602). The shapes' RoD alone would be cached as a success, and the node rendered without
+        // its input (#2165).
+        return st;
+    }
     if (st != eStatusOK) {
         rod->x1 = rod->y1 = rod->x2 = rod->y2 = 0.;
     }

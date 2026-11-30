@@ -94,6 +94,10 @@ RotoSmear::getRegionOfDefinition(U64 hash,
 {
     StatusEnum st = EffectInstance::getRegionOfDefinition(hash, time, scale, view, rod);
 
+    if (st == eStatusFailed) {
+        // the RoD of the input failed: so does this one, as in RotoPaint::getRegionOfDefinition() (#2165)
+        return st;
+    }
     if (st != eStatusOK) {
         rod->x1 = rod->y1 = rod->x2 = rod->y2 = 0.;
     }
