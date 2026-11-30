@@ -1,7 +1,11 @@
 name: Build pacman repo
 
 # The package repository is a release artifact: built on demand, or for (pre-)release tags.
-# Run it by hand (workflow_dispatch) after changing tools/MINGW-packages.
+# Run it by hand (workflow_dispatch) after changing tools/MINGW-packages. Its zip is published on
+# the windows-mingw-package-repo release by a maintainer, by hand (tools/MINGW-packages/README.md,
+# "Rebuilding and publishing it"). A run on RB-2.6 also applies the retention rule of the SDK
+# releases to that release (the prune job, #2156): the zips older than 30 days are deleted, except
+# the two newest of each environment and the versions that RB-2.6 and RB-2.7 pin.
 on:
   workflow_dispatch:
     inputs:
@@ -92,3 +96,39 @@ jobs:
       - name: Check on failures
         if: steps.build-package-repo.outcome != 'success'
         run: exit 1
+
+  prune:
+    name: Prune the windows-mingw-package-repo release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/RB-2.6'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/sdk_release.sh
+            tools/MINGW-packages/windows_pacman_repo_version.txt
+          sparse-checkout-cone-mode: false
+      - name: Delete the old zips
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the versions pinned by the maintained branches are kept, whatever their age: RB-2.6's
+          # from this checkout, RB-2.7's from the API, where only a 404 means "no pin" (any other
+          # error stops the job: never prune without the pins)
+          pins=$(cat tools/MINGW-packages/windows_pacman_repo_version.txt)
+          if v=$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/tools/MINGW-packages/windows_pacman_repo_version.txt?ref=RB-2.7" 2> "$RUNNER_TEMP/err"); then
+            pins="$pins $v"
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/err"; then
+            cat "$RUNNER_TEMP/err"; exit 1
+          fi
+          keep=()
+          for v in $pins; do
+            [[ $v =~ ^[0-9]+-[0-9]+$ ]] || { echo "Error: bad pin '$v'"; exit 1; }
+            keep+=(-k "natron_package_repo-$v" -k "natron_package_repo-clangarm64-$v")
+          done
+          # -u: <YYYYMMDD>-<n> versions, so that a clangarm64 zip never counts as a UCRT64 one
+          .github/workflows/sdk_release.sh prune -u '[0-9]+-[0-9]+' "${keep[@]}" windows-mingw-package-repo natron_package_repo- natron_package_repo-clangarm64-

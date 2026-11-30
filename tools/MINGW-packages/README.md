@@ -150,7 +150,25 @@ For CLANGARM64, run the workflow with `msystem` set to `CLANGARM64` (or `both`):
 1. On a branch, bump `windows_pacman_repo_version.txt` to a new version, e.g. today's date: `20261116-1` (increment the last number for a second build on the same day). Bump the `pkgrel` of any PKGBUILD whose output changes.
 2. Run the "Build pacman repo" workflow on that branch (Actions → Build pacman repo → Run workflow; it also runs on `v*` tags). It runs `build_natron_package_repo.sh` on a clean runner and uploads the repository as the artifact `natron_package_repo-<version>`, named after the version read from `windows_pacman_repo_version.txt`. Check that the run passes: the job continues after a package failure so that its cache is saved, then fails in its last step.
 3. Download the artifact. GitHub serves it as `natron_package_repo-<version>.zip`, with the repository files (`*.pkg.tar.*` and the repository database) at the top level, which is the layout that `install_natron_pacman_repo.sh` expects.
-4. Upload it to the `windows-mingw-package-repo` release (maintainers only), e.g. `gh release upload windows-mingw-package-repo natron_package_repo-<version>.zip -R NatronGitHub/Natron`. A fork can upload it to a release with the same tag on the fork. Don't delete the zips of older versions: older branches and tags still use them.
+4. Upload it to the `windows-mingw-package-repo` release (maintainers only), with its `.sha256`, then apply the retention rule of the SDK releases (#2156; "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`): the zips older than 30 days are deleted, except the two newest of each environment and the ones given with `-k` (the versions that RB-2.6 and RB-2.7 pin). `prune -n` only prints what it would delete.
+
+   ```sh
+   .github/workflows/sdk_release.sh -R NatronGitHub/Natron upload windows-mingw-package-repo natron_package_repo-<version>.zip
+   .github/workflows/sdk_release.sh -R NatronGitHub/Natron prune -u '[0-9]+-[0-9]+' \
+       -k natron_package_repo-<pinned version> -k natron_package_repo-clangarm64-<pinned version> \
+       windows-mingw-package-repo natron_package_repo- natron_package_repo-clangarm64-
+   ```
+
+   A run of the workflow on RB-2.6 applies the same rule (its `prune` job). A zip without its `.sha256` counts as an incomplete upload: it is never one of the two newest, and it is deleted after 30 days unless `-k` keeps it. **Once, before the first prune**, upload the `.sha256` of the zips published before #2156 (by hand: they had none):
+
+   ```sh
+   d=$(mktemp -d) && cd "$d"
+   gh release download windows-mingw-package-repo -R NatronGitHub/Natron -p 'natron_package_repo-*.zip'
+   for z in natron_package_repo-*.zip; do sha256sum "$z" > "$z.sha256"; done
+   gh release upload windows-mingw-package-repo -R NatronGitHub/Natron natron_package_repo-*.zip.sha256
+   ```
+
+   A fork can upload the zip to a release with the same tag on the fork. A branch or tag that pins a version older than 30 days, and not among the two newest, loses its zip: it then needs a rebuilt one (RB-2.5's `20240516-1` was already missing on 2026-11-30).
 5. Run "Build Installer" on the branch and check that it finds the zip and that the plug-ins load. Then merge the branch.
 
 Until the new zip is published, every installer run on that branch fails, unless it is given the artifact of step 2 with `pacman_repo_run_id`. Publish the zip before merging: the weekly run (below) can't take an artifact.
