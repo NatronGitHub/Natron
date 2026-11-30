@@ -968,11 +968,13 @@ TEST(DeepGraphRender, IterativeTraversalsKeepResults)
     struct Destroy
     {
         std::vector<NodePtr>& nodes;
-        // a destructor must not throw (C.36): a failure is reported as a test failure
+        // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure that
+        // names the node, and the teardown goes on with the next node, as in NatronTest::NodeScope (the
+        // SmallProjectScope then resets the project)
         ~Destroy()
         {
-            try {
-                for (std::vector<NodePtr>::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            for (std::vector<NodePtr>::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                try {
                     const KnobsVec& knobs = (*it)->getKnobs();
                     for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
                         for (int i = 0; i < (*k)->getDimension(); ++i) {
@@ -981,12 +983,20 @@ TEST(DeepGraphRender, IterativeTraversalsKeepResults)
                             }
                         }
                     }
+                } catch (const std::exception& e) {
+                    ADD_FAILURE() << "clearing the expressions of " << (*it)->getScriptName_mt_safe() << ": " << e.what();
+                } catch (...) {
+                    ADD_FAILURE() << "clearing the expressions of " << (*it)->getScriptName_mt_safe() << ": unknown exception";
                 }
-                for (std::vector<NodePtr>::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
+            }
+            for (std::vector<NodePtr>::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
+                try {
                     (*it)->destroyNode(true, false);
+                } catch (const std::exception& e) {
+                    ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": " << e.what();
+                } catch (...) {
+                    ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": unknown exception";
                 }
-            } catch (const std::exception& e) {
-                ADD_FAILURE() << "destroying the nodes: " << e.what();
             }
         }
     } destroy = { nodes };
