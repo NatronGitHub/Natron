@@ -60,7 +60,8 @@ jobs:
     if: ${{ !inputs.dmg }}
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
-      contents: read
+      # write: only for macos_dmg.yml's sdk_release job (the SDK on the macos-sdk release, RB-2.6)
+      contents: write
       actions: read
     with:
       arch: arm64

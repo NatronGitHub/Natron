@@ -3,25 +3,34 @@
 # architecture (x86_64 or arm64), on GitHub's macOS 15 runners (macos-15-intel, macos-15). The SDK
 # is made by tools/tart/provision.sh (the steps of the arm64 tart SDK image, minus disk, nobrew and
 # clt), with BUNDLE_ONLY_REBUILD=1; it is saved as a zstd tarball of /opt/local, /opt/osmesa,
-# /opt/llvm, /opt/MacPorts-Natron and ~/provision-logs.
+# /opt/llvm, /opt/MacPorts-Natron and ~/provision-logs: the artifact natron-sdk-macos-ARCH-<key>
+# of the run that built it, and, for the SDKs of RB-2.6, natron-sdk-macos-ARCH-<key>.tar.zst on
+# the macos-sdk release (published by macos_dmg.yml, kept by the retention rule of sdk_release.sh).
 #
-#   macos_sdk.sh find ARCH KEY MODE  print "name run_id what" of the SDK artifact of ARCH to start
-#                                    from (what: reuse, update or scratch; see below)
+#   macos_sdk.sh find ARCH KEY MODE  print "name run_id what" of the SDK of ARCH to start from
+#                                    (what: reuse, update or scratch; run_id: "release" for the
+#                                    macos-sdk release; see below)
 #   macos_sdk.sh select-xcode        select the Xcode that builds the SDK and the DMG ($XCODE_APP)
 #   macos_sdk.sh hide-homebrew       move the runner's Homebrew (/usr/local, /opt/homebrew) out of the way
 #   macos_sdk.sh unhide-homebrew     put it back (its zstd and git are used to save the SDK)
-#   macos_sdk.sh download NAME RUN DIR   download the SDK or state artifact NAME of run RUN into
-#                                    DIR, checked with zstd -t, with retries (needs Homebrew's gh
-#                                    and zstd, and GH_TOKEN)
+#   macos_sdk.sh download NAME RUN DIR   download the SDK or state artifact NAME of run RUN (or the
+#                                    asset NAME.tar.zst of the macos-sdk release, RUN "release")
+#                                    into DIR/natron-sdk.tar.zst, checked with zstd -t, with
+#                                    retries (needs Homebrew's gh and zstd, and GH_TOKEN)
 #   macos_sdk.sh restore FILE        extract a saved SDK (needs Homebrew's zstd)
 #   macos_sdk.sh run DEADLINE STEP...  run provision.sh STEPs; stop them at DEADLINE (seconds
 #                                    since the epoch): exit status 0 if all done, 3 if stopped
-#   macos_sdk.sh save FILE [final]   tar the SDK into FILE (final: without the build directories)
+#   macos_sdk.sh save FILE [final]   tar the SDK into FILE (final: without the build directories
+#                                    and the logs; the MacPorts registry and the port archives
+#                                    are kept, so that port works on the unpacked SDK)
 #   macos_sdk.sh steps               print the provision.sh steps of the SDK
 set -euo pipefail
 
 # the SDK artifact of ARCH is natron-sdk-macos-ARCH-<key> (macos_sdk.yml)
 ARTIFACT_PREFIX=natron-sdk-macos-
+# the release of the SDKs of RB-2.6, with the same names (+ .tar.zst)
+RELEASE=macos-sdk
+SDK_RELEASE=$(cd "$(dirname "$0")" && pwd)/sdk_release.sh
 # The Xcode of the SDK and the DMG: one whose macOS SDK is at most one macOS release above the
 # deployment target (NATRON_MACOS_RELEASE_MIN, 14.0), which is the well-supported case (Xcode 16.4,
 # macOS 15.5 SDK); the runner (macOS 15) follows the same rule. Both move when the target moves.
@@ -34,15 +43,24 @@ SDK_STEPS="macports macports_conf overlay sync pins osmesa compiler tools libs p
 # reuse an SDK of the same definition only if it is less than this old: older ones are updated, so
 # that the SDK in use is refreshed (the artifacts expire after 90 days)
 REUSE_MAX_DAYS=30
+# find: the branches whose SDK may be updated when there is none of this branch or of the default
+# branch (besides those of the pull requests into the default branch); "sdk: scratch" resets an
+# SDK that came from one of them
+FALLBACK_BRANCHES="RB-2.6 RB-2.7"
 PATHS=(opt/local opt/osmesa opt/llvm opt/MacPorts-Natron "${HOME#/}/provision-logs")
 
 cmd=${1:-}; shift || true
 case $cmd in
 find)
-    # The newest SDK artifacts of ARCH of the earlier runs of this run's workflow (macos_x86_64.yml or
-    # macos_arm64.yml; not expired): one of the same KEY (same tools/MacPorts, provision.sh, ...) if
-    # it is recent enough, else the newest one of this branch or of the default branch, which is
-    # updated (MODE reuse or update); none for MODE scratch.
+    # The SDKs of ARCH on the macos-sdk release (those of RB-2.6, the default branch), then the
+    # SDK artifacts of the earlier runs of this run's workflow (macos_x86_64.yml or
+    # macos_arm64.yml; not expired, only those of its 40 newest runs): one of the same KEY (same
+    # tools/MacPorts, provision.sh, ...) if it is recent enough, from the release first, else the
+    # newest one of this branch or of the default branch, or else of a branch of FALLBACK_BRANCHES
+    # or of a pull request into the default branch that is open or merged, which is updated
+    # (MODE reuse or update: much faster than from scratch; an update neither downgrades nor
+    # removes ports, so never from an arbitrary feature branch); none for MODE scratch, which
+    # also resets an SDK that an update can't clean.
     arch=$1 key=$2 mode=$3
     case $arch in x86_64|arm64) ;; *) echo "find: ARCH is x86_64 or arm64, not $arch" >&2; exit 2 ;; esac
     prefix=$ARTIFACT_PREFIX$arch-
@@ -59,13 +77,36 @@ find)
                  \"\(.created_at) \(.name) \(.workflow_run.id) \(.workflow_run.head_branch)\""
         done | sort -r)
     echo "SDK artifacts found:" >&2; echo "${list:-(none)}" >&2
+    # "<date> <name> release <default branch>", newest first
+    released=$("$SDK_RELEASE" find "$RELEASE" "$prefix" | awk -v d="$DEFAULT_BRANCH" '{print $1, $2, "release", d}')
+    echo "SDKs on the $RELEASE release:" >&2; echo "${released:-(none)}" >&2
     # (runs on Linux: GNU date)
     cutoff=$(date -u -d "$REUSE_MAX_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
     if [ "$mode" = reuse ]; then
-        hit=$(echo "$list" | awk -v n="$prefix$key" -v c="$cutoff" '$2 == n && $1 >= c {print $2, $3; exit}')
+        hit=$(printf '%s\n%s\n' "$released" "$list" | awk -v n="$prefix$key" -v c="$cutoff" '$2 == n && $1 >= c {print $2, $3; exit}')
         [ -z "$hit" ] || { echo "$hit reuse"; exit 0; }
     fi
-    base=$(echo "$list" | awk -v b="$GITHUB_REF_NAME" -v d="$DEFAULT_BRANCH" '$4 == b || $4 == d {print $2, $3; exit}')
+    base=$(printf '%s\n%s\n' "$released" "$list" | sort -r | awk -v b="$GITHUB_REF_NAME" -v d="$DEFAULT_BRANCH" '$4 == b || $4 == d {print $2, $3; exit}')
+    if [ -z "$base" ]; then
+        # the branches of the pull requests into the default branch: open, or merged (the 100
+        # most recently updated closed ones), e.g. #2048's macos-arm64-github-dmg, whose SDK is
+        # the first one of RB-2.6
+        # (if GitHub can't list them: only FALLBACK_BRANCHES)
+        # (only branches of this repository, not those of forks: a fork's master isn't ours)
+        prs=$( { gh_retry api "repos/$GITHUB_REPOSITORY/pulls?base=$DEFAULT_BRANCH&state=open&per_page=100" \
+                --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | .head.ref" &&
+            gh_retry api "repos/$GITHUB_REPOSITORY/pulls?base=$DEFAULT_BRANCH&state=closed&sort=updated&direction=desc&per_page=100" \
+                --jq ".[] | select(.merged_at != null and .head.repo.full_name == \"$GITHUB_REPOSITORY\") | .head.ref"; } ||
+            echo "could not list the pull requests" >&2)
+        allowed=$(printf '%s\n%s\n' "$FALLBACK_BRANCHES" "$prs" | tr ' ' '\n' | { grep . || true; } | LC_ALL=C sort -u | tr '\n' ' ')
+        base=$(printf '%s\n%s\n' "$released" "$list" | sort -r | awk -v a="$allowed" '
+            BEGIN { n = split(a, l, " "); for (i = 1; i <= n; i++) ok[l[i]] = 1 }
+            NF >= 4 && ($4 in ok) {print $2, $3, $4; exit}')
+        if [ -n "$base" ]; then
+            echo "no SDK of $GITHUB_REF_NAME or $DEFAULT_BRANCH: updating the newest one of ${base##* } (a fallback branch, or of a pull request into $DEFAULT_BRANCH)" >&2
+            base=${base% *}
+        fi
+    fi
     if [ -n "$base" ]; then echo "$base update"; else echo "- - scratch"; fi
     ;;
 select-xcode)
@@ -97,6 +138,13 @@ unhide-homebrew)
 download)
     # not actions/download-artifact: it once ended "successfully" after 71 MB of a 4.3 GB SDK
     name=$1 run=$2 dir=$3
+    if [ "$run" = release ]; then
+        "$SDK_RELEASE" download "$RELEASE" "$name.tar.zst" "$dir"
+        mv "$dir/$name.tar.zst" "$dir/natron-sdk.tar.zst"
+        zstd -tq "$dir/natron-sdk.tar.zst"
+        ls -l "$dir"
+        exit 0
+    fi
     for i in 1 2 3; do
         rm -rf "$dir"; mkdir -p "$dir"
         if gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "$dir" && zstd -tq "$dir/natron-sdk.tar.zst"; then
@@ -190,7 +238,7 @@ save)
     file=$1 final=${2:-}
     excludes=(--exclude opt/local/var/macports/distfiles --exclude opt/local/var/macports/incoming)
     if [ "$final" = final ]; then
-        excludes+=(--exclude 'opt/local/var/macports/build/*')
+        excludes+=(--exclude 'opt/local/var/macports/build/*' --exclude 'opt/local/var/macports/logs/*')
         printf 'key %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "${SDK_KEY_SHORT:-}" "${GITHUB_SHA:-}" "$(date -u '+%F %T')" \
             "${GITHUB_SERVER_URL:-}" "${GITHUB_REPOSITORY:-}" "${GITHUB_RUN_ID:-}" | sudo tee /opt/local/etc/natron-sdk.txt
     fi
@@ -205,5 +253,5 @@ steps)
     echo "$SDK_STEPS"
     ;;
 *)
-    sed -n 2,20p "$0"; exit 2 ;;
+    sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2 ;;
 esac
