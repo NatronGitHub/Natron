@@ -300,22 +300,25 @@ TEST(FailedRoDRender, DisabledNodeWithoutInputRenders)
     renderMultiPAR(nodes, disabled, true);
 }
 
-// A failed RoD is not kept in the actions cache (#1602), but it is remembered for the time of the request that
-// found it: in a chain of diamonds under a failing generator, the generator is not asked once per path to it.
-// Each MultiPAR has the previous node on its two inputs (a diamond), so there are 2^kDiamonds paths. A project
-// with a missing file upstream of a few dozen such nodes did not load otherwise.
+// A failed RoD is not kept in the actions cache (#1602, #1649), but it is remembered for the time of the request
+// that found it: in a chain of nodes under a failing generator, the generator is asked once per request. Each
+// MultiPAR replies default to the RoD action, and an OFX effect that replies default asks for the RoD of its
+// Source twice (in HostSupport's default RoD, then in OfxEffectInstance::getRegionOfDefinition()), so the
+// generator was asked 2^kChain times. A plain chain of filters (most colour filters reply default) under a
+// missing Read is that case: a project with a missing file upstream of a few dozen nodes did not load.
 TEST(FailedRoDRender, FailedInputIsNotAskedOncePerPath)
 {
     if ( !canRunTest() ) {
         return;
     }
-    const int kDiamonds = 12;
+    const int kChain = 12;
     Nodes nodes;
-    NodePtr last = nodes.generator(true);
-    for (int i = 0; i < kDiamonds; ++i) {
+    NodePtr generator = nodes.generator(true);
+    ASSERT_TRUE( bool(generator) );
+    NodePtr last = generator;
+    for (int i = 0; i < kChain; ++i) {
         NodePtr multiPAR = nodes.create(kNatronTestPluginMultiPAR);
         ASSERT_TRUE( connect(last, 0, multiPAR) );
-        ASSERT_TRUE( connect(last, 1, multiPAR) );
         last = multiPAR;
     }
     // twice: the failure is not remembered after the request, so the generator is asked again by the second one
@@ -324,6 +327,6 @@ TEST(FailedRoDRender, FailedInputIsNotAskedOncePerPath)
         const int calls = NatronTestPlugin::counter("Generator.regionOfDefinition");
         RectD rod;
         EXPECT_EQ( eStatusFailed, last->getEffectInstance()->getRegionOfDefinition_public(last->getHashValue(), kTime, RenderScale::identity, ViewIdx(0), &rod, 0) ) << "request " << i;
-        EXPECT_EQ(1, NatronTestPlugin::counter("Generator.regionOfDefinition") - calls) << "request " << i << " (" << (1 << kDiamonds) << " paths)";
+        EXPECT_EQ(1, NatronTestPlugin::counter("Generator.regionOfDefinition") - calls) << "request " << i << " (" << (1 << kChain) << " if the failure is not remembered)";
     }
 }
