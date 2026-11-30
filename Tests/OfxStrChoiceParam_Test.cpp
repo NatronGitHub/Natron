@@ -537,8 +537,9 @@ TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
 }
 
 // The string returned to the plug-in is per thread: render threads may read the param at the same time, and the
-// string returned to one thread stays valid until that thread's next call on the param (HostSupport's
-// StrChoiceInstance::getV returns a pointer to a member of the instance, which another thread would overwrite).
+// string returned to one thread stays valid until that thread's next call on the param, whatever other threads read
+// in the meantime (Natron's OfxStrChoiceInstance keeps one value per thread, as HostSupport's
+// StrChoiceInstance::getV, which it overrides, does since NatronGitHub/openfx#422).
 TEST_F(OfxStrChoiceParamTest, PerThreadData)
 {
     SKIP_IF_NO_PLUGIN();

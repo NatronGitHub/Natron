@@ -760,8 +760,9 @@ TEST_F(OfxBytesParamTest, PythonBindings)
 }
 
 // The data returned to the plug-in is per thread: render threads may read the param at the same time, and
-// the data returned to one thread stays valid until that thread's next call on the param (HostSupport's
-// BytesInstance::getV returns a pointer to a member of the instance, which another thread would overwrite).
+// the data returned to one thread stays valid until that thread's next call on the param, whatever other threads
+// read in the meantime (Natron's OfxBytesInstance keeps one value per thread, as HostSupport's BytesInstance::getV,
+// which it overrides, does since NatronGitHub/openfx#422).
 TEST_F(OfxBytesParamTest, PerThreadData)
 {
     SKIP_IF_NO_PLUGIN();

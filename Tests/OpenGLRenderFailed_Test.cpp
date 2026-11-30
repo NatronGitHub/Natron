@@ -245,6 +245,9 @@ TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
     const GLCounters counters("GLTextureFailed");
     ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
+    // its clipLoadTexture gave kOfxStatErrMemory (NatronGitHub/openfx#430)
+    EXPECT_EQ( 0, counters.textureFailedSince() );
+    EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
 
@@ -252,9 +255,9 @@ TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
 }
 
 // The same, with the input region asked for in the OpenGL render only (clipLoadTexture's bounds), so that Natron
-// renders the input during the action: clipLoadTexture fails (openfx HostSupport's RenderSession gives kOfxStatFailed
-// for a texture OpenGL can't create, kOfxStatErrMemory only when OpenGL runs out of memory), and the frame is rendered
-// again on the CPU, although the plug-in ignores the failure and returns kOfxStatOK.
+// renders the input during the action: clipLoadTexture fails with kOfxStatErrMemory (openfx HostSupport's
+// RenderSession: a texture larger than GL_MAX_TEXTURE_SIZE is out of OpenGL memory, NatronGitHub/openfx#430), and the
+// frame is rendered again on the CPU, although the plug-in ignores the failure and returns kOfxStatOK.
 TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLTextureFailedInRender) ) {
@@ -270,9 +273,10 @@ TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
     ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
     EXPECT_EQ( 1, counters.glRendersSince() );
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
-    // the clipLoadTexture of the OpenGL render failed (kOfxStatFailed: OpenGL can't create such a texture)
-    EXPECT_EQ( 1, counters.textureFailedSince() + counters.textureErrMemorySince() );
-    EXPECT_EQ( 1, counters.textureFailedSince() );
+    // the clipLoadTexture of the OpenGL render failed ("kOfxStatErrMemory - not enough OpenGL memory was available for
+    // the effect to load the texture", ofxGPURender.h: the input is larger than GL_MAX_TEXTURE_SIZE)
+    EXPECT_EQ( 0, counters.textureFailedSince() );
+    EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
 
