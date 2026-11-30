@@ -199,6 +199,7 @@ struct MinMaxVal
 // (and not static in ViewerInstance.cpp) so that the unit tests can call them (Tests/ViewerTexture_Test.cpp).
 
 /// Converts the tile of args.inputImage to an 8-bit RGBA texture (BGRA U32 pixels). viewer is unused.
+/// Unless args.renderOnlyRoI, the part of the tile buffer that roi does not cover is cleared to transparent black.
 void scaleToTexture8bits(const RectI& roi,
                          const RenderViewerArgs & args,
                          ViewerInstance* viewer,
@@ -206,6 +207,7 @@ void scaleToTexture8bits(const RectI& roi,
                          U32* output);
 
 /// Converts the tile of args.inputImage to a 32-bit float RGBA texture.
+/// Unless args.renderOnlyRoI, the part of the tile buffer that roi does not cover is cleared to transparent black.
 void scaleToTexture32bits(const RectI& roi,
                           const RenderViewerArgs & args,
                           const UpdateViewerParams::CachedTile& tile,

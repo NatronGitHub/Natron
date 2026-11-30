@@ -79,7 +79,8 @@ mode), and ``restoreCaches()`` reads it at startup. When
 ``NATRON_CACHE_VERSION`` (``Global/GlobalDefines.h``) differs from the version
 stored in the settings, or when Natron is started with ``--clear-cache``, the
 disk caches are wiped instead. Bump ``NATRON_CACHE_VERSION``
-whenever you change the layout of a cache entry on disk.
+whenever you change the layout of a cache entry on disk, and also when the
+contents cached by earlier builds could be wrong (e.g. #2143).
 
 The ``Cache`` template
 ----------------------
