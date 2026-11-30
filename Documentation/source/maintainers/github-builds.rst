@@ -371,10 +371,12 @@ that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
    the artifact instead, with ``pacman_repo_run_id``; the weekly run can't).
 
 The packages are built against the MSYS2 of the day, so the repository must
-also be rebuilt when MSYS2 moves under it, even if no PKGBUILD changed. In
-particular, **OSMesa links MSYS2's static LLVM libraries and pins the exact
-LLVM version it was built with**: every MSYS2 LLVM update breaks the
-Windows package until the repository is rebuilt and republished (#2042).
+also be rebuilt when MSYS2 moves under it, even if no PKGBUILD changed. On
+UCRT64, OSMesa is osmesa-install's prebuilt archive with its own LLVM, so
+MSYS2 LLVM updates don't affect it (#2042). On CLANGARM64, **OSMesa is still
+built against MSYS2's static LLVM and pins the exact LLVM version**: every
+MSYS2 LLVM update breaks the CLANGARM64 repository until it is rebuilt and
+republished.
 ``tools/MINGW-packages/README.md`` has the full procedure, the list of
 packages and when to rebuild.
 
@@ -508,20 +510,28 @@ differently:
   ``provision.sh`` (``osmesa_version``, ``osmesa_llvm_version``): Mesa 25.0.7
   and LLVM 19.1.7 (#1974).
 - **Windows**: the ``mingw-w64-osmesa`` package of the package repository
-  (Mesa 25.0.7, the last Mesa with OSMesa, with MSYS2's static LLVM, see
-  above).
+  (Mesa 25.0.7, the last Mesa with OSMesa). On UCRT64 it packages
+  osmesa-install's prebuilt ``windows-ucrt64-x86_64`` archive (Mesa 25.0.7,
+  LLVM 19.1.7; the release tag and the sha256 are pinned in the PKGBUILD),
+  into ``${MINGW_PREFIX}/osmesa`` and ``${MINGW_PREFIX}/llvm``. CLANGARM64
+  has no archive yet and builds osmesa-install from source with MSYS2's
+  static LLVM (see above), so it still breaks at every MSYS2 llvm update
+  (#2141).
 
 osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 19.1.7 (releases ``osmesa-mesa-<Mesa>-llvm-<LLVM>``), whose Linux archives
 pass a `piglit <https://gitlab.freedesktop.org/mesa/piglit>`_ release gate
 before they are published (osmesa-install's ``README.md``, "Testing with
-piglit"). The Linux and macOS SDKs build these versions themselves (#1974);
-using the prebuilt archives instead of building LLVM is tracked in #1978.
+piglit"). The Windows UCRT64 package uses its Windows archive (#2042),
+which piglit doesn't test. The Linux and macOS SDKs build these versions
+themselves (#1974); using the prebuilt archives there instead of building LLVM
+is tracked in #1978.
 
 **Bumping a pin**: update the osmesa-install commit and the version
 variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
-``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD), then rebuild what
-uses them: the Linux SDK (automatic, through its hash), the macOS SDK
+``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD: its release tag and
+archive sha256 for UCRT64, from the release's ``SHA256SUMS``), then rebuild
+what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 (``sdk=scratch``), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
 
