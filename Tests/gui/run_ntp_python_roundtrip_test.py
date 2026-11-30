@@ -38,8 +38,9 @@ example), is skipped, with the reason. A Python project that doesn't load is
 the difference "/(PythonProjectLoad)".
 
 Without a project (or with --builtin): the built-in corpus, which needs no
-OpenFX plug-in: the project that run_project_python_test.py builds (as text
-.ntp and as Python), and the projects of Tests/data.
+OpenFX plug-in: the project of run_project_python_test.py, built by
+natronprojectpython.py (as text .ntp and as Python), and the projects of
+Tests/data.
 
 Options:
   --debugger         run NatronRenderer under natron-lldb.sh (or set
@@ -73,8 +74,8 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
+import natronprojectpython
 import natronrunner
-import run_project_python_test
 
 TIMEOUT = 600  # seconds, for each run of NatronRenderer (BayMax takes the longest)
 DATA_DIR = os.path.join(os.path.dirname(natronrunner.HERE), "data")
@@ -446,15 +447,15 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
 
 
 def _builtin_corpus(renderer, env, tmp_dir):
-    """Builds the project of run_project_python_test.py; returns the built-in corpus.
+    """Builds the project of natronprojectpython.py; returns the built-in corpus.
 
     Returns:
       [(path, label, False)], or None if the project could not be built.
     """
     built_dir = os.path.join(tmp_dir, "built")
     os.mkdir(built_dir)
-    files = run_project_python_test.write_test_files(built_dir, env)
-    if not run_project_python_test.run_renderer(renderer + ["-t", files["build"]], env):
+    files = natronprojectpython.write_test_files(built_dir, env)
+    if not natronprojectpython.run_renderer(renderer + ["-t", files["build"]], env):
         return None
     corpus = [(files["textntp"], "ProjectPythonTest.ntp", False), (files["first"], "ProjectPythonTest.py", False)]
     for name in sorted(os.listdir(DATA_DIR)):
@@ -505,7 +506,7 @@ def main(argv):
         if options.builtin or not projects:
             corpus = _builtin_corpus(renderer, env, tmp_dir)
             if corpus is None:
-                print("FAILED: could not build the project of run_project_python_test.py")
+                print("FAILED: could not build the project of natronprojectpython.py")
                 return 1
         corpus += [(os.path.abspath(p), p, options.next_to_project) for p in projects]
         # one disk cache (and OpenFX plug-in cache) per job: concurrent Natrons must not share one (#1569)
