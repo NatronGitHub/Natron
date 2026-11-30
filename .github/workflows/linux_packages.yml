@@ -4,7 +4,8 @@ name: Linux packages
 # 1. the Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux), only when its definition
 #    changed (the hash of the files below) or on demand ("rebuild_sdk"), built in stages
 #    (linux_sdk_stage.yml) and pushed to ghcr.io/<owner>/natron-sdk-rockylinux9 as :<hash> and,
-#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch);
+#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch); on
+#    RB-2.6, its SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
 # 2. the package: tools/jenkins/launchBuildMain.sh in the SDK image (CMake builds of Natron and
 #    the plug-ins, the bundled unit tests, the portable archive, whose system libraries and
 #    symbol versions build-Linux-installer.sh checks against Rocky Linux 9.0, checkBundle);
@@ -182,6 +183,96 @@ jobs:
         [ "$DEFAULT_BRANCH" != true ] || tags+=(-t "$IMAGE:latest")
         docker buildx imagetools create "${tags[@]}" "$IMAGE:$HASH-amd64" "$IMAGE:$HASH-arm64"
         docker buildx imagetools inspect "$IMAGE:$HASH"
+
+  # RB-2.6 only (weekly and on-demand runs; never other branches or tags, #2156): the SDK of the
+  # image, SDK_HOME (/opt/Natron-sdk), as natron-sdk-linux-<arch>-<hash>.tar.zst on the linux-sdk
+  # release, with its .sha256, unless it is there already; kept 30 days, the two newest of each
+  # arch always kept (sdk_release.sh prune). The image stays the SDK of this workflow (it has the
+  # Rocky Linux 9 toolchain): the archive is for the plug-in repositories and for builds outside
+  # docker. It also has, at its root: natron-sdk-setup.sh (tools/docker), which installs the system
+  # packages of the image (natron-sdk-rpms.txt, with their versions) in a rockylinux/rockylinux:9
+  # container (a rolling route: pinned jobs use the image),
+  # natron-sdk-env.sh (the environment of the image) and natron-sdk.txt (hash, image, commit, run).
+  sdk_archive:
+    needs: [sdk_check, sdk_manifest]
+    if: ${{ !cancelled() && needs.sdk_manifest.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    name: SDK archive ${{ matrix.arch }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - arch: x86_64
+          runner: ubuntu-24.04
+          docker_arch: amd64
+        - arch: aarch64
+          runner: ubuntu-24.04-arm
+          docker_arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+      packages: read
+    concurrency:
+      group: linux-sdk-${{ matrix.arch }}
+      cancel-in-progress: false
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: |
+          .github/workflows/sdk_release.sh
+          tools/docker/natron-sdk-setup.sh
+        sparse-checkout-cone-mode: false
+    - uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: Archive the SDK and publish it on the linux-sdk release
+      env:
+        IMAGE: ${{ needs.sdk_check.outputs.image }}
+        HASH: ${{ needs.sdk_check.outputs.hash }}
+        ARCH: ${{ matrix.arch }}
+        DOCKER_ARCH: ${{ matrix.docker_arch }}
+        REBUILD: ${{ inputs.rebuild_sdk }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        name=natron-sdk-linux-$ARCH-$HASH
+        tool=.github/workflows/sdk_release.sh
+        # (rebuild_sdk: the image of this hash was rebuilt, its archive is replaced)
+        if [ "$REBUILD" != true ] && "$tool" find linux-sdk "natron-sdk-linux-$ARCH-" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
+            echo "$name.tar.zst is already on the linux-sdk release"
+        else
+            img=$IMAGE:$HASH-$DOCKER_ARCH
+            docker pull -q "$img"
+            extra=$RUNNER_TEMP/sdk-extra
+            mkdir -p "$extra"
+            cp tools/docker/natron-sdk-setup.sh "$extra/"
+            # the environment of the image (ENV of build-Linux-sdk.sh's Dockerfile)
+            docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" |
+                grep -E '^(PATH|QTDIR|LIBRARY_PATH|LD_LIBRARY_PATH|LD_RUN_PATH|CPATH|PKG_CONFIG_PATH|LLVM_INSTALL_DIR)=' |
+                sed "s/^\([A-Z_]*\)=\(.*\)$/export \1='\2'/" > "$extra/natron-sdk-env.sh"
+            # its system packages: "<name> <name>-<version>-<release>.<arch>" (natron-sdk-setup.sh
+            # installs those versions if dnf still has them, else the current ones)
+            docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
+                LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
+            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
+                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" "$(date -u '+%F %T')" \
+                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
+            cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
+            wc -l "$extra/natron-sdk-rpms.txt"
+            # SDK_HOME (tools/jenkins/common.sh), with these files at its root, as opt/Natron-sdk/...
+            docker run --rm -v "$extra:/extra:ro" "$img" sh -c 'cp /extra/* /opt/Natron-sdk/ && tar -C / -cf - opt/Natron-sdk' |
+                zstd -T0 -9 -q -o "$RUNNER_TEMP/$name.tar.zst"
+            docker image rm "$img"
+            df -h "$RUNNER_TEMP"
+            "$tool" upload -t "Natron Linux SDKs" \
+                -N "The Rocky Linux 9 SDKs of the Linux packages of RB-2.6 (SDK_HOME, /opt/Natron-sdk, of the image ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>), one per arch and SDK hash, kept 30 days (the two newest of each arch are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
+                linux-sdk "$RUNNER_TEMP/$name.tar.zst"
+            rm -f "$RUNNER_TEMP/$name.tar.zst"
+        fi
+        "$tool" prune linux-sdk "natron-sdk-linux-$ARCH-"
 
   package:
     needs: [sdk_check, sdk_manifest]
