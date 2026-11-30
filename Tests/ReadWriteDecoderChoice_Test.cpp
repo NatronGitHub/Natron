@@ -20,7 +20,8 @@
 // the openfx-io plug-ins and PNG files (ReadPNG and WritePNG, or ReadOIIO and WriteOIIO): a choice that
 // isn't the default plug-in of the file extension is kept when the project is saved and loaded (#1783). The
 // parameters of a Read node set before its first file name are kept when that file creates its decoder (#1784). A Python
-// project loads when its ReadOIIO node has a layer that its file does not have (#2099).
+// project loads when its ReadOIIO node has a layer that its file does not have (#2099), and keeps the defaults that
+// the decoder or the encoder set for its file (#2010).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -391,4 +392,114 @@ TEST(ReadWriteDecoderChoice, PythonProjectWithALayerNotInTheFileLoads)
     read = project->getNodeByName(readName);
     EXPECT_EQ( PLUGINID_OFX_READOIIO, embeddedPluginID(read) );
     EXPECT_EQ( "Color.RGBA", pluginIDKnobValue(read, "outputLayerChoice") );
+}
+
+// The defaults that a decoder sets from its file when the user picks it (GenericReader: First Frame, Last Frame
+// and Starting Time; the OCIO input colorspace), set here as it sets them: an .ntp restores them, and a Python
+// project gave the decoder's own defaults back (#2010).
+TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* name;
+    } formats[] = {
+        { eProjectFileFormatText, "DecoderDefaults.ntp" },
+        { eProjectFileFormatPython, "DecoderDefaults.py" },
+    };
+    const char* const frameNames[] = { "firstFrame", "lastFrame", "startingTime" };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr read = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + "input.png" );
+        ASSERT_TRUE(read);
+        int frameDefaults[3];
+        for (int i = 0; i < 3; ++i) {
+            KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( read->getKnobByName(frameNames[i]) );
+            ASSERT_TRUE(knob) << frameNames[i];
+            frameDefaults[i] = knob->getDefaultValue(0) + 7;
+            knob->setDefaultValueWithoutApplying(frameDefaults[i], 0);
+        }
+        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        ASSERT_TRUE(colorspace);
+        const std::string colorspaceDefault = colorspace->getDefaultValue(0) + "_default";
+        colorspace->setDefaultValueWithoutApplying(colorspaceDefault, 0);
+        colorspace.reset();
+        const std::string readName = read->getScriptName();
+        read.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        read = project->getNodeByName(readName);
+        ASSERT_TRUE(read);
+        for (int i = 0; i < 3; ++i) {
+            KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( read->getKnobByName(frameNames[i]) );
+            ASSERT_TRUE(knob) << frameNames[i];
+            EXPECT_EQ( frameDefaults[i], knob->getDefaultValue(0) ) << frameNames[i];
+        }
+        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        ASSERT_TRUE(colorspace);
+        EXPECT_EQ( colorspaceDefault, colorspace->getDefaultValue(0) );
+    }
+}
+
+// The defaults that an encoder sets for its file (WriteFFmpeg: quality, GOP size; WriteOIIO: quality), set here
+// as it sets them: an .ntp restores them, and a Python project gave the encoder's own defaults back (#2010).
+TEST(ReadWriteDecoderChoice, EncoderDefaultsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* name;
+    } formats[] = {
+        { eProjectFileFormatText, "EncoderDefaults.ntp" },
+        { eProjectFileFormatPython, "EncoderDefaults.py" },
+    };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr write = createIONode( PLUGINID_NATRON_WRITE, dir.toStdString() + "output.jpg" );
+        ASSERT_TRUE(write);
+        KnobChoicePtr encoderMenu = std::dynamic_pointer_cast<KnobChoice>( write->getKnobByName(kNatronWriteNodeParamEncodingPluginChoice) );
+        ASSERT_TRUE(encoderMenu);
+        encoderMenu->setValueFromID(PLUGINID_OFX_WRITEOIIO, 0);
+        encoderMenu.reset();
+        ASSERT_EQ( PLUGINID_OFX_WRITEOIIO, embeddedPluginID(write) );
+        KnobIntPtr quality = std::dynamic_pointer_cast<KnobInt>( write->getKnobByName("quality") );
+        ASSERT_TRUE(quality);
+        const int qualityDefault = quality->getDefaultValue(0) - 7;
+        quality->setDefaultValueWithoutApplying(qualityDefault, 0);
+        quality.reset();
+        const std::string writeName = write->getScriptName();
+        write.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        write = project->getNodeByName(writeName);
+        ASSERT_TRUE(write);
+        quality = std::dynamic_pointer_cast<KnobInt>( write->getKnobByName("quality") );
+        ASSERT_TRUE(quality);
+        EXPECT_EQ( qualityDefault, quality->getDefaultValue(0) );
+    }
 }

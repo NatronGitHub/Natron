@@ -1970,6 +1970,7 @@ exportKnobValues(int indentLevel,
     const bool hasValue = !dynamic_cast<KnobButton*>( knob.get() ) && !dynamic_cast<KnobSeparator*>( knob.get() );
     // (all the other callers pass indentLevel 1)
     int innerIdent = mustDefineParam ? indentLevel + 1 : indentLevel;
+    const KnobHelper* knobHelper = dynamic_cast<const KnobHelper*>( knob.get() );
     // The values that an .ntp file saves: every dimension of a parameter with hasModificationsForSerialization()
     // (NodeSerialization), which also counts a default that an .ntp file restored (e.g. the center of a Roto node,
     // set from the project format when it was created) and the visible and enabled state: a value equal to the
@@ -2088,6 +2089,33 @@ exportKnobValues(int indentLevel,
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setInterpolationAtTime(") + NUM_TIME( k->getTime() ) + QString::fromUtf8(", ") +
                                                                 keyframeTypeToPython(eKeyframeTypeBroken) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                     }
+                }
+            }
+
+            // A default that the plug-in set, e.g. the first frame of a Read, set from its file, or that an .ntp file
+            // restored, which the .ntp loader restores (Node::loadKnob()), but not the default option of a menu
+            // whose options may change (eOptionRestorationExactIDOrDefault) (#2010). A user parameter is created with
+            // its default (exportUserKnob()).
+            if ( hasValue && !knob->isUserKnob() && knobHelper && knobHelper->hasDefaultValueChanged(i) && !isGrp && !dynamic_cast<KnobBytes*>(isStr) ) {
+                if (isChoice) {
+                    if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+                        // by the ID of its option, which doesn't depend on the order of the options (e.g. the formats
+                        // of the project), as the value (param.set())
+                        // (nothing for an index out of range, which the .ntp loader rejects)
+                        const int defaultIndex = isChoice->getDefaultValue(0);
+                        const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
+                        if ( (defaultIndex >= 0) && ( defaultIndex < (int)options.size() ) ) {
+                            writeParamLine( QString::fromUtf8("param.setDefaultValue(") + ESC(options[defaultIndex].id) + QLatin1Char(')') );
+                        }
+                    }
+                } else if (isStr) {
+                    writeParamLine( QString::fromUtf8("param.setDefaultValue(") + ESC( isStr->getDefaultValue(i) ) + QLatin1Char(')') );
+                } else if (isDouble) {
+                    writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_VALUE( isDouble->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
+                } else if (isInt) {
+                    writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isInt->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
+                } else if (isBool) {
+                    writeParamLine( QString::fromUtf8(isBool->getDefaultValue(i) ? "param.setDefaultValue(True)" : "param.setDefaultValue(False)") );
                 }
             }
 
