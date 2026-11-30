@@ -229,6 +229,18 @@ add_test(NAME TestsOfxCacheCorrupt COMMAND ${CMAKE_COMMAND}
 set_tests_properties(TestsOfxCache TestsOfxCacheCorrupt PROPERTIES RESOURCE_LOCK NatronTestsOfxCache)
 set_tests_properties(TestsOfxCacheCorrupt PROPERTIES FIXTURES_REQUIRED OfxPluginCache)
 
+# RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel (#2199) checks that memory is cleared before it is read: with
+# the allocator filling new memory with garbage (macOS: MallocScribble; Linux glibc: MALLOC_PERTURB_), it fails without
+# the fix, where in Tests the memory may happen to be zero. On Windows it runs as in Tests. Its own caches, as
+# TestsOfxBundlePyPlugOverride, so that it doesn't rewrite the OFX plug-in cache that TestsOfxCache reads.
+add_test(NAME TestsUninitializedUpscale COMMAND Tests "--gtest_filter=RotoRenderTest.FullScaleThenDownscaleBgStartsOnOddPixel")
+# It fails if the filter matches no test (e.g. after a rename), and shows as not run when the test is skipped (no
+# openfx-misc plug-ins).
+set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+    ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
+
 # A minimal OFX plug-in bundle for the tests (OfxTestPlugin/NatronTestPlugin.cpp, read through
 # OfxTestPlugin.h). It is assembled in the build tree, found by the Tests binary through
 # NATRON_TESTS_OFX_PLUGIN_DIR (added to OFX_PLUGIN_PATH by wmain.cpp), and never installed: the tests
