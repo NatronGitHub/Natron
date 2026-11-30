@@ -299,3 +299,50 @@ TEST(FailedRoDRender, DisabledNodeWithoutInputRenders)
     disabled->setNodeDisabled(true);
     renderMultiPAR(nodes, disabled, true);
 }
+
+// A failed RoD is not kept in the actions cache (#1602, #1649), but it is remembered for the time of the request
+// that found it: in a chain of nodes under a failing generator, the generator is asked once per request. Each
+// MultiPAR replies default to the RoD action, and an OFX effect that replies default asks for the RoD of its
+// Source twice (in HostSupport's default RoD, then in OfxEffectInstance::getRegionOfDefinition()), so the
+// generator was asked 2^kChain times. A plain chain of filters (most colour filters reply default) under a
+// missing Read is that case: a project with a missing file upstream of a few dozen nodes did not load.
+// The generator fails through the counter Generator.failRoD, not its "fail" parameter, so that the hashes don't
+// change when it works again: the last request then shows that neither the actions cache nor the remembered
+// failures hide an input that works again with the same hash (a missing file that is back).
+TEST(FailedRoDRender, FailedInputIsNotAskedOncePerPath)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    const int kChain = 12;
+    // set before the nodes are made, so that no RoD of the generator gets into the actions cache, and reset
+    // whatever happens, so that the other tests get a working generator
+    struct FailRoDReset
+    {
+        ~FailRoDReset() { NatronTestPlugin::setCounter("Generator.failRoD", 0); }
+    } failRoDReset;
+    NatronTestPlugin::setCounter("Generator.failRoD", 1);
+    Nodes nodes;
+    NodePtr generator = nodes.generator(false);
+    ASSERT_TRUE( bool(generator) );
+    NodePtr last = generator;
+    for (int i = 0; i < kChain; ++i) {
+        NodePtr multiPAR = nodes.create(kNatronTestPluginMultiPAR);
+        ASSERT_TRUE( connect(last, 0, multiPAR) );
+        last = multiPAR;
+    }
+    const U64 hash = last->getHashValue();
+    // twice: the failure is not remembered after the request, so the generator is asked again by the second one
+    for (int i = 0; i < 2; ++i) {
+        const int calls = NatronTestPlugin::counter("Generator.regionOfDefinition");
+        RectD rod;
+        EXPECT_EQ( eStatusFailed, last->getEffectInstance()->getRegionOfDefinition_public(hash, kTime, RenderScale::identity, ViewIdx(0), &rod, 0) ) << "request " << i;
+        EXPECT_EQ(1, NatronTestPlugin::counter("Generator.regionOfDefinition") - calls) << "request " << i << " (" << (1 << kChain) << " if the failure is not remembered)";
+    }
+    // the generator works again, with the same hash (the missing file is back): the next request finds it
+    NatronTestPlugin::setCounter("Generator.failRoD", 0);
+    EXPECT_EQ( hash, last->getHashValue() );
+    RectD rod;
+    EXPECT_EQ( eStatusOK, last->getEffectInstance()->getRegionOfDefinition_public(hash, kTime, RenderScale::identity, ViewIdx(0), &rod, 0) );
+    EXPECT_FALSE( rod.isNull() );
+}
