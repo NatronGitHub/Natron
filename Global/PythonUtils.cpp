@@ -30,7 +30,9 @@
 
 #include "PythonUtils.h"
 
+#include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -496,6 +498,8 @@ runPythonMain(int argc,
         }
         Py_ExitStatusException(status);
     }
+    // before the script, which may import PySide2 (#2127)
+    fixShiboken2FormatAnnotationOnImport();
 
     return Py_RunMain();
 }
@@ -528,6 +532,136 @@ PyStringToStdString(PyObject* py_val)
     }
 
     return val;
+}
+
+// The workaround of fixShiboken2FormatAnnotation(), run in its own namespace (nothing is added to
+// __main__). The tests look for the name of the outer function in the wrapper's __qualname__.
+static const char shiboken2FormatAnnotationScript[] = R"PY(
+def _natron_fix_shiboken_formatannotation():
+    import inspect
+    def probe(value: int):
+        pass
+    try:
+        str(inspect.signature(probe))
+        return
+    except TypeError:
+        pass
+    shiboken_formatannotation = inspect.formatannotation
+    def formatannotation(annotation, base_module=None, *, quote_annotation_strings=True):
+        if not quote_annotation_strings and isinstance(annotation, str):
+            return annotation
+        return shiboken_formatannotation(annotation, base_module)
+    inspect.formatannotation = formatannotation
+
+def _natron_fix_shiboken_formatannotation_on_import():
+    import sys
+    if sys.version_info < (3, 14):
+        return
+    if 'shiboken2' in sys.modules:
+        _natron_fix_shiboken_formatannotation()
+        return
+
+    # On Qt6 builds (shiboken6), shiboken2 is never imported: the finder stays there, dormant.
+    class Shiboken2Finder:
+        """Runs the workaround right after shiboken2/__init__.py, which runs the signature loader.
+
+        It stays in sys.meta_path until that import succeeds: a find_spec() probe or a failed
+        import doesn't use it up.
+        """
+        searching = False  # True while it looks for the real spec: don't find itself
+
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name != 'shiboken2' or Shiboken2Finder.searching:
+                return None
+            import importlib.util
+            Shiboken2Finder.searching = True
+            try:
+                spec = importlib.util.find_spec(name)
+            finally:
+                Shiboken2Finder.searching = False
+            if spec is None or spec.loader is None:
+                return spec
+            loader = spec.loader
+            exec_module = loader.exec_module
+            def exec_module_then_fix(module):
+                if module.__name__ != 'shiboken2':
+                    return exec_module(module)
+                try:
+                    exec_module(module)
+                finally:
+                    loader.exec_module = exec_module
+                if Shiboken2Finder in sys.meta_path:
+                    sys.meta_path.remove(Shiboken2Finder)
+                try:
+                    _natron_fix_shiboken_formatannotation()
+                except Exception:  # never fail the import of shiboken2 (and PySide2)
+                    import traceback
+                    print("Warning: could not work around shiboken2's inspect.formatannotation:", file=sys.stderr)
+                    traceback.print_exc()
+            try:
+                loader.exec_module = exec_module_then_fix
+            except (AttributeError, TypeError):  # a loader that can't be patched: import as is
+                pass
+            return spec
+
+    sys.meta_path.insert(0, Shiboken2Finder)
+)PY";
+
+namespace {
+// Holds the GIL while it exists (Global/ can't use the Engine's PythonGILLocker).
+class GILStateGuard
+{
+public:
+    GILStateGuard()
+        : _state( PyGILState_Ensure() )
+    {
+    }
+
+    ~GILStateGuard()
+    {
+        PyGILState_Release(_state);
+    }
+
+    GILStateGuard(const GILStateGuard&) = delete;
+    GILStateGuard& operator=(const GILStateGuard&) = delete;
+
+private:
+    PyGILState_STATE _state;
+};
+} // anon namespace
+
+// Runs shiboken2FormatAnnotationScript, then call, in a new namespace.
+static void
+runShiboken2FormatAnnotationScript(const char* call)
+{
+    GILStateGuard gil;
+    PyObject* globals = PyDict_New();
+    PyObject* name = PyUnicode_FromString("natron_shiboken2_fix");
+    PyObject* result = nullptr;
+    if ( globals && name && (PyDict_SetItemString(globals, "__name__", name) == 0) ) {
+        const std::string script = std::string(shiboken2FormatAnnotationScript) + call;
+        result = PyRun_String(script.c_str(), Py_file_input, globals, globals);
+    }
+    if (!result) {
+        std::fprintf(stderr, "Warning: could not work around shiboken2's inspect.formatannotation:\n");
+        PyErr_Print();
+    }
+    Py_XDECREF(result);
+    Py_XDECREF(name);
+    Py_XDECREF(globals);
+}
+
+void
+fixShiboken2FormatAnnotation()
+{
+    runShiboken2FormatAnnotationScript("_natron_fix_shiboken_formatannotation()\n");
+}
+
+void
+fixShiboken2FormatAnnotationOnImport()
+{
+    runShiboken2FormatAnnotationScript("_natron_fix_shiboken_formatannotation_on_import()\n");
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

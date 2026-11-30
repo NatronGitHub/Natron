@@ -3563,40 +3563,16 @@ AppManager::initPython()
         throw std::runtime_error( tr("Error while loading python module %1: %2").arg( QString::fromUtf8( modulename.c_str() ) ).arg( QString::fromUtf8( err.c_str() ) ).toStdString() );
     }
 
-    // A function called with arguments of the wrong types raises a TypeError whose message Shiboken
-    // builds from the function's signatures, with inspect. shiboken2 5.15 replaces
-    // inspect.formatannotation with a function that doesn't take the quote_annotation_strings argument
-    // that Python >= 3.14 passes: building the message fails, and Shiboken calls Py_FatalError
-    // ("seterror_argument did not receive a result") instead of raising the TypeError (#1860).
-    // Shiboken's signature loader, which replaces inspect.formatannotation once per process, is normally
-    // loaded when NatronEngine imports PySide2 (shiboken2/__init__.py); reading __signature__ on a Shiboken
-    // type makes sure it has run. Then, only if formatting a signature fails, wrap the replacement so it
-    // takes the new argument, and honours it as Python 3.14's own inspect.formatannotation does.
-    ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(
-        "def _natron_fix_shiboken_formatannotation():\n"
-        "    import inspect\n"
-        "    getattr(" + modulename + ".PyCoreApplication, '__signature__', None)\n"
-        "    def probe(value: int):\n"
-        "        pass\n"
-        "    try:\n"
-        "        str(inspect.signature(probe))\n"
-        "        return\n"
-        "    except TypeError:\n"
-        "        pass\n"
-        "    shiboken_formatannotation = inspect.formatannotation\n"
-        "    def formatannotation(annotation, base_module=None, *, quote_annotation_strings=True):\n"
-        "        if not quote_annotation_strings and isinstance(annotation, str):\n"
-        "            return annotation\n"
-        "        return shiboken_formatannotation(annotation, base_module)\n"
-        "    inspect.formatannotation = formatannotation\n"
-        "try:\n"
-        "    _natron_fix_shiboken_formatannotation()\n"
-        "finally:\n"
-        "    del _natron_fix_shiboken_formatannotation\n", &err, 0);
+    // Let a wrong argument type raise TypeError with shiboken2 and Python >= 3.14 (#1860, see
+    // fixShiboken2FormatAnnotation()). Shiboken's signature loader, which replaces
+    // inspect.formatannotation once per process, is normally loaded when NatronEngine imports PySide2
+    // (shiboken2/__init__.py); reading __signature__ on a Shiboken type makes sure it has run.
+    ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript("getattr(" + modulename + ".PyCoreApplication, '__signature__', None)\n", &err, 0);
     if (!ok) {
         // not fatal: only the TypeError of a wrong argument type is affected
-        std::cerr << "Warning: could not work around shiboken2's inspect.formatannotation: " << err << std::endl;
+        std::cerr << "Warning: could not load Shiboken's signature support: " << err << std::endl;
     }
+    NATRON_PYTHON_NAMESPACE::fixShiboken2FormatAnnotation();
 
     ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(modulename + ".natron = " + modulename + ".PyCoreApplication()\n", &err, 0);
     assert(ok);
