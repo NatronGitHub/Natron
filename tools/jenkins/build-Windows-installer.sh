@@ -268,8 +268,9 @@ done
 PYDIR="${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"
 find "${PYDIR}" -type f -name '*.pyo' -exec rm {} \;
 (cd "${PYDIR}"; xargs rm -rf || true) < "$INC_PATH/python-exclude.txt"
+# -prune: see build-Linux-installer.sh
 (cd "${TMP_PORTABLE_DIR}" ;
-    find . -type d -name __pycache__ -exec rm -rf {} \; || true
+    find . -type d -name __pycache__ -prune -exec rm -rf {} +
 )
 
 if [ "$COMPILE_TYPE" != "debug" ]; then
