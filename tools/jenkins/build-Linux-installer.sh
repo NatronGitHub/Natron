@@ -677,7 +677,7 @@ rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # be put in the archive with the tree (#1923).
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
     # without DeepGraphRender.VeryDeepChain, too slow under valgrind (see build-natron.sh)
-    env PYTHONDONTWRITEBYTECODE=1 NATRON_TESTS_UNDER_VALGRIND=1 GTEST_FILTER=-DeepGraphRender.VeryDeepChain QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
+    env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER=-DeepGraphRender.VeryDeepChain QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"
