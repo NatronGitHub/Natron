@@ -34,7 +34,9 @@
 // - str: enums red, green, blue, alpha, options Red, Green, Blue, Alpha, default blue, order 0, 20, 10, 30
 //   (displayed as Red, Blue, Green, Alpha);
 // - strNoDefault: enums first, second, options First, Second, no default (the first option);
-// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1.
+// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1;
+// - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
+//   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
 // (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed.
 
@@ -230,6 +232,10 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
     const char* const noDefaultEnums[] = { "first", "second" };
     const char* const noDefaultOptions[] = { "First", "Second" };
     defineStrChoice(paramSet, "strNoDefault", noDefaultEnums, noDefaultOptions, 2);
+    const char* const longEnums[] = { "an.enum.longer.than.the.short.string.buffer.one",
+                                      "an.enum.longer.than.the.short.string.buffer.two" };
+    const char* const longOptions[] = { "Long one", "Long two" };
+    defineStrChoice(paramSet, "strLong", longEnums, longOptions, 2);
     const char* const animatesEnums[] = { "a", "b" };
     props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesEnums, 2);
     if (props) {
