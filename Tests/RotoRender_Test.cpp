@@ -19,7 +19,7 @@
 // What the Roto node renders, compared with the expected alpha:
 // - the feather ramp of a shape, outward and inward (#157);
 // - overlapping feathers (#147);
-// - the Mask input, with and without Bg input (#367);
+// - the Mask input, with and without Bg input (#367), also when the node renders at full scale then downscales (#2038);
 // - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is
@@ -464,6 +464,40 @@ TEST_F(RotoRenderTest, MaskInput)
         EXPECT_EQ(0., alpha.at(500, 500)); // in the mask, not in the shape: Bg
         EXPECT_EQ(0.5, alpha.firstChannelAt(500, 500));
     }
+}
+
+// #2038: an effect that does not support render scale renders at full scale, then the result is downscaled. The host
+// masking applies to the full-scale render: the mask, rendered at the requested scale, is upscaled first. At mipmap
+// level 1, the output is that of MaskInput at half the coordinates.
+TEST_F(RotoRenderTest, MaskInputFullScaleThenDownscale)
+{
+    if (!_havePlugins) {
+        return;
+    }
+    // Bg: transparent gray
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(bg) );
+    KnobColorPtr color = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+    ASSERT_TRUE( bool(color) );
+    color->setValues(0.5, 0.5, 0.5, 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    NodePtr mask = makeRoto();
+    ASSERT_TRUE( bool(mask) );
+    ASSERT_TRUE( bool( makePolygon(mask->getRotoContext(), { {250., 550.}, {550., 550.}, {550., 250.}, {250., 250.} }, 0.) ) );
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    ASSERT_TRUE( roto->isMaskEnabled(kMaskInput) );
+    roto->getEffectInstance()->setSupportsRenderScaleMaybe(EffectInstance::eSupportsNo);
+
+    const Alpha alpha( renderFrame(roto, 1) );
+    EXPECT_EQ(1., alpha.at(150, 150)); // (300, 300) at full scale: in the shape and in the mask
+    EXPECT_EQ(0., alpha.at(75, 75)); // (150, 150): in the shape, not in the mask: Bg
+    EXPECT_EQ(0.5, alpha.firstChannelAt(75, 75));
+    EXPECT_EQ(0., alpha.at(250, 250)); // (500, 500): in the mask, not in the shape: Bg
+    EXPECT_EQ(0.5, alpha.firstChannelAt(250, 250));
 }
 
 // #367: without Bg input, outside the mask the output is transparent black.

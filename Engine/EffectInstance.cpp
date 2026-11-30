@@ -2127,11 +2127,33 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
             _publicInterface->getAvailableLayers(time, view, maskInputNb, &availableLayers);
             ImagePlaneDesc maskLayer;
             const int maskChannel = _publicInterface->getMaskChannel(maskInputNb, availableLayers, &maskLayer);
-            maskImage = (maskChannel == -1) ? ImagePtr() : EffectInstance::convertPlanesFormatsIfNeeded(_publicInterface->getApp(), maskImage, renderMappedRectToRender,
+            // the rectangle to render at the mipmap level of the mask (see below)
+            const RectI& maskRect = (maskImage->getMipmapLevel() == renderMappedMipmapLevel) ? renderMappedRectToRender : downscaledRectToRender;
+            maskImage = (maskChannel == -1) ? ImagePtr() : EffectInstance::convertPlanesFormatsIfNeeded(_publicInterface->getApp(), maskImage, maskRect,
                                                                                        ImagePlaneDesc::getAlphaComponents(), maskImage->getBitDepth(),
                                                                                        false /*useAlpha0ForRGBToRGBAConversion*/,
                                                                                        eImagePremultiplicationOpaque, maskChannel);
         }
+    }
+    // When the effect renders at full scale and the result is downscaled, the host masking applies to the full-scale
+    // render (see renderHandler()): a mask at the requested mipmap level is upscaled, as the original input image is
+    // there (#2038).
+    if ( renderFullScaleThenDownscale && maskImage && (maskImage->getMipmapLevel() != renderMappedMipmapLevel) ) {
+        assert(maskImage->getMipmapLevel() == mipmapLevel && renderMappedMipmapLevel == 0);
+        ImagePtr fullScaleMask = std::make_shared<Image>(maskImage->getComponents(),
+                                                         maskImage->getRoD(),
+                                                         renderMappedRectToRender,
+                                                         0,
+                                                         maskImage->getPixelAspectRatio(),
+                                                         maskImage->getBitDepth(),
+                                                         maskImage->getPremultiplication(),
+                                                         maskImage->getFieldingOrder(),
+                                                         false);
+        // upscaleMipmap() only writes the part covered by the mask image: the mask is 0 elsewhere, as outside the
+        // bounds of a mask (see Image::applyMaskMix())
+        fullScaleMask->fillZero(renderMappedRectToRender);
+        maskImage->upscaleMipmap( downscaledRectToRender, maskImage->getMipmapLevel(), 0, fullScaleMask.get() );
+        maskImage = fullScaleMask;
     }
 
 #ifndef NDEBUG
