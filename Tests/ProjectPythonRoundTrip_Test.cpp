@@ -39,11 +39,13 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Bezier.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
 #include "Engine/WriteNode.h"
 
 #include "TestUtils.h"
@@ -330,5 +332,66 @@ TEST(ProjectPythonRoundTrip, StateExpressionsAndLinksAreKept)
         EXPECT_TRUE( translate->getExpression(1).empty() );
         EXPECT_FALSE( translate->isEnabled(1) );
         EXPECT_EQ( leaderRotate, followerRotate->getMaster(0).second );
+    }
+}
+
+// The parameters of a Roto node, which also show the ones of its selected shape: a Python project creates the
+// shapes after it has set them, and the creation of a shape (selected, then deselected) gave the node the
+// shape's centers, 0, and enabled or disabled its parameters (#2015).
+TEST(ProjectPythonRoundTrip, RotoNodeKeepsItsParametersWhenItsShapesAreCreated)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const centerNames[] = { "center", "cloneCenter" };
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(roto);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 10., 0.);
+        shape->addControlPoint(50., 50., 0.);
+        shape->setCurveFinished(true);
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        shape.reset();
+        context.reset();
+        // as the user sets them, with no shape selected
+        for (const char* centerName : centerNames) {
+            KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName(centerName) );
+            ASSERT_TRUE(center) << centerName;
+            center->setValues(12., 34., ViewSpec::all(), eValueChangedReasonUserEdited);
+        }
+        // and a button that the selection of a shape enables
+        KnobIPtr resetTransform = roto->getKnobByName("resetTransform");
+        ASSERT_TRUE(resetTransform);
+        const bool resetTransformEnabled = resetTransform->isEnabled(0);
+        resetTransform.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        resetTransform = knobOf(name, "resetTransform");
+        ASSERT_TRUE(resetTransform);
+        EXPECT_EQ( resetTransformEnabled, resetTransform->isEnabled(0) );
+        resetTransform.reset();
+        for (const char* centerName : centerNames) {
+            KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( knobOf(name, centerName) );
+            ASSERT_TRUE(center) << centerName;
+            EXPECT_EQ( 12., center->getValue(0) ) << centerName;
+            EXPECT_EQ( 34., center->getValue(1) ) << centerName;
+        }
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        EXPECT_EQ( 1u, roto->getRotoContext()->getCurvesByRenderOrder().size() );
+        roto.reset();
     }
 }

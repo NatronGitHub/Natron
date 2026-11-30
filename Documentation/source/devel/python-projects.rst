@@ -193,7 +193,7 @@ These losses are known, each tracked by an issue:
 - A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
   Reformat node, which follows its format
   (`#2017 <https://github.com/NatronGitHub/Natron/issues/2017>`_).
-- Roto: the centers of the shapes and strokes, and their control-point curves
+- Roto: the control-point curves of the shapes, in their last digits
   (`#2015 <https://github.com/NatronGitHub/Natron/issues/2015>`_).
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are
   missing (`#2013 <https://github.com/NatronGitHub/Natron/issues/2013>`_).
