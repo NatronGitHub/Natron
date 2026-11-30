@@ -234,6 +234,19 @@ struct AutoContrastGainOffset
 
 AutoContrastGainOffset autoContrastGainOffset(const MinMaxVal& range);
 
+/// While painting, the viewer draws over the texture of its last render (last) and redraws only the bounding box of
+/// the stroke: true if that texture can be reused for the render of params, whose texture covers rect.
+bool canReuseLastPaintTexture(const UpdateViewerParams& last,
+                              const UpdateViewerParams& params,
+                              const TextureRect& rect);
+
+/// When the texture of last is reused for params: params share its buffer (copied false), or own a copy of it
+/// (copied true, see copyAndSwap()). A buffer is freed by the params that allocated it, when the last params that
+/// share it are destroyed: older params may still be uploaded to the GPU, or newer ones still use it (#2188).
+void shareLastPaintTexture(const UpdateViewerParamsPtr& last,
+                           bool copied,
+                           UpdateViewerParams* params);
+
 struct ViewerInstance::ViewerInstancePrivate
     : public QObject, public LockManagerI<FrameEntry>
 {
