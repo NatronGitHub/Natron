@@ -211,6 +211,8 @@ vm_sync() { # vm : copy tools/ of the Natron checkout (tracked files, with local
     if [ -d "$OSMESA_INSTALL_SRC" ]; then
         (cd "$OSMESA_INSTALL_SRC" && git ls-files -z -c -- . ':!CLAUDE.md') |
             vm_rsync "$vm" "$OSMESA_INSTALL_SRC/" Documents/third_party/osmesa-install/ --from0 --files-from=- --ignore-missing-args
+        # the copy has no .git: its commit, for provision.sh's osmesa_ok (#2050)
+        vm_ssh "$vm" "echo $(git -C "$OSMESA_INSTALL_SRC" rev-parse HEAD) > Documents/third_party/osmesa-install/.osmesa-install-commit"
     else
         vm_ssh "$vm" "[ -d Documents/third_party/osmesa-install ] || ALL_PROXY=$GUEST_PROXY git clone https://github.com/devernay/osmesa-install.git Documents/third_party/osmesa-install"
     fi

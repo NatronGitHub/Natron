@@ -401,16 +401,28 @@ step_overlay() {
 # and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
 osmesa_version=25.0.7
 osmesa_llvm_version=19.1.7
+# The osmesa-install commit that built them is in OSMESA_STAMP (#2050): a new pin with the same
+# Mesa and LLVM versions (a new patch) rebuilds them too. The commit is the one of the
+# osmesa-install checkout (in CI, NATRON_OSMESA_INSTALL_COMMIT of tools/jenkins/macos-release.sh),
+# or, for the copy that tart-common.sh syncs into a VM (no .git), its .osmesa-install-commit; with
+# neither, it is not checked.
+OSMESA_STAMP=/opt/osmesa/osmesa-install-commit
+osmesa_commit() {
+    git -C "$OSMESA_SRC" rev-parse HEAD 2> /dev/null || cat "$OSMESA_SRC/.osmesa-install-commit" 2> /dev/null || true
+}
 osmesa_ok() {
+    local commit
+    commit=$(osmesa_commit)
     [ -f /opt/osmesa/lib/libMangledOSMesa32.a ] && [ -x /opt/llvm/bin/llvm-config ] &&
         grep -qx "Version: $osmesa_version" /opt/osmesa/lib/pkgconfig/osmesa.pc &&
         [ "$(/opt/llvm/bin/llvm-config --version)" = "$osmesa_llvm_version" ] &&
+        { [ -z "$commit" ] || [ "$(cat "$OSMESA_STAMP" 2> /dev/null)" = "$commit" ]; } &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, or built for a macOS newer than $macos_target: rebuilding them"
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: rebuilding them"
         sudo rm -rf /opt/osmesa /opt/llvm
     fi
     sudo mkdir -p /opt/osmesa /opt/llvm
@@ -419,6 +431,7 @@ step_osmesa() {
     mkdir -p "$OSMESA_SRC/build"
     (cd "$OSMESA_SRC/build" && env OSMESA_VERSION="$osmesa_version" LLVM_VERSION="$osmesa_llvm_version" LLVM_BUILD=1 \
         PYTHON="/opt/local/bin/python$pyver" MKJOBS="$JOBS" MACOSX_DEPLOYMENT_TARGET="$macos_target" ../osmesa-install.sh)
+    osmesa_commit > "$OSMESA_STAMP"
     osmesa_ok
 }
 
