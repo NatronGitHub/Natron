@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cfloat>
 #include <stdexcept>
+#include <utility> // move
 
 //ofx extension
 #include <nuke/fnPublicOfxExtensions.h>
@@ -64,6 +65,20 @@
 
 NATRON_NAMESPACE_ENTER
 
+// The value a string-valued or bytes parameter returns to the plug-in (paramGetValue, OfxParameterSuiteV1) points
+// into the per-thread string stored: replace it only when the value changed, so that the pointer a plug-in got from
+// an earlier read stays valid when it reads the parameter again (#2183, as #2030 did for kNatronOfxExtraCreatedPlanes).
+// It is per thread, so another thread never replaces it under a plug-in that reads it.
+static const std::string&
+storeReturnedString(std::string& stored,
+                    std::string&& value)
+{
+    if (stored != value) {
+        stored.swap(value);
+    }
+
+    return stored;
+}
 
 struct OfxKeyFrames_compare
 {
@@ -2062,10 +2077,10 @@ OfxStatus
 OfxStrChoiceInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(tls);
+    std::string str;
+    OfxStatus stat = get(str);
 
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -2078,10 +2093,10 @@ OfxStrChoiceInstance::getV(OfxTime time,
         return kOfxStatErrValue; // as StrChoiceInstance::getV()
     }
     const char **value = va_arg(arg, const char **);
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(time, tls);
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4542,12 +4557,10 @@ OfxStatus
 OfxStringInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    OfxStatus stat;
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
+    std::string str;
+    OfxStatus stat = get(str);
 
-    stat = get(tls);
-
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4557,11 +4570,10 @@ OfxStringInstance::getV(OfxTime time,
                         va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    OfxStatus stat;
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    stat = get( time, tls);
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4936,10 +4948,10 @@ OfxStatus
 OfxCustomInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& s = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(s);
+    std::string str;
+    OfxStatus stat = get(str);
 
-    *value = s.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4949,10 +4961,10 @@ OfxCustomInstance::getV(OfxTime time,
                         va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& s = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get( time, s);
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    *value = s.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -5181,8 +5193,8 @@ OfxBytesInstance::getAtTime(bool atTime,
         return kOfxStatErrValue;
     }
     KnobBytesPtr knob = _imp->knob.lock();
-    std::string& data = _imp->tlsData->getOrCreateTLSData()->bytes;
-    data = atTime ? knob->getValueAtTime(time) : knob->getValue();
+    std::string bytes = atTime ? knob->getValueAtTime(time) : knob->getValue();
+    const std::string& data = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->bytes, std::move(bytes) );
     value->data = data.empty() ? NULL : (const unsigned char*)data.data();
     value->length = data.size();
 

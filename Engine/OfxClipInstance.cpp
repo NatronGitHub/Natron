@@ -284,25 +284,26 @@ OfxClipInstance::getPremult() const
 const std::vector<std::string>&
 OfxClipInstancePrivate::getComponentsPresentInternal(const OfxClipInstance::ClipDataTLSPtr& tls) const
 {
-    tls->componentsPresent.clear();
-
+    std::vector<std::string> planes;
     EffectInstancePtr effect = _publicInterface->getEffectHolder();
-    if (!effect) {
-        return tls->componentsPresent;
+    if (effect) {
+        int inputNb = _publicInterface->getInputNb();
+        double time = effect->getCurrentTime();
+        ViewIdx view = effect->getCurrentView();
+        std::list<ImagePlaneDesc> availableLayers;
+        effect->getAvailableLayers(time, view, inputNb, &availableLayers);
+        planes.reserve( availableLayers.size() );
+        for (std::list<ImagePlaneDesc>::iterator it = availableLayers.begin(); it != availableLayers.end(); ++it) {
+            planes.push_back( ImagePlaneDesc::mapPlaneToOFXPlaneString(*it) );
+        }
     }
 
-    int inputNb = _publicInterface->getInputNb();
-
-    double time = effect->getCurrentTime();
-    ViewIdx view = effect->getCurrentView();
-
-
-    std::list<ImagePlaneDesc> availableLayers;
-    effect->getAvailableLayers(time, view, inputNb, &availableLayers);
- 
-    for (std::list<ImagePlaneDesc>::iterator it = availableLayers.begin(); it != availableLayers.end(); ++it) {
-        std::string ofxPlane = ImagePlaneDesc::mapPlaneToOFXPlaneString(*it);
-        tls->componentsPresent.push_back(ofxPlane);
+    // The values of kFnOfxImageEffectPropComponentsPresent point into these strings: replace them only when the
+    // planes changed, so that the strings a plug-in got from an earlier read stay valid when it reads the property
+    // again (#2183, as #2030 for kNatronOfxExtraCreatedPlanes). They are per thread, so another thread never
+    // replaces them under a plug-in that reads them.
+    if (tls->componentsPresent != planes) {
+        tls->componentsPresent.swap(planes);
     }
 
     return tls->componentsPresent;
@@ -318,11 +319,10 @@ const std::vector<std::string>&
 OfxClipInstance::getComponentsPresent() const OFX_EXCEPTION_SPEC
 {
     try {
-        //The components present have just been computed in the previous call to getDimension()
-        //so we are fine here
+        // computed on each read: a propGetString/propGetStringN may come without a propGetDimension before it (#2183)
         ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
 
-        return tls->componentsPresent;
+        return _imp->getComponentsPresentInternal(tls);
     } catch (...) {
         throw OFX::Host::Property::Exception(kOfxStatErrUnknown);
     }

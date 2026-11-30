@@ -250,9 +250,9 @@ TEST_F(OfxStrChoiceParamTest, Defined)
 {
     SKIP_IF_NO_PLUGIN();
     EXPECT_EQ( 0, NatronTestPlugin::counter("StrChoice.defineFailed") );
-    EXPECT_GE( NatronTestPlugin::counter("StrChoice.defined"), 3 );
-    const char* const names[] = { "str", "strNoDefault", "strAnimates" };
-    for (int i = 0; i < 3; ++i) {
+    EXPECT_GE( NatronTestPlugin::counter("StrChoice.defined"), 4 );
+    const char* const names[] = { "str", "strNoDefault", "strAnimates", "strLong" };
+    for (int i = 0; i < 4; ++i) {
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(names[i]) );
         ASSERT_TRUE( bool(knob) ) << names[i];
         EXPECT_FALSE( knob->isAnimationEnabled() ) << names[i];
@@ -534,6 +534,28 @@ TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
     EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
     EXPECT_EQ( std::string(), error );
     EXPECT_EQ( std::string("green"), enumOf(_str) );
+}
+
+// Two reads of an unchanged value give the same pointer, which still holds the value: each read replaced the stored
+// string, so the string of an earlier read dangled (#2183). The enums of strLong are longer than the short-string
+// buffer of std::string.
+TEST_F(OfxStrChoiceParamTest, UnchangedValueStaysValid)
+{
+    SKIP_IF_NO_PLUGIN();
+    const OfxParamHandle param = paramHandle(_node, "strLong");
+    ASSERT_TRUE(param != 0);
+    const std::string two = "an.enum.longer.than.the.short.string.buffer.two";
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue( param, two.c_str() ) );
+    const char* first = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param, &first) );
+    const char* again = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param, &again) );
+    const char* atTime = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param, 1., &atTime) );
+    ASSERT_TRUE(first && again && atTime);
+    EXPECT_EQ(first, again);
+    EXPECT_EQ(first, atTime);
+    EXPECT_EQ( two, std::string(again) ); // (first may dangle if the test fails: only again is read)
 }
 
 // The string returned to the plug-in is per thread: render threads may read the param at the same time, and the
