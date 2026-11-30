@@ -32,15 +32,18 @@
 #include <sstream>
 #include <algorithm> // min, max
 #include <cassert>
+#include <iostream>
 #include <stdexcept>
 #include <sstream> // stringstream
 
 #include <QDebug>
 #include <QThread>
 #include <QCoreApplication>
+#include <QDateTime>
 
 #include "Global/MathUtils.h"
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/Curve.h"
@@ -1197,6 +1200,51 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
     return -1;
 }
 
+bool
+KnobChoice::hasOption_mt_safe(const std::string& optionID) const
+{
+    QMutexLocker k(&_entriesMutex);
+
+    return matchOption_locked(optionID, 0) >= 0;
+}
+
+// the text that the menu shows for an option
+static QString
+optionLabel(const ChoiceOption& option)
+{
+    return QString::fromUtf8( ( option.label.empty() ? option.id : option.label ).c_str() );
+}
+
+void
+KnobChoice::warnMissingOption(const std::string& optionID,
+                              MissingOptionEnum what,
+                              const ChoiceOption& used) const
+{
+    const NamedKnobHolder* holder = dynamic_cast<const NamedKnobHolder*>( getHolder() );
+    const QString node = holder ? QString::fromUtf8( holder->getFullyQualifiedName().c_str() ) : QString();
+    QString format;
+    switch (what) {
+    case eMissingOptionUsingDefault:
+        format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, using the default \"%4\".");
+        break;
+    case eMissingOptionUsingFirst:
+        format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, and neither does the default: using the first option \"%4\".");
+        break;
+    case eMissingOptionUnchanged:
+        format = tr("Warning: parameter \"%1\" (%2): the option \"%3\" does not exist, the value stays \"%4\".");
+        break;
+    }
+    // one pass: a label or an option that contains "%3" is not substituted again
+    const QString message = format.arg( QString::fromUtf8( getLabel().c_str() ),
+                                        QString::fromUtf8( getName().c_str() ),
+                                        QString::fromUtf8( optionID.c_str() ),
+                                        optionLabel(used) );
+
+    // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
+    std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
+    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message );
+}
+
 void
 KnobChoice::choiceRestoration(KnobChoice* knob,
                               const std::string &optionID,
@@ -1217,12 +1265,22 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
 
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
+    bool replaced = false; // the default, or the first option, replaces a removed option
+    MissingOptionEnum what = eMissingOptionUsingDefault;
+    ChoiceOption used;
     {
         QMutexLocker k(&_entriesMutex);
-        if ( (id < 0) && (_optionRestoration == eOptionRestorationExactIDOrDefault) &&
-             (defaultIndex >= 0) && ( defaultIndex < (int)_entries.size() ) ) {
-            // the option was removed: "it is recommended that the host use the default value"
-            id = defaultIndex;
+        if ( (id < 0) && (_optionRestoration == eOptionRestorationExactIDOrDefault) && !_entries.empty() ) {
+            // the option was removed: "it is recommended that the host use the default value", or the first option
+            // if the default is not one of the options (as HostSupport's StrChoiceInstance::hostValue())
+            replaced = true;
+            if ( (defaultIndex >= 0) && ( defaultIndex < (int)_entries.size() ) ) {
+                id = defaultIndex;
+            } else {
+                id = 0;
+                what = eMissingOptionUsingFirst;
+            }
+            used = _entries[id];
         }
         if ( (id >= 0) && ( id < (int)_entries.size() ) ) {
             // we found a reasonable id
@@ -1234,6 +1292,9 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
 
     if (id >= 0) {
         setValue(id, ViewSpec::all(), 0, eValueChangedReasonNatronInternalEdited, NULL, true);
+    }
+    if (replaced) {
+        warnMissingOption(optionID, what, used);
     }
 }
 

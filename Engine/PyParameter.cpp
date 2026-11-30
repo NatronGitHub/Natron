@@ -1856,6 +1856,14 @@ ChoiceParam::set(const QString& label)
         // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
         knob->setActiveEntry( ChoiceOption(choiceID) );
     }
+    if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
+        // a StrChoice param matches the exact enum: say that an enum that it doesn't have changed nothing, naming
+        // the value (not the active entry, which may be an option that the plug-in removed, #2072)
+        const int value = knob->getValue();
+        const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe(); // (one read: getEntry() throws)
+        const ChoiceOption used = ( (value >= 0) && ( value < (int)entries.size() ) ) ? entries[value] : ChoiceOption();
+        knob->warnMissingOption(choiceID, KnobChoice::eMissingOptionUnchanged, used);
+    }
 }
 
 int
