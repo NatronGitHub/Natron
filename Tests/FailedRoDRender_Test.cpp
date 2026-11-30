@@ -58,20 +58,9 @@ const double kTime = 1.;
 bool
 canRunTest()
 {
-    const char* ids[] = {
-        kNatronTestPluginGenerator, kNatronTestPluginMultiPAR, kNatronTestPluginParamRoD, kNatronTestPluginTimeBlur,
-        kNatronTestPluginMaskIdentity, kNatronTestPluginMaskIdentityNoTiles
-    };
-
-    for (const char* id : ids) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginMultiPAR, kNatronTestPluginParamRoD,
+                                                  kNatronTestPluginTimeBlur, kNatronTestPluginMaskIdentity,
+                                                  kNatronTestPluginMaskIdentityNoTiles });
 }
 
 // The nodes of a test, destroyed with it

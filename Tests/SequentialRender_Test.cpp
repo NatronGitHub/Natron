@@ -120,15 +120,8 @@ struct Graph
 canRunTest(const char* pluginID,
            const char* downstreamID = nullptr)
 {
-    for (const char* id : { pluginID, kNatronTestPluginGenerator, downstreamID }) {
-        if ( id && !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator }) &&
+           ( !downstreamID || NatronTestPlugin::requireTestPlugins({ downstreamID }) );
 }
 
 // Render a few frames interactively (out of order, as when scrubbing the timeline), then the frame range

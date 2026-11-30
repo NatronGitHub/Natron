@@ -72,13 +72,7 @@ bool
 canRunTest(const char* pluginID,
            bool needsOpenGL)
 {
-    if ( !NatronTestPlugin::isAvailable(pluginID) ) {
-        NatronTestPlugin::reportMissing(pluginID);
-
-        return false;
-    }
-
-    return !needsOpenGL || NatronTest::requireOpenGLRendering();
+    return NatronTestPlugin::requireTestPlugins({ pluginID }) && ( !needsOpenGL || NatronTest::requireOpenGLRendering() );
 }
 
 using NatronTest::createNode;
