@@ -20,9 +20,16 @@ name: macOS DMG
 #    from source, as are the overlay ports (which have no archives). From scratch this takes about
 #    8.5 hours of runner time in 2 stages on Intel; the result is kept as an artifact (90 days)
 #    keyed by the architecture and a hash of what defines the SDK (tools/MacPorts, provision.sh,
-#    ...). A run reuses the SDK of the same key if it is less than 30 days old, else it updates the
-#    newest one (port sync, upgrade outdated, rebuild: 50 minutes with a few upgrades), and only
-#    builds from scratch if there is none (the "sdk" input).
+#    ...). On RB-2.6, an SDK that the run built or updated, and that built the DMG, is also
+#    published on the macos-sdk release (the sdk_release job, #2156), as
+#    natron-sdk-macos-<arch>-<key>.tar.zst, kept 30 days (the two newest of each architecture are
+#    always kept). A run reuses the SDK of the same key if it is less than 30 days old, from that
+#    release first, then from the artifacts, else it updates the newest one of the branch or the
+#    default branch, or else of RB-2.6, RB-2.7 or the branch of an open or merged pull request into
+#    the default branch, never of another feature branch (port sync, upgrade outdated, rebuild: 50
+#    minutes with a few upgrades), and only builds from scratch if there is none. The "sdk" input
+#    forces update or scratch; scratch also resets an SDK that updates can't clean (an update
+#    neither downgrades nor removes ports).
 # 2. dmg: OSMesa and LLVM (static, from the SDK) checked for minos 14.0, then Natron and the
 #    plug-ins built from source with tools/jenkins/launchBuildMain.sh (CMake,
 #    the compiler of compiler-common.sh), the DMG (build-OSX-installer.sh, as in the tart VM), and
@@ -34,6 +41,7 @@ name: macOS DMG
 #    tools/tart/natron-test.sh does).
 # The DMG (Natron-macOS-<arch>-dmg), its minos list, the build logs and the test results
 # (Natron-macOS-<arch>-tests) are kept as artifacts for 14 days.
+# The caller grants contents: write, for the sdk_release job only (the other jobs read).
 on:
   workflow_call:
     inputs:
@@ -133,7 +141,11 @@ jobs:
 
       - name: Restore the SDK
         run: |
-          echo "SDK $SDK from run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$SDK_RUN_ID"
+          if [ "$SDK_RUN_ID" = release ]; then
+            echo "SDK $SDK from the macos-sdk release"
+          else
+            echo "SDK $SDK from run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$SDK_RUN_ID"
+          fi
           "$SDK_TOOL" restore "$RUNNER_TEMP/sdk/natron-sdk.tar.zst"
           "$SDK_TOOL" select-xcode
           "$SDK_TOOL" hide-homebrew
@@ -203,6 +215,50 @@ jobs:
           name: Natron-macOS-${{ inputs.arch }}-build-logs
           path: ~/provision-logs
           retention-days: 14
+
+  # RB-2.6, weekly and on-demand runs only (never other branches or tags): the SDK that this run
+  # built or updated, and that built the DMG, goes to the macos-sdk release, on a Linux runner
+  # (the write token is never given to the jobs that build). A reused SDK isn't published again:
+  # its upload date would restart find's 30-day reuse window. The retention rule of sdk_release.sh is applied
+  # to that architecture.
+  sdk_release:
+    name: Publish the ${{ inputs.arch }} SDK
+    needs: [sdk-1, sdk-2, sdk-3, sdk-4, dmg]
+    if: ${{ !cancelled() && needs.dmg.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id) == format('{0}', github.run_id) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: macos-sdk-${{ inputs.arch }}
+      cancel-in-progress: false
+    env:
+      ARCH: ${{ inputs.arch }}
+      SDK: ${{ needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk }}
+      SDK_RUN_ID: ${{ needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/macos_sdk.sh
+            .github/workflows/sdk_release.sh
+          sparse-checkout-cone-mode: false
+      - name: Download the SDK
+        run: |
+          df -h "$RUNNER_TEMP"
+          .github/workflows/macos_sdk.sh download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk"
+      - name: Publish it on the macos-sdk release
+        run: |
+          mv "$RUNNER_TEMP/sdk/natron-sdk.tar.zst" "$RUNNER_TEMP/sdk/$SDK.tar.zst"
+          .github/workflows/sdk_release.sh upload -t "Natron macOS SDKs" \
+            -N "The MacPorts SDKs of the macOS DMGs of RB-2.6 (/opt/local, OSMesa and LLVM), one per architecture and SDK key, kept 30 days (the two newest of each architecture are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
+            macos-sdk "$RUNNER_TEMP/sdk/$SDK.tar.zst"
+          rm -f "$RUNNER_TEMP/sdk/$SDK.tar.zst"
+          .github/workflows/sdk_release.sh prune macos-sdk "natron-sdk-macos-$ARCH-"
 
   test:
     needs: dmg

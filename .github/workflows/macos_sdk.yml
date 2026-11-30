@@ -7,7 +7,8 @@ name: macOS SDK stage
 # time budget is used, then saves the whole state (/opt/local with the MacPorts build directories,
 # OSMesa/LLVM, provision.sh's done markers) as an artifact, which the next stage restores and
 # resumes. The stage that finishes saves the SDK as natron-sdk-macos-<arch>-<key>, which later
-# runs reuse (same key) or update (macos_sdk.sh find).
+# runs reuse (same key) or update (macos_sdk.sh find), as do the SDKs that macos_dmg.yml publishes
+# on the macos-sdk release (natron-sdk-macos-<arch>-<key>.tar.zst), which find looks at first.
 on:
   workflow_call:
     inputs:
@@ -40,7 +41,7 @@ on:
         description: 'name of the finished SDK artifact (empty if not finished)'
         value: ${{ jobs.find.outputs.sdk || jobs.sdk.outputs.sdk }}
       sdk_run_id:
-        description: 'run that has the SDK artifact'
+        description: 'run that has the SDK artifact, or "release" for the macos-sdk release'
         value: ${{ jobs.find.outputs.sdk_run_id || jobs.sdk.outputs.sdk_run_id }}
       state:
         description: 'name of the state artifact for the next stage (empty if finished)'
