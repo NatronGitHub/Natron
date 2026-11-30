@@ -500,8 +500,9 @@ for y in $PYSIDE_DEPENDS; do
     fi
 done
 
-# Remove any pycache
-(cd "${TMP_PORTABLE_DIR}" ; find . -name __pycache__ -exec rm -rf {} \;) || true
+# Remove any pycache. -prune: find must not descend into the directories it removes (it printed
+# a "No such file or directory" error for each of them), and a real rm failure must stop the build
+(cd "${TMP_PORTABLE_DIR}" ; find . -type d -name __pycache__ -prune -exec rm -rf {} +)
 
 # Strip pyside and python depends
 if [ "${COMPILE_TYPE}" != "debug" ]; then
