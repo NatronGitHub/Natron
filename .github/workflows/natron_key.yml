@@ -1,0 +1,85 @@
+name: Natron build key inputs
+
+# The common inputs of the build key of a Natron package workflow (#2156; "Weekly runs" in
+# Documentation/source/maintainers/github-builds.rst), resolved once at the start of the run by
+# natron_key_inputs.sh, so that the build gets exactly these plug-in commits (IO_COMMIT, ... of
+# launchBuildMain.sh) and the tests this Natron-Tests commit, and the key recorded with the
+# packages names what was built. Called by macos_x86_64.yml, macos_arm64.yml and
+# build_installer.yml, which never skip (rolling toolchains) and only record the key, adding
+# their own inputs (SDK, package repository, osmesa-install) when they publish. The key of a tag
+# run is never published (only RB-2.6's weekly and manual runs publish one): its inputs are
+# approximate there (launchBuildMain.sh builds the plug-ins' release tags).
+# linux_packages.yml computes its key in its own build_key job, which also decides the skip.
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: 'The calling workflow file (the "workflow" input of the key)'
+        type: string
+        required: true
+      natron_tests_ref:
+        description: 'The Natron-Tests branch, tag or full commit SHA'
+        type: string
+        default: master
+    outputs:
+      inputs:
+        description: 'The NAME=VALUE lines'
+        value: ${{ jobs.key.outputs.inputs }}
+      plugin_commits:
+        description: 'IO_COMMIT=<sha> MISC_COMMIT=<sha> ARENA_COMMIT=<sha> GMIC_COMMIT=<sha> (those resolved), for launchBuildMain.sh'
+        value: ${{ jobs.key.outputs.plugin_commits }}
+      io_commit:
+        value: ${{ jobs.key.outputs.io_commit }}
+      misc_commit:
+        value: ${{ jobs.key.outputs.misc_commit }}
+      arena_commit:
+        value: ${{ jobs.key.outputs.arena_commit }}
+      gmic_commit:
+        value: ${{ jobs.key.outputs.gmic_commit }}
+      natron_tests:
+        description: 'The Natron-Tests commit (empty if it could not be resolved)'
+        value: ${{ jobs.key.outputs.natron_tests }}
+      date:
+        description: 'The UTC date of the build (YYYYMMDD, at its start), for the dated weekly assets'
+        value: ${{ jobs.key.outputs.date }}
+
+permissions:
+  contents: read
+
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    outputs:
+      inputs: ${{ steps.key.outputs.inputs }}
+      plugin_commits: ${{ steps.key.outputs.plugin_commits }}
+      io_commit: ${{ steps.key.outputs.io_commit }}
+      misc_commit: ${{ steps.key.outputs.misc_commit }}
+      arena_commit: ${{ steps.key.outputs.arena_commit }}
+      gmic_commit: ${{ steps.key.outputs.gmic_commit }}
+      natron_tests: ${{ steps.key.outputs.natron_tests }}
+      date: ${{ steps.key.outputs.date }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/natron_key_inputs.sh
+            Global/plugin-branches.sh
+          sparse-checkout-cone-mode: false
+      - id: key
+        env:
+          WORKFLOW: ${{ inputs.workflow }}
+          NATRON_TESTS_REF: ${{ inputs.natron_tests_ref }}
+        run: |
+          inputs=$(.github/workflows/natron_key_inputs.sh "$WORKFLOW" "$NATRON_TESTS_REF")
+          echo "$inputs"
+          # the resolved commits (an unknown one: empty, the branch head)
+          input() { sed -n "s/^$1=//p" <<< "$inputs" | grep -v '^unknown-' || true; }
+          commits=''
+          for p in io misc arena gmic; do
+            c=$(input "plugin\.openfx-$p")
+            echo "${p}_commit=$c" >> "$GITHUB_OUTPUT"
+            [ -z "$c" ] || commits="$commits ${p^^}_COMMIT=$c"
+          done
+          { echo "plugin_commits=${commits# }"; echo "natron_tests=$(input natron_tests)"; echo "date=$(date -u +%Y%m%d)"
+            echo "inputs<<EOF_INPUTS"; echo "$inputs"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"

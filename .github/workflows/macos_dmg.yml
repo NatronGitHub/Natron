@@ -65,6 +65,14 @@ on:
         description: 'The Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with'
         type: string
         default: master
+      plugin_commits:
+        description: 'The plug-in commits to build: IO_COMMIT=<sha> MISC_COMMIT=<sha> ... (natron_key.yml; empty: the branch heads)'
+        type: string
+        default: ''
+    outputs:
+      sdk:
+        description: 'The SDK that built the DMG (natron-sdk-macos-<arch>-<key>), for the build key'
+        value: ${{ jobs.dmg.outputs.sdk }}
 
 permissions:
   contents: read
@@ -123,6 +131,8 @@ jobs:
     if: ${{ !cancelled() && (needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk) != '' }}
     runs-on: ${{ inputs.build_runner }}
     timeout-minutes: 300
+    outputs:
+      sdk: ${{ needs.sdk-1.outputs.sdk || needs.sdk-2.outputs.sdk || needs.sdk-3.outputs.sdk || needs.sdk-4.outputs.sdk }}
     permissions:
       contents: read
       actions: read
@@ -162,12 +172,18 @@ jobs:
           tools/tart/check-minos.sh -v -t "$NATRON_MACOS_RELEASE_MIN" /opt/osmesa/lib /opt/llvm/lib > "$f" || { grep -v "^$NATRON_MACOS_RELEASE_MIN" "$f"; exit 1; }
 
       - name: Build Natron, the plug-ins and the DMG
+        env:
+          PLUGIN_COMMITS: ${{ inputs.plugin_commits }}
         run: |
           . tools/MacPorts/macports-env.sh
           # provision.sh's build step, as tools/tart/natron-build.sh: launchBuildMain.sh checks out
           # this commit and the plug-ins, builds them with CMake for macOS 14.0 (NATRON_MACOS_MIN),
           # makes the DMG and checks its minos (check-minos.sh). sync: the overlay of this commit.
-          GIT_BRANCH=$GITHUB_REF_NAME GIT_COMMIT=$GITHUB_SHA UNIT_TESTS=false NATRON_LICENSE=GPL \
+          # PLUGIN_COMMITS: the plug-in commits of the build key, which provision.sh passes on to
+          # launchBuildMain.sh (it keeps the environment)
+          [[ $PLUGIN_COMMITS =~ ^([A-Z]+_COMMIT=[0-9a-f]{40}( |$))*$ ]] || { echo "::error::bad plugin_commits: $PLUGIN_COMMITS"; exit 1; }
+          # shellcheck disable=SC2086 # one NAME=VALUE per word
+          env $PLUGIN_COMMITS GIT_BRANCH="$GITHUB_REF_NAME" GIT_COMMIT="$GITHUB_SHA" UNIT_TESTS=false NATRON_LICENSE=GPL \
             tools/tart/provision.sh sync fixups build
           cd ~/Development/workspace/builds_archive/natron_github_RB2/1
           ls -l

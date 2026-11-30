@@ -6,8 +6,10 @@ name: Build Installer
 # release tags; never on pull requests. On pre-release tags, both and the test results are
 # attached to the GitHub pre-release (the release job). On RB-2.6, the weekly and on-demand runs
 # whose packages and Natron-Tests passed replace the Windows assets of the rolling natron_testing
-# pre-release (the natron_testing job). The weekly run is never skipped, even if the branch
-# didn't change: MSYS2 (setup-msys2 with update: true) is a rolling toolchain. Every run uses the
+# pre-release (the natron_testing job), and the dated natron-weekly pre-release (30 days, #2156).
+# The weekly run is never skipped, even if the branch didn't change: no job of this workflow is
+# pinned, MSYS2 (setup-msys2 with update: true) is a rolling toolchain (#2156: only fully pinned
+# jobs skip an unchanged weekly); the build key is only recorded with the published packages. Every run uses the
 # package repository pinned by tools/MINGW-packages/windows_pacman_repo_version.txt
 # (natron_package_repo-<version>.zip on the windows-mingw-package-repo release) and fails at once
 # if that zip isn't published; a manual run can use the artifact of a "Build pacman repo" run
@@ -60,7 +62,16 @@ env:
   ARTIFACT_RETENTION_DAYS: ${{ github.event_name == 'schedule' && '14' || '90' }}
 
 jobs:
+  # the inputs of the build key, resolved first: the build and the tests use these commits, and
+  # natron_testing records them (#2156)
+  key:
+    uses: ./.github/workflows/natron_key.yml
+    with:
+      workflow: .github/workflows/build_installer.yml
+      natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
+
   win-installer:
+    needs: key
     # Natron is built with CMake in an MSYS2 environment (UCRT64: gcc), never with MSVC. The
     # scripts take their paths and architecture from the environment (MINGW_PREFIX,
     # MINGW_PACKAGE_PREFIX, MSYSTEM_CARCH), so Windows ARM64 (#1494, MSYS2 CLANGARM64: clang)
@@ -134,6 +145,12 @@ jobs:
 
       - name: Build
         id: build
+        env:
+          # the plug-in commits of the build key (launchBuildMain.sh; empty: the branch head)
+          IO_COMMIT: ${{ needs.key.outputs.io_commit }}
+          MISC_COMMIT: ${{ needs.key.outputs.misc_commit }}
+          ARENA_COMMIT: ${{ needs.key.outputs.arena_commit }}
+          GMIC_COMMIT: ${{ needs.key.outputs.gmic_commit }}
         run: |
           NATRON_BUILD_WORKSPACE_UNIX=$(cygpath -u ${NATRON_BUILD_WORKSPACE})
           mkdir ${NATRON_BUILD_WORKSPACE_UNIX}
@@ -452,7 +469,7 @@ jobs:
     # unzipped NatronRenderer -v); one missing from a plug-in bundle fails its tests.
     # The runner: the newest Windows Server image for x86-64, windows-11-arm for CLANGARM64 (#1961).
     name: Natron-Tests (${{ matrix.msystem }}, portable zip)
-    needs: win-installer
+    needs: [key, win-installer]
     # each environment whose zip was uploaded, even if a later check of win-installer failed
     if: ${{ !cancelled() && needs.win-installer.result != 'skipped' }}
     runs-on: ${{ matrix.runner }}
@@ -484,7 +501,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: NatronGitHub/Natron-Tests
-          ref: ${{ inputs.natron_tests_ref || 'master' }}
+          # the commit of the build key
+          ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
           path: Natron-Tests
           persist-credentials: false
 
@@ -685,7 +703,7 @@ jobs:
   # are never changed.
   natron_testing:
     name: Publish to natron_testing
-    needs: [win-installer, natron-tests]
+    needs: [key, win-installer, natron-tests]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.win-installer.result == 'success' && needs.natron-tests.result == 'success' }}
     runs-on: ubuntu-24.04
     # one natron_testing publish of this workflow at a time (never a group shared with the other
@@ -702,6 +720,7 @@ jobs:
           sparse-checkout: |
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/sdk_release.sh
+            tools/MINGW-packages/windows_pacman_repo_version.txt
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -713,11 +732,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          KEY_INPUTS: ${{ needs.key.outputs.inputs }}
+          BUILD_DATE: ${{ needs.key.outputs.date }}
         run: |
           ls -l assets
           shopt -s nullglob
           n=0
-          weekly_id=$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}
+          weekly_id=${BUILD_DATE:?}-${GITHUB_SHA:0:7}
           for arch in x86_64 arm64; do
             zips=(assets/Natron-*-Windows-"$arch".zip)
             [ ${#zips[@]} != 0 ] || continue
@@ -728,12 +749,19 @@ jobs:
             done
             failures=()
             [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+            # the build key, recorded only (this workflow never skips), uploaded last
+            # (the inputs of the key job, plus the package repository and osmesa)
+            printf '%s\n' "$KEY_INPUTS" \
+              "windows_repo=$(cat tools/MINGW-packages/windows_pacman_repo_version.txt)" \
+              "osmesa=$(git rev-parse HEAD:tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD)" |
+              .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
+            key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
             .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-Windows-$arch" natron_testing \
-              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"
+              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
             # natron-weekly: Natron-<branch>-Windows-<arch>-<date>-<commit><suffix> (#2156)
             .github/workflows/sdk_release.sh upload -t "Natron weekly builds" -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
               -s -unit_tests_failures.zip=-tests-failures.zip -b "$build" -a "Natron-$GITHUB_REF_NAME-Windows-$arch-$weekly_id" natron-weekly \
-              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"
+              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
             .github/workflows/sdk_release.sh prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-Windows-$arch-"
             n=$((n + 1))
           done
