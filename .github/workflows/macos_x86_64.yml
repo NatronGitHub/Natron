@@ -9,8 +9,12 @@ name: macOS x86_64 DMG
 # build: the SDK, the DMG and the tests (macos_dmg.yml, which describes the steps).
 # release (pre-release tags only): the DMG and the test results attached to the GitHub release.
 # natron_testing (RB-2.6, weekly and on-demand runs whose tests passed): the DMG and the test
-#   results replace those of the rolling natron_testing pre-release.
+#   results replace those of the rolling natron_testing pre-release, and are added, dated, to
+#   the natron-weekly pre-release (30 days, #2156).
 # Weekly and on-demand runs keep the DMG and test results as artifacts for 14 days.
+# Never skipped (#2156: only fully pinned jobs skip an unchanged weekly): the SDK is pinned (by its
+# key), but not the runner image, its Xcode, or the MacPorts binary archives that an SDK update
+# installs. The build key is only recorded with the published packages (natron_testing job).
 on:
   workflow_dispatch:
     inputs:
@@ -42,7 +46,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # the inputs of the build key, resolved first: the build and the tests use these commits, and
+  # natron_testing records them (#2156)
+  key:
+    uses: ./.github/workflows/natron_key.yml
+    with:
+      workflow: .github/workflows/macos_x86_64.yml
+      natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
+
   build:
+    needs: key
     uses: ./.github/workflows/macos_dmg.yml
     permissions:
       # write: only for macos_dmg.yml's sdk_release job (the SDK on the macos-sdk release, RB-2.6)
@@ -53,7 +66,8 @@ jobs:
       build_runner: macos-15-intel
       test_runner: macos-26-intel
       sdk: ${{ inputs.sdk || 'reuse' }}
-      natron_tests_ref: ${{ inputs.natron_tests_ref || 'master' }}
+      natron_tests_ref: ${{ needs.key.outputs.natron_tests || inputs.natron_tests_ref || 'master' }}
+      plugin_commits: ${{ needs.key.outputs.plugin_commits }}
 
   release:
     name: Attach to the release
@@ -97,7 +111,7 @@ jobs:
   # release notes are never changed. macos_arm64.yml has the same job for the arm64 DMG.
   natron_testing:
     name: Publish to natron_testing
-    needs: build
+    needs: [key, build]
     # build (macos_dmg.yml) succeeds only if its dmg and test jobs both passed
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
@@ -115,6 +129,7 @@ jobs:
           sparse-checkout: |
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/sdk_release.sh
+            tools/jenkins/macos-release.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -126,6 +141,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SDK: ${{ needs.build.outputs.sdk }}
+          KEY_INPUTS: ${{ needs.key.outputs.inputs }}
+          BUILD_DATE: ${{ needs.key.outputs.date }}
         run: |
           ls -l assets
           shopt -s nullglob
@@ -137,11 +155,17 @@ jobs:
           done
           failures=()
           [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+          # the build key, recorded only (this workflow never skips), uploaded last
+          # (the inputs of the key job, plus the SDK and osmesa-install)
+          printf '%s\n' "$KEY_INPUTS" "sdk.macos-x86_64=$SDK" \
+            "osmesa=$(sed -n 's/^NATRON_OSMESA_INSTALL_COMMIT=//p' tools/jenkins/macos-release.sh)" |
+            .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
+          key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
           .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-macOS-x86_64" natron_testing \
-            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"
+            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
           # natron-weekly: Natron-<branch>-macOS-x86_64-<date>-<commit><suffix> (#2156)
-          weekly="Natron-$GITHUB_REF_NAME-macOS-x86_64-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          weekly="Natron-$GITHUB_REF_NAME-macOS-x86_64-${BUILD_DATE:?}-${GITHUB_SHA:0:7}"
           .github/workflows/sdk_release.sh upload -t "Natron weekly builds" -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
             -s -unit_tests_failures.zip=-tests-failures.zip -b "$build" -a "$weekly" natron-weekly \
-            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"
+            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
           .github/workflows/sdk_release.sh prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-macOS-x86_64-"

@@ -546,14 +546,17 @@ if [ "$TYPE" = "SNAPSHOT" ] || [ "$TYPE" = "NATRON_CI" ]; then
     fi
 
 
+    # IO_COMMIT, MISC_COMMIT, ARENA_COMMIT, GMIC_COMMIT (environment, optional): build that commit
+    # of the branch instead of its head, e.g. the commits of the build key of
+    # .github/workflows/linux_packages.yml (#2156)
     setBuildOption "OPENFX_IO_GIT_BRANCH" "$IO_BRANCH"
-    setBuildOption "OPENFX_IO_GIT_COMMIT" ""
+    setBuildOption "OPENFX_IO_GIT_COMMIT" "${IO_COMMIT:-}"
     setBuildOption "OPENFX_MISC_GIT_BRANCH" "$MISC_BRANCH"
-    setBuildOption "OPENFX_MISC_GIT_COMMIT" ""
+    setBuildOption "OPENFX_MISC_GIT_COMMIT" "${MISC_COMMIT:-}"
     setBuildOption "OPENFX_ARENA_GIT_BRANCH" "$ARENA_BRANCH"
-    setBuildOption "OPENFX_ARENA_GIT_COMMIT" ""
+    setBuildOption "OPENFX_ARENA_GIT_COMMIT" "${ARENA_COMMIT:-}"
     setBuildOption "OPENFX_GMIC_GIT_BRANCH" "$GMIC_BRANCH"
-    setBuildOption "OPENFX_GMIC_GIT_COMMIT" ""
+    setBuildOption "OPENFX_GMIC_GIT_COMMIT" "${GMIC_COMMIT:-}"
 fi
 
 updateBuildOptions
