@@ -6404,13 +6404,16 @@ Node::forceRefreshAllInputRelatedData()
 
     NodeGroup* isGroup = dynamic_cast<NodeGroup*>( _imp->effect.get() );
     if (isGroup) {
-        NodesList inputs;
-        isGroup->getInputsOutputs(&inputs, false);
-        for (NodesList::iterator it = inputs.begin(); it != inputs.end(); ++it) {
-            if ( (*it) ) {
-                (*it)->refreshInputRelatedDataRecursive();
-            }
+        // From the Input nodes of the group, which the walk upstream skips, then the group node itself, which the
+        // walk downstream from its Input nodes doesn't reach (#1989). One refresh, so that each node is still
+        // visited at most once.
+        InputRelatedDataRefresh refresh;
+        std::vector<NodePtr> inputs;
+        isGroup->getInputs(&inputs, false);
+        for (std::vector<NodePtr>::iterator it = inputs.begin(); it != inputs.end(); ++it) {
+            (*it)->refreshInputRelatedDataRecursiveInternal(refresh);
         }
+        refreshInputRelatedDataRecursiveInternal(refresh);
     } else {
         refreshInputRelatedDataRecursive();
     }
