@@ -1715,26 +1715,27 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         return st;
     }
 
-    // from the documentation:
-    // "nThreads can be more than the value returned by multiThreadNumCPUs, however
-    // the threads will be limited to the number of CPUs returned by multiThreadNumCPUs."
+    // "nThreads can be more than the value returned by multiThreadNumCPUs, however the threads will be limited to
+    // the number of CPUs returned by multiThreadNumCPUs", and "Each thread will call 'func' passing in the index of
+    // the thread and the number of threads actually launched" (ofxMultiThread.h, OFX 1.5.1): launch at most that
+    // many, each told how many were launched (#2148). The serial path below then runs one function, told 1, so thread
+    // functions that wait for each other (a barrier) return. Whether the thread-pool path runs all of them at the same
+    // time is #2208.
+    nThreads = std::min(nThreads, maxConcurrentThread);
 
     // A plug-in that needs OpenGL upstream of the effect in the frame: only the frame's thread may render it, so the
-    // thread functions run on this thread, and what they render may use OpenGL (#1927). One thread function then,
-    // with nThreads 1 (#2131): "Each thread will call 'func' passing in the index of the thread and the number of
+    // thread functions run on this thread, and what they render may use OpenGL (#1927). The thread functions also run
+    // on this thread when only one CPU is available or multi-threading is off (#2148). One thread function then, with
+    // nThreads 1 (#2131, #2148): "Each thread will call 'func' passing in the index of the thread and the number of
     // threads actually launched", and "the threads will be limited to the number of CPUs returned by
     // multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1), which gives 1 then. Thread functions that wait for each
     // other (a barrier) would never return if they ran one after the other.
     const bool upstreamNeedsOpenGL = callerUpstreamNeedsOpenGL();
-    if (upstreamNeedsOpenGL) {
-        nThreads = 1;
-    }
-
     if ( upstreamNeedsOpenGL || (nThreads == 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
-        // Run the thread functions one after the other in the calling thread. Inside func(i, ...),
-        // multiThreadIndex() must give i ("the same as the threadIndex argument passed to the
-        // OfxThreadFunctionV1", ofxMultiThread.h) and multiThreadIsSpawnedThread() 1, as in the
-        // spawned threads: push the index as threadFunctionWrapper() does.
+        nThreads = std::min(nThreads, 1u);
+        // Run the thread function in the calling thread. Inside func(0, ...), multiThreadIndex() must give 0 ("the
+        // same as the threadIndex argument passed to the OfxThreadFunctionV1", ofxMultiThread.h) and
+        // multiThreadIsSpawnedThread() 1, as in the spawned threads: push the index as threadFunctionWrapper() does.
         OfxHostDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
         for (unsigned int i = 0; i < nThreads; ++i) {
             tls->threadIndexes.push_back( (int)i );
