@@ -343,6 +343,8 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         misc_sdk="$(cygpath -m "$SDK_HOME")"
         misc_llvm_lib="${LLVM_LIB//-L${LLVM_PATH}/-L${misc_llvm}}"
     fi
+    # LLVM's -L comes before the SDK's: on Windows UCRT64, OSMesa's LLVM is in ${MINGW_PREFIX}/llvm,
+    # and MSYS2's static LLVM of another version may be in ${MINGW_PREFIX}/lib (#2042).
     # BUILD_DEBUGPROXY: not shipped (its default is ON in Debug builds)
     ofx_cmake_build \
         -DBUILD_DEBUGPROXY=OFF \
@@ -350,7 +352,7 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         -DOSMESA_PATH="${misc_osmesa}" \
         -DLLVM_PATH="${misc_llvm}" \
         -DOSMESA_INCLUDES="${misc_osmesa}/include" \
-        -DOSMESA_LIBRARIES="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_sdk}/lib -lz -L${misc_llvm}/lib ${misc_llvm_lib}"
+        -DOSMESA_LIBRARIES="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
     echo "Info: build openfx-misc using cmake... done!"
 
     # The PIKColor and EdgeBlur PyPlugs ship with openfx-misc, in <bundle>/Contents/Resources/PyPlugs/, where Natron

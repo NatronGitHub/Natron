@@ -244,24 +244,22 @@ The workflows are described in :doc:`github-builds`; the rules are:
   is checked through RB-2.7. The full suite on every platform is GitHub CI's
   job. Push a test together with its fix, not before it.
 - **Everything else is weekly, never nightly,** or run by hand: extra C++
-  standards, Qt 6, Debug builds, other compilers and OS versions. The plug-in
-  repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday
-  (openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for its
-  artifact links). Natron's and openfx-gmic's weekly runs are never skipped.
-  In the other repositories, a weekly run may be skipped only if the default
-  branch's head is the commit that the last scheduled run (passed or failed,
-  not cancelled) tested, and never for jobs that build against a moving
-  upstream or a rolling toolchain.
+  standards, Qt 6, Debug builds, other compilers and OS versions, and the
+  packages. When a weekly run builds, and what it keeps, is in
+  :ref:`maint-weekly-runs`.
 - **Dispatch the weekly-only jobs when they matter:** when a pull request
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
-  dependency cache per OS. User-facing artifacts are kept at least 14 days.
+  dependency cache per OS. Workflow artifacts (not published on a release)
+  are kept at least 14 days; published weekly assets follow the retention
+  below.
 - **Pre-release packages** (macOS DMG, Linux portable archive, Windows
   installer and portable zip) are built weekly, on demand and on pre-release tags, never on
-  pull requests. Only Natron attaches them to a GitHub pre-release; the plug-in
-  repositories only upload CI artifacts. Each Natron pre-release tag is also
+  pull requests. Only Natron attaches them to a pre-release tag; the plug-in
+  repositories publish their weekly builds on their ``natron_testing``
+  release. Each Natron pre-release tag is also
   created on the plug-in repositories, and every package workflow builds the
   plug-ins at that tag (not yet on macOS and Windows, #2051; see
   :doc:`github-builds`).
@@ -290,6 +288,125 @@ The workflows are described in :doc:`github-builds`; the rules are:
   builds never drop their GPLv3 components.
 - **No crash reporter in 2.6 releases** (no Breakpad); one comes back only with
   Sentry.
+
+.. _maint-weekly-runs:
+
+Weekly runs, build keys and retention
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These rules hold in every repository: Natron, openfx, openfx-supportext,
+openfx-io, openfx-misc, openfx-arena, openfx-gmic and osmesa-install. They
+were agreed on 2026-11-30, and the mechanism is
+`#2156 <https://github.com/NatronGitHub/Natron/issues/2156>`_.
+
+- **Until #2156 lands,** every repository keeps its current weekly runs and
+  artifacts: a weekly run is skipped only if the default branch's head is
+  the commit that the last scheduled run tested, and never for jobs that
+  build against a moving upstream or use a rolling toolchain; Natron's and openfx-gmic's weekly runs are never
+  skipped; artifacts are kept at least 14 days. A repository switches once
+  the shared workflow and the SDK archives are published.
+- **When:** scheduled runs are weekly, never nightly. The plug-in
+  repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday, so
+  that Natron's weekly packages use Saturday's plug-in builds. On top of that
+  come manual runs (``workflow_dispatch``) and pre-release and release tags.
+  openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for its
+  artifact and badge links, and its ``smoketest.sh`` keeps its command line
+  and environment variables, which SupportExt's pull-request CI uses.
+- **What a weekly run covers:** the repository's packages on every platform
+  and architecture it ships, its tests on them, and Natron-Tests on the
+  packages that Natron-Tests can exercise.
+- **Publishing:** packages are published only if their tests passed, and
+  always together with their test results. A failed run leaves the previously
+  published assets in place.
+- **On failure:** the run is red, and its job summary names the failing step
+  and test. File (or update) an issue in the repository where the cause is,
+  with ``type:bug`` and the run's link, and link it from the repository whose
+  weekly broke. Known failures go into Natron-Tests' known-failure lists
+  (`Natron-Tests known failures`_). Never re-run a macOS job; green is judged
+  as for pull requests (see above).
+
+**The build key.** Every weekly run computes a build key: a SHA-256 over a
+sorted list of ``name=value`` lines, one per input. Its inputs:
+
+- the repository's own commit (``self``) and its submodules
+  (``submodule.<path>``);
+- the SDK and OSMesa keys of the jobs that use them (``sdk.<platform>-<arch>``,
+  ``osmesa``);
+- pinned libraries that are not in the SDK, with a hash of their patch files,
+  and downloaded or patched pinned sources (``lib.<name>``);
+- the workflow file and the scripts it runs (``workflow``);
+- for Natron, also the commits of the plug-ins it packages, the Windows
+  package repository version and the Natron-Tests commit that the published
+  results depend on.
+
+Rolling toolchains are never inputs: MSYS2 packages, MacPorts binary
+archives, apt or dnf on ``-latest`` images, runner image versions, MSVC and
+Xcode.
+
+- **Only fully pinned jobs skip.** A job that uses a pinned container image or
+  SDK archive and pinned sources, and installs nothing rolling at run time,
+  skips its weekly when the key is unchanged, that is, equal to the key
+  recorded with the latest published weekly of that workflow. The job
+  summary then says "unchanged since <date> (<key>)", and the published
+  ``-build-inputs.txt`` lists the inputs.
+- **Rolling jobs rebuild every week,** even with an unchanged key, so that
+  toolchain drift shows up within a week. Today almost every plug-in job is
+  rolling. In Natron, the ``package`` job of the Linux packages (Rocky Linux 9
+  SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
+  packages (dnf, apt); what they do in a week when the ``package`` job skips
+  is an open decision
+  (`#2164 <https://github.com/NatronGitHub/Natron/issues/2164>`_). The
+  Windows packages (MSYS2) always rebuild, and so do the macOS packages (the
+  runner's Xcode and image), unless the job pins its Xcode and runner
+  image.
+- **Each workflow says which of its jobs are pinned,** in a comment.
+- **A manual run or a tag always builds everything.**
+- **The key is recorded on every run,** also by jobs that never skip: as
+  ``-build-key.txt`` and ``-build-inputs.txt`` next to the published package,
+  or, in a repository that publishes nothing (openfx, openfx-supportext,
+  osmesa-install's weekly), as a ``weekly-key`` workflow artifact.
+
+**Releases and retention.** These apply only to the repositories that
+publish weekly packages or SDKs.
+
+- **Release names:** a repository's dated weekly assets go on its
+  ``natron_testing`` rolling pre-release, which a repository without one
+  creates under that name. Natron is the exception: its dated assets go on
+  ``natron-weekly``, and ``natron_testing`` keeps the stable names.
+- **Dated assets** are named
+  ``<Package>-<branch>-<OS>-<arch>-<YYYYMMDD>-<shortsha>.<ext>``, the date
+  being the UTC date of the build, for example
+  ``Natron-RB-2.6-macOS-arm64-20261206-f5b14d4.dmg``. Each comes with its
+  ``.sha256``, ``-build-key.txt``, ``-build-inputs.txt`` and test results.
+- **Stable names** (without date or commit, for example
+  ``Natron-RB-2.6-Linux-x86_64.tar.xz`` or the plug-in builds that Natron's
+  CI downloads) always hold the latest published weekly, and are never
+  pruned.
+- **Retention:** dated assets older than 30 days (by their upload date) are
+  deleted, except the two latest of each platform and architecture, which are
+  always kept. The files of one build (its ``.sha256``, key and test results)
+  are kept or deleted together.
+
+**SDKs.**
+
+- Natron's SDKs (macOS: an archive of ``/opt/local``; Linux: the Rocky Linux 9
+  ``SDK_HOME``; Windows: the MSYS2 package repository zip) are published as
+  release assets with their ``.sha256``, under the same retention.
+- A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
+  SDK archive.
+- The plug-in repositories reuse Natron's macOS, Linux and Windows SDKs (on
+  Linux, the SDK archive or the matching GHCR image). A
+  plug-in repository publishes its own SDK only for libraries that Natron's
+  SDK doesn't have, as an archive of just those prefixes.
+- osmesa-install's archives are pinned releases: they follow osmesa-install's
+  own release policy and are never pruned.
+
+**One shared script.** The key, the upload, the pruning and the SDK lookup
+are done by one script, whose canonical copy is in Natron's
+``.github/workflows/``. The other repositories call it through Natron's
+reusable workflow, pinned to a commit, and bump the pin when the script
+changes, as they bump a submodule. They never copy it (see `Build
+system: CMake replaces qmake`_).
 
 Pull requests
 -------------
@@ -749,3 +866,11 @@ and the rule each one replaced, so that the rules themselves need no dates:
        that a pull request doesn't resolve become issues (``type:bug``, or
        ``decision-needed`` for anything that needs the maintainer's input)
        (#2098).
+   * - 2026-11-30
+     - Weekly build keys, in every repository (#2156): only fully pinned
+       jobs skip an unchanged key, jobs with a rolling toolchain rebuild
+       every week (it replaced "skip only if the head is the one last
+       tested"). Weekly assets and SDKs are kept 30 days, the two latest per
+       platform and architecture always (it replaced "kept at least 14
+       days"). The plug-in repositories reuse Natron's SDKs. One shared
+       script in Natron, called through a pinned reusable workflow.

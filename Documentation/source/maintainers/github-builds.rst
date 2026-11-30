@@ -187,13 +187,28 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
 
-The weekly runs are **never skipped**, even when RB-2.6 didn't change:
-every one of them uses a rolling toolchain or moving inputs (MSYS2 with
-``pacman -Syu``, apt on the Ubuntu images, the runners' Xcode, MacPorts
-upgrades, the plug-ins built from their branches, the ``natron_testing``
-plug-in builds). There are no nightly runs. The weekly artifacts (packages,
-test results, logs) are kept 14 days, long enough to compare two weekly
-runs; manual and tag runs of ``build_installer.yml`` keep theirs 90 days.
+There are no nightly runs. The rules for weekly runs (build keys, which jobs
+may skip, publishing, retention, SDKs) are in :ref:`maint-weekly-runs`. The
+mechanism is `#2156 <https://github.com/NatronGitHub/Natron/issues/2156>`_.
+
+- **Until #2156 lands,** the workflows keep their current behaviour. The
+  weekly runs are **never skipped**, even when RB-2.6 didn't change: every
+  one of them uses a rolling toolchain or moving inputs (MSYS2 with
+  ``pacman -Syu``, apt on the Ubuntu images, the runners' Xcode, MacPorts
+  upgrades, the plug-ins built from their branches, the ``natron_testing``
+  plug-in builds). The weekly workflow artifacts (packages, test results,
+  logs) are kept 14 days; manual and tag runs of ``build_installer.yml`` keep
+  theirs 90 days.
+- **Once it lands,** the ``package`` job of ``linux_packages.yml``, built in
+  the pinned SDK image, may skip a weekly whose build key is unchanged. Its
+  ``test`` and ``test_latest`` jobs are rolling (dnf in ``rockylinux:9``,
+  apt on the Ubuntu runner); what they do in a week when the ``package`` job
+  skips is an open decision
+  (`#2164 <https://github.com/NatronGitHub/Natron/issues/2164>`_). The
+  Windows and macOS package workflows still rebuild every week. The dated
+  packages go on the
+  ``natron-weekly`` pre-release, under the 30-day retention, and
+  ``natron_testing`` keeps the stable names.
 
 Linux packages
 --------------
@@ -371,10 +386,12 @@ that Natron patches (``tools/MINGW-packages``: ``mingw-w64-natron_*``,
    the artifact instead, with ``pacman_repo_run_id``; the weekly run can't).
 
 The packages are built against the MSYS2 of the day, so the repository must
-also be rebuilt when MSYS2 moves under it, even if no PKGBUILD changed. In
-particular, **OSMesa links MSYS2's static LLVM libraries and pins the exact
-LLVM version it was built with**: every MSYS2 LLVM update breaks the
-Windows package until the repository is rebuilt and republished (#2042).
+also be rebuilt when MSYS2 moves under it, even if no PKGBUILD changed. On
+UCRT64, OSMesa is osmesa-install's prebuilt archive with its own LLVM, so
+MSYS2 LLVM updates don't affect it (#2042). On CLANGARM64, **OSMesa is still
+built against MSYS2's static LLVM and pins the exact LLVM version**: every
+MSYS2 LLVM update breaks the CLANGARM64 repository until it is rebuilt and
+republished.
 ``tools/MINGW-packages/README.md`` has the full procedure, the list of
 packages and when to rebuild.
 
@@ -508,20 +525,28 @@ differently:
   ``provision.sh`` (``osmesa_version``, ``osmesa_llvm_version``): Mesa 25.0.7
   and LLVM 19.1.7 (#1974).
 - **Windows**: the ``mingw-w64-osmesa`` package of the package repository
-  (Mesa 25.0.7, the last Mesa with OSMesa, with MSYS2's static LLVM, see
-  above).
+  (Mesa 25.0.7, the last Mesa with OSMesa). On UCRT64 it packages
+  osmesa-install's prebuilt ``windows-ucrt64-x86_64`` archive (Mesa 25.0.7,
+  LLVM 19.1.7; the release tag and the sha256 are pinned in the PKGBUILD),
+  into ``${MINGW_PREFIX}/osmesa`` and ``${MINGW_PREFIX}/llvm``. CLANGARM64
+  has no archive yet and builds osmesa-install from source with MSYS2's
+  static LLVM (see above), so it still breaks at every MSYS2 llvm update
+  (#2141).
 
 osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 19.1.7 (releases ``osmesa-mesa-<Mesa>-llvm-<LLVM>``), whose Linux archives
 pass a `piglit <https://gitlab.freedesktop.org/mesa/piglit>`_ release gate
 before they are published (osmesa-install's ``README.md``, "Testing with
-piglit"). The Linux and macOS SDKs build these versions themselves (#1974);
-using the prebuilt archives instead of building LLVM is tracked in #1978.
+piglit"). The Windows UCRT64 package uses its Windows archive (#2042),
+which piglit doesn't test. The Linux and macOS SDKs build these versions
+themselves (#1974); using the prebuilt archives there instead of building LLVM
+is tracked in #1978.
 
 **Bumping a pin**: update the osmesa-install commit and the version
 variables in every place above (``pkg/osmesa.sh``, ``provision.sh`` and
-``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD), then rebuild what
-uses them: the Linux SDK (automatic, through its hash), the macOS SDK
+``macos-release.sh``, the ``mingw-w64-osmesa`` PKGBUILD: its release tag and
+archive sha256 for UCRT64, from the release's ``SHA256SUMS``), then rebuild
+what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 (``sdk=scratch``), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
 

@@ -292,7 +292,7 @@ step_macports() {
     if [ -x /opt/local/bin/port ] && [ "$(port version | awk '{print $2}')" = "$MACPORTS_VERSION" ]; then
         port version; return
     fi
-    local mac_major name pkg dl
+    local mac_major name pkg dl sum
     mac_major=$(sw_vers -productVersion | cut -d. -f1)
     case "$mac_major" in
         13) name=Ventura ;; 14) name=Sonoma ;; 15) name=Sequoia ;; 26) name=Tahoe ;; 27) name=GoldenGate ;;
@@ -302,8 +302,10 @@ step_macports() {
     dl=$(mktemp -d /tmp/macports-dl.XXXX)
     curl -fsSL -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
     curl -fsSL -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
-    grep -q "SHA256($pkg)= $(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)" "$dl/chk.txt" ||
-        grep -q "MD5($pkg)= $(md5 -q "$dl/$pkg")" "$dl/chk.txt" || { echo "checksum mismatch for $pkg"; exit 1; }
+    # (chk.txt has whole "SHA2-256(<file>)= <sum>" lines; an empty sum would match a line's prefix)
+    sum=$(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)
+    [ -n "$sum" ] && grep -qxF "SHA2-256($pkg)= $sum" "$dl/chk.txt" ||
+        { echo "checksum mismatch for $pkg"; exit 1; }
     # Developer ID signature of the MacPorts release manager (notarization can't be checked
     # online from a guest without direct internet access)
     pkgutil --check-signature "$dl/$pkg" > "$dl/sig.txt" || true
