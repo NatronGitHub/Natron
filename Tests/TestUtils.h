@@ -157,7 +157,7 @@ public:
     NodeScope(const NodeScope&) = delete;
     NodeScope& operator=(const NodeScope&) = delete;
 
-    // a destructor must not throw (C.36): a failure is reported as a test failure
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~NodeScope()
     {
         for (std::vector<NATRON_NAMESPACE::NodePtr>::reverse_iterator it = _nodes.rbegin(); it != _nodes.rend(); ++it) {
@@ -165,6 +165,8 @@ public:
                 (*it)->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
             } catch (const std::exception& e) {
                 ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": " << e.what();
+            } catch (...) {
+                ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": unknown exception";
             }
         }
     }
@@ -198,12 +200,15 @@ struct ProjectResetScope
     ProjectResetScope(const ProjectResetScope&) = delete;
     ProjectResetScope& operator=(const ProjectResetScope&) = delete;
 
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~ProjectResetScope()
     {
         try {
             NATRON_NAMESPACE::appPTR->getTopLevelInstance()->getProject()->resetProject();
         } catch (const std::exception& e) {
             ADD_FAILURE() << "resetting the project: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "resetting the project: unknown exception";
         }
     }
 };
@@ -227,13 +232,15 @@ public:
     SmallProjectScope(const SmallProjectScope&) = delete;
     SmallProjectScope& operator=(const SmallProjectScope&) = delete;
 
-    // a destructor must not throw (C.36): a failure is reported as a test failure
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~SmallProjectScope()
     {
         try {
             project->reset(false, true);
         } catch (const std::exception& e) {
             ADD_FAILURE() << "resetting the project: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "resetting the project: unknown exception";
         }
     }
 
