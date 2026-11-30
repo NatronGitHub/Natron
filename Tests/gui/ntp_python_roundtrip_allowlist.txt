@@ -45,24 +45,14 @@
 #2009 */Curve/KeyFrameSet/#*/*Derivative
 #2009 */ParametricCurves/#*/KeyFrameSet/#*/*
 
-# Read and Write nodes: the decoder, and what it (or the encoder) sets from the file
-#2010 */{decodingPlugin*}*
-#2010 */{firstFrame}*
-#2010 */{lastFrame}*
-#2010 */{startingTime}*
-#2010 */{frameRate}*
-#2010 */{filePremult}*
-#2010 */{outputPremult}*
-#2010 */{ocioInputSpace}*
-#2010 */{ocioOutputSpace}*
-#2010 */{outputLayerChoice}*
-#2010 */{onMissingFrame}*
-#2010 */{ParamExistingInstance}*
-#2010 */{quality}*
-#2010 */{tileSize}*
-#2010 */{gopSize}*
-#2010 */{bFrames}*
-#2010 */{transformCenter}*
+# Read nodes (named Read*): what the decoder sets from its file when it reads it again once the script has
+# run (ReadSVG centres its transform, ReadFFmpeg and ReadMisc take the frame rate of their file), and the frame
+# range of the Reads of TestCMD
+#2010 */{Read*}/{transformCenter}*
+#2010 */{Read*}/{frameRate}*
+#2010 */{firstFrame}* *TestCMD/*
+#2010 */{lastFrame}* *TestCMD/*
+#2010 */{startingTime}* *TestCMD/*
 
 # The font of node labels, and their automatic part
 #2011 */{userTextArea}/#0/Value

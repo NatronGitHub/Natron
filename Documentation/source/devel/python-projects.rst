@@ -130,8 +130,8 @@ Then::
 
 renders frames 1 to 10 to *graded/* (create that folder first), next to *grade.py*. ``[Project]`` is the folder of the project
 file, so the project can be moved with its images. Open *grade.py* in Natron to see the node graph,
-and *File > Save* it: Natron writes it again in its own, longer form, with every parameter that
-differs from its default.
+and *File > Save* it: Natron writes it again in its own, longer form, with the parameters that a
+*.ntp* file saves, their visible and enabled state, and the defaults that the plug-ins set.
 
 Writing a project by hand:
 
@@ -181,11 +181,12 @@ These losses are known, each tracked by an issue:
   loads, e.g. a Read's decoder, which reads its file again once the script has run
   (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_), and the order of the pages of a
   node without user pages (`#2018 <https://github.com/NatronGitHub/Natron/issues/2018>`_).
-- The parameters that a Read node's decoder sets from its file (frame range, premultiplication,
-  colorspace), which it sets again when the project is loaded, and on Write nodes the encoder's
-  defaults (`#2010 <https://github.com/NatronGitHub/Natron/issues/2010>`_). The decoder chosen in the
+- The parameters that a Read node's decoder sets from its file when it reads it again once the script
+  has run, e.g. the frame rate of a movie whose saved frame rate is no longer the one of the file
+  (`#2010 <https://github.com/NatronGitHub/Natron/issues/2010>`_). The decoder chosen in the
   *Decoder* menu is kept since Natron 2.6
-  (`#1783 <https://github.com/NatronGitHub/Natron/issues/1783>`_).
+  (`#1783 <https://github.com/NatronGitHub/Natron/issues/1783>`_), and the defaults that the decoders
+  and encoders set from the file (e.g. the first and last frame) too.
 - A PyPlug instance gets the parameter definitions (help, menu entries, ranges, user parameters) of
   the installed PyPlug, not those saved with it
   (`#2014 <https://github.com/NatronGitHub/Natron/issues/2014>`_).

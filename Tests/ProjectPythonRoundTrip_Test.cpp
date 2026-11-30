@@ -124,6 +124,54 @@ TEST(ProjectPythonRoundTrip, ValuesThatTheNtpSavesAreWritten)
     EXPECT_TRUE( paramLines("mix").contains( QString::fromUtf8("param.setValue(") ) ) << script.toStdString();
 }
 
+// A menu's default is written by the ID of its option (#2010). A Python project whose option is missing when it
+// loads (e.g. a colorspace of another OCIO config, or an option that a plug-in renamed) still loads, with the
+// plug-in's default: the exception of ChoiceParam.setDefaultValue() stopped the whole script.
+TEST(ProjectPythonRoundTrip, UnknownMenuDefaultDoesNotStopTheLoad)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE(merge && constant);
+    KnobChoicePtr operation = std::dynamic_pointer_cast<KnobChoice>( merge->getKnobByName("operation") );
+    ASSERT_TRUE(operation);
+    ASSERT_GE(operation->getNumEntries(), 2);
+    const int pluginDefault = operation->getDefaultValue(0);
+    const int otherDefault = (pluginDefault + 1) % operation->getNumEntries();
+    const std::string otherID = operation->getEntry(otherDefault).id;
+    operation->setDefaultValueWithoutApplying(otherDefault, 0);
+    operation.reset();
+    const std::string mergeName = merge->getScriptName();
+    const std::string constantName = constant->getScriptName();
+    merge.reset();
+    constant.reset();
+
+    const QString name = QString::fromUtf8("UnknownDefault.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    QByteArray script = NatronTest::readFile(dir + name);
+    const QByteArray line = QByteArray("param.setDefaultValue(\"") + QByteArray( otherID.c_str() ) + QByteArray("\")");
+    ASSERT_EQ( 1, script.count(line) ) << script.constData();
+    script.replace( line, QByteArray("param.setDefaultValue(\"NoSuchOption\")") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    EXPECT_TRUE( project->getNodeByName(mergeName) );
+    EXPECT_TRUE( project->getNodeByName(constantName) );
+    operation = std::dynamic_pointer_cast<KnobChoice>( knobOf(mergeName, "operation") );
+    ASSERT_TRUE(operation);
+    EXPECT_EQ( pluginDefault, operation->getDefaultValue(0) );
+}
+
 // The visible and enabled state that a plug-in gives a parameter of its own (here set as the plug-in does), which
 // an .ntp restores: a Python project wrote it only for the user parameters (#2006).
 TEST(ProjectPythonRoundTrip, VisibleAndEnabledStateAreKept)

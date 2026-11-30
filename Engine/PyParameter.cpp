@@ -26,6 +26,7 @@
 #include "PyParameter.h"
 
 #include <cassert>
+#include <iostream>
 #include <stdexcept>
 
 #include "Engine/EffectInstance.h"
@@ -1923,7 +1924,27 @@ ChoiceParam::setDefaultValue(const QString& value)
     if (!knob) {
         return;
     }
-    knob->setDefaultValueFromIDWithoutApplying( value.toStdString() );
+    // An option that the menu doesn't have (e.g. a colorspace of another OCIO config, in a Python project): the
+    // default is unchanged, as ChoiceParam.set() keeps the value. The C++ exception must not go through the Python
+    // interpreter, which would stop the script (the whole project, while a Python project loads).
+    try {
+        knob->setDefaultValueFromIDWithoutApplying( value.toStdString() );
+    } catch (const std::runtime_error&) {
+        KnobHolder* holder = knob->getHolder();
+        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+        std::string name = knob->getName();
+        EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+        if ( effect && effect->getNode() ) {
+            name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+        }
+        const std::string message = QString::fromUtf8("setDefaultValue(): %1 has no option %2, its default is unchanged")
+                                    .arg( QString::fromUtf8( name.c_str() ), value ).toStdString();
+        if (app) {
+            app->appendPlainTextToScriptEditor(message);
+        } else {
+            std::cerr << message << std::endl;
+        }
+    }
 }
 
 int

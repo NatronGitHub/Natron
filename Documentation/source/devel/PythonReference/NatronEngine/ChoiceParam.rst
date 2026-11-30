@@ -207,7 +207,8 @@ Set the default *value* for this parameter.
 
 
 Set the default value from the *label* for this parameter. The *label* must match an existing option.
-Strings will be compared without case sensitivity. If not found, nothing happens.
+Strings will be compared without case sensitivity. If not found, the default is unchanged and a warning is
+shown in the Script Editor.
 For StrChoice parameters, *label* must be an option string exactly (see :func:`set(label)<NatronEngine.ChoiceParam.set>`).
 
 
