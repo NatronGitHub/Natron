@@ -2571,20 +2571,28 @@ AppManager::waitForCacheThreads()
     }
 }
 
-void
-AppManager::retireCacheID(const std::string& cacheID)
+bool
+AppManager::reserveCacheID(const std::string& cacheID)
 {
-    QMutexLocker k(&_imp->retiredCacheIDsMutex);
+    QMutexLocker k(&_imp->cacheIDsMutex);
 
-    _imp->retiredCacheIDs.insert(cacheID);
+    if ( _imp->retiredCacheIDs.count(cacheID) ) {
+        return false;
+    }
+
+    return _imp->liveCacheIDs.insert(cacheID).second;
 }
 
-bool
-AppManager::isCacheIDRetired(const std::string& cacheID) const
+void
+AppManager::releaseCacheID(const std::string& cacheID,
+                           bool retire)
 {
-    QMutexLocker k(&_imp->retiredCacheIDsMutex);
+    QMutexLocker k(&_imp->cacheIDsMutex);
 
-    return _imp->retiredCacheIDs.find(cacheID) != _imp->retiredCacheIDs.end();
+    _imp->liveCacheIDs.erase(cacheID);
+    if (retire) {
+        _imp->retiredCacheIDs.insert(cacheID);
+    }
 }
 
 const QString &

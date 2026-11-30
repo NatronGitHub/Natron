@@ -85,9 +85,16 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         setScriptName_no_error_check(name);
 
     } else if (serialization) {
-        if ( group && !group->isCacheIDAlreadyTaken( serialization->getCacheID() ) ) {
+        // The serialized cache ID keeps the cache entries of the node valid (e.g. those of the disk cache, from the
+        // last time the project was opened), unless another node has it: a copy of a node (pasted, or put into a
+        // group with Ctrl+G), or a node of another project of this process (#1855). setScriptName() below then
+        // gives the node another one.
+        const std::string& serializedCacheID = serialization->getCacheID();
+        if ( group && !serializedCacheID.empty() && appPTR->reserveCacheID(serializedCacheID) ) {
             QMutexLocker k(&_imp->nameMutex);
-            _imp->cacheID = serialization->getCacheID();
+            assert(!_imp->cacheIDReserved);
+            _imp->cacheID = serializedCacheID;
+            _imp->cacheIDReserved = true;
         }
         std::string name = serialization->getNodeScriptName();
         // If the serialized script name is available, use it as is (else we get issue #755).
@@ -411,18 +418,20 @@ Node::setNameInternal(const std::string& name,
     std::string fullySpecifiedName = getFullyQualifiedName();
 
     if (mustSetCacheID) {
-        std::string baseName = fullySpecifiedName;
+        // Unique in the process, not only in the group: see AppManager::reserveCacheID() (#1855)
         std::string cacheID = fullySpecifiedName;
         int i = 1;
-        while ( getGroup() && getGroup()->isCacheIDAlreadyTaken(cacheID) ) {
+        while ( !appPTR->reserveCacheID(cacheID) ) {
             std::stringstream ss;
-            ss << baseName;
+            ss << fullySpecifiedName;
             ss << i;
             cacheID = ss.str();
             ++i;
         }
         QMutexLocker l(&_imp->nameMutex);
+        assert(!_imp->cacheIDReserved);
         _imp->cacheID = cacheID;
+        _imp->cacheIDReserved = true;
     }
 
     if (collection) {
