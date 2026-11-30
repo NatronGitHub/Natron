@@ -77,7 +77,6 @@ SOURCES += \
     CreateNodeArgs.cpp \
     Curve.cpp \
     CurveSerialization.cpp \
-    DefaultShaders.cpp \
     DiskCacheNode.cpp \
     DocumentationGroups.cpp \
     DocumentationServer.cpp \
@@ -231,7 +230,6 @@ HEADERS += \
     Curve.h \
     CurvePrivate.h \
     CurveSerialization.h \
-    DefaultShaders.h \
     DiskCacheNode.h \
     DocumentationGroups.h \
     DocumentationServer.h \
