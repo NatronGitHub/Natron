@@ -336,12 +336,33 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     misc_llvm="$LLVM_PATH"
     misc_sdk="$SDK_HOME"
     misc_llvm_lib="$LLVM_LIB"
+    # The licences of the OSMesa, GLU and LLVM linked statically into Shadertoy, from Natron's
+    # tools/license/components (the checkout of launchBuildMain.sh, else the one of these scripts):
+    # openfx-misc installs them into Shadertoy.ofx.bundle/Contents/Resources/licenses (#2140)
+    misc_components=""
+    for d in "$TMP_PATH/Natron/tools/license/components" "$CWD/../license/components"; do
+        if [ -s "$d/LICENSE-LLVM.txt" ]; then
+            misc_components="$d"
+            break
+        fi
+    done
+    if [ -z "$misc_components" ]; then
+        (>&2 echo "Error: no Natron tools/license/components with LICENSE-LLVM.txt, for the licences of Shadertoy's OSMesa and LLVM")
+        exit 1
+    fi
+    misc_licenses="$TMP_PATH/osmesa-licenses"
+    rm -rf "$misc_licenses"
+    mkdir -p "$misc_licenses"
+    cp "$misc_components/LICENSE-Mesa.txt" "$misc_components/LICENSE-LLVM.txt" "$misc_licenses/"
+    # GLU's libtess, and the rest of GLU, are under the SGI Free Software License B
+    cp "$misc_components/LICENSE-libtess.txt" "$misc_licenses/LICENSE-GLU.txt"
     if [ "$PKGOS" = "Windows" ]; then
         # cmake.exe is a native program: pass Windows paths (untested here)
         misc_osmesa="$(cygpath -m "$OSMESA_PATH")"
         misc_llvm="$(cygpath -m "$LLVM_PATH")"
         misc_sdk="$(cygpath -m "$SDK_HOME")"
         misc_llvm_lib="${LLVM_LIB//-L${LLVM_PATH}/-L${misc_llvm}}"
+        misc_licenses="$(cygpath -m "$misc_licenses")"
     fi
     # LLVM's -L comes before the SDK's: on Windows UCRT64, OSMesa's LLVM is in ${MINGW_PREFIX}/llvm,
     # and MSYS2's static LLVM of another version may be in ${MINGW_PREFIX}/lib (#2042).
@@ -351,6 +372,7 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         -DUSE_OSMESA=ON \
         -DOSMESA_PATH="${misc_osmesa}" \
         -DLLVM_PATH="${misc_llvm}" \
+        -DOSMESA_LICENSES_DIR="${misc_licenses}" \
         -DOSMESA_INCLUDES="${misc_osmesa}/include" \
         -DOSMESA_LIBRARIES="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
     echo "Info: build openfx-misc using cmake... done!"
