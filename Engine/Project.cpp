@@ -41,6 +41,7 @@
 #include <cstdlib> // strtoul
 #include <cerrno> // errno
 #include <cassert>
+#include <cctype> // isalpha, isalnum
 #include <cstring> // memcmp
 #include <stdexcept>
 
@@ -3770,9 +3771,29 @@ Project::fixFilePath(const std::string& projectPathName,
     }
 }
 
+// A URI ("scheme://...", e.g. a built-in OpenColorIO config, ocio://default, #1261) is not a path
+static bool
+isUri(const std::string& str)
+{
+    // the scheme: a letter, then letters, digits, '+', '-' or '.' (RFC 3986), at least two characters, so that a
+    // Windows drive ("C://dir") is not a scheme
+    if ( str.empty() || !std::isalpha( static_cast<unsigned char>(str[0]) ) ) {
+        return false;
+    }
+    std::size_t i = 1;
+    while ( i < str.size() && ( std::isalnum( static_cast<unsigned char>(str[i]) ) || str[i] == '+' || str[i] == '-' || str[i] == '.' ) ) {
+        ++i;
+    }
+
+    return i >= 2 && str.compare(i, 3, "://") == 0;
+}
+
 bool
 Project::isRelative(const std::string& str)
 {
+    if ( isUri(str) ) {
+        return false;
+    }
 #ifdef __NATRON_WIN32__
 
     return ( str.empty() || ( !str.empty() && (str[0] != '/')
@@ -3791,7 +3812,7 @@ Project::canonicalizePath(std::string& str)
 
     expandVariable(envvar, str);
 
-    if ( !str.empty() ) {
+    if ( !str.empty() && !isUri(str) ) {
         ///Now check if the string is relative
 
         if ( isRelative(str) ) {
@@ -3836,6 +3857,9 @@ Project::simplifyPath(std::string& str)
 void
 Project::makeRelativeToProject(std::string& str)
 {
+    if ( isUri(str) ) {
+        return; // not a path
+    }
     std::map<std::string, std::string> envvar;
 
     getEnvironmentVariables(envvar);
@@ -3894,7 +3918,11 @@ Project::onOCIOConfigPathChanged(const std::string& path,
         bool found = false;
         for (std::list<std::vector<std::string> >::iterator it = table.begin(); it != table.end(); ++it) {
             if ( (*it)[0] == NATRON_OCIO_ENV_VAR_NAME ) {
-                (*it)[1] = path;
+                // An empty path: the config has no folder (a built-in OpenColorIO config, ocio://..., #1261), or none
+                // was loaded. Keep the project's own folder, which its [OCIO]/... paths need.
+                if ( !path.empty() ) {
+                    (*it)[1] = path;
+                }
                 found = true;
                 break;
             }

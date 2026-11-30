@@ -98,7 +98,11 @@ Open **Edit > Preferences** and go to the **Color Management** page:
     own file.
 
 **Custom OpenColorIO configuration file**
-    The ``config.ocio`` file to use when **Custom config** is selected.
+    The configuration to use when **Custom config** is selected: a
+    ``config.ocio`` file, or the URI of a configuration built into
+    OpenColorIO, such as ``ocio://default`` (OpenColorIO 2.2 and later) or
+    ``ocio://studio-config-latest`` (OpenColorIO 2.3 and later). A built-in
+    configuration needs no file.
 
 **Warn on OpenColorIO config change**
     Show a reminder, when the preferences are saved, that Natron must be
@@ -107,7 +111,8 @@ Open **Edit > Preferences** and go to the **Color Management** page:
 **Warn on startup if OpenColorIO config is not the default**
     At startup, offer to go back to the default *blender* configuration when
     another bundled configuration is selected, or when **Custom config** is
-    selected but its file is not set or does not exist.
+    selected but its file is not set or does not exist (a built-in
+    ``ocio://`` configuration is accepted).
 
 .. important::
 
@@ -121,7 +126,8 @@ The ``OCIO`` environment variable
 ---------------------------------
 
 If the ``OCIO`` environment variable is set when Natron starts, it overrides
-both preferences: Natron uses the file it points to. This is the usual way
+both preferences: Natron uses the file it points to, or the built-in
+configuration it names (for example ``OCIO=ocio://default``). This is the usual way
 for a studio to give every application (Natron, NatronRenderer, Blender, Nuke,
 and so on) the same configuration. For example, on Linux or macOS:
 
@@ -137,7 +143,8 @@ use it. See :doc:`../_environment` for the other environment variables.
 Natron also adds an ``OCIO`` entry to the **Project Paths** of the project
 settings, pointing to the folder that contains the configuration, so that file
 paths in the project can refer to the configuration's files as ``[OCIO]/...``
-(for example a LUT in ``[OCIO]/luts/``).
+(for example a LUT in ``[OCIO]/luts/``). A built-in configuration has no
+folder: the ``OCIO`` entry of the project then keeps its value.
 
 .. note::
 
@@ -328,7 +335,10 @@ CG renders
     to the same working space.
 
 ACES
-    Download an ACES configuration (for example from the
+    The simplest is the ACES studio configuration built into OpenColorIO:
+    enter ``ocio://studio-config-latest`` as the custom configuration (or set
+    ``OCIO`` to it), and restart Natron. Otherwise, download an ACES
+    configuration (for example from the
     `OpenColorIO-Config-ACES <https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES>`_
     project), select it as a custom configuration or with the ``OCIO``
     variable, and restart Natron. Each ACES configuration needs a minimum
