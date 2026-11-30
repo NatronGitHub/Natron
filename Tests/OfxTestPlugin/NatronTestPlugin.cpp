@@ -21,10 +21,12 @@
 // built in the build tree and never installed. Each plug-in records what happened in named counters,
 // which the tests read with NatronTestPluginGetCounter().
 //
-// - net.natron.test.ParamInteract: a Double parameter with a parameter interact. Counts whether the
-//   interact is destroyed before or after its effect instance ("An interact instance must always be
+// - net.natron.test.ParamInteract: two Double parameters with a parameter interact. Counts whether the
+//   interacts are destroyed before or after their effect instance ("An interact instance must always be
 //   associated with an effect instance, so it gets created after the effect and destroyed before the
-//   effect", ofxInteracts.rst).
+//   effect", ofxInteracts.rst). The interact sizes (kOfxParamPropInteractSizeAspect, MinimumSize and
+//   PreferedSize) are 2.5, 20.5x15.25 and 200x50 on the parameter descriptor of "value", and 3, 30.5x25.75 and
+//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp).
 // - net.natron.test.SingleInstance: sets kOfxImageEffectPluginPropSingleInstance, and counts its live
 //   instances. Its kOfxImageEffectActionGetRegionOfDefinition blocks while the counter
 //   SingleInstance.blockRoD is set.
@@ -362,6 +364,17 @@ paramInteractMain(const char* action,
     OfxInteractHandle interact = (OfxInteractHandle)handle;
 
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        // the size properties where plug-ins written for older hosts set them: on the interact descriptor
+        OfxPropertySetHandle props;
+        if (gInteractSuite->interactGetPropertySet(interact, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        const double minimumSize[2] = { 30.5, 25.75 };
+        const int preferredSize[2] = { 300, 60 };
+        gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 3.);
+        gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
+        gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
@@ -424,6 +437,17 @@ paramInteractPluginMain(const char* action,
         OfxParamSetHandle paramSet = getParamSet(effect);
         OfxPropertySetHandle props;
         if ( !paramSet || (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value", &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
+        // the size properties where ofxParam.h puts them: on the parameter descriptor
+        const double minimumSize[2] = { 20.5, 15.25 };
+        const int preferredSize[2] = { 200, 50 };
+        gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 2.5);
+        gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
+        gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+        // "legacy": the same interact, with the size properties on the interact descriptor only
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "legacy", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
         gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
