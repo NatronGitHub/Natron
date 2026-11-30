@@ -211,24 +211,8 @@ TEST(NodeTreeHash, PyPlugInstance)
         const NodePtr filter = group->getNodeByName("filter");
         ASSERT_TRUE(generator && filter);
 
-        RectD connectedRoD;
-        ASSERT_EQ( eStatusOK, filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &connectedRoD, nullptr) );
-
+        // the RoD that createInstance() asked for, connected, is not the RoD of the disconnected filter (checked there)
         checkDisconnectionChangesHash(generator, filter);
-
-        // The RoD that createInstance() asked for, connected, is not the RoD of the disconnected filter: that of a new
-        // filter without inputs
-        const NodePtr unconnected = scope.create(kNatronTestPluginMultiPAR);
-        ASSERT_TRUE( bool(unconnected) );
-        RectD unconnectedRoD, rod;
-        const StatusEnum unconnectedStat = unconnected->getEffectInstance()->getRegionOfDefinition_public(unconnected->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &unconnectedRoD, nullptr);
-        const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
-        if ( (unconnectedStat == eStatusOK) && (unconnectedRoD == connectedRoD) ) {
-            NatronTest::skipPart("the RoD of the filter doesn't depend on its input");
-        } else {
-            EXPECT_EQ(unconnectedStat, stat);
-            EXPECT_EQ(unconnectedRoD, rod) << "the RoD cached while the filter was connected was used";
-        }
     }
 
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
