@@ -1716,13 +1716,14 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     // the threads will be limited to the number of CPUs returned by multiThreadNumCPUs."
 
     // A plug-in that needs OpenGL upstream of the effect in the frame: only the frame's thread may render it, so the
-    // thread functions run one after the other on this thread, and what they render may use OpenGL (#1927)
-    bool upstreamNeedsOpenGL = false;
-    {
-        OfxImageEffectInstance* caller = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
-        OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
-        ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
-        upstreamNeedsOpenGL = frameArgs && frameArgs->upstreamNeedsOpenGL;
+    // thread functions run on this thread, and what they render may use OpenGL (#1927). One thread function then,
+    // with nThreads 1 (#2131): "Each thread will call 'func' passing in the index of the thread and the number of
+    // threads actually launched", and "the threads will be limited to the number of CPUs returned by
+    // multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1), which gives 1 then. Thread functions that wait for each
+    // other (a barrier) would never return if they ran one after the other.
+    const bool upstreamNeedsOpenGL = callerUpstreamNeedsOpenGL();
+    if (upstreamNeedsOpenGL) {
+        nThreads = 1;
     }
 
     if ( upstreamNeedsOpenGL || (nThreads == 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
@@ -1836,6 +1837,16 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     return kOfxStatOK;
 } // multiThread
 
+bool
+OfxHost::callerUpstreamNeedsOpenGL() const
+{
+    OfxImageEffectInstance* caller = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
+    OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
+    ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+
+    return frameArgs && frameArgs->upstreamNeedsOpenGL;
+}
+
 // Function which indicates the number of CPUs available for SMP processing
 //  This value may be less than the actual number of CPUs on a machine, as the host may reserve other CPUs for itself.
 // http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#OfxMultiThreadSuiteV1_multiThreadNumCPUs
@@ -1849,7 +1860,8 @@ OfxHost::multiThreadNumCPUS(unsigned int *nCPUs) const
     int nThreadsToRender, nThreadsPerEffect;
     appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
 
-    if (nThreadsToRender == -1) {
+    if ( (nThreadsToRender == -1) || callerUpstreamNeedsOpenGL() ) {
+        // (multiThread() runs one thread function, on the calling thread, when a plug-in upstream needs OpenGL, #2131)
         *nCPUs = 1;
     } else {
         // activeThreadCount may be negative (for example if releaseThread() is called)

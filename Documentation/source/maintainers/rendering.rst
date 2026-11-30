@@ -262,8 +262,11 @@ Natron's side:
   the OFX multi-thread suite, render on the CPU what they fetch
   (``OpenGLParallelWork``), on whatever thread they run, so the result doesn't
   depend on the threads. An effect with a plug-in that needs OpenGL upstream of
-  it renders its tiles and its thread functions on the frame's thread, one
-  after the other. So a context is never current on two threads, a tile never
+  it renders its tiles on the frame's thread, one after the other, and runs
+  one thread function there, with ``multiThreadNumCPUs`` giving 1
+  (`#2131 <https://github.com/NatronGitHub/Natron/issues/2131>`_: thread
+  functions that wait for each other would never return one after the
+  other). So a context is never current on two threads, a tile never
   waits for the frame's context, and the instances are attached by frame
   threads only (they are detached on the main thread when a node is
   destroyed, and a render clone cleared on a parameter change is detached by

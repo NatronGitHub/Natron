@@ -625,3 +625,44 @@ TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
     // as on quit
     appPTR->getTopLevelInstance()->getProject()->reset(false /*aboutToQuit*/, true /*blocking*/);
 }
+
+#define kThreadFetcher "net.natron.test.ThreadFetcher"
+
+// The thread functions of the OFX multi-thread suite of an effect with a plug-in that needs OpenGL upstream run on the
+// frame's thread (#1927): one thread function then, told that one thread was launched, and multiThreadNumCPUs() gives
+// 1 (#2131: thread functions that wait for each other would never return if they ran one after the other). With an
+// upstream plug-in that can use OpenGL (but doesn't need it), the 2 thread functions asked for.
+TEST(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kThreadFetcher }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    for (int needed = 0; needed < 2; ++needed) {
+        SCOPED_TRACE(needed ? "GLDrawNeeded upstream" : "GLDraw upstream");
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr gradient = nodes.create(needed ? kGLDrawNeeded : kGLDraw);
+        NodePtr fetcher = nodes.create(kThreadFetcher);
+        ASSERT_TRUE( connect(generator, gradient) );
+        ASSERT_TRUE( connect(gradient, fetcher) );
+        ASSERT_TRUE( setMode(gradient, 2) );
+        NatronTestPlugin::setCounter("ThreadFetcher.calls", 0);
+        NatronTestPlugin::setCounter("ThreadFetcher.nThreads", 0);
+        NatronTestPlugin::setCounter("ThreadFetcher.numCPUs", 0);
+        const RectI window(0, 0, 64, 64);
+        ImagePtr image = NatronTestPlugin::renderFrame(fetcher, 1., true, AbortableRenderInfoPtr(), &window);
+        ASSERT_TRUE(image) << "the render failed";
+        EXPECT_FALSE( fetcher->hasPersistentMessage() );
+        if (needed) {
+            EXPECT_EQ( 1, counter("ThreadFetcher.numCPUs") );
+            EXPECT_EQ( 1, counter("ThreadFetcher.nThreads") ) << "not the number of threads launched";
+            EXPECT_EQ( 1, counter("ThreadFetcher.calls") );
+        } else {
+            EXPECT_LE( 1, counter("ThreadFetcher.numCPUs") );
+            EXPECT_EQ( 2, counter("ThreadFetcher.nThreads") );
+            EXPECT_EQ( 2, counter("ThreadFetcher.calls") );
+        }
+        EXPECT_NEAR( (10.5 / 4096.), value(image, 10, 20, 0), kTolerance );
+    }
+}
