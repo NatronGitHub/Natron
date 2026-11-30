@@ -27,6 +27,8 @@
 
 #ifdef __NATRON_OSX__
 
+#include <iostream>
+#include <mutex>
 #include <stdexcept>
 
 #include <QDebug>
@@ -52,6 +54,7 @@
 #include <OpenGL/CGLTypes.h>
 #include <OpenGL/CGLRenderers.h>
 
+#include "Engine/AppManager.h"
 #include "Engine/OSGLContext.h"
 
 // see Availability.h
@@ -169,6 +172,7 @@ makeAttribsFromFBConfig(const FramebufferConfig& pixelFormatAttrs,
                         int /*minor*/,
                         bool coreProfile,
                         int rendererID,
+                        bool accelerated,
                         std::vector<CGLPixelFormatAttribute> &attributes)
 {
     // See https://developer.apple.com/library/mac/documentation/GraphicsImaging/Reference/CGL_OpenGL/#//apple_ref/c/tdef/CGLPixelFormatAttribute
@@ -183,7 +187,9 @@ makeAttribsFromFBConfig(const FramebufferConfig& pixelFormatAttrs,
         attributes.push_back( (CGLPixelFormatAttribute)rendererID );
     }
     attributes.push_back(kCGLPFAClosestPolicy);
-    attributes.push_back(kCGLPFAAccelerated);
+    if (accelerated) {
+        attributes.push_back(kCGLPFAAccelerated);
+    }
     /* Request an OpenGL 3.2 profile if one is available */
     GLint version_major, version_minor;
     CGLGetVersion(&version_major, &version_minor);
@@ -286,28 +292,48 @@ OSGLContext_mac::OSGLContext_mac(const FramebufferConfig& pixelFormatAttrs,
                                  const OSGLContext_mac* shareContext)
     : _imp(new Implementation)
 {
-    std::vector<CGLPixelFormatAttribute> attributes;
-
-    makeAttribsFromFBConfig(pixelFormatAttrs, major, minor, coreProfile, rendererID.renderID, attributes);
-
-    CGLPixelFormatObj nativePixelFormat;
-    GLint num; // stores the number of possible pixel formats
-    CGLError errorCode;
-    {
+    const auto choosePixelFormat = [&](bool accelerated) {
+        std::vector<CGLPixelFormatAttribute> attributes;
+        makeAttribsFromFBConfig(pixelFormatAttrs, major, minor, coreProfile, rendererID.renderID, accelerated, attributes);
+        CGLPixelFormatObj pixelFormat = nullptr;
+        GLint num = 0; // the number of matching pixel formats
 #ifdef DEBUG
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        errorCode = CGLChoosePixelFormat( &attributes[0], &nativePixelFormat, &num );
+        if (CGLChoosePixelFormat(&attributes[0], &pixelFormat, &num) != kCGLNoError) {
+            return CGLPixelFormatObj(nullptr);
+        }
+
+        return pixelFormat; // null if no pixel format matches
+    };
+
+    // Apple's software renderer is never accelerated: asked for explicitly (only the tests do, getGPUInfos() never
+    // lists it), it is asked for as it is.
+    const bool softwareRendererRequested = rendererID.renderID != -1 &&
+                                           (rendererID.renderID & kCGLRendererIDMatchingMask) == kCGLRendererGenericFloatID;
+    CGLPixelFormatObj nativePixelFormat = choosePixelFormat(!softwareRendererRequested);
+    // The default renderer is a hardware-accelerated one. CGL may have none, e.g. in a macOS virtual machine, where it
+    // only has Apple's software renderer (#2128): it meets the viewer's requirements, so use it rather than fail. Only
+    // while getGPUInfos() lists no renderer (it lists only accelerated ones): then OpenGL rendering of plug-ins is off,
+    // and no context of a render can be on the software renderer. A renderer asked for by its ID never falls back.
+    if ( !nativePixelFormat && (rendererID.renderID == -1) && appPTR && appPTR->getOpenGLRenderers().empty() ) {
+        nativePixelFormat = choosePixelFormat(false);
+        if (nativePixelFormat) {
+            static std::once_flag warned;
+            std::call_once(warned, [] {
+                std::cerr << "Warning: no hardware-accelerated OpenGL renderer: OpenGL uses Apple's software renderer (slow), and OpenGL rendering of plug-ins is off." << std::endl;
+            });
+        }
     }
-    if (errorCode != kCGLNoError) {
+    if (!nativePixelFormat) {
         throw std::runtime_error("CGL: Failed to choose pixel format");
     }
 
-    errorCode = CGLCreateContext( nativePixelFormat, shareContext ? shareContext->_imp->context : 0, &_imp->context );
+    const CGLError errorCode = CGLCreateContext( nativePixelFormat, shareContext ? shareContext->_imp->context : 0, &_imp->context );
+    CGLDestroyPixelFormat( nativePixelFormat );
     if (errorCode != kCGLNoError) {
         throw std::runtime_error("CGL: Failed to create context");
     }
-    CGLDestroyPixelFormat( nativePixelFormat );
 
     //errorCode = CGLSetCurrentContext( context );
 
@@ -422,7 +448,7 @@ OSGLContext_mac::getGPUInfos(std::list<OpenGLRendererInfo>& renderers)
         // Create a dummy OpenGL context for that specific renderer to retrieve more infos
         // See https://developer.apple.com/library/mac/technotes/tn2080/_index.html
         std::vector<CGLPixelFormatAttribute> attributes;
-        makeAttribsFromFBConfig(FramebufferConfig(), GLVersion.major, GLVersion.minor, false, rendererID, attributes);
+        makeAttribsFromFBConfig(FramebufferConfig(), GLVersion.major, GLVersion.minor, false, rendererID, true /*accelerated*/, attributes);
         CGLPixelFormatObj pixelFormat;
         GLint numPixelFormats;
         CGLError errorCode = CGLChoosePixelFormat(&attributes[0], &pixelFormat, &numPixelFormats);

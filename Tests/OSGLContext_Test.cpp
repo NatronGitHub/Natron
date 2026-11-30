@@ -25,7 +25,10 @@
 
 #include "Global/Macros.h"
 
+#include <cstring>
 #include <list>
+#include <memory>
+#include <string>
 
 #include <gtest/gtest.h>
 
@@ -35,6 +38,10 @@
 #include "Engine/Settings.h"
 
 #include "TestUtils.h"
+
+#ifdef __NATRON_OSX__
+#include <OpenGL/CGLRenderers.h>
+#endif
 
 NATRON_NAMESPACE_USING
 
@@ -164,3 +171,45 @@ TEST(OSGLContext, GetGPUInfosRestoresCurrentContext)
     EXPECT_EQ(glIsTexture(texture), GL_TRUE) << "another context is current after getGPUInfos()";
     glDeleteTextures(1, &texture);
 }
+
+#ifdef __NATRON_OSX__
+// On a Mac without a hardware-accelerated renderer (e.g. a macOS virtual machine, also GitHub's macOS runners), CGL only
+// has Apple's software renderer. It meets the requirements of the viewer, so the default context is created on it
+// rather than fail (#2128): a context on that renderer, asked for by its ID, is checked here on any Mac.
+TEST(OSGLContext, SoftwareRendererWithoutAcceleratedRenderer)
+{
+    if ( !appPTR->isOpenGLLoaded() ) {
+        NatronTest::skip("OpenGL loading failed");
+
+        return;
+    }
+
+    std::unique_ptr<OSGLContext> context;
+    try {
+        context = std::make_unique<OSGLContext>( FramebufferConfig(), nullptr, GLVersion.major, GLVersion.minor, GLRendererID(kCGLRendererGenericFloatID) );
+    } catch (const std::exception& e) {
+        FAIL() << "no OpenGL context on the software renderer: " << e.what();
+    }
+    context->setContextCurrentNoRender();
+    // no context left current for the next tests, also when an assertion fails
+    struct ContextUnsetter
+    {
+        ~ContextUnsetter()
+        {
+            OSGLContext::unsetCurrentContextNoRender();
+        }
+    } unsetter;
+    ASSERT_TRUE( OSGLContext::threadHasACurrentContext() );
+
+    const char* renderer = reinterpret_cast<const char*>( glGetString(GL_RENDERER) );
+    ASSERT_NE(renderer, nullptr);
+    EXPECT_NE(std::strstr(renderer, "Software"), nullptr) << "GL_RENDERER: " << renderer;
+    // the requirements of the viewer: OpenGL 2.0 with VBO and PBO (AppManagerPrivate::initGl())
+    EXPECT_NO_THROW( OSGLContext::checkOpenGLVersion() );
+    const char* extensionsString = reinterpret_cast<const char*>( glGetString(GL_EXTENSIONS) );
+    ASSERT_NE(extensionsString, nullptr);
+    const std::string extensions = std::string(" ") + extensionsString + ' ';
+    EXPECT_NE(extensions.find(" GL_ARB_vertex_buffer_object "), std::string::npos);
+    EXPECT_NE(extensions.find(" GL_ARB_pixel_buffer_object "), std::string::npos);
+}
+#endif // __NATRON_OSX__
