@@ -6337,7 +6337,11 @@ Node::refreshInputRelatedDataInternal(InputRelatedDataRefresh& refresh)
     // inputs, with mark = true:
     //     void refresh(n, mark) {
     //         if ( !n->isInputRelatedDataDirty() || (mark && n is visited downstream or refreshed upstream) ) return;
-    //         for (i : inputs of n, in order) { inputs[i] = n->getInput(i); if (inputs[i] is dirty) refresh(inputs[i], true); }
+    //         for (i : inputs of n, in order) {
+    //             if (n->getRealInput(i) is dirty) refresh(n->getRealInput(i), true);
+    //             inputs[i] = n->getInput(i);
+    //             if (inputs[i] is dirty) refresh(inputs[i], true);
+    //         }
     //         if (mark) n is refreshed upstream;
     //         n->refreshAllInputRelatedData(false, inputs);
     //         if (n is a RotoPaint node) its bottom Merge node->refreshInputRelatedDataRecursiveInternal(refresh);
@@ -6345,11 +6349,16 @@ Node::refreshInputRelatedDataInternal(InputRelatedDataRefresh& refresh)
     // without its stack frame per node, which may overflow the stack on project load (#1628). The walk downstream of the
     // bottom Merge node stays nested once: the nodes downstream of it are inside the RotoPaint node, and none of them is a
     // RotoPaint node.
+    // getInput() skips the Group nodes, their Output nodes and their Input nodes: the input as connected
+    // (getRealInput()), which may be one of them, is refreshed first, so that a refresh from the node after a Group
+    // reaches the Group and its Input nodes, as on project load (#2100). The inputs passed to
+    // refreshAllInputRelatedData() are still those of getInput().
     if ( !isInputRelatedDataDirty() ) {
         return;
     }
-    const auto isReached = [&refresh](const NodePtr& node) {
-        return refresh.visitedDownstream.count( node.get() ) || refresh.refreshedUpstream.count( node.get() );
+    const auto mustRefresh = [&refresh](const NodePtr& node) {
+        return node && node->isInputRelatedDataDirty() &&
+               !refresh.visitedDownstream.count( node.get() ) && !refresh.refreshedUpstream.count( node.get() );
     };
     struct Refresh
     {
@@ -6362,10 +6371,15 @@ Node::refreshInputRelatedDataInternal(InputRelatedDataRefresh& refresh)
     while ( !toRefresh.empty() ) {
         Refresh& current = toRefresh.back();
         if ( current.nextInput < (int)current.inputs.size() ) {
-            const int i = current.nextInput++;
-            NodePtr input = current.node->getInput(i);
-            current.inputs[i] = input;
-            if ( input && input->isInputRelatedDataDirty() && !isReached(input) ) {
+            const int i = current.nextInput;
+            // the input as connected first; once it is refreshed (or if it needn't be), the input of getInput()
+            NodePtr input = current.node->getRealInput(i);
+            if ( !mustRefresh(input) ) {
+                ++current.nextInput;
+                input = current.node->getInput(i);
+                current.inputs[i] = input;
+            }
+            if ( mustRefresh(input) ) {
                 const int nInputs = input->getNInputs();
                 toRefresh.push_back( Refresh{std::move(input), std::vector<NodeWPtr>(nInputs), 0} ); // invalidates current
             }
@@ -6401,22 +6415,8 @@ void
 Node::forceRefreshAllInputRelatedData()
 {
     markInputRelatedDataDirtyRecursive();
-
-    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( _imp->effect.get() );
-    if (isGroup) {
-        // From the Input nodes of the group, which the walk upstream skips, then the group node itself, which the
-        // walk downstream from its Input nodes doesn't reach (#1989). One refresh, so that each node is still
-        // visited at most once.
-        InputRelatedDataRefresh refresh;
-        std::vector<NodePtr> inputs;
-        isGroup->getInputs(&inputs, false);
-        for (std::vector<NodePtr>::iterator it = inputs.begin(); it != inputs.end(); ++it) {
-            (*it)->refreshInputRelatedDataRecursiveInternal(refresh);
-        }
-        refreshInputRelatedDataRecursiveInternal(refresh);
-    } else {
-        refreshInputRelatedDataRecursive();
-    }
+    // on a Group, the Group node, then its Input nodes and the nodes downstream of them (#1989, #2100)
+    refreshInputRelatedDataRecursive();
 }
 
 void
@@ -6440,13 +6440,14 @@ Node::markAllInputRelatedDataDirty()
 void
 Node::markInputRelatedDataDirtyRecursive()
 {
-    // This node and every node downstream, each once, in the order of the former recursion (#1628)
+    // This node and every node downstream (getInputRelatedDataOutputs()), each once, in the order of the former
+    // recursion (#1628)
     std::unordered_set<const Node*> marked;
 
     visitNodesDepthFirst( this, marked, [](Node* node) {
         node->markAllInputRelatedDataDirty();
         NodesList outputs;
-        node->getOutputsWithGroupRedirection(outputs);
+        node->getInputRelatedDataOutputs(outputs);
 
         return outputs;
     } );
@@ -6471,7 +6472,7 @@ Node::refreshInputRelatedDataRecursiveInternal(InputRelatedDataRefresh& refresh)
             node->refreshInputRelatedDataInternal(refresh);
             // Now notify the outputs that we have changed
             NodesList outputs;
-            node->getOutputsWithGroupRedirection(outputs);
+            node->getInputRelatedDataOutputs(outputs);
             toVisit.insert( toVisit.end(), outputs.rbegin(), outputs.rend() );
         }
         if ( toVisit.empty() ) {

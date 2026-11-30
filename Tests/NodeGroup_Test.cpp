@@ -49,10 +49,13 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QTemporaryDir>
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/GroupInput.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -410,4 +413,203 @@ TEST(NodeGroup, ForceRefreshAllInputRelatedDataRefreshesTheGroup)
     // as after a change of the input of the Group
     groupNode->forceRefreshAllInputRelatedData();
     EXPECT_EQ( "", dirtyNodes() );
+}
+
+namespace {
+// The nodes (by fully qualified name) whose input-related data is dirty, or whose frame rate is not fps (except the
+// Input nodes, which have no input and keep the frame rate of the project), so that a failure says which ones.
+std::string
+staleNodes(const std::vector<NodePtr>& nodes,
+           double fps)
+{
+    std::string stale;
+
+    for (const NodePtr& node : nodes) {
+        if ( node->isInputRelatedDataDirty() ) {
+            stale += node->getFullyQualifiedName() + " (dirty) ";
+        } else if ( !dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) &&
+                    (node->getEffectInstance()->getFrameRate() != fps) ) {
+            stale += node->getFullyQualifiedName() + " (" +
+                     std::to_string( node->getEffectInstance()->getFrameRate() ) + " fps) ";
+        }
+    }
+
+    return stale;
+}
+
+// The nodes of the loaded project with these fully qualified names, or an empty vector if one is missing
+std::vector<NodePtr>
+loadedNodes(const AppInstancePtr& app,
+            const std::vector<std::string>& names)
+{
+    std::vector<NodePtr> nodes;
+
+    for (const std::string& name : names) {
+        NodePtr node = app->getNodeByFullySpecifiedName(name);
+        if (!node) {
+            ADD_FAILURE() << name << " not found in the loaded project";
+
+            return std::vector<NodePtr>();
+        }
+        nodes.push_back(node);
+    }
+
+    return nodes;
+}
+
+std::vector<std::string>
+fullyQualifiedNames(const std::vector<NodePtr>& nodes)
+{
+    std::vector<std::string> names;
+
+    for (const NodePtr& node : nodes) {
+        names.push_back( node->getFullyQualifiedName() );
+    }
+
+    return names;
+}
+
+// Sets the frame rate of a test Generator (its "fps" parameter)
+bool
+setGeneratorFrameRate(const NodePtr& generator,
+                      double fps)
+{
+    KnobDouble* fpsKnob = dynamic_cast<KnobDouble*>( generator->getKnobByName("fps").get() );
+
+    if (!fpsKnob) {
+        return false;
+    }
+    fpsKnob->setValue(fps);
+
+    return true;
+}
+} // anonymous namespace
+
+// After a project load, every node gets its input-related data (metadata, layer menus...) from the refresh of each
+// tree from its output (NodeCollection::forceComputeInputDependentDataOnAllTrees()). The walk upstream from the
+// node after a Group went through the redirected inputs (Node::getInput()), which skip the Group node, its Output
+// node and its Input nodes: the Group node and its Input nodes kept stale data, here the frame rate of the Group
+// (#2100). The second Input node of the Group is connected to nothing, inside and outside.
+//
+//  Generator --> Group [ Input --> Dot --> Output ] --> Dot
+//                      [ Input2 ]
+TEST(NodeGroup, GroupInTheMiddleOfATreeIsRefreshedAfterLoad)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    const double fps = app->getProjectFrameRate() * 2.;
+
+    std::vector<std::string> names;
+    {
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator, project);
+        NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, kNoInitialNodes);
+        ASSERT_TRUE(generator && groupNode);
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+        ASSERT_TRUE( bool(group) );
+        NodePtr input = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, kNoInitialNodes);
+        NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, group, kNoInitialNodes);
+        NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group, kNoInitialNodes);
+        NodePtr unconnectedInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, kNoInitialNodes);
+        NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT, project);
+        ASSERT_TRUE(input && dot && output && unconnectedInput && downstream);
+        ASSERT_EQ( 2, groupNode->getNInputs() );
+        ASSERT_TRUE( dot->connectInput(input, 0) );
+        ASSERT_TRUE( output->connectInput(dot, 0) );
+        ASSERT_TRUE( groupNode->connectInput(generator, 0) );
+        ASSERT_TRUE( downstream->connectInput(groupNode, 0) );
+        ASSERT_EQ( dot, downstream->getInput(0) ); // through the Group and its Output node
+        ASSERT_TRUE( setGeneratorFrameRate(generator, fps) );
+        names = fullyQualifiedNames({generator, groupNode, input, unconnectedInput, dot, output, downstream});
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( tmpDir.path() + QLatin1Char('/'), QString::fromUtf8("GroupInTheMiddle.ntp"),
+                                       &savedPath ) );
+
+    ASSERT_TRUE( project->loadProject( tmpDir.path() + QLatin1Char('/'), QString::fromUtf8("GroupInTheMiddle.ntp") ) );
+    const std::vector<NodePtr> nodes = loadedNodes(app, names);
+    ASSERT_FALSE( nodes.empty() );
+    EXPECT_EQ( "", staleNodes(nodes, fps) );
+}
+
+// The walks downstream (Node::getOutputsWithGroupRedirection()) jumped from a Group to the nodes after its Input
+// nodes, and from an Output node to the nodes after its Group, recursively: from the inner Output node, they jumped
+// over the outer Output node, which kept the frame rate it had before the outer Group was connected, and from the
+// outer Group over the Input nodes and the inner Group, which stayed dirty after a project load (#2100).
+//
+//  Generator --> Outer [ Input --> Inner [ Input --> Dot --> Output ] --> Output ] --> Dot
+TEST(NodeGroup, NestedGroupsAreRefreshed)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    const double fps = app->getProjectFrameRate() * 2.;
+    const double otherFps = app->getProjectFrameRate() * 3.;
+
+    std::vector<std::string> names;
+    {
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator, project);
+        NodePtr otherGenerator = NatronTest::createNode(kNatronTestPluginGenerator, project);
+        NodePtr outerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, kNoInitialNodes);
+        ASSERT_TRUE(generator && otherGenerator && outerNode);
+        ASSERT_TRUE( setGeneratorFrameRate(generator, fps) );
+        ASSERT_TRUE( setGeneratorFrameRate(otherGenerator, otherFps) );
+        NodeGroupPtr outer = std::dynamic_pointer_cast<NodeGroup>( outerNode->getEffectInstance() );
+        ASSERT_TRUE( bool(outer) );
+        NodePtr outerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, outer, kNoInitialNodes);
+        NodePtr innerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, outer, kNoInitialNodes);
+        NodePtr outerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, outer, kNoInitialNodes);
+        ASSERT_TRUE(outerInput && innerNode && outerOutput);
+        NodeGroupPtr inner = std::dynamic_pointer_cast<NodeGroup>( innerNode->getEffectInstance() );
+        ASSERT_TRUE( bool(inner) );
+        NodePtr innerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, inner, kNoInitialNodes);
+        NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, inner, kNoInitialNodes);
+        NodePtr innerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, inner, kNoInitialNodes);
+        NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT, project);
+        ASSERT_TRUE(innerInput && dot && innerOutput && downstream);
+        ASSERT_TRUE( dot->connectInput(innerInput, 0) );
+        ASSERT_TRUE( innerOutput->connectInput(dot, 0) );
+        ASSERT_TRUE( innerNode->connectInput(outerInput, 0) );
+        ASSERT_TRUE( outerOutput->connectInput(innerNode, 0) );
+        ASSERT_TRUE( downstream->connectInput(outerNode, 0) );
+        ASSERT_TRUE( outerNode->connectInput(generator, 0) );
+        ASSERT_EQ( generator, dot->getInput(0) ); // through both Groups
+        ASSERT_EQ( dot, downstream->getInput(0) );
+        const std::vector<NodePtr> nodes = {
+            generator, outerNode, outerInput, innerNode, innerInput, dot, innerOutput, outerOutput, downstream
+        };
+        EXPECT_EQ( "", staleNodes(nodes, fps) ) << "after the connection of the outer Group";
+
+        // a change of the input of the outer Group (Node::endInputEdition())
+        ASSERT_TRUE( outerNode->replaceInput(otherGenerator, 0) );
+        ASSERT_EQ( otherGenerator, dot->getInput(0) );
+        std::vector<NodePtr> otherNodes = nodes;
+        otherNodes.front() = otherGenerator;
+        EXPECT_EQ( "", staleNodes(otherNodes, otherFps) ) << "after the change of the input of the outer Group";
+        names = fullyQualifiedNames(otherNodes);
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( tmpDir.path() + QLatin1Char('/'), QString::fromUtf8("NestedGroups.ntp"),
+                                       &savedPath ) );
+
+    ASSERT_TRUE( project->loadProject( tmpDir.path() + QLatin1Char('/'), QString::fromUtf8("NestedGroups.ntp") ) );
+    const std::vector<NodePtr> nodes = loadedNodes(app, names);
+    ASSERT_FALSE( nodes.empty() );
+    EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the load";
 }
