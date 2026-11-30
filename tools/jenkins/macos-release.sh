@@ -30,6 +30,6 @@ NATRON_MACOS_BASE_IMAGE=ghcr.io/cirruslabs/macos-sonoma-base@sha256:e2ebdfc4d354
 # osmesa-install commit that builds OSMesa and LLVM in the SDK of the GitHub macOS DMG workflows
 # (.github/workflows/macos_sdk.yml), so that this SDK doesn't change with osmesa-install
 # master; the tart VMs use the host's osmesa-install checkout (tools/tart/tart-common.sh). An SDK
-# update keeps the OSMesa it restores unless it is not the Mesa/LLVM version of provision.sh
-# (osmesa_version, osmesa_llvm_version): after moving only the pin, run the workflow with sdk=scratch.
+# update rebuilds OSMesa and LLVM when they are not the Mesa/LLVM versions of provision.sh
+# (osmesa_version, osmesa_llvm_version) or were not built by this commit (osmesa_ok, #2050).
 NATRON_OSMESA_INSTALL_COMMIT=563edb8bd98b244122f0473fe901a64878ad5100
