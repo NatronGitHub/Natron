@@ -94,7 +94,9 @@ typedef OfxRangeD RangeD;
 #define kBgProcessServerCreatedShort "--bg_server_created"
 
 //Increment this to wipe all disk cache structure and ensure that the user has a clean cache when starting the next version of Natron
-#define NATRON_CACHE_VERSION 5 // 5: viewer tile files could share tiles before #1125/#1126
+// 5: viewer tile files could share tiles before #1125/#1126
+// 6: viewer tiles that the image only partly covered kept stale pixels before #2143
+#define NATRON_CACHE_VERSION 6
 #define kNatronCacheVersionSettingsKey "NatronCacheVersionSettingsKey"
 
 

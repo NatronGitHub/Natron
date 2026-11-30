@@ -25,6 +25,7 @@
 //   alpha without the LUT of the input bit depth;
 // - #1117: the project LUT choice "BT1886" gives eViewerColorSpaceBT1886;
 // - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does.
+// - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -393,6 +394,75 @@ TEST(ViewerTexture, GammaAfterDisplayCurve)
         const double expected = 255. * std::pow(srgb->toColorSpaceFloatFromLinearFloat(x / 4000.f), 1. / gamma);
         // error diffusion and the LUTs: at most 2 levels
         EXPECT_NEAR(redOf(tex8[x]), expected, 2.) << "x " << x;
+    }
+}
+
+// #2143 (#2073): a node's region of definition can be larger than the image it renders, so the image covers only
+// part of some viewer tiles, or none of them. The viewer converts each tile into a buffer from the viewer cache, whose
+// contents are those of an earlier frame; the part of the tile that the image doesn't cover was left as it was (the
+// 8-bit texture skipped the whole tile, the 32-bit one read past the image), so the viewer showed stale pixels there.
+// The tiles are kW x kH, clipped to the region of definition [0, rodX2): its last columns, [rodX2, kW), are in the
+// rounded tile, which is uploaded whole, but not in the tile rect. The cases:
+// - the image covers the left half of tile 0;
+// - the image covers all of tile 0's rect, but not its rounded rect;
+// - tile 1, [kW, 2 kW), which the image doesn't cover;
+// - the first case with roi not clipped to the image bounds: the conversion clips it.
+// Each case counts the texels that are not as expected (the image is white and opaque, the rest must be 0), so that
+// a failure shows every case that fails.
+TEST(ViewerTexture, TileNotCoveredByImageIsCleared)
+{
+    const int rodX2 = kW - 8;
+    const U32 stale8 = 0xdeadbeef;
+    const float stale32 = -1.f;
+    struct Case
+    {
+        const char* name;
+        int imageW;
+        int tile;
+        bool clipRoIToImage;
+    };
+    const Case cases[] = {
+        { "image covers half of the tile", kW / 2, 0, true },
+        { "image covers the tile rect, not the rounded tile", rodX2, 0, true },
+        { "image does not cover the tile", kW / 2, 1, true },
+        { "image covers half of the tile, roi not clipped to the image", kW / 2, 0, false },
+    };
+
+    for (const Case& cs : cases) {
+        for (int d = 0; d < 3; ++d) {
+            ImagePtr img = makeImage(kDepths[d], ImagePlaneDesc::getRGBAComponents(), cs.imageW, kH);
+            for (int y = 0; y < kH; ++y) {
+                for (int x = 0; x < cs.imageW; ++x) {
+                    for (int c = 0; c < 4; ++c) {
+                        setPixel8(img, x, y, c, 255);
+                    }
+                }
+            }
+            // what renderViewer_internal() passes: the area to draw, clipped to the image bounds
+            const RectI drawn(0, 0, rodX2, kH);
+            const RectI roi = cs.clipRoIToImage ? drawn.intersect( img->getBounds() ) : drawn;
+            const int t = cs.tile;
+            UpdateViewerParams::CachedTile tile;
+            tile.rectRounded = RectI(t * kW, 0, (t + 1) * kW, kH);
+            tile.rect = TextureRect(t * kW, 0, t == 0 ? rodX2 : 2 * kW, kH, 1, 1.);
+            std::vector<U32> out8(kW * kH, stale8);
+            scaleToTexture8bits(roi, makeArgs(img, eDisplayChannelsRGB, eImageBitDepthByte, NULL), NULL, tile, &out8[0]);
+            std::vector<float> out32(kW * kH * 4, stale32);
+            scaleToTexture32bits(roi, makeArgs(img, eDisplayChannelsRGB, eImageBitDepthFloat, NULL), tile, &out32[0]);
+            int wrong8 = 0;
+            int wrong32 = 0;
+            for (int y = 0; y < kH; ++y) {
+                for (int x = 0; x < kW; ++x) {
+                    const bool covered = (t == 0 && x < cs.imageW);
+                    wrong8 += ( out8[y * kW + x] != (covered ? 0xffffffffU : 0U) );
+                    for (int c = 0; c < 4; ++c) {
+                        wrong32 += ( out32[(y * kW + x) * 4 + c] != (covered ? 1.f : 0.f) );
+                    }
+                }
+            }
+            EXPECT_EQ(wrong8, 0) << "8-bit texture: " << cs.name << ", image depth " << kDepths[d];
+            EXPECT_EQ(wrong32, 0) << "32-bit texture: " << cs.name << ", image depth " << kDepths[d];
+        }
     }
 }
 
