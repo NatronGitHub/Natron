@@ -106,6 +106,15 @@ def rod_center(node):
     return ((rod.left() + rod.right()) / 2.0, (rod.bottom() + rod.top()) / 2.0)
 
 
+def pane_widgets():
+    """The panes (Natron::TabWidget widgets) alive, closed ones included: a closed pane may stay alive.
+
+    GuiApp.getTabWidget(name) gives the pane of an open one (name: its objectName()).
+    """
+    QtWidgets = qt_modules()[2]
+    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::TabWidget"]
+
+
 def fit_viewer(name="Viewer1"):
     """Fit the image in the viewer (the F key)."""
     NatronGuiTest.sendKey(name, "F")

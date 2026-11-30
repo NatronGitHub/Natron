@@ -14,17 +14,14 @@ import __main__
 
 from natrontest import *
 
-QtCore, QtGui, QtWidgets = qt_modules()
-
 # Natron declares app1.<pane name> in __main__ (TabWidget::setObjectName_mt_safe()); under Natron --test,
 # this script runs with its own globals, where app is another object for the same App (GuiTest.cpp _run())
 app1 = __main__.app1
 
 
 def live_pane_names():
-    """The names of all the TabWidget objects alive, closed ones included."""
-    return [w.objectName() for w in QtWidgets.QApplication.allWidgets()
-            if w.metaObject().className() == "Natron::TabWidget"]
+    """The names of all the panes alive, closed ones included."""
+    return [w.objectName() for w in pane_widgets()]
 
 
 def check_unique_names(what):

@@ -68,10 +68,6 @@ def main_window():
     return wins[0]
 
 
-def pane_widgets():
-    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::TabWidget"]
-
-
 def pane_widget(name):
     panes = [w for w in pane_widgets() if w.objectName() == name]
     check(len(panes) == 1, "found %d panes named %s" % (len(panes), name))
