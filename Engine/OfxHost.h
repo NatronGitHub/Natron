@@ -301,6 +301,10 @@ private:
        the OFX plugin cache. (called by the destructor) */
     void writeOFXCache();
 
+    /// the effect whose action runs on this thread has a plug-in that needs OpenGL upstream in its frame
+    /// (ParallelRenderArgs::upstreamNeedsOpenGL): multiThread() runs one thread function, on this thread (#1927, #2131)
+    bool callerUpstreamNeedsOpenGL() const;
+
     // get the virtuals for viewport size, pixel scale, background colour
     const std::string &getStringProperty(const std::string &name, int n) const OFX_EXCEPTION_SPEC OVERRIDE;
     std::unique_ptr<OfxHostPrivate> _imp;

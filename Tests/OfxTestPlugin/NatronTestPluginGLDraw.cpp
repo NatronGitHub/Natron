@@ -33,6 +33,9 @@
 //   frame threading), which asks for no region of Source in getRegionsOfInterest and fetches the render window of
 //   Source in its render action, so that the tiles render Source (#1927). It counts its renders ("TileFetcher.renders")
 //   and the threads they ran on ("TileFetcher.threads", reset when a test sets it to 0); output = Source.
+// - net.natron.test.ThreadFetcher: a CPU filter without tiles whose render calls multiThread() with 2 threads
+//   (#2131): it counts multiThreadNumCPUs() ("ThreadFetcher.numCPUs"), the threadMax its thread functions get
+//   ("ThreadFetcher.nThreads") and their calls ("ThreadFetcher.calls"); output = Source.
 // Counters ("<label>.*", the label is GLDraw or GLDrawXY): glRenders, cpuRenders, attach, detach, and textureFailed
 // (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
 
@@ -56,6 +59,7 @@
 #include <ofxCore.h>
 #include <ofxGPURender.h>
 #include <ofxImageEffect.h>
+#include <ofxMultiThread.h>
 #include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
@@ -72,6 +76,7 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxImageEffectOpenGLRenderSuiteV1* gGLSuite = 0;
+const OfxMultiThreadSuiteV1* gThreadSuite = 0;
 
 // (OpenGL clamps the vertex colours to [0, 1]: for images up to 4096 pixels)
 const double kGradientScale = 4096.;
@@ -261,8 +266,52 @@ loadSuites()
     gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
     gGLSuite = (const OfxImageEffectOpenGLRenderSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenGLRenderSuite, 1);
+    gThreadSuite = (const OfxMultiThreadSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMultiThreadSuite, 1);
 
     return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+}
+
+// output = Source in window, Source fetched (rendered) now
+OfxStatus
+copySource(OfxImageEffectHandle effect,
+           OfxTime time,
+           const int window[4])
+{
+    // the render window of Source, rendered now (not before the action)
+    const OfxRectD region = { (double)window[0], (double)window[1], (double)window[2], (double)window[3] };
+    OfxPropertySetHandle source = 0;
+    OfxPropertySetHandle output = 0;
+    if ( (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, &region, &source) != kOfxStatOK) ||
+         (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) ) {
+        if (source) {
+            gEffectSuite->clipReleaseImage(source);
+        }
+
+        return kOfxStatFailed;
+    }
+    void* data = 0;
+    int bounds[4] = { 0, 0, 0, 0 };
+    int rowBytes = 0;
+    gPropSuite->propGetPointer(output, kOfxImagePropData, 0, &data);
+    gPropSuite->propGetIntN(output, kOfxImagePropBounds, 4, bounds);
+    gPropSuite->propGetInt(output, kOfxImagePropRowBytes, 0, &rowBytes);
+    for (int y = window[1]; y < window[3]; ++y) {
+        for (int x = window[0]; x < window[2]; ++x) {
+            const float* src = pixel(source, x, y);
+            if ( !data || (x < bounds[0]) || (x >= bounds[2]) || (y < bounds[1]) || (y >= bounds[3]) ) {
+                continue;
+            }
+            float* dst = reinterpret_cast<float*>( static_cast<char*>(data) + (std::size_t)(y - bounds[1]) * rowBytes ) +
+                         (std::size_t)(x - bounds[0]) * 4;
+            for (int c = 0; c < 4; ++c) {
+                dst[c] = src ? src[c] : 0.f;
+            }
+        }
+    }
+    gEffectSuite->clipReleaseImage(source);
+    gEffectSuite->clipReleaseImage(output);
+
+    return kOfxStatOK;
 }
 
 std::mutex gTileMutex;
@@ -332,41 +381,81 @@ tileFetcherMain(const char* action,
             natronTestSetCounter( "TileFetcher.threads", (int)gTileThreads.size() );
         }
         natronTestIncrementCounter("TileFetcher.renders");
-        // the render window of Source, rendered now (not before the action)
-        const OfxRectD region = { (double)window[0], (double)window[1], (double)window[2], (double)window[3] };
-        OfxPropertySetHandle source = 0;
-        OfxPropertySetHandle output = 0;
-        if ( (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectSimpleSourceClipName), time, &region, &source) != kOfxStatOK) ||
-             (gEffectSuite->clipGetImage(getClip(effect, kOfxImageEffectOutputClipName), time, 0, &output) != kOfxStatOK) ) {
-            if (source) {
-                gEffectSuite->clipReleaseImage(source);
-            }
+        return copySource(effect, time, window);
+    }
 
-            return kOfxStatFailed;
+    return kOfxStatReplyDefault;
+}
+
+// net.natron.test.ThreadFetcher: thread functions of the multi-thread suite
+void
+threadFetcherFunction(unsigned int /*threadIndex*/,
+                      unsigned int threadMax,
+                      void* /*customArg*/)
+{
+    natronTestIncrementCounter("ThreadFetcher.calls");
+    natronTestSetCounter("ThreadFetcher.nThreads", (int)threadMax);
+}
+
+OfxStatus
+threadFetcherMain(const char* action,
+                  const void* handle,
+                  OfxPropertySetHandle inArgs,
+                  OfxPropertySetHandle /*outArgs*/)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        const OfxStatus stat = loadSuites();
+
+        return ( (stat == kOfxStatOK) && !gThreadSuite ) ? kOfxStatErrMissingHostFeature : stat;
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
         }
-        void* data = 0;
-        int bounds[4] = { 0, 0, 0, 0 };
-        int rowBytes = 0;
-        gPropSuite->propGetPointer(output, kOfxImagePropData, 0, &data);
-        gPropSuite->propGetIntN(output, kOfxImagePropBounds, 4, bounds);
-        gPropSuite->propGetInt(output, kOfxImagePropRowBytes, 0, &rowBytes);
-        for (int y = window[1]; y < window[3]; ++y) {
-            for (int x = window[0]; x < window[2]; ++x) {
-                const float* src = pixel(source, x, y);
-                if ( !data || (x < bounds[0]) || (x >= bounds[2]) || (y < bounds[1]) || (y >= bounds[3]) ) {
-                    continue;
-                }
-                float* dst = reinterpret_cast<float*>( static_cast<char*>(data) + (std::size_t)(y - bounds[1]) * rowBytes ) +
-                             (std::size_t)(x - bounds[0]) * 4;
-                for (int c = 0; c < 4; ++c) {
-                    dst[c] = src ? src[c] : 0.f;
-                }
-            }
-        }
-        gEffectSuite->clipReleaseImage(source);
-        gEffectSuite->clipReleaseImage(output);
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "ThreadFetcher");
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetInt(props, kOfxImageEffectPluginPropHostFrameThreading, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
 
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        OfxPropertySetHandle props;
+        if ( (gEffectSuite->clipDefine(effect, kOfxImageEffectSimpleSourceClipName, &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        OfxTime time = 0.;
+        int window[4] = { 0, 0, 0, 0 };
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, window);
+        unsigned int nCPUs = 0;
+        if (gThreadSuite->multiThreadNumCPUs(&nCPUs) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        natronTestSetCounter("ThreadFetcher.numCPUs", (int)nCPUs);
+        // 2 threads, whatever multiThreadNumCPUs gave
+        if (gThreadSuite->multiThread(threadFetcherFunction, 2, 0) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+
+        return copySource(effect, time, window);
     }
 
     return kOfxStatReplyDefault;
@@ -505,9 +594,11 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawXY", 1, 0, setHost, glDrawXYMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawNeeded", 1, 0, setHost, glDrawNeededMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.TileFetcher", 1, 0, setHost, tileFetcherMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
+    NatronTestPluginRegistrar(&gPlugins[4]),
 };
 } // anonymous namespace
