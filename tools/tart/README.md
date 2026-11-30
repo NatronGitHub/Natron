@@ -101,6 +101,20 @@ Known failures are listed in Natron-Tests itself, in `known_failures/common.txt`
   ```
 
   The release of a pre-release tag is created by the other release workflows (`attach_to_prerelease.sh`); if it doesn't exist yet, `gh release create v2.6.0-rc1 --verify-tag --prerelease` creates it. With `dmg=TAG`, the workflow takes the release's `*-arm64.dmg` asset (`dmg=TAG/ASSET` for another one), and when the tests pass on an arm64 DMG it attaches `<dmg name>-tests.txt`, `-tests-summary.txt` and `-unit_tests_failures.zip` to the release, as `macos_x86_64.yml` does for the x86_64 DMG (`-f attach=false` to only test). The push of a pre-release tag also starts the workflow, which runs the tests only if the DMG is already attached (a build takes longer than that, so this usually ends with a notice). An on-demand run uses the workflow and `run-natron-tests.sh` of the branch it runs on (RB-2.6 by default), and Natron-Tests master, not those of the tag.
+- **The weekly `natron_testing` pre-release (RB-2.6).** Upload the DMG under its stable name, with its `.sha256` and its `-commit.txt` (the Natron commit, the build name, and where it was built, one per line, as the workflows write it for the other packages), then run the tests on RB-2.6, which replace the arm64 test results of `natron_testing` (`Natron-RB-2.6-macOS-arm64-tests-summary.txt`, `-tests.txt`, `-tests-failures.zip`), passed or not (see "The natron_testing pre-release" in `Documentation/source/maintainers/github-builds.rst`). Until that run publishes them, the new DMG sits next to the results of the previous one; if Natron-Tests doesn't finish, the run deletes the old results. As a bash script run from the Natron checkout (for `git rev-parse`), with `dmg` set to the one DMG to publish:
+
+  ```sh
+  dmg=natron-builds/<vm>/natron_github_RB2/1/Natron-RB-2.6-<date>-<commit>-macOS14-arm64.dmg
+  [ -f "$dmg" ] || { echo "no DMG $dmg"; exit 1; }
+  build=$(basename "$dmg" .dmg)
+  short=${build%-macOS*}; short=${short##*-}  # the Natron commit in the DMG name
+  commit=$(git rev-parse --verify "$short^{commit}") || { echo "$short: not a commit of this checkout"; exit 1; }
+  cp "$dmg" Natron-RB-2.6-macOS-arm64.dmg
+  shasum -a 256 Natron-RB-2.6-macOS-arm64.dmg > Natron-RB-2.6-macOS-arm64.dmg.sha256
+  printf '%s\n' "$commit" "$build" "built in a clean macOS 14 tart VM (tools/tart)" > Natron-RB-2.6-macOS-arm64-commit.txt
+  gh release upload natron_testing --clobber Natron-RB-2.6-macOS-arm64.dmg Natron-RB-2.6-macOS-arm64.dmg.sha256 Natron-RB-2.6-macOS-arm64-commit.txt
+  gh workflow run macos_arm64.yml --ref RB-2.6 -f dmg=natron_testing
+  ```
 - **Any other build.** Upload it to a draft release, which only the repository's maintainers can see, and give the draft's tag and the asset name (the workflow's download job has `contents: write`, which it needs to see drafts); nothing is attached to a draft:
 
   ```sh

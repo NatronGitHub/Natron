@@ -41,11 +41,12 @@ Overview
        aarch64), Natron-Tests on them, the ``natron_testing`` pre-release
    * - *macOS x86_64 DMG* (``macos_x86_64.yml``, ``macos_x86_64_sdk.yml``)
      - Sunday 05:17 UTC; by hand; pre-release tags
-     - the MacPorts SDK, the x86_64 DMG, Natron-Tests on it
+     - the MacPorts SDK, the x86_64 DMG, Natron-Tests on it, the
+       ``natron_testing`` pre-release
    * - *Build Installer* (``build_installer.yml``)
      - Sunday 06:17 UTC; by hand; ``v*`` tags
      - the Windows installer (``Setup.exe``) and portable zip, Natron-Tests
-       on the unzipped Natron
+       on the unzipped Natron, the ``natron_testing`` pre-release
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
@@ -177,10 +178,11 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
        ``natron_testing``
    * - 05:17
      - ``macos_x86_64.yml``
-     - SDK (reused, updated or rebuilt), DMG, Natron-Tests
+     - SDK (reused, updated or rebuilt), DMG, Natron-Tests,
+       ``natron_testing``
    * - 06:17
      - ``build_installer.yml``
-     - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only
+     - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only, ``natron_testing``
    * - 13:37
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
@@ -273,14 +275,62 @@ of the Linux binaries"); keep both in sync with ``build-Linux-installer.sh``.
 The natron_testing pre-release
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-On RB-2.6, a weekly or manual run whose packages and Natron-Tests (both
-jobs, both architectures) all passed replaces the assets of the rolling
 `natron_testing <https://github.com/NatronGitHub/Natron/releases/tag/natron_testing>`_
-pre-release: ``Natron-RB-2.6-Linux-<arch>.tar.xz``,
-``Natron-RB-2.6-Linux-<arch>-commits.txt`` and ``natron_testing-commit.txt``
-(the Natron commit; the tag itself doesn't move). It is all or nothing, so
-both archives always match ``natron_testing-commit.txt``. The plug-in
-repositories' CI downloads these archives without a token (see
+is a rolling public pre-release with the latest weekly packages of RB-2.6
+and their Natron-Tests results, under stable names (the branch name, no
+date or commit), for testers and for the plug-ins' CI. Every week, and on
+each manual run, each package workflow replaces its own assets
+(``.github/workflows/attach_to_prerelease.sh -r``):
+
+- ``linux_packages.yml``: ``Natron-RB-2.6-Linux-<arch>.tar.xz`` (x86_64
+  and aarch64), ``Natron-RB-2.6-Linux-<arch>-commits.txt`` (the commits of
+  Natron and of the bundled plug-ins) and, last, ``natron_testing-commit.txt``
+  (the Natron commit; the tag itself doesn't move);
+- ``macos_x86_64.yml``: ``Natron-RB-2.6-macOS-x86_64.dmg``;
+- ``build_installer.yml``: ``Natron-RB-2.6-Windows-<arch>-Setup.exe`` and
+  ``Natron-RB-2.6-Windows-<arch>.zip`` (x86_64 and arm64);
+- for each package ``<name>``, its Natron-Tests results:
+  ``<name>-tests-summary.txt`` (the counts), ``<name>-tests.txt`` (every
+  test) and ``<name>-tests-failures.zip`` (the images of the failed and known
+  failing tests; deleted when a run has none). Linux publishes the results of
+  the Rocky Linux 9 container.
+
+Each package and zip has a ``.sha256`` next to it, and each package
+``<name>`` a ``<name>-commit.txt``: the Natron commit, the build name (with
+its date) and the URL of the run that built it, one per line. The conditions
+are the same in every workflow:
+
+- only runs on RB-2.6, weekly (``schedule``) or by hand
+  (``workflow_dispatch``), never pull requests, tags or other branches;
+- only with Natron-Tests ``master`` (not a ``natron_tests_ref`` under test);
+- a package is published only if it was built and its Natron-Tests job
+  passed (Linux: on Rocky Linux 9 and on the latest Ubuntu; Windows: failures
+  that aren't known failures are only warnings, listed in ``-tests.txt``),
+  and always with its test results, so the results on the release are always
+  those of the package there. A run that fails leaves the previous assets;
+- all or nothing per workflow: a matrix job passes only if every
+  architecture passed, so both Linux archives always match
+  ``natron_testing-commit.txt``. Only the architectures that the run built
+  are replaced: a manual ``build_installer.yml`` run with the default
+  ``msystem`` (UCRT64) publishes only x86_64, and arm64 keeps its older
+  assets, whose ``-commit.txt`` gives their run.
+
+Each workflow publishes one run at a time (a ``concurrency`` group per
+workflow). ``gh release upload --clobber`` deletes an asset and then uploads
+its replacement, so a publish that fails or is cancelled can leave an asset
+missing until the next run, and a download during a publish may fail.
+
+The arm64 DMG is built with ``tools/tart`` and uploaded by hand as
+``Natron-RB-2.6-macOS-arm64.dmg``, with its ``.sha256`` and ``-commit.txt``
+(``tools/tart/README.md``); ``macos_arm64.yml`` run by hand on RB-2.6 with
+``dmg=natron_testing`` then publishes its test results, passed or not. Until
+that run ends, the new DMG sits next to the results of the previous one; if
+Natron-Tests doesn't finish (no summary), the run deletes the older results
+rather than leave them next to the new DMG.
+
+The workflows create the release (and its tag) only if it is missing, and
+never change its title or description, which are maintained by hand. The
+plug-in repositories' CI downloads the Linux archives without a token (see
 :doc:`../devel/guitesting`), and so do ``render_soak.yml`` and
 ``project_python_roundtrip.yml``.
 
@@ -294,7 +344,8 @@ Natron is never built with MSVC: CI and the packages use MSYS2 **UCRT64**
 to the x86_64 ones (and by hand with its ``msystem`` input); its package
 repository is built by hand (the ``msystem`` input of
 ``build_pacman_repo.yml``), and ``windows_arm64.yml`` runs its unit tests by
-hand.
+hand. ARM64 isn't released yet: its weekly packages are published on
+``natron_testing`` only.
 
 The package repository
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -420,6 +471,8 @@ x86_64 on GitHub
    (``tools/tart/run-natron-tests.sh``).
 4. **release**: on pre-release tags only, the DMG and the test results are
    attached to the GitHub pre-release.
+5. **natron_testing**: on RB-2.6, weekly and by hand, the DMG and its test
+   results replace those of natron_testing (`The natron_testing pre-release`_).
 
 arm64 with tart
 ~~~~~~~~~~~~~~~

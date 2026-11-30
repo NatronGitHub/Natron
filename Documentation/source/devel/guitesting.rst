@@ -173,6 +173,11 @@ which needs no token, has these assets:
   archives have the same Natron commit, but the plug-ins are built from their moving branches, so
   their commits may differ between the archives.
 
+The release also has a ``.sha256`` for each archive, the Natron-Tests results of each archive
+(``Natron-RB-2.6-Linux-<arch>-tests-summary.txt``, ``-tests.txt`` and ``-tests-failures.zip``), and
+the macOS and Windows packages with their results (see "The natron_testing pre-release" in
+:doc:`../maintainers/github-builds`).
+
 They are the Linux portable archives of the RB-2.6 branch, built in the Rocky Linux 9 SDK: they need
 the system libraries listed in "Runtime requirements of the Linux binaries" in ``INSTALL_LINUX.md``,
 and bundle the official plug-ins in ``Plugins/OFX/Natron`` (remove the bundled copy of the plug-in
@@ -182,10 +187,11 @@ directory (``Natron-RB-2.6-<date>-<commit>-Linux-<arch>-no-installer``), with th
 
 The ``Linux packages`` workflow (``.github/workflows/linux_packages.yml``) replaces these assets in
 place, under the same names, on its weekly run (Sunday) and when it is run on demand on RB-2.6, only
-if both archives were built and passed Natron-Tests (known failures excepted). If either archive
-fails, none of the assets is updated, so that they always come from the same Natron commit: a run
-that fails before the upload leaves the previous assets. Pull requests, tags and other branches never update them. An
-update deletes each asset before uploading its replacement, so during an update (a few minutes) a
+if both archives were built and passed Natron-Tests (known failures excepted), together with their
+test results, and ``natron_testing-commit.txt`` last. If either archive fails, none of the assets is
+updated, so that they always come from the same Natron commit: a run that fails before the upload
+leaves the previous assets. Pull requests, tags and other branches never update them. An update
+deletes each asset before uploading its replacement, so during an update (a few minutes) a
 download may fail or get files from two builds, and an asset may stay missing until the next run if
 the upload fails: retry the download, and compare ``natron_testing-commit.txt`` before and after.
 
