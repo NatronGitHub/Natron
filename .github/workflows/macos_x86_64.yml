@@ -22,6 +22,8 @@ name: macOS x86_64 DMG
 #    as tools/tart/natron-test.sh does).
 #    The build targets macOS 14.0, which GitHub no longer has (all macOS 14 images are retired).
 # 4. release (pre-release tags only): the DMG and the test results attached to the GitHub release.
+# 5. natron_testing (RB-2.6, weekly and on-demand runs whose tests passed): the DMG and the test
+#    results replace those of the rolling natron_testing pre-release.
 # Weekly and on-demand runs keep the DMG and test results as artifacts for 14 days.
 on:
   workflow_dispatch:
@@ -211,3 +213,55 @@ jobs:
           # as linux_packages.yml: the DMG, <dmg>-tests.txt, -tests-summary.txt and -unit_tests_failures.zip
           shopt -s nullglob
           .github/workflows/attach_to_prerelease.sh "$TAG" assets/*.dmg assets/*-tests.txt assets/*-tests-summary.txt assets/*-unit_tests_failures.zip
+
+  # RB-2.6, weekly and on demand only (never pull requests, tags or other branches): replace the
+  # macOS x86_64 assets of the rolling natron_testing pre-release under stable names
+  # (attach_to_prerelease.sh -r; see "The natron_testing pre-release" in
+  # Documentation/source/maintainers/github-builds.rst): Natron-<branch>-macOS-x86_64.dmg, its
+  # .sha256 and -commit.txt, and its Natron-Tests results, -tests-summary.txt, -tests.txt and
+  # -tests-failures.zip (with its .sha256). The DMG is published only if its tests passed (known
+  # failures excepted) with Natron-Tests master (not a natron_tests_ref under test), and always
+  # with its test results, so that the results on the release are those of the DMG there. The
+  # release notes are never changed. (The arm64 DMG is built in a tart VM and uploaded by hand;
+  # macos_arm64.yml publishes its test results.)
+  natron_testing:
+    name: Publish to natron_testing
+    needs: [dmg, test]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/RB-2.6' && (inputs.natron_tests_ref || 'master') == 'master' && needs.dmg.result == 'success' && needs.test.result == 'success' }}
+    runs-on: ubuntu-latest
+    # one natron_testing publish of this workflow at a time (never a group shared with the other
+    # package workflows, which publish other assets)
+    concurrency:
+      group: natron_testing-${{ github.workflow }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Natron-macOS-x86_64-{dmg,tests}
+          merge-multiple: true
+          path: assets
+
+      - name: Replace the natron_testing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l assets
+          shopt -s nullglob
+          dmgs=(assets/*-x86_64.dmg)
+          [ ${#dmgs[@]} = 1 ] || { echo "Error: ${#dmgs[@]} x86_64 DMGs, not 1"; exit 1; }
+          build=$(basename "${dmgs[0]}" .dmg)
+          for f in "assets/$build-tests-summary.txt" "assets/$build-tests.txt"; do
+            [ -f "$f" ] || { echo "Error: no $f"; exit 1; }
+          done
+          failures=()
+          [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+          .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-macOS-x86_64" natron_testing \
+            "${dmgs[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}"

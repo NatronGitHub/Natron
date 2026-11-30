@@ -7,7 +7,10 @@ name: macOS arm64 DMG tests
 # Runs on demand, and on pre-release tags (as macos_x86_64.yml) if the release of the tag already
 # has an *-arm64.dmg asset (otherwise the run only says so: upload the DMG, then run it on demand).
 # When the DMG is the arm64 DMG asset of a v* release and the tests pass, the test results are
-# attached to that release, next to the DMG.
+# attached to that release, next to the DMG. With dmg=natron_testing (run on RB-2.6, after the
+# DMG was uploaded by hand as Natron-<branch>-macOS-arm64.dmg, tools/tart/README.md), the test
+# results replace those of the rolling natron_testing pre-release, passed or not (the
+# natron_testing job).
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +19,7 @@ on:
         type: string
         required: true
       attach:
-        description: 'Attach the test results to the release, if the DMG is the arm64 DMG asset of a v* release and the tests pass'
+        description: 'Attach the test results to the release, if the DMG is the arm64 DMG asset of a v* release and the tests pass, or with dmg=natron_testing (on RB-2.6, passed or not)'
         type: boolean
         default: true
   push:
@@ -47,6 +50,7 @@ jobs:
     outputs:
       found: ${{ steps.find.outputs.found }}
       tag: ${{ steps.find.outputs.tag }}
+      natron_testing: ${{ steps.find.outputs.natron_testing }}
     steps:
       - id: find
         env:
@@ -91,6 +95,8 @@ jobs:
           case $DMG_SOURCE:${dmgs[0]} in
           https://*|[0-9]*/*) ;;
           v*-arm64.dmg) [ "$ATTACH" != true ] || echo "tag=${DMG_SOURCE%%/*}" >> "$GITHUB_OUTPUT" ;;
+          # natron_testing: only its stable arm64 DMG (TAG is the branch of an on-demand run)
+          "natron_testing:$dir/Natron-$TAG-macOS-arm64.dmg") [ "$ATTACH" != true ] || echo "natron_testing=true" >> "$GITHUB_OUTPUT" ;;
           esac
 
       - name: Keep the DMG for the test job
@@ -139,3 +145,62 @@ jobs:
           # as macos_x86_64.yml: <dmg>-tests.txt, -tests-summary.txt and -unit_tests_failures.zip
           shopt -s nullglob
           .github/workflows/attach_to_prerelease.sh "$TAG" assets/*-tests.txt assets/*-tests-summary.txt assets/*-unit_tests_failures.zip
+
+  # RB-2.6, on demand, with dmg=natron_testing (its Natron-<branch>-macOS-arm64.dmg): the DMG was
+  # already published on the rolling natron_testing pre-release (by hand, from tools/tart), so its
+  # test results always replace those of natron_testing, also when a test failed, so that the
+  # results on the release are those of the DMG there: Natron-<branch>-macOS-arm64-tests-summary.txt,
+  # -tests.txt and -tests-failures.zip with its .sha256 (attach_to_prerelease.sh -r; see "The
+  # natron_testing pre-release" in Documentation/source/maintainers/github-builds.rst). When
+  # Natron-Tests did not finish (no summary), the older results are deleted instead, so that no
+  # stale results sit next to a new DMG. Never the release notes.
+  natron_testing:
+    name: Publish the test results to natron_testing
+    needs: [find, test]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/RB-2.6' && needs.find.outputs.natron_testing == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    # one natron_testing publish of this workflow at a time (never a group shared with the other
+    # package workflows, which publish other assets)
+    concurrency:
+      group: natron_testing-${{ github.workflow }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/workflows/attach_to_prerelease.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        # no results artifact (the test job failed before its upload): the next step deletes the
+        # older results, with a warning
+        continue-on-error: true
+        with:
+          name: Natron-macOS-arm64-tests
+          path: assets
+
+      - name: Replace the natron_testing test results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p assets
+          ls -l assets
+          shopt -s nullglob
+          name=Natron-$GITHUB_REF_NAME-macOS-arm64
+          summaries=(assets/*-tests-summary.txt)
+          if [ ${#summaries[@]} != 1 ]; then
+            echo "::warning::${#summaries[@]} test summaries, not 1 (Natron-Tests did not finish): deleting the older test results of $name"
+            existing=$(gh release view natron_testing --json assets --jq '.assets[].name')
+            for asset in "$name-tests-summary.txt" "$name-tests.txt" "$name-tests-failures.zip" "$name-tests-failures.zip.sha256"; do
+              if grep -q -x -F -- "$asset" <<< "$existing"; then gh release delete-asset natron_testing "$asset" -y; fi
+            done
+            exit 0
+          fi
+          build=$(basename "${summaries[0]}" -tests-summary.txt)
+          [ -f "assets/$build-tests.txt" ] || { echo "Error: no assets/$build-tests.txt"; exit 1; }
+          failures=()
+          [ ! -f "assets/$build-unit_tests_failures.zip" ] || failures=("assets/$build-unit_tests_failures.zip")
+          .github/workflows/attach_to_prerelease.sh -r "$build" "$name" natron_testing \
+            "${summaries[0]}" "assets/$build-tests.txt" "${failures[@]}"

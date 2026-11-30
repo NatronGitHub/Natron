@@ -46,6 +46,7 @@
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QObject>
 #include <QString>
 #include <QStringList>
 
@@ -403,6 +404,32 @@ public:
 
     JoiningThread(const JoiningThread&) = delete;
     JoiningThread& operator=(const JoiningThread&) = delete;
+};
+// Disconnects a signal connection at the end of the scope, also when an ASSERT returns early
+// (R.1: a resource handle). disconnect() disconnects it earlier.
+class ConnectionGuard
+{
+public:
+    explicit ConnectionGuard(const QMetaObject::Connection& connection)
+        : _connection(connection)
+    {
+    }
+
+    ConnectionGuard(const ConnectionGuard&) = delete;
+    ConnectionGuard& operator=(const ConnectionGuard&) = delete;
+
+    ~ConnectionGuard()
+    {
+        disconnect();
+    }
+
+    void disconnect()
+    {
+        QObject::disconnect(_connection);
+    }
+
+private:
+    QMetaObject::Connection _connection;
 };
 } // namespace NatronTest
 

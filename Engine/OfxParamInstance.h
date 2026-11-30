@@ -160,9 +160,16 @@ protected:
 
     /**
      * @brief The dimensions of the knob that hold the parameter: [*first, *first + *count).
-     * All of them, except for the parameters that share a knob (see OfxDouble2DInstance).
+     * All of them, except for the parameters that share a knob: the position and the size of a rectangle
+     * (OfxDouble2DInstance, OfxInteger2DInstance) and the rows of a 3x3 matrix (OfxDouble3DInstance).
      **/
     virtual void getKnobDimensions(int* first, int* count) const;
+
+    /**
+     * @brief Converts *dimension, a dimension of the knob, to the index of the parameter's dimension.
+     * Returns false if the knob dimension belongs to another parameter that shares the knob.
+     **/
+    bool toOfxDimension(int* dimension) const;
 
 public:
 
@@ -805,6 +812,15 @@ public:
 
     bool isAnimated(int dimension) const;
     bool isAnimated() const;
+
+protected:
+
+    // a row of a 3x3 matrix (kNatronOfxParamPropDoubleTypeMatrix3x3) is 3 dimensions of a 9-dimensional knob
+    virtual void getKnobDimensions(int* first, int* count) const OVERRIDE FINAL
+    {
+        *first = _startIndex;
+        *count = 3;
+    }
 
 private:
 

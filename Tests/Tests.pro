@@ -126,6 +126,7 @@ SOURCES += \
     OfxProjectLoad_Test.cpp \
     OfxQuestion_Test.cpp \
     OfxRenderClone_Test.cpp \
+    OfxRenderLock_Test.cpp \
     OfxSequenceRenderArgs_Test.cpp \
     OfxSingleInstance_Test.cpp \
     OfxStrChoiceParam_Test.cpp \
@@ -156,6 +157,7 @@ SOURCES += \
     RenderThreadSafety_Test.cpp \
     RenderThreads_Test.cpp \
     RotoPaint_Test.cpp \
+    RotoRender_Test.cpp \
     SequentialRender_Test.cpp \
     Settings_Test.cpp \
     ShadertoyOSMesa_Test.cpp \

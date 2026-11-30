@@ -6,12 +6,84 @@
 # Also used by macos_arm64.yml, for the test results of the arm64 DMG of a release.
 #
 #   attach_to_prerelease.sh TAG FILE...
+#   attach_to_prerelease.sh -r BUILD_NAME NAME TAG FILE...
+#
+# -r: replace the assets of the rolling natron_testing pre-release under stable names (the same
+# workflows, on RB-2.6; see "The natron_testing pre-release" in
+# Documentation/source/maintainers/github-builds.rst). Every FILE is BUILD_NAME<suffix>, where
+# BUILD_NAME is the name of one package of this run (e.g.
+# Natron-RB-2.6-202611290631-ca09a72-Windows-x86_64), and is uploaded as NAME<suffix> (e.g.
+# Natron-RB-2.6-Windows-x86_64-Setup.exe); -unit_tests_failures.zip becomes -tests-failures.zip.
+# Each file except the .txt ones also gets a NAME<suffix>.sha256 (sha256sum format). If a FILE is
+# a package (not a .txt file or the failures zip), NAME-commit.txt is uploaded too: the Natron
+# commit (GITHUB_SHA), BUILD_NAME and the URL of this run, one per line. If no FILE is the
+# failures zip, the NAME-tests-failures.zip of an earlier run is deleted, so that all the NAME
+# assets come from the same run. A missing release is created, with its tag at GITHUB_SHA;
+# an existing one keeps its title and notes (maintained by hand).
 set -euo pipefail
 
-[ $# -ge 2 ] || { sed -n 2,7p "$0"; exit 2; }
+usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
+build_name=
+if [ "${1:-}" = -r ]; then
+    [ $# -ge 5 ] || usage
+    build_name=$2
+    name=$3
+    shift 3
+fi
+[ $# -ge 2 ] || usage
 tag=$1
 shift
+
+if [ -z "$build_name" ]; then
+    gh release view "$tag" > /dev/null 2>&1 ||
+        gh release create "$tag" --verify-tag --prerelease --title "$tag" --notes "Natron $tag (pre-release)" ||
+        gh release view "$tag" > /dev/null
+    gh release upload "$tag" --clobber "$@"
+    exit 0
+fi
+
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+files=()
+failures=false
+package=false
+for f in "$@"; do
+    base=$(basename "$f")
+    case $base in
+    "$build_name"?*) ;;
+    *) echo "Error: $f is not named $build_name<suffix>"; exit 1 ;;
+    esac
+    suffix=${base#"$build_name"}
+    if [ "$suffix" = -unit_tests_failures.zip ]; then
+        suffix=-tests-failures.zip
+        failures=true
+    fi
+    cp "$f" "$out/$name$suffix"
+    files+=("$out/$name$suffix")
+    case $suffix in
+    *.txt) ;;
+    *)
+        (cd "$out" && sha256sum "$name$suffix" > "$name$suffix.sha256")
+        files+=("$out/$name$suffix.sha256")
+        [ "$suffix" = -tests-failures.zip ] || package=true ;;
+    esac
+done
+if [ "$package" = true ]; then
+    printf '%s\n' "$GITHUB_SHA" "$build_name" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$out/$name-commit.txt"
+    files+=("$out/$name-commit.txt")
+fi
+ls -l "${files[@]}"
 gh release view "$tag" > /dev/null 2>&1 ||
-    gh release create "$tag" --verify-tag --prerelease --title "$tag" --notes "Natron $tag (pre-release)" ||
+    gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Natron $GITHUB_REF_NAME builds for testing" \
+        --notes "Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst." ||
     gh release view "$tag" > /dev/null
-gh release upload "$tag" --clobber "$@"
+gh release upload "$tag" --clobber "${files[@]}"
+if [ "$failures" = false ]; then
+    assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+    for asset in "$name-tests-failures.zip" "$name-tests-failures.zip.sha256"; do
+        if grep -q -x -F -- "$asset" <<< "$assets"; then
+            echo "No failures zip in this run: deleting $asset of an earlier run"
+            gh release delete-asset "$tag" "$asset" -y
+        fi
+    done
+fi

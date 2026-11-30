@@ -27,6 +27,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <string>
 
 #include "BaseTest.h"
@@ -64,6 +65,8 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/Curve.h"
 #include "Engine/CLArgs.h"
 #include "Engine/ViewIdx.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -527,6 +530,52 @@ TEST_F(BaseTest, ProjectFormatAfterProjectReset)
     }
 }
 
+namespace {
+// Holds a render on disk until open() is called, or until the gate is destroyed: the thread that
+// rendered a frame waits in the frameRendered() signal of the render engine, so that the render cannot
+// finish before the test has done what it must do while the render is running, however fast or slow
+// the frames render.
+class RenderGate
+{
+public:
+    explicit RenderGate(RenderEngine& engine)
+        : _open()
+        , _connection( connectWait( engine, _open.get_future().share() ) )
+        , _isOpen(false)
+    {
+    }
+
+    RenderGate(const RenderGate&) = delete;
+    RenderGate& operator=(const RenderGate&) = delete;
+
+    // opens the gate, then _connection disconnects
+    ~RenderGate()
+    {
+        open();
+    }
+
+    void open()
+    {
+        if (!_isOpen) {
+            _isOpen = true;
+            _open.set_value();
+        }
+    }
+
+private:
+    // a direct connection: the functor runs in the render thread that emits the signal
+    static QMetaObject::Connection connectWait(RenderEngine& engine,
+                                               const std::shared_future<void>& opened)
+    {
+        return QObject::connect( &engine, &RenderEngine::frameRendered, [opened](int, double) { opened.wait(); } );
+    }
+
+    std::promise<void> _open;
+    NatronTest::ConnectionGuard _connection;
+    bool _isOpen;
+};
+} // anon namespace
+
 // #1294: a Reader created while a sequence render is running must not change the project format
 // during that render; the format is auto-set when the render finishes.
 TEST_F(BaseTest, ProjectFormatNotAutoSetDuringSequenceRender)
@@ -549,74 +598,76 @@ TEST_F(BaseTest, ProjectFormatNotAutoSetDuringSequenceRender)
 
     OutputEffectInstance* output = dynamic_cast<OutputEffectInstance*>( writer->getEffectInstance().get() );
     ASSERT_TRUE(output);
+    RenderEnginePtr engine = output->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    // The render waits at its first frames until the Readers are created, so that the test doesn't depend
+    // on the speed of the frames: it rendered 200 frames to last long enough, which took less than a second
+    // natively but more than two minutes under valgrind on a slow runner (#2040).
+    const int lastFrame = 10;
+    // A safety limit: natively the render takes a fraction of a second, under valgrind about a second per frame
+    const qint64 renderLimit = 120000;
+    RenderGate gate(*engine);
     // non-blocking render (AppInstance::startWritersRendering always blocks in background mode)
-    output->renderFullSequence(false, false, NULL, 1, 200, 1);
+    output->renderFullSequence(false, false, NULL, 1, lastFrame, 1);
     QElapsedTimer timer;
     timer.start();
-    while ( !output->isDoingSequentialRender() && timer.elapsed() < 5000 ) {
+    // short: a render that fails at once (e.g. a writer that can't open its file) is never seen running
+    const qint64 startLimit = 10000;
+    while ( !output->isDoingSequentialRender() && timer.elapsed() < startLimit ) {
         QCoreApplication::processEvents();
     }
+    ASSERT_TRUE( output->isDoingSequentialRender() ) << "the render did not start in " << startLimit / 1000 << " s, or it ended at once";
 
-    NodePtr reader;
-    if ( output->isDoingSequentialRender() ) {
-        // The first pending Reader is deleted before the render ends: the next one must be used.
-        NodePtr deletedReader = createReadNode(getApp(), file2Path);
-        ASSERT_TRUE( bool(deletedReader) );
-        deletedReader->destroyNode(true, false);
-        deletedReader.reset();
-        reader = createReadNode(getApp(), filePath);
-        ASSERT_TRUE( bool(reader) );
-        if ( output->isDoingSequentialRender() ) {
-            expectProjectFormat(project, 200, 200, 1.);
-            EXPECT_TRUE( project->isAutoSetProjectFormatEnabled() );
-        }
+    // The first pending Reader is deleted before the render ends: the next one must be used.
+    NodePtr deletedReader = createReadNode(getApp(), file2Path);
+    ASSERT_TRUE( bool(deletedReader) );
+    deletedReader->destroyNode(true, false);
+    deletedReader.reset();
+    NodePtr reader = createReadNode(getApp(), filePath);
+    ASSERT_TRUE( bool(reader) );
+    EXPECT_TRUE( output->isDoingSequentialRender() );
+    expectProjectFormat(project, 200, 200, 1.);
+    EXPECT_TRUE( project->isAutoSetProjectFormatEnabled() );
+    {
         // renderFinished is emitted by the scheduler thread while the render is still active.
         // Block that thread until the main thread has processed the queued signals (the Project's
         // slot was connected first, so it runs first), to make sure that the Project handles
-        // renderFinished while the engine is not idle yet.
-        RenderEnginePtr engine = output->getRenderEngine();
-        ASSERT_TRUE( bool(engine) );
-        QObject::connect( engine.get(), &RenderEngine::renderFinished, project.get(), [](int) {}, Qt::BlockingQueuedConnection );
-    } else {
-        std::cout << "Warning: the render finished too early, not testing the auto-set during the render" << std::endl;
+        // renderFinished while the engine is not idle yet. The blocked thread waits for the event loop of
+        // the main thread: the connection must not outlive the render, or a later wait of the main thread
+        // for the render to quit (e.g. Project::reset() in the next tests) would never end (#2040).
+        NatronTest::ConnectionGuard blockRenderFinished( QObject::connect( engine.get(), &RenderEngine::renderFinished, project.get(), [](int) {}, Qt::BlockingQueuedConnection ) );
+        gate.open();
+        // Wait for the render to finish and process the queued renderFinished signal, without sleeping,
+        // so that the signal is handled while the render engine may still be active.
+        timer.restart();
+        while ( output->isDoingSequentialRender() && timer.elapsed() < renderLimit ) {
+            QCoreApplication::processEvents();
+        }
+        if ( output->isDoingSequentialRender() ) {
+            // Fail this test only: abort the render, so that it doesn't run during the next tests, without
+            // blocking its scheduler thread any more.
+            ADD_FAILURE() << "the render did not finish in " << renderLimit / 1000 << " s";
+            blockRenderFinished.disconnect();
+            engine->abortRenderingNoRestart();
+            timer.restart();
+            while ( output->isDoingSequentialRender() && timer.elapsed() < renderLimit ) {
+                QCoreApplication::processEvents();
+            }
+            EXPECT_FALSE( output->isDoingSequentialRender() ) << "the render did not stop after the abort";
+        }
     }
-    // Wait for the render to finish and process the queued renderFinished signal, without sleeping,
-    // so that the signal is handled while the render engine may still be active. Natively the 200 frames
-    // take less than a second. Under valgrind (NATRON_TESTS_UNDER_VALGRIND, set by the Linux packages'
-    // scripts next to their valgrind call), they take 36 to 93 s on x86_64, and a slow runner took more
-    // than 120 s: the limit is 5 minutes there.
-    const qint64 renderLimit = std::getenv("NATRON_TESTS_UNDER_VALGRIND") ? 300000 : 120000;
     timer.restart();
-    while ( output->isDoingSequentialRender() && timer.elapsed() < renderLimit ) {
+    while ( project->isAutoSetProjectFormatEnabled() && timer.elapsed() < 2000 ) {
         QCoreApplication::processEvents();
     }
-    if ( output->isDoingSequentialRender() ) {
-        // Fail this test only: abort the render, so that it doesn't run during the next tests.
-        ADD_FAILURE() << "the render did not finish in " << renderLimit / 1000 << " s";
-        RenderEnginePtr engine = output->getRenderEngine();
-        if (engine) {
-            engine->abortRenderingNoRestart();
-        }
-        timer.restart();
-        while ( output->isDoingSequentialRender() && timer.elapsed() < 30000 ) {
-            QCoreApplication::processEvents();
-        }
-        EXPECT_FALSE( output->isDoingSequentialRender() ) << "the render did not stop after the abort";
-    }
-    if (reader) {
-        timer.restart();
-        while ( project->isAutoSetProjectFormatEnabled() && timer.elapsed() < 2000 ) {
-            QCoreApplication::processEvents();
-        }
-        expectProjectFormat(project, 64, 48, 1.);
-        EXPECT_FALSE( project->isAutoSetProjectFormatEnabled() );
-        reader->destroyNode(false, false);
-    }
+    expectProjectFormat(project, 64, 48, 1.);
+    EXPECT_FALSE( project->isAutoSetProjectFormatEnabled() );
+    reader->destroyNode(false, false);
     writer->destroyNode(false, false);
     generator->destroyNode(false, false);
     QFile::remove(filePath);
     QFile::remove(file2Path);
-    for (int i = 1; i <= 200; ++i) {
+    for (int i = 1; i <= lastFrame; ++i) {
         QFile::remove( binPath + QString::fromUtf8("/test_project_format_render_%1.jpg").arg(i, 4, 10, QLatin1Char('0')) );
     }
 }
