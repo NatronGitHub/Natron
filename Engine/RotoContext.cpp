@@ -879,6 +879,10 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
                     } else {
                         strokeRod = isStroke->getBoundingBox(t);
                     }
+                    if ( strokeRod.isNull() ) {
+                        // e.g. a stroke without points: merging it would add the origin (#2144)
+                        continue;
+                    }
                     if (first) {
                         first = false;
                         bbox = strokeRod;
@@ -888,12 +892,19 @@ RotoContext::getItemsRegionOfDefinition(const std::list<RotoItemPtr>& items,
                 }
             }
         }
+        if ( bbox.isNull() ) {
+            // no item at this motion blur step
+            continue;
+        }
         if (!rodSet) {
             *rod = bbox;
             rodSet = true;
         } else {
             rod->merge(bbox);
         }
+    }
+    if (!rodSet) {
+        rod->clear();
     }
 } // RotoContext::getItemsRegionOfDefinition
 

@@ -111,7 +111,8 @@ RotoSmear::getRegionOfDefinition(U64 hash,
 
     if ( rod->isNull() ) {
         *rod = maskRod;
-    } else {
+    } else if ( !maskRod.isNull() ) {
+        // a stroke without points has an empty RoD: merging it would add the origin (#2144)
         rod->merge(maskRod);
     }
 
