@@ -187,13 +187,28 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
 
-The weekly runs are **never skipped**, even when RB-2.6 didn't change:
-every one of them uses a rolling toolchain or moving inputs (MSYS2 with
-``pacman -Syu``, apt on the Ubuntu images, the runners' Xcode, MacPorts
-upgrades, the plug-ins built from their branches, the ``natron_testing``
-plug-in builds). There are no nightly runs. The weekly artifacts (packages,
-test results, logs) are kept 14 days, long enough to compare two weekly
-runs; manual and tag runs of ``build_installer.yml`` keep theirs 90 days.
+There are no nightly runs. The rules for weekly runs (build keys, which jobs
+may skip, publishing, retention, SDKs) are in :ref:`maint-weekly-runs`. The
+mechanism is `#2156 <https://github.com/NatronGitHub/Natron/issues/2156>`_.
+
+- **Until #2156 lands,** the workflows keep their current behaviour. The
+  weekly runs are **never skipped**, even when RB-2.6 didn't change: every
+  one of them uses a rolling toolchain or moving inputs (MSYS2 with
+  ``pacman -Syu``, apt on the Ubuntu images, the runners' Xcode, MacPorts
+  upgrades, the plug-ins built from their branches, the ``natron_testing``
+  plug-in builds). The weekly workflow artifacts (packages, test results,
+  logs) are kept 14 days; manual and tag runs of ``build_installer.yml`` keep
+  theirs 90 days.
+- **Once it lands,** the ``package`` job of ``linux_packages.yml``, built in
+  the pinned SDK image, may skip a weekly whose build key is unchanged. Its
+  ``test`` and ``test_latest`` jobs are rolling (dnf in ``rockylinux:9``,
+  apt on the Ubuntu runner); what they do in a week when the ``package`` job
+  skips is an open decision
+  (`#2164 <https://github.com/NatronGitHub/Natron/issues/2164>`_). The
+  Windows and macOS package workflows still rebuild every week. The dated
+  packages go on the
+  ``natron-weekly`` pre-release, under the 30-day retention, and
+  ``natron_testing`` keeps the stable names.
 
 Linux packages
 --------------
