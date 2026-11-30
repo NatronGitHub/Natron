@@ -288,6 +288,7 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
 
     cd "$TMP_PATH/openfx-misc"
 
+    # With an OSMesa link-flags.txt (below), llvm-config only checks that the archive's LLVM runs.
     llvmversion="$(${LLVM_PATH}/bin/llvm-config --version)"
     case "$llvmversion" in
         2.*)
@@ -318,14 +319,16 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     MESALIB="-lOSMesa"
     if [ -s "$OSMESA_PATH/lib/libMangledOSMesa32.a" ]; then
         MESALIB="-lMangledOSMesa32"
-        if [ "$PKGOS" = "Windows" ]; then
-            # The static OSMesa (Mesa >= 25, mingw-w64-osmesa) needs the Windows system
-            # libraries of its osmesa.pc's Libs.private: synchronization (WaitOnAddress and
-            # WakeByAddress* in Mesa's futex.c) and ws2_32 (#1858).
-            MESALIB="${MESALIB} -lsynchronization -lws2_32"
-        fi
     fi
     GLULIB="-lMangledGLU"
+    # An osmesa-install archive (on Windows, Natron's osmesa package, which has it in
+    # ${MINGW_PREFIX}/osmesa) lists all the libraries to link, in order, in link-flags.txt: OSMesa,
+    # GLU, its LLVM (in ../llvm/lib), and the system and C++ runtime libraries (on Windows,
+    # synchronization and ws2_32 for Mesa, #1858, and libstdc++ or libc++, #2141).
+    misc_link_flags=""
+    if [ -s "$OSMESA_PATH/link-flags.txt" ]; then
+        misc_link_flags="$(tr '\r\n' '  ' < "$OSMESA_PATH/link-flags.txt")"
+    fi
 
     # openfx-misc builds with openfx's CMake helpers since openfx-misc#152 (with Apple clang,
     # OpenMP comes from MacPorts' libomp).
@@ -364,8 +367,13 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         misc_llvm_lib="${LLVM_LIB//-L${LLVM_PATH}/-L${misc_llvm}}"
         misc_licenses="$(cygpath -m "$misc_licenses")"
     fi
-    # LLVM's -L comes before the SDK's: on Windows UCRT64, OSMesa's LLVM is in ${MINGW_PREFIX}/llvm,
-    # and MSYS2's static LLVM of another version may be in ${MINGW_PREFIX}/lib (#2042).
+    if [ -n "$misc_link_flags" ]; then
+        # the archive's LLVM, not MSYS2's static LLVM of another version in ${MINGW_PREFIX}/lib (#2042)
+        misc_osmesa_libs="-L${misc_osmesa}/lib -L${misc_osmesa}/../llvm/lib ${misc_link_flags}"
+    else
+        # LLVM's -L comes before the SDK's, where another LLVM may be
+        misc_osmesa_libs="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
+    fi
     # BUILD_DEBUGPROXY: not shipped (its default is ON in Debug builds)
     ofx_cmake_build \
         -DBUILD_DEBUGPROXY=OFF \
@@ -374,7 +382,7 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         -DLLVM_PATH="${misc_llvm}" \
         -DOSMESA_LICENSES_DIR="${misc_licenses}" \
         -DOSMESA_INCLUDES="${misc_osmesa}/include" \
-        -DOSMESA_LIBRARIES="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
+        -DOSMESA_LIBRARIES="${misc_osmesa_libs}"
     echo "Info: build openfx-misc using cmake... done!"
 
     # The PIKColor and EdgeBlur PyPlugs ship with openfx-misc, in <bundle>/Contents/Resources/PyPlugs/, where Natron
