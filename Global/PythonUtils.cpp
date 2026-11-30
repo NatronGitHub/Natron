@@ -498,6 +498,8 @@ runPythonMain(int argc,
         }
         Py_ExitStatusException(status);
     }
+    // before the script, which may import PySide2 (#2127)
+    fixShiboken2FormatAnnotationOnImport();
 
     return Py_RunMain();
 }
@@ -550,6 +552,60 @@ def _natron_fix_shiboken_formatannotation():
             return annotation
         return shiboken_formatannotation(annotation, base_module)
     inspect.formatannotation = formatannotation
+
+def _natron_fix_shiboken_formatannotation_on_import():
+    import sys
+    if sys.version_info < (3, 14):
+        return
+    if 'shiboken2' in sys.modules:
+        _natron_fix_shiboken_formatannotation()
+        return
+
+    # On Qt6 builds (shiboken6), shiboken2 is never imported: the finder stays there, dormant.
+    class Shiboken2Finder:
+        """Runs the workaround right after shiboken2/__init__.py, which runs the signature loader.
+
+        It stays in sys.meta_path until that import succeeds: a find_spec() probe or a failed
+        import doesn't use it up.
+        """
+        searching = False  # True while it looks for the real spec: don't find itself
+
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name != 'shiboken2' or Shiboken2Finder.searching:
+                return None
+            import importlib.util
+            Shiboken2Finder.searching = True
+            try:
+                spec = importlib.util.find_spec(name)
+            finally:
+                Shiboken2Finder.searching = False
+            if spec is None or spec.loader is None:
+                return spec
+            loader = spec.loader
+            exec_module = loader.exec_module
+            def exec_module_then_fix(module):
+                if module.__name__ != 'shiboken2':
+                    return exec_module(module)
+                try:
+                    exec_module(module)
+                finally:
+                    loader.exec_module = exec_module
+                if Shiboken2Finder in sys.meta_path:
+                    sys.meta_path.remove(Shiboken2Finder)
+                try:
+                    _natron_fix_shiboken_formatannotation()
+                except Exception:  # never fail the import of shiboken2 (and PySide2)
+                    import traceback
+                    print("Warning: could not work around shiboken2's inspect.formatannotation:", file=sys.stderr)
+                    traceback.print_exc()
+            try:
+                loader.exec_module = exec_module_then_fix
+            except (AttributeError, TypeError):  # a loader that can't be patched: import as is
+                pass
+            return spec
+
+    sys.meta_path.insert(0, Shiboken2Finder)
 )PY";
 
 namespace {
@@ -600,6 +656,12 @@ void
 fixShiboken2FormatAnnotation()
 {
     runShiboken2FormatAnnotationScript("_natron_fix_shiboken_formatannotation()\n");
+}
+
+void
+fixShiboken2FormatAnnotationOnImport()
+{
+    runShiboken2FormatAnnotationScript("_natron_fix_shiboken_formatannotation_on_import()\n");
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

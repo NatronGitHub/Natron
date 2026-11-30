@@ -481,3 +481,11 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# natron-python, which does not run Natron's Python initialization: a PySide call with an argument of
+# the wrong type raises TypeError (#2127)
+add_test(NAME natron_python.wrong_argument_type
+    COMMAND NatronPython "${CMAKE_CURRENT_SOURCE_DIR}/gui/natron_python_wrong_argument_type.py"
+        $<IF:$<BOOL:${NATRON_QT6}>,PySide6,PySide2>)
+set_tests_properties(natron_python.wrong_argument_type PROPERTIES
+    LABELS headless
+    TIMEOUT 120)

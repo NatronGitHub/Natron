@@ -90,6 +90,14 @@ std::string PyStringToStdString(PyObject* obj);
  **/
 void fixShiboken2FormatAnnotation();
 
+/**
+ * @brief The same as fixShiboken2FormatAnnotation() (only with Python >= 3.14), for an interpreter
+ * that has not imported shiboken2 yet (natron-python, #2127): it runs right after shiboken2 is
+ * imported, if it ever is. Nothing else changes: no module is imported, and nothing is printed.
+ * If the workaround fails, it prints a warning and the import of shiboken2 still succeeds.
+ **/
+void fixShiboken2FormatAnnotationOnImport();
+
 NATRON_PYTHON_NAMESPACE_EXIT
 
 NATRON_NAMESPACE_EXIT
