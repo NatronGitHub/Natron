@@ -19,7 +19,8 @@
 // What the Roto node renders, compared with the expected alpha:
 // - the feather ramp of a shape, outward and inward (#157);
 // - overlapping feathers (#147);
-// - the Mask input, with and without Bg input (#367).
+// - the Mask input, with and without Bg input (#367);
+// - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is
 // (1 - d / w)^2 (the feather patches interpolate 1 - d / w, and paintFeather() in Engine/RotoContext.cpp squares it).
@@ -104,20 +105,30 @@ private:
     ImagePtr _image;
 };
 
-// Renders the output of node at kTime, view 0 and scale 1, as an interactive render: a null image if the render
-// failed.
+// The RoD of node at kTime, view 0 and the scale of mipmapLevel: a null rectangle if the action failed
+RectD
+regionOfDefinition(const NodePtr& node,
+                   unsigned int mipmapLevel = 0)
+{
+    RectD rod;
+    bool isProjectFormat = false;
+    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), kTime, RenderScale::fromMipmapLevel(mipmapLevel), ViewIdx(0), &rod, &isProjectFormat);
+
+    return (stat == eStatusFailed) ? RectD() : rod;
+}
+
+// Renders the output of node over its RoD at kTime, view 0 and the scale of mipmapLevel, as an interactive render:
+// a null image if the render failed.
 ImagePtr
-renderFrame(const NodePtr& node)
+renderFrame(const NodePtr& node,
+            unsigned int mipmapLevel = 0)
 {
     EffectInstancePtr effect = node->getEffectInstance();
     const ViewIdx view(0);
-    const unsigned int mipmapLevel = 0;
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-    RectD rod;
-    bool isProjectFormat;
-    StatusEnum stat = effect->getRegionOfDefinition_public(node->getHashValue(), kTime, scale, view, &rod, &isProjectFormat);
+    const RectD rod = regionOfDefinition(node, mipmapLevel);
 
-    if ( (stat == eStatusFailed) || rod.isNull() ) {
+    if ( rod.isNull() ) {
         return ImagePtr();
     }
     const RectI renderWindow = rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) );
@@ -135,7 +146,7 @@ renderFrame(const NodePtr& node)
                                               false, // isDraft
                                               RenderStatsPtr() );
     FrameRequestMap request;
-    stat = EffectInstance::computeRequestPass(kTime, view, mipmapLevel, rod, node, request);
+    const StatusEnum stat = EffectInstance::computeRequestPass(kTime, view, mipmapLevel, rod, node, request);
     if (stat == eStatusFailed) {
         return ImagePtr();
     }
@@ -473,4 +484,56 @@ TEST_F(RotoRenderTest, MaskInputWithoutBg)
     EXPECT_EQ(1., alpha.at(300, 300)); // in the shape and in the mask
     EXPECT_EQ(0., alpha.at(150, 150)); // in the shape, not in the mask: transparent black
     EXPECT_EQ(0., alpha.firstChannelAt(150, 150));
+}
+
+// #2073: a RotoPaint node without shapes is a pass-through. Its RoD was the RoD of its input merged with the empty
+// RoD of its shapes, at the origin: after a Card3D whose RoD does not contain the origin, it was larger than the
+// image the node renders (its input's). The viewer does not draw the tiles that the image does not cover entirely,
+// which showed what was left in them, and that changed with the zoom (the mipmap level).
+TEST_F(RotoRenderTest, NoShapeAfterCard3D)
+{
+    if (!_havePlugins) {
+        return;
+    }
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.Card3D" }, "openfx-misc") ) {
+        return;
+    }
+    NodePtr constant = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(constant) );
+    NodePtr card = _nodes.create("net.sf.openfx.Card3D");
+    ASSERT_TRUE( bool(card) );
+    ASSERT_TRUE( card->connectInput(constant, 0) );
+    // the settings of the issue
+    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( card->getKnobByName("cardRotate") );
+    ASSERT_TRUE( bool(rotate) );
+    rotate->setValues(40., 40., 20., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    KnobDoublePtr uniformScale = std::dynamic_pointer_cast<KnobDouble>( card->getKnobByName("cardUniformScale") );
+    ASSERT_TRUE( bool(uniformScale) );
+    uniformScale->setValue(0.7);
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( bool(rotoPaint) );
+    ASSERT_TRUE( rotoPaint->connectInput(card, 0) );
+
+    const RectD cardRoD = regionOfDefinition(card);
+    ASSERT_FALSE( cardRoD.isNull() );
+    ASSERT_GT(cardRoD.x1, 0.); // the RoD does not contain the origin
+    ASSERT_GT(cardRoD.y1, 0.);
+    const RectD rod = regionOfDefinition(rotoPaint);
+    EXPECT_EQ(cardRoD.x1, rod.x1);
+    EXPECT_EQ(cardRoD.y1, rod.y1);
+    EXPECT_EQ(cardRoD.x2, rod.x2);
+    EXPECT_EQ(cardRoD.y2, rod.y2);
+
+    // full scale, and mipmap levels 1 and 2 (the zoomed-out viewer of the issue)
+    for (unsigned int mipmapLevel = 0; mipmapLevel <= 2; ++mipmapLevel) {
+        const RectI window = regionOfDefinition(rotoPaint, mipmapLevel).toPixelEnclosing( mipmapLevel, rotoPaint->getEffectInstance()->getAspectRatio(-1) );
+        const ImagePtr image = renderFrame(rotoPaint, mipmapLevel);
+        ASSERT_TRUE( bool(image) ) << "mipmap level " << mipmapLevel;
+        // the image covers what was asked for: the viewer would not draw a tile that it does not cover
+        EXPECT_TRUE( image->getBounds().contains(window) ) << "mipmap level " << mipmapLevel << ": bounds "
+                                                           << image->getBounds().x1 << ',' << image->getBounds().y1 << ' '
+                                                           << image->getBounds().x2 << ',' << image->getBounds().y2
+                                                           << ", window " << window.x1 << ',' << window.y1 << ' '
+                                                           << window.x2 << ',' << window.y2;
+    }
 }
