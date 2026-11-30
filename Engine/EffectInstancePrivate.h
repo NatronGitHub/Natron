@@ -180,8 +180,19 @@ public:
 public:
     EffectInstance* _publicInterface;
 
-    ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters
+private:
+    ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters,
+    ///through getTLSData() and getOrCreateTLSData() only
     std::shared_ptr<TLSHolder<EffectInstance::EffectTLSData> > tlsData;
+
+public:
+    /// The thread-local storage of this thread, or nullptr. Like getOrCreateTLSData(), sets up the tree of a
+    /// ParallelRenderArgsSetter of this thread first if it is pending (ParallelRenderArgsSetter::useTLSOf()).
+    EffectTLSDataPtr getTLSData() const;
+
+    /// The thread-local storage of this thread, created if there is none
+    EffectTLSDataPtr getOrCreateTLSData() const;
+
     mutable QReadWriteLock duringInteractActionMutex; //< protects duringInteractAction
     bool duringInteractAction; //< true when we're running inside an interact action
 

@@ -25,6 +25,7 @@
 
 #include "ParallelRenderArgs.h"
 
+#include <atomic>
 #include <cassert>
 #include <functional>
 #include <map>
@@ -32,6 +33,8 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include <QtCore/QDebug>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
@@ -725,6 +728,12 @@ getAllUpstreamNodesWithDependencies(const NodePtr& treeRoot,
 } // getAllUpstreamNodesWithDependencies
 
 
+thread_local ParallelRenderArgsSetter* ParallelRenderArgsSetter::tPendingTree = nullptr;
+
+namespace {
+std::atomic<unsigned long long> gNodesSetUpCount(0);
+}
+
 ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
                                                    ViewIdx view,
                                                    bool isRenderUserInteraction,
@@ -738,14 +747,122 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
                                                    bool draftMode,
                                                    const RenderStatsPtr& stats,
                                                    const FrameOrderRenderPtr& frameOrderRender,
-                                                   bool isFrameRender)
+                                                   bool isFrameRender,
+                                                   TreeSetupEnum treeSetup)
+    : _openGLLease()
+    , nodes()
+    , _time(time)
+    , _view(view)
+    , _isRenderUserInteraction(isRenderUserInteraction)
+    , _isSequential(isSequential)
+    , _abortInfo(abortInfo)
+    , _treeRoot(treeRoot)
+    , _textureIndex(textureIndex)
+    , _timeline(timeline)
+    , _activeRotoPaintNode(activeRotoPaintNode)
+    , _isAnalysis(isAnalysis)
+    , _draftMode(draftMode)
+    , _stats(stats)
+    , _frameOrderRender(frameOrderRender)
+    , _isFrameRender(isFrameRender)
+    , _doNanHandling( appPTR->getCurrentSettings()->isNaNHandlingEnabled() )
+    , _rootArgs()
+    , _ownerThread( std::this_thread::get_id() )
 {
     assert(treeRoot);
 
-    bool doNanHandling = appPTR->getCurrentSettings()->isNaNHandlingEnabled();
+    // The render args of the pending setter go below the ones of this setter
+    setUpPendingTree();
+
+    // getAllUpstreamNodesWithDependencies() reaches treeRoot once, and does not visit it if it is not created.
+    // A root with internal nodes (Roto, RotoPaint) or children (multi-instance) gives them render args with its own,
+    // which would miss the OpenGL context of the frame: set up its tree at once.
+    if ( (treeSetup == TreeSetupEnum::eTreeSetupWhenUsed) && treeRoot->isNodeCreated() &&
+         !treeRoot->getRotoContext() && !treeRoot->isMultiInstance() ) {
+        setUpNode(treeRoot, 1, false);
+        _rootArgs = treeRoot->getEffectInstance()->getParallelRenderArgsTLS();
+        assert(_rootArgs);
+        tPendingTree = this;
+    } else {
+        setUpTree();
+    }
+}
+
+void
+ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
+                                    int visitsCount,
+                                    bool upstreamNeedsOpenGL)
+{
+    gNodesSetUpCount.fetch_add(1, std::memory_order_relaxed);
+
+    EffectInstancePtr liveInstance = node->getEffectInstance();
+    assert(liveInstance);
+    const OpenGLFrameLease* glLease = _openGLLease.get();
+    bool duringPaintStrokeCreation = _activeRotoPaintNode && node->isDuringPaintStrokeCreation();
+    RenderSafetyEnum safety = node->getCurrentRenderThreadSafety();
+    PluginOpenGLRenderSupport glSupport = node->getCurrentOpenGLRenderSupport();
+    NodesList rotoPaintNodes;
+    RotoContextPtr roto = node->getRotoContext();
+    if (roto) {
+        roto->getRotoPaintTreeNodes(&rotoPaintNodes);
+    }
+
+    {
+        U64 nodeHash = node->getHashValue();
+        liveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash,
+                                               _abortInfo, _treeRoot, visitsCount, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, duringPaintStrokeCreation, rotoPaintNodes, safety, glSupport, _doNanHandling, _draftMode, _stats);
+        // only once its render args are pushed: the destructor pops them (if setting them failed, it would pop those
+        // of an outer setter)
+        nodes.push_back(node);
+        if (_frameOrderRender) {
+            liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
+        }
+        liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = upstreamNeedsOpenGL;
+    }
+    for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
+        U64 nodeHash = (*it2)->getHashValue();
+
+        // For rotopaint nodes, since the tree internally is always the same for all renders (it doesn't depend where the viewer is connected) the visits count is the  number of output nodes
+        NodesWList outputs;
+        (*it2)->getOutputs_mt_safe(outputs);
+        int visitsCounter = (int)outputs.size();
+
+        (*it2)->getEffectInstance()->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, visitsCounter, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, _activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(), _doNanHandling, _draftMode, _stats);
+        if (_frameOrderRender) {
+            (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
+        }
+    }
+
+    if ( node->isMultiInstance() ) {
+        ///If the node has children, set the thread-local storage on them too, even if they do not render, it can be useful for expressions
+        ///on parameters.
+        NodesList children;
+        node->getChildrenMultiInstance(&children);
+        for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
+            U64 nodeHash = (*it2)->getHashValue();
+
+            assert(*it2);
+            EffectInstancePtr childLiveInstance = (*it2)->getEffectInstance();
+            assert(childLiveInstance);
+            RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
+            PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
+            childLiveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, 1, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, false, NodesList(), childSafety, childGlSupport, _doNanHandling, _draftMode, _stats);
+        }
+    }
+} // ParallelRenderArgsSetter::setUpNode
+
+void
+ParallelRenderArgsSetter::setUpTree()
+{
+    assert( !_rootArgs || (std::this_thread::get_id() == _ownerThread) );
+    // first: setting the render args uses the thread-local storage of the effects. A set-up that fails is not retried
+    // (see useTLSOf()).
+    if (tPendingTree == this) {
+        tPendingTree = nullptr;
+    }
 
     FindDependenciesMap dependenciesMap;
-    getAllUpstreamNodesWithDependencies(treeRoot, dependenciesMap);
+    getAllUpstreamNodesWithDependencies(_treeRoot, dependenciesMap);
 
     // The OpenGL context of the frame, for its whole render, taken now, before any render lock (#1984), only if a node
     // of the tree will render with OpenGL, so that the frames that render on the CPU are never capped by the number
@@ -767,7 +884,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
                        ( (glSupport == ePluginOpenGLRenderSupportYes) && (it->second.visitCounter <= 1) &&
                          !it->first->isForceCachingEnabled() );
     }
-    _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, isFrameRender, abortInfo);
+    _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, _isFrameRender, _abortInfo);
     const OpenGLFrameLease* glLease = _openGLLease.get();
 
     // The nodes with a plug-in that needs OpenGL upstream of them: they render their tiles and their thread functions
@@ -794,74 +911,72 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
         }
     }
 
+    // the root of a setter created with eTreeSetupWhenUsed has its render args already: complete them
+    if (_rootArgs) {
+        _rootArgs->openGLLease = glLease;
+        _rootArgs->upstreamNeedsOpenGL = upstreamNeedsOpenGL[_treeRoot.get()];
+    }
 
     for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
-
-        const NodePtr& node = it->first;
-        nodes.push_back(node);
-
-        EffectInstancePtr liveInstance = node->getEffectInstance();
-        assert(liveInstance);
-        bool duringPaintStrokeCreation = activeRotoPaintNode && node->isDuringPaintStrokeCreation();
-        RenderSafetyEnum safety = node->getCurrentRenderThreadSafety();
-        PluginOpenGLRenderSupport glSupport = node->getCurrentOpenGLRenderSupport();
-        NodesList rotoPaintNodes;
-        RotoContextPtr roto = node->getRotoContext();
-        if (roto) {
-            roto->getRotoPaintTreeNodes(&rotoPaintNodes);
+        if ( _rootArgs && (it->first == _treeRoot) ) {
+            continue;
         }
-
-        {
-            U64 nodeHash = node->getHashValue();
-            liveInstance->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,
-                                                   abortInfo, treeRoot, it->second.visitCounter, NodeFrameRequestPtr(), glLease,  textureIndex, timeline, isAnalysis, duringPaintStrokeCreation, rotoPaintNodes, safety, glSupport, doNanHandling, draftMode, stats);
-            if (frameOrderRender) {
-                liveInstance->getParallelRenderArgsTLS()->frameOrderRender = frameOrderRender;
-            }
-            liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = upstreamNeedsOpenGL[node.get()];
-        }
-        for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
-            U64 nodeHash = (*it2)->getHashValue();
-
-            // For rotopaint nodes, since the tree internally is always the same for all renders (it doesn't depend where the viewer is connected) the visits count is the  number of output nodes
-            NodesWList outputs;
-            (*it2)->getOutputs_mt_safe(outputs);
-            int visitsCounter = (int)outputs.size();
-
-            (*it2)->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, visitsCounter, NodeFrameRequestPtr(), glLease, textureIndex, timeline, isAnalysis, activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(),doNanHandling, draftMode, stats);
-            if (frameOrderRender) {
-                (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = frameOrderRender;
-            }
-        }
-
-        if ( node->isMultiInstance() ) {
-            ///If the node has children, set the thread-local storage on them too, even if they do not render, it can be useful for expressions
-            ///on parameters.
-            NodesList children;
-            node->getChildrenMultiInstance(&children);
-            for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
-                U64 nodeHash = (*it2)->getHashValue();
-
-                assert(*it2);
-                EffectInstancePtr childLiveInstance = (*it2)->getEffectInstance();
-                assert(childLiveInstance);
-                RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
-                PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
-                childLiveInstance->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash, abortInfo, treeRoot, 1, NodeFrameRequestPtr(), glLease, textureIndex, timeline, isAnalysis, false, NodesList(), childSafety, childGlSupport, doNanHandling, draftMode, stats);
-            }
-        }
-
-
-        /* NodeGroup* isGrp = node->isEffectGroup();
-           if (isGrp) {
-             isGrp->setParallelRenderArgs(time, view, isRenderUserInteraction, isSequential, canAbort,  renderAge, treeRoot, request, textureIndex, timeline, activeRotoPaintNode, isAnalysis, draftMode,stats);
-           }*/
+        setUpNode(it->first, it->second.visitCounter, upstreamNeedsOpenGL[it->first.get()]);
     }
+} // ParallelRenderArgsSetter::setUpTree
+
+// static
+void
+ParallelRenderArgsSetter::useTLSOf(const EffectInstance* effect)
+{
+    ParallelRenderArgsSetter* pending = tPendingTree;
+
+    if ( pending && ( effect != pending->_treeRoot->getEffectInstance().get() ) ) {
+        setUpTreeNoThrow(pending);
+    }
+}
+
+// static
+void
+ParallelRenderArgsSetter::setUpPendingTree()
+{
+    ParallelRenderArgsSetter* pending = tPendingTree;
+
+    if (pending) {
+        setUpTreeNoThrow(pending);
+    }
+}
+
+// static
+void
+ParallelRenderArgsSetter::setUpTreeNoThrow(ParallelRenderArgsSetter* pending) noexcept
+{
+    // called from the accessors of the thread-local storage, inside OFX suite functions (an exception must not unwind
+    // through the plug-in) and destructors: the nodes not set up keep no render args, as outside any setter
+    try {
+        pending->setUpTree();
+    } catch (const std::exception& e) {
+        qDebug() << "ParallelRenderArgsSetter: setting up the render args of the tree"
+                 << "failed:" << e.what();
+    } catch (...) {
+        qDebug() << "ParallelRenderArgsSetter: setting up the render args of the tree"
+                 << "failed";
+    }
+}
+
+// static
+unsigned long long
+ParallelRenderArgsSetter::getNodesSetUpCount()
+{
+    return gNodesSetUpCount.load(std::memory_order_relaxed);
 }
 
 void
 ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
 {
+    if (tPendingTree == this) {
+        setUpTree();
+    }
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         {
             FrameRequestMap::const_iterator foundRequest = request.find(*it);
@@ -900,6 +1015,10 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
 
 ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
 {
+    assert( !_rootArgs || (std::this_thread::get_id() == _ownerThread) );
+    if (tPendingTree == this) {
+        tPendingTree = nullptr;
+    }
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         if ( !(*it) || !(*it)->getEffectInstance() ) {
             continue;

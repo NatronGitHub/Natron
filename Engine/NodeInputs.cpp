@@ -1756,7 +1756,8 @@ Node::onInputChanged(int inputNb,
         ///Exception for the Rotopaint node which needs to setup its own graph internally
 
         /**
-         * The plug-in might call getImage, set a valid thread storage on the tree.
+         * The plug-in might call getImage, set a valid thread storage on the tree. On the tree upstream of this node
+         * only if the action looks upstream: connecting the nodes of a chain one at a time would be quadratic (#1845).
          **/
         double time = getApp()->getTimeLine()->currentFrame();
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
@@ -1777,7 +1778,10 @@ Node::onInputChanged(int inputNb,
                                                   NodePtr(),
                                                   false,
                                                   false,
-                                                  RenderStatsPtr() );
+                                                  RenderStatsPtr(),
+                                                  FrameOrderRenderPtr(),
+                                                  false, // isFrameRender
+                                                  ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
 
 
         ///Don't do clip preferences while loading a project, they will be refreshed globally once the project is loaded.

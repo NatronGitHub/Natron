@@ -58,8 +58,11 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OutputEffectInstance.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/RectD.h"
 #include "Engine/ThreadPool.h"
+#include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -132,11 +135,10 @@ createChainNode(const char* pluginID)
 // net.natron.test.Generator -> length x filter (net.natron.test.MultiPAR, or another plug-in) -> DiskCache
 //
 // The generator and the filters are created and connected as one node tree, as when nodes are pasted
-// or a PyPlug is created: connecting them one at a time runs the "input changed" action of each new
-// filter with render args on the whole chain upstream of it, which is quadratic in the length of the
-// chain (5000 filters took 161 s on Linux CI). Their hashes are computed once for the whole chain when the
-// tree is complete (#1847), then their input-related data. The output is connected as usual, with the chain
-// upstream of it.
+// or a PyPlug is created: their hashes are computed once for the whole chain when the tree is complete
+// (#1847), then their input-related data. Connecting them one at a time also works, see
+// ConnectingAChainIsLinear (the render args of the chain upstream of each new filter made it quadratic,
+// #1845). The output is connected as usual, with the chain upstream of it.
 struct DeepChain
 {
     std::vector<NodePtr> nodes; // from the generator to the output
@@ -667,6 +669,94 @@ TEST(DeepGraphRender, RenderTimeIsLinear)
                                         << " s, and " << longLength << " filters " << longTime << " s";
     std::cerr << "DeepGraphRender: rendering " << shortLength << " filters took " << shortTime << " s, and "
               << longLength << " filters " << longTime << " s" << std::endl;
+}
+
+// Connecting the nodes of a chain one at a time, as a script or the user does, gives render args to O(1) nodes per
+// connection: the "input changed" action of each new filter got render args on the whole chain upstream of it, so that
+// building a chain of n filters was quadratic (4000 filters took 43 s on macOS arm64, #1845). The render args are
+// counted, not timed, so that a slow machine can't make the test fail.
+TEST(DeepGraphRender, ConnectingAChainIsLinear)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int shortLength = 100;
+    const int longLength = 10 * shortLength;
+
+    // the nodes that got render args while length filters were connected one at a time after a generator
+    const auto renderArgsOfConnections = [](int length) {
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        NatronTest::NodeScope scope;
+        NodePtr previous = scope.add( createChainNode(kNatronTestPluginGenerator) );
+        EXPECT_TRUE( bool(previous) );
+        unsigned long long count = 0;
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        for (int i = 0; previous && i < length; ++i) {
+            NodePtr filter = scope.add( createChainNode(kNatronTestPluginMultiPAR) );
+            EXPECT_TRUE( bool(filter) );
+            if (!filter) {
+                break;
+            }
+            const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+            EXPECT_TRUE( project->connectNodes(0, previous, filter) );
+            count += ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+            previous = filter;
+        }
+        std::cerr << "DeepGraphRender: creating and connecting " << length << " filters took "
+                  << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s, "
+                  << count << " nodes got render args" << std::endl;
+
+        return count;
+    };
+    const unsigned long long shortCount = renderArgsOfConnections(shortLength);
+    const unsigned long long longCount = renderArgsOfConnections(longLength);
+    EXPECT_GT(shortCount, 0ULL);
+    // 10 times more if linear, 100 times if quadratic (measured: 1 node per connection; 5150 and 501500 nodes when
+    // the whole chain upstream got render args)
+    EXPECT_LE(longCount, 20 * shortCount) << shortLength << " connections gave render args to " << shortCount
+                                          << " nodes, " << longLength << " connections to " << longCount;
+}
+
+// The "input changed" action of an effect that looks upstream (it reads the frame rate and the region of definition of
+// its Source, as writers do) still gets the render args of the whole tree (#1845): reading its input (the frame rate
+// first) sets up the tree, once, and the action gets the region of the input. "setFromSource" is off, so that the
+// action sets no parameter: a parameter change sets up the tree on its own (#2185), and would hide a missed set-up.
+TEST(DeepGraphRender, ConnectingAnEffectThatLooksUpstreamSetsUpTheTree)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int length = 20;
+    DeepChain chain(length);
+    ASSERT_TRUE( chain.isValid() );
+    NatronTest::NodeScope scope;
+    const NodePtr effect = scope.add( createChainNode(projectLoadID) );
+    ASSERT_TRUE( bool(effect) );
+    KnobBoolPtr setFromSource = std::dynamic_pointer_cast<KnobBool>( effect->getKnobByName("setFromSource") );
+    ASSERT_TRUE( bool(setFromSource) );
+    setFromSource->setValue(false);
+
+    // the region of definition of the input of the effect
+    const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
+    RectD inputRoD;
+    ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), effect->getApp()->getTimeLine()->currentFrame(),
+                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+    ASSERT_FALSE( inputRoD.isNull() );
+
+    const int rodBefore = NatronTestPlugin::counter("ProjectLoad.rod");
+    const int rodWidthBefore = NatronTestPlugin::counter("ProjectLoad.rodWidth");
+    const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+    ASSERT_TRUE( effect->getApp()->getProject()->connectNodes(0, chain.lastFilter(), effect) );
+    const unsigned long long count = ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+    // the action got the region of definition of its input
+    EXPECT_EQ( rodBefore + 1, NatronTestPlugin::counter("ProjectLoad.rod") );
+    EXPECT_EQ( rodWidthBefore + (int)(inputRoD.width() + 0.5), NatronTestPlugin::counter("ProjectLoad.rodWidth") );
+    // the effect, the filters and the generator, once each (the DiskCache node at the end of the chain is not
+    // upstream); 1 if no read of the input set up the tree
+    EXPECT_EQ(length + 2, (int)count);
 }
 
 // The region of definition and the frame range of a Dot (and of the other effects that use the default
