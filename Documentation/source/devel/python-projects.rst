@@ -189,7 +189,8 @@ These losses are known, each tracked by an issue:
 - A PyPlug instance gets the parameter definitions (help, menu entries, ranges, user parameters) of
   the installed PyPlug, not those saved with it
   (`#2014 <https://github.com/NatronGitHub/Natron/issues/2014>`_).
-- Parameter values that a plug-in set rather than the user, e.g. a mask channel
+- A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
+  Reformat node, which follows its format
   (`#2017 <https://github.com/NatronGitHub/Natron/issues/2017>`_).
 - Roto: the centers of the shapes and strokes, and their control-point curves
   (`#2015 <https://github.com/NatronGitHub/Natron/issues/2015>`_).

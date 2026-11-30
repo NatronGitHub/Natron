@@ -84,6 +84,46 @@ knobOf(const std::string& nodeName,
 }
 } // anonymous namespace
 
+// The value of a parameter that an .ntp saves although it is its default, because of the disabled state that a
+// plug-in gives it: the plug-in may set it again from other values when the project loads. A Python project didn't
+// write it (#2017).
+TEST(ProjectPythonRoundTrip, ValuesThatTheNtpSavesAreWritten)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(merge);
+    KnobIPtr mix = merge->getKnobByName("mix");
+    ASSERT_TRUE(mix);
+    mix->setEnabled(0, false);
+    ASSERT_FALSE( mix->hasModifications() );
+    ASSERT_TRUE( mix->hasModificationsForSerialization() ); // the .ntp saves it
+    mix.reset();
+    merge.reset();
+
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Values.py"), &savedPath, eProjectFileFormatPython ) );
+    const QString script = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Values.py") ) );
+    ASSERT_FALSE( script.isEmpty() );
+    // the lines of a parameter, up to its "del param"
+    auto paramLines = [&script](const char* paramName) {
+        const QString start = QString::fromUtf8("lastNode.getParam(\"%1\")").arg( QString::fromUtf8(paramName) );
+        const int begin = script.indexOf(start);
+        const int end = (begin < 0) ? -1 : script.indexOf(QString::fromUtf8("del param"), begin);
+
+        return (end < 0) ? QString() : script.mid(begin, end - begin);
+    };
+    EXPECT_TRUE( paramLines("mix").contains( QString::fromUtf8("param.setValue(") ) ) << script.toStdString();
+}
+
 // The visible and enabled state that a plug-in gives a parameter of its own (here set as the plug-in does), which
 // an .ntp restores: a Python project wrote it only for the user parameters (#2006).
 TEST(ProjectPythonRoundTrip, VisibleAndEnabledStateAreKept)

@@ -1966,26 +1966,27 @@ exportKnobValues(int indentLevel,
         return false;
     }
 
-    EffectInstance* holderIsEffect = dynamic_cast<EffectInstance*>( knob->getHolder() );
-
-    if (isChoice && holderIsEffect) {
-        //Do not serialize mask channel selector if the mask is not enabled
-        int maskInputNb = holderIsEffect->getNode()->isMaskChannelKnob(isChoice);
-        if (maskInputNb != -1) {
-            if ( !holderIsEffect->getNode()->isMaskEnabled(maskInputNb) ) {
-                return false;
-            }
-        }
-    }
-
     // No value to restore (Python's ButtonParam and SeparatorParam have no setValue()): only their visibility and enabled state
     const bool hasValue = !dynamic_cast<KnobButton*>( knob.get() ) && !dynamic_cast<KnobSeparator*>( knob.get() );
     // (all the other callers pass indentLevel 1)
     int innerIdent = mustDefineParam ? indentLevel + 1 : indentLevel;
-    const KnobHelper* knobHelper = dynamic_cast<const KnobHelper*>( knob.get() );
-    // The state of a project parameter comes from Natron (e.g. GPU Rendering from the preferences, which the .ntp
-    // keeps by mistake, #2005)
+    // The values that an .ntp file saves: every dimension of a parameter with hasModificationsForSerialization()
+    // (NodeSerialization), which also counts a default that an .ntp file restored (e.g. the center of a Roto node,
+    // set from the project format when it was created) and the visible and enabled state: a value equal to the
+    // default, set by the plug-in with that state, is saved too, as is the channel of a mask that is not
+    // connected (#2017)
+    // The enabled state of a project parameter comes from Natron (e.g. GPU Rendering from the preferences, which the
+    // .ntp keeps by mistake, #2005): its value is written only if it or its default changed.
     const bool isProjectKnob = dynamic_cast<Project*>( knob->getHolder() ) != 0;
+    bool projectKnobChanged = false;
+    if (isProjectKnob) {
+        const KnobHelper* helper = dynamic_cast<const KnobHelper*>( knob.get() );
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
+        }
+    }
+    const bool savedInNtp = (exportedValues == eExportedValuesAll) ||
+                            ( isProjectKnob ? projectKnobChanged : knob->hasModificationsForSerialization() );
     // Before the first line of the parameter: defines param
     auto defineParam = [&]() {
         if (!hasExportedValue) {
@@ -2090,9 +2091,7 @@ exportKnobValues(int indentLevel,
                 }
             }
 
-            // Also a value equal to a default that an .ntp file restored (KnobSerialization), which a new node
-            // doesn't have (e.g. the center of a Roto node, set from the project format when it was created)
-            if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && ( (exportedValues == eExportedValuesAll) || knob->hasModifications(i) || ( knobHelper && knobHelper->hasDefaultValueChanged(i) ) ) ) {
+            if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && savedInNtp ) {
                 defineParam();
 
                 if (isGrp) {
@@ -2128,7 +2127,7 @@ exportKnobValues(int indentLevel,
                     QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + vStr + QString::fromUtf8(")") );
                 }
-            } // if ((!curve || curve->getKeyFramesCount() == 0) && knob->hasModifications(i)) {
+            } // if (hasValue && (!curve || curve->getKeyFramesCount() == 0) && savedInNtp)
         } // if (isParametric) {
     } // for (int i = 0; i < (*it2)->getDimension(); ++i)
 
