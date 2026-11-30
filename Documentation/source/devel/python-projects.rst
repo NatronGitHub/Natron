@@ -177,7 +177,8 @@ These losses are known, each tracked by an issue:
   (`#2016 <https://github.com/NatronGitHub/Natron/issues/2016>`_).
 - The current frame: a Python project opens at frame 1
   (`#2012 <https://github.com/NatronGitHub/Natron/issues/2012>`_).
-- The visibility and enabled state that a plug-in gives its parameters
+- The visibility and enabled state that some plug-ins give their parameters again when the project
+  loads, e.g. a Read's decoder, which reads its file again once the script has run
   (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_), and the order of the pages of a
   node without user pages (`#2018 <https://github.com/NatronGitHub/Natron/issues/2018>`_).
 - The parameters that a Read node's decoder sets from its file (frame range, premultiplication,

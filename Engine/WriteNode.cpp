@@ -303,6 +303,25 @@ WriteNode::~WriteNode()
 {
 }
 
+bool
+WriteNode::isEncoderKnob(const KnobI* knob) const
+{
+    if (!knob) {
+        return false;
+    }
+    for (std::list<KnobIWPtr>::const_iterator it = _imp->writeNodeKnobs.begin(); it != _imp->writeNodeKnobs.end(); ++it) {
+        if (it->lock().get() == knob) {
+            return false;
+        }
+    }
+    // the generic pages of every node (Node::initializeKnobs(), identified by their label as in
+    // Node::getOrCreateMainPage())
+    const KnobPagePtr page = knob->getTopLevelPage();
+    const std::string pageLabel = page ? page->getLabel() : std::string();
+
+    return (pageLabel != NATRON_PARAMETER_PAGE_NAME_EXTRA) && (pageLabel != NATRON_PARAMETER_PAGE_NAME_INFO);
+}
+
 NodePtr
 WriteNode::getEmbeddedWriter() const
 {
