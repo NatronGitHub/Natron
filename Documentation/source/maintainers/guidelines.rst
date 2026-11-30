@@ -299,12 +299,15 @@ openfx-io, openfx-misc, openfx-arena, openfx-gmic and osmesa-install. They
 were agreed on 2026-11-30, and the mechanism is
 `#2156 <https://github.com/NatronGitHub/Natron/issues/2156>`_.
 
-- **Until #2156 lands,** every repository keeps its current weekly runs and
+- **Status:** Natron follows these rules (its workflows, the
+  ``sdk_release.sh`` script and the reusable ``weekly_release.yml``: see
+  :doc:`github-builds`). Each other repository switches when it calls
+  ``weekly_release.yml``; until then it keeps its current weekly runs and
   artifacts: a weekly run is skipped only if the default branch's head is
   the commit that the last scheduled run tested, and never for jobs that
-  build against a moving upstream or use a rolling toolchain; Natron's and openfx-gmic's weekly runs are never
-  skipped; artifacts are kept at least 14 days. A repository switches once
-  the shared workflow and the SDK archives are published.
+  build against a moving upstream or use a rolling toolchain;
+  openfx-gmic's weekly runs are never skipped; artifacts are kept at least
+  14 days.
 - **When:** scheduled runs are weekly, never nightly. The plug-in
   repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday, so
   that Natron's weekly packages use Saturday's plug-in builds. On top of that
