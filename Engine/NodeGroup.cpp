@@ -1983,16 +1983,28 @@ exportKnobValues(int indentLevel,
     // (all the other callers pass indentLevel 1)
     int innerIdent = mustDefineParam ? indentLevel + 1 : indentLevel;
     const KnobHelper* knobHelper = dynamic_cast<const KnobHelper*>( knob.get() );
+    // The state of a project parameter comes from Natron (e.g. GPU Rendering from the preferences, which the .ntp
+    // keeps by mistake, #2005)
+    const bool isProjectKnob = dynamic_cast<Project*>( knob->getHolder() ) != 0;
+    // Before the first line of the parameter: defines param
+    auto defineParam = [&]() {
+        if (!hasExportedValue) {
+            hasExportedValue = true;
+            if (mustDefineParam) {
+                WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
+            }
+        }
+    };
+    // A line of the parameter
+    auto writeParamLine = [&](const QString& line) {
+        defineParam();
+        WRITE_INDENT(innerIdent); WRITE_STRING(line);
+    };
 
     for (int i = 0; i < knob->getDimension(); ++i) {
         if (isParametric) {
-            if (!hasExportedValue) {
-                hasExportedValue = true;
-                if (mustDefineParam) {
-                    WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                }
-            }
+            defineParam();
             CurvePtr curve = isParametric->getParametricCurve(i);
             double r, g, b;
             isParametric->getCurveColor(i, &r, &g, &b);
@@ -2023,13 +2035,7 @@ exportKnobValues(int indentLevel,
                 KeyFrameSet keys = curve->getKeyFrames_mt_safe();
 
                 if ( !keys.empty() ) {
-                    if (!hasExportedValue) {
-                        hasExportedValue = true;
-                        if (mustDefineParam) {
-                            WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                        }
-                    }
+                    defineParam();
                 }
 
                 // the keyframes whose derivatives differ from the computed ones get theirs explicitly
@@ -2087,13 +2093,7 @@ exportKnobValues(int indentLevel,
             // Also a value equal to a default that an .ntp file restored (KnobSerialization), which a new node
             // doesn't have (e.g. the center of a Roto node, set from the project format when it was created)
             if ( hasValue && ( !curve || (curve->getKeyFramesCount() == 0) ) && ( (exportedValues == eExportedValuesAll) || knob->hasModifications(i) || ( knobHelper && knobHelper->hasDefaultValueChanged(i) ) ) ) {
-                if (!hasExportedValue) {
-                    hasExportedValue = true;
-                    if (mustDefineParam) {
-                        WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                    }
-                }
+                defineParam();
 
                 if (isGrp) {
                     int v = std::min( 1., std::max( 0., std::floor(isGrp->getValue(i, ViewIdx(0), true) + 0.5) ) );
@@ -2132,77 +2132,36 @@ exportKnobValues(int indentLevel,
         } // if (isParametric) {
     } // for (int i = 0; i < (*it2)->getDimension(); ++i)
 
-    bool isSecretByDefault = knob->getDefaultIsSecret();
+    // The visible and enabled state, as an .ntp file saves and restores it (KnobSerialization, Node::loadKnob()): for
+    // every parameter that it saves, also a state equal to the default. A plug-in sets the state of its parameters from
+    // their values (in its instanceChanged action), which it doesn't do for the values that the script sets while the
+    // project loads (#2006). The encoder of a Write node, which gets its file name after its creation, does not
+    // update the state of its parameters for it while the script runs (e.g. WriteOIIO hides the EXR options), and
+    // the .ntp loader restores the state of the parameters of the Write node after the encoder is created: every
+    // parameter of the encoder (WriteNode::isEncoderKnob(), not the Write node's own ones) gets its state.
+    // Not the project parameters, whose state comes from Natron (see above). A user parameter gets its default
+    // state, which its creation by the script doesn't set, and the state that differs from it.
+    const bool isSecretByDefault = knob->getDefaultIsSecret();
+    const bool isSecret = knob->getIsSecret();
+    const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
+    const bool isEncoderKnob = isWriteNode && isWriteNode->isEncoderKnob( knob.get() );
+    const bool hasState = knob->isUserKnob() || !isProjectKnob;
+    const bool writeAllState = !knob->isUserKnob() && !isProjectKnob && ( knob->hasModificationsForSerialization() || isEncoderKnob );
     if (knob->isUserKnob() && isSecretByDefault) {
-        if (!hasExportedValue) {
-            hasExportedValue = true;
-            if (mustDefineParam) {
-                WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-            }
-        }
-
-        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setVisibleByDefault(False)") );
+        writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
     }
-
-    if ( knob->isUserKnob() ) {
-        bool isSecret = knob->getIsSecret();
-        if (isSecret != isSecretByDefault) {
-            if (!hasExportedValue) {
-                hasExportedValue = true;
-                if (mustDefineParam) {
-                    WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                }
-            }
-
-            QString str = QString::fromUtf8("param.setVisible(");
-            if (isSecret) {
-                str += QString::fromUtf8("False");
-            } else {
-                str += QString::fromUtf8("True");
-            }
-            str += QString::fromUtf8(")");
-            WRITE_INDENT(innerIdent); WRITE_STRING(str);
+    if ( hasState && ( writeAllState || (isSecret != isSecretByDefault) ) ) {
+        writeParamLine( QString::fromUtf8(isSecret ? "param.setVisible(False)" : "param.setVisible(True)") );
+    }
+    if ( knob->isUserKnob() && !knob->isDefaultEnabled(0) ) {
+        writeParamLine( QString::fromUtf8("param.setEnabledByDefault(False)") );
+    }
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        const bool isEnabled = knob->isEnabled(i);
+        if ( hasState && ( writeAllState || ( isEnabled != knob->isDefaultEnabled(i) ) ) ) {
+            writeParamLine( QString::fromUtf8(isEnabled ? "param.setEnabled(True, " : "param.setEnabled(False, ") + NUM_INT(i) + QLatin1Char(')') );
         }
-
-        bool enabledByDefault = knob->isDefaultEnabled(0);
-        if (!enabledByDefault) {
-            if (!hasExportedValue) {
-                hasExportedValue = true;
-                if (mustDefineParam) {
-                    WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                }
-            }
-
-            WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setEnabledByDefault(False)") );
-        }
-
-        for (int i = 0; i < knob->getDimension(); ++i) {
-            bool isEnabled = knob->isEnabled(i);
-            if (isEnabled != enabledByDefault) {
-                if (!hasExportedValue) {
-                    hasExportedValue = true;
-                    if (mustDefineParam) {
-                        WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramFullName);
-                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if param is not None:") );
-                    }
-                }
-
-                QString str = QString::fromUtf8("param.setEnabled(");
-                if (isEnabled) {
-                    str += QString::fromUtf8("True");
-                } else {
-                    str += QString::fromUtf8("False");
-                }
-                str += QString::fromUtf8(", ");
-                str += NUM_INT(i);
-                str += QLatin1Char(')');
-                WRITE_INDENT(innerIdent); WRITE_STRING(str);
-            }
-        }
-    } // isuserknob
+    }
 
     if (mustDefineParam && hasExportedValue) {
         WRITE_INDENT(innerIdent); WRITE_STRING("del param");

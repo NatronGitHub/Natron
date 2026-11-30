@@ -85,6 +85,10 @@ public:
 
     void setEmbeddedWriter(const NodePtr& node);
 
+    // Whether knob, a parameter of this node, comes from the encoder: not one of this node's own (Encoder, Frame
+    // Increment, Read Back...) nor one of the generic pages of every node (Node, with the Python callbacks, and Info)
+    bool isEncoderKnob(const KnobI* knob) const;
+
     static bool isVideoWriter(const std::string& pluginID);
     
     virtual bool isWriter() const OVERRIDE FINAL WARN_UNUSED_RETURN;

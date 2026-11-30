@@ -1,0 +1,246 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// Regression tests: what a project saved as Python (App.saveProjectAsPython(), Project::exportToPython()) keeps of
+// the parameters of its nodes, compared with the .ntp format, each test with its issue. The weekly .ntp → .py →
+// .ntp check on Natron-Tests (Tests/gui/run_ntp_python_roundtrip_test.py) compares whole projects; these tests
+// check each case with the openfx-misc plug-ins only.
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <string>
+
+#include <QtCore/QTemporaryDir>
+
+#include <gtest/gtest.h>
+
+#include <ofxImageEffect.h>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/Project.h"
+#include "Engine/WriteNode.h"
+
+#include "TestUtils.h"
+
+NATRON_NAMESPACE_USING
+
+namespace {
+// Saves the project of the top-level app in dir as fileName, in format, and loads it
+bool
+saveAndLoad(const QString& dir,
+            const char* fileName,
+            ProjectFileFormatEnum format)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    QString savedPath;
+
+    return project->saveProject( dir, QString::fromUtf8(fileName), &savedPath, format ) &&
+           project->loadProject( dir, QString::fromUtf8(fileName) );
+}
+
+// The project formats, the Python one last
+const struct
+{
+    ProjectFileFormatEnum format;
+    const char* fileName;
+} kFormats[] = {
+    { eProjectFileFormatText, "RoundTrip.ntp" },
+    { eProjectFileFormatPython, "RoundTrip.py" },
+};
+
+KnobIPtr
+knobOf(const std::string& nodeName,
+       const char* knobName)
+{
+    NodePtr node = appPTR->getTopLevelInstance()->getProject()->getNodeByName(nodeName);
+
+    return node ? node->getKnobByName(knobName) : KnobIPtr();
+}
+} // anonymous namespace
+
+// The visible and enabled state that a plug-in gives a parameter of its own (here set as the plug-in does), which
+// an .ntp restores: a Python project wrote it only for the user parameters (#2006).
+TEST(ProjectPythonRoundTrip, VisibleAndEnabledStateAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(merge);
+        KnobIPtr mix = merge->getKnobByName("mix");
+        KnobIPtr operation = merge->getKnobByName("operation");
+        ASSERT_TRUE(mix && operation);
+        ASSERT_TRUE( mix->isDefaultEnabled(0) && !mix->getDefaultIsSecret() );
+        ASSERT_TRUE( operation->isDefaultEnabled(0) && !operation->getDefaultIsSecret() );
+        mix->setEnabled(0, false);
+        operation->setSecret(true);
+        mix.reset();
+        operation.reset();
+        const std::string name = merge->getScriptName();
+        merge.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        mix = knobOf(name, "mix");
+        operation = knobOf(name, "operation");
+        ASSERT_TRUE(mix && operation);
+        EXPECT_FALSE( mix->isEnabled(0) );
+        EXPECT_FALSE( mix->getIsSecret() );
+        EXPECT_TRUE( operation->getIsSecret() );
+        EXPECT_TRUE( operation->isEnabled(0) );
+    }
+}
+
+// The parameters that a Write's encoder shows for its file (WriteOIIO: the EXR options): while a Python project
+// created the Write, the encoder didn't get the action for its file name, and kept the parameters that it shows
+// for no file (#2006).
+TEST(ProjectPythonRoundTrip, WriteShowsTheParametersOfItsFile)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const exrOptions[] = { "lineOrder", "textureFormat", "viewsSelector" };
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        AppInstancePtr app = appPTR->getTopLevelInstance();
+        CreateNodeArgs args( PLUGINID_NATRON_WRITE, app->getProject() );
+        args.addParamDefaultValue<std::string>(kOfxImageEffectFileParamName, dir.toStdString() + "planes.exr");
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        NodePtr write = app->createNode(args);
+        ASSERT_TRUE(write);
+        KnobChoicePtr encoderMenu = std::dynamic_pointer_cast<KnobChoice>( write->getKnobByName(kNatronWriteNodeParamEncodingPluginChoice) );
+        ASSERT_TRUE(encoderMenu);
+        encoderMenu->setValueFromID(PLUGINID_OFX_WRITEOIIO, 0);
+        encoderMenu.reset();
+        for (const char* option : exrOptions) {
+            KnobIPtr knob = write->getKnobByName(option);
+            ASSERT_TRUE(knob) << option;
+            ASSERT_FALSE( knob->getIsSecret() ) << option;
+        }
+        const std::string name = write->getScriptName();
+        write.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        for (const char* option : exrOptions) {
+            KnobIPtr knob = knobOf(name, option);
+            ASSERT_TRUE(knob) << option;
+            EXPECT_FALSE( knob->getIsSecret() ) << option;
+            EXPECT_TRUE( knob->isEnabled(0) ) << option;
+        }
+    }
+}
+
+// The state of the project parameters comes from Natron, not from a plug-in: GPU Rendering is disabled when the
+// OpenGL rendering preference is off, which the .ntp saves by mistake (#2005). A Python project must not write it,
+// or a project saved where OpenGL rendering is off would disable GPU Rendering where it is on (#2006).
+TEST(ProjectPythonRoundTrip, ProjectParametersGetNoState)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+    KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
+    ASSERT_TRUE(gpuRendering);
+    const bool wasEnabled = gpuRendering->isEnabled(0);
+    gpuRendering->setEnabled(0, false); // as without OpenGL rendering
+
+    QString savedPath;
+    const bool saved = project->saveProject( dir, QString::fromUtf8("GPU.py"), &savedPath, eProjectFileFormatPython );
+    gpuRendering->setEnabled(0, wasEnabled);
+    ASSERT_TRUE(saved);
+    const QString script = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("GPU.py") ) );
+    ASSERT_FALSE( script.isEmpty() );
+    // neither its state nor its value, which only its state made an .ntp save
+    EXPECT_FALSE( script.contains( QString::fromUtf8("getProjectParam(\"gpuRendering\")") ) ) << script.toStdString();
+}
+
+// The state is written before the expressions and links of the project (exportKnobLinks()): a dimension with an
+// expression, the disabled other dimension of the same parameter, and a parameter linked to another node's come
+// back as they were (#2006).
+TEST(ProjectPythonRoundTrip, StateExpressionsAndLinksAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_TRANSFORM }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string expression = "frame * 2";
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr leader = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+        NodePtr follower = NatronTest::createNode(PLUGINID_OFX_TRANSFORM);
+        ASSERT_TRUE(leader && follower);
+        KnobIPtr translate = leader->getKnobByName("translate");
+        KnobIPtr leaderRotate = leader->getKnobByName("rotate");
+        KnobIPtr followerRotate = follower->getKnobByName("rotate");
+        ASSERT_TRUE(translate && leaderRotate && followerRotate);
+        ASSERT_EQ( 2, translate->getDimension() );
+        translate->setExpression(0, expression, false, true);
+        translate->setEnabled(1, false);
+        ASSERT_TRUE( followerRotate->slaveTo(0, leaderRotate, 0) );
+        translate.reset();
+        leaderRotate.reset();
+        followerRotate.reset();
+        const std::string leaderName = leader->getScriptName();
+        const std::string followerName = follower->getScriptName();
+        leader.reset();
+        follower.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        translate = knobOf(leaderName, "translate");
+        leaderRotate = knobOf(leaderName, "rotate");
+        followerRotate = knobOf(followerName, "rotate");
+        ASSERT_TRUE(translate && leaderRotate && followerRotate);
+        EXPECT_EQ( expression, translate->getExpression(0) );
+        EXPECT_TRUE( translate->getExpression(1).empty() );
+        EXPECT_FALSE( translate->isEnabled(1) );
+        EXPECT_EQ( leaderRotate, followerRotate->getMaster(0).second );
+    }
+}

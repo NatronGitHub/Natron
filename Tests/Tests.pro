@@ -149,6 +149,7 @@ SOURCES += \
     PythonScript_Test.cpp \
     QHttpServer_Test.cpp \
     ProjectFileFormat_Test.cpp \
+    ProjectPythonRoundTrip_Test.cpp \
     PythonExpressionScope_Test.cpp \
     ReadNodeInputs_Test.cpp \
     ReadNodeOverlay_Test.cpp \
