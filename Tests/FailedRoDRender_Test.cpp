@@ -25,7 +25,7 @@
 // renders) the Write node: a working generator on its input Source gives it a RoD, the input tested is B.
 // net.natron.test.MaskIdentity plays a masked plug-in such as Merge, which only looks at its mask input in its
 // identity action: it is the identity of Source where the RoD of the mask doesn't intersect the render window (#1656).
-// RotoPaint, a built-in effect with its own RoD, fails the same way (#2165).
+// RotoPaint, a built-in effect with its own RoD and identity action, fails the same way (#2165, #2194).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -35,6 +35,7 @@
 
 #include "Global/Macros.h"
 
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -281,6 +282,43 @@ TEST(FailedRoDRender, FailedInputFailsTheRoDOfRotoSmear)
         rod.clear();
         EXPECT_EQ( eStatusOK, smear->getEffectInstance()->getRegionOfDefinition_public(hash, kTime, RenderScale::identity, ViewIdx(0), &rod, 0) ) << "hash " << hash;
         EXPECT_FALSE( rod.isNull() ) << "hash " << hash;
+    }
+}
+
+// A failing Mask input of RotoPaint fails the render (#2194), as for an OFX effect (FailedMaskFailsTheRender above,
+// #1656). RotoPaint was the identity of its input Bg where the RoD of the mask, empty when it failed, did not
+// intersect the render window: the render worked as if the mask were black. Without shapes, RotoPaint is still the
+// identity of Bg, whose output doesn't depend on the mask; and a disabled mask is not used.
+TEST(FailedRoDRender, FailedMaskFailsTheRenderOfRotoPaint)
+{
+    if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO }, "openfx-misc") ) {
+        return;
+    }
+    const int kRotoPaintMaskInput = 10; // ROTOPAINT_MASK_INPUT_INDEX
+    Nodes nodes;
+    for (int withShape = 0; withShape < 2; ++withShape) {
+        for (int maskFails = 0; maskFails < 2; ++maskFails) {
+            for (int maskEnabled = 0; maskEnabled < 2; ++maskEnabled) {
+                SCOPED_TRACE( std::string(withShape ? "with a shape, " : "without shapes, ") +
+                              (maskEnabled ? "enabled " : "disabled ") + (maskFails ? "failing mask" : "working mask") );
+                NodePtr rotoPaint = nodes.create(PLUGINID_NATRON_ROTOPAINT);
+                ASSERT_TRUE( bool(rotoPaint) );
+                ASSERT_TRUE( connect(nodes.generator(false), 0, rotoPaint) );
+                ASSERT_TRUE( connect(nodes.generator(maskFails), kRotoPaintMaskInput, rotoPaint) );
+                ASSERT_TRUE( rotoPaint->isMaskEnabled(kRotoPaintMaskInput) );
+                if (!maskEnabled) {
+                    KnobBoolPtr enabled = std::dynamic_pointer_cast<KnobBool>( rotoPaint->getKnobByName(kEnableMaskKnobName "_Mask") );
+                    ASSERT_TRUE( bool(enabled) );
+                    enabled->setValue(false);
+                    ASSERT_FALSE( rotoPaint->isMaskEnabled(kRotoPaintMaskInput) );
+                }
+                if (withShape) {
+                    ASSERT_TRUE( addSquare(rotoPaint) );
+                }
+                const bool expectSuccess = !(withShape && maskEnabled && maskFails);
+                EXPECT_EQ( expectSuccess, bool( NatronTestPlugin::renderFrame(rotoPaint, kTime) ) );
+            }
+        }
     }
 }
 

@@ -1468,12 +1468,27 @@ RotoPaint::isIdentity(double time,
 {
     *inputView = view;
     NodePtr node = getNode();
-    EffectInstancePtr maskInput = getInput(ROTOPAINT_MASK_INPUT_INDEX);
+    std::list<RotoDrawableItemPtr> items = node->getRotoContext()->getCurvesByRenderOrder();
+    if ( items.empty() ) {
+        // the output does not depend on the mask, which is not asked for (it may fail, #2194)
+        *inputNb = 0;
+        *inputTime = time;
+
+        return true;
+    }
+
+    // a disabled mask is not applied (see EffectInstance::Implementation::renderHandler()), nor asked for by the
+    // render (#2194)
+    EffectInstancePtr maskInput = isMaskEnabled(ROTOPAINT_MASK_INPUT_INDEX) ? getInput(ROTOPAINT_MASK_INPUT_INDEX) : EffectInstancePtr();
     if (maskInput) {
         RectD maskRod;
         bool isProjectFormat;
         StatusEnum s = maskInput->getRegionOfDefinition_public(maskInput->getRenderHash(), time, scale, view, &maskRod, &isProjectFormat);
-        Q_UNUSED(s);
+        if (s == eStatusFailed) {
+            // not an identity, so that the render asks for the mask and fails, instead of rendering as if the mask
+            // were black, as for the OFX effects (#1656, #2194)
+            return false;
+        }
         const RectI maskPixelRod = maskRod.toPixelEnclosing(scale, getAspectRatio(ROTOPAINT_MASK_INPUT_INDEX));
         if ( !maskPixelRod.intersects(roi) ) {
             *inputTime = time;
@@ -1481,14 +1496,6 @@ RotoPaint::isIdentity(double time,
 
             return true;
         }
-    }
-
-    std::list<RotoDrawableItemPtr> items = node->getRotoContext()->getCurvesByRenderOrder();
-    if ( items.empty() ) {
-        *inputNb = 0;
-        *inputTime = time;
-
-        return true;
     }
 
     return false;
