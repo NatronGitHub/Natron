@@ -26,7 +26,8 @@
 // NULL (its default, "unique to each plug-in instance", ofxCore.h), not the main instance's pointer (#1385).
 // A render clone reports the extra planes of its node (kNatronOfxExtraCreatedPlanes: the project's default planes
 // and the node's user-created ones), as the main instance does: the property is computed by a get hook, which the
-// copied property set didn't have (#2023).
+// copied property set didn't have (#2023). Its values stay valid when the plug-in reads the property again: each
+// read replaced the strings that the previous read had returned (#2030).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -83,6 +84,7 @@ TEST(OfxRenderClone, DestroyedBeforeMainInstance)
     const int instanceDataAtCreate = NatronTestPlugin::counter("RenderClone.instanceDataAtCreate");
     const int renderWithExtraPlanes = NatronTestPlugin::counter("RenderClone.renderWithExtraPlanes");
     const int renderWithoutExtraPlanes = NatronTestPlugin::counter("RenderClone.renderWithoutExtraPlanes");
+    const int renderWithMovedExtraPlane = NatronTestPlugin::counter("RenderClone.renderWithMovedExtraPlane");
     const int renderWithProjectInfo = NatronTestPlugin::counter("RenderClone.renderWithProjectInfo");
     const int renderWithoutProjectInfo = NatronTestPlugin::counter("RenderClone.renderWithoutProjectInfo");
     ASSERT_EQ( 0, NatronTestPlugin::counter("RenderClone.live") );
@@ -116,6 +118,8 @@ TEST(OfxRenderClone, DestroyedBeforeMainInstance)
     // both renders, on the main instance and on the clone, saw the extra planes (the project has five by default)
     EXPECT_EQ( renderWithExtraPlanes + 2, NatronTestPlugin::counter("RenderClone.renderWithExtraPlanes") );
     EXPECT_EQ( renderWithoutExtraPlanes, NatronTestPlugin::counter("RenderClone.renderWithoutExtraPlanes") );
+    // and the string of the first extra plane stayed valid while they read the property again
+    EXPECT_EQ( renderWithMovedExtraPlane, NatronTestPlugin::counter("RenderClone.renderWithMovedExtraPlane") );
     // and the project size and frame rate: HostSupport's copy constructor reinstalls their get hooks on the clone
     // (openfx#384), without which the clone read 0
     EXPECT_EQ( renderWithProjectInfo + 2, NatronTestPlugin::counter("RenderClone.renderWithProjectInfo") );

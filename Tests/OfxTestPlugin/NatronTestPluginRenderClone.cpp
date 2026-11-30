@@ -30,6 +30,10 @@
 // - renderWithExtraPlanes, renderWithoutExtraPlanes: the renders whose instance (a render clone or the main
 //   instance) reported extra planes (kNatronOfxExtraCreatedPlanes, ofxNatron.h: the project's default planes and
 //   the node's user-created ones) with a non-empty first value, and those that reported none;
+// - renderWithMovedExtraPlane: the renders where the first extra plane, read again after every value and the
+//   dimension were read, came back at another address or with another value. In this test the planes don't change
+//   during a render, so the string of the first read must stay valid (it pointed into storage that the next read
+//   replaced, #2030);
 // - renderWithProjectInfo, renderWithoutProjectInfo: the renders whose instance reported a positive project
 //   size (kOfxImageEffectPropProjectSize) and frame rate (kOfxImageEffectPropFrameRate), properties that
 //   HostSupport computes through get hooks (Natron's overrides), and those that reported 0 or failed.
@@ -159,6 +163,21 @@ render(OfxImageEffectHandle effect)
     if ( (extraPlanes > 0) && (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, 0, &firstPlane) == kOfxStatOK) &&
          firstPlane && (firstPlane[0] != 0) ) {
         natronTestIncrementCounter("RenderClone.renderWithExtraPlanes");
+        // read every value and the dimension again: the first value must still be there, unchanged. The address
+        // check is exact for the fixed code (the strings are not replaced while the planes don't change); with the
+        // old code it only fails if the allocator hands the refilled string another buffer (it did on macOS).
+        const std::string firstPlaneCopy = firstPlane;
+        const char* plane = 0;
+        for (int i = 0; i < extraPlanes; ++i) {
+            gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, i, &plane);
+        }
+        int extraPlanesAgain = -1;
+        gPropSuite->propGetDimension(props, kNatronOfxExtraCreatedPlanes, &extraPlanesAgain);
+        const char* firstPlaneAgain = 0;
+        if ( (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, 0, &firstPlaneAgain) != kOfxStatOK) ||
+             (firstPlaneAgain != firstPlane) || (firstPlaneCopy != firstPlaneAgain) ) {
+            natronTestIncrementCounter("RenderClone.renderWithMovedExtraPlane");
+        }
     } else {
         natronTestIncrementCounter("RenderClone.renderWithoutExtraPlanes");
     }
