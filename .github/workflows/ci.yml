@@ -103,6 +103,32 @@ jobs:
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+      # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
+      # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
+      # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
+      # #2146); the amd64 build of the same version is correct. Pin apt to the amd64 builds and reinstall
+      # libcairo2, which the runner image has. The pin also makes every package installed after it a baseline
+      # amd64 build. The step fails if libcairo2 is still not the amd64 build. Before 26.04 (no architecture
+      # variants), and on other architectures than x86-64, it does nothing. Remove it when #2146 is fixed in
+      # Ubuntu's libcairo2.
+      - name: Use the amd64 builds of the Ubuntu packages, not the amd64v3 ones
+        shell: bash
+        run: |
+          . /etc/os-release
+          if dpkg --compare-versions "$VERSION_ID" lt 26.04; then
+            echo "Ubuntu $VERSION_ID: no architecture variants, nothing to do"
+            exit 0
+          fi
+          if [ "$(dpkg --print-architecture)" != amd64 ]; then
+            echo "$(dpkg --print-architecture): no amd64v3 variant, nothing to do"
+            exit 0
+          fi
+          echo 'APT::Architecture-Variants "amd64v1";' | sudo tee /etc/apt/apt.conf.d/99natron-no-amd64v3
+          apt-config dump | grep -i 'Architecture-Variants'
+          sudo apt-get update
+          sudo apt-get install -y --reinstall libcairo2 2>&1 | tee /tmp/cairo-reinstall.log
+          grep -Eq 'libcairo2_[^ ]+_amd64\.deb' /tmp/cairo-reinstall.log ||
+            { echo "::error::libcairo2 is not the amd64 build after the reinstall (#2146)"; exit 1; }
       - name: Install Linux system packages
         shell: bash
         run: |
