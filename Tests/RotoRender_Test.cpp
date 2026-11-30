@@ -19,7 +19,8 @@
 // What the Roto node renders, compared with the expected alpha:
 // - the feather ramp of a shape, outward and inward (#157);
 // - overlapping feathers (#147);
-// - the Mask input, with and without Bg input (#367), also when the node renders at full scale then downscales (#2038);
+// - the Mask input, with and without Bg input (#367), also when the node renders at full scale then downscales (#2038),
+//   and disabled (#2194);
 // - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073);
 // - the RoD of a stroke without points, which is empty, is not merged (#2144).
 //
@@ -68,7 +69,7 @@ const int kMaskInput = 10; // the Mask input of Roto and RotoPaint (ROTOPAINT_MA
 // The rasterization of the feather patches (8 bits, sampled at pixel centers or close)
 const double kRampTolerance = 0.02;
 
-// The alpha channel of a rendered image (0 outside its bounds)
+// The alpha channel of a rendered image (0 outside its bounds, and everywhere if there is no image)
 class Alpha
 {
 public:
@@ -80,7 +81,7 @@ public:
     double at(int x,
               int y) const
     {
-        return channel(x, y, (int)_image->getComponentsCount() - 1);
+        return _image ? channel(x, y, (int)_image->getComponentsCount() - 1) : 0.;
     }
 
     // the first channel (red for RGBA), 0 outside the bounds
@@ -553,6 +554,41 @@ TEST_F(RotoRenderTest, MaskInputWithoutBg)
     EXPECT_EQ(1., alpha.at(300, 300)); // in the shape and in the mask
     EXPECT_EQ(0., alpha.at(150, 150)); // in the shape, not in the mask: transparent black
     EXPECT_EQ(0., alpha.firstChannelAt(150, 150));
+}
+
+// #2194: with the Mask input disabled (its checkbox off), the shapes are not limited to the mask. Where the RoD of the
+// mask did not meet the render window, Roto was the identity of its Bg input even with the mask disabled, so the
+// shapes were clipped to the RoD of the mask.
+TEST_F(RotoRenderTest, DisabledMaskInput)
+{
+    if (!_havePlugins) {
+        return;
+    }
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+    // a mask whose RoD (around (0, 0) to (50, 50)) does not meet the square
+    NodePtr mask = makeRoto();
+    ASSERT_TRUE( bool(mask) );
+    ASSERT_TRUE( bool( makePolygon(mask->getRotoContext(), { {0., 50.}, {50., 50.}, {50., 0.}, {0., 0.} }, 0.) ) );
+    ASSERT_TRUE( roto->connectInput(mask, kMaskInput) );
+    ASSERT_TRUE( roto->isMaskEnabled(kMaskInput) );
+    {
+        // enabled: nothing of the square is in the mask
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ(0., alpha.at(250, 250));
+    }
+    KnobBoolPtr enabled = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(kEnableMaskKnobName "_Mask") );
+    ASSERT_TRUE( bool(enabled) );
+    enabled->setValue(false);
+    ASSERT_FALSE( roto->isMaskEnabled(kMaskInput) );
+    {
+        const ImagePtr image = renderFrame(roto);
+        ASSERT_TRUE( bool(image) );
+        const Alpha alpha(image);
+        EXPECT_EQ(1., alpha.at(250, 250));
+        EXPECT_EQ(1., alpha.at(150, 350));
+    }
 }
 
 // #2073: a RotoPaint node without shapes is a pass-through. Its RoD was the RoD of its input merged with the empty
