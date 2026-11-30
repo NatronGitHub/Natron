@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <list>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -169,6 +170,26 @@ serializedKnob(const NodeSerializationPtr& node,
     }
 
     return KnobSerializationPtr();
+}
+
+// the number of log entries of the context whose message is message; with an empty context, of all the entries
+// whose message contains message
+int
+logCount(const std::string& context,
+         const std::string& message)
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    const QString m = QString::fromUtf8( message.c_str() );
+    int n = 0;
+    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+        if ( context.empty() ? it->message.contains(m) :
+             ( ( it->context == QString::fromUtf8( context.c_str() ) ) && (it->message == m) ) ) {
+            ++n;
+        }
+    }
+
+    return n;
 }
 
 // replace every occurrence of from by to
@@ -379,6 +400,49 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
     }
 }
 
+// A project whose enum the plug-in removed gives the default, and a warning, printed and in the log, that names the
+// node, the parameter, the saved enum and the default as the menu shows them (the default was used silently, #2072).
+TEST_F(OfxStrChoiceParamTest, RemovedEnumWarns)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    const std::string xml = saveNode(_node);
+    appPTR->clearErrorLog_mt_safe();
+    NodePtr restored = restore( replaceAll(xml, ">green<", ">removedInV2<") );
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( 1, logCount( restored->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "using the default \"Blue\"." ) );
+    destroy(restored);
+    // an enum that exists: no warning
+    appPTR->clearErrorLog_mt_safe();
+    restored = restore(xml);
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "does not exist" ) );
+    destroy(restored);
+}
+
+// A removed enum, and a default that is not one of the options (undefined, as a default outside the enums): the first
+// option, with a warning that says so (#2072).
+TEST_F(OfxStrChoiceParamTest, RemovedEnumAndInvalidDefaultGivesFirstOption)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    NodeSerializationPtr loaded = loadNode( replaceAll(saveNode(_node), ">green<", ">removedInV2<") );
+    KnobSerializationPtr saved = serializedKnob(loaded, "str");
+    ASSERT_TRUE( bool(saved) );
+    KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
+    ASSERT_TRUE( bool(savedKnob) );
+    _knob->setDefaultValueWithoutApplying(99, 0);
+    appPTR->clearErrorLog_mt_safe();
+    _knob->choiceRestoration(savedKnob.get(), "removedInV2", -1);
+    EXPECT_EQ( std::string("red"), enumOf(_str) );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "and neither does the default: using the first option \"Red\"." ) );
+}
+
 // The project's default (an option index, saved by a version of the plug-in that may have had other options) is not
 // loaded: the default stays the plug-in's.
 TEST_F(OfxStrChoiceParamTest, DefaultIsNotLoaded)
@@ -415,6 +479,40 @@ TEST_F(OfxStrChoiceParamTest, PythonSetMatchesExactEnum)
         EXPECT_EQ( std::string("alpha"), enumOf(_str) ) << wrong[i];
         EXPECT_TRUE( _knob->isActiveEntryPresentInEntries() ) << wrong[i];
     }
+}
+
+// ChoiceParam.set() with an enum that the param doesn't have prints a warning and writes it in the log, naming the
+// value, which doesn't change (it changed nothing silently, #2072; "If not found, nothing happens", ChoiceParam.rst).
+TEST_F(OfxStrChoiceParamTest, PythonSetUnknownEnumWarns)
+{
+    SKIP_IF_NO_PLUGIN();
+    ::Natron::Python::ChoiceParam param(_knob);
+    param.set( QString::fromUtf8("alpha") );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("removedInV2") );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "the value stays \"Alpha\"." ) );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("red") );
+    EXPECT_EQ( 0, logCount( std::string(), "does not exist" ) );
+
+    // the warning names the value, not the active entry: the plug-in removed the selected enum (alpha), so the
+    // value is the default (blue) while the active entry stays alpha (shown as missing in the menu)
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "alpha") );
+    OfxPropertySetHandle props = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetPropertySet(_str, &props) );
+    const char* const options[] = { "Blue", "Red", "Green" };
+    const char* const enums[] = { "blue", "red", "green" };
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::propertySuite()->propSetStringN(props, kOfxParamPropChoiceOption, 3, options) );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::propertySuite()->propSetStringN(props, kOfxParamPropChoiceEnum, 3, enums) );
+    ASSERT_EQ( std::string("blue"), enumOf(_str) );
+    ASSERT_EQ( std::string("alpha"), _knob->getActiveEntry().id );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("typo") );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"typo\" does not exist, "
+                            "the value stays \"Blue\"." ) );
 }
 
 // The plug-in removes the selected enum from an instance: the value becomes the default.

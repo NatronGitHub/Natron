@@ -583,6 +583,24 @@ public:
     void choiceRestoration(KnobChoice* knob, const std::string& optionID, int id);
 
     /**
+     * @brief Whether optionID is one of the options, as setValueFromID() matches it.
+     **/
+    bool hasOption_mt_safe(const std::string& optionID) const;
+
+    enum MissingOptionEnum
+    {
+        eMissingOptionUsingDefault = 0, // the default replaces it
+        eMissingOptionUsingFirst, // the first option replaces it: the default is not one of the options
+        eMissingOptionUnchanged // the value stays used
+    };
+
+    /**
+     * @brief The option optionID, from a project or Python, does not exist (#2072): print a warning, and write it in
+     * the log, naming the node, the parameter, optionID and the option used instead (what).
+     **/
+    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
+
+    /**
      * @brief When set the menu will have a "New" entry which the user can select to create a new entry on its own.
      **/
     void setHostCanAddOptions(bool add);
