@@ -562,12 +562,9 @@ export NATRON_TESTS_REQUIRE_OSMESA=1
 if [ -n "${LLVM_PREFIX:-}" ]; then
     LLVM_PATH="${LLVM_PREFIX}"
 elif [ -d "$SDK_HOME/llvm" ]; then
-    # the LLVM next to OSMesa: Linux SDK, and Windows UCRT64 (the osmesa package has
-    # osmesa-install's LLVM in ${MINGW_PREFIX}/llvm, #2042), even if MSYS2's llvm is installed
+    # the LLVM next to OSMesa: Linux SDK, and Windows (the osmesa package has osmesa-install's
+    # LLVM in ${MINGW_PREFIX}/llvm, #2042, #2141), even if MSYS2's llvm is installed
     LLVM_PATH="$SDK_HOME/llvm"
-elif [ "$PKGOS" = "Windows" ] && [ -x "$SDK_HOME/bin/llvm-config.exe" ]; then
-    # CLANGARM64: MSYS2's llvm, which the osmesa package was built with
-    LLVM_PATH="$SDK_HOME"
 elif [ -d "/opt/llvm" ]; then
     LLVM_PATH="/opt/llvm"
 else
