@@ -43,6 +43,24 @@ export CLANG=17          # the MacPorts clang of step 5: 17 on macOS 14, the bas
 
 Natron is built with MacPorts (as the official builds). Homebrew is not supported.
 
+### The prebuilt SDK
+
+The SDK of the release DMGs (`/opt/local` with Natron's ports, OSMesa and LLVM, for macOS 14.0) is published, for each architecture, on the [macos-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/macos-sdk) (#2156; "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`): the SDKs of the last 30 days, and always the two newest of each architecture. A full SDK is two downloads:
+
+1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-macos-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`. Until #1978, the Natron SDK archive below still has its own OSMesa and LLVM (`/opt/osmesa`, `/opt/llvm`, the same versions, built by section 4), so this download isn't needed with it.
+2. The Natron SDK: the newest `natron-sdk-macos-<arch>-<key>.tar.zst`. It replaces `/opt/local` (and `/opt/osmesa`, `/opt/llvm`, `/opt/MacPorts-Natron`): use it on a Mac without MacPorts, after section 1 (the Command Line Tools) and the MacPorts `.pkg` of section 2 (for its `macports` user). It keeps the MacPorts registry and the port archives, so `port` works on it. It is built on macOS 15 (GitHub's runners) for macOS 14.0: it builds Natron on macOS 14 and later, but keeping it up to date with `port` (section 11) is for macOS 15. On another macOS, MacPorts sees every port as built for another platform, and `port upgrade outdated` rebuilds them all (as after a macOS upgrade).
+
+The commands below use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/macos-sdk/<asset>` for each part, join them with `cat`, and check the result against its `.sha256` with `shasum -a 256 -c`.
+
+```Shell
+tool=.github/workflows/sdk_release.sh   # in a Natron checkout; needs gh and zstd (MacPorts' or any)
+id=$("$tool" -R NatronGitHub/Natron find macos-sdk natron-sdk-macos-$(uname -m)- | head -1 | cut -d' ' -f2)
+"$tool" -R NatronGitHub/Natron download macos-sdk "$id.tar.zst" sdk   # joins the parts, checks the .sha256
+zstd -dc "sdk/$id.tar.zst" | sudo tar -xpf - -C / opt   # only opt/: the archive also has the CI's provision logs
+```
+
+Then continue at section 10. Otherwise, build it:
+
 ### MacPorts from scratch
 
 Run every step below from a terminal. Some `port install` steps take a long time (clang and Qt are built from source when no binary archive is available), so running them inside `caffeinate -i` (or `tmux`, installed in step 6) is a good idea.

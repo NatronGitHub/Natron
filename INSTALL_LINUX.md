@@ -13,6 +13,7 @@ This file is supposed to guide you step by step to have working (compiling) vers
 0. [Using Docker](#using-docker)
 1. [Dependencies](#dependencies)
   - [Installing the full Natron SDK](#installing-the-full-natron-sdk)
+    - [Getting the prebuilt SDK](#getting-the-prebuilt-sdk)
     - [Environment to use the Natron SDK](#environment-to-use-the-natron-sdk)
   - [Manually install dependencies](#manually-install-dependencies)
     - [Qt5](#qt-515)
@@ -67,6 +68,26 @@ Some packages have Natron-specific patches (in `tools/jenkins/include/patches`).
 The SDK may be updated by pulling the last modifications to the script and re-executing it.
 
 The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`. On RB-2.6, `NATRON_BUILD_SYSTEM=qmake` selects the deprecated qmake build instead (see `Documentation/source/maintainers/building.rst`, "Release builds").
+
+### Getting the prebuilt SDK
+
+Building the SDK takes many hours. The prebuilt one is two downloads (#2156; "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`):
+
+1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-linux-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`. Until #1978, the Natron SDK archive below still has its own OSMesa and LLVM (the same versions, in `/opt/Natron-sdk/osmesa` and `/opt/Natron-sdk/llvm`), so this download is only needed for builds outside that SDK.
+2. The Natron SDK: the newest `natron-sdk-linux-<arch>-<hash>.tar.zst` (`<arch>` is `x86_64` or `aarch64`) of the [linux-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/linux-sdk), the `/opt/Natron-sdk` of the SDK image `ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>`. The release keeps the SDKs of the last 30 days, and always the two newest of each arch. The SDK only works at `/opt/Natron-sdk` (its prefix is built into its files), in Rocky Linux 9 (or the image itself, which CI uses):
+
+The commands below use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/linux-sdk/<asset>` for the archive (or its `.partaa`, `.partab`, ... joined with `cat`) and its `.sha256`, and check it with `sha256sum -c`.
+
+```
+tool=.github/workflows/sdk_release.sh   # in a Natron checkout
+id=$("$tool" -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64- | head -1 | cut -d' ' -f2)
+"$tool" -R NatronGitHub/Natron download linux-sdk "$id.tar.zst" sdk   # joins the parts, checks the .sha256
+mkdir sdk/root && zstd -dc "sdk/$id.tar.zst" | tar -xf - -C sdk/root
+docker run --rm -it -v "$PWD/sdk/root/opt/Natron-sdk:/opt/Natron-sdk" rockylinux/rockylinux:9 \
+    bash -c '/opt/Natron-sdk/natron-sdk-setup.sh && . /opt/Natron-sdk/natron-sdk-env.sh && exec scl enable gcc-toolset-14 bash'
+```
+
+`natron-sdk-setup.sh` installs the system packages of the image (`natron-sdk-rpms.txt`: `gcc-toolset-14`, the `-devel` packages, ..., with their versions; the current ones if dnf no longer has those), `natron-sdk-env.sh` sets the environment of the image, the build runs under `scl enable gcc-toolset-14` as in CI, and `natron-sdk.txt` gives the hash, the image digest and the commit and run that built it. The container and its packages move: for a reproducible build, use the image `ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>` itself.
 
 ### Runtime requirements of the Linux binaries
 
