@@ -54,7 +54,9 @@
 //   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
-//   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition").
+//   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
+//   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
+//   without a parameter change (so the hashes stay the same).
 // - net.natron.test.MultiPAR: two inputs, Source and B, and kOfxImageEffectPropSupportsMultipleClipPARs.
 //   It records the pixel aspect ratio of each input clip and image, times 1000, in render.
 // - net.natron.test.ClipGetImage: asks for a small region of Source in getRegionsOfInterest; in render,
@@ -1058,7 +1060,15 @@ generatorPluginMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) {
-        incrementCounter("Generator.regionOfDefinition");
+        bool failRoD;
+        {
+            std::lock_guard<std::mutex> l(gMutex);
+            ++gCounters["Generator.regionOfDefinition"];
+            failRoD = gCounters["Generator.failRoD"] != 0;
+        }
+        if (failRoD) {
+            return kOfxStatFailed;
+        }
     }
     if ( (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) ||
          (std::strcmp(action, kOfxImageEffectActionRender) == 0) ) {
