@@ -37,6 +37,7 @@
 #include <limits>
 #include <new> // std::bad_alloc
 #include <stdexcept>
+#include <tuple> // tie
 #include <sstream> // stringstream
 
 #include <QReadWriteLock>
@@ -3679,33 +3680,68 @@ EffectInstance::getRegionOfDefinitionFromCache(U64 hash,
 }
 
 namespace {
-// The RoD failures of the traversal in progress on this thread. A failure is not kept in the actions cache
-// (#1602), so without this an effect whose RoD fails (a Read without its file) is asked again once per
-// path to it, which is exponential on chains of diamonds.
-typedef std::pair<std::pair<const EffectInstance*, U64>, std::pair<double, std::pair<int, unsigned int> > > RoDFailureKey;
-
-struct RoDFailureThreadData
+// The RoD failures found on this thread during the outermost getRegionOfDefinition_public() call in progress.
+// A failure is not kept in the actions cache (#1602, #1649), so without this an effect whose RoD fails (a Read
+// without its file) is asked again each time a node downstream asks for it. An OFX effect that replies default
+// asks for the RoD of its Source twice (in HostSupport's default RoD, then in
+// OfxEffectInstance::getRegionOfDefinition()), so a chain of n such effects asked the failing node 2^n times.
+struct RoDFailureKey
 {
-    int depth;
-    std::set<RoDFailureKey> failed;
+    const EffectInstance* effect;
+    U64 hash;
+    double time;
+    int view;
+    unsigned int mipmapLevel;
+
+    bool operator<(const RoDFailureKey& other) const
+    {
+        return std::tie(effect, hash, time, view, mipmapLevel) <
+               std::tie(other.effect, other.hash, other.time, other.view, other.mipmapLevel);
+    }
 };
 
-thread_local RoDFailureThreadData tRoDFailures = {};
+using RoDFailureSet = std::set<RoDFailureKey>;
 
+// The failures of the outermost RoDFailureScope of this thread, null outside any scope. A plain pointer, so the
+// thread_local needs no dynamic initialisation (see GraphDepthGuard).
+thread_local RoDFailureSet* tRoDFailures = nullptr;
+
+// The outermost scope of a thread owns the set of failures, the nested ones use it. The failures are forgotten
+// when the outermost scope ends: the next request asks again (the missing file may be there now).
 class RoDFailureScope
 {
 public:
     RoDFailureScope()
+        : _outermost(tRoDFailures == nullptr)
     {
-        ++tRoDFailures.depth;
+        if (_outermost) {
+            tRoDFailures = &_failures;
+        }
     }
 
     ~RoDFailureScope()
     {
-        if (--tRoDFailures.depth == 0) {
-            tRoDFailures.failed.clear();
+        if (_outermost) {
+            tRoDFailures = nullptr;
         }
     }
+
+    RoDFailureScope(const RoDFailureScope&) = delete;
+    RoDFailureScope& operator=(const RoDFailureScope&) = delete;
+
+    bool hasFailed(const RoDFailureKey& key) const
+    {
+        return tRoDFailures->count(key) != 0;
+    }
+
+    void setFailed(const RoDFailureKey& key)
+    {
+        tRoDFailures->insert(key);
+    }
+
+private:
+    const bool _outermost;
+    RoDFailureSet _failures; // used by the outermost scope only
 };
 } // anon namespace
 
@@ -3730,10 +3766,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
     unsigned int mipmapLevel = scale.toMipmapLevel();
     RoDFailureScope failureScope;
-    const RoDFailureKey failureKey( std::make_pair(static_cast<const EffectInstance*>(this), hash),
-                                    std::make_pair( time, std::make_pair( (int)view, mipmapLevel ) ) );
-    if ( tRoDFailures.failed.find(failureKey) != tRoDFailures.failed.end() ) {
-        // already failed in this traversal
+    const RoDFailureKey failureKey = { this, hash, time, view, mipmapLevel };
+    if ( failureScope.hasFailed(failureKey) ) {
+        // already failed during this request
         return eStatusFailed;
     }
     bool foundInCache = _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
@@ -3789,7 +3824,7 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
             if ( (ret != eStatusOK) && (ret != eStatusReplyDefault) ) {
                 // rod is not valid. Don't cache the failure: it would be taken for an empty RoD (#1602)
                 if (ret == eStatusFailed) {
-                    tRoDFailures.failed.insert(failureKey);
+                    failureScope.setFailed(failureKey);
                 }
 
                 return ret;
