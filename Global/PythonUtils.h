@@ -77,6 +77,19 @@ int runPythonMain(int argc, wchar_t** argv, const std::wstring& pythonHome);
 
 std::string PyStringToStdString(PyObject* obj);
 
+/**
+ * @brief Lets shiboken2 5.15 raise TypeError for wrong argument types with Python >= 3.14 (#1860).
+ *
+ * Shiboken builds the message of that TypeError from the function's signatures, with inspect.
+ * shiboken2's signature loader replaces inspect.formatannotation with a function that doesn't take
+ * the quote_annotation_strings argument that Python >= 3.14 passes: building the message fails, and
+ * Shiboken calls Py_FatalError ("seterror_argument did not receive a result") instead of raising.
+ * Call this once the loader has run: only if formatting a signature fails, it wraps the replacement
+ * so that it takes the new argument, and honours it as Python 3.14's own inspect.formatannotation.
+ * Takes the GIL. A failure is not fatal: it prints a warning and the Python error to stderr.
+ **/
+void fixShiboken2FormatAnnotation();
+
 NATRON_PYTHON_NAMESPACE_EXIT
 
 NATRON_NAMESPACE_EXIT
