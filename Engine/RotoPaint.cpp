@@ -1405,7 +1405,9 @@ RotoPaint::getRegionOfDefinition(U64 hash,
     getNode()->getRotoContext()->getMaskRegionOfDefinition(time, view, &maskRod);
     if ( rod->isNull() ) {
         *rod = maskRod;
-    } else {
+    } else if ( !maskRod.isNull() ) {
+        // Without shapes or strokes, maskRod is empty, at the origin: merging it would add the origin to the RoD,
+        // larger than the image of the input that the node passes through (#2073)
         rod->merge(maskRod);
     }
 
