@@ -119,6 +119,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/OfxMemory.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -1705,6 +1706,9 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         return kOfxStatErrExists;
     }
 
+    // The spawned threads copy the thread-local storage of this thread: the render args of the whole tree first
+    ParallelRenderArgsSetter::setUpPendingTree();
+
     unsigned int maxConcurrentThread;
     OfxStatus st = multiThreadNumCPUS(&maxConcurrentThread);
     if (st != kOfxStatOK) {
@@ -1840,6 +1844,9 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
 bool
 OfxHost::callerUpstreamNeedsOpenGL() const
 {
+    // known once the render args of the tree are set up, also when the caller is the root
+    ParallelRenderArgsSetter::setUpPendingTree();
+
     OfxImageEffectInstance* caller = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
     OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
     ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();

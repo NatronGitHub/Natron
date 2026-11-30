@@ -36,6 +36,7 @@
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/ViewIdx.h"
 
 
@@ -793,7 +794,7 @@ void
 EffectInstance::Implementation::addInputImageTempPointer(int inputNb,
                                                          const ImagePtr & img)
 {
-    EffectTLSDataPtr tls = tlsData->getTLSData();
+    EffectTLSDataPtr tls = getTLSData();
 
     if (!tls) {
         return;
@@ -804,12 +805,28 @@ EffectInstance::Implementation::addInputImageTempPointer(int inputNb,
 void
 EffectInstance::Implementation::clearInputImagePointers()
 {
-    EffectTLSDataPtr tls = tlsData->getTLSData();
+    EffectTLSDataPtr tls = getTLSData();
 
     if (!tls) {
         return;
     }
     tls->currentRenderArgs.inputImages.clear();
+}
+
+EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::getTLSData() const
+{
+    ParallelRenderArgsSetter::useTLSOf(_publicInterface);
+
+    return tlsData->getTLSData();
+}
+
+EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::getOrCreateTLSData() const
+{
+    ParallelRenderArgsSetter::useTLSOf(_publicInterface);
+
+    return tlsData->getOrCreateTLSData();
 }
 
 NATRON_NAMESPACE_EXIT

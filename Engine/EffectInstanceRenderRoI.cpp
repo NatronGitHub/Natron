@@ -640,8 +640,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         return eRenderRoIRetCodeFailed;
     }
 
+    // The render args of the whole tree, also when this effect is the root of a pending setter: the render may spawn
+    // threads, which copy the thread-local storage of this thread
+    ParallelRenderArgsSetter::setUpPendingTree();
+
     //Create the TLS data for this node if it did not exist yet
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
     assert(tls);
     // the OpenGL context of this render, if it renders with OpenGL (OpenGLFrameLease::contextForThisThread())
     OFX::Host::OpenGL::Context* glContext = nullptr;
