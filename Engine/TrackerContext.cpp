@@ -28,6 +28,7 @@
 #include <limits>
 #include <set>
 #include <sstream> // stringstream
+#include <utility> // pair
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -965,6 +966,22 @@ TrackerContext::exportTrackDataFromExportOptions()
         }
     }
 
+    // The filtering parameters, which drive the internal Transform and CornerPin (Prefilter Downscaling: if the
+    // Tracker has it)
+    {
+        const std::pair<const char*, KnobIPtr> filtering[] = {
+            { kTransformParamFilter, _imp->filter.lock() },
+            { kTransformParamClamp, _imp->clamp.lock() },
+            { kTransformParamBlackOutside, _imp->blackOutside.lock() },
+            { kTransformParamPrefilter, _imp->prefilter.lock() },
+        };
+        for (const std::pair<const char*, KnobIPtr>& p : filtering) {
+            KnobIPtr knob = createdNode->getKnobByName(p.first);
+            if (knob && p.second) {
+                knob->cloneAndUpdateGui( p.second.get() );
+            }
+        }
+    }
     {
         KnobIPtr knob = createdNode->getKnobByName(kTransformParamMotionBlur);
         if (knob) {
