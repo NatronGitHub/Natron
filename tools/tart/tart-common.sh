@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Helpers shared by natron-sdk.sh and natron-build.sh (sourced, not executed).
+# Helpers shared by natron-sdk.sh, natron-build.sh and natron-test.sh (sourced, not executed).
 #
 # The VMs use tart's default "shared" (NAT) network: they are reachable from this host
 # only, not from the LAN. The cirruslabs images ship with the well-known admin/admin
@@ -8,7 +8,8 @@
 #
 # Networking: on some hosts (e.g. with corporate network filters) the guest gets no
 # IPv4 DHCP lease and no NAT. The guest is then reached through its IPv6 link-local
-# address on the vmnet bridge (found with the tart guest agent), and it gets internet
+# address on the vmnet bridge (found with the tart guest agent or, when the image has no
+# agent (VM_AGENT=0), among the guests answering a ping to all nodes), and it gets internet
 # access through a reverse SOCKS proxy carried by the SSH connection (ssh -R): the
 # proxy listens on the guest's 127.0.0.1:1080 only, and only allows ports 80 and 443.
 
@@ -22,6 +23,12 @@ OSMESA_INSTALL_SRC=${OSMESA_INSTALL_SRC:-$THIRD_PARTY/osmesa-install}
 # shellcheck source=../jenkins/macos-release.sh
 . "$NATRON_SRC/tools/jenkins/macos-release.sh"
 BASE_IMAGE=${BASE_IMAGE:-$NATRON_MACOS_BASE_IMAGE}
+# image of the DMG tests (natron-test.sh, -i overrides it): the stock macOS 14 of cirruslabs'
+# "vanilla" image, without the Homebrew, tools and tart guest agent of the base image, pinned by
+# digest (uploaded 2026-06-04). Not part of the SDK key.
+TEST_BASE_IMAGE=${TEST_BASE_IMAGE:-ghcr.io/cirruslabs/macos-sonoma-vanilla@sha256:7ea0d508380b63f13c94ee72cd22ca3dd9ec5cdf4a5ae14b2ae2ce6a6603fba6}
+# 0 if the guest has no tart guest agent (no "tart exec"): the vanilla image
+VM_AGENT=${VM_AGENT:-1}
 SDK_IMAGE=${SDK_IMAGE:-natron-sdk-sonoma}
 VM_CPU=${VM_CPU:-8}
 VM_MEMORY=${VM_MEMORY:-16384}   # MB
@@ -95,6 +102,30 @@ vm_bridge() {
     echo bridge100
 }
 
+vm_mac() { tart get "$1" --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["MACAddress"].lower())'; }
+
+vm_guest_mac() { # address : the MAC address of en0 of the guest at that address (our key, else admin/admin)
+    local o="-F /dev/null -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o ControlPath=none -o ForwardAgent=no"
+    # shellcheck disable=SC2086
+    { ssh $o -i "$TART_KEY" -o IdentitiesOnly=yes -o BatchMode=yes admin@"$1" /sbin/ifconfig en0 2>/dev/null ||
+        { command -v sshpass > /dev/null && sshpass -p admin ssh $o -o PubkeyAuthentication=no admin@"$1" /sbin/ifconfig en0 2>/dev/null; }; } |
+        awk '/ether/{print $2; exit}'
+}
+
+vm_ll_addr() { # vm : its IPv6 link-local address, without the guest agent (VM_AGENT=0)
+    # The guest isn't in the host's NDP table (vmnet), but it answers a ping to all nodes on the
+    # bridge: of those that answer (but this host) and accept ssh, the one whose en0 has the VM's MAC.
+    local b mac own a
+    b=$(vm_bridge)
+    mac=$(vm_mac "$1")
+    own=$(ifconfig "$b" | awk '/inet6 fe80/{sub(/%.*/,"",$2); print $2}')
+    for a in $(ping6 -c 2 -i 1 "ff02::1%$b" 2>/dev/null | sed -n 's/^[0-9]* bytes from \(fe80:[^%,]*\)%.*/\1/p' | sort -u); do
+        [ "$a" != "$own" ] && nc -z -G 3 "$a%$b" 22 2>/dev/null || continue
+        if [ "$(vm_guest_mac "$a%$b")" = "$mac" ]; then echo "$a"; return 0; fi
+    done
+    return 1
+}
+
 vm_addr_cache() { echo "$TART_RUN/$1.addr"; }
 
 vm_find_addr() { # vm : IPv4 if the guest gets a lease, else its IPv6 link-local address
@@ -105,7 +136,11 @@ vm_find_addr() { # vm : IPv4 if the guest gets a lease, else its IPv6 link-local
         if a=$(tart ip "$1" 2>/dev/null) && nc -z -G 3 "$a" 22 2>/dev/null; then echo "$a"; return 0; fi
         # give DHCP a minute before falling back to IPv6
         if [ "$i" -gt 6 ]; then
-            a=$(tart exec "$1" /sbin/ifconfig en0 2>/dev/null | awk '/inet6 fe80/{sub(/%.*/,"",$2); print $2; exit}') || a=
+            if [ "$VM_AGENT" = 1 ]; then
+                a=$(tart exec "$1" /sbin/ifconfig en0 2>/dev/null | awk '/inet6 fe80/{sub(/%.*/,"",$2); print $2; exit}') || a=
+            else
+                a=$(vm_ll_addr "$1") || a=
+            fi
             if [ -n "$a" ] && nc -z -G 3 "$a%$(vm_bridge)" 22 2>/dev/null; then echo "$a%$(vm_bridge)"; return 0; fi
         fi
         sleep 10
@@ -145,6 +180,9 @@ vm_start() { # vm : boot (if needed), install the SSH key, open the SSH master c
     others=$(vm_list_running | grep -E '^natron-(sdk|build|test)-' | grep -vx "$vm" || true)
     [ -z "$others" ] || die "other Natron VMs are running ($others): stop them first (tart stop <name>)"
     [ -f "$TART_KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "natron-tart" -f "$TART_KEY"
+    # without the agent, even finding the guest's address needs sshpass (vm_ll_addr)
+    [ "$VM_AGENT" = 1 ] || command -v sshpass > /dev/null ||
+        die "sshpass is needed to find the VM and install the SSH key (brew install hudochenkov/sshpass/sshpass)"
     if ! vm_running "$vm"; then
         log "starting $vm"
         nohup tart run --no-graphics "$vm" > "$TART_RUN/$vm.log" 2>&1 &
@@ -172,9 +210,14 @@ vm_start() { # vm : boot (if needed), install the SSH key, open the SSH master c
             -o PermitRemoteOpen="$GUEST_PROXY_ALLOW" -R "127.0.0.1:$GUEST_PROXY_PORT" admin@"$addr"
     fi
     # make sure ssh reached this VM (and not another one with the same address)
-    token=$(uuidgen)
-    tart exec "$vm" /bin/sh -c "echo $token > /tmp/natron-tart-id"
-    [ "$(vm_ssh "$vm" cat /tmp/natron-tart-id)" = "$token" ] || die "ssh to $addr does not reach $vm"
+    if [ "$VM_AGENT" = 1 ]; then
+        token=$(uuidgen)
+        tart exec "$vm" /bin/sh -c "echo $token > /tmp/natron-tart-id"
+        [ "$(vm_ssh "$vm" cat /tmp/natron-tart-id)" = "$token" ] || die "ssh to $addr does not reach $vm"
+    else
+        [ "$(vm_ssh "$vm" /sbin/ifconfig en0 | awk '/ether/{print $2; exit}')" = "$(vm_mac "$vm")" ] ||
+            die "ssh to $addr does not reach $vm (MAC address): another running clone of the same image shares its link-local address"
+    fi
     vm_ssh "$vm" "sudo -n true && curl -sS -m 20 -o /dev/null -x $GUEST_PROXY https://github.com" ||
         die "$vm: no sudo or no internet through the proxy"
     log "$vm is up at $addr (internet via $GUEST_PROXY in the guest)"
@@ -185,8 +228,11 @@ vm_stop() { # vm
     if vm_running "$1"; then
         log "stopping $1"
         # by name (tart exec), not by address: never shut down another VM with the same address
-        tart exec "$1" sudo -n /sbin/shutdown -h now > /dev/null 2>&1 || true
-        for _ in $(seq 60); do vm_running "$1" || break; sleep 5; done
+        # (without the agent, the caller shuts down through ssh first: natron-test.sh)
+        if [ "$VM_AGENT" = 1 ]; then
+            tart exec "$1" sudo -n /sbin/shutdown -h now > /dev/null 2>&1 || true
+            for _ in $(seq 60); do vm_running "$1" || break; sleep 5; done
+        fi
         vm_running "$1" && tart stop "$1"
     fi
     rm -f "$(vm_addr_cache "$1")"

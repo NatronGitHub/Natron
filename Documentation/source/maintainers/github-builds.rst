@@ -814,6 +814,8 @@ Other workflows
   which a test can hang (#1451). The ``qt`` input selects Qt 6 only on
   RB-2.7.
 
+.. _maint-github-releases:
+
 Releases
 --------
 
@@ -845,6 +847,15 @@ Natron's GitHub releases are made from tags:
   are mirrored on SourceForge, so that a release can be rebuilt when a
   project's site goes away; the mirror is updated with every SDK version bump
   (see :doc:`sdk-source-mirror`).
+- **For each beta, rc and final release**, once the DMGs are attached to
+  the GitHub release of the tag and before it is announced, download them
+  (``gh release download <tag> -p '*macOS*.dmg'``) and run
+  ``tools/tart/natron-test.sh`` on the arm64 DMG, in a clean macOS 14 VM on
+  an Apple Silicon Mac; the x86_64 DMG is tested too, under Rosetta. Test the
+  attached DMGs, not ones built before the tag (the tag run rebuilds them,
+  with the plug-in branch heads of that moment). If a test fails, withdraw
+  the DMGs from the release until it is fixed (see "Test a DMG on a bare
+  macOS 14" in ``tools/tart/README.md``).
 
 How to
 ------
