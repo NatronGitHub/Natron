@@ -1237,6 +1237,56 @@ autoContrastGainOffset(const MinMaxVal& range)
     return ret;
 }
 
+// A texture buffer could not be allocated: tell the user, as when the texture cache can't allocate one, and fail
+// the render
+static ViewerInstance::ViewerRenderRetCode
+textureAllocationFailed(std::size_t bytesCount)
+{
+    const QString s = ViewerInstance::tr("Failed to allocate a texture of %1.").arg( printAsRAM(bytesCount) );
+
+    Dialogs::errorDialog( ViewerInstance::tr("Out of memory").toStdString(), s.toStdString() );
+
+    return ViewerInstance::eViewerRenderRetCodeFail;
+}
+
+bool
+canReuseLastPaintTexture(const UpdateViewerParams& last,
+                         const UpdateViewerParams& params,
+                         const TextureRect& rect)
+{
+    assert(last.tiles.size() == 1);
+
+    // the same image (outside the stroke, the texture is not redrawn), in a texture of the same depth that is at least
+    // as big. The viewer settings (gain, gamma, LUT, channels) can't change during a stroke: lastRenderParams is reset
+    // at the end of each one (RotoContext::clearViewersLastRenderedStrokes(), clearLastRenderedImage()).
+    return params.time == last.time &&
+           params.view == last.view &&
+           params.mipmapLevel == last.mipmapLevel &&
+           params.depth == last.depth &&
+           rect.contains(last.tiles.front().rect);
+}
+
+void
+shareLastPaintTexture(const UpdateViewerParamsPtr& last,
+                      bool copied,
+                      UpdateViewerParams* params)
+{
+    assert(last && params);
+    if (copied) {
+        // its own copy (null if the allocation failed)
+        params->mustFreeRamBuffer = true;
+        params->ramBufferOwner.reset();
+    } else {
+        // the buffer of last: keep the params that allocated it (last, or its owner, so that owners don't chain)
+        params->mustFreeRamBuffer = false;
+        if (last->ramBufferOwner) {
+            params->ramBufferOwner = last->ramBufferOwner;
+        } else {
+            params->ramBufferOwner = last;
+        }
+    }
+}
+
 ViewerInstance::ViewerRenderRetCode
 ViewerInstance::renderViewer_internal(ViewIdx view,
                                       bool singleThreaded,
@@ -1576,6 +1626,9 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
             tile.ramBuffer =  (unsigned char*)malloc(tile.bytesCount);
             updateParams->tiles.clear();
             updateParams->tiles.push_back(tile);
+            if (!tile.ramBuffer) {
+                return textureAllocationFailed(tile.bytesCount);
+            }
         }
 
         // Allocate the texture on the CPU to apply the render viewer process
@@ -1605,15 +1658,18 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
                 assert(!_imp->lastRenderParams[updateParams->textureIndex] || _imp->lastRenderParams[updateParams->textureIndex]->tiles.size() == 1);
 
 
-                bool canUseOldTex = _imp->lastRenderParams[updateParams->textureIndex] &&
-                                    updateParams->mipmapLevel == _imp->lastRenderParams[updateParams->textureIndex]->mipmapLevel &&
-                                    tile.rect.contains(_imp->lastRenderParams[updateParams->textureIndex]->tiles.front().rect);
+                const bool canUseOldTex = _imp->lastRenderParams[updateParams->textureIndex] &&
+                                          canReuseLastPaintTexture(*_imp->lastRenderParams[updateParams->textureIndex], *updateParams, tile.rect);
 
                 if (!canUseOldTex) {
                     //The old texture did not exist or was not usable, just make a new buffer
                     updateParams->mustFreeRamBuffer = true;
                     // calloc: the texture parts that the image does not cover stay transparent black (#2143)
                     tile.ramBuffer = (unsigned char*)calloc(tile.bytesCount, 1);
+                    if (!tile.ramBuffer) {
+                        k.unlock(); // the dialog waits for the user
+                        return textureAllocationFailed(tile.bytesCount);
+                    }
                     unCachedTiles.push_back(tile);
                 } else {
                     //Overwrite the RoI to only the last portion rendered
@@ -1629,22 +1685,17 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
 
                     //If the old buffer size is the same as the requested texture size, this function does nothing
                     //otherwise it allocates a new buffer and copies the content of the old one.
-                    bool mustFreeSource = copyAndSwap(lastTile.rect, tile.rect, tile.bytesCount, updateParams->depth, lastTile.ramBuffer, &tile.ramBuffer);
+                    const bool copied = copyAndSwap(lastTile.rect, tile.rect, tile.bytesCount, updateParams->depth, lastTile.ramBuffer, &tile.ramBuffer);
 
-                    if (mustFreeSource) {
-                        //A new buffer was allocated and copied the previous content, free the old texture
-                        _imp->lastRenderParams[updateParams->textureIndex]->mustFreeRamBuffer = true;
-                    } else {
-                        //The buffer did not change its size, make sure to keep it
-                        _imp->lastRenderParams[updateParams->textureIndex]->mustFreeRamBuffer = false;
-                    }
-
-                    //This will delete the previous buffer if mustFreeRamBuffer was set to true
+                    //The new params share the old buffer or own the copy: the buffer is freed with the last params
+                    //that use it (it was leaked at the end of each stroke, #2188)
+                    shareLastPaintTexture(_imp->lastRenderParams[updateParams->textureIndex], copied, updateParams.get());
                     _imp->lastRenderParams[updateParams->textureIndex].reset();
 
                     //Allocation may have failed
                     if (!tile.ramBuffer) {
-                        return eViewerRenderRetCodeFail;
+                        k.unlock(); // the dialog waits for the user
+                        return textureAllocationFailed(tile.bytesCount);
                     }
 
                     unCachedTiles.push_back(tile);
@@ -1658,6 +1709,9 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
                 updateParams->mustFreeRamBuffer = true;
                 // calloc: the texture parts that the image does not cover stay transparent black (#2143)
                 tile.ramBuffer = (unsigned char*)calloc(tile.bytesCount, 1);
+                if (!tile.ramBuffer) {
+                    return textureAllocationFailed(tile.bytesCount);
+                }
                 unCachedTiles.push_back(tile);
             }
         } else { // useTextureCache

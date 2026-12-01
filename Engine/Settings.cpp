@@ -768,8 +768,10 @@ Settings::initializeKnobsColorManagement()
         _customOcioConfigFile->setDefaultAllDimensionsEnabled(false);
     }
 
-    _customOcioConfigFile->setHintToolTip( tr("OpenColorIO configuration file (config.ocio) to use when \"%1\" "
-                                              "is selected as the OpenColorIO config.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+    _customOcioConfigFile->setHintToolTip( tr("The OpenColorIO configuration used when \"%1\" is selected: the path of a "
+                                              "configuration file (config.ocio), or, if the OpenColorIO plug-ins use "
+                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, such as "
+                                              "ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
     _ocioTab->addKnob(_customOcioConfigFile);
 
     _warnOcioConfigKnobChanged = AppManager::createKnob<KnobBool>( this, tr("Warn on OpenColorIO config change") );
@@ -2263,6 +2265,14 @@ Settings::restoreSettings(bool useDefault)
     _restoringSettings = false;
 } // restoreSettings
 
+// The built-in configs of OpenColorIO ("ocio://default" since 2.2, "ocio://studio-config-latest" since 2.3) are not
+// files: the plug-ins give the URI to OCIO::Config::CreateFromFile(), which resolves it.
+static bool
+isOcioBuiltinConfigUri(const QString& config)
+{
+    return config.startsWith( QString::fromUtf8("ocio://") );
+}
+
 bool
 Settings::tryLoadOpenColorIOConfig()
 {
@@ -2284,7 +2294,7 @@ Settings::tryLoadOpenColorIOConfig()
         configFile = QString::fromUtf8( file.c_str() );
     }
     if ( !configFile.isEmpty() ) {
-        if ( !QFile::exists(configFile) )  {
+        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
             Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file.").arg(configFile).toStdString() );
 
             return false;
@@ -2336,9 +2346,14 @@ Settings::tryLoadOpenColorIOConfig()
     std::string stdConfigFile = configFile.toStdString();
     qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
 
-    std::string configPath = SequenceParsing::removePath(stdConfigFile);
-    if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
-        configPath.erase(configPath.size() - 1, 1);
+    std::string configPath;
+    // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
+    // (Project::onOCIOConfigPathChanged())
+    if ( !isOcioBuiltinConfigUri(configFile) ) {
+        configPath = SequenceParsing::removePath(stdConfigFile);
+        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
+            configPath.erase(configPath.size() - 1, 1);
+        }
     }
     appPTR->onOCIOConfigPathChanged(configPath);
 
@@ -3386,7 +3401,7 @@ Settings::doOCIOStartupCheckIfNeeded()
                 // ignore exceptions
             }
             QString customFile = QString::fromUtf8( file.c_str() );
-            if ( !customFile.isEmpty() && QFile::exists(customFile) ) {
+            if ( !customFile.isEmpty() && ( isOcioBuiltinConfigUri(customFile) || QFile::exists(customFile) ) ) {
                 return;
             }
             if ( customFile.isEmpty() ) {

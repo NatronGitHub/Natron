@@ -24,8 +24,10 @@
 // - the alpha of 8/16-bit images is normalised to [0,1], and the A display (and its autocontrast) shows
 //   alpha without the LUT of the input bit depth;
 // - #1117: the project LUT choice "BT1886" gives eViewerColorSpaceBT1886;
-// - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does.
-// - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data.
+// - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does;
+// - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data;
+// - #2188: while painting, the texture of the last render is reused only for the same frame, view, mipmap level and
+//   texture depth, and its buffer lives as long as the last params that use it.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -37,6 +39,7 @@
 
 #include <algorithm> // min, max
 #include <cmath> // pow
+#include <cstdlib> // malloc
 #include <cstring> // memset
 #include <memory>
 #include <vector>
@@ -513,4 +516,107 @@ TEST(ViewerTexture, AutoContrastGainOffset)
     go = autoContrastGainOffset( MinMaxVal() );
     EXPECT_DOUBLE_EQ( 1., go.gain );
     EXPECT_DOUBLE_EQ( 0., go.offset );
+}
+
+// #2188: while painting, the viewer reuses the texture of its last render only if it shows the same image, in a texture
+// of the same depth: after a frame (or view) change, the texture of the previous frame was reused, and only the stroke
+// was redrawn.
+TEST(ViewerTexture, ReuseLastPaintTextureOnlyForTheSameImage)
+{
+    const TextureRect rect(0, 0, 100, 100, 1, 1.);
+    UpdateViewerParams last;
+    last.time = 10;
+    last.view = ViewIdx(0);
+    last.mipmapLevel = 1;
+    last.tiles.emplace_back();
+    last.tiles.front().rect = rect;
+
+    UpdateViewerParams params;
+    params.time = last.time;
+    params.view = last.view;
+    params.mipmapLevel = last.mipmapLevel;
+    EXPECT_TRUE( canReuseLastPaintTexture(last, params, rect) );
+    EXPECT_TRUE( canReuseLastPaintTexture( last, params, TextureRect(-10, -10, 110, 110, 1, 1.) ) );
+    EXPECT_FALSE( canReuseLastPaintTexture( last, params, TextureRect(0, 0, 50, 100, 1, 1.) ) ); // smaller texture
+
+    params.mipmapLevel = 0;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.mipmapLevel = last.mipmapLevel;
+
+    params.time = last.time + 1;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.time = last.time;
+
+    params.view = ViewIdx(1);
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.view = last.view;
+
+    // another texture depth: the old buffer has another size
+    last.depth = eImageBitDepthByte;
+    params.depth = eImageBitDepthFloat;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.depth = last.depth;
+    EXPECT_TRUE( canReuseLastPaintTexture(last, params, rect) );
+}
+
+// #2188: while painting, the params of a render that reuses the texture of the last one share its buffer, which the
+// params that allocated it free when the last params that use it are destroyed. The last texture of each stroke was
+// never freed; and an older render's params may still be uploaded to the GPU after a newer one is discarded.
+TEST(ViewerTexture, PaintTextureBufferIsShared)
+{
+    std::weak_ptr<UpdateViewerParams> first;
+    UpdateViewerParamsPtr older;
+    UpdateViewerParamsPtr newest;
+    {
+        // the first render of the stroke allocates the buffer
+        UpdateViewerParamsPtr last = std::make_shared<UpdateViewerParams>();
+        last->mustFreeRamBuffer = true;
+        last->tiles.emplace_back();
+        last->tiles.front().ramBuffer = static_cast<unsigned char*>( std::malloc(16) );
+        first = last;
+
+        // the next one shares it (the same texture rectangle), and so does the one after, with the same owner
+        older = std::make_shared<UpdateViewerParams>();
+        older->tiles.emplace_back();
+        older->tiles.front().ramBuffer = last->tiles.front().ramBuffer;
+        shareLastPaintTexture(last, false, older.get());
+        EXPECT_FALSE(older->mustFreeRamBuffer);
+        EXPECT_EQ(last, older->ramBufferOwner);
+    }
+    EXPECT_FALSE( first.expired() ); // older keeps the buffer of the first render
+
+    newest = std::make_shared<UpdateViewerParams>();
+    newest->tiles.emplace_back();
+    newest->tiles.front().ramBuffer = older->tiles.front().ramBuffer;
+    shareLastPaintTexture(older, false, newest.get());
+    EXPECT_FALSE(newest->mustFreeRamBuffer);
+    EXPECT_EQ(first.lock(), newest->ramBufferOwner); // not a chain through older
+
+    // the newest params are discarded (the end of the stroke) while the older ones wait for their upload
+    newest.reset();
+    EXPECT_FALSE( first.expired() );
+    older.reset();
+    EXPECT_TRUE( first.expired() ); // the buffer is freed with the last params that use it
+
+    // a larger texture: a copy, which the new params own
+    UpdateViewerParamsPtr last = std::make_shared<UpdateViewerParams>();
+    UpdateViewerParams copy;
+    copy.tiles.emplace_back(); // its buffer: null here (freeing it does nothing)
+    shareLastPaintTexture(last, true, &copy);
+    EXPECT_TRUE(copy.mustFreeRamBuffer);
+    EXPECT_FALSE( bool(copy.ramBufferOwner) );
+}
+
+// #2188: when a texture buffer can't be allocated, the viewer render fails with params that must free their buffer
+// (null), and renderViewer() clears their tiles before destroying them. Their destructor used tiles.front() of the empty
+// list (an assertion in debug builds; undefined behaviour otherwise, often harmless, so a release build may pass
+// without the fix).
+TEST(ViewerTexture, FailedTextureParamsWithoutTilesAreDestroyed)
+{
+    UpdateViewerParamsPtr params = std::make_shared<UpdateViewerParams>();
+    params->mustFreeRamBuffer = true;
+    params->tiles.emplace_back(); // the allocation failed: a null buffer
+    params->tiles.clear(); // renderViewer(), when the render is not done
+    params.reset(); // must not free anything
+    SUCCEED();
 }

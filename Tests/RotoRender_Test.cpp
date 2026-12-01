@@ -22,7 +22,8 @@
 // - the Mask input, with and without Bg input (#367), also when the node renders at full scale then downscales (#2038),
 //   and disabled (#2194);
 // - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073);
-// - the RoD of a stroke without points, which is empty, is not merged (#2144).
+// - the RoD of a stroke without points, which is empty, is not merged (#2144);
+// - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is
 // (1 - d / w)^2 (the feather patches interpolate 1 - d / w, and paintFeather() in Engine/RotoContext.cpp squares it).
@@ -120,11 +121,12 @@ regionOfDefinition(const NodePtr& node,
     return (stat == eStatusFailed) ? RectD() : rod;
 }
 
-// Renders the output of node over its RoD at kTime, view 0 and the scale of mipmapLevel, as an interactive render:
-// a null image if the render failed.
+// Renders the output of node over window (by default its RoD) at kTime, view 0 and the scale of mipmapLevel, as an
+// interactive render: a null image if the render failed.
 ImagePtr
 renderFrame(const NodePtr& node,
-            unsigned int mipmapLevel = 0)
+            unsigned int mipmapLevel = 0,
+            const RectI& window = RectI())
 {
     EffectInstancePtr effect = node->getEffectInstance();
     const ViewIdx view(0);
@@ -134,7 +136,7 @@ renderFrame(const NodePtr& node,
     if ( rod.isNull() ) {
         return ImagePtr();
     }
-    const RectI renderWindow = rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) );
+    const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ) : window;
     RenderingFlagSetter flagIsRendering(node);
     AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
     ParallelRenderArgsSetter frameRenderArgs( kTime, view,
@@ -675,4 +677,45 @@ TEST_F(RotoRenderTest, EmptyStrokeAfterCard3D)
     EXPECT_EQ(squareRoD.y1, maskRoD.y1);
     EXPECT_EQ(squareRoD.x2, maskRoD.x2);
     EXPECT_EQ(squareRoD.y2, maskRoD.y2);
+}
+
+// #2199: an effect that does not support render scale renders at full scale, then the result is downscaled. Its mix
+// with its Bg input uses Bg rendered at the requested scale, upscaled first. When the RoD of Bg starts on an odd pixel,
+// the upscaled Bg doesn't cover the first full-scale column of the render window, which was then read uninitialized.
+// Here Bg (a Roto node: its red channel is 0) starts at x = 251; at mipmap level 1, the render window starts at
+// x = 125, i.e. 250 at full scale. (The test covers the read by the mix, applyMaskMix(), not the copy of the channels
+// that the effect does not process: Roto processes all four.) The uninitialized memory may happen to be zero, so the
+// test may pass without the fix; the ctest test TestsUninitializedUpscale runs it with the allocator filling new
+// memory (MallocScribble on macOS, MALLOC_PERTURB_ on Linux), which makes it fail without the fix.
+TEST_F(RotoRenderTest, FullScaleThenDownscaleBgStartsOnOddPixel)
+{
+    if (!_havePlugins) {
+        return;
+    }
+    NodePtr bg = makeRoto();
+    ASSERT_TRUE( bool(bg) );
+    ASSERT_TRUE( bool( makePolygon(bg->getRotoContext(), { {251., 450.}, {451., 450.}, {451., 50.}, {251., 50.} }, 0.) ) );
+    const RectD bgRoD = regionOfDefinition(bg);
+    ASSERT_EQ(251., bgRoD.x1);
+
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
+    ASSERT_TRUE( roto->connectInput(bg, 0) );
+    roto->getEffectInstance()->setSupportsRenderScaleMaybe(EffectInstance::eSupportsNo);
+    KnobDoublePtr mix = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("hostMix") );
+    ASSERT_TRUE( bool(mix) );
+    mix->setValue(0.5);
+
+    // a window inside the RoD of the Roto node (100..451 x 50..450 at full scale), starting at x = 250 at full scale;
+    // small, so that its temporary images often reuse freed memory, and MallocScribble fills them
+    const RectI window(125, 50, 130, 60);
+    const Alpha alpha( renderFrame(roto, 1, window) );
+    for (int y = window.y1; y < window.y2; ++y) {
+        for (int x = window.x1; x < window.x2; ++x) {
+            // the red channels of the Roto node and of Bg (or nothing, at x = 250 at full scale) are 0
+            ASSERT_EQ(0., alpha.firstChannelAt(x, y)) << "x=" << x << " y=" << y;
+        }
+    }
+    EXPECT_GT(alpha.at(window.x1, window.y1), 0.); // the window was rendered
 }
