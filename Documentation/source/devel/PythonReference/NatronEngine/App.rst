@@ -583,8 +583,9 @@ inform the user of various information, warnings or errors.
     *eProjectFileFormatNone*, the file name gives it: ``app.saveProjectAs("comp.py")`` saves a Python
     project): it becomes the format of the project. In GUI mode, a name that doesn't end in *.ntp* gets
     that extension, unless the file is saved as a Python project.
-    To write a file that Natron 2.5 and earlier can read, use
-    *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*.
+    To write a file that a text tool can read, use
+    *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*. Natron 2.5 and earlier cannot
+    open the projects saved by Natron 2.6, in any format.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
@@ -646,7 +647,7 @@ inform the user of various information, warnings or errors.
     Text and binary project files have the *.ntp* extension, Python ones *.py*; the format is
     detected when a project is loaded:
 
-    - *eProjectFileFormatText*: XML text, readable and diffable, which Natron 2.5 and earlier can read.
+    - *eProjectFileFormatText*: XML text, human-readable and diffable.
     - *eProjectFileFormatBinary*: a portable binary format (the same file loads on every operating
       system and processor), faster to load and save, and smaller. Needs Natron 2.6 or later.
     - *eProjectFileFormatPython*: a *.py* script that rebuilds the project, see

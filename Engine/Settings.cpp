@@ -211,7 +211,7 @@ Settings::initializeKnobsGeneral()
     _saveAsBinary->setName("saveAsBinary");
     _saveAsBinary->setHintToolTip( tr("The format of new projects, when they are saved for the first time. "
                                       "Binary projects are faster to save and to parse, and smaller, but can only be opened by %1 2.6 and later. "
-                                      "Text (XML) projects can also be opened by %1 2.5 and earlier, and are human-readable and diffable.\n"
+                                      "Text (XML) projects are human-readable and diffable. %1 2.5 and earlier cannot open the projects saved by %1 2.6, in either format.\n"
                                       "A project keeps its format: a project opened from a text file is saved as text, and a binary project as binary. "
                                       "\"Save As...\" can change the format of a project.\n"
                                       "Auto-saves are always binary, but a project restored from an auto-save is saved in its original format.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );

@@ -100,8 +100,8 @@ def convert(src: str, dst: str | None = None, to: str = "text",
             extension: src itself if it has it (the project is first written
             to a temporary file, as with every save in Natron), else a file
             next to it, which must not exist (pass dst to replace a file).
-        to: "text" (XML, readable by Natron 2.5 and earlier), "binary", or
-            "python" (a Python script, readable by Natron 2.6 and later).
+        to: "text" (human-readable XML), "binary", or "python" (a Python
+            script). Natron 2.5 and earlier cannot open any of them.
         discard_gui: If False (the default), a project that has Viewers is
             not converted to or from the Python format, because the
             converted project would not have them. If True, it is converted

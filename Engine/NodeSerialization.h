@@ -70,7 +70,8 @@ GCC_DIAG_ON(unused-parameter)
 #define NODE_SERIALIZATION_SERIALIZE_PYTHON_MODULE_ALWAYS 13
 #define NODE_SERIALIZATION_SERIALIZE_PAGE_INDEX 14
 #define NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT 15
-#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_INTRODUCES_TRACKER_CONTEXT
+#define NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG 16 // the PyPlug ID, version, label... of a PyPlug converted to a Group (#1754)
+#define NODE_SERIALIZATION_CURRENT_VERSION NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG
 
 NATRON_NAMESPACE_ENTER
 
@@ -100,6 +101,8 @@ public:
         , _hasTrackerContext(false)
         , _node()
         , _pythonModuleVersion(0)
+        , _convertedPyPlugID()
+        , _convertedPyPlugVersion(0)
     {
     }
 
@@ -155,6 +158,23 @@ public:
     unsigned int getPythonModuleVersion() const
     {
         return _pythonModuleVersion;
+    }
+
+    // A PyPlug converted to a Group: the ID, version, label, grouping ("A/B"), description and icon file of the PyPlug,
+    // which Export as PyPlug proposes. Empty and 0 for another node, and in the projects saved before Natron 2.6.
+    const std::string& getConvertedPyPlugLabel() const { return _convertedPyPlugLabel; }
+    const std::string& getConvertedPyPlugGrouping() const { return _convertedPyPlugGrouping; }
+    const std::string& getConvertedPyPlugDescription() const { return _convertedPyPlugDescription; }
+    const std::string& getConvertedPyPlugIconFilePath() const { return _convertedPyPlugIconFilePath; }
+
+    const std::string& getConvertedPyPlugID() const
+    {
+        return _convertedPyPlugID;
+    }
+
+    unsigned int getConvertedPyPlugVersion() const
+    {
+        return _convertedPyPlugVersion;
     }
 
     const std::vector<std::string> & getOldInputs() const
@@ -274,6 +294,12 @@ private:
     std::list<NodeSerializationPtr> _children;
     std::string _pythonModule;
     unsigned int _pythonModuleVersion;
+    std::string _convertedPyPlugID;
+    unsigned int _convertedPyPlugVersion;
+    std::string _convertedPyPlugLabel;
+    std::string _convertedPyPlugGrouping; // "A/B"
+    std::string _convertedPyPlugDescription;
+    std::string _convertedPyPlugIconFilePath;
     std::list<ImagePlaneDesc> _userComponents;
 
     friend class ::boost::serialization::access;
@@ -330,6 +356,12 @@ private:
 
         ar & ::boost::serialization::make_nvp("UserComponents", _userComponents);
         ar & ::boost::serialization::make_nvp("CacheID", _cacheID);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugID", _convertedPyPlugID);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugVersion", _convertedPyPlugVersion);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugLabel", _convertedPyPlugLabel);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
+        ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
     } // save
 
     template<class Archive>
@@ -454,6 +486,14 @@ private:
         }
         if (version >= NODE_SERIALIZATION_INTRODUCES_CACHE_ID) {
             ar & ::boost::serialization::make_nvp("CacheID", _cacheID);
+        }
+        if (version >= NODE_SERIALIZATION_INTRODUCES_CONVERTED_PYPLUG) {
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugID", _convertedPyPlugID);
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugVersion", _convertedPyPlugVersion);
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugLabel", _convertedPyPlugLabel);
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugGrouping", _convertedPyPlugGrouping);
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugDescription", _convertedPyPlugDescription);
+            ar & ::boost::serialization::make_nvp("ConvertedPyPlugIconFilePath", _convertedPyPlugIconFilePath);
         }
     } // loadAfterScriptName
 

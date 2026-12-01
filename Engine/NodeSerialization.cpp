@@ -54,6 +54,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _hasTrackerContext(false)
     , _node()
     , _pythonModuleVersion(0)
+    , _convertedPyPlugVersion(0)
 {
     if (n) {
         _node = n;
@@ -138,6 +139,20 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = n->getPluginPythonModule();
             _pythonModuleVersion = n->getMajorVersion();
+        } else if ( !n->isPyPlug() ) {
+            // a PyPlug converted to a Group keeps what Export as PyPlug proposes (#1754)
+            _convertedPyPlugID = n->getPyPlugID();
+            if ( !_convertedPyPlugID.empty() ) {
+                _convertedPyPlugVersion = n->getPyPlugMajorVersion();
+                _convertedPyPlugLabel = n->getPyPlugLabel();
+                _convertedPyPlugDescription = n->getPyPlugDescription();
+                _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
+                std::list<std::string> grouping;
+                n->getPyPlugGrouping(&grouping);
+                for (const std::string& g : grouping) {
+                    _convertedPyPlugGrouping += (_convertedPyPlugGrouping.empty() ? "" : "/") + g;
+                }
+            }
         }
 
         _pluginMajorVersion = n->getMajorVersion();

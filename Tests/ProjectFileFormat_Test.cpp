@@ -1017,6 +1017,73 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
     project->resetProject();
 }
 
+// A PyPlug converted to a Group keeps the ID, version, label, grouping, description and icon of its PyPlug in the
+// project (NodeSerialization version 16), so that Export as PyPlug proposes them after the project is reopened: it
+// proposed version 1 and nothing else (#1754).
+// The projects saved before (version 15, Natron 2.5 and the committed binary project) still load, with no PyPlug.
+TEST(ProjectFileFormat, ConvertedPyPlugKeepsItsIDAndVersion)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    const std::string pyPlugID("fr.natron.test.ConvertedPyPlug");
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+    ASSERT_TRUE( bool(group) );
+    const std::string name = group->getScriptName();
+    // an instance of version 3 of a PyPlug (as AppInstance::setGroupLabelIDAndVersion()), then Convert to Group
+    const std::list<std::string> grouping = { "Other", "Natron Tests" };
+    group->setPluginIDAndVersionForGui(grouping, "Converted PyPlug", pyPlugID, "What it does", "/path/to/icon.png", 3);
+    group->setPyPlugEdited(true);
+    ASSERT_FALSE( group->isPyPlug() );
+    group.reset();
+
+    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatBinary }) {
+        SCOPED_TRACE(format == eProjectFileFormatText ? "text" : "binary");
+        const QString file = QString::fromUtf8(format == eProjectFileFormatText ? "text.ntp" : "binary.ntp");
+        ASSERT_TRUE( saveCopy(project, dir, file, format) );
+        ASSERT_TRUE( project->loadProject(dir, file) );
+        NodePtr loaded = project->getNodeByName(name);
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( loaded->isPyPlug() ) << "the converted Group is loaded as a Group";
+        EXPECT_EQ( pyPlugID, loaded->getPyPlugID() );
+        EXPECT_EQ( 3, loaded->getPyPlugMajorVersion() );
+        // and the other fields that Export as PyPlug pre-fills
+        EXPECT_EQ( std::string("Converted PyPlug"), loaded->getPyPlugLabel() );
+        EXPECT_EQ( std::string("What it does"), loaded->getPyPlugDescription() );
+        EXPECT_EQ( std::string("/path/to/icon.png"), loaded->getPyPlugIconFilePath() );
+        std::list<std::string> loadedGrouping;
+        loaded->getPyPlugGrouping(&loadedGrouping);
+        EXPECT_TRUE( grouping == loadedGrouping );
+    }
+    EXPECT_TRUE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<ConvertedPyPlugID>fr.natron.test.ConvertedPyPlug</ConvertedPyPlugID>") );
+
+    // a Group that was never a PyPlug has no PyPlug ID
+    ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_GROUP) ) );
+    ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("plain.ntp"), eProjectFileFormatText) );
+    ASSERT_TRUE( readFile( dir + QString::fromUtf8("plain.ntp") ).contains("<ConvertedPyPlugID></ConvertedPyPlugID>") );
+
+    // the projects saved before
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.6.binary.ntp"), dir) );
+    for (const char* old : { "ProjectFileFormat-2.5.ntp", "ProjectFileFormat-2.6.binary.ntp" }) {
+        SCOPED_TRACE(old);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(old) ) );
+        NodePtr oldGroup = project->getNodeByName("Group1");
+        ASSERT_TRUE( bool(oldGroup) );
+        EXPECT_TRUE( oldGroup->getPyPlugID().empty() );
+        EXPECT_EQ( 0, oldGroup->getPyPlugMajorVersion() );
+    }
+}
+
 // The Python API: app.saveProject(), saveProjectAs() and saveProjectCopy() take an optional format,
 // and app.getProjectFormat()/setProjectFormat() give the format of the project.
 TEST(ProjectFileFormat, PythonAPI)

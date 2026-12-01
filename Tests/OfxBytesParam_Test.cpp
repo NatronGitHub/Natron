@@ -540,7 +540,8 @@ TEST_F(OfxBytesParamTest, LoadInvalidBase64)
 // KnobBytes is saved exactly as a non-animated String knob whose value is the text of
 // KnobBytes::encodeForSerialization(): the elements that Natron 2.5 reads for a String knob (its
 // KnobSerialization and ValueSerialization have the same String layout as Natron 2.6, at the same class
-// versions), so it reads it as a String knob, whatever plug-in it belongs to.
+// versions), so it reads it as a String knob, whatever plug-in it belongs to. (Natron 2.5 can't open a whole
+// project of Natron 2.6 any more, since NodeSerialization version 16 (#1754): this checks the layout of the knob.)
 TEST_F(OfxBytesParamTest, Natron25ReadsItAsAString)
 {
     SKIP_IF_NO_PLUGIN();
