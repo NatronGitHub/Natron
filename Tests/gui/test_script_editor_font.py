@@ -91,13 +91,29 @@ for size in (interface_size + 6, interface_size + 2, interface_size + 9):
     wait_idle()
     check_font(size, family, "after setting the font size to %d" % size)
 
-# and so is the family: the first other family that is installed, smoothly scalable (the size of the
-# preference is applied) and not private (".AppleSystemUIFont" on macOS may resolve to another font),
-# or the family named by NATRON_TEST_SCRIPT_EDITOR_FONT (to check one by hand)
 try:
     font_db = QtGui.QFontDatabase()
 except TypeError:
     font_db = QtGui.QFontDatabase  # Qt 6: only static functions
+
+# the Script Editor font choice has no private family of the system (on macOS ".AppleSystemUIFont" and the
+# like), while the interface font choice keeps them (on macOS ".AppleSystemUIFont" is the system font)
+private = [f for f in family_param.getOptions() if font_db.isPrivateFamily(f)]
+check(not private, "private font families are offered for the Script Editor: %r" % private[:5])
+system_param = settings.getParam("systemFont")
+check(system_param is not None, "no systemFont setting")
+# the lists are made at start-up, and macOS adds private families (fallbacks) to QFontDatabase later on: compare
+# the two lists, not the list of the database
+system_options = system_param.getOptions()
+expected = [f for f in system_options if not font_db.isPrivateFamily(f)]
+check(family_param.getOptions() == expected,
+      "the Script Editor font choice is not the interface font choice without its private families")
+if ".AppleSystemUIFont" in font_db.families(QtGui.QFontDatabase.Latin):
+    check(".AppleSystemUIFont" in system_options, "the interface font choice lost the system font .AppleSystemUIFont")
+
+# the family preference is followed too: the first other family that is installed, smoothly scalable (the size of the
+# preference is applied) and not private (".AppleSystemUIFont" on macOS may resolve to another font),
+# or the family named by NATRON_TEST_SCRIPT_EDITOR_FONT (to check one by hand)
 forced = os.environ.get("NATRON_TEST_SCRIPT_EDITOR_FONT")
 if forced:
     check(forced in family_param.getOptions(), "NATRON_TEST_SCRIPT_EDITOR_FONT=%r is not a choice" % forced)

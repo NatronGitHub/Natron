@@ -2918,6 +2918,7 @@ Settings::makeHTMLDocumentation(bool genHTML) const
 void
 Settings::populateSystemFonts(const QSettings& settings,
                               const std::vector<std::string>& fonts,
+                              const std::vector<std::string>& scriptEditorFonts,
                               const std::string& fixedPitchFamily)
 {
     std::vector<ChoiceOption> options(fonts.size());
@@ -2925,18 +2926,24 @@ Settings::populateSystemFonts(const QSettings& settings,
         options[i].id = fonts[i];
     }
     _systemFontChoice->populateChoices(options);
-    _scriptEditorFontChoice->populateChoices(options);
+    std::vector<ChoiceOption> scriptEditorOptions(scriptEditorFonts.size());
+    for (std::size_t i = 0; i < scriptEditorFonts.size(); ++i) {
+        scriptEditorOptions[i].id = scriptEditorFonts[i];
+    }
+    _scriptEditorFontChoice->populateChoices(scriptEditorOptions);
 
-    int scriptFont = -1;
-    int fixedPitchFont = -1;
     for (U32 i = 0; i < fonts.size(); ++i) {
         if (fonts[i] == NATRON_FONT) {
             _systemFontChoice->setDefaultValue(i);
         }
-        if (fonts[i] == NATRON_SCRIPT_FONT) {
+    }
+    int scriptFont = -1;
+    int fixedPitchFont = -1;
+    for (U32 i = 0; i < scriptEditorFonts.size(); ++i) {
+        if (scriptEditorFonts[i] == NATRON_SCRIPT_FONT) {
             scriptFont = i;
         }
-        if ( !fixedPitchFamily.empty() && (fonts[i] == fixedPitchFamily) ) {
+        if ( !fixedPitchFamily.empty() && (scriptEditorFonts[i] == fixedPitchFamily) ) {
             fixedPitchFont = i;
         }
     }
@@ -2965,8 +2972,8 @@ Settings::populateSystemFonts(const QSettings& settings,
         QString name = QString::fromUtf8( _scriptEditorFontChoice->getName().c_str() );
         if ( settings.contains(name) ) {
             std::string value = settings.value(name).toString().toStdString();
-            for (U32 i = 0; i < fonts.size(); ++i) {
-                if (fonts[i] == value) {
+            for (U32 i = 0; i < scriptEditorFonts.size(); ++i) {
+                if (scriptEditorFonts[i] == value) {
                     _scriptEditorFontChoice->setValue(i);
                     break;
                 }

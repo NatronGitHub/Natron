@@ -136,10 +136,14 @@ public:
     void restorePluginSettings();
 
     /**
-     * @brief Gives the families of the system to the font choices. The default Script Editor font is
-     * NATRON_SCRIPT_FONT, else fixedPitchFamily (the fixed-pitch family of the system), when they are in fonts.
+     * @brief Gives the families of the system to the font choices: fonts to the interface font, scriptEditorFonts
+     * to the Script Editor font. The default Script Editor font is NATRON_SCRIPT_FONT, else fixedPitchFamily (the
+     * fixed-pitch family of the system), when they are in scriptEditorFonts.
      **/
-    void populateSystemFonts(const QSettings& settings, const std::vector<std::string>& fonts, const std::string& fixedPitchFamily);
+    void populateSystemFonts(const QSettings& settings,
+                             const std::vector<std::string>& fonts,
+                             const std::vector<std::string>& scriptEditorFonts,
+                             const std::string& fixedPitchFamily);
 
     // should settings be saved?
     void setSaveSettings(bool);
