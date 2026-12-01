@@ -120,6 +120,7 @@ set(Tests_SOURCES
     PyParamDefault_Test.cpp
     PythonGILUnlocker_Test.cpp
     PythonScript_Test.cpp
+    PythonUndoGroup_Test.cpp
     QHttpServer_Test.cpp
     ProjectFileFormat_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
