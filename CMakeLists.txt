@@ -170,16 +170,9 @@ set(_NATRON_INSTALL_LAYOUT_USED "${NATRON_INSTALL_LAYOUT}" CACHE INTERNAL "")
 set(NATRON_BUILD_CONFIG "" CACHE STRING
     "release flavour shown in the version string: empty (Devel), SNAPSHOT, ALPHA, BETA, RC, STABLE or CUSTOM")
 set_property(CACHE NATRON_BUILD_CONFIG PROPERTY STRINGS "" SNAPSHOT ALPHA BETA RC STABLE CUSTOM)
-# -DBUILD_NUMBER=N, the name of the variable in the removed qmake build, is still accepted.
-if(DEFINED BUILD_NUMBER)
-    set(_natron_build_number_default "${BUILD_NUMBER}")
-else()
-    set(_natron_build_number_default "0")
-endif()
-set(NATRON_BUILD_NUMBER "${_natron_build_number_default}" CACHE STRING
+set(NATRON_BUILD_NUMBER "0" CACHE STRING
     "build number of an ALPHA, BETA or RC release (e.g. 2 for RC2)")
-# BUILD_USER_NAME is the variable read by earlier versions of the CMake build.
-set(NATRON_CUSTOM_BUILD_USER_NAME "${BUILD_USER_NAME}" CACHE STRING
+set(NATRON_CUSTOM_BUILD_USER_NAME "" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
 
 # Build options: OpenMP, assertions, fast math, sanitizers, coverage.

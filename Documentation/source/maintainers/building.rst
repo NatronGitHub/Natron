@@ -8,10 +8,6 @@ repository root, with one ``CMakeLists.txt`` per module. It requires CMake ≥
 3.21, which libs/OpenFX requires too (its policies are those of CMake 3.31).
 The CI builds and tests Natron with CMake on Linux, macOS and Windows.
 
-There is no qmake build any more: it was removed in Natron 2.6 (`#1181
-<https://github.com/NatronGitHub/Natron/issues/1181>`_), and the release
-scripts in ``tools/jenkins`` build with CMake only.
-
 CMake picks up every ``.cpp`` and ``.h`` in ``Engine/`` and ``Gui/``: re-run
 CMake after adding or removing a source file.
 
@@ -232,15 +228,13 @@ These cache variables select the build options. Their defaults give a plain deve
    needs ``NATRON_CUSTOM_BUILD_USER_NAME``. Only the build farm should set it.
 ``NATRON_BUILD_NUMBER`` (``0``)
    The build number of an ``ALPHA``, ``BETA`` or ``RC`` release, e.g. ``2``
-   for RC2. It defines ``NATRON_BUILD_NUMBER``. ``-DBUILD_NUMBER=…``, the
-   variable of the former qmake build, sets its initial value.
+   for RC2. It defines ``NATRON_BUILD_NUMBER``.
 ``NATRON_CUSTOM_BUILD_USER_NAME`` (empty)
    The name shown by a ``CUSTOM`` build. With ``NATRON_BUILD_CONFIG=CUSTOM``
    only, it defines ``NATRON_CUSTOM_BUILD_USER_TOKEN`` to the bare name, which
    ``Global/Macros.h`` turns into a string, so the name can't contain a comma,
    a quote, a backslash, a parenthesis, ``;``, ``#``, ``//`` or ``/*``:
-   CMake stops with an error. The old ``-DBUILD_USER_NAME=…`` still sets its
-   initial value.
+   CMake stops with an error.
 ``NATRON_USE_OPENMP`` (``ON`` with GCC except on macOS and with MSYS2's clang, ``OFF`` otherwise)
    Compile the bundled openMVG, which the tracker uses, with OpenMP
    (``OPENMVG_USE_OPENMP``, ``OpenMP::OpenMP_CXX``). The bundled Ceres uses
@@ -268,75 +262,6 @@ These cache variables select the build options. Their defaults give a plain deve
 ``NATRON_COVERAGE`` (``OFF``)
    Instrument for code coverage with ``--coverage`` (GCC and Clang). Use it
    with a ``Debug`` build.
-
-For packagers who built Natron with qmake before, the following table maps
-each flag of the removed qmake build (those ``tools/jenkins/build-natron.sh``
-passed, and the other ``global.pri`` flags) to CMake.
-
-.. list-table:: Former qmake CONFIG flag → CMake option
-   :header-rows: 1
-   :widths: 40 60
-
-   * - qmake
-     - CMake
-   * - ``CONFIG+=debug``, ``release``, ``relwithdebinfo`` (``COMPILE_TYPE``)
-     - ``-DCMAKE_BUILD_TYPE=Debug``, ``Release``, ``RelWithDebInfo``
-   * - ``CONFIG+=snapshot``, ``alpha``, ``beta``, ``RC``, ``stable``
-     - ``-DNATRON_BUILD_CONFIG=SNAPSHOT``, ``ALPHA``, ``BETA``, ``RC``, ``STABLE``
-   * - ``BUILD_NUMBER=N``
-     - ``-DNATRON_BUILD_NUMBER=N``
-   * - ``CONFIG+=custombuild BUILD_USER_NAME=name``
-     - ``-DNATRON_BUILD_CONFIG=CUSTOM -DNATRON_CUSTOM_BUILD_USER_NAME=name``
-   * - ``CONFIG+=openmp``, ``CONFIG-=openmp``
-     - ``-DNATRON_USE_OPENMP=ON``, ``OFF``
-   * - ``CONFIG+=noassertions``
-     - ``-DNATRON_NO_ASSERTIONS=ON``
-   * - ``CONFIG+=fast``
-     - ``-DNATRON_FAST_MATH=ON``
-   * - ``CONFIG+=addresssanitizer``, ``threadsanitizer``
-     - ``-DNATRON_SANITIZE=address``, ``thread``
-   * - ``CONFIG+=coverage``
-     - ``-DNATRON_COVERAGE=ON``
-   * - ``CONFIG+=python3 PYTHON_CONFIG=pythonX.Y-config``
-     - Always Python 3; choose it with ``-DPython3_EXECUTABLE=…``
-   * - ``CONFIG+=enable-cairo``
-     - Always on: cairo is required
-   * - ``CONFIG+=enable-osmesa OSMESA_PATH=… LLVM_PATH=…``
-     - None: Natron itself doesn't use OSMesa (only openfx-misc's Shadertoy
-       does), and the flag had no effect on the qmake build either
-   * - The GCC-version-dependent flags of ``global.pri``
-       (``-ftemplate-depth-1024``, ``-fpermissive``, ``-Wno-deprecated-declarations``,
-       ``-Wno-int-in-bool-context``, ``-Wno-expansion-to-defined``)
-     - None: the CMake build needs a C++17 compiler (GCC 8 or later) and sets
-       its own warning flags in ``CMakeLists.txt``. ``-fpermissive`` was a
-       workaround for Boost 1.65 and earlier (MrKepzie/Natron#1659)
-   * - ``-spec macx-clang``, ``macx-g++``, ``win32-g++``;
-       ``QMAKE_CC``, ``QMAKE_CXX``, ``QMAKE_LINK``
-     - ``-DCMAKE_C_COMPILER=…``, ``-DCMAKE_CXX_COMPILER=…`` (or the ``CC`` and
-       ``CXX`` environment variables), and a generator such as
-       ``-G "MSYS Makefiles"`` or ``-G Ninja``
-   * - ``QMAKE_OBJECTIVE_CC``, ``QMAKE_OBJECTIVE_CXX``
-     - ``-DCMAKE_OBJCXX_COMPILER=…``
-   * - ``CONFIG+=x86_64``, ``arm64`` (macOS)
-     - ``-DCMAKE_OSX_ARCHITECTURES=x86_64``, ``arm64``
-   * - ``QMAKE_MACOSX_DEPLOYMENT_TARGET=X.Y``
-     - ``-DCMAKE_OSX_DEPLOYMENT_TARGET=X.Y``
-   * - ``CFLAGS``, ``CXXFLAGS`` in the environment
-     - The same variables, read at the first configure, or
-       ``-DCMAKE_C_FLAGS=…``, ``-DCMAKE_CXX_FLAGS=…``
-   * - ``CONFIG+=silent``
-     - The default; ``cmake --build build --verbose`` shows the commands
-   * - ``CONFIG+=enforce-gcc8``
-     - None: it only bypasses the ``#error`` for GCC 8.1 and 8.2 in
-       ``Gui/TimeLineGui.cpp`` (issue #279), which were replaced by GCC 8.3
-       in 2019 and are not used by any SDK. Pass
-       ``-DCMAKE_CXX_FLAGS=-DENFORCE_GCC8`` if you must.
-   * - ``CONFIG+=run-without-python``
-     - ``-DCMAKE_CXX_FLAGS=-DNATRON_RUN_WITHOUT_PYTHON``
-   * - ``CONFIG+=log``
-     - ``-DCMAKE_CXX_FLAGS=-DNATRON_LOG``
-   * - ``CONFIG+=universal`` (macOS)
-     - ``-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"``
 
 Release builds
 --------------
@@ -370,15 +295,14 @@ checkout without one is an error.
   final bundle; ``build-OSX-installer.sh`` runs it again from there).
 
 ``NATRON_EXTRA_CMAKE_FLAGS`` adds options, separated by spaces, e.g.
-``NATRON_EXTRA_CMAKE_FLAGS=-DNATRON_FAST_MATH=ON``. Two differences with the
-former qmake release builds are intentional: there is no fast math, because
+``NATRON_EXTRA_CMAKE_FLAGS=-DNATRON_FAST_MATH=ON``. The release builds have
+no fast math, because
 ``-ffinite-math-only`` defeats the NaN and infinity checks (see #1277;
 ``-DNATRON_FAST_MATH=ON`` brings it back), and there is no crash reporter (the
 Breakpad one was removed in 2.6; sentry-native will replace it, #1183). The C++ standard is the one ``CMakeLists.txt`` sets;
 a ``-std=`` flag in ``$CXX`` is ignored.
 
-The qmake path was removed (#1181): ``NATRON_BUILD_SYSTEM`` set to anything
-but ``cmake`` is an error. ``tools/compare-builds.sh`` compares two builds: the
+``tools/compare-builds.sh`` compares two builds: the
 file lists, the resources, ``Info.plist``, the linked libraries and rpaths of
 every binary, and with ``-r`` the version strings and the Python modules.
 

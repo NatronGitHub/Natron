@@ -8,8 +8,7 @@ produced** — the MacPorts-based release/packaging build driven by
 ``tools/jenkins/launchBuildMain.sh``. It is the packaging counterpart to
 :ref:`maint-building` (which explains the CMake source build used for
 day-to-day development). ``launchBuildMain.sh`` builds Natron with CMake
-(see :ref:`maint-building`, "Release builds"); there is no qmake build
-(`#1181 <https://github.com/NatronGitHub/Natron/issues/1181>`_).
+(see :ref:`maint-building`, "Release builds").
 
 The full, copy-pasteable dependency setup lives at the repository root in
 ``INSTALL_MACOS.md``. This chapter explains the *workflow* around it: preparing

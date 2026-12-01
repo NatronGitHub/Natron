@@ -93,7 +93,7 @@ cmake -S . -B build -DNATRON_QT6=ON           # Qt6.3+PySide6+OpenGLWidgets
 cmake --build build -j
 ctest --test-dir build                        # unit tests (or -DNATRON_BUILD_TESTS=OFF)
 ```
-There is no qmake build (removed in #1181): Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake only (see ``INSTALL_*.md``).
+Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake (see ``INSTALL_*.md``).
 
 Code style (enforced by ``.git-hooks/pre-commit``):
 ```bash
