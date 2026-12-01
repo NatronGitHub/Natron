@@ -1795,6 +1795,12 @@ public:
 
     virtual void onKnobsAboutToBeLoaded(const NodeSerializationPtr& /*serialization*/) {}
 
+    /**
+     * @brief A knob named name for a link of slave to this effect, which doesn't have such a knob (see
+     * KnobI::restoreLinks()): none, but a placeholder (PlaceholderNode) makes one.
+     **/
+    virtual KnobIPtr createKnobForLink(const KnobIPtr& /*slave*/, const std::string& /*name*/) { return KnobIPtr(); }
+
     virtual void onKnobsLoaded() {}
 
     /**

@@ -418,6 +418,18 @@ ExportGroupTemplateDialog::onOkClicked()
         }
     }
 
+    int version = _imp->versionSpinbox->value();
+
+    // before the file is opened (truncated): the export fails if the group has a placeholder node (#2174)
+    QString content;
+    try {
+        _imp->group->exportGroupToPython(pluginID, pluginLabel, description, iconPath, grouping, version, content);
+    } catch (const std::exception& e) {
+        Dialogs::errorDialog( tr("Error").toStdString(), e.what() );
+
+        return;
+    }
+
     QFile file(filePath);
     if ( !file.open(QIODevice::ReadWrite | QIODevice::Truncate) ) {
         Dialogs::errorDialog( tr("Error").toStdString(), QString(tr("Cannot open ") + filePath).toStdString() );
@@ -425,11 +437,7 @@ ExportGroupTemplateDialog::onOkClicked()
         return;
     }
 
-    int version = _imp->versionSpinbox->value();
-
     QTextStream ts(&file);
-    QString content;
-    _imp->group->exportGroupToPython(pluginID, pluginLabel, description, iconPath, grouping, version, content);
     ts << content;
 
     accept();

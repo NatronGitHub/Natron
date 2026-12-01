@@ -33,6 +33,7 @@
 #include <string>
 #include <utility>
 #include <limits>
+#include <optional>
 #include <cstddef>              // for NULL
 
 #include <QtGlobal>      // for Q_UNUSED
@@ -490,7 +491,22 @@ public:
     bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
-    virtual AppInstancePtr loadProject(const std::string& filename);
+    // Loads filename in place of the current project (with a GUI, see GuiAppInstance::loadProject()).
+    // missingPluginsAction: what to do with its nodes whose plug-in is missing or unsupported, none to ask
+    // chooseMissingPluginsAction() (see Project::loadProject()).
+    virtual AppInstancePtr loadProject(const std::string& filename,
+                                       const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt);
+
+    /**
+     * @brief What to do with the nodes of the project file projectFile whose plug-in is missing or unsupported, for a
+     * load that wasn't told (see Project::loadProject()). They are placeholders until the load applies the answer.
+     * In background mode, the --missing-plugins option of the command line (eMissingPluginsActionFail without it).
+     * *listShown: set to true if the user saw the list and chose eMissingPluginsActionFail (Cancel): the load then
+     * fails without an error dialog.
+     **/
+    virtual MissingPluginsActionEnum chooseMissingPluginsAction(const QString& projectFile,
+                                                                const std::list<MissingPluginNode>& nodes,
+                                                                bool* listShown);
 
     ///Close the current project but keep the window
     virtual bool resetProject();

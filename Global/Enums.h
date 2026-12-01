@@ -465,6 +465,15 @@ enum ProjectFileFormatEnum
     eProjectFileFormatPython = 2, // a Python script that rebuilds the project (see Project::exportToPython()), Natron 2.6 and later
 };
 
+// What a project load does with the nodes whose plug-in is missing or unsupported on this machine (not installed,
+// or it needs OpenGL and no OpenGL renderer is usable): see Project::loadProject().
+enum MissingPluginsActionEnum
+{
+    eMissingPluginsActionFail = 0, // the load fails, with the list of these nodes
+    eMissingPluginsActionDelete, // they are deleted, and the rest of the project is loaded
+    eMissingPluginsActionPlaceholder, // each one is a placeholder node (see PlaceholderNode), which always fails to render
+};
+
 enum SequentialPreferenceEnum
 {
     eSequentialPreferenceNotSequential = 0,

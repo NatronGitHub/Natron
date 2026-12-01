@@ -145,6 +145,12 @@ public:
      */
     bool areDialogsDisabled() const;
 
+    /*
+     * @brief The choice of --missing-plugins (none if it wasn't given): what a project load does with the nodes
+     * whose plug-in is missing or unsupported (see Project::loadProject()).
+     */
+    const std::optional<MissingPluginsActionEnum>& getMissingPluginsAction() const;
+
     const QString& getExportDocsPath() const;
 
     /*

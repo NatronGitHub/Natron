@@ -123,6 +123,7 @@ public:
     //if this app is background, see the ProcessInputChannel def
     bool _loaded; //< true when the first instance is completely loaded.
     bool dialogsDisabled; //< --no-dialogs was given
+    std::optional<MissingPluginsActionEnum> missingPluginsAction; //< --missing-plugins
     std::atomic<bool> quitRequested; //< natron.quit() was called
     std::atomic<int> requestedExitCode; //< the exit code given to natron.quit()
     std::atomic<bool> backgroundRenderFailed; //< a render failed in background mode

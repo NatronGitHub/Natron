@@ -31,6 +31,7 @@
 #include <functional>
 
 #include <map>
+#include <optional>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -91,8 +92,13 @@ public:
 
     /**
      * @brief Loads the project with the given path and name corresponding to a file on disk.
+     * A node whose plug-in is missing or unsupported on this machine (not installed, or it needs OpenGL and no
+     * renderer is usable) is loaded as a placeholder (see PlaceholderNode). Then, as missingPluginsAction says, or as
+     * AppInstance::chooseMissingPluginsAction() answers if it is none, the load fails with the list of these nodes
+     * (and the project is reset), deletes them, or keeps the placeholders (#2134).
      **/
-    bool loadProject(const QString & path, const QString & name, bool isUntitledAutosave = false, bool attemptToLoadAutosave = true);
+    bool loadProject(const QString & path, const QString & name, bool isUntitledAutosave = false, bool attemptToLoadAutosave = true,
+                     const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt);
 
     /**
      * @brief Loads autoSaveName, the auto-save of a project in path, as loadProject() does when the user
@@ -592,7 +598,11 @@ private:
 
     void setProjectDefaultFormat(const Format & f);
 
-    bool loadProjectImpl(const QString & path, const QString & name, bool isUntitledAutosave, bool attemptToLoadAutosave, bool isNamedAutoSave);
+    // After a failed load: the auto-save it used is not removed by this project (see removeLastAutosave())
+    void forgetLoadedAutoSave();
+
+    bool loadProjectImpl(const QString & path, const QString & name, bool isUntitledAutosave, bool attemptToLoadAutosave, bool isNamedAutoSave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction);
     NodesRestoreStatus loadProjectInternal(const QString & path, const QString & name, bool isAutoSave,
                                            bool isUntitledAutosave, bool* mustSave) WARN_UNUSED_RETURN;
 

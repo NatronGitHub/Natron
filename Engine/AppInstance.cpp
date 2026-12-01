@@ -40,6 +40,7 @@
 #include <QAbstractEventDispatcher>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QDir>
 #include <QTextStream>
 #include <QtConcurrentMap> // QtConcurrent
@@ -1580,6 +1581,9 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
                             + '\n' + e.what(), false);
                 } else {
                     std::cerr << tr("Failed to create an instance of %1:").arg(argsPluginID).toStdString() + '\n' + e.what() << std::endl;
+                    // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
+                    appPTR->writeToErrorLog_mt_safe( tr("Error while creating node"), QDateTime::currentDateTime(),
+                                                     tr("Failed to create an instance of %1:").arg(argsPluginID) + QLatin1Char(' ') + QString::fromUtf8( e.what() ) );
                 }
                 return NodePtr();
             }
@@ -1664,6 +1668,9 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
             std::cerr << message.c_str() << std::endl;
             if (!isSilentCreation) {
                 errorDialog(title, message, false);
+            } else {
+                // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
+                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( title.c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
             }
         }
 
@@ -2910,8 +2917,19 @@ AppInstance::saveAs(const std::string& filename,
     return getProject()->saveProject(QString::fromUtf8( path.c_str() ), QString::fromUtf8( outFile.c_str() ), 0, format);
 }
 
+MissingPluginsActionEnum
+AppInstance::chooseMissingPluginsAction(const QString& /*projectFile*/,
+                                        const std::list<MissingPluginNode>& /*nodes*/,
+                                        bool* listShown)
+{
+    *listShown = false;
+
+    return appPTR->getMissingPluginsAction().value_or(eMissingPluginsActionFail);
+}
+
 AppInstancePtr
-AppInstance::loadProject(const std::string& filename)
+AppInstance::loadProject(const std::string& filename,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     QFileInfo file( QString::fromUtf8( filename.c_str() ) );
 
@@ -2925,7 +2943,7 @@ AppInstance::loadProject(const std::string& filename)
     ProjectPtr project = getProject();
     project->resetProject();
 
-    bool ok  = project->loadProject( path, fileUnPathed);
+    bool ok  = project->loadProject(path, fileUnPathed, false, true, missingPluginsAction);
     if (ok) {
         return shared_from_this();
     }

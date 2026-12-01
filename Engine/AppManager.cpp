@@ -142,6 +142,7 @@
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxHost.h"
 #include "Engine/OneViewNode.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/Project.h"
 #include "Engine/PrecompNode.h"
@@ -909,6 +910,7 @@ AppManager::loadInternal(const CLArgs& cl)
     setApplicationLocale();
     
     _imp->dialogsDisabled = cl.areDialogsDisabled();
+    _imp->missingPluginsAction = cl.getMissingPluginsAction();
 
     Log::instance(); //< enable logging
 
@@ -1734,6 +1736,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<TrackerNode>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), false, false);
     registerBuiltInPlugin<JoinViewsNode>(QString::fromUtf8(NATRON_IMAGES_PATH "joinViewsNode.png"), false, false);
     registerBuiltInPlugin<OneViewNode>(QString::fromUtf8(NATRON_IMAGES_PATH "oneViewNode.png"), false, false);
+    // the nodes of a project whose plug-in is missing (NodeCollectionSerialization::restoreFromSerialization())
+    registerBuiltInPlugin<PlaceholderNode>(QString(), false, true);
 #ifdef NATRON_ENABLE_IO_META_NODES
     registerBuiltInPlugin<ReadNode>(QString::fromUtf8(NATRON_IMAGES_PATH "readImage.png"), false, false);
     registerBuiltInPlugin<WriteNode>(QString::fromUtf8(NATRON_IMAGES_PATH "writeImage.png"), false, false);
@@ -3071,6 +3075,12 @@ void
 AppManager::setDialogsDisabled(bool disabled)
 {
     _imp->dialogsDisabled = disabled;
+}
+
+std::optional<MissingPluginsActionEnum>
+AppManager::getMissingPluginsAction() const
+{
+    return _imp->missingPluginsAction;
 }
 
 void

@@ -309,6 +309,10 @@ findMaster(const KnobIPtr & knob,
                 return otherKnobs[j];
             }
         }
+        // a placeholder (PlaceholderNode) doesn't have the parameters that the project file doesn't save
+        if ( KnobIPtr created = masterNode->getEffectInstance()->createKnobForLink(knob, masterKnobName) ) {
+            return created;
+        }
         qDebug() << "Link slave/master for" << knob->getName().c_str() << "cound not find knob" << masterNodeNameToFind.c_str()  << '/' << masterTrackName.c_str() << '/' << masterKnobName.c_str();
     }
 

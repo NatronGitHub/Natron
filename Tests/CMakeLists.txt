@@ -53,6 +53,7 @@ set(Tests_SOURCES
     Markdown_Test.cpp
     MaskChannel_Test.cpp
     MemoryInfo_Test.cpp
+    MissingPlugins_Test.cpp
     MultiInputLinks_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
@@ -422,6 +423,11 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ProjectLoadInfoTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_load_info_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(ProjectLoadInfoTest PROPERTIES TIMEOUT 360)
+    # a project with missing plug-ins: the load fails, deletes the nodes or keeps placeholders, which save unchanged
+    # (--missing-plugins, the missingPlugins argument of App.loadProject(), #2134, #2174)
+    add_test(NAME MissingPluginsTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_missing_plugins_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(MissingPluginsTest PROPERTIES TIMEOUT 360)
     # NatronRenderer keeps the GUI data (node positions, sizes, colours, Viewers, window layout) of the projects it saves
     add_test(NAME ProjectGuiDataTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_gui_data_test.py $<TARGET_FILE:NatronRenderer>)

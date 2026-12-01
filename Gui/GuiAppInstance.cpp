@@ -637,7 +637,8 @@ AppInstancePtr
 GuiAppInstance::loadProjectInNewWindow(const QString& path,
                                        const QString& name,
                                        bool isUntitledAutosave,
-                                       bool attemptToLoadAutosave)
+                                       bool attemptToLoadAutosave,
+                                       const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     CLArgs cl;
     AppInstancePtr newApp = appPTR->newAppInstance(cl, true);
@@ -647,7 +648,7 @@ GuiAppInstance::loadProjectInNewWindow(const QString& path,
     if (!newApp) {
         return AppInstancePtr();
     }
-    if ( !newApp->getProject()->loadProject(path, name, isUntitledAutosave, attemptToLoadAutosave) ) {
+    if ( !newApp->getProject()->loadProject(path, name, isUntitledAutosave, attemptToLoadAutosave, missingPluginsAction) ) {
         newApp->execOnProjectCreatedCallback();
 
         return AppInstancePtr();
@@ -1317,9 +1318,10 @@ GuiAppInstance::saveAs(const std::string& filename,
 }
 
 AppInstancePtr
-GuiAppInstance::loadProject(const std::string& filename)
+GuiAppInstance::loadProject(const std::string& filename,
+                            const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
-    return _imp->_gui->openProject(filename);
+    return _imp->_gui->openProject(filename, missingPluginsAction);
 }
 
 ///Close the current project but keep the window

@@ -143,6 +143,19 @@ General options
    project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and when
    rendering runs in the foreground). This is a shortcut for the ``enableOpenGLRendering`` setting.
 
+.. option:: --missing-plugins <fail|delete|placeholder>
+
+   What to do when a project has nodes whose plug-in is missing or unsupported on this machine
+   (not installed, or it needs OpenGL rendering, which is not available): ``fail`` (the default:
+   the project does not load, the error lists these nodes, and NatronRenderer exits with status
+   1), ``delete`` (they are deleted, and the rest of the project is loaded), or ``placeholder``
+   (each one is a placeholder node, which keeps the parameters and the connections of the node,
+   so that saving the project keeps them, and always fails to render). It also applies to the
+   projects that a script loads with :meth:`app.loadProject()<NatronEngine.App.loadProject>`
+   without its *missingPlugins* argument.
+
+   .. versionadded:: 2.6
+
 .. option:: --clear-cache
 
    Clear the image cache on startup.
@@ -331,7 +344,8 @@ Exit status
 
 NatronRenderer exits with status 0 when it succeeds (and after :option:`-h` or :option:`-v`),
 and with status 1 when the command line is wrong, when the project can't be loaded
-(for example when a node given to :option:`-w` or :option:`-i` doesn't exist), or when a
+(for example when a node given to :option:`-w` or :option:`-i` doesn't exist, or when a node's
+plug-in is missing, see :option:`--missing-plugins`), or when a
 Python script raises an exception: Natron prints the error, and the Write nodes (those given
 with :option:`-w`, or all the Write nodes of the graph) are not rendered. Renders that the
 script started itself with :func:`app.render()<NatronEngine.App.render>` before the error
