@@ -27,6 +27,7 @@
 
 #include <QThread>
 
+#include <set>
 #include <sstream>
 
 #include "Engine/AppInstance.h"
@@ -49,6 +50,39 @@ void trimNumber(std::string &baseName)
     }
 }
 
+// name if no other active node of group has it, else baseName (name without its "_<number>" suffix) followed by the
+// smallest free suffix from "_2". The names of the other nodes are read once: looking each candidate name up in the
+// nodes of the group made the naming of pasted nodes quadratic per node, cubic for a paste of many copies of a node
+// (#1743, as #1565 for the default names).
+static std::string
+availableScriptName(const NodeCollection& group,
+                    const Node* node,
+                    const std::string& name)
+{
+    std::set<std::string> usedNames;
+    const NodesList nodes = group.getNodes();
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( (it->get() != node) && (*it)->isActivated() ) {
+            usedNames.insert( (*it)->getScriptName_mt_safe() );
+        }
+    }
+    if ( !usedNames.count(name) ) {
+        return name;
+    }
+    std::string baseName = name;
+    trimNumber(baseName);
+    if ( !usedNames.count(baseName) ) {
+        return baseName;
+    }
+    for (int no = 2;; ++no) {
+        std::stringstream ss;
+        ss << baseName << '_' << no;
+        if ( !usedNames.count( ss.str() ) ) {
+            return ss.str();
+        }
+    }
+}
+
 void
 Node::initNodeScriptName(const NodeSerialization* serialization, const QString& fixedName)
 {
@@ -66,20 +100,8 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         std::string name = fixedName.toStdString();
         // If the script name is available, use it as is (else we get issue #755).
         // Else look for a similar name by adding a (different) number suffix.
-        if ( group && group->checkIfNodeNameExists(name, this) ) {
-            std::string baseName = name;
-            trimNumber(baseName);
-            int no = 1;
-            do {
-                name = baseName;
-                if (no > 1) {
-                    name += '_';
-                    std::stringstream ss;
-                    ss << no;
-                    name += ss.str();
-                }
-                ++no;
-            } while ( group && group->checkIfNodeNameExists(name, this) );
+        if (group) {
+            name = availableScriptName(*group, this, name);
         }
         //This version of setScriptName will not error if the name is invalid or already taken
         setScriptName_no_error_check(name);
@@ -99,20 +121,8 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         std::string name = serialization->getNodeScriptName();
         // If the serialized script name is available, use it as is (else we get issue #755).
         // Else look for a similar name by adding a (different) number suffix.
-        if ( group && group->checkIfNodeNameExists(name, this) ) {
-            std::string baseName = name;
-            trimNumber(baseName);
-            int no = 1;
-            do {
-                name = baseName;
-                if (no > 1) {
-                    name += '_';
-                    std::stringstream ss;
-                    ss << no;
-                    name += ss.str();
-                }
-                ++no;
-            } while ( group->checkIfNodeNameExists(name, this) );
+        if (group) {
+            name = availableScriptName(*group, this, name);
         }
 
         //This version of setScriptName will not error if the name is invalid or already taken
