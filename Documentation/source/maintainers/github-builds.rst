@@ -644,7 +644,8 @@ and runners:
    non-weak ``/usr/lib`` or ``/System`` library that isn't in
    ``tools/tart/macos14-system-libs.txt`` (the libraries of the DMG that passed
    Natron-Tests on a clean macOS 14; add one only after checking that macOS 14
-   has it).
+   has it), and on a relative rpath or library load, which dyld would resolve
+   against the current directory (#2142).
 3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
    the DMG's ``Natron.app``, with Homebrew moved away and no SDK
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
