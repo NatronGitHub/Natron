@@ -767,6 +767,11 @@ EffectInstance::Implementation::ScopedRenderArgs::~ScopedRenderArgs()
     assert(tlsData);
     tlsData->currentRenderArgs.outputPlanes.clear();
     tlsData->currentRenderArgs.inputImages.clear();
+    // The input effects: the thread-local storage would keep them alive after the render, e.g. the effect of a node
+    // deleted since, which would then be destroyed when this thread cleans up its storage, maybe on a render thread
+    // (#1861)
+    tlsData->currentRenderArgs.regionOfInterestResults.clear();
+    tlsData->currentRenderArgs.identityInput.reset();
     tlsData->currentRenderArgs.validArgs = false;
 }
 
