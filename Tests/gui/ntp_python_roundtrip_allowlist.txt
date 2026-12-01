@@ -58,10 +58,6 @@
 #2011 */{userTextArea}/#0/Value
 #2011 */{Label}/#0/Value
 
-# The current frame, and the value of animated parameters at that frame
-#2012 /Project/Timeline_current_time
-#2012 */Value(animated)
-
 # Layer choices of older projects, when their inputs' images are missing (BayMax, when its images
 # could not be downloaded)
 #2013 *_channels}* BayMax*

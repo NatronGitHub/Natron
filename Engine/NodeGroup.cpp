@@ -3476,6 +3476,9 @@ exportProjectSettings(int indentLevel,
         }
         exportKnobValues(indentLevel, *it, QString::fromUtf8("app.getProjectParam(") + ESC( (*it)->getName() ) + QString::fromUtf8(")"), true, ts);
     }
+    // The current frame, before the nodes, as the .ntp loader restores it (ProjectPrivate::restoreFromSerialization()):
+    // the value of an animated parameter, which the .ntp also saves, is the one at that frame (#2012)
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("app.timelineSetTime(") + NUM_INT( project->currentFrame() ) + QLatin1Char(')') );
     WRITE_STATIC_LINE("");
 } // exportProjectSettings
 

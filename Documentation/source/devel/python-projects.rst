@@ -182,8 +182,6 @@ These losses are known, each tracked by an issue:
 
 - Clones: a clone is saved as a copy, which no longer follows its original
   (`#2016 <https://github.com/NatronGitHub/Natron/issues/2016>`_).
-- The current frame: a Python project opens at frame 1
-  (`#2012 <https://github.com/NatronGitHub/Natron/issues/2012>`_).
 - The visibility and enabled state that some plug-ins give their parameters again when the project
   loads, e.g. a Read's decoder, which reads its file again once the script has run
   (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_).
@@ -211,5 +209,6 @@ Compatibility
 - A Python project is not a PyPlug: a PyPlug starts with ``# Natron PyPlug`` and defines
   ``createInstance(app, group)`` (see :ref:`pyplugWriting`), and the PyPlug scan ignores Python
   projects, also in a PyPlug search path. Natron never takes one for the other.
-- Python projects need Natron 2.6 or later. An older Natron runs the file as a script, which may build
-  the project, but doesn't treat it as one.
+- Python projects need Natron 2.6 or later. An older Natron runs the file as a script, and doesn't
+  treat it as a project; a file saved by Natron 2.6 stops at its first call to a 2.6 function (an
+  ``AttributeError`` on ``app.timelineSetTime()``), before it creates the nodes.

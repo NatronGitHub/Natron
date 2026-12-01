@@ -532,7 +532,7 @@ Example::
     print(app.timelineGetTime())  # 10
     print(app.Blur1.size.get())   # the value at frame 10
 
-    .. versionadded:: 2.6
+.. versionadded:: 2.6
 
 
 
