@@ -256,9 +256,6 @@ ScriptEditor::ScriptEditor(Gui* gui)
 
     _imp->inputEdit = new InputScriptTextEdit(gui, this);
     QObject::connect( _imp->inputEdit, SIGNAL(textChanged()), this, SLOT(onInputScriptTextChanged()) );
-    QFontMetrics fm = _imp->inputEdit->fontMetrics();
-    _imp->inputEdit->setTabStopDistance(fm.horizontalAdvance( QLatin1Char(' ') ) * 4);
-    _imp->outputEdit->setTabStopDistance(fm.horizontalAdvance( QLatin1Char(' ') ) * 4);
 
     _imp->mainLayout->addWidget(_imp->buttonsContainer);
     splitter->addWidget(_imp->outputEdit);
@@ -288,14 +285,8 @@ ScriptEditor::reloadHighlighter()
 void
 ScriptEditor::reloadFont()
 {
-    QString fontFamily = QString::fromUtf8( appPTR->getCurrentSettings()->getSEFontFamily().c_str() );
-    int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
-    QFont font(fontFamily, fontSize);
-
-    if ( font.exactMatch() ) {
-        _imp->inputEdit->setFont(font);
-        _imp->outputEdit->setFont(font);
-    }
+    setScriptEditorFont(_imp->inputEdit);
+    setScriptEditorFont(_imp->outputEdit);
 }
 
 void
