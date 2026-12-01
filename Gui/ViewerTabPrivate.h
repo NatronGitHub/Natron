@@ -221,6 +221,27 @@ struct ViewerTabPrivate
                           EffectInstance* currentNode,
                           double *newTime) const;
 
+private:
+
+    // The search of getOverlayTransform() and getTimeTransform(). deadEnds: the nodes already found not to lead
+    // to the target. Without it, a node reached through several paths is searched once per path, and the number
+    // of paths doubles at each node whose inputs meet again upstream.
+    bool getOverlayTransformRecursive(double time,
+                                      ViewIdx view,
+                                      const NodePtr& target,
+                                      EffectInstance* currentNode,
+                                      Transform::Matrix3x3* transform,
+                                      std::set<EffectInstance*>* deadEnds) const;
+
+    bool getTimeTransformRecursive(double time,
+                                   ViewIdx view,
+                                   const NodePtr& target,
+                                   EffectInstance* currentNode,
+                                   double *newTime,
+                                   std::set<EffectInstance*>* deadEnds) const;
+
+public:
+
 #endif
 
     void getComponentsAvailabel(std::set<ImagePlaneDesc>* comps) const;

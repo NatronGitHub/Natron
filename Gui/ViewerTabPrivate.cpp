@@ -165,6 +165,19 @@ ViewerTabPrivate::getOverlayTransform(double time,
                                       EffectInstance* currentNode,
                                       Transform::Matrix3x3* transform) const
 {
+    std::set<EffectInstance*> deadEnds;
+
+    return getOverlayTransformRecursive(time, view, target, currentNode, transform, &deadEnds);
+}
+
+bool
+ViewerTabPrivate::getOverlayTransformRecursive(double time,
+                                               ViewIdx view,
+                                               const NodePtr& target,
+                                               EffectInstance* currentNode,
+                                               Transform::Matrix3x3* transform,
+                                               std::set<EffectInstance*>* deadEnds) const
+{
     EffectInstance* targetNode = target->getEffectInstance().get();
     NodeGroup* isGroupNode = dynamic_cast<NodeGroup*>(targetNode);
     if (isGroupNode) {
@@ -174,10 +187,15 @@ ViewerTabPrivate::getOverlayTransform(double time,
             // on the path of this viewer (e.g. an unconnected Group with a point interact, #1526)
             return false;
         }
-        return getOverlayTransform(time, view, output, currentNode, transform);
+        return getOverlayTransformRecursive(time, view, output, currentNode, transform, deadEnds);
     }
     if ( currentNode == targetNode  ) {
         return true;
+    }
+    // The time and the view are the same for the whole search: whether a node leads to the target does not
+    // depend on the path that reached it.
+    if ( !deadEnds->insert(currentNode).second ) {
+        return false;
     }
     EffectInstancePtr input;
     StatusEnum stat = eStatusReplyDefault;
@@ -223,7 +241,7 @@ ViewerTabPrivate::getOverlayTransform(double time,
         ///Cycle through all non optional inputs first
         for (std::list<EffectInstance*> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
             mat = Transform::Matrix3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
-            bool isOk = getOverlayTransform(time, view, target, *it, &mat);
+            bool isOk = getOverlayTransformRecursive(time, view, target, *it, &mat, deadEnds);
             if (isOk) {
                 *transform = Transform::matMul(*transform, mat);
 
@@ -234,7 +252,7 @@ ViewerTabPrivate::getOverlayTransform(double time,
         ///Cycle through optional inputs...
         for (std::list<EffectInstance*> ::iterator it = optionalInputs.begin(); it != optionalInputs.end(); ++it) {
             mat = Transform::Matrix3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
-            bool isOk = getOverlayTransform(time, view, target, *it, &mat);
+            bool isOk = getOverlayTransformRecursive(time, view, target, *it, &mat, deadEnds);
             if (isOk) {
                 *transform = Transform::matMul(*transform, mat);
 
@@ -251,13 +269,13 @@ ViewerTabPrivate::getOverlayTransform(double time,
         mat = Transform::matMul(Transform::matPixelToCanonical(par, 1, 1, false), mat);
         mat = Transform::matMul( mat, Transform::matCanonicalToPixel(par, 1, 1, false) );
         *transform = Transform::matMul(*transform, mat);
-        bool isOk = getOverlayTransform(time, view, target, input.get(), transform);
+        bool isOk = getOverlayTransformRecursive(time, view, target, input.get(), transform, deadEnds);
 
         return isOk;
     }
 
     return false;
-} // ViewerTabPrivate::getOverlayTransform
+} // ViewerTabPrivate::getOverlayTransformRecursive
 
 static double
 transformTimeForNode(EffectInstance* currentNode,
@@ -291,6 +309,19 @@ ViewerTabPrivate::getTimeTransform(double time,
                                    EffectInstance* currentNode,
                                    double *newTime) const
 {
+    std::set<EffectInstance*> deadEnds;
+
+    return getTimeTransformRecursive(time, view, target, currentNode, newTime, &deadEnds);
+}
+
+bool
+ViewerTabPrivate::getTimeTransformRecursive(double time,
+                                            ViewIdx view,
+                                            const NodePtr& target,
+                                            EffectInstance* currentNode,
+                                            double *newTime,
+                                            std::set<EffectInstance*>* deadEnds) const
+{
     if (!currentNode) {
         return false;
     }
@@ -303,12 +334,17 @@ ViewerTabPrivate::getTimeTransform(double time,
             // on the path of this viewer (e.g. an unconnected Group with a point interact, #1526)
             return false;
         }
-        return getTimeTransform(time, view, output, currentNode, newTime);
+        return getTimeTransformRecursive(time, view, output, currentNode, newTime, deadEnds);
     }
     if ( currentNode == targetNode  ) {
         *newTime = time;
 
         return true;
+    }
+    // The time may differ from one path to another, but whether a node leads to the target does not depend on
+    // the time.
+    if ( !deadEnds->insert(currentNode).second ) {
+        return false;
     }
 
     bool isDisabled = currentNode->getNode()->isNodeDisabled();
@@ -345,7 +381,7 @@ ViewerTabPrivate::getTimeTransform(double time,
             } else {
                 *newTime = time;
             }
-            isOk = getTimeTransform(*newTime, view, target, input.get(), &inputTime);
+            isOk = getTimeTransformRecursive(*newTime, view, target, input.get(), &inputTime, deadEnds);
         }
         if (isOk) {
             *newTime = inputTime;
@@ -365,7 +401,7 @@ ViewerTabPrivate::getTimeTransform(double time,
             } else {
                 *newTime = time;
             }
-            isOk = getTimeTransform(*newTime, view, target, input.get(), &inputTime);
+            isOk = getTimeTransformRecursive(*newTime, view, target, input.get(), &inputTime, deadEnds);
         }
         if (isOk) {
             *newTime = inputTime;
@@ -375,7 +411,7 @@ ViewerTabPrivate::getTimeTransform(double time,
     }
 
     return false;
-} // ViewerTabPrivate::getTimeTransform
+} // ViewerTabPrivate::getTimeTransformRecursive
 
 #endif // ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
 
