@@ -74,6 +74,18 @@ knobOrRaise(std::shared_ptr<K> knob)
     return knob;
 }
 
+// Whether the knob has the dimension. The knobs assert the dimensions that C++ gives them, or throw an exception that
+// can't go through the Python bindings (they don't translate C++ exceptions): Python can give any dimension. Out of
+// range, the Python API does nothing and returns 0 or False, as getValue(dimension) and setValue(value, dimension)
+// do (#1743).
+template <typename K>
+static bool
+hasDimension(const std::shared_ptr<K>& knob,
+             int dimension)
+{
+    return knob && (dimension >= 0) && ( dimension < knob->getDimension() );
+}
+
 Param::Param(const KnobIPtr& knob)
     : _knob(knob)
 {
@@ -512,7 +524,7 @@ AnimatedParam::getIsAnimated(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     return knob->isAnimated( dimension, ViewSpec::current() );
@@ -523,7 +535,7 @@ AnimatedParam::getNumKeys(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getKeyFramesCount(ViewSpec::current(), dimension);
@@ -535,8 +547,8 @@ AnimatedParam::getKeyIndex(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
-        return 0;
+    if ( !hasDimension(knob, dimension) ) {
+        return -1; // as for a time without a keyframe
     }
     return knob->getKeyFrameIndex(ViewSpec::current(), dimension, time);
 }
@@ -548,7 +560,7 @@ AnimatedParam::getKeyTime(int index,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         *time = 0.;
         return false;
     }
@@ -561,7 +573,7 @@ AnimatedParam::deleteValueAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -573,7 +585,7 @@ AnimatedParam::removeAnimation(int dimension)
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -586,8 +598,9 @@ AnimatedParam::getDerivativeAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if ( !knob || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
-        return 0.; // as getValue(dimension): the std::invalid_argument of the knob can't go through Python
+    // a string is constant: its knob throws std::invalid_argument, which can't go through Python
+    if ( !hasDimension(knob, dimension) || dynamic_cast<const KnobStringBase*>( knob.get() ) ) {
+        return 0.;
     }
     return knob->getDerivativeAtTime(time, ViewSpec::current(), dimension);
 }
@@ -599,8 +612,9 @@ AnimatedParam::getIntegrateFromTimeToTime(double time1,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if ( !knob || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
-        return 0.; // as getValue(dimension): the std::invalid_argument of the knob can't go through Python
+    // a string is constant: its knob throws std::invalid_argument, which can't go through Python
+    if ( !hasDimension(knob, dimension) || dynamic_cast<const KnobStringBase*>( knob.get() ) ) {
+        return 0.;
     }
     return knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), dimension);
 }
@@ -623,7 +637,7 @@ AnimatedParam::setInterpolationAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     KeyFrame newKey;
@@ -660,7 +674,7 @@ AnimatedParam::setDerivativesAtTime(double time,
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     // False, not an exception, for a dimension that does not exist; int, bool and choice curves are constant
-    if ( !knob || !dynamic_cast<KnobDoubleBase*>( knob.get() ) || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
+    if ( !hasDimension(knob, dimension) || !dynamic_cast<KnobDoubleBase*>( knob.get() ) ) {
         return false;
     }
     recordForUndoGroup(knob);
@@ -1004,7 +1018,7 @@ IntParam::setDefaultValue(int value,
                           int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDefaultValueWithoutApplying(value, dimension);
@@ -1034,7 +1048,7 @@ void
 IntParam::restoreDefaultValue(int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -1385,10 +1399,10 @@ DoubleParam::setDefaultValue(double value,
                              int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
-    return knob->setDefaultValueWithoutApplying(value, dimension);
+    knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
 double
@@ -1401,11 +1415,11 @@ void
 DoubleParam::restoreDefaultValue(int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
-    return knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
+    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
 }
 
 void
@@ -1651,7 +1665,7 @@ ColorParam::setDefaultValue(double value,
                             int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDefaultValueWithoutApplying(value, dimension);
@@ -1667,7 +1681,7 @@ void
 ColorParam::restoreDefaultValue(int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);

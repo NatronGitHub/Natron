@@ -59,3 +59,34 @@ TEST(PyParamDefault, DimensionOutOfRange)
     std::string error, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
 }
+
+// IntParam, DoubleParam and ColorParam setDefaultValue(value, dimension) and restoreDefaultValue(dimension) wrote past the
+// end of the default values (an assertion in Debug builds) for a dimension out of range (#1743). They ignore it now.
+TEST(PyParamDefault, SetAndRestoreOutOfRange)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "g = " + a + ".createNode('fr.inria.built-in.Group')\n"
+        "try:\n"
+        "    params = (g.createIntParam('natronTestSetDefInt', 'Int'),\n"
+        "              g.createDouble2DParam('natronTestSetDefDouble', 'Double'),\n"
+        "              g.createColorParam('natronTestSetDefColor', 'Color', True))\n"
+        "    for p in params:\n"
+        "        n = p.getNumDimensions()\n"
+        "        p.setDefaultValue(3, 0)\n"
+        "        p.setValue(4, 0)\n"
+        "        for dim in (n, -1):\n"
+        "            p.setDefaultValue(5, dim)\n"
+        "            p.restoreDefaultValue(dim)\n"
+        "        assert (p.getDefaultValue(0), p.getValue(0)) == (3, 4), (p.getScriptName(), p.getDefaultValue(0), p.getValue(0))\n"
+        "        p.restoreDefaultValue(0)\n"
+        "        assert p.getValue(0) == 3, (p.getScriptName(), p.getValue(0))\n"
+        "    del p, params\n"
+        "finally:\n"
+        "    g.destroy()\n"
+        "    del g\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
