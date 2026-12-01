@@ -889,12 +889,6 @@ public:
         return !_multiLine;
     }
 
-    /**
-     * @brief Relevant for multi-lines with rich text enables. It tells if
-     * the string has content without the html tags
-     **/
-    bool hasContentWithoutHtmlTags();
-
 private:
 
     virtual bool canAnimate() const OVERRIDE FINAL;

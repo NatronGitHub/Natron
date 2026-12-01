@@ -198,9 +198,6 @@ These losses are known, each tracked by an issue:
   (`#2015 <https://github.com/NatronGitHub/Natron/issues/2015>`_).
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are
   missing (`#2013 <https://github.com/NatronGitHub/Natron/issues/2013>`_).
-- The font of the node labels of projects saved by Natron 2.0 to 2.3, and the automatic part of
-  the labels (e.g. the Merge operation), which is generated again
-  (`#2011 <https://github.com/NatronGitHub/Natron/issues/2011>`_).
 
 Compatibility
 -------------

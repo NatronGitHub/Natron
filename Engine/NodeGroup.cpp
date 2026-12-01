@@ -1941,6 +1941,19 @@ enum ExportedValuesEnum
     eExportedValuesAll, // also the others (the parameter of a PyPlug instance: its PyPlug may have another default)
 };
 
+// True if a node label (the label of the Node page, a Backdrop's) is empty, or has only the text that the node writes
+// in it, its automatic part (e.g. "<Natron>(over)</Natron>" for a Merge, see Node::replaceCustomDataInlabel())
+static bool
+labelHasOnlyNodeText(const std::string& label)
+{
+    const std::string start(NATRON_CUSTOM_HTML_TAG_START);
+    const std::string end(NATRON_CUSTOM_HTML_TAG_END);
+
+    return label.empty() ||
+           ( ( label.size() >= start.size() + end.size() ) && ( label.compare(0, start.size(), start) == 0 ) &&
+             ( label.find(end) == label.size() - end.size() ) );
+}
+
 static bool
 exportKnobValues(int indentLevel,
                  const KnobIPtr knob,
@@ -1961,11 +1974,12 @@ exportKnobValues(int indentLevel,
     KnobGroup* isGrp = dynamic_cast<KnobGroup*>( knob.get() );
     KnobString* isStringKnob = dynamic_cast<KnobString*>( knob.get() );
 
-    ///Don't export this kind of parameter. Mainly this is the html label of the node which is 99% of times empty
+    // A rich-text label that only has what the node writes in it when it is created (labelHasOnlyNodeText()) is not
+    // written; any other, such as the font of the labels of Natron 2.0 to 2.3, is written as the .ntp saves it (#2011)
     if ( isStringKnob &&
          isStringKnob->isMultiLine() &&
          isStringKnob->usesRichText() &&
-         !isStringKnob->hasContentWithoutHtmlTags() &&
+         labelHasOnlyNodeText( isStringKnob->getValue() ) &&
          !isStringKnob->isAnimationEnabled() &&
          isStringKnob->getExpression(0).empty() ) {
         return false;
