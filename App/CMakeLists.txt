@@ -61,23 +61,12 @@ else()
         "<dir>/usr/share/X11/fonts</dir>"
         "<dir>/usr/local/share/fonts</dir>"
     )
-    # (the removed qmake build had <dir> here, which was a typo: this is a cache directory)
     list(APPEND FC_CACHEDIR "<cachedir>/var/cache/fontconfig</cachedir>")
 endif()
 string(REPLACE ";" " " FC_DEFAULT_FONTS "${FC_DEFAULT_FONTS}")
 string(REPLACE ";" " " FC_CACHEDIR "${FC_CACHEDIR}")
-# fonts.conf.in uses the syntax of qmake's QMAKE_SUBSTITUTES, from the removed qmake build:
-# quotes are escaped (\" and \') and variables are $$NAME.
-file(READ "${NATRON_RESOURCES_SOURCE_DIR}/etc/fonts/fonts.conf.in" _fonts_conf)
-string(REPLACE "\\\"" "\"" _fonts_conf "${_fonts_conf}")
-string(REPLACE "\\'" "'" _fonts_conf "${_fonts_conf}")
-string(REPLACE "$$FC_DEFAULT_FONTS" "${FC_DEFAULT_FONTS}" _fonts_conf "${_fonts_conf}")
-string(REPLACE "$$FC_CACHEDIR" "${FC_CACHEDIR}" _fonts_conf "${_fonts_conf}")
 set(NATRON_FONTS_CONF "${CMAKE_CURRENT_BINARY_DIR}/Resources/etc/fonts/fonts.conf")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/fonts.conf.tmp" "${_fonts_conf}")
-configure_file("${CMAKE_CURRENT_BINARY_DIR}/fonts.conf.tmp" "${NATRON_FONTS_CONF}" COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${NATRON_RESOURCES_SOURCE_DIR}/etc/fonts/fonts.conf.in")
+configure_file("${NATRON_RESOURCES_SOURCE_DIR}/etc/fonts/fonts.conf.in" "${NATRON_FONTS_CONF}" @ONLY)
 file(GLOB NATRON_FONTS_CONF_D CONFIGURE_DEPENDS "${NATRON_RESOURCES_SOURCE_DIR}/etc/fonts/conf.d/*")
 
 # OpenColorIO configs that exist in NATRON_OCIO_CONFIGS_DIR
@@ -110,28 +99,13 @@ if(APPLE)
     file(WRITE "${NATRON_PKGINFO}.tmp" "APPL${NATRON_BUNDLE_SIGNATURE}\n")
     configure_file("${NATRON_PKGINFO}.tmp" "${NATRON_PKGINFO}" COPYONLY)
 
-    # NatronInfo.plist.in uses the syntax of qmake's QMAKE_SUBSTITUTES (from the removed
-    # qmake build): turn it into a template for CMake's
-    # MACOSX_BUNDLE_INFO_PLIST, which is filled from the MACOSX_BUNDLE_*
-    # target properties below. Unlike qmake's substitution, this keeps the
-    # double quotes of the XML declaration and DOCTYPE (issue #1074);
-    # quotes escaped for qmake (\") are unescaped.
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/NatronInfo.plist.in" _plist)
-    string(REPLACE "\\\"" "\"" _plist "${_plist}")
-    string(REPLACE "\\'" "'" _plist "${_plist}")
-    string(REPLACE "$$VERSION" "\${MACOSX_BUNDLE_BUNDLE_VERSION}" _plist "${_plist}")
-    string(REPLACE "fr.inria.@EXECUTABLE@" "\${MACOSX_BUNDLE_GUI_IDENTIFIER}" _plist "${_plist}")
-    string(REPLACE "@EXECUTABLE@" "\${MACOSX_BUNDLE_EXECUTABLE_NAME}" _plist "${_plist}")
-    string(REPLACE "@ICON@" "\${MACOSX_BUNDLE_ICON_FILE}" _plist "${_plist}")
-    string(REPLACE "@TYPEINFO@" "${NATRON_BUNDLE_SIGNATURE}" _plist "${_plist}")
-    if(_plist MATCHES "\\$\\$|@[A-Z_]+@")
-        message(FATAL_ERROR "App/NatronInfo.plist.in contains a qmake substitution that App/CMakeLists.txt does not handle")
-    endif()
-    set(NATRON_INFO_PLIST_TEMPLATE "${CMAKE_CURRENT_BINARY_DIR}/NatronInfo.plist.cmake.in")
-    file(WRITE "${NATRON_INFO_PLIST_TEMPLATE}.tmp" "${_plist}")
-    configure_file("${NATRON_INFO_PLIST_TEMPLATE}.tmp" "${NATRON_INFO_PLIST_TEMPLATE}" COPYONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/NatronInfo.plist.in")
+    # Info.plist (it keeps the double quotes of the XML declaration and DOCTYPE, issue #1074)
+    get_filename_component(NATRON_BUNDLE_ICON_FILE "${NATRON_BUNDLE_ICON}" NAME)
+    set(NATRON_BUNDLE_VERSION "${PROJECT_VERSION}")
+    set(NATRON_BUNDLE_IDENTIFIER "fr.inria.${PROJECT_NAME}")
+    set(NATRON_BUNDLE_EXECUTABLE Natron)
+    set(NATRON_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
+    configure_file(NatronInfo.plist.in "${NATRON_INFO_PLIST}" @ONLY)
 
     set(NATRON_BUNDLE_FILES
         "${NATRON_BUNDLE_ICON}"
@@ -182,15 +156,10 @@ if(WIN32)
     endif()
 endif()
 if(APPLE)
-    get_filename_component(_icon_name "${NATRON_BUNDLE_ICON}" NAME)
     set_target_properties(Natron PROPERTIES
         MACOSX_BUNDLE TRUE
-        # The template from NatronInfo.plist.in uses only these MACOSX_BUNDLE_* properties
-        # (the executable name comes from the target).
-        MACOSX_BUNDLE_INFO_PLIST "${NATRON_INFO_PLIST_TEMPLATE}"
-        MACOSX_BUNDLE_ICON_FILE "${_icon_name}"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "fr.inria.${PROJECT_NAME}"
-        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        # Info.plist is already configured (NatronInfo.plist.in): CMake copies it as is
+        MACOSX_BUNDLE_INFO_PLIST "${NATRON_INFO_PLIST}"
     )
 endif()
 target_link_libraries(Natron
