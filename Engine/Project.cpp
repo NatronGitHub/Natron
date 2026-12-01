@@ -84,6 +84,7 @@
 #include "Engine/FormatSerialization.h"
 #include "Engine/Hash64.h"
 #include "Engine/KnobFile.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/OfxEffectInstance.h"
@@ -616,6 +617,13 @@ Project::loadProjectImpl(const QString & path,
 
         bool mustSave = false;
         NodesRestoreStatus status;
+        // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
+        // longer has (#2072): with a GUI, the log is shown when the load wrote one (#2210). Not in background mode,
+        // where showErrorLog() prints the whole log: the knob warnings of the load are printed when they are written
+        // (reportKnobSerializationWarning(), KnobChoice), and would be printed twice.
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        const std::size_t logSize = log.size();
         if ( isPythonProjectFile(realPath + realName) ) {
             // a project saved in eProjectFileFormatPython (its auto-saves are binary)
             loadPythonProjectInternal(realPath, realName);
@@ -626,9 +634,12 @@ Project::loadProjectImpl(const QString & path,
         } else {
             status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave, &mustSave);
         }
-        if (status.showErrorLog) {
+        log.clear();
+        appPTR->getErrorLog_mt_safe(&log);
+        if ( status.showErrorLog || ( !getApp()->isBackground() && (log.size() > logSize) ) ) {
             appPTR->showErrorLog();
-        } else if (mustSave && !status.dataLost) {
+        }
+        if (!status.showErrorLog && mustSave && !status.dataLost) {
             // the PyPlugs were updated: save them, unless that would also drop what could not be loaded
             saveProject(realPath, realName, 0);
         }
