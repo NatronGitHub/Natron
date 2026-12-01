@@ -404,6 +404,8 @@ void
 InputScriptTextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 {
     QPainter painter(_lineNumber);
+    // the line numbers are in the font of the text, which is not the font of the application (ScriptEditor::reloadFont())
+    painter.setFont( font() );
     QColor fillColor;
     QColor txtColor;
     QColor selColor;

@@ -40,6 +40,7 @@
 #include <QTimer>
 #include <QMutex>
 #include <QFont>
+#include <QFontInfo>
 #include <QScrollBar>
 #include <QKeyEvent>
 
@@ -292,10 +293,25 @@ ScriptEditor::reloadFont()
     int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
     QFont font(fontFamily, fontSize);
 
-    if ( font.exactMatch() ) {
-        _imp->inputEdit->setFont(font);
-        _imp->outputEdit->setFont(font);
+    // The application stylesheet gives a font family and a font size to every QWidget (Gui::loadStyleSheet()),
+    // and a stylesheet wins over QWidget::setFont(): the font of the editor is given as the stylesheet of its
+    // two text areas. The type selectors keep it away from their context menus and scroll bars.
+    QString css;
+    if (fontSize > 0) {
+        css += QString::fromUtf8("font-size: %1pt; ").arg(fontSize);
     }
+    // QFont::exactMatch() is not the question (it is false for Courier New at 11 points on Windows, true at 12)
+    if (QFontInfo(font).family().compare(fontFamily, Qt::CaseInsensitive) == 0) {
+        // a family that is not on this system is left to the application font: only the size is applied
+        fontFamily.replace( QLatin1Char('\\'), QString::fromUtf8("\\\\") );
+        fontFamily.replace( QLatin1Char('"'), QString::fromUtf8("\\\"") );
+        css += QString::fromUtf8("font-family: \"%1\"; ").arg(fontFamily);
+    }
+    if ( !css.isEmpty() ) {
+        css = QString::fromUtf8("QPlainTextEdit, QTextEdit { %1}").arg(css);
+    }
+    _imp->inputEdit->setStyleSheet(css);
+    _imp->outputEdit->setStyleSheet(css);
 }
 
 void
