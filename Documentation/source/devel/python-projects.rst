@@ -186,8 +186,7 @@ These losses are known, each tracked by an issue:
   (`#2012 <https://github.com/NatronGitHub/Natron/issues/2012>`_).
 - The visibility and enabled state that some plug-ins give their parameters again when the project
   loads, e.g. a Read's decoder, which reads its file again once the script has run
-  (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_), and the order of the pages of a
-  node without user pages (`#2018 <https://github.com/NatronGitHub/Natron/issues/2018>`_).
+  (`#2006 <https://github.com/NatronGitHub/Natron/issues/2006>`_).
 - The parameters that a Read node's decoder sets from its file when it reads it again once the script
   has run, e.g. the frame rate of a movie whose saved frame rate is no longer the one of the file
   (`#2010 <https://github.com/NatronGitHub/Natron/issues/2010>`_). The decoder chosen in the

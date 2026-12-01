@@ -147,6 +147,8 @@ try:
     backdrop.setPosition(-100, -50)
     backdrop.setSize(400, 300)
     backdrop.setColor(0.5, 0.25, 0.125)
+    # pages in another order than the node's, without user pages (#2018)
+    backdrop.setPagesOrder(["Node", "Controls"])
 
     grp = a.createNode("fr.inria.built-in.Group")
     grp.setScriptName("Grp")

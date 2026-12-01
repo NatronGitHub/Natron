@@ -94,8 +94,3 @@
 # whose saved label is not an option (Spaceship's WriteOIIO3 bit depth: the .ntp uses its index)
 #2159 */{formatType}/#*/Value *TestCMD/*
 #2159 */{WriteOIIO3}/{bitDepth}/#*/Value *Spaceship/*
-
-# The page order of nodes without user pages (the path doesn't tell whether a node has user pages:
-# the entry also allows a different page order of the others)
-#2018 *}/name
-#2018 *}/name#*
