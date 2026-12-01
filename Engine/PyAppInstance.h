@@ -369,7 +369,10 @@ public:
     // See Project::fileLoadedWithErrors() and App.rst.
     bool projectLoadedWithErrors() const;
 
+    // Without missingPlugins: as the --missing-plugins option of the command line says (the load fails without it)
+    // in background mode; with a GUI, the user is asked. See Project::loadProject().
     App* loadProject(const QString& filename);
+    App* loadProject(const QString& filename, Natron::MissingPluginsActionEnum missingPlugins);
 
     ///Close the current project but keep the window
     bool resetProject();

@@ -532,14 +532,27 @@ class ConvertProjectTest:
                            "a Python project with a missing plug-in")
 
     def test_load_error(self):
-        """A project that loads with errors (a missing plug-in) is refused."""
+        """A project that doesn't load, or loads with errors, is refused.
+
+        A missing plug-in fails the load (NatronRenderer has no
+        --missing-plugins option here); a connection to an input that the
+        node doesn't have is an error of a project that loads.
+        """
         missing = self.path("missingplugin.ntp")
         write_variant(self.data, natronrunner.DOT_PLUGIN_TAG,
                       natronrunner.MISSING_PLUGIN_TAG, missing)
         dst = self.path("missingplugin.bin.ntp")
         self.check_refused(self.runner.convert(missing, dst, "binary"), dst,
+                           "RuntimeError: %s could not be loaded" % missing,
+                           "a project with a missing plug-in")
+        missing_input = self.path("missinginput.ntp")
+        write_variant(self.data, b"<first>Source</first>",
+                      b"<first>NoSuchInput</first>", missing_input)
+        dst = self.path("missinginput.bin.ntp")
+        self.check_refused(self.runner.convert(missing_input, dst, "binary"),
+                           dst,
                            "RuntimeError: there were errors while loading %s"
-                           % missing, "a project that loads with errors")
+                           % missing_input, "a project that loads with errors")
 
 
 def main(argv):

@@ -110,6 +110,24 @@ ValueSerialization::initForSave(const KnobIPtr & knob,
     _dimension = dimension;
     _expression = expr;
     _exprHasRetVar = exprHasRetVar;
+    setMasterFrom(knob, dimension);
+}
+
+void
+ValueSerialization::setLinkAndExpressionFrom(const KnobIPtr & knob,
+                                             int dimension)
+{
+    _expression = knob->getExpression(dimension);
+    _exprHasRetVar = knob->isExpressionUsingRetVariable(dimension);
+    setMasterFrom(knob, dimension);
+}
+
+void
+ValueSerialization::setMasterFrom(const KnobIPtr & knob,
+                                  int dimension)
+{
+    _hasMaster = knob->isSlave(dimension);
+    _master = MasterSerialization();
 
     std::pair<int, KnobIPtr> m = knob->getMaster(dimension);
 

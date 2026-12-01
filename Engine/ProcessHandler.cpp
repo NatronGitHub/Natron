@@ -98,6 +98,9 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
 
     _processArgs << QString::fromUtf8("-b") << QString::fromUtf8("-w") << QString::fromUtf8( _writerScriptName.c_str() );
     _processArgs << QString::fromUtf8("--IPCpipe") <<  tmpFileName;
+    // the project saved for this render has the nodes that this session loaded as placeholders (#2134): load them as
+    // placeholders too, so that the nodes that don't need them still render
+    _processArgs << QString::fromUtf8("--missing-plugins") << QString::fromUtf8("placeholder");
     _processArgs << projectPath;
 
     ///connect the useful slots of the process

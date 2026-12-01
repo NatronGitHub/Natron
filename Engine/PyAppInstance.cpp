@@ -535,6 +535,19 @@ App::loadProject(const QString& filename)
     return new App(app);
 }
 
+App*
+App::loadProject(const QString& filename,
+                 MissingPluginsActionEnum missingPlugins)
+{
+    AppInstancePtr app  = getInternalApp()->loadProject(filename.toStdString(), missingPlugins);
+
+    if (!app) {
+        return 0;
+    }
+
+    return new App(app);
+}
+
 ///Close the current project but keep the window
 bool
 App::resetProject()

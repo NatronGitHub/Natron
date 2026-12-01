@@ -32,6 +32,7 @@
 #include <list>
 #include <atomic>
 #include <set>
+#include <stdexcept>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -57,6 +58,29 @@ CLANG_DIAG_ON(uninitialized)
 
 
 NATRON_NAMESPACE_ENTER
+
+// A project load failed because nodes have a missing or unsupported plug-in (see Project::loadProject()): the
+// project is reset, and the message lists them. listShown: the user saw the list and cancelled the load (see
+// AppInstance::chooseMissingPluginsAction()): no error dialog.
+class MissingPluginsError
+    : public std::runtime_error
+{
+public:
+    MissingPluginsError(const std::string& what,
+                        bool listShown)
+        : std::runtime_error(what)
+        , _listShown(listShown)
+    {
+    }
+
+    bool isListShown() const
+    {
+        return _listShown;
+    }
+
+private:
+    bool _listShown;
+};
 
 struct ProjectPrivate
 {
@@ -151,6 +175,9 @@ public:
     };
 
     std::list<RenderWatcher> renderWatchers;
+
+    // The missingPluginsAction of the load in progress (see Project::loadProject()), main thread only
+    std::optional<MissingPluginsActionEnum> missingPluginsAction;
 
     ProjectPrivate(Project* project);
 

@@ -309,6 +309,40 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             }
         }
 
+        // the nodes whose plug-in is missing or unsupported are placeholders: keep them, delete them, or fail (#2134)
+        if ( !status.missingPlugins.empty() ) {
+            const QString file = path + name;
+            bool listShown = false;
+            const MissingPluginsActionEnum action = missingPluginsAction ? *missingPluginsAction :
+                                                    _publicInterface->getApp()->chooseMissingPluginsAction(file, status.missingPlugins, &listShown);
+            const QString list = MissingPluginNode::describe(status.missingPlugins);
+            switch (action) {
+            case eMissingPluginsActionPlaceholder:
+                // nothing is lost: saving the project writes them back
+                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                 tr("These nodes are placeholders, which keep their parameters and cannot render:\n%1").arg(list) );
+                break;
+            case eMissingPluginsActionDelete:
+                for (std::list<MissingPluginNode>::const_iterator it = status.missingPlugins.begin(); it != status.missingPlugins.end(); ++it) {
+                    if ( NodePtr placeholder = it->placeholder.lock() ) {
+                        placeholder->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+                    }
+                }
+                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                 tr("These nodes were deleted:\n%1").arg(list) );
+                status.dataLost = true;
+                break;
+            case eMissingPluginsActionFail:
+            default:
+                throw MissingPluginsError( tr("%1 has nodes whose plug-in is missing or unsupported on this machine:\n%2\n"
+                                              "To load it anyway, delete these nodes or replace them with placeholder nodes, "
+                                              "which keep their parameters and cannot render: see the --missing-plugins option of %3Renderer, "
+                                              "or the missingPlugins argument of App.loadProject().")
+                                           .arg(file, list, QString::fromUtf8(NATRON_APPLICATION_NAME)).toStdString(),
+                                           listShown );
+            }
+        }
+
         // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization()
         NodesList allNodes;
         const std::map<std::string, std::string> oldNewScriptNamesMapping;

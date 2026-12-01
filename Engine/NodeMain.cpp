@@ -32,6 +32,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/LibraryBinary.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/ReadNode.h"
 #include "Engine/WriteNode.h"
 #include "Engine/EffectInstance.h"
@@ -105,6 +106,10 @@ Node::load(const CreateNodeArgs& args)
          */
         _imp->effect.reset( func.second(thisShared) );
         assert(_imp->effect);
+        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( _imp->effect.get() ) ) {
+            // its inputs and its knobs follow the node it stands for
+            placeholder->setSavedNode(serialization);
+        }
 
 
 #ifdef NATRON_ENABLE_IO_META_NODES

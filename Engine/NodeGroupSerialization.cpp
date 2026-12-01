@@ -32,18 +32,35 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringList>
 
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Settings.h"
 #include "Engine/AppInstance.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
+#include "Engine/ProjectSerialization.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/ViewerInstance.h"
 
 
 NATRON_NAMESPACE_ENTER
+
+QString
+MissingPluginNode::describe(const std::list<MissingPluginNode>& nodes)
+{
+    QStringList lines;
+
+    for (std::list<MissingPluginNode>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        lines.push_back( QCoreApplication::translate("NodeCollection", "%1: %2")
+                         .arg( QString::fromUtf8( it->name.c_str() ) )
+                         .arg(it->reason) );
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
 
 void
 NodeCollectionSerialization::initialize(const NodeCollection& group)
@@ -300,22 +317,63 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             }
             args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
             n = appInst->createNode(args);
+            if (!n) {
+                // a placeholder, which keeps the serialization: the project load keeps it or deletes it (see
+                // ProjectPrivate::restoreFromSerialization())
+                MissingPluginNode missing;
+                missing.name = isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName() + '.' + (*it)->getNodeScriptName() : (*it)->getNodeScriptName();
+                missing.pluginID = pluginID;
+                missing.pluginMajorVersion = majorVersion;
+                missing.pluginMinorVersion = minorVersion;
+                missing.reason = PlaceholderNode::getMissingPluginReason(pluginID, majorVersion, minorVersion);
+                CreateNodeArgs placeholderArgs(PLUGINID_NATRON_PLACEHOLDER, group);
+                placeholderArgs.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, *it);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+                n = appInst->createNode(placeholderArgs);
+                if (n) {
+                    missing.placeholder = n;
+                    missing.name = n->getFullyQualifiedName();
+                }
+                QString text( tr("ERROR: The node %1 (%2 version %3.%4) cannot be created: %5.")
+                              .arg( QString::fromUtf8( missing.name.c_str() ) )
+                              .arg( QString::fromUtf8( pluginID.c_str() ) )
+                              .arg(majorVersion).arg(minorVersion)
+                              .arg(missing.reason) );
+                appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), text);
+                status.showErrorLog = true;
+                status.missingPlugins.push_back(missing);
+                const std::vector<std::string>& oldInputs = (*it)->getOldInputs();
+                if ( n && std::any_of( oldInputs.begin(), oldInputs.end(), [](const std::string& input) { return !input.empty(); } ) ) {
+                    // a project of Natron 1, which saved the inputs by index: the placeholder can't save them by
+                    // label (see NodeSerialization::NodeSerialization())
+                    appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                     tr("ERROR: The input connections of %1, saved by Natron 1, are lost when the project is saved.")
+                                                     .arg( QString::fromUtf8( missing.name.c_str() ) ) );
+                    status.dataLost = true;
+                }
+                const ProjectBeingLoadedInfo info = appInst->getProjectBeingLoadedInfo();
+                if ( n && (info.vMajor >= 0) && ( (info.vMajor < 2) || ( (info.vMajor == 2) && (info.vMinor < 3) ) ) ) {
+                    // Node::loadKnob() converts the parameter names and options of the plug-ins saved before 2.3
+                    // (filterKnobNameCompat()); the placeholder saves them unconverted in a 2.6 project, which no
+                    // longer converts them
+                    appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                     tr("ERROR: The project was saved by Natron %1.%2: some parameters of %3 may not be restored if the project is saved and opened with the plug-in.")
+                                                     .arg(info.vMajor).arg(info.vMinor)
+                                                     .arg( QString::fromUtf8( missing.name.c_str() ) ) );
+                    status.dataLost = true;
+                }
+            }
         }
         if (!n) {
-            QString text( tr("ERROR: The node %1 version %2.%3"
-                             " was found in the script but does not"
-                             " exist in the loaded plug-ins.")
-                          .arg( QString::fromUtf8( pluginID.c_str() ) )
-                          .arg(majorVersion).arg(minorVersion) );
-            if (isNodeGroup) {
-                text += QLatin1Char(' ');
-                text += tr("It was in the group %1 (%2).")
-                        .arg( QString::fromUtf8( isNodeGroup->getNode()->getFullyQualifiedName().c_str() ) )
-                        .arg(groupName);
-            }
-            appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), text);
-            status.showErrorLog = true;
             status.dataLost = true;
+            continue;
+        }
+        const bool isPlaceholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) != 0;
+        if (isPlaceholder) {
+            // it keeps its children (a Group's nodes, the tracks of a multi-instance) in its serialization
+            createdNodes[n] = *it;
             continue;
         } else {
             if ( !usingPythonModule && n->getPlugin() &&
@@ -396,9 +454,14 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
         ///restore slave/master link if any
         const std::string & masterNodeName = it->second->getMasterNodeName();
-        if ( !masterNodeName.empty() ) {
+        // a placeholder keeps its link in its serialization; it has none of the knobs of a node linked to it
+        const bool isPlaceholder = dynamic_cast<PlaceholderNode*>( it->first->getEffectInstance().get() ) != 0;
+        if ( !masterNodeName.empty() && !isPlaceholder ) {
             ///find such a node
             NodePtr masterNode = it->first->getApp()->getNodeByFullySpecifiedName(masterNodeName);
+            if ( masterNode && dynamic_cast<PlaceholderNode*>( masterNode->getEffectInstance().get() ) ) {
+                masterNode.reset();
+            }
 
             if (!masterNode) {
                 appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),

@@ -30,6 +30,7 @@
 
 #include <functional>
 #include <list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -354,6 +355,12 @@ public:
      **/
     bool isDialogsDisabled() const;
     void setDialogsDisabled(bool disabled);
+
+    /**
+     * @brief The choice of --missing-plugins on the command line, none if it wasn't given (see
+     * AppInstance::chooseMissingPluginsAction()).
+     **/
+    std::optional<MissingPluginsActionEnum> getMissingPluginsAction() const;
 
     /**
      * @brief Implements natron.quit(exitCode): closes all projects without asking to save

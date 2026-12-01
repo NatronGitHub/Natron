@@ -58,6 +58,7 @@
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/PrecompNode.h"
@@ -3181,6 +3182,13 @@ exportGroupInternal(int indentLevel,
         // (NodeCollectionSerialization::initialize())
         if ( !(*it)->isActivated() || !(*it)->isPartOfProject() ) {
             continue;
+        }
+        if ( const PlaceholderNode* placeholder = dynamic_cast<const PlaceholderNode*>( (*it)->getEffectInstance().get() ) ) {
+            // its parameters are those of a plug-in that this Natron doesn't have, which a script can't set
+            throw std::runtime_error( QCoreApplication::translate("NodeCollection", "%1 is a placeholder for the missing plug-in %2: it can only be saved in a .%3 project, which keeps its parameters.")
+                                      .arg( QString::fromUtf8( (*it)->getFullyQualifiedName().c_str() ),
+                                            QString::fromUtf8( placeholder->getMissingPluginID().c_str() ),
+                                            QString::fromUtf8(NATRON_PROJECT_FILE_EXT) ).toStdString() );
         }
 
         exportedNodes.push_back(*it);

@@ -514,20 +514,34 @@ Project::setFileLoadedWithErrors()
     _imp->fileLoadedWithErrors = true;
 }
 
+void
+Project::forgetLoadedAutoSave()
+{
+    QMutexLocker k(&_imp->projectLock);
+
+    // the auto-save that the failed load used (loadProjectImpl()) is not this project's: removeLastAutosave() (the
+    // next auto-save, quitting, discarding) must not delete it, it may be the user's crash recovery
+    if ( !_imp->lastAutoSaveFilePath.isEmpty() ) {
+        _imp->autoSavesWrittenBySession.erase( QDir::cleanPath(_imp->lastAutoSaveFilePath) );
+    }
+    _imp->lastAutoSaveFilePath.clear();
+}
+
 bool
 Project::loadProject(const QString & path,
                      const QString & name,
                      bool isUntitledAutosave,
-                     bool attemptToLoadAutosave)
+                     bool attemptToLoadAutosave,
+                     const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
-    return loadProjectImpl(path, name, isUntitledAutosave, attemptToLoadAutosave, false);
+    return loadProjectImpl(path, name, isUntitledAutosave, attemptToLoadAutosave, false, missingPluginsAction);
 }
 
 bool
 Project::restoreAutoSave(const QString & path,
                          const QString & autoSaveName)
 {
-    return loadProjectImpl(path, autoSaveName, false, false, true);
+    return loadProjectImpl(path, autoSaveName, false, false, true, std::nullopt);
 }
 
 bool
@@ -535,10 +549,13 @@ Project::loadProjectImpl(const QString & path,
                          const QString & name,
                          bool isUntitledAutosave,
                          bool attemptToLoadAutosave,
-                         bool isNamedAutoSave)
+                         bool isNamedAutoSave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     reset(false, true);
     _imp->autoSaveDisabled = false;
+    // read by ProjectPrivate::restoreFromSerialization()
+    _imp->missingPluginsAction = missingPluginsAction;
 
     try {
         QString realPath = path;
@@ -615,7 +632,27 @@ Project::loadProjectImpl(const QString & path,
             // the PyPlugs were updated: save them, unless that would also drop what could not be loaded
             saveProject(realPath, realName, 0);
         }
+    } catch (const MissingPluginsError & e) {
+        // the project does not load: nothing of it is kept
+        reset(false, true);
+        forgetLoadedAutoSave();
+        setFileLoadedWithErrors();
+        if ( e.isListShown() ) {
+            // the user cancelled the load in the dialog that lists the nodes
+            std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
+        } else {
+            Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+        }
+        if ( !getApp()->isBackground() ) {
+            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            getApp()->createNode(args);
+        }
+
+        return false;
     } catch (const std::exception & e) {
+        forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
         if ( !getApp()->isBackground() ) {
@@ -627,6 +664,7 @@ Project::loadProjectImpl(const QString & path,
 
         return false;
     } catch (...) {
+        forgetLoadedAutoSave();
         setFileLoadedWithErrors();
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
@@ -788,6 +826,9 @@ Project::loadProjectInternal(const QString & path,
         }
     } catch (const ProjectTooRecentError &) {
         // not a damaged file
+        throw;
+    } catch (const MissingPluginsError &) {
+        // nor this
         throw;
     } catch (const std::exception &e) {
         const ProjectBeingLoadedInfo& pInfo = getApp()->getProjectBeingLoadedInfo();

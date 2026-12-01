@@ -43,7 +43,7 @@ Functions
 - def :meth:`setProjectFormat<NatronEngine.App.setProjectFormat>` (format)
 - def :meth:`projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>` ()
 - def :meth:`projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>` ()
-- def :meth:`loadProject<NatronEngine.App.loadProject>` (filename)
+- def :meth:`loadProject<NatronEngine.App.loadProject>` (filename[, missingPlugins])
 - def :meth:`resetProject<NatronEngine.App.resetProject>` ()
 - def :meth:`closeProject<NatronEngine.App.closeProject>` ()
 - def :meth:`newProject<NatronEngine.App.newProject>` ()
@@ -693,7 +693,7 @@ inform the user of various information, warnings or errors.
 
     Returns whether something in the project file was not loaded, so that saving the project would
     lose it: a node that can't be created, e.g. because its plug-in is missing (also inside a
-    Group), a connection to an input that the node doesn't have, a link to a master node that
+    Group) and the load deleted it (a placeholder node loses nothing), a connection to an input that the node doesn't have, a link to a master node that
     doesn't exist, a PyPlug that can't be found or imported (its node is loaded as a Group with
     the nodes saved in the project, and would be saved as a plain Group), or an error that stopped
     the load. The error log lists them.
@@ -707,9 +707,10 @@ inform the user of various information, warnings or errors.
     .. versionadded:: 2.6
 
 
-.. method:: App.loadProject(filename)
+.. method:: App.loadProject(filename[, missingPlugins])
 
     :param filename: :class:`str`
+    :param missingPlugins: :attr:`Natron.MissingPluginsActionEnum<NatronEngine.Natron.MissingPluginsActionEnum>`
     :rtype: :class:`App<NatronEngine.App>`
 
     Loads the project indicated by *filename*: a *.ntp* file, or a project saved as a Python script
@@ -718,6 +719,16 @@ inform the user of various information, warnings or errors.
     In background mode this will close the current project of this :class:`App<NatronEngine.App>`
     and open the project indicated by *filename* in it.
     This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise.
+
+    *missingPlugins* says what to do with the nodes of a *.ntp* project whose plug-in is missing
+    or unsupported on this machine: fail (the load fails, and the error lists them), delete them,
+    or replace each one with a placeholder node (see
+    :attr:`Natron.MissingPluginsActionEnum<NatronEngine.Natron.MissingPluginsActionEnum>`).
+    Without it, the :option:`--missing-plugins` option of the command line says, and the load
+    fails if it wasn't given.
+
+    .. versionchanged:: 2.6
+       The *missingPlugins* argument. Before, such a project was loaded without these nodes.
 
 
 .. method:: App.resetProject()

@@ -1097,14 +1097,16 @@ Gui::openProject()
 }
 
 AppInstancePtr
-Gui::openProject(const std::string & filename)
+Gui::openProject(const std::string & filename,
+                 const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
-    return openProjectInternal(filename, true);
+    return openProjectInternal(filename, true, missingPluginsAction);
 }
 
 AppInstancePtr
 Gui::openProjectInternal(const std::string & absoluteFileName,
-                         bool attemptToLoadAutosave)
+                         bool attemptToLoadAutosave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     QFileInfo file( QString::fromUtf8( absoluteFileName.c_str() ) );
 
@@ -1135,12 +1137,12 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
     ProjectPtr project = getApp()->getProject();
     ///if the current graph has no value, just load the project in the same window
     if ( project->isGraphWorthLess() ) {
-        bool ok = project->loadProject( path, fileUnPathed, false, attemptToLoadAutosave);
+        bool ok = project->loadProject(path, fileUnPathed, false, attemptToLoadAutosave, missingPluginsAction);
         if (ok) {
             ret = _imp->_appInstance.lock();
         }
     } else {
-        ret = GuiAppInstance::loadProjectInNewWindow(path, fileUnPathed, false, attemptToLoadAutosave);
+        ret = GuiAppInstance::loadProjectInNewWindow(path, fileUnPathed, false, attemptToLoadAutosave, missingPluginsAction);
     }
 
     updateRecentFiles( QString::fromUtf8( absoluteFileName.c_str() ) );

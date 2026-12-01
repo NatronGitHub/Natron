@@ -212,6 +212,7 @@ class NodeGuiSerialization;
 class NodeMetadata;
 class NodeRenderWatcher;
 class NodeSerialization;
+struct MissingPluginNode;
 struct NodesRestoreStatus;
 class NodeSettingsPanel;
 class OfxClipInstance;

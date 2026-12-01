@@ -76,6 +76,7 @@ public:
     bool rangeSet;
     bool enableRenderStats;
     bool noDialogs;
+    std::optional<MissingPluginsActionEnum> missingPluginsAction; // --missing-plugins
     bool isEmpty;
     mutable QString imageFilename;
     QString exportDocsPath;
@@ -256,6 +257,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->rangeSet = other._imp->rangeSet;
     _imp->enableRenderStats = other._imp->enableRenderStats;
     _imp->noDialogs = other._imp->noDialogs;
+    _imp->missingPluginsAction = other._imp->missingPluginsAction;
     _imp->isEmpty = other._imp->isEmpty;
     _imp->imageFilename = other._imp->imageFilename;
     _imp->exportDocsPath = other._imp->exportDocsPath;
@@ -338,6 +340,15 @@ CLArgs::printUsage(const std::string& programName)
         "    Choice can be one of \"enabled\" (enables OpenGL rendering if available),\n"
         "    \"disabled\" and \"foreground\" (uses OpenGL only\n"
         "    if not using %1Renderer and rendering is running in the foreground)\n"
+        "  --missing-plugins <choice>\n"
+        "    What to do when a project has nodes whose plug-in is missing or\n"
+        "    unsupported on this machine (not installed, or it needs OpenGL\n"
+        "    rendering, which is not available). Choice can be one of \"fail\"\n"
+        "    (the default: the project does not load, and the nodes are listed),\n"
+        "    \"delete\" (they are deleted, the rest of the project is loaded) and\n"
+        "    \"placeholder\" (each one is a placeholder node, which keeps its\n"
+        "    parameters so that saving the project keeps them, and fails to\n"
+        "    render).\n"
         "  --test <Python script path>\n"
         "    Run a GUI test script (see the Developers Guide, \"Testing Natron's GUI\n"
         "    from scripts\"), then quit.\n"
@@ -580,6 +591,12 @@ bool
 CLArgs::areDialogsDisabled() const
 {
     return _imp->noDialogs;
+}
+
+const std::optional<MissingPluginsActionEnum>&
+CLArgs::getMissingPluginsAction() const
+{
+    return _imp->missingPluginsAction;
 }
 
 bool
@@ -838,6 +855,27 @@ CLArgsPrivate::parse()
             it = args.erase(it);
 
             noDialogs = true;
+        }
+    }
+
+    {
+        QStringList::iterator it = hasToken( QString::fromUtf8("missing-plugins"), QString() );
+        if ( it != args.end() ) {
+            it = args.erase(it);
+            const QString choice = ( it == args.end() ) ? QString() : *it;
+            if ( choice == QString::fromUtf8("fail") ) {
+                missingPluginsAction = eMissingPluginsActionFail;
+            } else if ( choice == QString::fromUtf8("delete") ) {
+                missingPluginsAction = eMissingPluginsActionDelete;
+            } else if ( choice == QString::fromUtf8("placeholder") ) {
+                missingPluginsAction = eMissingPluginsActionPlaceholder;
+            } else {
+                std::cout << tr("Valid options for --missing-plugins are fail, delete and placeholder").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            it = args.erase(it);
         }
     }
 
@@ -1269,6 +1307,7 @@ CLArgsPrivate::parse()
     qDebug() << "isInterpreterMode:" << isInterpreterMode;
     qDebug() << "enableRenderStats:" << enableRenderStats;
     qDebug() << "noDialogs:" << noDialogs;
+    qDebug() << "missingPluginsAction:" << ( missingPluginsAction ? (int)*missingPluginsAction : -1 );
     qDebug() << "exportDocsPath:" << exportDocsPath;
     qDebug() << "ipcPipe:" << ipcPipe;
     qDebug() << "defaultOnProjectLoadedScript:" << defaultOnProjectLoadedScript;
