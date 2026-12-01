@@ -22,6 +22,8 @@
 // The output pipe of a background render process (ProcessInputChannel) is written by the render threads: the
 // messages must all arrive, without Qt warnings about sockets used from another thread (#1887).
 // An unknown message on its input pipe must not terminate the background render process (#2095).
+// The abort message that the main process writes to the input pipe must arrive (#2055; on Windows with Qt 5 it never
+// did while the input pipe was created on another thread than the one that reads it, fixed by #2031).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -436,4 +438,88 @@ TEST(ProcessInputChannel, UnknownMessageIsIgnored)
         EXPECT_NE( std::string::npos, logged.find(message) ) << "the channel did not log \"" << message << "\": " << logged;
     }
     EXPECT_TRUE(gotAfterMessage) << "the message written after the unknown one did not arrive";
+}
+
+// Regression test for #2055 (https://github.com/NatronGitHub/Natron/issues/2055): the abort message that the main
+// process writes to the input pipe of a background render process (ProcessHandler::onProcessCanceled()) must reach
+// the channel, which aborts the render. On Windows with Qt 5, a pipe read completes only on the thread that started
+// it: with the input pipe accepted on another thread than the one of the channel, the message never arrived, and
+// the abort from the GUI was ignored (fixed by af290a333, #2031).
+TEST(ProcessInputChannel, AbortMessageArrives)
+{
+    const QString serverName = QString::fromUtf8("NatronProcessInputChannelAbortTest_%1").arg( QCoreApplication::applicationPid() );
+
+    // written by the main process thread, read after it has been joined (or when written is ready)
+    bool inputConnected = false;
+    std::promise<bool> listening;
+    std::future<bool> isListening = listening.get_future();
+    std::promise<bool> written; // the main process wrote the abort message
+    std::future<bool> isWritten = written.get_future();
+    std::promise<void> received; // the channel got the message (or the test gave up): the main process may return
+    std::shared_future<void> isReceived = received.get_future().share();
+    bool sent = false;
+    bool aborted = false;
+    {
+        Watchdog watchdog("ProcessInputChannel.AbortMessageArrives");
+        JoiningQThread mainProcess([&]() {
+            QLocalServer::removeServer(serverName); // left by a crashed run (Unix)
+            QLocalServer server;
+            const bool ok = server.listen(serverName);
+            listening.set_value(ok);
+            if ( !ok || !server.waitForNewConnection(10000) ) {
+                written.set_value(false);
+
+                return;
+            }
+            QLocalSocket* output = server.nextPendingConnection(); // a child of server
+            QLocalSocket input;
+            bool wrote = false;
+            QElapsedTimer timer;
+            timer.start();
+            // until the channel gave the name of its input server, or 30 s
+            bool gotServerName = false;
+            while ( !gotServerName && timer.elapsed() < 30000 ) {
+                if ( !output->canReadLine() && !output->waitForReadyRead(100) ) {
+                    if ( (output->state() != QLocalSocket::ConnectedState) && !output->canReadLine() ) {
+                        break;
+                    }
+                    continue;
+                }
+                while ( !gotServerName && output->canReadLine() ) {
+                    std::string line = QString::fromUtf8( output->readLine() ).trimmed().toStdString();
+                    if (line.compare(0, std::strlen(kBgProcessServerCreatedShort), kBgProcessServerCreatedShort) == 0) {
+                        gotServerName = true;
+                        input.connectToServer( QString::fromStdString( line.substr( std::strlen(kBgProcessServerCreatedShort) ) ) );
+                        inputConnected = input.waitForConnected(5000);
+                        if (inputConnected) {
+                            // what ProcessHandler::onProcessCanceled() writes
+                            input.write( QByteArray(kAbortRenderingStringShort) + '\n' );
+                            wrote = input.waitForBytesWritten(5000);
+                        }
+                    }
+                }
+            }
+            written.set_value(wrote);
+            // the pipes stay open while the render runs, as in the main process: until the channel got the message
+            isReceived.wait_for( std::chrono::seconds(15) );
+        });
+        ASSERT_TRUE( isListening.get() ) << "QLocalServer::listen(" << serverName.toStdString() << ") failed";
+
+        {
+            // connects its output pipe and waits (at most 5 s) for the main process to connect to its input server
+            ProcessInputChannel channel(serverName);
+            sent = isWritten.wait_for( std::chrono::seconds(15) ) == std::future_status::ready && isWritten.get();
+            // until the channel got the message, at most 10 s
+            const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while ( sent && !channel.isAbortReceived() && (std::chrono::steady_clock::now() < end) ) {
+                std::this_thread::sleep_for( std::chrono::milliseconds(10) );
+            }
+            aborted = channel.isAbortReceived();
+            received.set_value();
+        } // the destructor closes the pipes
+    } // join
+
+    EXPECT_TRUE(inputConnected) << "could not connect to the input server of the channel";
+    EXPECT_TRUE(sent) << "could not write the abort message to the input pipe of the channel";
+    EXPECT_TRUE(aborted) << "the abort message written to the input pipe did not arrive";
 }

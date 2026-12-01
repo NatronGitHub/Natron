@@ -307,6 +307,7 @@ ProcessInputChannel::ProcessInputChannel(const QString & mainProcessServerName)
     , _pendingOutput()
     , _initialized(false)
     , _mustQuit(false)
+    , _abortReceived(false)
 {
     // The sockets are created, used and destroyed by run() only, on this thread (#1887): a QLocalSocket must only be
     // used from its own thread (writing the output pipe from the render threads made Qt warn, e.g. "QSocketNotifier:
@@ -380,6 +381,7 @@ ProcessInputChannel::onInputChannelMessageReceived()
         if ( str.startsWith( QString::fromUtf8(kAbortRenderingStringShort) ) ) {
             qDebug() << "Aborting render!";
             appPTR->abortAnyProcessing();
+            _abortReceived = true;
 
             return true;
         }
