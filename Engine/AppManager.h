@@ -615,7 +615,8 @@ public:
     std::list<std::string> getNatronPath();
 
     /**
-     * @brief Add a new path to the Natron search path
+     * @brief Add a new path to the Natron search path, for this session (natron.appendToNatronPath()). It is not
+     * saved in the preferences. Called from init.py, its PyPlugs are loaded at startup.
      **/
     void appendToNatronPath(const std::string& path);
 
@@ -802,6 +803,8 @@ protected:
 
 private:
 
+    // The PyPlug candidates (the .py files other than init.py and initGui.py) of directory and its sub-directories,
+    // after running their init.py, and initGui.py with a GUI. Without foundInit, the init scripts are not run.
     void findAllScriptsRecursive(const QDir& directory,
                             QStringList& allPlugins,
                             QStringList *foundInit,

@@ -150,7 +150,9 @@ step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipp
 when that plug-in is not found.
 
 A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
-run by ``NatronRenderer -t`` and registered as ``headless.<name>`` with the ``headless`` label. It
+run by ``NatronRenderer --no-settings -t`` (the Natron settings are neither restored from the user's preferences
+nor saved in them; only the cache version is still read and written there) and
+registered as ``headless.<name>`` with the ``headless`` label. It
 uses the helpers of ``natronheadless.py`` (which only import ``NatronEngine``), and runs in CI on
 every platform.
 
@@ -245,8 +247,7 @@ and work as usual. The test mode also isolates the test from the user's session:
   **unexpected**: it is printed, closed so that it does not block, and the test fails, even if it is
   skipped afterwards;
 - the settings are not written to the user's preferences: the Natron settings, the plug-in
-  settings (which are not read either: the plug-ins keep their defaults), the paths added with
-  ``natron.appendToNatronPath()``, the shortcuts, the window geometry, the file dialog state, the Tab dialog's plug-in ranking, the colour palette and the
+  settings (which are not read either: the plug-ins keep their defaults), the shortcuts, the window geometry, the file dialog state, the Tab dialog's plug-in ranking, the colour palette and the
   cache version are not saved, and the other settings (e.g. the recent files) go to a temporary
   directory of the run, removed when Natron exits;
 - the dialogs are recorded (:func:`NatronGuiTest.getDialogLog`).

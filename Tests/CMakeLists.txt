@@ -511,13 +511,15 @@ endif()
 # script, which exits with 0 (pass), 77 (skipped, e.g. without a plug-in that the test needs) or 1 (fail). The
 # docstring of each script says what it checks. ctest test headless.<name> (label "headless") runs
 # headless_<name>.py, with the caches (images, OFX plug-ins) in the build tree, not in the user's cache
-# directory (#1569).
+# directory (#1569). --no-settings: the Natron settings are neither restored from the user's preferences nor
+# saved in them (a test that adds a PyPlug path, run by an old Natron, saved it, #1271). The cache-version key is
+# still read and written there.
 file(GLOB NatronHeadlessTests_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gui/headless_*.py")
 foreach(_natron_headless_test ${NatronHeadlessTests_SCRIPTS})
     get_filename_component(_natron_headless_test_name "${_natron_headless_test}" NAME_WE)
     string(REGEX REPLACE "^headless_" "" _natron_headless_test_name "${_natron_headless_test_name}")
     set(_natron_headless_test_target "headless.${_natron_headless_test_name}")
-    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer -t "${_natron_headless_test}")
+    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer --no-settings -t "${_natron_headless_test}")
     set_tests_properties(${_natron_headless_test_target} PROPERTIES
         LABELS headless
         SKIP_RETURN_CODE 77
@@ -531,6 +533,11 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
+# an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)
+set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT
+    "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/init"
+    "NATRON_TEST_APPENDED_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/appended"
+    "PYTHONDONTWRITEBYTECODE=1")
 # natron-python, which does not run Natron's Python initialization: a PySide call with an argument of
 # the wrong type raises TypeError (#2127)
 add_test(NAME natron_python.wrong_argument_type
