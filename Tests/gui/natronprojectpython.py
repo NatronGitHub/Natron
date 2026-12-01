@@ -149,6 +149,11 @@ try:
     backdrop.setColor(0.5, 0.25, 0.125)
     # pages in another order than the node's, without user pages (#2018)
     backdrop.setPagesOrder(["Node", "Controls"])
+    # labels with the font of a project saved by Natron 2.0 to 2.3, and no
+    # text (#2011)
+    font = '<font size="6" color="#000000" face="Droid Sans"></font>'
+    backdrop.getParam("userTextArea").setValue(font)
+    backdrop.getParam("Label").setValue(font)
 
     grp = a.createNode("fr.inria.built-in.Group")
     grp.setScriptName("Grp")

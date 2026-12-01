@@ -51,10 +51,6 @@
 #2010 */{lastFrame}* *TestCMD/*
 #2010 */{startingTime}* *TestCMD/*
 
-# The font of node labels, and their automatic part
-#2011 */{userTextArea}/#0/Value
-#2011 */{Label}/#0/Value
-
 # Layer choices of older projects, when their inputs' images are missing (BayMax, when its images
 # could not be downloaded)
 #2013 *_channels}* BayMax*

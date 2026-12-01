@@ -1531,56 +1531,6 @@ KnobString::typeName() const
     return typeNameStatic();
 }
 
-bool
-KnobString::hasContentWithoutHtmlTags()
-{
-    std::string str = getValue();
-
-    if ( str.empty() ) {
-        return false;
-    }
-
-    //First remove content in the NATRON_CUSTOM_HTML tags
-    const std::string customTagStart(NATRON_CUSTOM_HTML_TAG_START);
-    const std::string customTagEnd(NATRON_CUSTOM_HTML_TAG_END);
-    std::size_t foundNatronCustomDataTag = str.find(customTagStart, 0);
-    if (foundNatronCustomDataTag != std::string::npos) {
-        ///remove the current custom data
-        int foundNatronEndTag = str.find(customTagEnd, foundNatronCustomDataTag);
-        assert(foundNatronEndTag != (int)std::string::npos);
-
-        foundNatronEndTag += customTagEnd.size();
-        str.erase(foundNatronCustomDataTag, foundNatronEndTag - foundNatronCustomDataTag);
-        // only the custom data (e.g. "<Natron>(over)</Natron>", which the node writes from its sublabel)
-        if ( str.empty() ) {
-            return false;
-        }
-    }
-
-    std::size_t foundOpen = str.find("<");
-    if (foundOpen == std::string::npos) {
-        return true;
-    }
-    while (foundOpen != std::string::npos) {
-        std::size_t foundClose = str.find(">", foundOpen);
-        if (foundClose == std::string::npos) {
-            return true;
-        }
-
-        if ( foundClose + 1 < str.size() ) {
-            if (str[foundClose + 1] == '<') {
-                foundOpen = foundClose + 1;
-            } else {
-                return true;
-            }
-        } else {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 void
 KnobString::setAsLabel()
 {
