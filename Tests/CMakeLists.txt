@@ -61,6 +61,7 @@ set(Tests_SOURCES
     NodeInputs_Test.cpp
     NodePresets_Test.cpp
     NodePreview_Test.cpp
+    NodeScriptName_Test.cpp
     NodeTreeHash_Test.cpp
     NoDialogs_Test.cpp
     OfxBundlePyPlugs_Test.cpp
