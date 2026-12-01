@@ -60,8 +60,7 @@ necessary by ``#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)``. Prefer, in order:
    ``#if`` blocks through business logic.
 3. **A localized** ``#if QT_VERSION`` **block** only when a shim is impractical.
 
-The Qt 6 build is the CMake one (``-DNATRON_QT6=ON``); Natron has no qmake
-build (`#1181 <https://github.com/NatronGitHub/Natron/issues/1181>`_).
+The Qt 6 build is the CMake one (``-DNATRON_QT6=ON``).
 
 Concrete work items (audited)
 -----------------------------
@@ -241,25 +240,23 @@ Suggested sequence
    ``QRegularExpression``, ``QDesktopWidget`` → ``QScreen``, ``setMargin``,
    ``QVariant::Type``). Done in PR #1084. These improve the Qt 5 build too and
    shrink the eventual Qt6 diff.
-2. *(Dropped: bringing the qmake build to Qt 6 parity. The qmake build was
-   removed, and CMake's* ``NATRON_QT6`` *is the Qt 6 build.)*
-3. **Get a clean Qt 6 compile** with ``-DNATRON_QT6=ON``, fixing residual
+2. **Get a clean Qt 6 compile** with ``-DNATRON_QT6=ON``, fixing residual
    compile errors with ``QtCompat.h`` shims or narrow ``#if QT_VERSION`` guards.
    Done in PRs #1186–#1188.
-4. **Generate the PySide6 bindings** (done with CMake in PR #1188), **then
+3. **Generate the PySide6 bindings** (done with CMake in PR #1188), **then
    validate them** with the tutorials and PyPlugs, and resolve the enum/flag
    issues at run time. To do.
-5. **Validate the GUI end-to-end** on each OS: file dialog, node graph, viewer,
+4. **Validate the GUI end-to-end** on each OS: file dialog, node graph, viewer,
    properties panels, curve editor/dope sheet, roto/tracker overlays, tablet
    input, multiple monitors, and the Python console/panels. Mirror the
    checklist the Qt5 tracker (#827) used. To do: so far the Qt 6 GUI has only
    been launched and used to connect nodes and render.
-6. **Build Qt 6 in CI.** Linux: done on RB-2.7, whose Linux job builds Qt 6
+5. **Build Qt 6 in CI.** Linux: done on RB-2.7, whose Linux job builds Qt 6
    and PySide6; its log is checked after each forward merge of RB-2.6, and the
    fixes go to RB-2.6, which has no Qt 6 job. To do: Windows and macOS on
    RB-2.7, weekly or on demand (on Windows, with the ``natron-build-deps-qt6``
    meta-package of ``tools/MINGW-packages``).
-7. **Switch Qt 6 builds to C++20.** Done in PRs #1469 and #1148.
+6. **Switch Qt 6 builds to C++20.** Done in PRs #1469 and #1148.
 
 Qt 6 work that keeps Qt 5 unchanged goes to RB-2.6, and reaches RB-2.7 by the
 forward merge. Work that would change or break Qt 5 goes to RB-2.7 only.

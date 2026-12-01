@@ -21,7 +21,6 @@ set -e # Exit immediately if a command exits with a non-zero status
 set -u # Treat unset variables as an error when substituting.
 #set -x # Print commands and their arguments as they are executed.
 
-# Natron is built with CMake (the qmake build was removed, #1181).
 # NATRON_EXTRA_CMAKE_FLAGS: extra arguments for cmake, e.g. "-DNATRON_FAST_MATH=ON"
 
 source common.sh

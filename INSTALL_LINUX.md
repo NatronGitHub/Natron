@@ -8,7 +8,7 @@ This file is supposed to guide you step by step to have working (compiling) vers
 * If you are on Fedora or RHEL, see [here](#fedorarhel-based) for specific instructions
 * If you are on Debian or a Debian-based system (such as Ubuntu, Linux Mint, KDE Neon, ElementaryOS etc.) see [here](#debian-based) for details
 * If you are willing to try the complete installation process, the instructions are below
-* Natron is built with **CMake** (see [Build](#build)); there is no qmake build any more
+* Natron is built with **CMake** (see [Build](#build))
 
 0. [Using Docker](#using-docker)
 1. [Dependencies](#dependencies)
