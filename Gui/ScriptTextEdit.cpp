@@ -33,6 +33,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QPainter>
+#include <QFont>
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QMimeData>
@@ -315,6 +317,37 @@ PySyntaxHighlighterPrivate::reload()
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
+// The stylesheet that gives a script text area the font of the preferences "Script Editor > Font" and "Font Size".
+QString
+scriptEditorFontStyleSheet()
+{
+    QString fontFamily = QString::fromUtf8( appPTR->getCurrentSettings()->getSEFontFamily().c_str() );
+    int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
+    QFont font(fontFamily, fontSize);
+
+    // The application stylesheet gives a font family and a font size to every QWidget (Gui::loadStyleSheet()),
+    // and a stylesheet wins over QWidget::setFont(): the font of the editor is given as the stylesheet of its
+    // text areas. The type selectors keep it away from their context menus and scroll bars.
+    QString css;
+    if (fontSize > 0) {
+        css += QString::fromUtf8("font-size: %1pt; ").arg(fontSize);
+    }
+    // QFont::exactMatch() is not the question (it is false for Courier New at 11 points on Windows, true at 12).
+    // QFontInfo gives the family without a foundry: a choice such as "Courier New [Monotype]" (QFontDatabase
+    // lists a family that way when several foundries provide it) does not match, and only the size is applied.
+    if (QFontInfo(font).family().compare(fontFamily, Qt::CaseInsensitive) == 0) {
+        // a family that is not on this system is left to the application font: only the size is applied
+        fontFamily.replace( QLatin1Char('\\'), QString::fromUtf8("\\\\") );
+        fontFamily.replace( QLatin1Char('"'), QString::fromUtf8("\\\"") );
+        css += QString::fromUtf8("font-family: \"%1\"; ").arg(fontFamily);
+    }
+    if ( !css.isEmpty() ) {
+        css = QString::fromUtf8("QPlainTextEdit, QTextEdit { %1}").arg(css);
+    }
+
+    return css;
+}
+
 // A tab is 4 spaces of the font of the text area. Set again on each QEvent::FontChange, since the font can
 // change after the text area is created (the stylesheets, ScriptEditor::reloadFont()).
 // QPlainTextEdit and QTextEdit have no common base with setTabStopDistance().
@@ -326,6 +359,12 @@ setTabWidthFromFont(TextEdit* edit)
 }
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+setScriptEditorFont(QWidget* edit)
+{
+    edit->setStyleSheet( scriptEditorFontStyleSheet() );
+}
 
 InputScriptTextEdit::InputScriptTextEdit(Gui* gui,
                                          QWidget* parent)

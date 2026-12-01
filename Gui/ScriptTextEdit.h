@@ -166,6 +166,13 @@ private:
     virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
 };
 
+/**
+ * @brief Gives a script text area (InputScriptTextEdit, OutputScriptTextEdit) the font of the preferences
+ * "Script Editor > Font" and "Font Size", as its stylesheet. Called again when the preferences change.
+ * The text areas follow their font themselves (tab width, line numbers).
+ **/
+void setScriptEditorFont(QWidget* edit);
+
 NATRON_NAMESPACE_EXIT
 
 #endif // SCRIPTTEXTEDIT_H
