@@ -36,6 +36,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QPixmapCache>
 #include <QApplication>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QtConcurrentRun> // QtConcurrent
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -929,7 +930,11 @@ GuiApplicationManager::initGui(const CLArgs& args)
     for (int i = 0; i < families.size(); ++i) {
         systemFonts[i] = families[i].toStdString();
     }
-    getCurrentSettings()->populateSystemFonts(settings, systemFonts);
+    // The default Script Editor font when NATRON_SCRIPT_FONT is not installed. On Linux, the family of
+    // systemFont(FixedFont) is often the fontconfig alias "Monospace", which is not in families():
+    // QFontInfo gives the family it resolves to.
+    const QString fixedPitchFamily = QFontInfo( QFontDatabase::systemFont(QFontDatabase::FixedFont) ).family();
+    getCurrentSettings()->populateSystemFonts( settings, systemFonts, fixedPitchFamily.toStdString() );
 
     _imp->createColorPickerCursor();
     _imp->createLinkToCursor();

@@ -2917,7 +2917,8 @@ Settings::makeHTMLDocumentation(bool genHTML) const
 
 void
 Settings::populateSystemFonts(const QSettings& settings,
-                              const std::vector<std::string>& fonts)
+                              const std::vector<std::string>& fonts,
+                              const std::string& fixedPitchFamily)
 {
     std::vector<ChoiceOption> options(fonts.size());
     for (std::size_t i = 0; i < fonts.size(); ++i) {
@@ -2926,13 +2927,26 @@ Settings::populateSystemFonts(const QSettings& settings,
     _systemFontChoice->populateChoices(options);
     _scriptEditorFontChoice->populateChoices(options);
 
+    int scriptFont = -1;
+    int fixedPitchFont = -1;
     for (U32 i = 0; i < fonts.size(); ++i) {
         if (fonts[i] == NATRON_FONT) {
             _systemFontChoice->setDefaultValue(i);
         }
         if (fonts[i] == NATRON_SCRIPT_FONT) {
-            _scriptEditorFontChoice->setDefaultValue(i);
+            scriptFont = i;
         }
+        if ( !fixedPitchFamily.empty() && (fonts[i] == fixedPitchFamily) ) {
+            fixedPitchFont = i;
+        }
+    }
+    // without NATRON_SCRIPT_FONT (most Linux systems), the first family of the list would be the default,
+    // often a proportional font: the fixed-pitch family of the system is used instead
+    if (scriptFont < 0) {
+        scriptFont = fixedPitchFont;
+    }
+    if (scriptFont >= 0) {
+        _scriptEditorFontChoice->setDefaultValue(scriptFont);
     }
     ///Now restore properly the system font choice
     {

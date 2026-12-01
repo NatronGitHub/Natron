@@ -37,6 +37,18 @@ def available(family):
     return QtGui.QFontInfo(QtGui.QFont(family, 12)).family() == family
 
 
+# the default family: Courier New, else the fixed-pitch family of the system, not the first family of the list
+# (on Linux, the family of systemFont(FixedFont) is often the alias "Monospace": QFontInfo resolves it)
+options = family_param.getOptions()
+if "Courier New" in options:
+    expected_default = "Courier New"
+else:
+    expected_default = QtGui.QFontInfo(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)).family()
+if expected_default in options:
+    default_family = family_param.getOption(family_param.getDefaultValue())
+    check(default_family == expected_default,
+          "the default Script Editor font is %r, not %r" % (default_family, expected_default))
+
 # the interface font must not be the one the test asks for, or the test proves nothing
 interface_size = QtGui.QFontInfo(QtWidgets.QApplication.font()).pointSize()
 family = family_param.getOption(family_param.get())
