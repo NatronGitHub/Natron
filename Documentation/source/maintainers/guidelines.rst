@@ -51,8 +51,7 @@ Branches, Qt 5 and Qt 6 (Natron)
 - **Every Qt 5-only section needs its Qt 6 counterpart**, and the other way
   round: a change in code under ``QT_VERSION < QT_VERSION_CHECK(6, 0, 0)`` (or
   the Qt 5 side of an ``#if``/``#else``), CMake code under ``NOT NATRON_QT6``,
-  qmake-only settings, PySide2-only code, typesystem entries or patches, a Qt
-  5-only CI job or an ``aqua/qt5`` port comes, in the same commit, with the
+  PySide2-only code, typesystem entries or patches, a Qt 5-only CI job or an ``aqua/qt5`` port comes, in the same commit, with the
   equivalent change on the Qt 6 side, or with a hard failure there
   (``#error "TODO(Qt6): port <commit> <summary>"``; in CMake,
   ``message(FATAL_ERROR "TODO(Qt6): …")``). Reviewers check every
@@ -63,13 +62,12 @@ Branches, Qt 5 and Qt 6 (Natron)
 Build system: CMake replaces qmake
 ----------------------------------
 
-- **Everything moves to CMake** (#1181): every build, CI job and installer
-  script, for Natron and the plug-ins. qmake is removed on RB-2.7 first.
-- **On RB-2.6, qmake stays** (``NATRON_BUILD_SYSTEM=qmake`` in
-  ``tools/jenkins``; CMake is the default) until each CMake-built installer has
-  been shown to be equivalent. Until then, **keep the source lists in sync**
-  between the ``*.pro``/``*.pri`` files and ``CMakeLists.txt``; CI checks it
-  (``tools/utils/checkQmakeSources.py``).
+- **Everything is built with CMake** (#1181): every build, CI job and
+  installer script, for Natron and the plug-ins.
+- **Natron has no qmake build** (decided 2026-12-01):
+  no ``*.pro`` or ``*.pri`` file, and the release scripts in ``tools/jenkins``
+  have no qmake path. A new source or test file goes into ``CMakeLists.txt``
+  only.
 - **Natron builds the plug-ins with CMake only** (decided 2026-11-28): its
   release scripts have no Makefile fallback, and openfx-supportext,
   openfx-misc, openfx-io, openfx-arena and openfx-gmic remove their Makefiles
@@ -688,8 +686,6 @@ These rules apply to the unit and script tests of every repository (Natron's
   notice. A sample whose licence doesn't allow redistribution isn't used.
 - **Tests are built and run through CMake and ctest,** never from hand-written
   Makefiles (openfx's exceptions: `Differences between the repositories`_).
-  While RB-2.6 still supports qmake, the test lists of the ``*.pro`` files and
-  of ``CMakeLists.txt`` stay in sync.
 - **Every CI configuration that runs tests runs the full set,** the weekly-only
   ones (Debug, Qt 6, other compilers) included. Only tests that need what the
   runner lacks are left out (the GUI tests where there is no display), and the

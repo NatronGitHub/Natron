@@ -227,7 +227,7 @@ bugs (closing a project, or opening/closing repeatedly, or dismissing the Writer
 file picker). Suspect destruction-order issues in the ``shared_ptr`` graph
 (a ``weak_ptr`` that should be a strong ref during teardown, or vice-versa) and
 GUI objects outliving the engine objects they reference through the ``…I``
-interfaces. A debug build with ASan (``CONFIG+=addresssanitizer``) is the fastest
+interfaces. A debug build with ASan (``-DCMAKE_BUILD_TYPE=Debug -DNATRON_SANITIZE=address``) is the fastest
 way in.
 
 Maintenance recommendation

@@ -82,9 +82,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
   Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc, ``make``.
-  Before building, it checks that the qmake project files list the same
-  sources as the CMake build (``tools/utils/checkQmakeSources.py``) and runs
-  the unit tests of the Python tools (``python3 -m unittest discover -s
+  Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
   tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
   builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
   OpenColorIO-Configs 2.5.

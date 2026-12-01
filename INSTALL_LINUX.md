@@ -8,14 +8,14 @@ This file is supposed to guide you step by step to have working (compiling) vers
 * If you are on Fedora or RHEL, see [here](#fedorarhel-based) for specific instructions
 * If you are on Debian or a Debian-based system (such as Ubuntu, Linux Mint, KDE Neon, ElementaryOS etc.) see [here](#debian-based) for details
 * If you are willing to try the complete installation process, the instructions are below
-* Natron is built with **CMake** (see [Build](#build)). The qmake build is deprecated: it still works on RB-2.6, but will be removed in a future release (see [Deprecated: building with qmake](#deprecated-building-with-qmake))
+* Natron is built with **CMake** (see [Build](#build)); there is no qmake build any more
 
 0. [Using Docker](#using-docker)
 1. [Dependencies](#dependencies)
   - [Installing the full Natron SDK](#installing-the-full-natron-sdk)
     - [Getting the prebuilt SDK](#getting-the-prebuilt-sdk)
     - [Environment to use the Natron SDK](#environment-to-use-the-natron-sdk)
-  - [Manually install dependencies](#manually-install-dependencies)
+  - [Manually install dependencies](#installing-dependencies-manually)
     - [Qt5](#qt-515)
     - [Boost](#boost)
     - [Expat](#expat)
@@ -26,10 +26,8 @@ This file is supposed to guide you step by step to have working (compiling) vers
 2. [Configuration](#configuration)
     - [OpenFX](#openfx)
     - [OpenColorIO-Configs](#download-opencolorio-configs)
-    - [config.pri](#configpri) (qmake only, deprecated)
     - [Nodes](#nodes)
 3. [Build](#build)
-    - [Deprecated: building with qmake](#deprecated-building-with-qmake)
 4. [Distribution specific](#distribution-specific)
     - [Arch Linux](#arch-linux)
     - [Debian-based](#debian-based)
@@ -67,7 +65,7 @@ Some packages have Natron-specific patches (in `tools/jenkins/include/patches`).
 
 The SDK may be updated by pulling the last modifications to the script and re-executing it.
 
-The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`. On RB-2.6, `NATRON_BUILD_SYSTEM=qmake` selects the deprecated qmake build instead (see `Documentation/source/maintainers/building.rst`, "Release builds").
+The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`.
 
 ### Getting the prebuilt SDK
 
@@ -208,40 +206,6 @@ mv OpenColorIO-Configs-Natron-v2.5 OpenColorIO-Configs
 cd OpenColorIO-Configs && rm -v !("blender"|"blender-cycles"|"natron"|"nuke-default") -R
 ```
 
-### config.pri
-
-***note:*** *`config.pri` is only used by the deprecated qmake build. The CMake build finds the dependencies itself (with pkg-config and the CMake packages of Qt, Shiboken2 and PySide2), so you can skip this section.*
-
-The `config.pri` is used to define the locations of the dependencies. It is probably the most
-confusing part of the build process.
-
-Create a `config.pri` file next to the `Project.pro` that will tell the .pro file
-where to find those libraries.
-
-You can fill it with the following proposed code to point to the libraries.
-Of course you need to provide valid paths that are valid on your system.
-
-You can find more examples specific to distributions below.
-
-`INCLUDEPATH` is the path to the include files.
-
-`LIBS` is the path to the libs.
-
-`PKGCONFIG` is the pkg-config.
-
-An example configuration for a Qt 5 build might be (`global.pri` finds PySide2 and Shiboken2 with pkg-config):
-
-```
------ copy and paste the following in a terminal -----
-cat > config.pri << EOF
-boost-serialization-lib: LIBS += -lboost_serialization
-boost: LIBS += -lboost_thread -lboost_system
-expat: LIBS += -lexpat
-expat: PKGCONFIG -= expat
-EOF
------ end -----
-```
-
 ### Nodes
 
 Natron's nodes are contained in separate repositories. To use the default nodes, you must also build the following repositories:
@@ -291,42 +255,7 @@ To run the unit tests, which need the OpenFX IO plug-ins and an OpenColorIO conf
 
 The tests open windows: on a machine without a display, run them under `xvfb-run` (package `xvfb`), as the CI job does: `xvfb-run --auto-servernum ctest -V` (CI also starts the openbox window manager, package `openbox`: from `build/`, `xvfb-run -a ../.github/workflows/with-window-manager.sh ctest -V`).
 
-To install, run `cmake --install build --prefix /usr/local` (or another prefix). The default layout is the usual Unix one (`bin/`, `share/`); `-DNATRON_INSTALL_LAYOUT=PORTABLE` gives the self-contained layout that the release scripts will use once they move to CMake. See the Maintainer Guide (`Documentation/source/maintainers/building.rst`) for details.
-
-## Deprecated: building with qmake
-
-***note:*** *The qmake build is deprecated. It still works on RB-2.6, where the release scripts in `tools/jenkins` use it with `NATRON_BUILD_SYSTEM=qmake` (they build with CMake by default), but it will be removed in a future release (first on RB-2.7, see [#1181](https://github.com/NatronGitHub/Natron/issues/1181)). It needs a [config.pri](#configpri) file.*
-
-To build, go into the Natron directory and type:
-
-```
-qmake -r
-make
-```
-
-If everything has been installed and configured correctly, it should build without errors.
-In case you have many versions of Qt installed qmake can generate errors, you can try for a Qt5 build
-
-```
-QT_SELECT=5 qmake -r
-make
-```
-
-If you want to build in DEBUG mode change the qmake call to this line:
-
-```
-qmake -r CONFIG+=debug
-```
-
-In case for compiling with Clang:
-
-```
-qmake -r -spec linux-clang
-```
-
-Some debug options are available for developers of Natron and you can see them in the
-`global.pri` file. To enable an option just add `CONFIG+=<option>` in the `qmake` call.
-
+To install, run `cmake --install build --prefix /usr/local` (or another prefix). The default layout is the usual Unix one (`bin/`, `share/`); `-DNATRON_INSTALL_LAYOUT=PORTABLE` gives the self-contained layout that the release scripts use. See the Maintainer Guide (`Documentation/source/maintainers/building.rst`) for details.
 
 # Distribution specific
 
@@ -380,43 +309,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j$(nproc)
 ```
 
-The rest of this section is for the deprecated qmake build. Make a build folder:
-
-```
-mkdir build && cd build
-```
-
-At this point, you might need the `config.pri` in case you have to pass some options to the build via the config file. On every operating system and distro this will be different, including for Arch Linux. First, make it by running this command:
-
-```
-touch ../config.pri
-```
-
-Now, open `../config.pri` with any editor and modify it to your preference. For example you can pass options like this:
-
-```
-CONFIG += custombuild
-CONFIG += openmp
-DEFINES += QT_NO_DEBUG_OUTPUT
-```
-
-You're now all set to compile. Use `qmake` to generate a Makefile for final compiling, like this:
-
-```
-qmake -r ../Project.pro PREFIX=/usr BUILD_USER_NAME="Arch Linux" CONFIG+=custombuild CONFIG+=openmp DEFINES+=QT_NO_DEBUG_OUTPUT QMAKE_CFLAGS_RELEASE="${CFLAGS}" QMAKE_CXXFLAGS_RELEASE="${CXXFLAGS}" QMAKE_LFLAGS_RELEASE="${LDFLAGS}"
-
-# or in case you want to use Clang
-
-qmake -r ../Project.pro -spec linux-clang PREFIX=/usr BUILD_USER_NAME="Arch Linux" CONFIG+=custombuild CONFIG+=openmp DEFINES+=QT_NO_DEBUG_OUTPUT QMAKE_CFLAGS_RELEASE="${CFLAGS}" QMAKE_CXXFLAGS_RELEASE="${CXXFLAGS}" QMAKE_LFLAGS_RELEASE="${LDFLAGS}"
-```
-
-Last, compile with `make`:
-
-```
-make
-```
-
-The binaries will be found in the `build/App` folder. In order to launch Natron after compiling, simply do `./App/Natron`, and you can then start using Natron!
+The binaries will be found in the `build/App` folder. In order to launch Natron after compiling, simply do `./build/App/Natron`, and you can then start using Natron!
 
 
 ## Debian-based
@@ -433,7 +326,7 @@ sudo apt install build-essential cmake libboost-serialization-dev libboost-syste
   clang libgtest-dev
 ```
 
-(`qt5-qmake` is only needed for the deprecated qmake build. `libgtest-dev` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
+(`qt5-qmake` is needed by Qt 5's CMake files, which refer to it. `libgtest-dev` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
 
 For a Qt 6 build (`-DNATRON_QT6=ON`), replace the Qt 5 and PySide2 packages with the Qt 6 and PySide6 ones. Ubuntu 24.04 has no PySide6/Shiboken6 packages: they start with Ubuntu 26.04. On Ubuntu 26.04 (no `libboost-system-dev` there: Boost.System is header-only since Boost 1.89):
 
@@ -503,4 +396,4 @@ Then build with CMake, as described in [Build](#build). On RHEL 9 and derivative
 
 # Generating Python bindings
 
-There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build. The deprecated qmake build cannot run it: `tools/jenkins/build-natron.sh` runs the same steps before qmake (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).
+There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build. (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).

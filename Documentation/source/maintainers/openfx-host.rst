@@ -25,8 +25,7 @@ Where the host code lives
   application-agnostic. ``libs/OpenFX_extensions`` adds the extension suites
   Natron supports.
 - CMake builds ``libs/OpenFX/HostSupport`` (plus ``libs/OpenFX_extensions``)
-  as openfx's ``OfxHost`` target; ``HostSupport/`` only holds the qmake
-  project.
+  as openfx's ``OfxHost`` target.
 - ``Engine/Ofx*`` — the **Natron-specific glue** that connects the generic host
   to Natron's node/knob/image model.
 

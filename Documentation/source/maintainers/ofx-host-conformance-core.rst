@@ -236,7 +236,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A14
      - `ofxCore.h:283-291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L283-L291>`__ PurgeCaches returns may include kOfxStatErrFatal and kOfxStatFailed
      - (host must tolerate them)
-     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (Engine/OfxEffectInstance.cpp:2781, 2808). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (CMakeLists.txt:353, global.pri).
+     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (Engine/OfxEffectInstance.cpp:2781, 2808). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (CMakeLists.txt:353).
      - WRONG (debug builds only)
 
        Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
@@ -706,7 +706,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - D1
      - `ofxDialog.h:45-66 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L45-L66>`__ OfxDialogSuiteV1 {RequestDialog(user_data), NotifyRedrawPending()}, an optional suite
      - MAY
-     - ``OFX_SUPPORTS_DIALOG`` is on, but ``OFX_SUPPORTS_DIALOG_V1`` is not (global.pri:28-30; CMakeLists.txt:472), so ``fetchSuite(kOfxDialogSuite,1)`` returns NULL (HS/ofxhImageEffect.cpp:4816-4828). Only a fork-specific **V2** (instance and inArgs arguments, NatronGitHub/openfx include/ofxDialog.h) is returned, under the unprefixed standard suite name. Returning NULL is allowed.
+     - ``OFX_SUPPORTS_DIALOG`` is on, but ``OFX_SUPPORTS_DIALOG_V1`` is not (CMakeLists.txt:472), so ``fetchSuite(kOfxDialogSuite,1)`` returns NULL (HS/ofxhImageEffect.cpp:4816-4828). Only a fork-specific **V2** (instance and inArgs arguments, NatronGitHub/openfx include/ofxDialog.h) is returned, under the unprefixed standard suite name. Returning NULL is allowed.
      - N/A (not provided). The V2 name could collide with a future standard V2.
    * - D2
      - `ofxDialog.h:33-42 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L33-L42>`__ kOfxActionDialog "runs in the host's UI thread… host will not send any other messages asynchronous to this one"

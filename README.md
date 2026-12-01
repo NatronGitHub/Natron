@@ -94,7 +94,7 @@ For each architecture / operating system, you can either download a stable relea
 
 ### Building and installing from source
 
-There are instructions for building Natron and the basic plugins from source in this directory on various architectures / operating systems. Natron is built with CMake; the qmake build is deprecated and will be removed in a future release ([#1181](https://github.com/NatronGitHub/Natron/issues/1181)):
+There are instructions for building Natron and the basic plugins from source in this directory on various architectures / operating systems. Natron is built with CMake (there is no qmake build any more, [#1181](https://github.com/NatronGitHub/Natron/issues/1181)):
 
 - [GNU/Linux](INSTALL_LINUX.md)
 - [macOS](INSTALL_MACOS.md) (the arm64 and Intel DMGs, for macOS 14 and later, are built on GitHub by `.github/workflows/macos_arm64.yml` and `macos_x86_64.yml`; on an Apple Silicon Mac, [tools/tart](tools/tart/README.md) also builds the arm64 DMG automatically in a VM)
