@@ -90,6 +90,30 @@ skipPart(const std::string& reason)
     std::cerr << "[  PARTIAL  ] " << currentTestName() << ": part not run: " << reason << std::endl;
 }
 
+// The budget of the counting tests that check that an operation stays linear in the size of the graph (#2215), in one
+// place: the cost of the operation is counted (render args set up, RoD requests...) on a graph of some size, and on one
+// kGrowthSizeRatio times larger. The count may grow twice as fast as the size: kGrowthSizeRatio times if linear,
+// kGrowthSizeRatio^2 times if quadratic. A count, unlike a time, can't make the test fail on a loaded machine.
+constexpr int kGrowthSizeRatio = 10;
+
+inline testing::AssertionResult
+growsLinearly(unsigned long long smallCount,
+              unsigned long long largeCount)
+{
+    const unsigned long long budget = 2ULL * kGrowthSizeRatio * smallCount;
+
+    if (smallCount == 0) {
+        return testing::AssertionFailure() << "nothing was counted on the small graph";
+    }
+    if (largeCount > budget) {
+        return testing::AssertionFailure() << "the count went from " << smallCount << " to " << largeCount
+                                           << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
+                                           << ")";
+    }
+
+    return testing::AssertionSuccess();
+}
+
 // true if the host loaded a plug-in with that ID (any version)
 inline bool
 isPluginAvailable(const std::string& pluginID)

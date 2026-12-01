@@ -250,6 +250,16 @@ set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
     SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
     ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
 
+# The tests of operations that must stay fast (#2215): they count (calls, render args set up, RoD requests) instead
+# of timing, most of them on graphs of two sizes (NatronTest::growsLinearly() in TestUtils.h), so a slow runner can't
+# make them fail. `ctest -L perf` runs only them; Tests runs them too. Its own caches, as TestsUninitializedUpscale.
+# It fails if none of them matches the filter; a renamed test must be renamed here too.
+add_test(NAME TestsPerf COMMAND Tests
+    "--gtest_filter=DeepGraphRender.ConnectingAChainIsLinear:DeepGraphRender.SettingAParameterOnEachNodeOfAChainIsLinear:DeepGraphRender.SettingAParameterThatSetsAnotherIsLinear:FailedRoDRender.FailedInputIsNotAskedOncePerPath:FailedRoDRender.ProjectLoadAsksAFailedInputOnce:ProjectDefaultLayers.DecodedOncePerValue:ProjectDefaultLayers.DecodedOnceAlongAChain")
+set_tests_properties(TestsPerf PROPERTIES TIMEOUT 600 LABELS perf
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-perf")
+
 # A minimal OFX plug-in bundle for the tests (OfxTestPlugin/NatronTestPlugin.cpp, read through
 # OfxTestPlugin.h). It is assembled in the build tree, found by the Tests binary through
 # NATRON_TESTS_OFX_PLUGIN_DIR (added to OFX_PLUGIN_PATH by wmain.cpp), and never installed: the tests

@@ -682,7 +682,7 @@ TEST(DeepGraphRender, ConnectingAChainIsLinear)
     }
     const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
     const int shortLength = 100;
-    const int longLength = 10 * shortLength;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
 
     // the nodes that got render args while length filters were connected one at a time after a generator
     const auto renderArgsOfConnections = [](int length) {
@@ -711,11 +711,11 @@ TEST(DeepGraphRender, ConnectingAChainIsLinear)
     };
     const unsigned long long shortCount = renderArgsOfConnections(shortLength);
     const unsigned long long longCount = renderArgsOfConnections(longLength);
-    EXPECT_GT(shortCount, 0ULL);
-    // 10 times more if linear, 100 times if quadratic (measured: 1 node per connection; 5150 and 501500 nodes when
-    // the whole chain upstream got render args)
-    EXPECT_LE(longCount, 20 * shortCount) << shortLength << " connections gave render args to " << shortCount
-                                          << " nodes, " << longLength << " connections to " << longCount;
+    // 1 node per connection: the new filter; 5150 and 501500 nodes when the whole chain upstream got render args
+    EXPECT_EQ( (unsigned long long)shortLength, shortCount );
+    EXPECT_EQ( (unsigned long long)longLength, longCount );
+    EXPECT_TRUE( NatronTest::growsLinearly(shortCount, longCount) ) << "render args given by " << shortLength << " and "
+                                                                    << longLength << " connections";
 }
 
 // The "input changed" action of an effect that looks upstream (it reads the frame rate and the region of definition of
