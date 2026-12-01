@@ -7,21 +7,21 @@
 	<key>NSHighResolutionCapable</key>
 	<string>True</string>
 	<key>CFBundleIconFile</key>
-	<string>@ICON@</string>
+	<string>@NATRON_BUNDLE_ICON_FILE@</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>$$VERSION</string>
+	<string>@NATRON_BUNDLE_VERSION@</string>
 	<key>CFBundleVersion</key>
-	<string>$$VERSION</string>	
+	<string>@NATRON_BUNDLE_VERSION@</string>	
 	<key>CFBundleSignature</key>
-	<string>@TYPEINFO@</string>
+	<string>@NATRON_BUNDLE_SIGNATURE@</string>
 	<key>CFBundleName</key>
-	<string>@EXECUTABLE@</string>
+	<string>@NATRON_BUNDLE_EXECUTABLE@</string>
 	<key>CFBundleExecutable</key>
-	<string>@EXECUTABLE@</string>
+	<string>@NATRON_BUNDLE_EXECUTABLE@</string>
 	<key>CFBundleIdentifier</key>
-	<string>fr.inria.@EXECUTABLE@</string>
+	<string>@NATRON_BUNDLE_IDENTIFIER@</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
