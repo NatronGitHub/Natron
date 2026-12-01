@@ -1133,6 +1133,12 @@ NodeCollection::forceComputeInputDependentDataOnAllTrees()
     for (std::list<Project::NodesTree>::iterator it = trees.begin(); it != trees.end(); ++it) {
         it->output.node->forceRefreshAllInputRelatedData();
     }
+
+    // the clip preferences are computed: the effects connected while a node tree was created can see them (#1100)
+    AppInstancePtr app = getApplication();
+    if (app) {
+        app->notifyInputsConnectedInNodeTree();
+    }
 }
 
 struct NodeGroupPrivate
