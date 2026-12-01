@@ -783,7 +783,12 @@ protected:
 
     virtual void onMetadataRefreshed(const NodeMetadata& /*metadata*/) {}
 
-    bool refreshMetadata_recursive(std::list<Node*> & markedNodes);
+    /**
+     * @brief Refreshes the metadata of this node and of every node downstream (Node::getInputRelatedDataOutputs()), each
+     * once, in a depth-first walk. As long as the outputs of a node are refreshed, its ClipPreferencesRunning_RAII guard
+     * stays set, and a node whose guard is set is skipped. Returns whether the metadata of this node changed.
+     **/
+    bool refreshMetadata_recursive();
 
     friend class ClipPreferencesRunning_RAII;
     void setClipPreferencesRunning(bool running);

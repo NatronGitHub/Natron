@@ -1795,3 +1795,34 @@ TEST(DeepGraphRender, VeryDeepDotChainInputRelatedData)
     EXPECT_EQ( 0, countDirty() );
     printStep("top of the chain connected");
 }
+
+// A metadata-changing edit at the top of a very deep chain (the frame rate of the generator, a clip preferences slave
+// parameter) refreshes the metadata of every node downstream without overflowing the stack: the refresh
+// (EffectInstance::refreshMetadata_recursive()) was a recursion, one stack frame per node (#1988). With little stack
+// left, as in VeryDeepDotChainInputRelatedData.
+TEST(DeepGraphRender, VeryDeepDotChainMetadata)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    DeepChain chain(kVeryDeepDotChainLength, PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( chain.isValid() );
+    printStep("Dot chain built");
+    KnobDoublePtr fps = std::dynamic_pointer_cast<KnobDouble>( chain.nodes.front()->getKnobByName("fps") );
+    ASSERT_TRUE( bool(fps) );
+    const double newFps = chain.output()->getEffectInstance()->getFrameRate() * 2.;
+
+    callWithLittleStackLeft( [&fps, newFps]() {
+        fps->setValue(newFps);
+    }, kLittleStackMarginChunks );
+    // every node downstream, the output included
+    int stale = 0;
+    for (std::vector<NodePtr>::const_iterator it = chain.nodes.begin(); it != chain.nodes.end(); ++it) {
+        if ( (*it)->getEffectInstance()->getFrameRate() != newFps ) {
+            ++stale;
+        }
+    }
+    EXPECT_EQ(0, stale);
+    printStep("metadata refreshed downstream");
+}
