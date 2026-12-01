@@ -233,6 +233,9 @@ struct OutputSchedulerThreadPrivate
     OutputSchedulerThread::ProcessFrameModeEnum mode; //is the frame to be processed on the main-thread (i.e OpenGL rendering) or on the scheduler thread
     Timer timer; // Timer regulating the engine execution. It is controlled by the GUI and MT-safe.
     std::unique_ptr<TimeLapse> renderTimer; // Timer used to report stats when rendering
+    // beginSequenceRender_public() succeeded in startRender(): stopRender() calls endSequenceRender_public().
+    // Only used by the scheduler thread.
+    bool sequenceRenderBegun;
 
     ///When the render threads are not using the appendToBuffer API, the scheduler has no way to know the rendering is finished
     ///but to count the number of frames rendered via notifyFrameRended which is called by the render thread.
@@ -290,6 +293,7 @@ struct OutputSchedulerThreadPrivate
         , mode(mode)
         , timer()
         , renderTimer()
+        , sequenceRenderBegun(false)
         , renderFinishedMutex()
         , nFramesRendered(0)
         , renderFinished(false)
@@ -915,7 +919,11 @@ OutputSchedulerThread::startRender()
     forward = args->pushTimelineDirection == eRenderDirectionForward;
 
 
-    aboutToStartRender();
+    if ( !aboutToStartRender() ) {
+        // the render failed (it is being aborted): don't start it, stopRender() follows (#2094). Before
+        // s_renderStarted(), which would clear the failure message of the Progress panel.
+        return;
+    }
 
     // Before the first render thread starts (in adjustNumberOfThreads() below)
     {
@@ -978,6 +986,7 @@ OutputSchedulerThread::startRender()
 
             return;
         }
+        _imp->sequenceRenderBegun = true;
     }
 
     {
@@ -1017,17 +1026,17 @@ OutputSchedulerThread::stopRender()
     }
     _imp->waitForRenderThreadsToQuit();
 
-    ///If the output effect is sequential (only WriteFFMPEG for now)
-    EffectInstancePtr effect = _imp->outputEffect.lock();
-    WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
-    if (isWriteNode) {
-        NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
-        if (embeddedWriter) {
-            effect = embeddedWriter->getEffectInstance();
+    ///If the output effect is sequential (only WriteFFMPEG for now), and only if its sequence render began
+    if (_imp->sequenceRenderBegun) {
+        _imp->sequenceRenderBegun = false;
+        EffectInstancePtr effect = _imp->outputEffect.lock();
+        WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
+        if (isWriteNode) {
+            NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
+            if (embeddedWriter) {
+                effect = embeddedWriter->getEffectInstance();
+            }
         }
-    }
-    SequentialPreferenceEnum pref = effect->getSequentialPreference();
-    if ( (pref == eSequentialPreferenceOnlySequential) || (pref == eSequentialPreferencePreferSequential) ) {
         int firstFrame, lastFrame, frameStep;
         OutputSchedulerThreadStartArgsPtr args = _imp->runArgs.lock();
         firstFrame = args->firstFrame;
@@ -2441,7 +2450,7 @@ DefaultScheduler::getSchedulingPolicy() const
        }*/
 }
 
-void
+bool
 DefaultScheduler::aboutToStartRender()
 {
     OutputSchedulerThreadStartArgsPtr args = getCurrentRunArgs();
@@ -2474,9 +2483,11 @@ DefaultScheduler::aboutToStartRender()
     if ( !cb.empty() ) {
         const std::string signatureError = renderCallbackSignatureError( cb, "beforeRender", "beforeRender", {"thisNode", "app"} );
         if ( !signatureError.empty() ) {
+            // a failed callback fails the render, as when it raises, and as the per-frame callbacks (#2094, #817)
             effect->getApp()->appendToScriptEditor(signatureError);
+            notifyRenderFailure(signatureError);
 
-            return;
+            return false;
         }
 
         std::stringstream ss;
@@ -2488,8 +2499,12 @@ DefaultScheduler::aboutToStartRender()
             runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
         } catch (const std::exception &e) {
             notifyRenderFailure( e.what() );
+
+            return false;
         }
     }
+
+    return true;
 } // DefaultScheduler::aboutToStartRender
 
 void
