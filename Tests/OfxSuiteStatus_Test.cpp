@@ -537,6 +537,7 @@ renderAndCaptureMessages(const NodePtr& node,
 }
 
 const char kUnknownFailure[] = "Unknown failure reason.";
+const char kUnlicensed[] = "The plug-in ActionStatus is not licensed.";
 
 // the elements of m, row by row
 std::array<double, 9>
@@ -568,6 +569,8 @@ TEST(OfxActionStatus, RenderFailureMessage)
         { "ErrFatal", kOfxStatErrFatal, kUnknownFailure },
         { "ErrImageFormat", kOfxStatErrImageFormat, "Bad image format was supplied by " NATRON_APPLICATION_NAME "." },
         { "ErrMemory", kOfxStatErrMemory, "Out of memory!" },
+        // #1142 (https://github.com/NatronGitHub/Natron/issues/1142)
+        { "Unlicensed", kOfxStatUnlicensed, kUnlicensed },
     };
 
     for (const Case& c : cases) {
@@ -582,6 +585,37 @@ TEST(OfxActionStatus, RenderFailureMessage)
         // the printed message names the node and the type of the message (#2067)
         const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + c.message + "\n";
         EXPECT_NE( std::string::npos, output.find(line) ) << c.id << ": " << output;
+    }
+}
+
+// Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): kOfxStatUnlicensed (OFX after
+// 1.5.1, openfx main, ofxCore.h: "the plug-in is unlicensed") from kOfxImageEffectActionBeginSequenceRender, which
+// may return it (ofxImageEffect.h), or kOfxActionCreateInstance, fails with a message that says so, not a generic
+// one. (For kOfxImageEffectActionRender, see RenderFailureMessage.)
+TEST(OfxActionStatus, UnlicensedMessage)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
+    }
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) );
+        CounterScope status("ActionStatus.status.beginSequenceRender", kOfxStatUnlicensed);
+        const int renders = NatronTestPlugin::counter("ActionStatus.render");
+        const std::string output = renderAndCaptureMessages(node);
+        EXPECT_EQ( renders, NatronTestPlugin::counter("ActionStatus.render") ) << "rendered after a failed BeginSequenceRender";
+        const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + kUnlicensed + "\n";
+        EXPECT_NE( std::string::npos, output.find(line) ) << output;
+    }
+    {
+        NatronTest::NodeScope nodes;
+        CounterScope status("ActionStatus.status.createInstance", kOfxStatUnlicensed);
+        testing::internal::CaptureStderr();
+        NodePtr node = nodes.create(kNatronTestPluginActionStatus);
+        const std::string output = testing::internal::GetCapturedStderr();
+        EXPECT_FALSE( bool(node) );
+        EXPECT_NE( std::string::npos, output.find(kUnlicensed) ) << output;
     }
 }
 
