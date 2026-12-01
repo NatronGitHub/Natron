@@ -65,6 +65,7 @@ jobs:
           sparse-checkout: |
             .github/workflows/natron_key_inputs.sh
             Global/plugin-branches.sh
+            tools/jenkins/release-ref.sh
           sparse-checkout-cone-mode: false
       - id: key
         env:

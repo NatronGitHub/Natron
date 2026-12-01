@@ -64,21 +64,11 @@ QMAKE="${QMAKE:-$QTDIR/bin/qmake}"
 cd "$TMP_PATH"
 
 # OpenColorIO-Configs setup
-OCIO_CONFIGS_VERSION=${OCIO_CONFIGS_VERSION:-}
-if [ "$NATRON_BUILD_CONFIG" = "ALPHA" ] || [ "$NATRON_BUILD_CONFIG" = "BETA" ] || [ "$NATRON_BUILD_CONFIG" = "RC" ] || [ "$NATRON_BUILD_CONFIG" = "STABLE" ]; then
-    OCIO_CONFIGS_VERSION=$(echo $NATRON_GIT_BRANCH | sed 's#tags/v##;' | cut -c1-3)
-elif [ "$OCIO_CONFIGS_VERSION" = "" ]; then
-    case "$NATRON_GIT_BRANCH" in
-        *RB-*)
-            OCIO_CONFIGS_VERSION=$(echo $NATRON_GIT_BRANCH | sed 's#.*RB-##;')
-            ;;
-    esac
-fi
-
-if [ "$OCIO_CONFIGS_VERSION" = "" ]; then
-    OCIO_CONFIGS_VERSION="3.0"
-    echo "Warning: No OCIO config version found, setting to $OCIO_CONFIGS_VERSION"
-fi
+# OCIO_CONFIGS_VERSION, else the version of the tag or branch being built, also when a tag is
+# built as a snapshot (release-ref.sh, #2180)
+source "$CWD/release-ref.sh"
+OCIO_CONFIGS_VERSION=${OCIO_CONFIGS_VERSION:-$(natron_ocio_configs_version "${NATRON_GIT_BRANCH:-}")}
+echo "OpenColorIO-Configs: Natron-v$OCIO_CONFIGS_VERSION (NATRON_GIT_BRANCH=${NATRON_GIT_BRANCH:-})"
 
 OCIO_CONFIGS_URL=https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIGS_VERSION}.tar.gz
 # sha256 of the tag archive of each version: add the version when a new tag is used
