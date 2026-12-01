@@ -27,9 +27,7 @@ set -u # Treat unset variables as an error when substituting.
 # NATRON_DEV_STATUS: ALPHA, BETA, RC, STABLE, CUSTOM: this is useful when doing a release (i.e: if specifying RELEASE_TAG.)
 # NATRON_CUSTOM_BUILD_USER_NAME: For a release, Tag the build with a specific user/client name
 # NATRON_BUILD_NUMBER: When doing a release this is the number of the release (if doing a rebuild)
-# NATRON_BUILD_SYSTEM: cmake (the default) or qmake (deprecated, kept on RB-2.6 as a fallback, see #1181).
 # NATRON_EXTRA_CMAKE_FLAGS: Optional cmake flags to pass when building Natron with CMake, e.g. "-DNATRON_FAST_MATH=ON"
-# NATRON_EXTRA_QMAKE_FLAGS: Optional qmake flags to pass when building Natron with qmake
 # BUILD_NAME: Give a name to the build so that it can be found in the archive
 # DISABLE_PORTABLE_ARCHIVE: If set to 1, a portable archive will not be built
 # BITS: Windows only: 64 (the default; the architecture, x86_64 or arm64, comes from the MSYS2 environment, MSYSTEM_CARCH)
@@ -111,9 +109,7 @@ echo "NATRON_DEV_STATUS                 : \"${NATRON_DEV_STATUS:-}\""
 echo "NATRON_BUILD_NUMBER               : \"${NATRON_BUILD_NUMBER:-}\""
 echo "NATRON_CUSTOM_BUILD_USER_NAME     : \"${NATRON_CUSTOM_BUILD_USER_NAME:-}\""
 echo "COMPILE_TYPE                      : \"${COMPILE_TYPE:-}\""
-echo "NATRON_BUILD_SYSTEM               : \"${NATRON_BUILD_SYSTEM:-}\""
 echo "NATRON_EXTRA_CMAKE_FLAGS          : \"${NATRON_EXTRA_CMAKE_FLAGS:-}\""
-echo "NATRON_EXTRA_QMAKE_FLAGS          : \"${NATRON_EXTRA_QMAKE_FLAGS:-}\""
 echo "DISABLE_PORTABLE_ARCHIVE          : \"${DISABLE_PORTABLE_ARCHIVE:-}\""
 echo "EXTRA_PYTHON_MODULES_SCRIPT       : \"${EXTRA_PYTHON_MODULES_SCRIPT:-}\""
 echo "REMOTE_URL                        : \"${REMOTE_URL:-}\""
@@ -204,7 +200,6 @@ echo "PYTHON_HOME=${PYTHON_HOME}"
 echo "Qt config:"
 echo "QT_VERSION_MAJOR=${QT_VERSION_MAJOR}"
 echo "QTDIR=${QTDIR}"
-echo "QMAKE=${QMAKE}"
 
 # check that TIMEOUT works
 $TIMEOUT 1 true && echo "$TIMEOUT works"
@@ -213,11 +208,6 @@ echo "Testing $GSED"
 echo "$GSED does not work" | $GSED -e "s/does not work/works/"
 # check that curl works
 $CURL --silent --head http://www.google.com > /dev/null && echo "$CURL works"
-
-if [ "$QT_VERSION_MAJOR" = 5 ] && [ "$system" = "Darwin" ]; then
-    # Check for a missing link in the MacPorts package
-    [ ! -f ${PYTHON_HOME}/lib/python${PYVER}/site-packages/shiboken2_generator/shiboken2-${PYVER} ] && (echo "Error: broken MacPort install"; echo "Please execute:"; echo "sudo ln -s shiboken2 ${PYTHON_HOME}/lib/python${PYVER}/site-packages/shiboken2_generator/shiboken2-${PYVER}"; echo "and relaunch."; exit 1)
-fi
 
 if [ -n "${GIT_BRANCH:+x}" ]; then
     GIT_BRANCH=$(echo "$GIT_BRANCH" | sed 's#origin/##')
@@ -251,15 +241,12 @@ else
     echo "DEBUG_SCRIPTS specified: picking up any existing previous compilation"
 fi
 
-# Natron is built with CMake by default; qmake is deprecated (#1181)
-NATRON_BUILD_SYSTEM="${NATRON_BUILD_SYSTEM:-cmake}"
-case "$NATRON_BUILD_SYSTEM" in
-    cmake|qmake) ;;
-    *)
-        echo "Error: NATRON_BUILD_SYSTEM must be cmake or qmake, not \"$NATRON_BUILD_SYSTEM\""
-        exit 1
-        ;;
-esac
+# Natron is built with CMake only: the qmake build was removed (#1181). Fail early if an old
+# build configuration still asks for it.
+if [ -n "${NATRON_BUILD_SYSTEM:-}" ] && [ "${NATRON_BUILD_SYSTEM}" != "cmake" ]; then
+    echo "Error: NATRON_BUILD_SYSTEM=${NATRON_BUILD_SYSTEM}: Natron is built with CMake only, the qmake build was removed (#1181)"
+    exit 1
+fi
 # Natron has no crash reporter: Breakpad was removed, sentry-native will replace it (#1183)
 if [ -n "${DISABLE_BREAKPAD:-}" ]; then
     echo "Note: DISABLE_BREAKPAD is obsolete and ignored: Natron is always built without a crash reporter (#1183)."
@@ -278,29 +265,23 @@ if [ -z "${GIT_URL_IS_NATRON:-}" ]; then
     isNatronRepo "$GIT_URL" && GIT_URL_IS_NATRON=1
 fi
 
-# A wrong QTDIR otherwise surfaces much later as a missing Qt header during the
-# shiboken run, which is a long way from the actual cause. Plug-in CI builds
-# (GIT_URL_IS_NATRON != 1, TYPE=PLUGIN_CI) do not need Qt, so they only
-# get a warning.
-# The Qt major version is checked too: when qt5-base is missing, the
-# unsuffixed qmake found on PATH may be Qt6's.
-qmake_error=""
-if qmake_qt_version=$("$QMAKE" -query QT_VERSION 2> /dev/null) && [ -n "$qmake_qt_version" ]; then
-    if [ "${qmake_qt_version%%.*}" = "$QT_VERSION_MAJOR" ]; then
-        echo "$QMAKE works (Qt $qmake_qt_version)"
-    else
-        qmake_error="$QMAKE is the qmake of Qt $qmake_qt_version, not Qt ${QT_VERSION_MAJOR}."
-    fi
+# A wrong QTDIR otherwise surfaces much later, as a CMake error about Qt or a missing Qt header.
+# Plug-in CI builds (GIT_URL_IS_NATRON != 1, TYPE=PLUGIN_CI) do not need Qt, so they only
+# get a warning. The CMake files are per Qt major version (MSYS2 installs Qt 5 and Qt 6 side by side).
+qt_error=""
+qt_config_version_files=("$QTDIR/lib/cmake/Qt${QT_VERSION_MAJOR}/Qt${QT_VERSION_MAJOR}ConfigVersion"*.cmake)
+qt_version=$(sed -n -E 's/^ *set\(PACKAGE_VERSION "?([0-9]+\.[0-9]+\.[0-9]+)"?\).*/\1/p' "${qt_config_version_files[@]}" 2> /dev/null | head -n 1) || true
+if [ -z "$qt_version" ]; then
+    qt_error="Qt ${QT_VERSION_MAJOR} was not found in QTDIR=$QTDIR (no lib/cmake/Qt${QT_VERSION_MAJOR}/Qt${QT_VERSION_MAJOR}ConfigVersion.cmake)."
 else
-    qmake_error="$QMAKE is not usable."
+    echo "QTDIR=$QTDIR has Qt $qt_version"
 fi
-if [ -n "$qmake_error" ]; then
+if [ -n "$qt_error" ]; then
     if [ "${GIT_URL_IS_NATRON:-}" = "1" ]; then
-        (>&2 echo "Error: $qmake_error")
-        (>&2 echo "Set NATRON_QMAKE to the qmake of the Qt ${QT_VERSION_MAJOR} to build against.")
+        (>&2 echo "Error: $qt_error")
         exit 1
     else
-        (>&2 echo "Warning: $qmake_error (Qt is not needed for plug-in builds.)")
+        (>&2 echo "Warning: $qt_error (Qt is not needed for plug-in builds.)")
     fi
 fi
 
@@ -408,9 +389,7 @@ echo "TYPE is $TYPE"
 
 # Can be set to relwithdebinfo, release, debug
 setBuildOption "COMPILE_TYPE" "$COMPILE_TYPE"
-setBuildOption "NATRON_BUILD_SYSTEM" "$NATRON_BUILD_SYSTEM"
 setBuildOption "NATRON_EXTRA_CMAKE_FLAGS" "${NATRON_EXTRA_CMAKE_FLAGS:-}"
-setBuildOption "NATRON_EXTRA_QMAKE_FLAGS" "${NATRON_EXTRA_QMAKE_FLAGS:-}"
 
 setBuildOption "BUILD_TYPE" "$TYPE"
 

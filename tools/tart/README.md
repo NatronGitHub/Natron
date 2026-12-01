@@ -10,7 +10,7 @@ These scripts build Natron for macOS in [tart](https://tart.run) virtual machine
 | build | `natron-build` | `natron-build.sh` |
 | regression tests of a DMG on a bare macOS | | `natron-test.sh` |
 
-The SDK image runs **macOS 14 Sonoma**, the oldest macOS that Natron 2.6 supports and the distribution baseline (maintainer decision, 2026-11-21), and everything in it is built for macOS 14.0. It starts from the stock `ghcr.io/cirruslabs/macos-sonoma-base` image (pinned by digest in `tools/jenkins/macos-release.sh`), and has **no Xcode**: only the Command Line Tools for Xcode 15.3, with the macOS 14.4 SDK and Apple clang 15.0.0. Since it runs macOS 14, MacPorts' binary archives (built for the macOS they were made on) are used where they exist; MacPorts has `macosx_deployment_target 14.0` in `macports.conf`, OSMesa/LLVM are built with `MACOSX_DEPLOYMENT_TARGET=14.0`, and `tools/jenkins/common.sh` builds Natron and the plug-ins for 14.0. The SDK is installed with the same procedure as the MacPorts section of `INSTALL_MACOS.md`, which describes every step from the base image: Homebrew removed, Command Line Tools, MacPorts + the `tools/MacPorts` overlay, OSMesa/LLVM (Mesa 25.0.7, LLVM 19.1.7) via [osmesa-install](https://github.com/devernay/osmesa-install), MacPorts' `libomp` (Natron and the plug-ins are built with Apple clang) and the MacPorts clang matching the OS (for the qmake fallback), libraries, Qt5/PySide2, and the DMG tools. (GitHub has no macOS 14 runners: the release DMGs are made on macOS 15 for macOS 14.0; this image, on macOS 14 itself, is a maintainer tool.)
+The SDK image runs **macOS 14 Sonoma**, the oldest macOS that Natron 2.6 supports and the distribution baseline (maintainer decision, 2026-11-21), and everything in it is built for macOS 14.0. It starts from the stock `ghcr.io/cirruslabs/macos-sonoma-base` image (pinned by digest in `tools/jenkins/macos-release.sh`), and has **no Xcode**: only the Command Line Tools for Xcode 15.3, with the macOS 14.4 SDK and Apple clang 15.0.0. Since it runs macOS 14, MacPorts' binary archives (built for the macOS they were made on) are used where they exist; MacPorts has `macosx_deployment_target 14.0` in `macports.conf`, OSMesa/LLVM are built with `MACOSX_DEPLOYMENT_TARGET=14.0`, and `tools/jenkins/common.sh` builds Natron and the plug-ins for 14.0. The SDK is installed with the same procedure as the MacPorts section of `INSTALL_MACOS.md`, which describes every step from the base image: Homebrew removed, Command Line Tools, MacPorts + the `tools/MacPorts` overlay, OSMesa/LLVM (Mesa 25.0.7, LLVM 19.1.7) via [osmesa-install](https://github.com/devernay/osmesa-install), MacPorts' `libomp` (Natron and the plug-ins are built with Apple clang) and the MacPorts clang matching the OS (for `NATRON_MACOS_CLANG=macports`), libraries, Qt5/PySide2, and the DMG tools. (GitHub has no macOS 14 runners: the release DMGs are made on macOS 15 for macOS 14.0; this image, on macOS 14 itself, is a maintainer tool.)
 
 ## Requirements
 
@@ -51,13 +51,12 @@ Before `update`, reintegrate upstream MacPorts changes into the overlay on the h
 ```sh
 tools/tart/natron-build.sh                 # RB-2.6, release, no tests
 tools/tart/natron-build.sh -b RB-2.6 -t    # also run the unit/regression tests
-tools/tart/natron-build.sh -s qmake        # build Natron with the deprecated qmake build
 tools/tart/natron-build.sh -l COMMERCIAL   # a COMMERCIAL DMG, without GPL components (needs the ffmpeg-lgpl, libraw-lgpl and libheif-lgpl subports)
 ```
 
 At the end, `check-minos.sh` checks that every Mach-O file in the DMG (the executables, the bundled dylibs and frameworks, the Python framework and modules, and the OFX bundles) has a minimum macOS (`minos`) of 14.0 or older (`MACOS_MIN`). The build fails otherwise, and the files are listed in `<dmg name>-minos.txt` next to the DMG. `check-minos.sh [-t TARGET] [-v] PATH…` also works on directories, files, or any other DMG.
 
-Natron is built with CMake (`NATRON_BUILD_SYSTEM=cmake`, see `tools/jenkins/build-natron.sh`); `NATRON_EXTRA_CMAKE_FLAGS` in the environment is passed on to it.
+Natron is built with CMake (see `tools/jenkins/build-natron.sh`); `NATRON_EXTRA_CMAKE_FLAGS` in the environment is passed on to it.
 
 Each build runs in a fresh clone of the SDK image. Clones are copy-on-write, so they are fast and small. The clone is deleted afterwards (`-k` keeps it, shut down). The results (`.dmg`, test results, logs) are copied to `./natron-builds/<vm-name>/`.
 

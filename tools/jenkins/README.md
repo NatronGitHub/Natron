@@ -53,11 +53,9 @@ Natron is built without a crash reporter: the Breakpad one was removed in 2.6, a
 
 `NATRON_BUILD_NUMBER`: When doing a release this is the number of the release (if doing a rebuild).
 
-`NATRON_BUILD_SYSTEM`: `cmake` (the default) or `qmake`. The qmake build is deprecated and is kept on RB-2.6 as a fallback until the CMake-built installers are shown to be equivalent (#1181).
+`NATRON_BUILD_SYSTEM`: obsolete. Natron is built with CMake only (#1181): any value other than `cmake` is an error.
 
 `NATRON_EXTRA_CMAKE_FLAGS`: Optional cmake flags to pass when building Natron with CMake, separated by spaces, e.g. `-DNATRON_FAST_MATH=ON`. The options are listed in `Documentation/source/maintainers/building.rst`.
-
-`NATRON_EXTRA_QMAKE_FLAGS`: Optional qmake flags to pass when building Natron with qmake.
 
 `BUILD_NAME`: Set this to label the project build. On the slave, the build artifacts are stored for some amount of time in `$WORKSPACE/builds_archive/$BUILD_NAME/$BUILD_NUMBER`.
 
@@ -78,7 +76,7 @@ This should be consistent with the `REMOTE_PREFIX_USER` value passed to the uplo
 
 Plug-ins: openfx-misc, openfx-io, openfx-arena and openfx-gmic are always built with their CMake builds (`build-plugins.sh`, function `ofx_cmake_build`; Natron builds the plug-ins with CMake only, #1181), and a checkout without one is an error. They use `-O3` (with `-g` for `relwithdebinfo`); `COMPILE_TYPE=debug` gives `CMAKE_BUILD_TYPE=RelWithDebInfo` with `-O1 -g`, so that the macOS bundles are still made self-contained. On macOS, `-DCMAKE_OSX_DEPLOYMENT_TARGET` is `MACOSX_DEPLOYMENT_TARGET` from `common.sh` (14.0 with #1347). On macOS, a release build without OpenMP (Apple clang without MacPorts' `libomp`) is an error. They download the G'MIC sources into `$WORKSPACE/src`, which is kept across builds.
 
-`NATRON_MACOS_CLANG`: the compiler of the macOS builds, `system` (default) or `macports`. With `system`, Natron and the plug-ins are built with the system (Xcode or Command Line Tools) clang, `/usr/bin/clang++`, when it supports the C++ standard (C++17 with Qt5, C++20 with Qt6) and links with MacPorts' `libomp` (`compiler-common.sh` checks both). The qmake build (`NATRON_BUILD_SYSTEM=qmake`) and `macports` use a MacPorts `clang-mp-N` instead, for Natron and all the plug-ins (see `INSTALL_MACOS.md`).
+`NATRON_MACOS_CLANG`: the compiler of the macOS builds, `system` (default) or `macports`. With `system`, Natron and the plug-ins are built with the system (Xcode or Command Line Tools) clang, `/usr/bin/clang++`, when it supports the C++ standard (C++17 with Qt5, C++20 with Qt6) and links with MacPorts' `libomp` (`compiler-common.sh` checks both). `macports` uses a MacPorts `clang-mp-N` instead, for Natron and all the plug-ins (see `INSTALL_MACOS.md`).
 
 `MAGICK7_PREFIX`: Prefix of the ImageMagick 7 that openfx-arena is built with (its `lib/pkgconfig` is put first in `PKG_CONFIG_PATH` for that build). Defaults to `$SDK_HOME/magick7` on Linux (`include/scripts/pkg/imagemagick7.sh`), `$SDK_HOME/lib/ImageMagick7` on macOS (MacPorts' `ImageMagick7 +natron`, from `tools/MacPorts`), and the MSYS2 prefix on Windows (`natron_imagemagick`, from `tools/MINGW-packages`).
 
