@@ -240,12 +240,24 @@ bool canReuseLastPaintTexture(const UpdateViewerParams& last,
                               const UpdateViewerParams& params,
                               const TextureRect& rect);
 
-/// When the texture of last is reused for params: params share its buffer (copied false), or own a copy of it
-/// (copied true, see copyAndSwap()). A buffer is freed by the params that allocated it, when the last params that
-/// share it are destroyed: older params may still be uploaded to the GPU, or newer ones still use it (#2188).
-void shareLastPaintTexture(const UpdateViewerParamsPtr& last,
-                           bool copied,
-                           UpdateViewerParams* params);
+/// When the texture of the last render is reused while painting: a copy of its buffer (srcBuf, which covers srcRect)
+/// in a new buffer of dstBytesCount bytes for dstRect, which contains srcRect (the rest is transparent black), or null
+/// if the allocation failed. The render draws into its copy: the main thread may still be uploading the buffer of the
+/// last render to the GPU (#2209).
+unsigned char* copyLastPaintTexture(const TextureRect& srcRect,
+                                    const unsigned char* srcBuf,
+                                    const TextureRect& dstRect,
+                                    std::size_t dstBytesCount,
+                                    ImageBitDepthEnum bitdepth);
+
+/// While painting: the texture buffer of the render of params, whose tile covers tile->rect. A copy of the buffer of
+/// the last render (last, null if none) if its texture can be reused (canReuseLastPaintTexture(), copyLastPaintTexture()),
+/// else a new transparent black buffer. Either way params own it (mustFreeRamBuffer), never the buffer of last, which
+/// the main thread may still be uploading (#2209). Returns true if the texture of last was reused; tile->ramBuffer is
+/// null if the allocation failed.
+bool allocatePaintTexture(const UpdateViewerParams* last,
+                          UpdateViewerParams* params,
+                          UpdateViewerParams::CachedTile* tile);
 
 struct ViewerInstance::ViewerInstancePrivate
     : public QObject, public LockManagerI<FrameEntry>

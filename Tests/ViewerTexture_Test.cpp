@@ -27,7 +27,8 @@
 // - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does;
 // - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data;
 // - #2188: while painting, the texture of the last render is reused only for the same frame, view, mipmap level and
-//   texture depth, and its buffer lives as long as the last params that use it.
+//   texture depth;
+// - #2209: the render that reuses it draws into a copy: the main thread may still be uploading the last one.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -559,52 +560,87 @@ TEST(ViewerTexture, ReuseLastPaintTextureOnlyForTheSameImage)
     EXPECT_TRUE( canReuseLastPaintTexture(last, params, rect) );
 }
 
-// #2188: while painting, the params of a render that reuses the texture of the last one share its buffer, which the
-// params that allocated it free when the last params that use it are destroyed. The last texture of each stroke was
-// never freed; and an older render's params may still be uploaded to the GPU after a newer one is discarded.
-TEST(ViewerTexture, PaintTextureBufferIsShared)
+// Regression test for #2209 (https://github.com/NatronGitHub/Natron/issues/2209): while painting, the render that
+// reuses the texture of the last render shared its buffer when the texture rectangle was the same, and drew the stroke
+// into it while the main thread could still be uploading it to the GPU (a torn frame). allocatePaintTexture(), which
+// renderViewer_internal() calls, gives it a buffer of its own (which its params free, #2188), a copy of the last one
+// for the same rectangle; a larger texture gets the last one at its place, the rest transparent black.
+TEST(ViewerTexture, PaintTextureIsACopy)
 {
-    std::weak_ptr<UpdateViewerParams> first;
-    UpdateViewerParamsPtr older;
-    UpdateViewerParamsPtr newest;
-    {
-        // the first render of the stroke allocates the buffer
-        UpdateViewerParamsPtr last = std::make_shared<UpdateViewerParams>();
-        last->mustFreeRamBuffer = true;
-        last->tiles.emplace_back();
-        last->tiles.front().ramBuffer = static_cast<unsigned char*>( std::malloc(16) );
-        first = last;
-
-        // the next one shares it (the same texture rectangle), and so does the one after, with the same owner
-        older = std::make_shared<UpdateViewerParams>();
-        older->tiles.emplace_back();
-        older->tiles.front().ramBuffer = last->tiles.front().ramBuffer;
-        shareLastPaintTexture(last, false, older.get());
-        EXPECT_FALSE(older->mustFreeRamBuffer);
-        EXPECT_EQ(last, older->ramBufferOwner);
+    const TextureRect rect(0, 0, 4, 3, 1, 1.);
+    const std::size_t bytesCount = 4 * 3 * 4; // 8-bit RGBA
+    UpdateViewerParams last;
+    last.time = 10;
+    last.depth = eImageBitDepthByte;
+    last.tiles.emplace_back();
+    last.tiles.front().rect = rect;
+    last.tiles.front().bytesCount = bytesCount;
+    last.tiles.front().ramBuffer = static_cast<unsigned char*>( std::malloc(bytesCount) );
+    last.mustFreeRamBuffer = true;
+    ASSERT_TRUE(last.tiles.front().ramBuffer != 0);
+    const unsigned char* lastBuffer = last.tiles.front().ramBuffer;
+    for (std::size_t i = 0; i < bytesCount; ++i) {
+        last.tiles.front().ramBuffer[i] = (unsigned char)(i + 1);
     }
-    EXPECT_FALSE( first.expired() ); // older keeps the buffer of the first render
 
-    newest = std::make_shared<UpdateViewerParams>();
-    newest->tiles.emplace_back();
-    newest->tiles.front().ramBuffer = older->tiles.front().ramBuffer;
-    shareLastPaintTexture(older, false, newest.get());
-    EXPECT_FALSE(newest->mustFreeRamBuffer);
-    EXPECT_EQ(first.lock(), newest->ramBufferOwner); // not a chain through older
+    // the same rectangle: another buffer, with the same pixels, owned by the new params
+    {
+        UpdateViewerParams params;
+        params.time = last.time;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = rect;
+        tile.bytesCount = bytesCount;
+        EXPECT_TRUE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_NE(lastBuffer, tile.ramBuffer) << "the render would draw into the buffer of the last render";
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        EXPECT_EQ( 0, std::memcmp(lastBuffer, tile.ramBuffer, bytesCount) );
+    } // frees its buffer
 
-    // the newest params are discarded (the end of the stroke) while the older ones wait for their upload
-    newest.reset();
-    EXPECT_FALSE( first.expired() );
-    older.reset();
-    EXPECT_TRUE( first.expired() ); // the buffer is freed with the last params that use it
+    // a larger texture: the last one at its place, the rest transparent black
+    {
+        const TextureRect larger(-1, 0, 5, 4, 1, 1.); // 6 x 4
+        UpdateViewerParams params;
+        params.time = last.time;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = larger;
+        tile.bytesCount = 6 * 4 * 4;
+        EXPECT_TRUE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        for (int y = larger.y1; y < larger.y2; ++y) {
+            for (int x = larger.x1; x < larger.x2; ++x) {
+                const bool inLast = (x >= rect.x1) && (x < rect.x2) && (y >= rect.y1) && (y < rect.y2);
+                for (int c = 0; c < 4; ++c) {
+                    const unsigned char value = tile.ramBuffer[( (y - larger.y1) * larger.width() + (x - larger.x1) ) * 4 + c];
+                    const unsigned char expected = inLast ? lastBuffer[( (y - rect.y1) * rect.width() + (x - rect.x1) ) * 4 + c] : 0;
+                    EXPECT_EQ(expected, value) << "x " << x << " y " << y << " channel " << c;
+                }
+            }
+        }
+    }
 
-    // a larger texture: a copy, which the new params own
-    UpdateViewerParamsPtr last = std::make_shared<UpdateViewerParams>();
-    UpdateViewerParams copy;
-    copy.tiles.emplace_back(); // its buffer: null here (freeing it does nothing)
-    shareLastPaintTexture(last, true, &copy);
-    EXPECT_TRUE(copy.mustFreeRamBuffer);
-    EXPECT_FALSE( bool(copy.ramBufferOwner) );
+    // another frame: not reused, a new transparent black buffer
+    {
+        UpdateViewerParams params;
+        params.time = last.time + 1;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = rect;
+        tile.bytesCount = bytesCount;
+        EXPECT_FALSE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_NE(lastBuffer, tile.ramBuffer);
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        for (std::size_t i = 0; i < bytesCount; ++i) {
+            EXPECT_EQ(0, tile.ramBuffer[i]) << "byte " << i;
+        }
+    }
 }
 
 // #2188: when a texture buffer can't be allocated, the viewer render fails with params that must free their buffer

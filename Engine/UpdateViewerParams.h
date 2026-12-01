@@ -67,7 +67,6 @@ public:
 
     UpdateViewerParams()
         : mustFreeRamBuffer(false)
-        , ramBufferOwner()
         , textureIndex(0)
         , time(0)
         , view(0)
@@ -117,9 +116,6 @@ public:
     }
 
     bool mustFreeRamBuffer; // set to true when !cachedFrame, in this case we have only 1 tile
-    // While painting, the params whose buffer these params share (shareLastPaintTexture(), ViewerInstancePrivate.h):
-    // it frees the buffer (mustFreeRamBuffer) when the last params that use it are destroyed
-    std::shared_ptr<const UpdateViewerParams> ramBufferOwner;
     int textureIndex; // The texture index (for input A or B)
     int time; // the frame
     ViewIdx view; // the view
