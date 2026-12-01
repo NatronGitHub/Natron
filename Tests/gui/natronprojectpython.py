@@ -250,6 +250,10 @@ try:
     else:
         print("no WriteOIIO plug-in: the Write of all planes is not tested")
 
+    # the current frame, where the animated parameters have another value
+    # than at frame 1 (#2012)
+    a.timelineSetTime(7)
+
     dump(a, os.environ["NATRON_TEST_BUILT"])
     if not a.saveProjectAsPython(os.environ["NATRON_TEST_FIRST"]):
         raise RuntimeError("saveProjectAsPython() failed")
