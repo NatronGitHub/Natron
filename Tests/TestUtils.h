@@ -379,6 +379,43 @@ private:
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
 
+// Sets the preference "System RAM to keep free (% of total RAM)" for the lifetime of the object. Before it creates an
+// image, the cache evicts the images not in use while the free RAM is below that part of the total RAM
+// (AppManager::checkCacheFreeMemoryIsGoodEnough()). A test that depends on what the cache keeps sets it, so that it
+// does not depend on how much RAM the machine has free: at 0 %, nothing is evicted for that reason; at 90 %, the cache
+// evicts before each new image, unless the machine has more than 90 % of its RAM free.
+class ScopedRAMToKeepFree
+{
+public:
+    explicit ScopedRAMToKeepFree(int percent)
+        : _knob( std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobInt>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("unreachableRAMPercent") ) )
+        , _old( _knob ? _knob->getValue() : 0 )
+    {
+        if (_knob) {
+            _knob->setValue(percent);
+        }
+    }
+
+    ScopedRAMToKeepFree(const ScopedRAMToKeepFree&) = delete;
+    ScopedRAMToKeepFree& operator=(const ScopedRAMToKeepFree&) = delete;
+
+    ~ScopedRAMToKeepFree()
+    {
+        if (_knob) {
+            _knob->setValue(_old);
+        }
+    }
+
+    bool isValid() const
+    {
+        return bool(_knob);
+    }
+
+private:
+    const NATRON_NAMESPACE::KnobIntPtr _knob;
+    const int _old;
+};
+
 // If the threads deadlock, nothing else can report it: abort after a while.
 // Stops (and joins its thread) when destroyed, also when the test exits early.
 class Watchdog
