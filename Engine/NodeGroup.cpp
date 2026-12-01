@@ -876,8 +876,7 @@ NodeCollection::autoConnectNodes(const NodePtr& selected,
     }
 
     ///update the render trees
-    std::list<ViewerInstance* > viewers;
-    created->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = created->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         (*it)->renderCurrentFrame(true);
     }

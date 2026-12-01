@@ -553,8 +553,7 @@ OfxImageEffectInstance::getRenderScaleRecursive(double &x,
                                                 double &y) const
 {
     assert( getOfxEffectInstance() );
-    std::list<ViewerInstance*> attachedViewers;
-    getOfxEffectInstance()->getNode()->hasViewersConnected(&attachedViewers);
+    std::list<ViewerInstance*> attachedViewers = getOfxEffectInstance()->getNode()->getConnectedViewers();
     ///get the render scale of the 1st viewer
     if ( !attachedViewers.empty() ) {
         ViewerInstance* first = attachedViewers.front();

@@ -1595,8 +1595,8 @@ TEST(DeepGraphRender, VeryDeepDotChainInputRelatedData)
         std::list<OutputEffectInstance*> outputs;
         std::list<ViewerInstance*> viewers;
         callWithLittleStackLeft( [&firstDot, &outputs, &viewers]() {
-            firstDot->hasOutputNodesConnected(&outputs);
-            firstDot->hasViewersConnected(&viewers);
+            outputs = firstDot->getConnectedOutputNodes();
+            viewers = firstDot->getConnectedViewers();
         }, kDownstreamMarginChunks );
         ASSERT_EQ( 1u, outputs.size() );
         EXPECT_EQ( chain.output()->getEffectInstance().get(), outputs.front() );

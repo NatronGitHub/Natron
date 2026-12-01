@@ -257,18 +257,18 @@ public:
 
 
     /**
-     * @brief Appends to viewers the Viewers downstream of this node (this node included), each once, in the order of a
-     * depth-first walk through the outputs (getOutputsWithGroupRedirection()) that visits each node once and doesn't go
-     * past a Viewer. The walk is iterative (#1950). Takes the locks of getOutputsWithGroupRedirection() one call at a
-     * time, and no other lock.
+     * @brief Returns the Viewers downstream of this node (this node included), each once, in the order of a depth-first
+     * walk through the outputs (getOutputsWithGroupRedirection()) that visits each node once and doesn't go past a
+     * Viewer. The walk is iterative (#1950). Takes the locks of getOutputsWithGroupRedirection() one call at a time, and
+     * no other lock.
      **/
-    void hasViewersConnected(std::list<ViewerInstance* >* viewers) const;
+    std::list<ViewerInstance*> getConnectedViewers() const;
 
     /**
      * @brief The same for the output nodes (isOutput(): Writers, DiskCache, Viewers...) other than GroupOutput nodes: the
      * walk doesn't go past an output node.
      **/
-    void hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const;
+    std::list<OutputEffectInstance*> getConnectedOutputNodes() const;
 
     /**
      * @brief Forwarded to the live effect instance

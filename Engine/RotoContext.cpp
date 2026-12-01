@@ -1981,9 +1981,7 @@ void
 RotoContext::evaluateChange_noIncrement()
 {
     //Used for the rotopaint to optimize the portion to render (render only the bbox of the last tick of the mouse move)
-    std::list<ViewerInstance* > viewers;
-
-    getNode()->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = getNode()->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {
@@ -1994,9 +1992,7 @@ RotoContext::evaluateChange_noIncrement()
 void
 RotoContext::clearViewersLastRenderedStrokes()
 {
-    std::list<ViewerInstance* > viewers;
-
-    getNode()->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = getNode()->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {

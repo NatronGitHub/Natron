@@ -2007,8 +2007,7 @@ NodeGui::activate(bool triggerRender)
     //_graph->getGui()->getCurveEditor()->addNode(shared_from_this());
 
     if (!isMultiInstanceChild && triggerRender) {
-        std::list<ViewerInstance* > viewers;
-        node->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
         }
@@ -2095,7 +2094,7 @@ NodeGui::deactivate(bool triggerRender)
     if (!isMultiInstanceChild && triggerRender) {
         std::list<ViewerInstance* > viewers;
         if (node) {
-            node->hasViewersConnected(&viewers);
+            viewers = node->getConnectedViewers();
         }
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
@@ -3293,8 +3292,7 @@ NodeGui::onSwitchInputActionTriggered()
 
     if (node && node->getNInputs() >= 2) {
         node->switchInput0And1();
-        std::list<ViewerInstance* > viewers;
-        node->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
         }

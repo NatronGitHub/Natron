@@ -2876,8 +2876,7 @@ EffectInstance::evaluate(bool isSignificant,
 
 
     double time = getCurrentTime();
-    std::list<ViewerInstance* > viewers;
-    node->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = node->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {
@@ -5054,7 +5053,7 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
         NodesList inputOutputs;
         isGroup->getInputsOutputs(&inputOutputs, false);
         for (NodesList::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-            (*it)->hasOutputNodesConnected(&outputNodes);
+            outputNodes.splice( outputNodes.end(), (*it)->getConnectedOutputNodes() );
         }
     } else {
         RotoDrawableItemPtr attachedStroke = getNode()->getAttachedRotoItem();
@@ -5065,11 +5064,11 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
             if (context) {
                 NodePtr rotonode = context->getNode();
                 if (rotonode) {
-                    rotonode->hasOutputNodesConnected(&outputNodes);
+                    outputNodes = rotonode->getConnectedOutputNodes();
                 }
             }
         } else {
-            node->hasOutputNodesConnected(&outputNodes);
+            outputNodes = node->getConnectedOutputNodes();
         }
     }
     for (std::list<OutputEffectInstance*>::const_iterator it = outputNodes.begin(); it != outputNodes.end(); ++it) {
