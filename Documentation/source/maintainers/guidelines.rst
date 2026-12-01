@@ -266,8 +266,7 @@ The workflows are described in :doc:`github-builds`; the rules are:
   repositories publish their weekly builds on their ``natron_testing``
   release. Each Natron pre-release tag is also
   created on the plug-in repositories, and every package workflow builds the
-  plug-ins at that tag (not yet on macOS and Windows, #2051; see
-  :doc:`github-builds`).
+  plug-ins at that tag (see :doc:`github-builds`).
 - **macOS deployment target:** CI builds, which aren't shipped, target the
   runner's macOS; only the release builds target macOS 14.0. Natron 2.6
   supports macOS 14 and later, arm64 and x86_64.
