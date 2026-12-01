@@ -24,6 +24,10 @@ set(NatronPython_SOURCES
     ../Global/ProcInfo.cpp
     ../Global/StrUtils.cpp 
 )
+if(WIN32)
+    # the application manifest: long paths (#2039)
+    list(APPEND NatronPython_SOURCES ../NatronManifest.rc)
+endif()
 add_executable(NatronPython ${NatronPython_SOURCES})
 natron_set_main_thread_stack_size(NatronPython)
 set_target_properties(NatronPython PROPERTIES OUTPUT_NAME "natron-python")

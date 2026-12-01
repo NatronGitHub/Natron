@@ -145,6 +145,10 @@ set(Tests_SOURCES
     WriteNodeViews_Test.cpp
     wmain.cpp
 )
+if(WIN32)
+    # the application manifest: long paths (#2039)
+    list(APPEND Tests_SOURCES ../NatronManifest.rc)
+endif()
 add_executable(Tests ${Tests_HEADERS} ${Tests_SOURCES})
 natron_set_main_thread_stack_size(Tests)
 # NaNGuards_FastMath.cpp checks that MathUtils::isFinite()/isNaN() still work in code
