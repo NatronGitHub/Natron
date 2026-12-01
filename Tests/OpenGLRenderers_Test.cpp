@@ -125,6 +125,28 @@ TEST(OpenGLRenderers, SoftwareRefusedByDefault)
     EXPECT_EQ("llvmpipe", usable[1].rendererName);
 }
 
+// Why no renderer is usable, which the GPU Rendering preferences and the plug-ins that need OpenGL say (#2151): not
+// "enable it in the Preferences", whose GPU settings are hidden then, but the reason, with the environment variable
+// that accepts a software renderer when there are only such renderers.
+TEST(OpenGLRenderers, NoUsableRendererReason)
+{
+    const std::string::size_type npos = std::string::npos;
+    EXPECT_NE( npos, OpenGLRenderers::noUsableRendererReason({}, false).find("no OpenGL renderer was found") );
+
+    const std::vector<OpenGLRendererInfo> software = { renderer("egl-device", 0, "llvmpipe", true) };
+    std::string reason = OpenGLRenderers::noUsableRendererReason(software, false);
+    EXPECT_NE( npos, reason.find("software renderers") ) << reason;
+    EXPECT_NE( npos, reason.find("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1") ) << reason;
+    EXPECT_EQ( npos, reason.find("Preferences") ) << reason;
+
+    // accepted, or with a hardware renderer, but they don't meet the requirements
+    reason = OpenGLRenderers::noUsableRendererReason(software, true);
+    EXPECT_NE( npos, reason.find("framebuffer objects") ) << reason;
+    EXPECT_EQ( npos, reason.find("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER") ) << reason;
+    reason = OpenGLRenderers::noUsableRendererReason( { renderer("egl-device", 0, "llvmpipe", true), renderer("egl-device", 1, "GPU") }, false );
+    EXPECT_NE( npos, reason.find("framebuffer objects") ) << reason;
+}
+
 // NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1, and only that value, accepts the software renderers (#2083)
 TEST(OpenGLRenderers, AllowSoftwareRendererEnv)
 {

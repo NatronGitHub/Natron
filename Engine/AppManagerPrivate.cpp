@@ -1055,11 +1055,11 @@ AppManagerPrivate::probeOpenGLRendering()
     const bool ok = renderingContextPool->probe(&error);
     renderingReq.hasRequirements = ok;
     if (!ok) {
-        renderingReq.error = tr("Failed to load OpenGL.");
-        if ( !error.empty() ) {
-            renderingReq.error += QLatin1Char(' ') + QString::fromUtf8( error.c_str() );
-        }
-        addOpenGLRequirementsString(renderingReq.error, eOpenGLRequirementsTypeRendering);
+        // OpenGL may load (the viewer may run, e.g. on a software renderer), but plug-ins can't render with it: say
+        // why, in one line, which the GPU Rendering preferences show and the plug-ins that need OpenGL say (#2151).
+        // The reason names the requirements that the renderers don't meet.
+        renderingReq.error = error.empty() ? tr("No usable OpenGL renderer was found.") :
+                             tr("No usable OpenGL renderer: %1.").arg( QString::fromUtf8( error.c_str() ) );
         qDebug() << "OpenGL rendering is disabled:" << renderingReq.error;
     }
 }
