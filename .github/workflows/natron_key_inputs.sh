@@ -9,7 +9,7 @@
 # plugin.openfx-io, -misc, -arena and -gmic (the commits of their branches, Global/plugin-branches.sh,
 # as launchBuildMain.sh takes them), natron_tests (the commit of NATRON_TESTS_REF in
 # Natron-Tests), ocio_configs (the commit of the OpenColorIO-Configs tag that build-natron.sh
-# downloads), and the platform's own NAME=VALUEs (its SDK, osmesa-install, ...). A commit that
+# downloads, tools/jenkins/release-ref.sh), and the platform's own NAME=VALUEs (its SDK, osmesa-install, ...). A commit that
 # can't be resolved is "unknown-<run id>", so that the key never matches.
 set -euo pipefail
 
@@ -32,14 +32,14 @@ commit() {
 IO_BRANCH=master MISC_BRANCH=master ARENA_BRANCH=master GMIC_BRANCH=master
 # shellcheck disable=SC1091
 [ ! -f Global/plugin-branches.sh ] || . Global/plugin-branches.sh
+# the ref being built: tags/<tag> for a tag (as launchBuildMain.sh names it), else the branch
+ref=${GITHUB_REF_NAME:-}
+[ "${GITHUB_REF_TYPE:-}" != tag ] || ref=tags/$ref
 # the OpenColorIO-Configs version of build-natron.sh: of the tag (v2.6.0-rc1: 2.6), of the
 # branch (RB-2.6: 2.6), else 3.0
-ocio=3.0
-if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
-    ocio=$(echo "${GITHUB_REF_NAME#v}" | cut -c1-3)
-else
-    case ${GITHUB_REF_NAME:-} in RB-*) ocio=${GITHUB_REF_NAME#RB-} ;; esac
-fi
+# shellcheck source=../../tools/jenkins/release-ref.sh
+. tools/jenkins/release-ref.sh
+ocio=$(natron_ocio_configs_version "$ref")
 
 echo "self=${GITHUB_SHA:?}"
 echo "workflow=$(git rev-parse "HEAD:$workflow")"
