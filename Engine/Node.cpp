@@ -4040,6 +4040,28 @@ Node::question(const std::string & content) const
     return Dialogs::questionDialog(getLabel_mt_safe(), content, false) == eStandardButtonYes ? eStandardButtonYes : eStandardButtonNo;
 }
 
+// the type of a message, as the background mode prints it
+static const char*
+messageTypeName(MessageTypeEnum type)
+{
+    switch (type) {
+    case eMessageTypeInfo:
+
+        return "info";
+    case eMessageTypeError:
+
+        return "error";
+    case eMessageTypeWarning:
+
+        return "warning";
+    case eMessageTypeQuestion:
+
+        return "question";
+    }
+
+    return "message";
+}
+
 void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
@@ -4084,7 +4106,21 @@ Node::setPersistentMessage(MessageTypeEnum type,
         }
         Q_EMIT persistentMessageChanged();
     } else {
-        std::cout << "Persistent message: " << content << std::endl;
+        // nothing shows the message on the node: name the node, as the user sees it (#2067)
+        const Node* node = this;
+#ifdef NATRON_ENABLE_IO_META_NODES
+        // the Read or Write node, rather than its decoder or encoder
+        const NodePtr ioContainer = getIOContainer();
+        if (ioContainer) {
+            node = ioContainer.get();
+        }
+#endif
+        std::string name = node->getFullyQualifiedName();
+        const std::string label = node->getLabel_mt_safe();
+        if ( label != node->getScriptName_mt_safe() ) {
+            name += " (" + label + ")";
+        }
+        std::cout << "Persistent message: " << name << ' ' << messageTypeName(type) << ": " << content << std::endl;
     }
 }
 
