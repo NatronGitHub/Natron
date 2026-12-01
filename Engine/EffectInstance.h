@@ -2349,6 +2349,40 @@ public:
 
 
 /**
+ * @brief While an object of this class lives, EffectInstance::getRegionOfDefinition_public() remembers the RoD failures
+ * found on this thread, so that an effect whose RoD fails (a Read without its file) is asked once per hash, time, view
+ * and scale, not once per node downstream that asks for it. A failure is not kept in the actions cache (#1602, #1649):
+ * the failures are forgotten when the outermost scope of the thread ends, so that the next request asks again (the
+ * file may be there now). getRegionOfDefinition_public() opens one per request (#1834), the project loader one around
+ * each of the refresh of the trees and the "inputs restored" actions after a load, which ask again for each node
+ * (#1850). A nested scope uses the
+ * failures of the outermost one. A local variable only: the scopes of a thread must end in the reverse order.
+ **/
+class RoDFailureScope
+{
+public:
+    struct Key;
+
+    RoDFailureScope();
+    ~RoDFailureScope();
+
+    RoDFailureScope(const RoDFailureScope&) = delete;
+    RoDFailureScope& operator=(const RoDFailureScope&) = delete;
+
+    // whether the RoD for key failed since the outermost scope of this thread began (false outside any scope)
+    static bool hasFailed(const Key& key);
+
+    // inside a scope only
+    static void setFailed(const Key& key);
+
+private:
+    struct Failures;
+
+    // the failures, in the outermost scope only, made at the first one (most requests find none)
+    std::unique_ptr<Failures> _failures;
+};
+
+/**
  * @typedef Any plug-in should have a static function called BuildEffect with the following signature.
  * It is used to build a new instance of an effect. Basically it should just call the constructor.
  **/

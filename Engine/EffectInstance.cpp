@@ -3698,13 +3698,10 @@ EffectInstance::getRegionOfDefinitionFromCache(U64 hash,
     return eStatusFailed;
 }
 
-namespace {
-// The RoD failures found on this thread during the outermost getRegionOfDefinition_public() call in progress.
-// A failure is not kept in the actions cache (#1602, #1649), so without this an effect whose RoD fails (a Read
-// without its file) is asked again each time a node downstream asks for it. An OFX effect that replies default
-// asks for the RoD of its Source twice (in HostSupport's default RoD, then in
-// OfxEffectInstance::getRegionOfDefinition()), so a chain of n such effects asked the failing node 2^n times.
-struct RoDFailureKey
+// Without the failures of a RoDFailureScope, an effect whose RoD fails is asked again each time a node downstream asks
+// for it. An OFX effect that replies default asks for the RoD of its Source twice (in HostSupport's default RoD, then
+// in OfxEffectInstance::getRegionOfDefinition()), so a chain of n such effects asked the failing node 2^n times (#1834).
+struct RoDFailureScope::Key
 {
     const EffectInstance* effect;
     U64 hash;
@@ -3712,57 +3709,61 @@ struct RoDFailureKey
     int view;
     unsigned int mipmapLevel;
 
-    bool operator<(const RoDFailureKey& other) const
+    bool operator<(const Key& other) const
     {
         return std::tie(effect, hash, time, view, mipmapLevel) <
                std::tie(other.effect, other.hash, other.time, other.view, other.mipmapLevel);
     }
 };
 
-using RoDFailureSet = std::set<RoDFailureKey>;
-
-// The failures of the outermost RoDFailureScope of this thread, null outside any scope. A plain pointer, so the
-// thread_local needs no dynamic initialisation (see GraphDepthGuard).
-thread_local RoDFailureSet* tRoDFailures = nullptr;
-
-// The outermost scope of a thread owns the set of failures, the nested ones use it. The failures are forgotten
-// when the outermost scope ends: the next request asks again (the missing file may be there now).
-class RoDFailureScope
+struct RoDFailureScope::Failures
 {
-public:
-    RoDFailureScope()
-        : _outermost(tRoDFailures == nullptr)
-    {
-        if (_outermost) {
-            tRoDFailures = &_failures;
-        }
-    }
-
-    ~RoDFailureScope()
-    {
-        if (_outermost) {
-            tRoDFailures = nullptr;
-        }
-    }
-
-    RoDFailureScope(const RoDFailureScope&) = delete;
-    RoDFailureScope& operator=(const RoDFailureScope&) = delete;
-
-    bool hasFailed(const RoDFailureKey& key) const
-    {
-        return tRoDFailures->count(key) != 0;
-    }
-
-    void setFailed(const RoDFailureKey& key)
-    {
-        tRoDFailures->insert(key);
-    }
-
-private:
-    const bool _outermost;
-    RoDFailureSet _failures; // used by the outermost scope only
+    std::set<Key> keys;
 };
+
+namespace {
+// The outermost RoDFailureScope of this thread, null outside any scope. A plain pointer, so the thread_local needs no
+// dynamic initialisation (see GraphDepthGuard).
+thread_local RoDFailureScope* tOutermostRoDFailureScope = nullptr;
 } // anon namespace
+
+RoDFailureScope::RoDFailureScope()
+    : _failures()
+{
+    if (!tOutermostRoDFailureScope) {
+        tOutermostRoDFailureScope = this;
+    }
+}
+
+RoDFailureScope::~RoDFailureScope()
+{
+    if (tOutermostRoDFailureScope == this) {
+        tOutermostRoDFailureScope = nullptr;
+    }
+}
+
+bool
+RoDFailureScope::hasFailed(const Key& key)
+{
+    const RoDFailureScope* outermost = tOutermostRoDFailureScope;
+
+    return outermost && outermost->_failures && (outermost->_failures->keys.count(key) != 0);
+}
+
+void
+RoDFailureScope::setFailed(const Key& key)
+{
+    RoDFailureScope* outermost = tOutermostRoDFailureScope;
+
+    assert(outermost);
+    if (!outermost) {
+        return;
+    }
+    if (!outermost->_failures) {
+        outermost->_failures = std::make_unique<Failures>();
+    }
+    outermost->_failures->keys.insert(key);
+}
 
 StatusEnum
 EffectInstance::getRegionOfDefinition_public(U64 hash,
@@ -3785,7 +3786,7 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
     unsigned int mipmapLevel = scale.toMipmapLevel();
     RoDFailureScope failureScope;
-    const RoDFailureKey failureKey = { this, hash, time, view, mipmapLevel };
+    const RoDFailureScope::Key failureKey = { this, hash, time, view, mipmapLevel };
     if ( failureScope.hasFailed(failureKey) ) {
         // already failed during this request
         return eStatusFailed;
