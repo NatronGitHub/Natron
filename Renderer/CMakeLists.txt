@@ -19,6 +19,7 @@
 
 set(NatronRenderer_SOURCES NatronRenderer_main.cpp)
 if(WIN32)
+    # the icon, the version and the application manifest (NatronManifest.rc: long paths, #2039)
     list(APPEND NatronRenderer_SOURCES ../Natron.rc)
 endif()
 add_executable(NatronRenderer ${NatronRenderer_SOURCES})

@@ -19,6 +19,7 @@
 
 set(Natron_SOURCES NatronApp_main.cpp)
 if(WIN32)
+    # the icon, the version and the application manifest (NatronManifest.rc: long paths, #2039)
     list(APPEND Natron_SOURCES ../Natron.rc)
 endif()
 

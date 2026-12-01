@@ -25,3 +25,4 @@ BEGIN
         END
     END
 END
+#include "NatronManifest.rc"
