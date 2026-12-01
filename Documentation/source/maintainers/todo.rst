@@ -23,23 +23,13 @@ single source of truth for the audited work items and counts. In short: the
 removed Qt APIs (``QRegExp``, ``QDesktopWidget``, ``setMargin``) have been
 replaced (PR #1084), and Engine, Gui and the Python bindings compile with Qt 6
 (PRs #1186–#1188): CMake's ``NATRON_QT6`` generates the Shiboken6/PySide6
-bindings, qmake has an untested Qt 6 path without bindings, and
+bindings, and
 ``Global/QtCompat.h`` has the ``QtCompat::MutexLock`` and ``QEnterEvent``
 shims. What remains: validate the PySide6 bindings (including the enum/flag
 conversions) and the GUI at run time, and build Qt 6 in CI on Windows and macOS
 on RB-2.7 (Linux: RB-2.7's Linux job; RB-2.6 has no Qt 6 job). Qt 6 builds use
 C++20 (#1469, #1148). Qt 6 work that keeps Qt 5 unchanged goes to RB-2.6;
 RB-2.7 is the Qt 6 branch.
-
-**Retire the qmake build (P2).**
-CMake is the supported build, and the qmake build is deprecated
-(`#1181 <https://github.com/NatronGitHub/Natron/issues/1181>`_). The plan:
-move the release scripts in ``tools/jenkins`` (Natron and the plug-ins) to
-CMake; remove qmake on RB-2.7 first; remove it on RB-2.6 once each installer
-built with CMake has been shown to be equivalent to the qmake one. Until then,
-keep the ``*.pro``/``*.pri`` files in sync with CMake
-(``tools/utils/checkQmakeSources.py`` checks the source lists in CI). The qmake
-build gets no new features, in particular no further Qt 6 work.
 
 **Complete the scheduled CI builds (P1).**
 CI runs on GitHub Actions (the migration from Travis,

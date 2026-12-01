@@ -5,7 +5,7 @@ Instructions for installing Natron from sources on Microsoft Windows
 
 [MSYS2](https://sourceforge.net/projects/msys2/) is a unix-like toolchain that can be used to build Windows applications on Windows 8.1/10/11. It provides everything required by Natron and the OFX plug-ins.
 
-Natron is built with **CMake** in an MSYS2 **UCRT64** shell, with MSYS2's own packages: see [Build](#build). The qmake build is deprecated: it still works on RB-2.6, but will be removed in a future release.
+Natron is built with **CMake** in an MSYS2 **UCRT64** shell, with MSYS2's own packages: see [Build](#build). There is no qmake build any more.
 
 The [SDK instructions](tools/MINGW-packages/README.md) set up the environment for the OFX plug-ins and the release packages (the Windows installer and portable zip), which need Natron's own MSYS2 packages (`tools/MINGW-packages`). The SDK is two downloads, as on macOS and Linux (#2156; "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`): the OSMesa/LLVM archive of the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases) (`-windows-ucrt64-x86_64.tar.xz`, with `SHA256SUMS`, which Natron's `osmesa` package uses since #2139), and the package repository, `natron_package_repo-[<msystem>-]<version>.zip` of the [windows-mingw-package-repo release](https://github.com/NatronGitHub/Natron/releases/tag/windows-mingw-package-repo), `<version>` being the one of `tools/MINGW-packages/windows_pacman_repo_version.txt`. The release keeps the zips of the last 30 days, always the two newest of each environment, and the versions that RB-2.6 and RB-2.7 pin; a version that only an older branch or tag pins may be gone, and must then be rebuilt. Downloading with `gh` needs a token (`gh auth login`); a plain download of `https://github.com/NatronGitHub/Natron/releases/download/windows-mingw-package-repo/<zip>` doesn't. That package repository is built in UCRT64, like Natron (#1197). The packaging scripts (`tools/jenkins`, `build_installer.yml`) build Natron with CMake in UCRT64 too (step 5 of [#1133](https://github.com/NatronGitHub/Natron/issues/1133)). You don't need any of this to build Natron itself.
 
@@ -13,7 +13,7 @@ The [SDK instructions](tools/MINGW-packages/README.md) set up the environment fo
 
 MSYS2 is a rolling distribution, so the Windows build sometimes breaks with no change in Natron. [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md) describes the known cases ("Toolchain drift") and how to rebuild and publish the Natron package repository ("The package repository"). In short:
 
-- Qt5's qmake is now `qmake-qt5`. `tools/jenkins/common.sh` finds it (`qmake-qt5`, `qmake5`, then `qmake`), and `launchBuildMain.sh` stops early if it doesn't work or is the qmake of another Qt major version. To use another qmake, set `NATRON_QMAKE`; a `QMAKE` inherited from the environment is ignored, with a warning.
+- Qt 5 and Qt 6 are installed side by side (Qt5's qmake is now `qmake-qt5`). `tools/jenkins/common.sh` finds the Qt prefix through `qmake-qt5`, and `launchBuildMain.sh` stops early if Qt 5's CMake files (`lib/cmake/Qt5/Qt5ConfigVersion.cmake`) aren't there.
 - Natron's `natron_ffmpeg-gpl2` (FFmpeg 9.0.2, GPLv2) uses MSYS2's `libx264` (`libx264-165.dll`), the same one MSYS2's `libheif` uses: there is only one x264. It is bundled in GPL builds only. COMMERCIAL builds use `natron_ffmpeg-lgpl` (the same FFmpeg without the GPL libraries) and bundle `natron_libheif-lgpl`'s `libheif.dll` (MSYS2's libheif without x264 and x265, #1177) instead of MSYS2's, as well as `natron_libtiff-lgpl`'s `libtiff-6.dll` (MSYS2's libtiff without JBIG-KIT, which is GPL) and no `libjbig`, and `build-Windows-installer.sh` fails if `tools/jenkins/check-commercial-bundle.sh` finds a GPL component in them (#1302).
 - The packages bundle `libpyside2`/`libshiboken2` for Qt5 and `libpyside6`/`libshiboken6` for Qt6.
 - The bundled Python standard library is listed in `tools/jenkins/zip-python-mingw.sh`. Modules removed from the stdlib (e.g. `lib2to3` and `msilib` in Python 3.13) are skipped, and modules that became packages (`pathlib` and `sysconfig` in 3.13, `string` in 3.14) must be listed there.
@@ -39,37 +39,6 @@ to make a tarball release and let you download it [here](https://github.com/Natr
 Place it at the root of Natron repository.
 
 ***note:*** *If it is name something like: `OpenColorIO-Configs-Natron-v2.0` rename it to `OpenColorIO-Configs`*
-
-### config.pri
-
-***note:*** *`config.pri` is only used by the deprecated qmake build. The CMake build doesn't need it, so you can skip this section.*
-
-The `config.pri` is used to define the locations of the dependencies. It is probably the most
-confusing part of the build process.
-
-Create a `config.pri` file next to the `Project.pro` that will tell the .pro file
-where to find those libraries.
-
-You can fill it with the following proposed code to point to the libraries.
-Of course you need to provide valid paths that are valid on your system.
-
-You can find more examples specific to distributions below.
-
-INCLUDEPATH is the path to the include files
-
-LIBS is the path to the libs
-
-    ----- copy and paste the following in a terminal -----
-    cat > config.pri << EOF
-    boost: LIBS += -lboost_serialization
-    expat: LIBS += -lexpat
-    expat: PKGCONFIG -= expat
-    cairo: PKGCONFIG -= cairo
-    EOF
-    ----- end -----
-
-***note:*** *the last line for cairo is only necessary if the package for cairo in your distribution
-is lower than version 1.12 (as it is on Ubuntu 12.04 LTS for example).*
 
 ### Nodes
 
@@ -132,24 +101,6 @@ Native ARM64 Natron (#1494) is built the same way in an MSYS2 **CLANGARM64** she
 
 MSYS2's `qt5-base` 5.15.19 has the QMutex lost wake-up of #1451, which can hang a render thread on ARM64: install the `qt5-base` of Natron's package repository instead, which has the fix of #1453 (`tools/MINGW-packages/mingw-w64-qt5-base`, built for CLANGARM64 only), or build it with `makepkg-mingw -sCLf --nocheck` in that directory and `pacman -U` it. The `windows_arm64.yml` workflow (run by hand, on GitHub's `windows-11-arm` runner) does all this and runs the unit tests.
 
-### Deprecated: building with qmake
-
-*The qmake build is deprecated. It still works on RB-2.6, where the release scripts in `tools/jenkins` use it with `NATRON_BUILD_SYSTEM=qmake` (they build with CMake by default), but it will be removed in a future release (first on RB-2.7, see [#1181](https://github.com/NatronGitHub/Natron/issues/1181)). It needs a [config.pri](#configpri) file.*
-
-To build, go into the Natron directory and type:
-
-    qmake -r
-    make
-
-If everything has been installed and configured correctly, it should build without errors.
-
-If you want to build in DEBUG mode change the qmake call to this line:
-
-    qmake -r CONFIG+=debug
-
-Some debug options are available for developers of Natron and you can see them in the
-global.pri file. To enable an option just add `CONFIG+=<option>` in the qmake call.
-
 # Installing with Visual Studio
 
-Building Natron with Visual Studio (MSVC) is not supported or tested: use MSYS2 as described above. The old Visual Studio instructions were removed, since they used Qt 4, Python 3.4, the deprecated qmake build, and the copy of expat in `libs/OpenFX/HostSupport`, which openfx is removing (openfx#143). Whether to add an MSVC build is discussed in [#1133](https://github.com/NatronGitHub/Natron/issues/1133); contributions are welcome.
+Building Natron with Visual Studio (MSVC) is not supported or tested: use MSYS2 as described above. The old Visual Studio instructions were removed, since they used Qt 4, Python 3.4, the qmake build (now removed), and the copy of expat in `libs/OpenFX/HostSupport`, which openfx is removing (openfx#143). Whether to add an MSVC build is discussed in [#1133](https://github.com/NatronGitHub/Natron/issues/1133); contributions are welcome.

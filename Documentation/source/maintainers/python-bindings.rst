@@ -109,12 +109,6 @@ In the CMake build (``Engine/CMakeLists.txt`` and ``Gui/CMakeLists.txt``):
 4. The wrappers are compiled into the ``NatronEngine`` and ``NatronGui``
    static libraries.
 
-The qmake build cannot run Shiboken: the release script runs the same steps
-before qmake (``tools/jenkins/build-natron.sh``, Qt 5 only), with
-``shiboken2``, then ``sourceCleanup.py``. It also adds ``Shiboken/`` to the
-typesystem path; that directory only holds an empty placeholder
-``typesystem_widgets.xml`` left over from Shiboken 1.2.
-
 At run time, ``AppManager::initPython()`` (``Engine/AppManager.cpp``) calls
 ``initBuiltinPythonModules()`` before the interpreter starts: it registers
 ``PyInit_NatronEngine`` (generated in the module wrapper) with
