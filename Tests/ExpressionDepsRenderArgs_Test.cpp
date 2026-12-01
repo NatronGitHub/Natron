@@ -586,3 +586,52 @@ TEST_F(ExpressionDepsRenderArgsTest, ExpressionResultIsCachedPerContext)
     EXPECT_EQ( 3, evaluations() ) << "the result at the timeline's frame was not cached";
     aTo->clearExpression(0, true);
 }
+
+// The parameters of a node are not looked at as long as none of them ever read another parameter (a flag of the
+// node, set by the first expression that reads a parameter and by the first link): an expression or a link made
+// after the dependencies were asked once must be followed, as well as their removal, and what is made after it.
+TEST_F(ExpressionDepsRenderArgsTest, DependencyMadeAfterTheNodeHadNone)
+{
+    if ( skipped() ) {
+        return;
+    }
+    NodePtr a = createNode();
+    NodePtr b = createNode();
+    NodePtr c = createNode();
+    ASSERT_TRUE(a && b && c);
+    EXPECT_FALSE( dependsOn(a, b) );
+    EXPECT_FALSE( dependsOn(a, c) );
+
+    // an expression
+    ASSERT_TRUE( setExpressionReading(a, "doubleTo", b, "doubleFrom") );
+    EXPECT_TRUE( dependsOn(a, b) );
+    EXPECT_FALSE( dependsOn(a, c) );
+    EXPECT_FALSE( dependsOn(b, a) );
+
+    // a link
+    KnobDoublePtr aFrom = knob(a, "doubleFrom");
+    KnobDoublePtr cFrom = knob(c, "doubleFrom");
+    ASSERT_TRUE(aFrom && cFrom);
+    ASSERT_TRUE( aFrom->slaveTo(0, cFrom, 0) );
+    EXPECT_TRUE( dependsOn(a, b) );
+    EXPECT_TRUE( dependsOn(a, c) );
+
+    // their removal
+    knob(a, "doubleTo")->clearExpression(0, true);
+    EXPECT_FALSE( dependsOn(a, b) );
+    EXPECT_TRUE( dependsOn(a, c) );
+    aFrom->unSlave(0, false);
+    EXPECT_FALSE( dependsOn(a, c) );
+
+    // and an expression made again, which the render args follow
+    ASSERT_TRUE( setExpressionReading(a, "doubleTo", c, "doubleFrom") );
+    EXPECT_TRUE( dependsOn(a, c) );
+    EXPECT_FALSE( dependsOn(a, b) );
+    {
+        AbortableRenderInfoPtr abortInfo = makeAbortInfo();
+        std::unique_ptr<ParallelRenderArgsSetter> setter( makeRenderArgs(a, abortInfo) );
+        EXPECT_TRUE( bool( renderArgs(c) ) ) << "the node read by an expression of the rendered node has no render args";
+        EXPECT_FALSE( bool( renderArgs(b) ) );
+    }
+    EXPECT_FALSE( bool( renderArgs(c) ) );
+}
