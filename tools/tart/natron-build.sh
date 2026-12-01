@@ -2,7 +2,7 @@
 # Build Natron (plugins + app + DMG) in a throw-away clone of the Natron SDK tart image.
 #
 #   natron-build.sh [options]
-#     -b BRANCH   Natron branch to build (default: RB-2.6)
+#     -b BRANCH   Natron branch or tag to build (default: RB-2.6; v2.6.0-rc1: a release build)
 #     -t          also run the unit/regression tests (UNIT_TESTS=true)
 #     -o DIR      where to copy the results (default: ./natron-builds/<VM name>)
 #     -k          keep the build VM afterwards (default: delete it)

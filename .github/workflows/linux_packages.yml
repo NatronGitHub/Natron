@@ -62,8 +62,8 @@ jobs:
   # unchanged), and says so in its summary; manual and tag runs always build. (test_latest's
   # runner image and apt packages roll, but they only test the pinned archive.) The key and its
   # inputs are the build-key artifact, which natron_testing publishes with the packages. A tag
-  # run's key is never published (only RB-2.6's weekly and manual runs publish one): its inputs
-  # are approximate there (launchBuildMain.sh builds the plug-ins' release tags).
+  # run's key is never published (only RB-2.6's weekly and manual runs publish one); on a release
+  # tag, it has the commits of the plug-ins' Natron-<version> tags, which the build uses.
   build_key:
     runs-on: ubuntu-24.04
     outputs:
@@ -395,24 +395,9 @@ jobs:
       run: |
         work="$RUNNER_TEMP/natron-build"
         mkdir -p "$work/builds" "$work/tmp"
-        opts=()
-        if [ "$GITHUB_REF_TYPE" = tag ]; then
-            # v2.6.0-rc1: RELEASE_TAG=2.6.0-rc1, NATRON_DEV_STATUS=RC, NATRON_BUILD_NUMBER=1; the
-            # plug-in repositories must have the tag Natron-2.6.0-rc1 (see launchBuildMain.sh)
-            version="${GITHUB_REF_NAME#v}"
-            suffix="${version#*-}"
-            number="${suffix##*[!0-9]}"
-            kind="${suffix%"$number"}"
-            case "${kind%.}" in
-                alpha) status=ALPHA ;;
-                beta) status=BETA ;;
-                rc|RC) status=RC ;;
-                *) echo "Error: $GITHUB_REF_NAME is not a pre-release tag (vX.Y.Z-alphaN, -betaN or -rcN, or alpha.N...)"; exit 1 ;;
-            esac
-            opts+=(-e RELEASE_TAG="$version" -e NATRON_DEV_STATUS="$status" -e NATRON_BUILD_NUMBER="${number:-1}")
-        else
-            opts+=(-e GIT_BRANCH="$GITHUB_REF_NAME" -e GIT_COMMIT="$GITHUB_SHA")
-        fi
+        # a release tag (v2.6.0-rc1) is a release build of the tag, with the plug-ins at their
+        # Natron-2.6.0-rc1 tags (launchBuildMain.sh, tools/jenkins/release-ref.sh), as on macOS and Windows
+        opts=(-e GIT_BRANCH="$GITHUB_REF_NAME" -e GIT_COMMIT="$GITHUB_SHA")
         df -h /
         docker pull -q "$SDK_IMAGE"
         # launchBuildMain.sh checks out Natron and the plug-ins. It runs with the tools/jenkins

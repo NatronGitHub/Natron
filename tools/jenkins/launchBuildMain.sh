@@ -14,7 +14,7 @@ set -u # Treat unset variables as an error when substituting.
 # A snapshot differs from CI because the resulting build is uploaded.
 # A snapshot is stamped with a specific development tag so that it doesn't get mixed up with releases.
 #
-# To launch a release, you must set RELEASE_TAG and point GIT_URL to the Natron repo to build from.
+# To launch a release, you must set RELEASE_TAG and point GIT_URL to the Natron repo to build from (or give the release tag, e.g. v2.6.0-rc1, as SNAPSHOT_BRANCH or GIT_BRANCH: release-ref.sh).
 # To launch a snapshot, you must set SNAPSHOT_BRANCH and SNAPSHOT_COMMIT and point GIT_URL to the Natron repo to build from.
 # To launch a CI (Natron or plug-in repo) you must set GIT_URL, GIT_BRANCH, GIT_COMMIT. GIT_URL may point to either a Natron repository or plug-in repository. The GIT_URL must be known by the script. List of repositories is maintained in gitRepositories.sh
 #
@@ -219,7 +219,7 @@ if [ "$QT_VERSION_MAJOR" = 5 ] && [ "$system" = "Darwin" ]; then
     [ ! -f ${PYTHON_HOME}/lib/python${PYVER}/site-packages/shiboken2_generator/shiboken2-${PYVER} ] && (echo "Error: broken MacPort install"; echo "Please execute:"; echo "sudo ln -s shiboken2 ${PYTHON_HOME}/lib/python${PYVER}/site-packages/shiboken2_generator/shiboken2-${PYVER}"; echo "and relaunch."; exit 1)
 fi
 
-if [ -n "${GIT_BRANCH:+}" ]; then
+if [ -n "${GIT_BRANCH:+x}" ]; then
     GIT_BRANCH=$(echo "$GIT_BRANCH" | sed 's#origin/##')
 fi
 DO_UTEST=0
@@ -366,6 +366,16 @@ setBuildOption "DEBUG_SCRIPTS" "$DEBUG_SCRIPTS"
 setBuildOption "NATRON_LICENSE" "$NATRON_LICENSE"
 setBuildOption "BUILD_ARCHIVE_DIRECTORY" "$BUILD_ARCHIVE_DIRECTORY"
 
+# A Natron release tag given as the branch to build (SNAPSHOT_BRANCH or GIT_BRANCH v2.6.0-rc1, as
+# the package workflows pass the tag of a tag run and tools/tart/natron-build.sh -b passes it) is
+# a release build of that tag, with the plug-ins at their Natron-<version> tags (#2051)
+source release-ref.sh
+if [ "${GIT_URL_IS_NATRON:-}" = "1" ] && [ -z "${RELEASE_TAG:-}" ] &&
+    release=$(natron_release_tag "${SNAPSHOT_BRANCH:-${GIT_BRANCH:-}}"); then
+    read -r RELEASE_TAG NATRON_DEV_STATUS NATRON_BUILD_NUMBER <<< "$release"
+    echo "${SNAPSHOT_BRANCH:-${GIT_BRANCH:-}} is a release tag: RELEASE_TAG=$RELEASE_TAG NATRON_DEV_STATUS=$NATRON_DEV_STATUS NATRON_BUILD_NUMBER=$NATRON_BUILD_NUMBER"
+fi
+
 # Determine Natron build type
 NATRON_BUILD_CONFIG=""
 echo "RELEASE_TAG is ${RELEASE_TAG:-(unset)}"
@@ -432,14 +442,16 @@ if [ "$TYPE" = "RELEASE" ]; then
     GIT_BRANCH="tags/v${RELEASE_TAG:-}"
     setBuildOption "NATRON_GIT_BRANCH" "$GIT_BRANCH"
     setBuildOption "NATRON_GIT_COMMIT" ""
+    # the plug-ins at their tags; IO_COMMIT, ... (optional): the commits of those tags in the build
+    # key of the package workflows (natron_key_inputs.sh)
     setBuildOption "OPENFX_IO_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
-    setBuildOption "OPENFX_IO_GIT_COMMIT" ""
+    setBuildOption "OPENFX_IO_GIT_COMMIT" "${IO_COMMIT:-}"
     setBuildOption "OPENFX_MISC_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
-    setBuildOption "OPENFX_MISC_GIT_COMMIT" ""
+    setBuildOption "OPENFX_MISC_GIT_COMMIT" "${MISC_COMMIT:-}"
     setBuildOption "OPENFX_ARENA_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
-    setBuildOption "OPENFX_ARENA_GIT_COMMIT" ""
+    setBuildOption "OPENFX_ARENA_GIT_COMMIT" "${ARENA_COMMIT:-}"
     setBuildOption "OPENFX_GMIC_GIT_BRANCH" "tags/Natron-$RELEASE_TAG"
-    setBuildOption "OPENFX_GMIC_GIT_COMMIT" ""
+    setBuildOption "OPENFX_GMIC_GIT_COMMIT" "${GMIC_COMMIT:-}"
 elif [ "$TYPE" = "SNAPSHOT" ] || [ "$TYPE" = "NATRON_CI" ]; then
     # Use the user defined variables
     if [ "$TYPE" = "SNAPSHOT" ]; then

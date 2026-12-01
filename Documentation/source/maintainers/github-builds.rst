@@ -206,8 +206,9 @@ is how Natron's workflows apply them
   the key's inputs (``.github/workflows/natron_key_inputs.sh``: ``self``, the
   Natron commit, which also fixes its submodules and every script of the
   checkout; ``workflow``; ``plugin.openfx-io`` and the other plug-in branches'
-  commits; ``natron_tests``; ``ocio_configs``, the OpenColorIO-Configs tag of
-  the branch; plus ``sdk.linux`` and ``osmesa``) and the key
+  commits, or on a release tag those of their ``Natron-<version>`` tags;
+  ``natron_tests``; ``ocio_configs``, the OpenColorIO-Configs tag of
+  the branch or tag; plus ``sdk.linux`` and ``osmesa``) and the key
   (``sdk_release.sh key``). The package and the tests build and test exactly
   those commits (``IO_COMMIT``, ``MISC_COMMIT``, ``ARENA_COMMIT`` and
   ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled run whose key is the
@@ -831,11 +832,25 @@ Natron's GitHub releases are made from tags:
 
   **The rule:** each Natron pre-release tag is also created on the plug-in
   repositories (``Natron-<version>``), and every package workflow builds the
-  plug-ins at that tag. **Not implemented yet** (#2051): only
-  ``linux_packages.yml`` makes a release build (``RELEASE_TAG``), with the
-  plug-ins at their tags; the macOS workflows and ``build_installer.yml``
-  pass the tag as a branch name, so they still build the plug-ins at the
-  branch heads of ``Global/plugin-branches.sh``. ``linux_packages.yml`` attaches
+  plug-ins at that tag (#2051): ``launchBuildMain.sh`` makes a release build
+  of a release tag (``v2.6.0-rc1``: ``RELEASE_TAG=2.6.0-rc1``,
+  ``NATRON_DEV_STATUS=RC``; ``tools/jenkins/release-ref.sh``), with the
+  plug-ins at their ``Natron-2.6.0-rc1`` tags, and the OpenColorIO-Configs of
+  the tag's version. The build key fails at once if a plug-in tag is
+  missing. So tag the plug-in repositories first, each at the commit to
+  release, once its CHANGELOG is up to date (openfx-gmic's ``CHANGELOG.md``,
+  openfx-arena's ``ChangeLog.md``, and the collected ``### CHANGELOG`` lines
+  of each repository); then tag Natron::
+
+      for r in openfx-io openfx-misc openfx-arena openfx-gmic; do
+          git -C $r tag -a Natron-2.6.0-rc1 -m "Natron 2.6.0-rc1" <commit>
+          git -C $r push origin Natron-2.6.0-rc1
+      done
+      git tag -a v2.6.0-rc1 -m "Natron 2.6.0-rc1" && git push origin v2.6.0-rc1
+
+  ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
+  locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
+  run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
   every archive it built, with the test results, whatever they are; the
   macOS workflows and ``build_installer.yml`` attach nothing unless their
   Natron-Tests job passed.

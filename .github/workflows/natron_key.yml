@@ -7,8 +7,8 @@ name: Natron build key inputs
 # packages names what was built. Called by macos_x86_64.yml, macos_arm64.yml and
 # build_installer.yml, which never skip (rolling toolchains) and only record the key, adding
 # their own inputs (SDK, package repository, osmesa-install) when they publish. The key of a tag
-# run is never published (only RB-2.6's weekly and manual runs publish one): its inputs are
-# approximate there (launchBuildMain.sh builds the plug-ins' release tags).
+# run is never published (only RB-2.6's weekly and manual runs publish one); on a release tag, it
+# has the commits of the plug-ins' Natron-<version> tags, and fails if one is missing (#2051).
 # linux_packages.yml computes its key in its own build_key job, which also decides the skip.
 on:
   workflow_call:
