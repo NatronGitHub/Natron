@@ -2462,7 +2462,7 @@ exportUserKnob(int indentLevel,
         assert( (int)defaultValues.size() == isFile->getDimension() );
         QString def = QString::fromUtf8( defaultValues[0].c_str() );
         if ( !def.isEmpty() ) {
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue()") + def + QString::fromUtf8(")") );
+            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + ESC(def) + QString::fromUtf8(")") );
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue()") );
         }
     } else if (isOutFile) {
