@@ -82,10 +82,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 7
      - `ofxImageEffectContexts.rst:182-187 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageEffectContexts.rst?plain=1#L182-L187>`__ and 287-317: Transition/SourceTime are host-driven pseudo-parameters, "not meant to be treated as normal parameters"
      - SHOULD
-     - Natron exposes them as ordinary knobs. Nothing drives 'Transition' (no matches for the mandated param names in Engine/Gui). This is an acceptable "explicit curve" UI, but the host does not drive the value.
-     - PARTIAL
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - Natron shows 'Transition' as an ordinary parameter, animated with a curve unless the plug-in disables animation (the "explicit curve" UI), with its own label, hint and 0-1 range, first on the main page and in no group, whatever the plug-in set (``OfxImageEffectInstance::setTransitionParamProperties()``, `#87 <https://github.com/NatronGitHub/Natron/issues/87>`__). Natron doesn't support the Retimer context, hence 'SourceTime'.
+     - OK
    * - 8
      - `ofxImageEffectContexts.rst:113-133 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageEffectContexts.rst?plain=1#L113-L133>`__ generator: "the host must choose" output components and depths among the ones the plug-in supports
      - MUST
@@ -872,7 +870,7 @@ Spec-only
 
 18. **ThumbnailRender is always "false"**: node previews are not marked, and the property is missing from the End and GetClipPreferences inArgs (5.11 and 5.19, PARTIAL). Existing issue `#1105 <https://github.com/NatronGitHub/Natron/issues/1105>`__. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__, `#1105 <https://github.com/NatronGitHub/Natron/issues/1105>`__.
 
-19. **Unadvertised Paint/Retimer contexts are used; no fallback on kOfxStatErrMissingHostFeature; mandated Transition/SourceTime params are not host-driven** (1.2, 1.3 and 1.7, PARTIAL). **Issue:** `#1383 <https://github.com/NatronGitHub/Natron/issues/1383>`__, `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+19. **Unadvertised Paint/Retimer contexts are used; no fallback on kOfxStatErrMissingHostFeature** (1.2 and 1.3, PARTIAL). The mandated 'Transition' parameter (1.7) is host-driven since `#87 <https://github.com/NatronGitHub/Natron/issues/87>`__; 'SourceTime' belongs to the Retimer context, which Natron doesn't support. **Issue:** `#1383 <https://github.com/NatronGitHub/Natron/issues/1383>`__, `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
 20. **clipGetImage and imageMemoryLock map std::bad_alloc to ErrBadHandle instead of ErrMemory** (7.6, PARTIAL). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 

@@ -637,6 +637,40 @@ OfxImageEffectInstance::warnIfAnimates(const std::string& paramName,
     }
 }
 
+// "The 'Transition' parameter cannot be labelled, positioned or controlled by the plug-in in anyway, it can only have
+// it's value read, which will have a number returned between the value of 0 and 1. This number indicates how far
+// through the transition the effect is, at 0 it should output all of 'SourceFrom', at 1 it should output all of
+// 'SourceTo'" and "the host is completely responsible for any user interface for that parameter, either implicit [...]
+// or explicit (with a curve)" (ofxImageEffectContexts.rst, the transition context and the parameters mandated in a
+// context). Natron shows it as an ordinary parameter (animated with a curve if the plug-in lets it animate, the default),
+// the first of the plug-in's parameters on the main page.
+bool
+OfxImageEffectInstance::isTransitionParam(const OFX::Host::Param::Instance& param) const
+{
+    return (getContext() == kOfxImageEffectContextTransition) && (param.getName() == kOfxImageEffectTransitionParamName) &&
+           (param.getType() == kOfxParamTypeDouble);
+}
+
+void
+OfxImageEffectInstance::setTransitionParamProperties(OFX::Host::Param::Instance& param)
+{
+    // the notify hooks of the parameter instance set its knob (OfxDoubleInstance::setLabel(), setRange()...)
+    OFX::Host::Property::Set& props = param.getProperties();
+    props.setStringProperty(kOfxPropLabel, kOfxImageEffectTransitionParamName);
+    props.setStringProperty( kOfxParamPropHint,
+                             QCoreApplication::translate("OfxImageEffectInstance",
+                                                         "How far through the transition the effect is: "
+                                                         "0 outputs SourceFrom, 1 outputs SourceTo.").toStdString() );
+    props.setDoubleProperty(kOfxParamPropMin, 0.);
+    props.setDoubleProperty(kOfxParamPropMax, 1.);
+    props.setDoubleProperty(kOfxParamPropDisplayMin, 0.);
+    props.setDoubleProperty(kOfxParamPropDisplayMax, 1.);
+    props.setIntProperty(kOfxParamPropSecret, 0);
+    props.setIntProperty(kOfxParamPropEnabled, 1);
+    // in no group: addParamsToTheirParents() puts it before the plug-in's other parameters on the main page
+    props.setStringProperty(kOfxParamPropParent, "");
+}
+
 // make a parameter instance
 OFX::Host::Param::Instance *
 OfxImageEffectInstance::newParam(const std::string &paramName,
@@ -900,6 +934,12 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
         knob->setAsInstanceSpecific();
     }
 
+    if ( isTransitionParam(*instance) ) {
+        // before connectDynamicProperties(), so that the knob changes that the notify hooks make don't go back to the
+        // properties
+        setTransitionParamProperties(*instance);
+    }
+
     ptk->connectDynamicProperties();
 
     return instanceOwner.release();
@@ -1009,6 +1049,22 @@ OfxImageEffectInstance::addParamsToTheirParents()
     std::list<OfxParamToKnob*> &mainPageParamsOrdered = (*mainPage)->paramsOrdered;
     std::list<OfxParamToKnob*>::iterator lastParamInsertedInMainPage = mainPageParamsOrdered.end();
 
+    // The 'Transition' parameter of the transition context goes first among the parameters of the main page, whatever
+    // page the plug-in put it in (see isTransitionParam()).
+    OfxParamToKnob* transitionParam = 0;
+    for (std::list<OFX::Host::Param::Instance*>::const_iterator it = params.begin(); it != params.end(); ++it) {
+        if ( isTransitionParam(**it) ) {
+            transitionParam = dynamic_cast<OfxParamToKnob*>(*it);
+            break;
+        }
+    }
+    if (transitionParam) {
+        for (PageOrderedPtrList::iterator itPage = finalPages.begin(); itPage != finalPages.end(); ++itPage) {
+            (*itPage)->paramsOrdered.remove(transitionParam);
+        }
+        mainPageParamsOrdered.push_front(transitionParam);
+    }
+
     for (std::list<OFX::Host::Param::Instance*>::const_iterator it = params.begin(); it != params.end(); ++it) {
         OfxParamToKnob* isKnownKnob = dynamic_cast<OfxParamToKnob*>(*it);
         assert(isKnownKnob);
@@ -1023,7 +1079,7 @@ OfxImageEffectInstance::addParamsToTheirParents()
         }
 
         KnobPage* isPage = dynamic_cast<KnobPage*>( knob.get() );
-        if (isPage) {
+        if ( isPage || (isKnownKnob == transitionParam) ) {
             continue;
         }
 
