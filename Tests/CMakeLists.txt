@@ -370,6 +370,15 @@ if(Python3_Interpreter_FOUND)
                 --frames 60 --stall-timeout 120 --configs default,1thread,parallel2,lowram
                 --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RenderSoakTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    # the same with multithreading off (noRenderThreads=-1, in which NatronRenderer crashed after a blocking render:
+    # #2019, #2056), in a separate test so that a failure names it: the Python driver (renders from Python, an
+    # abort and a restart) on both graphs. Not in --configs above: run N takes configuration N, and there are four
+    # runs, so a fifth configuration would never run.
+    add_test(NAME RenderSoakNoThreadsTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_render_soak_test.py $<TARGET_FILE:NatronRenderer>
+                --frames 60 --stall-timeout 120 --configs nothreads --drivers python
+                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
+    set_tests_properties(RenderSoakNoThreadsTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     # --setting options for the caches and threads, which run before the caches exist (#1571)
     add_test(NAME RendererSettingsTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_settings_test.py $<TARGET_FILE:NatronRenderer>)

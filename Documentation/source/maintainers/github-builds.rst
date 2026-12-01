@@ -99,7 +99,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
   ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt
   macOS plug-ins, so ``BaseTest.*`` is filtered out, and the tests that need
-  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoakTest``
+  openfx-io or openfx-misc skip (the ``Renderer*`` tests, ``RenderSoak*``
   and several ``headless.*`` ones).
 
 The jobs run on pull requests against ``master`` and ``RB-*``, and on pushes
@@ -769,8 +769,8 @@ Other workflows
   RB-2.6), or the ``linux_packages.yml`` or ``build_installer.yml`` run given
   by ``package_run_id``; ``natron_build=source`` builds ``natron_ref``
   instead (RelWithDebInfo, for backtraces with symbols), e.g. a commit before
-  a fix. ctest runs a short version without BayMax (``RenderSoakTest``) in
-  every CI build.
+  a fix. ctest runs a short version without BayMax (``RenderSoakTest``, and
+  ``RenderSoakNoThreadsTest`` with multithreading off) in every CI build.
 - **Project Python round trip** (``project_python_roundtrip.yml``, weekly
   and by hand): ``Tests/gui/run_ntp_python_roundtrip_test.py`` saves each
   Natron-Tests project (BayMax and Spaceship included) and each project of
