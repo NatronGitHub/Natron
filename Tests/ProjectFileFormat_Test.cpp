@@ -989,6 +989,38 @@ TEST(ProjectFileFormat, Natron25Project)
     project->resetProject();
 }
 
+// The enabled state of the GPU Rendering project parameter comes from the OpenGL Rendering preference of this
+// computer: it is not saved, and the state that an older Natron saved (the 2.5 project has it disabled) is not
+// restored (#2005).
+TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
+{
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
+    ASSERT_TRUE( readFile( dir + QString::fromUtf8("ProjectFileFormat-2.5.ntp") ).contains("<Name>gpuRendering</Name>") );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const bool openGLRendering = appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ProjectFileFormat-2.5.ntp") ) );
+    KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
+    ASSERT_TRUE(gpuRendering);
+    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
+    ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("text.ntp"), eProjectFileFormatText) );
+    EXPECT_FALSE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<Name>gpuRendering</Name>") );
+
+    // and in a new project
+    project->resetProject();
+    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
+}
+
 // A committed binary project (Tests/data/ProjectFileFormat-2.6.binary.ntp, written on macOS arm64 from the
 // 2.5 project) loads on every platform of the CI, and in later versions, and is the same project as its text twin.
 TEST(ProjectFileFormat, CommittedBinaryProject)

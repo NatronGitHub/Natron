@@ -1981,8 +1981,8 @@ exportKnobValues(int indentLevel,
     // set from the project format when it was created) and the visible and enabled state: a value equal to the
     // default, set by the plug-in with that state, is saved too, as is the channel of a mask that is not
     // connected (#2017)
-    // The enabled state of a project parameter comes from Natron (e.g. GPU Rendering from the preferences, which the
-    // .ntp keeps by mistake, #2005): its value is written only if it or its default changed.
+    // The enabled state of a project parameter comes from Natron (e.g. GPU Rendering from the preferences, #2005): its
+    // value is written only if it or its default changed.
     const bool isProjectKnob = dynamic_cast<Project*>( knob->getHolder() ) != 0;
     bool projectKnobChanged = false;
     if (isProjectKnob) {

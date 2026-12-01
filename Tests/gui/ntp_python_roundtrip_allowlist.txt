@@ -14,9 +14,6 @@
 #2004 */CacheID
 #2004 */KnobsAge
 
-# The enabled state of the GPU Rendering project parameter, which comes from the preferences
-#2005 /Project/{gpuRendering}/#0/Enabled
-
 # The visibility and enabled state that plug-ins give their parameters when the project loads: a Read's
 # decoder reads its file again once the script has run (for its layers, #2099) and sets the state of its
 # hidden parameters, a Merge enables its mask when its input is connected, and the buttons of a Roto node
