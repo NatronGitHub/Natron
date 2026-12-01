@@ -936,6 +936,53 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
     fi
 done
 
+# The rpaths and library loads into the build machine's MacPorts, Homebrew, /usr/local or SDK
+# that are left in Contents/Frameworks (#2142): the obfuscation below would make them relative
+# paths (R7bUU6jiFv/lib), which dyld resolves against the current directory. Those libraries were
+# copied into the bundle: the rpaths are deleted, and each load (in PySide2's QtUiTools and
+# QtOpenGLFunctions modules and tools, Python.app...) names the bundled copy, relative to the file
+# (@loader_path). tools/tart/check-system-libs.sh fails on a relative rpath or load in the DMG.
+echo "*** Making the build machine's rpaths and library loads bundle-relative"
+find "${pkglib}" -type f -print0 | xargs -0 file -N -F $'\t' |
+    awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}' |
+    while IFS= read -r f; do
+        # @loader_path/<up>: the path from the file's directory to ${pkglib}
+        up=""
+        d="$(dirname "${f}")"
+        while [ "${d}" != "${pkglib}" ] && [ "${d}" != / ]; do up="../${up}"; d="$(dirname "${d}")"; done
+        for r in $(otool -l "$f" | awk '$1 == "cmd" {cmd = $2} $1 == "path" && cmd == "LC_RPATH" {print $2}'); do
+            case "${r}" in
+                "${MACPORTS}"|"${MACPORTS}"/*|"${HOMEBREW}"|"${HOMEBREW}"/*|"${LOCAL}"|"${LOCAL}"/*|"${SDK_HOME}"|"${SDK_HOME}"/*)
+                    echo "* Removing rpath ${r} from ${f}"
+                    install_name_tool -delete_rpath "${r}" "${f}"
+                    ;;
+            esac
+        done
+        for l in $(otool -l "$f" | awk '$1 == "cmd" {cmd = $2} $1 == "name" && (cmd == "LC_LOAD_DYLIB" || cmd == "LC_LOAD_WEAK_DYLIB" || cmd == "LC_REEXPORT_DYLIB") {print $2}'); do
+            case "${l}" in
+                "${MACPORTS}"/*|"${HOMEBREW}"/*|"${LOCAL}"/*|"${SDK_HOME}"/*)
+                    # the bundled copy: a Qt or other framework, else a library of Frameworks
+                    rest=""
+                    for p in "${QTDIR}/lib" "${SDK_HOME}/Library/Frameworks" "${MACPORTS}/Library/Frameworks"; do
+                        if [ "${l#"${p}"/}" != "${l}" ] && [ -f "${pkglib}/${l#"${p}"/}" ]; then
+                            rest="${l#"${p}"/}"
+                            break
+                        fi
+                    done
+                    if [ -z "${rest}" ] && [ -f "${pkglib}/$(basename "${l}")" ]; then
+                        rest="$(basename "${l}")"
+                    fi
+                    if [ -z "${rest}" ]; then
+                        echo "Error: ${f} loads ${l}, which is not in ${pkglib}"
+                        exit 1
+                    fi
+                    echo "* Changing ${l} to @loader_path/${up}${rest} in ${f}"
+                    install_name_tool -change "${l}" "@loader_path/${up}${rest}" "${f}"
+                    ;;
+            esac
+        done
+    done
+
 # One last check for MacPorts libs
 echo "*** Checking for remaining MacPorts depends"
 alllibs=( "${package}/Contents/Frameworks/"lib*.dylib )

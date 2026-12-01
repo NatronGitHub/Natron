@@ -199,7 +199,8 @@ jobs:
         run: |
           # every non-weak /usr/lib or /System load must be one that macOS 14 has (the list of the DMG
           # that passed Natron-Tests on a clean macOS 14): check-minos.sh can't see a link to a newer
-          # system library (/usr/lib/libhvf.dylib, #2047), and the tests run on a newer macOS
+          # system library (/usr/lib/libhvf.dylib, #2047), and the tests run on a newer macOS. No
+          # rpath or library load may be relative (#2142).
           tools/tart/check-system-libs.sh "$DMG_DIR/$DMG_NAME.dmg"
 
       - name: Upload the DMG
