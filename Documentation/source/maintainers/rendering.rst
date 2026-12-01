@@ -209,10 +209,13 @@ once per path, which was exponential on chains of diamonds. Also iterative
 nodes (``Node::getConnectedViewers`` and ``Node::getConnectedOutputNodes``,
 ``visitNodesDepthFirst`` users run on every connection), and the Gui copy of
 the split into trees, used by the node graph's Extract command
-(``addTreeInputs`` in ``Gui/NodeGraphUndoRedo.cpp``). Still recursive:
-``EffectInstance::refreshMetadata_recursive``, downstream, whose
-``ClipPreferencesRunning_RAII`` guards stay set on the whole path while the
-outputs are refreshed.
+(``addTreeInputs`` in ``Gui/NodeGraphUndoRedo.cpp``). Also iterative (#1988):
+the refresh of the metadata downstream after a metadata-changing edit
+(``EffectInstance::refreshMetadata_recursive``), whose explicit stack keeps
+the ``ClipPreferencesRunning_RAII`` guard of each node on the path set while
+its outputs are refreshed, as the recursion did, and which follows the
+outputs of the input-related data walks, so that the Group, Input and Output
+nodes of nested Groups are refreshed too.
 
 The cache
 ---------

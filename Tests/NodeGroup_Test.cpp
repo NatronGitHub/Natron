@@ -613,3 +613,56 @@ TEST(NodeGroup, NestedGroupsAreRefreshed)
     ASSERT_FALSE( nodes.empty() );
     EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the load";
 }
+
+// A metadata-changing edit upstream of nested Groups (the frame rate of the generator, a clip preferences slave
+// parameter) refreshes the metadata of every node downstream: the refresh (EffectInstance::refreshMetadata_recursive())
+// followed getOutputsWithGroupRedirection(), which jumps over the Groups, their Input nodes and their Output nodes, so
+// that the inner Group and the outer Output node kept the frame rate they had before the edit (#1988). A Viewer inside the
+// outer Group connected to its Output node rendered with that metadata.
+//
+//  Generator --> Outer [ Input --> Inner [ Input --> Dot --> Output ] --> Output ] --> Dot
+TEST(NodeGroup, NestedGroupsMetadataRefreshedAfterAnEdit)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    const double fps = app->getProjectFrameRate() * 2.;
+    const double otherFps = app->getProjectFrameRate() * 3.;
+
+    NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator, project);
+    NodePtr outerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, kNoInitialNodes);
+    ASSERT_TRUE(generator && outerNode);
+    ASSERT_TRUE( setGeneratorFrameRate(generator, fps) );
+    NodeGroupPtr outer = std::dynamic_pointer_cast<NodeGroup>( outerNode->getEffectInstance() );
+    ASSERT_TRUE( bool(outer) );
+    NodePtr outerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, outer, kNoInitialNodes);
+    NodePtr innerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, outer, kNoInitialNodes);
+    NodePtr outerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, outer, kNoInitialNodes);
+    ASSERT_TRUE(outerInput && innerNode && outerOutput);
+    NodeGroupPtr inner = std::dynamic_pointer_cast<NodeGroup>( innerNode->getEffectInstance() );
+    ASSERT_TRUE( bool(inner) );
+    NodePtr innerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, inner, kNoInitialNodes);
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, inner, kNoInitialNodes);
+    NodePtr innerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, inner, kNoInitialNodes);
+    NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT, project);
+    ASSERT_TRUE(innerInput && dot && innerOutput && downstream);
+    ASSERT_TRUE( dot->connectInput(innerInput, 0) );
+    ASSERT_TRUE( innerOutput->connectInput(dot, 0) );
+    ASSERT_TRUE( innerNode->connectInput(outerInput, 0) );
+    ASSERT_TRUE( outerOutput->connectInput(innerNode, 0) );
+    ASSERT_TRUE( downstream->connectInput(outerNode, 0) );
+    ASSERT_TRUE( outerNode->connectInput(generator, 0) );
+    const std::vector<NodePtr> nodes = {
+        generator, outerNode, outerInput, innerNode, innerInput, dot, innerOutput, outerOutput, downstream
+    };
+    ASSERT_EQ( "", staleNodes(nodes, fps) ) << "after the connection of the outer Group";
+
+    ASSERT_TRUE( setGeneratorFrameRate(generator, otherFps) );
+    EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the change of the frame rate of the generator";
+}

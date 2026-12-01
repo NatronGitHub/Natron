@@ -28,6 +28,7 @@
 
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <vector>
 #include <sstream> // stringstream
 #include <algorithm> // min, max
@@ -5604,34 +5605,72 @@ EffectInstance::getFieldingOrder() const
 }
 
 bool
-EffectInstance::refreshMetadata_recursive(std::list<Node*> & markedNodes)
+EffectInstance::refreshMetadata_recursive()
 {
-    NodePtr node = getNode();
-    std::list<Node*>::iterator found = std::find( markedNodes.begin(), markedNodes.end(), node.get() );
+    // The former recursion
+    //     bool refresh(n) {
+    //         if (n is marked || n runs its clip preferences) return false;
+    //         ClipPreferencesRunning_RAII guard(n);
+    //         ret = n->refreshMetadata_public(false); refresh its identity state and channel selectors; mark n;
+    //         for (output : outputs of n, in order) refresh(output);
+    //         return ret;
+    //     }
+    // without its stack frame per node, which overflowed the stack in a very deep chain (#1988), and with the outputs of
+    // the walks of the input-related data, which visit the Group, Input and Output nodes that
+    // getOutputsWithGroupRedirection() jumped over, so that they and the nodes after them in nested Groups kept stale
+    // metadata (#2100). A frame of the explicit stack keeps the guard of its node until its outputs are refreshed, as
+    // the recursion did: the nodes on the path from this one are skipped by the nested refresh that the project format
+    // auto-set from a Reader starts (see refreshMetadata_internal()).
+    struct Frame
+    {
+        // Keep the effect of the guard alive, as the recursion did: Node::destroyNode() resets the effect of a node
+        // that lives on, and a Python callback run by the refresh may destroy a node of the path
+        NodePtr node;
+        EffectInstancePtr effect;
+        std::unique_ptr<ClipPreferencesRunning_RAII> guard; // declared after effect: released before it
+        std::vector<NodePtr> outputs;
+        std::size_t next; // the next output to refresh
+    };
+    std::vector<Frame> path; // the nodes being refreshed, from this one
+    std::unordered_set<const Node*> marked;
+    // Refreshes the metadata of node, and pushes its frame. Returns whether its metadata changed.
+    const auto refresh = [&path, &marked](const NodePtr& node) -> bool {
+        EffectInstancePtr effect = node->getEffectInstance();
+        if ( !effect || (marked.count( node.get() ) != 0) || effect->_imp->runningClipPreferences ) {
+            return false;
+        }
+        Frame frame;
+        frame.node = node;
+        frame.effect = effect;
+        frame.guard = std::make_unique<ClipPreferencesRunning_RAII>( effect.get() );
+        const bool ret = effect->refreshMetadata_public(false);
+        node->refreshIdentityState();
 
-    if ( found != markedNodes.end() ) {
-        return false;
-    }
+        if ( !node->duringInputChangedAction() ) {
+            ///The channels selector refreshing is already taken care of in the inputChanged action
+            node->refreshChannelSelectors();
+        }
 
-    if (_imp->runningClipPreferences) {
-        return false;
-    }
+        marked.insert( node.get() );
 
-    ClipPreferencesRunning_RAII runningflag_(this);
-    bool ret = refreshMetadata_public(false);
-    node->refreshIdentityState();
+        NodesList outputs;
+        node->getInputRelatedDataOutputs(outputs);
+        frame.outputs.assign( outputs.begin(), outputs.end() );
+        frame.next = 0;
+        path.push_back( std::move(frame) );
 
-    if ( !node->duringInputChangedAction() ) {
-        ///The channels selector refreshing is already taken care of in the inputChanged action
-        node->refreshChannelSelectors();
-    }
+        return ret;
+    };
 
-    markedNodes.push_back( node.get() );
-
-    NodesList outputs;
-    node->getOutputsWithGroupRedirection(outputs);
-    for (NodesList::const_iterator it = outputs.begin(); it != outputs.end(); ++it) {
-        (*it)->getEffectInstance()->refreshMetadata_recursive(markedNodes);
+    const bool ret = refresh( getNode() );
+    while ( !path.empty() ) {
+        Frame& top = path.back();
+        if ( top.next == top.outputs.size() ) {
+            path.pop_back(); // releases its guard
+            continue;
+        }
+        const NodePtr output = top.outputs[top.next++]; // a copy: refresh() may reallocate path
+        refresh(output);
     }
 
     return ret;
@@ -5712,11 +5751,7 @@ EffectInstance::refreshMetadata_public(bool recurse)
 
     if (recurse) {
 
-        {
-            std::list<Node*> markedNodes;
-
-            return refreshMetadata_recursive(markedNodes);
-        }
+        return refreshMetadata_recursive();
     } else {
         bool ret = refreshMetadata_internal();
         if (ret) {
