@@ -56,7 +56,10 @@ Natron binaries include components from the following libraries:
 
 ### Image formats
 
-* OpenEXR & IlmBase (Modified BSD)  http://www.openexr.com/license.html (used by openfx-io via OpenImageIO) 
+* OpenEXR (Modified BSD) https://openexr.com/en/latest/license.html (used by openfx-io directly and via OpenImageIO)
+* Imath (Modified BSD) https://github.com/AcademySoftwareFoundation/Imath (used by openfx-io via OpenEXR, OpenImageIO and OpenColorIO)
+* libdeflate (MIT) https://github.com/ebiggers/libdeflate (used by openfx-io via OpenEXR)
+* OpenJPH (2-clause BSD) https://github.com/aous72/OpenJPH (used by openfx-io via OpenEXR)
 * libtiff (Modified BSD) http://www.remotesensing.org/libtiff (used by openfx-io via OpenImageIO) 
 * JBIG-KIT (GPL 2.0 or later) https://www.cl.cam.ac.uk/~mgk25/jbigkit/ (Windows GPL builds only, used by libtiff; COMMERCIAL builds use a libtiff without it)
 * libpng (libpng/zlib License) http://www.libpng.org (used by openfx-io via OpenImageIO and openfx-arena via ImageMagick)

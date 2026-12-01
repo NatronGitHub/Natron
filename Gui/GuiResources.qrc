@@ -21,6 +21,7 @@
         <file alias="LICENSE-HarfBuzz.txt">../tools/license/components/LICENSE-HarfBuzz.txt</file>
         <file alias="LICENSE-ICU.txt">../tools/license/components/LICENSE-ICU.txt</file>
         <file alias="LICENSE-ImageMagick.txt">../tools/license/components/LICENSE-ImageMagick.txt</file>
+        <file alias="LICENSE-Imath.txt">../tools/license/components/LICENSE-Imath.txt</file>
         <file alias="LICENSE-JasPer.txt">../tools/license/components/LICENSE-JasPer.txt</file>
         <file alias="LICENSE-LGPL-2.1.txt">../tools/license/components/LICENSE-LGPL-2.1.txt</file>
         <file alias="LICENSE-LLVM.txt">../tools/license/components/LICENSE-LLVM.txt</file>
@@ -30,6 +31,7 @@
         <file alias="LICENSE-OpenColorIO.txt">../tools/license/components/LICENSE-OpenColorIO.txt</file>
         <file alias="LICENSE-OpenEXR.txt">../tools/license/components/LICENSE-OpenEXR.txt</file>
         <file alias="LICENSE-OpenImageIO.txt">../tools/license/components/LICENSE-OpenImageIO.txt</file>
+        <file alias="LICENSE-OpenJPH.txt">../tools/license/components/LICENSE-OpenJPH.txt</file>
         <file alias="LICENSE-OpenSSL.txt">../tools/license/components/LICENSE-OpenSSL.txt</file>
         <file alias="LICENSE-Pixman.txt">../tools/license/components/LICENSE-Pixman.txt</file>
         <file alias="LICENSE-Python.txt">../tools/license/components/LICENSE-Python.txt</file>
@@ -39,6 +41,7 @@
         <file alias="LICENSE-bzip2.txt">../tools/license/components/LICENSE-bzip2.txt</file>
         <file alias="LICENSE-expat.txt">../tools/license/components/LICENSE-expat.txt</file>
         <file alias="LICENSE-fontconfig.txt">../tools/license/components/LICENSE-fontconfig.txt</file>
+        <file alias="LICENSE-libdeflate.txt">../tools/license/components/LICENSE-libdeflate.txt</file>
         <file alias="LICENSE-libedit.txt">../tools/license/components/LICENSE-libedit.txt</file>
         <file alias="LICENSE-libffi.txt">../tools/license/components/LICENSE-libffi.txt</file>
         <file alias="LICENSE-libjpeg.txt">../tools/license/components/LICENSE-libjpeg.txt</file>
