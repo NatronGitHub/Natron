@@ -605,9 +605,10 @@ private:
         KnobParametric* isParametric = dynamic_cast<KnobParametric*>( _knob.get() );
         KnobDouble* isDouble = dynamic_cast<KnobDouble*>( _knob.get() );
         // A KnobBytes is saved as a non-animated String knob whose value is the text of
-        // KnobBytes::encodeForSerialization(), with the same elements as a String knob: Natron 2.5 and older,
-        // which have no Bytes knobs, read it without getting out of step (they don't skip the elements of a
-        // knob of an unknown type), and load() turns it back into a KnobBytes.
+        // KnobBytes::encodeForSerialization(), with the same elements as a String knob, which Natron 2.5 and
+        // older, which have no Bytes knobs, read without getting out of step (they don't skip the elements of a
+        // knob of an unknown type); load() turns it back into a KnobBytes. Natron 2.5 can't open the projects of
+        // Natron 2.6 any more (NodeSerialization version 16, #1754), but the knob keeps this layout.
         KnobBytes* isBytes = dynamic_cast<KnobBytes*>( _knob.get() );
         std::string name = _knob->getName();
         ar & ::boost::serialization::make_nvp("Name", name);

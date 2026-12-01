@@ -1254,7 +1254,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
     formatCombo->setObjectName( QString::fromUtf8("projectFileFormat") );
     const QString appName = QString::fromUtf8(NATRON_APPLICATION_NAME);
     const QString binaryHint = tr("Binary: faster to save and to parse, and smaller. Needs %1 2.6 or later.").arg(appName);
-    const QString textHint = tr("Text (XML): compatible with %1 2.5 and earlier, readable and diffable.").arg(appName);
+    const QString textHint = tr("Text (XML): human-readable and diffable. %1 2.5 and earlier cannot open the projects saved by %1 2.6.").arg(appName);
     const QString pythonHint = tr("Python script (.py): a script that rebuilds the project, easy to read, diff and generate. "
                                   "It keeps the node positions, sizes and colours, but not the window layout, the viewer "
                                   "settings or the node graph zoom. Needs %1 2.6 or later.").arg(appName);
@@ -1267,7 +1267,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
     };
     const std::vector<FormatEntry> entries = {
         { eProjectFileFormatBinary, tr("Binary"), binaryHint },
-        { eProjectFileFormatText, tr("Text (%1 2.5 compatible)").arg(appName), textHint },
+        { eProjectFileFormatText, tr("Text (XML)"), textHint },
         { eProjectFileFormatPython, tr("Python script"), pythonHint },
     };
     QString toolTip = tr("The format of the project file.");

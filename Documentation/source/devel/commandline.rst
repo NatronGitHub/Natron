@@ -488,8 +488,8 @@ with the following changes to the script::
 Example: converting a project between the binary, text and Python formats
 --------------------------------------------------------------------------
 
-Projects are saved in a binary format, in a text (XML) format that Natron 2.5 and earlier
-can read (both are ``.ntp`` files, see :meth:`App.getProjectFormat<NatronEngine.App.getProjectFormat>`),
+Projects are saved in a binary format, in a human-readable text (XML) format (both are
+``.ntp`` files, see :meth:`App.getProjectFormat<NatronEngine.App.getProjectFormat>`),
 or as a Python script (a ``.py`` file, see :ref:`pythonProjects`). The
 ``natron_convert_project`` Python module, installed in the ``Plugins`` directory of Natron
 (``Natron.app/Contents/Plugins`` on macOS, ``/usr/share/Natron/Plugins`` in a Linux
