@@ -232,6 +232,11 @@ public Q_SLOTS:
     virtual AppInstancePtr loadProject(const std::string& filename,
                                        const std::optional<MissingPluginsActionEnum>& missingPluginsAction) OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    // --missing-plugins, or a dialog that names the nodes and offers placeholders, deletion or Cancel (#2134)
+    virtual MissingPluginsActionEnum chooseMissingPluginsAction(const QString& projectFile,
+                                                                const std::list<MissingPluginNode>& nodes,
+                                                                bool* listShown) OVERRIDE FINAL;
+
     ///Close the current project but keep the window
     virtual bool resetProject()  OVERRIDE FINAL;
 
