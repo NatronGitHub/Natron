@@ -85,6 +85,11 @@ A Param can have several functions to control some properties, namely:
     * dimension: How many dimensions this parameter has. For instance a :doc:`Double3DParam` has 3 dimensions. A :doc:`ParametricParam` has as many dimensions as there are curves.
 
 Note that most of the functions in the API of Params take a *dimension* parameter. This is a 0-based index of the dimension on which to operate.
+With a *dimension* that the parameter doesn't have, these functions do nothing, and those that
+return a value return 0, False, or -1 for :func:`getKeyIndex()<NatronEngine.AnimatedParam.getKeyIndex>`,
+as :func:`getValue()<NatronEngine.IntParam.getValue>` and :func:`setValue()<NatronEngine.IntParam.setValue>`
+do. Up to Natron 2.5, some of them crashed Natron (the keyframe functions of
+:doc:`AnimatedParam`, and *setDefaultValue()* and *restoreDefaultValue()*).
 
 A Param object can outlive its parameter: the parameter is deleted with its node
 (:func:`Effect.destroy()<NatronEngine.Effect.destroy>`), or by

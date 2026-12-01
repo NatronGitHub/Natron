@@ -166,6 +166,11 @@ Returns the value of this parameter at the given *dimension* at the given *time*
 Removes all animation and expression set on this parameter and set the value
 to be the default value.
 
+A *dimension* that the parameter doesn't have is ignored.
+
+.. versionchanged:: 2.6
+   A *dimension* out of range is ignored (it could crash Natron).
+
 
 
 
@@ -206,6 +211,11 @@ then this function will automatically add a keyframe at the timeline's current t
     :param dimension: :class:`int`
 
 Set the default value of this parameter at the given *dimension* to be *value*.
+
+A *dimension* that the parameter doesn't have is ignored.
+
+.. versionchanged:: 2.6
+   A *dimension* out of range is ignored (it could crash Natron).
 
 
 

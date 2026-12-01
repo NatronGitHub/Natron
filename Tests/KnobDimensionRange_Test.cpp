@@ -98,6 +98,44 @@ TEST(KnobDimensionRange, PythonDerivativeAndIntegral)
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
 }
 
+// The other AnimatedParam functions, from Python, with a dimension out of range: they crashed Natron (an exception that
+// the bindings don't translate, or a null curve), and now change nothing and return 0, False or -1 (#1743). The
+// derivative and the integral of a string parameter (constant) are 0: they threw for any dimension.
+TEST(KnobDimensionRange, PythonAnimatedParamOutOfRange)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    const std::string a = app->getAppIDString();
+    const std::string script =
+        "import NatronEngine\n"
+        "g = " + a + ".createNode('fr.inria.built-in.Group')\n"
+        "try:\n"
+        "    d = g.createDouble2DParam('natronTestRangeKeys', 'Keys')\n"
+        "    d.setValueAtTime(1., 1, 0)\n"
+        "    d.setValueAtTime(2., 10, 0)\n"
+        "    smooth = NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeSmooth\n"
+        "    values = []\n"
+        "    for dim in (2, -1):\n"
+        "        d.deleteValueAtTime(1, dim)\n"
+        "        d.removeAnimation(dim)\n"
+        "        values += [d.getIsAnimated(dim), d.getNumKeys(dim), d.getKeyIndex(1, dim), d.getKeyTime(0, dim),\n"
+        "                   d.setInterpolationAtTime(1, smooth, dim)]\n"
+        "    keys = (d.getNumKeys(0), d.getIsAnimated(0), d.getKeyIndex(10, 0))\n"
+        "    s = g.createStringParam('natronTestRangeString', 'String')\n"
+        "    s.setValue('a')\n"
+        "    strings = (s.getDerivativeAtTime(1, 0), s.getIntegrateFromTimeToTime(0, 10, 0))\n"
+        "    del d, s\n"
+        "finally:\n"
+        "    g.destroy()\n"
+        "    del g\n"
+        "assert values == [False, 0, -1, (False, 0.), False] * 2, values\n"
+        "assert keys == (2, True, 1), keys\n"
+        "assert strings == (0., 0.), strings\n"
+        "del values, keys, strings, smooth\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+}
+
 // The message of an std::invalid_argument thrown by f, empty if it doesn't throw
 static std::string
 invalidArgumentMessage(const std::function<void()>& f)
