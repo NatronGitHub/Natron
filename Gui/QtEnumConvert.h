@@ -57,6 +57,10 @@ public:
     static bool isModifierKey(Qt::Key k);
     static KeyboardModifierEnum fromQtModifier(Qt::KeyboardModifier m);
     static KeyboardModifiers fromQtModifiers(Qt::KeyboardModifiers m);
+
+    // The current state of the keyboard (QGuiApplication::queryKeyboardModifiers()), for the interact actions that no
+    // input event triggers: draw, gain and lose focus (ofxNatron.h extension 13).
+    static KeyboardModifiers currentKeyboardModifiers();
     static Qt::Key toQtKey(Key k);
     static Qt::KeyboardModifiers fromOfxtoQtModifiers(const std::list<int>& modifiers);
     static bool fromOfxtoQtModifier(int modifier, Qt::KeyboardModifier* mod);

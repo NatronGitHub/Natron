@@ -59,6 +59,13 @@ NATRON_NAMESPACE_ENTER
  **/
 int ofxKeyModifiersFromNatron(const KeyboardModifiers& modifiers);
 
+/**
+ * @brief The keyboard modifiers of an interact key action for key: modifiers, those of the key event, with the
+ * modifier of key set (down) or cleared (up), so that the action gets the state after the event (ofxNatron.h
+ * extension 13), whatever the platform reports in the event of a modifier key.
+ **/
+KeyboardModifiers keyModifiersAfterKeyEvent(Key key, KeyboardModifiers modifiers, bool down);
+
 class NatronOverlayInteractSupport
 {
 
@@ -68,6 +75,8 @@ class NatronOverlayInteractSupport
 protected:
 
     OverlaySupport* _viewport;
+
+    int _keyModifiers; // kNatronOfxKeyModifier* bitmask, see setKeyModifiers()
 
     // the OFX 1.5 DrawSuite of this interact, drawn in _viewport (set at the start of each draw)
     OfxDrawSuiteGL _drawSuite;
@@ -87,6 +96,14 @@ public:
      * Delete, or a key with Ctrl on some systems) have no character: "".
      **/
     static QByteArray keyStringFromText(const QString& text);
+
+    /**
+     * @brief Set the keyboard modifiers of the next interact actions: HostSupport passes them in
+     * kNatronOfxInteractPropKeyModifiers (ofxNatron.h extension 13), see the getKeyModifiers() of the interacts.
+     * The caller sets them before each action: from the event in the pen and key actions (see
+     * keyModifiersAfterKeyEvent()), from the current state of the keyboard in the draw and focus actions.
+     **/
+    void setKeyModifiers(const KeyboardModifiers& modifiers);
 
     /**
      * @brief The kOfxInteractPropPenViewportPosition of a pen action: "This is in the interact's openGL
@@ -158,7 +175,6 @@ class OfxImageEffectInstance;
 class OfxOverlayInteract
     :  public OFX::Host::ImageEffect::OverlayInteract, public NatronOverlayInteractSupport
 {
-    int _keyModifiers; // kNatronOfxKeyModifier* bitmask
     OfxImageEffectInstance* _effect;
 
 public:
@@ -173,12 +189,6 @@ public:
 
     // the interact actions are actions of the effect instance (OfxImageEffectInstance::MainThreadAction_RAII)
     virtual OfxStatus callEntry(const char *action, OFX::Host::Property::Set *inArgs) OVERRIDE;
-
-    /**
-     * @brief Set the keyboard modifiers of the next interact actions: HostSupport passes them in
-     * kNatronOfxInteractPropKeyModifiers (ofxNatron.h extension 13), see getKeyModifiers().
-     **/
-    void setKeyModifiers(const KeyboardModifiers& modifiers);
 
     /**
      * @brief Set the keyboard modifiers of the next interact actions to the current state of the
@@ -462,12 +472,20 @@ public:
      **/
     void destroyInstanceAction();
 
-    // TODO: keyboard modifiers in parameter interacts (ofxNatron.h extension 13): override
-    // supportsKeyModifiers() and getKeyModifiers(), and set the state from CustomParamInteract and
-    // CurveWidget before each action (NatronGitHub/Natron#1283). Until then, HostSupport doesn't
-    // pass kNatronOfxInteractPropKeyModifiers here, and the plug-ins track the modifier keys.
-    // Take the key symbols from QtEnumConvert::fromQtKey(), which maps Super to Meta on Wayland
-    // (NatronGitHub/Natron#1278), so that the Meta bit agrees with them.
+    // HostSupport passes kNatronOfxInteractPropKeyModifiers to the parameter interacts too (ofxNatron.h
+    // extension 13, #1283). Their callers, CustomParamInteract and CurveWidget, set the state with
+    // setKeyModifiers() before each action, with the key symbols of QtEnumConvert::fromQtKey(), which maps
+    // Super to Meta on Wayland (#1278), so that the Meta bit agrees with them.
+    virtual bool supportsKeyModifiers() const OVERRIDE FINAL
+    {
+        return true;
+    }
+
+    // the value of kNatronOfxInteractPropKeyModifiers in the inArgs of the interact actions
+    virtual int getKeyModifiers() const OVERRIDE FINAL
+    {
+        return _keyModifiers;
+    }
 
     virtual bool isColorPickerRequired() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 

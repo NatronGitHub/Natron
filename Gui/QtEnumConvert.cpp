@@ -1557,6 +1557,12 @@ QtEnumConvert::toQtModifiers(const KeyboardModifiers& m)
 }
 
 KeyboardModifiers
+QtEnumConvert::currentKeyboardModifiers()
+{
+    return fromQtModifiers( QGuiApplication::queryKeyboardModifiers() );
+}
+
+KeyboardModifiers
 QtEnumConvert::fromQtModifiers(Qt::KeyboardModifiers m)
 {
     KeyboardModifiers ret;

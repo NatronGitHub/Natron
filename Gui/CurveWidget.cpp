@@ -62,6 +62,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiTest.h"
 #include "Gui/KnobGui.h"
 #include "Gui/PythonPanels.h" // PyModelDialog
+#include "Gui/QtEnumConvert.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ViewerGL.h"
 
@@ -714,6 +715,8 @@ CurveWidget::paintGL()
 
             const OfxPointD scale = {1., 1.};
             customInteract->setCallingViewport(this);
+            // no input event: the current state of the keyboard (ofxNatron.h extension 13, #1283)
+            customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
             customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
             glCheckErrorIgnoreOSXBug();
         }
