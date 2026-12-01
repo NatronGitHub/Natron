@@ -242,8 +242,8 @@ the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
 on a clean macOS 14, before the switch, and stay a maintainer tool (the SDK
 image ``natron-sdk-sonoma``, made from the stock
 ``ghcr.io/cirruslabs/macos-sonoma-base`` image, builds *on* macOS 14 with only
-the Command Line Tools for Xcode 15.3; ``natron-test.sh`` tests a DMG on a
-bare macOS 14).
+the Command Line Tools for Xcode 15.3; ``natron-test.sh`` tests the DMGs of
+each beta, rc and final release on a bare macOS 14).
 Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
 ``otool -l``'s ``LC_BUILD_VERSION``) of 14.0 or older:
 
@@ -570,13 +570,15 @@ To run the full suite by hand against a built app::
         FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
         bash runTests.sh "$APP/Contents/MacOS/NatronRenderer"
 
-**The release DMGs are tested by their GitHub workflows** (see below). To
-check a DMG on a bare macOS 14, the oldest supported macOS (done once for the
-GitHub-built arm64 DMG before releases moved to GitHub, #2047, and useful
-after a change of the SDK or of the deployment target), run the suite with
-``tools/tart/natron-test.sh <dmg>`` on an Apple Silicon Mac: it uses a throw-away clone of the stock
-``macos-sonoma-base`` tart image without the Command Line Tools, MacPorts or
-Homebrew, copies in only ``Natron.app`` and the Natron-Tests data, and writes
+**The release DMGs are tested by their GitHub workflows** (see below), on
+the latest macOS. The DMGs of each beta, rc and final release are also
+checked on a bare macOS 14, the oldest supported macOS (see :ref:`maint-github-releases`),
+with ``tools/tart/natron-test.sh <dmg>`` on an Apple Silicon Mac: it uses a
+throw-away clone of the stock ``macos-sonoma-vanilla`` tart image
+(``TEST_BASE_IMAGE``, pinned by digest), without the Command Line Tools,
+MacPorts or Homebrew, copies in only ``Natron.app`` and the Natron-Tests data
+(an export of Natron-Tests ``master`` on GitHub, as in CI, or of the branch,
+tag or commit given with ``-r``; never the host clone's working tree), and writes
 ``<dmg name>-tests.txt`` and ``<dmg name>-unit_tests_failures.zip`` next to the
 DMG, named as the release assets of v2.5.0
 (``Natron-2.5.0-macOS12-x86_64-tests.txt`` and
