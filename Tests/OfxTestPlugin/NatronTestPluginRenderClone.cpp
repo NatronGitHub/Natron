@@ -34,6 +34,8 @@
 //   dimension were read, came back at another address or with another value. In this test the planes don't change
 //   during a render, so the string of the first read must stay valid (it pointed into storage that the next read
 //   replaced, #2030);
+// - lastExtraPlanes: the dimension of kNatronOfxExtraCreatedPlanes in the last render, and renderWithUserPlane: the
+//   renders where one of its values names the plane kUserPlane (a plane that a test adds to the node, #2192);
 // - renderWithProjectInfo, renderWithoutProjectInfo: the renders whose instance reported a positive project
 //   size (kOfxImageEffectPropProjectSize) and frame rate (kOfxImageEffectPropFrameRate), properties that
 //   HostSupport computes through get hooks (Natron's overrides), and those that reported 0 or failed.
@@ -58,6 +60,9 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
+
+// the name of a plane that a test adds to the node (Tests/OfxRenderClone_Test.cpp)
+const char kUserPlane[] = "RenderCloneUserPlane";
 
 std::mutex gMutex;
 std::map<OfxImageEffectHandle, int> gLiveInstances; // the creation number of each live instance, guarded by gMutex
@@ -158,6 +163,15 @@ render(OfxImageEffectHandle effect)
     if ( (gEffectSuite->getPropertySet(effect, &props) != kOfxStatOK) ||
          (gPropSuite->propGetDimension(props, kNatronOfxExtraCreatedPlanes, &extraPlanes) != kOfxStatOK) ) {
         extraPlanes = -1;
+    }
+    natronTestSetCounter("RenderClone.lastExtraPlanes", extraPlanes);
+    for (int i = 0; i < extraPlanes; ++i) {
+        const char* plane = 0;
+        if ( (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, i, &plane) == kOfxStatOK) && plane &&
+             std::strstr(plane, kUserPlane) ) {
+            natronTestIncrementCounter("RenderClone.renderWithUserPlane");
+            break;
+        }
     }
     const char* firstPlane = 0;
     if ( (extraPlanes > 0) && (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, 0, &firstPlane) == kOfxStatOK) &&
