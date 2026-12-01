@@ -5147,8 +5147,9 @@ OfxBytesInstance::set(OfxTime /*time*/,
     return set(data, length);
 }
 
-// The data returned to the plug-in is per thread: render threads may read the param at the same time
-// (BytesInstance::getV uses a member of the instance).
+// The data returned to the plug-in is per thread: render threads may read the param at the same time. (It
+// overrides HostSupport's BytesInstance::getV, per thread too since NatronGitHub/openfx#422, to read the knob's
+// value.)
 OfxStatus
 OfxBytesInstance::getAtTime(bool atTime,
                             OfxTime time,

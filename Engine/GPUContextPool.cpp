@@ -178,8 +178,8 @@ toNatron(const GL::RendererInfo& r)
 }
 
 void
-logMessage(OFX::Host::LogLevel level,
-           const std::string& message)
+logOpenGLMessage(OFX::Host::LogLevel level,
+                 const std::string& message)
 {
     switch (level) {
     case OFX::Host::LogLevel::Error:
@@ -297,7 +297,7 @@ struct GPUContextPoolPrivate
 GPUContextPool::GPUContextPool()
     : _imp( new GPUContextPoolPrivate() )
 {
-    _imp->hooks.log = logMessage;
+    _imp->hooks.log = logOpenGLMessage;
 #ifdef DEBUG
     // the render threads trap floating-point exceptions in debug builds; drivers raise them (e.g. Mesa's
     // llvmpipe while it creates a context)
@@ -337,7 +337,7 @@ GPUContextPool::probe(std::string* error)
         GL::backendFromName(r.backend, b);
         std::string why;
         if ( !meetsRenderingRequirements(_imp->hooks, b, r, &why) ) {
-            logMessage( OFX::Host::LogLevel::Warning, r.label() + ": not used for OpenGL rendering (" + why + ")" );
+            logOpenGLMessage( OFX::Host::LogLevel::Warning, r.label() + ": not used for OpenGL rendering (" + why + ")" );
             continue;
         }
         _imp->renderers.push_back(r);
@@ -545,9 +545,9 @@ GPUContextPool::detachDeferred(const GL::Context* context) noexcept
             // on this render thread, which holds no context: kOfxActionOpenGLContextDetached on the leased context
             instance.second->dettachAllOpenGLContexts();
         } catch (const std::exception& e) {
-            logMessage( OFX::Host::LogLevel::Error, std::string("detaching a render clone: ") + e.what() );
+            logOpenGLMessage( OFX::Host::LogLevel::Error, std::string("detaching a render clone: ") + e.what() );
         } catch (...) {
-            logMessage( OFX::Host::LogLevel::Error, "detaching a render clone failed" );
+            logOpenGLMessage( OFX::Host::LogLevel::Error, "detaching a render clone failed" );
         }
     }
     // destroyed on the main thread, which destroys the effects (kOfxActionDestroyInstance): moved, so that this
