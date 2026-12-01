@@ -1916,7 +1916,9 @@ Project::initializeKnobs()
     _imp->gpuSupport->setAnimationEnabled(false);
     _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that if the OpenGL Rendering parameter in the Preferences/GPU Rendering is set to disabled then GPU rendering will not be activated regardless of that value.") );
     _imp->gpuSupport->setEvaluateOnChange(false);
-    _imp->gpuSupport->setAllDimensionsEnabled(appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    // enabled by the OpenGL Rendering preference, by default: the state isn't project data, which an .ntp would save
+    // as a change (KnobHelper::hasModificationsForSerialization()) (#2005)
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
     page->addKnob(_imp->gpuSupport);
 
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );
@@ -2588,7 +2590,13 @@ Project::load(const ProjectSerialization & obj,
               const QString& path,
               bool* mustSave)
 {
-    return _imp->restoreFromSerialization(obj, name, path, mustSave);
+    const NodesRestoreStatus status = _imp->restoreFromSerialization(obj, name, path, mustSave);
+
+    // the state that the file has, which an older Natron saved, came from the preferences of the computer that saved
+    // it (#2005)
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+
+    return status;
 }
 
 void
@@ -2735,7 +2743,7 @@ Project::onKnobValueChanged(KnobI* knob,
 void
 Project::refreshOpenGLRenderingFlagOnNodes()
 {
-    _imp->gpuSupport->setAllDimensionsEnabled(appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
 
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;
