@@ -193,7 +193,7 @@ TEST(FailedRoDRender, FailedInputFailsTheRoDOfAnOfxEffect)
 // file that is back changes no hash) still found it after the input was fixed (#2165).
 TEST(FailedRoDRender, FailedInputFailsTheRoDOfRotoPaint)
 {
-    if ( !canRunTest() ) {
+    if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
         return;
     }
     Nodes nodes;
