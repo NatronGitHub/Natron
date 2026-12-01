@@ -3087,6 +3087,8 @@ Project::reset(bool aboutToQuit, bool blocking)
     // the undo groups of a script that did not end them: the edits of this project are not undoable any more
     if ( getApp() ) {
         getApp()->closeUndoGroups("the project is closed", false);
+        // the nodes of the closed project need no instanceChanged any more (#1100)
+        getApp()->discardInputsConnectedInNodeTree();
     }
     // a save waiting for the auto-save (see saveProject_imp()) must not save the new project
     ++_imp->resetCount;

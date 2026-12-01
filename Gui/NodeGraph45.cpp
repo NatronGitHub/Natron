@@ -664,6 +664,8 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
     // when this function returns, including on error. Declared before createNodeTree.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( getGui()->getApp(), group );
     {
+        // a copy that fails tells no one (#1100)
+        InputsConnectedInNodeTree_RAII inputsConnected( getGui()->getApp().get() );
         CreatingNodeTreeFlag_RAII createNodeTree( getGui()->getApp() );
         NodeClipBoard clipboard;
         _imp->copyNodesInternal(nodes, clipboard);
@@ -683,6 +685,7 @@ NodeGraph::copyNodesAndCreateInGroup(const NodesGuiList& nodes,
         if ( clipboard.nodes.size() != createdNodes.size() ) {
             return;
         }
+        inputsConnected.keep(); // told by the refresh below
 
         ///Now that all nodes have been duplicated, try to restore nodes connections
         _imp->restoreConnections(clipboard.nodes, createdNodes, oldNewScriptNamesMapping);

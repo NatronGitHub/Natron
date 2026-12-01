@@ -102,6 +102,9 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
         ///We store the mapping so we can restore node links correctly
         std::map<std::string, std::string> oldNewScriptNamesMapping;
         {
+            // a paste that fails tells no one, as any node tree creation that fails: the queued nodes (e.g. the inner nodes
+            // of a pasted PyPlug, which are connected) are discarded (#1100)
+            InputsConnectedInNodeTree_RAII inputsConnected( _publicInterface->getGui()->getApp().get() );
             CreatingNodeTreeFlag_RAII createNodeTree( _publicInterface->getGui()->getApp() );
             const std::list<NodeSerializationPtr>& internalNodesClipBoard = clipboard.nodes;
             std::list<NodeSerializationPtr>::const_iterator itOther = internalNodesClipBoard.begin();
@@ -136,6 +139,9 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
                 return;
             }
 
+            // told after the refresh below
+            inputsConnected.keep();
+
             ///Now that all nodes have been duplicated, try to restore nodes connections
             restoreConnections(internalNodesClipBoard, *newNodes, oldNewScriptNamesMapping);
 
@@ -153,7 +159,16 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             ///Only compute datas if we're pasting more than 1 node
             _publicInterface->getGui()->getApp()->getProject()->forceComputeInputDependentDataOnAllTrees();
         } else if (newNodesList.size() == 1) {
-            newNodesList.front()->getNode()->getEffectInstance()->refreshMetadata_public(true);
+            const NodePtr pasted = newNodesList.front()->getNode();
+            pasted->getEffectInstance()->refreshMetadata_public(true);
+            // A PyPlug, whose nodes were connected inside it: refresh the trees inside it, which tells their effects
+            // (#1100). refreshMetadata_public() only refreshes downstream.
+            NodeGroup* isGroup = pasted->isEffectGroup();
+            if (isGroup) {
+                isGroup->forceComputeInputDependentDataOnAllTrees();
+            } else {
+                _publicInterface->getGui()->getApp()->notifyInputsConnectedInNodeTree();
+            }
         }
 
         // The previews are computed by refreshPreviews when this function returns, now that meta-datas are refreshed

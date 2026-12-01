@@ -1690,12 +1690,16 @@ OfxEffectInstance::onInputChanged(int inputNo)
     }
 }
 
-// The kOfxPropChangeReason of the kOfxActionInstanceChanged actions after a project load
-// (onInputsRestoredAfterProjectLoad()). Plug-ins set parameters from an input clip when the user connects it
-// (kOfxChangeUserEdited), so kOfxChangePluginEdited keeps the values loaded from the project (see the plug-in audit
-// in #1447).
-// Non-conformant with the current upstream spec (openfx main, after 1.5.1, from #184/#191), which requires
-// kOfxChangeUserEdited; OFX 1.5.1 itself has no such rule. See https://github.com/AcademySoftwareFoundation/openfx/issues/294.
+// The kOfxPropChangeReason of the kOfxActionInstanceChanged actions after a project load, and after a paste, a clone, a
+// PyPlug instance or a Python project (onInputsRestoredAfterProjectLoad(),
+// AppInstance::notifyInputsConnectedInNodeTree()). Plug-ins set parameters from an input clip when the user connects it
+// (kOfxChangeUserEdited), so kOfxChangePluginEdited keeps the values loaded from the project or the clipboard (see the
+// plug-in audit in #1447).
+// Conformant with openfx main (after 1.5.1): the kOfxActionInstanceChanged doc (ofxCore.h) asks for
+// kOfxChangePluginEdited since upstream ae64194a, although the kOfxActionCreateInstance doc still says
+// kOfxChangeUserEdited (https://github.com/AcademySoftwareFoundation/openfx/issues/294). OFX 1.5.1 has no such rule.
+// The paste, clone, PyPlug and Python project cases are Natron's extension of the "loads a plugin instance from a
+// saved project" rule (#1100).
 static const char* const kProjectLoadChangeReason = kOfxChangePluginEdited;
 
 bool
@@ -1718,8 +1722,8 @@ OfxEffectInstance::onInputsRestoredAfterProjectLoad()
     // openfx main, after 1.5.1 (#184/#191, ofxCore.h, kOfxActionInstanceChanged): "when a host loads a plugin instance
     // from a saved project, if the input clips are not connected at that time, the host must call `instanceChanged`
     // after kOfxActionCreateInstance and after the host has hooked up all clips, with property kOfxPropType =
-    // kOfxTypeClip and kOfxPropChangeReason = ..., and ensure that OfxImageEffectSuiteV1::clipGetRegionOfDefinition
-    // works in this action" (the reason: see kProjectLoadChangeReason).
+    // kOfxTypeClip and kOfxPropChangeReason = kOfxChangePluginEdited, and ensure that
+    // OfxImageEffectSuiteV1::clipGetRegionOfDefinition works in this action" (see kProjectLoadChangeReason).
     // Natron creates the instances of a project before it connects their inputs (ProjectPrivate::restoreFromSerialization()),
     // and does not call onInputChanged() while it connects them: one kOfxActionInstanceChanged per input clip with an
     // input node (which may be a Dot or a GroupInput with nothing upstream), in one bracket (#1107).
