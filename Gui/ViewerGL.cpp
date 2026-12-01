@@ -3881,7 +3881,7 @@ ViewerGL::getKeyboardModifiers() const
 {
     // the actual state of the keyboard, not the last event's: this is used by the overlay
     // actions that are not triggered by an input event (draw, gain/lose focus)
-    return QtEnumConvert::fromQtModifiers( _imp->inPaintGL ? _imp->paintKeyboardModifiers : QGuiApplication::queryKeyboardModifiers() );
+    return _imp->inPaintGL ? QtEnumConvert::fromQtModifiers(_imp->paintKeyboardModifiers) : QtEnumConvert::currentKeyboardModifiers();
 }
 
 /**

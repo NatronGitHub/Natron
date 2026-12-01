@@ -2950,44 +2950,8 @@ OfxEffectInstance::onOverlayPenUp(double time,
     return false;
 }
 
-// In the key actions of a modifier key, kNatronOfxInteractPropKeyModifiers holds the state after
-// the event (ofxNatron.h extension 13), whatever the platform reports in the event's modifiers.
-// Qt has a single modifier bit for both sides (Qt::ShiftModifier etc.) and can't tell which one is
-// still down: a key-up of one side (e.g. Key_Shift_L) clears the bit even if the other side
-// (Key_Shift_R) is still held. The next pen or key event brings the right state back.
-static KeyboardModifiers
-keyModifiersAfterKeyEvent(Key key,
-                          KeyboardModifiers modifiers,
-                          bool down)
-{
-    KeyboardModifierEnum m;
-
-    switch (key) {
-    case Key_Shift_L:
-    case Key_Shift_R:
-        m = eKeyboardModifierShift;
-        break;
-    case Key_Control_L:
-    case Key_Control_R:
-        m = eKeyboardModifierControl;
-        break;
-    case Key_Alt_L:
-    case Key_Alt_R:
-        m = eKeyboardModifierAlt;
-        break;
-    case Key_Meta_L:
-    case Key_Meta_R:
-        m = eKeyboardModifierMeta;
-        break;
-    default:
-
-        return modifiers;
-    }
-    modifiers.setFlag(m, down);
-
-    return modifiers;
-}
-
+// keyModifiersAfterKeyEvent() (OfxOverlayInteract.cpp): in the key actions of a modifier key,
+// kNatronOfxInteractPropKeyModifiers holds the state after the event (ofxNatron.h extension 13).
 bool
 OfxEffectInstance::onOverlayKeyDown(double time,
                                     const RenderScale & renderScale,
