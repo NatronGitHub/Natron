@@ -2333,10 +2333,21 @@ Project::isGPURenderingEnabledInProject() const
 std::list<ImagePlaneDesc>
 Project::getProjectDefaultLayers() const
 {
+    // This is called several times per node each time the layer menus of the nodes are refreshed (e.g. on
+    // all the nodes downstream of a parameter that changes the metadata): decode the table only when the
+    // value of the parameter is not the one decoded last.
+    const std::string encodedTable = _imp->defaultLayersList->getValue();
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        if ( _imp->defaultLayersCacheValid && (_imp->defaultLayersCacheKey == encodedTable) ) {
+            return _imp->defaultLayersCache;
+        }
+    }
+
     std::list<ImagePlaneDesc> ret;
     std::list<std::vector<std::string> > table;
 
-    _imp->defaultLayersList->getTable(&table);
+    _imp->defaultLayersList->decodeFromKnobTableFormat(encodedTable, &table);
     for (std::list<std::vector<std::string> >::iterator it = table.begin();
          it != table.end(); ++it) {
 
@@ -2381,6 +2392,13 @@ Project::getProjectDefaultLayers() const
             ImagePlaneDesc c( planeID, planeLabel, componentsLabel, componentsName );
             ret.push_back(c);
         }
+    }
+
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        _imp->defaultLayersCacheKey = encodedTable;
+        _imp->defaultLayersCache = ret;
+        _imp->defaultLayersCacheValid = true;
     }
 
     return ret;
