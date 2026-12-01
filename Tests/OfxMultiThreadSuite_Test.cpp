@@ -27,8 +27,11 @@
 // "the threads will be limited to the number of CPUs returned by multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1).
 // It ran nThreads functions, at most multiThreadNumCPUs at a time (one after the other on the calling thread when
 // multi-threading is off or one CPU is available), each told nThreads, so functions that wait for each other (a
-// barrier) never returned on the serial path (#2148). The tests check the number of calls and what they are told;
-// whether the thread-pool path runs them all at the same time is #2208.
+// barrier) never returned on the serial path (#2148). The tests check the number of calls and what they are told.
+// On the thread-pool path, the thread functions were queued on the global thread pool, which may have fewer free
+// threads than multiThreadNumCPUs gives (it counts the calling thread, which waits, as free): when the caller is a
+// thread of the pool, one of them only started when another one returned, and functions that wait for each other
+// stalled (#2208). They run at the same time, on their own threads when the pool has none free.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -39,9 +42,13 @@
 #include "Global/Macros.h"
 
 #include <atomic>
+#include <chrono>
+#include <future>
 #include <thread>
 
 #include <gtest/gtest.h>
+
+#include <QThreadPool>
 
 #include <ofxCore.h>
 #include <ofxMultiThread.h>
@@ -106,6 +113,32 @@ recordThreadCall(unsigned int threadIndex,
     unsigned int expected = 0;
     if ( !calls->nThreads.compare_exchange_strong(expected, threadMax) && (expected != threadMax) ) {
         ++calls->otherNThreads;
+    }
+}
+
+// A barrier: each thread function waits until all the threadMax functions have arrived, or at most 10 s
+struct Barrier
+{
+    std::atomic<unsigned int> arrived{0};
+    std::atomic<unsigned int> timedOut{0}; // thread functions that gave up waiting
+};
+
+void
+waitAtBarrier(unsigned int /*threadIndex*/,
+              unsigned int threadMax,
+              void* customArg)
+{
+    Barrier* barrier = static_cast<Barrier*>(customArg);
+
+    ++barrier->arrived;
+    const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (barrier->arrived < threadMax) {
+        if (std::chrono::steady_clock::now() >= end) {
+            ++barrier->timedOut;
+
+            return;
+        }
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
     }
 }
 }
@@ -192,6 +225,19 @@ TEST(OfxMultiThreadSuite, SerialRunsOneThread)
     EXPECT_EQ(1u, calls.nThreads);
 }
 
+// multiThread(func, 0) runs no thread function and succeeds, whatever the number of CPUs (it reached the thread-pool
+// path, which assumes at least two thread functions).
+TEST(OfxMultiThreadSuite, ZeroThreadsRunsNothing)
+{
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+
+    ASSERT_TRUE(suite != 0);
+
+    ThreadCalls calls;
+    EXPECT_EQ( kOfxStatOK, suite->multiThread(recordThreadCall, 0, &calls) );
+    EXPECT_EQ(0, calls.calls);
+}
+
 // With two CPUs for an effect (the number of threads per effect is 2), multiThread(func, 4) launches two thread
 // functions, each told 2 (it launched four, two at a time, each told 4, #2148).
 TEST(OfxMultiThreadSuite, LimitedToNumCPUs)
@@ -221,4 +267,51 @@ TEST(OfxMultiThreadSuite, LimitedToNumCPUs)
     EXPECT_EQ(1u, calls.maxIndex);
     EXPECT_EQ(2u, calls.nThreads);
     EXPECT_EQ(0u, calls.otherNThreads);
+}
+
+// Regression test for #2208 (https://github.com/NatronGitHub/Natron/issues/2208): called from a thread of the global
+// thread pool (as a tile render is), multiThread() launches one thread function more than the pool has free threads
+// (multiThreadNumCPUs counts the caller, which waits). The thread functions wait for each other at a barrier: they must
+// all run at the same time, none waits until the 10 s time limit of the barrier.
+TEST(OfxMultiThreadSuite, ThreadFunctionsRunAtTheSameTime)
+{
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+
+    ASSERT_TRUE(suite != 0);
+    if ( !appPTR->getUseThreadPool() ) {
+        GTEST_SKIP() << "the effects don't use the thread pool (useThreadPool setting)";
+    }
+
+    const int nPoolThreads = 4;
+    QThreadPool* pool = QThreadPool::globalInstance();
+    const int maxThreadCount = pool->maxThreadCount();
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+    pool->setMaxThreadCount(nPoolThreads);
+    appPTR->setNThreadsPerEffect(nPoolThreads);
+
+    unsigned int nCPUs = 0;
+    OfxStatus stat = kOfxStatFailed;
+    Barrier barrier;
+    std::promise<void> done;
+    std::future<void> isDone = done.get_future();
+    // on a thread of the pool: it is busy while multiThread() waits
+    pool->start([&]() {
+        suite->multiThreadNumCPUs(&nCPUs);
+        stat = suite->multiThread(waitAtBarrier, nCPUs, &barrier);
+        done.set_value();
+    });
+    isDone.wait();
+
+    appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+    pool->setMaxThreadCount(maxThreadCount);
+
+    if (nCPUs < 2) {
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ": the global thread pool has no free thread";
+    }
+    EXPECT_EQ(kOfxStatOK, stat);
+    EXPECT_EQ(nCPUs, barrier.arrived);
+    EXPECT_EQ(0u, barrier.timedOut) << "the thread functions did not all run at the same time (" << nCPUs << " launched, "
+                                    << nPoolThreads << " threads in the pool)";
 }
