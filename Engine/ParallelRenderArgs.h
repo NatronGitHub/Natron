@@ -351,9 +351,15 @@ private:
     // eTreeSetupWhenUsed: the thread that created the setter, the only one that may set up its tree or destroy it
     std::thread::id _ownerThread;
 
+    // eTreeSetupWhenUsed: the pending setter of this thread when this one was made, with the same root, time and view,
+    // whose tree is still not set up (a parameter that the "instance changed" action of a parameter change sets,
+    // #2185). This setter sets it up before its own tree, and makes it pending again when it is destroyed first.
+    ParallelRenderArgsSetter* _outerPendingTree;
+
     // The setter of this thread whose tree is not set up yet, if any. Only the newest setter of a thread can be
-    // pending: a new setter sets up the tree of the pending one first, so that the render args of every node are
-    // stacked in the order of the setters.
+    // pending: a new setter sets up the tree of the pending one first (or, with the same root, time and view, when it
+    // sets up its own, see _outerPendingTree), so that the render args of every node are stacked in the order of the
+    // setters.
     static thread_local ParallelRenderArgsSetter* tPendingTree;
 
 public:
