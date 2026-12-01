@@ -1720,8 +1720,7 @@ Node::endInputEdition(bool triggerRender)
         triggerRender = triggerRender && hasChanged;
 
         if (triggerRender) {
-            std::list<ViewerInstance* > viewers;
-            hasViewersConnected(&viewers);
+            std::list<ViewerInstance* > viewers = getConnectedViewers();
             for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
                 (*it2)->renderCurrentFrame(true);
             }

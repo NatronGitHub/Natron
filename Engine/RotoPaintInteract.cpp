@@ -1024,9 +1024,7 @@ RotoPaintInteract::checkViewersAreDirectlyConnected()
         return;
     }
     NodePtr rotoNode = p->publicInterface->getNode();
-    std::list<ViewerInstance*> viewers;
-
-    rotoNode->hasViewersConnected(&viewers);
+    std::list<ViewerInstance*> viewers = rotoNode->getConnectedViewers();
     for (std::list<ViewerInstance*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         NodePtr viewerNode = (*it)->getNode();
         int maxInputs = viewerNode->getNInputs();

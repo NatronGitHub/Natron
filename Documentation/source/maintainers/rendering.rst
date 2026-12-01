@@ -206,7 +206,7 @@ on project load (``Project::extractTreesFromNodes``), and the RotoPaint stroke w
 (``Node::getNodesOnPathsUpstreamTo``), which visit each node once instead of
 once per path, which was exponential on chains of diamonds. Also iterative
 (#1950), in the same order: the walks downstream to the Viewers and the output
-nodes (``Node::hasViewersConnected`` and ``Node::hasOutputNodesConnected``,
+nodes (``Node::getConnectedViewers`` and ``Node::getConnectedOutputNodes``,
 ``visitNodesDepthFirst`` users run on every connection), and the Gui copy of
 the split into trees, used by the node graph's Extract command
 (``addTreeInputs`` in ``Gui/NodeGraphUndoRedo.cpp``). Still recursive:

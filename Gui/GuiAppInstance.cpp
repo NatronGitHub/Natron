@@ -1224,8 +1224,7 @@ GuiAppInstance::onGroupCreationFinished(const NodePtr& node,
  
     AppInstance::onGroupCreationFinished(node, serialization, autoConnect);
 
-    /*std::list<ViewerInstance* > viewers;
-       node->hasViewersConnected(&viewers);
+    /*std::list<ViewerInstance* > viewers = node->getConnectedViewers();
        for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
         (*it2)->renderCurrentFrame(false);
        }*/
