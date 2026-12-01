@@ -329,7 +329,16 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
         _publicInterface->getApp()->updateProjectLoadStatus( tr("Restoring graph stream preferences...") );
     } // CreatingNodeTreeFlag_RAII creatingNodeTreeFlag(_publicInterface->getApp());
 
-    _publicInterface->forceComputeInputDependentDataOnAllTrees();
+    // The nodes, their links and their expressions are restored. The refresh of the input-related data and the
+    // "inputs restored" actions below each ask for the RoD of the tree upstream, so that a node whose RoD fails (a Read
+    // without its file) was asked again, through the whole chain above, by each effect downstream of it: O(n^2) for a
+    // chain of n effects (#1850). The RoD failures are remembered during each of these two steps, and forgotten
+    // after it: the metadata, which the key of a failure doesn't include, is refreshed by the first step, and the
+    // first request after the load asks again (the file may be there now).
+    {
+        RoDFailureScope rodFailures;
+        _publicInterface->forceComputeInputDependentDataOnAllTrees();
+    }
 
     // All the nodes, links and input connections are restored and the clip preferences computed: tell the effects
     // that their inputs are connected, before anything is rendered (#1107, see OfxEffectInstance::onInputsRestoredAfterProjectLoad()). Upstream nodes first, so that
@@ -350,6 +359,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     std::vector<std::string> changedDuringLoad; // the nodes whose saved values changed, in the order of the changes
     std::vector<std::string> animatedNotSet; // the nodes whose saved animated values a plug-in tried to set
     {
+        RoDFailureScope rodFailures; // see above
         const AppInstance* app = _publicInterface->getApp().get();
         NodesList nodes, roots;
         _publicInterface->getNodes_recursive(nodes, true);

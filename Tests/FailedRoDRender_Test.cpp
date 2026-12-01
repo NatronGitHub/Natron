@@ -40,6 +40,10 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QTemporaryDir>
+
+#include <ofxCore.h> // kOfxChangePluginEdited
+
 #include "Engine/Bezier.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -474,4 +478,74 @@ TEST(FailedRoDRender, FailedInputIsNotAskedOncePerPath)
     RectD rod;
     EXPECT_EQ( eStatusOK, last->getEffectInstance()->getRegionOfDefinition_public(hash, kTime, RenderScale::identity, ViewIdx(0), &rod, 0) );
     EXPECT_FALSE( rod.isNull() );
+}
+
+// While a project loads, a failing input is asked for its RoD a number of times that doesn't depend on the size of the
+// project. After the load, Natron calls the "instance changed" action of each OFX effect on its connected clips, and
+// an effect that reads the RoD of its Source there (net.natron.test.ProjectLoad, as writers do) asked for the RoD of the
+// whole chain upstream: the failure was only remembered for one request, so that each effect of a chain of n effects
+// below a Read node whose file is missing asked it again, and walked the n nodes above it, O(n^2) in total (about 3 min
+// for a large project, #1850). The failures are remembered for the whole load instead. The calls are counted, not
+// timed, so that a slow machine can't make the test fail.
+TEST(FailedRoDRender, ProjectLoadAsksAFailedInputOnce)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    const QString path = dir.path() + QLatin1Char('/');
+    // declared after dir, so that the project is reset before the directory it was saved to is removed
+    const NatronTest::SmallProjectScope smallProject("FailedRoDRender");
+    const ProjectPtr& project = smallProject.project;
+
+    // the RoD requests that the failing generator got while a project with a chain of length effects below it loaded
+    const auto rodRequestsOfLoad = [&project, &path, projectLoadID](int length) {
+        const QString name = QString::fromUtf8("failed%1.ntp").arg(length);
+        {
+            Nodes nodes;
+            NodePtr last = nodes.generator(true);
+            EXPECT_TRUE( bool(last) );
+            for (int i = 0; last && i < length; ++i) {
+                NodePtr effect = nodes.create(projectLoadID);
+                const bool connected = connect(last, 0, effect);
+                EXPECT_TRUE(connected);
+                last = connected ? effect : NodePtr();
+            }
+            EXPECT_TRUE( project->saveProject(path, name, 0) );
+        }
+        const int actionsBefore = NatronTestPlugin::counter("ProjectLoad.clip.Source." kOfxChangePluginEdited);
+        const int before = NatronTestPlugin::counter("Generator.regionOfDefinition");
+        EXPECT_TRUE( project->loadProject(path, name) );
+        const int count = NatronTestPlugin::counter("Generator.regionOfDefinition") - before;
+        // the effects read their Source in the action
+        EXPECT_EQ( length, NatronTestPlugin::counter("ProjectLoad.clip.Source." kOfxChangePluginEdited) - actionsBefore );
+        EXPECT_EQ( length + 1, (int)project->getNodes().size() );
+        std::cerr << "FailedRoDRender: loading " << length << " effects below a failing generator asked its RoD "
+                  << count << " times" << std::endl;
+        // the failure is forgotten after the load: the next request asks again (the missing file may be back)
+        const NodesList loaded = project->getNodes();
+        for (NodesList::const_iterator it = loaded.begin(); it != loaded.end(); ++it) {
+            if ( (*it)->getPluginID() == kNatronTestPluginGenerator ) {
+                const int afterLoad = NatronTestPlugin::counter("Generator.regionOfDefinition");
+                const EffectInstancePtr generator = (*it)->getEffectInstance();
+                RectD rod;
+                EXPECT_EQ( eStatusFailed, generator->getRegionOfDefinition_public(generator->getHash(), kTime, RenderScale::identity,
+                                                                                  ViewIdx(0), &rod, 0) );
+                EXPECT_EQ( 1, NatronTestPlugin::counter("Generator.regionOfDefinition") - afterLoad ) << "after the load";
+            }
+        }
+        project->reset(false, true);
+
+        return count;
+    };
+    const int shortLength = 10;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
+    const int shortCount = rodRequestsOfLoad(shortLength);
+    const int longCount = rodRequestsOfLoad(longLength);
+    EXPECT_GT(shortCount, 0);
+    // once per effect if the failures are forgotten after each request
+    EXPECT_EQ(shortCount, longCount) << "RoD requests of the loads of " << shortLength << " and " << longLength
+                                     << " effects";
 }
