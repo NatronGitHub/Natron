@@ -46,6 +46,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Format.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobFactory.h"
@@ -97,6 +98,13 @@ public:
     KnobButtonPtr addFormatKnob;
     KnobPathPtr viewsList;
     KnobLayersPtr defaultLayersList;
+    // the layers decoded from defaultLayersList by Project::getProjectDefaultLayers(), and the value they were decoded from
+    mutable QMutex defaultLayersCacheMutex;
+    mutable std::string defaultLayersCacheKey;
+    mutable std::list<ImagePlaneDesc> defaultLayersCache;
+    // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
+    // Project::takeDefaultLayersDecodeCountForTesting()
+    mutable std::atomic<unsigned int> defaultLayersDecodeCount{0};
     KnobButtonPtr setupForStereoButton;
     KnobBoolPtr previewMode; //< auto or manual
     KnobChoicePtr colorSpace8u;

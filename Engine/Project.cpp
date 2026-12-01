@@ -2333,10 +2333,23 @@ Project::isGPURenderingEnabledInProject() const
 std::list<ImagePlaneDesc>
 Project::getProjectDefaultLayers() const
 {
+    // This is called several times per node each time the layer menus of the nodes are refreshed (e.g. on
+    // all the nodes downstream of a parameter that changes the metadata): decode the table only when the
+    // value of the parameter is not the one decoded last.
+    const std::string encodedTable = _imp->defaultLayersList->getValue();
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        // the initial entry is right too: the empty value decodes to no layers
+        if (_imp->defaultLayersCacheKey == encodedTable) {
+            return _imp->defaultLayersCache;
+        }
+    }
+
     std::list<ImagePlaneDesc> ret;
     std::list<std::vector<std::string> > table;
 
-    _imp->defaultLayersList->getTable(&table);
+    ++_imp->defaultLayersDecodeCount;
+    _imp->defaultLayersList->decodeFromKnobTableFormat(encodedTable, &table);
     for (std::list<std::vector<std::string> >::iterator it = table.begin();
          it != table.end(); ++it) {
 
@@ -2383,7 +2396,19 @@ Project::getProjectDefaultLayers() const
         }
     }
 
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        _imp->defaultLayersCacheKey = encodedTable;
+        _imp->defaultLayersCache = ret;
+    }
+
     return ret;
+}
+
+unsigned int
+Project::takeDefaultLayersDecodeCountForTesting() const
+{
+    return _imp->defaultLayersDecodeCount.exchange(0);
 }
 
 void
