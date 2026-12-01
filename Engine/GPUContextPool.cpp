@@ -150,6 +150,22 @@ enabled(const std::vector<OpenGLRendererInfo>& usable,
     return ret;
 }
 
+std::string
+noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed,
+                       bool allowSoftware)
+{
+    if ( listed.empty() ) {
+        return "no OpenGL renderer was found";
+    }
+    if ( !allowSoftware && usable(listed, false).empty() && !usable(listed, true).empty() ) {
+        // e.g. Mesa's llvmpipe, or Apple's software renderer in a macOS virtual machine, which the viewer may use
+        return "the only OpenGL renderers are software renderers, which are slow (set NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 to "
+               "render with them)";
+    }
+
+    return "no OpenGL renderer has OpenGL 2.0 with framebuffer objects and float textures";
+}
+
 bool
 softwareAllowed()
 {
@@ -345,11 +361,7 @@ GPUContextPool::probe(std::string* error)
     }
     if ( _imp->renderers.empty() ) {
         if (error) {
-            const bool software = OpenGLRenderers::usable(listed, true).size() > OpenGLRenderers::usable(listed, false).size();
-            *error = listed.empty() ? "no OpenGL renderer" :
-                     ( OpenGLRenderers::usable(listed, _imp->hooks.acceptSoftware).empty() && software ) ?
-                     "only software OpenGL renderers (set NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 to use them)" :
-                     "no OpenGL renderer has OpenGL 2.0 with framebuffer objects and float textures";
+            *error = OpenGLRenderers::noUsableRendererReason(listed, _imp->hooks.acceptSoftware);
         }
 
         return false;

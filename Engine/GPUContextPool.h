@@ -90,6 +90,11 @@ std::vector<int> enabled(const std::vector<OpenGLRendererInfo>& usable,
                          const std::vector<std::string>& stored,
                          std::vector<std::string>* missing);
 
+/// Why no renderer is usable (usable() is empty), for the user (#2151): none was listed; only software renderers
+/// were listed, which allowSoftware (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1) would accept; or the listed ones don't
+/// meet the requirements of Natron's OpenGL rendering.
+std::string noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed, bool allowSoftware);
+
 /// NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1: render with a software renderer (e.g. Mesa's llvmpipe on the
 /// Linux CI, #2083). Otherwise the software renderers are refused (Hooks::acceptSoftware false).
 bool softwareAllowed();
