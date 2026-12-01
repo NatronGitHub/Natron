@@ -67,7 +67,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 // g++ knows nothing about wmain
 // https://sourceforge.net/p/mingw-w64/wiki2/Unicode%20apps/
-// If it fails to compile it means either UNICODE or _UNICODE is not defined (it should be in global.pri) and
+// If it fails to compile it means either UNICODE or _UNICODE is not defined (CMakeLists.txt defines them) and
 // the project is not linking against -municode
 extern "C" {
 int wmain(int argc, wchar_t** argv); // declared, for -Wmissing-declarations

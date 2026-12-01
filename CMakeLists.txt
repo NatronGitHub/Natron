@@ -23,7 +23,7 @@ cmake_minimum_required(VERSION 3.21...3.31)
 
 # The version is the one of Global/Macros.h (NATRON_VERSION_MAJOR/MINOR/REVISION), so that the
 # macOS Info.plist (CFBundleShortVersionString, CFBundleVersion) can't disagree with the
-# version Natron reports. qmake's App/App.pro has its own copy (VERSION).
+# version Natron reports.
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/Global/Macros.h" _natron_macros_h)
 foreach(_part MAJOR MINOR REVISION)
     # #define NATRON_VERSION_MAJOR NATRON_VERSION_MAJOR_26, then #define NATRON_VERSION_MAJOR_26 2
@@ -165,12 +165,12 @@ foreach(_v BUNDLEDIR BINDIR RESOURCESDIR PYPLUGSDIR OCIODIR DOCDIR TESTSDIR)
 endforeach()
 set(_NATRON_INSTALL_LAYOUT_USED "${NATRON_INSTALL_LAYOUT}" CACHE INTERNAL "")
 
-# Release flavour (qmake: CONFIG+=snapshot/alpha/beta/RC/stable/custombuild, BUILD_NUMBER=N,
-# BUILD_USER_NAME=name). Empty means a "Devel" build. Only the build farm should set these.
+# Release flavour, build number and custom build name. Empty means a "Devel" build. Only the
+# build farm should set these (tools/jenkins/build-natron.sh).
 set(NATRON_BUILD_CONFIG "" CACHE STRING
     "release flavour shown in the version string: empty (Devel), SNAPSHOT, ALPHA, BETA, RC, STABLE or CUSTOM")
 set_property(CACHE NATRON_BUILD_CONFIG PROPERTY STRINGS "" SNAPSHOT ALPHA BETA RC STABLE CUSTOM)
-# BUILD_NUMBER is the qmake variable (qmake BUILD_NUMBER=N).
+# -DBUILD_NUMBER=N, the name of the variable in the removed qmake build, is still accepted.
 if(DEFINED BUILD_NUMBER)
     set(_natron_build_number_default "${BUILD_NUMBER}")
 else()
@@ -182,9 +182,9 @@ set(NATRON_BUILD_NUMBER "${_natron_build_number_default}" CACHE STRING
 set(NATRON_CUSTOM_BUILD_USER_NAME "${BUILD_USER_NAME}" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
 
-# Build options (qmake: CONFIG+=openmp, noassertions, fast, addresssanitizer, threadsanitizer, coverage).
-# libs.pri enables OpenMP by default with the qmake specs that match *g++*, except on macOS: GCC
-# (linux-g++, win32-g++) and MSYS2's clang (win32-clang-g++), but not linux-clang or freebsd-clang.
+# Build options: OpenMP, assertions, fast math, sanitizers, coverage.
+# OpenMP is on by default with GCC (except on macOS) and with MSYS2's clang, but not with clang on
+# Linux or FreeBSD.
 if(NOT APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(_natron_openmp_default ON)
 elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
@@ -402,7 +402,7 @@ endif()
 
 if(NATRON_FAST_MATH)
     # Compile options come after CMAKE_<LANG>_FLAGS_<CONFIG> on the command line, so this
-    # overrides the -O level of every configuration, like qmake's CONFIG+=fast.
+    # overrides the -O level of every configuration.
     # -O3 -ffast-math is the documented equivalent of -Ofast, which clang >= 19 deprecates.
     if(MSVC)
         add_compile_options(/O2 /fp:fast)
@@ -482,13 +482,13 @@ elseif(WIN32)
     if (NOT MSVC)
         add_compile_options(-municode)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            # compile and link, like qmake's win32-g++ mkspec
+            # compile and link (thread-safe exception handling with MinGW-w64)
             add_compile_options(-mthreads)
             add_link_options(-mthreads)
         endif()
         # Only Natron itself is a GUI program (WIN32_EXECUTABLE in App/CMakeLists.txt,
         # which adds -mwindows). NatronRenderer, natron-python and Tests are
-        # console programs, as with qmake (CONFIG += console in their .pro files).
+        # console programs.
         add_link_options(-municode)
         set(CMAKE_RC_COMPILER_INIT windres)
         set(CMAKE_RC_COMPILE_OBJECT
@@ -500,7 +500,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 # The stack reserve of the main thread of the Windows executables (Natron, NatronRenderer, natron-python,
-# Tests). Keep it in sync with NATRON_MAIN_THREAD_STACK_SIZE in global.pri (qmake).
+# Tests).
 # The main thread of a Windows program gets the stack reserve of the executable header, set at link
 # time: by default 2 MB with GNU ld (MinGW-w64), 1 MB with lld and MSVC link.exe, much less than the main
 # thread of Linux and macOS programs (8 MB). Renders can run on the main thread
@@ -531,7 +531,7 @@ add_subdirectory(libs)
 
 # HostSupport: openfx's OfxHost target (openfx::HostSupport), with Natron's options and the
 # parametric parameters of libs/OpenFX_extensions. It links ${CMAKE_DL_LIBS} itself (dlopen in
-# ofxhBinary.cpp). HostSupport/HostSupport.pro is the qmake equivalent: keep them in sync.
+# ofxhBinary.cpp).
 # These normal variables intentionally force openfx's options: a user's -DOFX_*=... has no effect.
 set(OFX_BUILD_HOSTSUPPORT ON)
 set(OFX_EXTENSIONS_NATRON ON)
@@ -545,7 +545,7 @@ set(OFX_SUPPORTS_DIALOG ON)
 set(OFX_SUPPORTS_PARAMETRIC ON)
 # openfx::HostSupportOpenGL (target OfxHostOpenGL, libs/OpenFX/HostSupport/src/opengl): offscreen
 # OpenGL contexts (CGL, WGL, EGL, GLX), textures and renders (#1984). EGL, libGL and libX11 are
-# loaded at run time; HostSupport/HostSupport.pro builds the same sources.
+# loaded at run time.
 set(OFX_HOSTSUPPORT_OPENGL ON)
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
@@ -587,7 +587,7 @@ if(NOT _natron_build_config STREQUAL "")
 endif()
 add_compile_definitions(NATRON_BUILD_NUMBER=${NATRON_BUILD_NUMBER})
 if(_natron_build_config STREQUAL "CUSTOM")
-    # Only for a CUSTOM build, as qmake's CONFIG+=custombuild: Global/Macros.h stringizes the
+    # Only for a CUSTOM build: Global/Macros.h stringizes the
     # token, so it must be the bare name. Quotes, or an empty token, would end up in the
     # name shown by the splash screen and the About window (e.g. 'Natron for ""').
     add_compile_definitions(NATRON_CUSTOM_BUILD_USER_TOKEN=${NATRON_CUSTOM_BUILD_USER_NAME})

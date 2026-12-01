@@ -1,16 +1,3 @@
-diff -ur qhttpserver/qhttpserver.pro Natron/libs/qhttpserver/qhttpserver.pro
---- qhttpserver/qhttpserver.pro	2016-01-27 00:33:50
-+++ Natron/libs/qhttpserver/qhttpserver.pro	2026-11-26 12:34:01
-@@ -1,8 +1,2 @@
--CONFIG += ordered
--
- TEMPLATE = subdirs
--
--SUBDIRS += src \
--           examples
--
--examples.depends = src
-+SUBDIRS += src
 diff -ur qhttpserver/src/qhttpconnection.cpp Natron/libs/qhttpserver/src/qhttpconnection.cpp
 --- qhttpserver/src/qhttpconnection.cpp	2016-01-27 00:33:50
 +++ Natron/libs/qhttpserver/src/qhttpconnection.cpp	2026-11-26 12:34:01
@@ -953,51 +940,3 @@ diff -ur qhttpserver/src/qhttpserverapi.h Natron/libs/qhttpserver/src/qhttpserve
 +
 +
 +#endif // Q_HTTP_SERVER_API
-diff -ur qhttpserver/src/src.pro Natron/libs/qhttpserver/src/src.pro
---- qhttpserver/src/src.pro	2016-01-27 00:33:50
-+++ Natron/libs/qhttpserver/src/src.pro	2026-11-26 12:34:01
-@@ -1,7 +1,6 @@
--include(../qhttpserver.pri)
--
- QHTTPSERVER_BASE = ..
- TEMPLATE = lib
-+CONFIG += staticlib
- 
- TARGET = qhttpserver
- 
-@@ -10,18 +9,17 @@
- QT += network
- QT -= gui
- 
--CONFIG += dll debug_and_release
-+include(../../../global.pri)
-+include(../../../libs.pri)
- 
--CONFIG(debug, debug|release) {
--    win32: TARGET = $$join(TARGET,,,d)
--}
-+# bundled third-party code: no warnings (-w), as NATRON_THIRD_PARTY_NO_WARNINGS in CMake
-+CONFIG -= warn_on
-+CONFIG += warn_off
- 
-+DEFINES += QHTTP_SERVER_STATIC
- DEFINES += QHTTPSERVER_EXPORT
--
- INCLUDEPATH += $$QHTTPSERVER_BASE/http-parser
--
- PRIVATE_HEADERS += $$QHTTPSERVER_BASE/http-parser/http_parser.h qhttpconnection.h
--
- PUBLIC_HEADERS += qhttpserver.h qhttprequest.h qhttpresponse.h qhttpserverapi.h qhttpserverfwd.h
- 
- HEADERS = $$PRIVATE_HEADERS $$PUBLIC_HEADERS
-@@ -29,9 +27,5 @@
- 
- OBJECTS_DIR = $$QHTTPSERVER_BASE/build
- MOC_DIR = $$QHTTPSERVER_BASE/build
--DESTDIR = $$QHTTPSERVER_BASE/lib
-+DESTDIR = $$QHTTPSERVER_BASE/build
- 
--target.path = $$LIBDIR
--headers.path = $$INCLUDEDIR
--headers.files = $$PUBLIC_HEADERS
--INSTALLS += target headers

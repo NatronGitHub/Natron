@@ -17,7 +17,6 @@
 *.cu text whitespace=tab-in-indent,trail,space
 *.java text whitespace=tab-in-indent,trail,space
 *.md text
-*.pro text whitespace=tab-in-indent,trail,space
 *.cmake text whitespace=tab-in-indent,trail,space
 *.cmakein text whitespace=tab-in-indent,trail,space
 *.in text whitespace=tab-in-indent,trail,space

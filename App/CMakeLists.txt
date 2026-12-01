@@ -27,8 +27,8 @@ set(NATRON_RESOURCES_SOURCE_DIR "${PROJECT_SOURCE_DIR}/Gui/Resources")
 
 ############################################
 ## fontconfig configuration (Resources/etc/fonts/fonts.conf)
-## Same as QMAKE_SUBSTITUTES += fonts.conf.in in App.pro, with the
-## FC_DEFAULT_FONTS and FC_CACHEDIR values from global.pri.
+## Generated from Gui/Resources/etc/fonts/fonts.conf.in, with the
+## FC_DEFAULT_FONTS and FC_CACHEDIR values below.
 ## See https://github.com/NatronGitHub/Natron/blob/201c9b560d50c33f5761ba16b4a60455f909c455/Gui/Resources/etc/fonts/fonts.conf
 set(FC_DEFAULT_FONTS "")
 set(FC_CACHEDIR "")
@@ -61,13 +61,13 @@ else()
         "<dir>/usr/share/X11/fonts</dir>"
         "<dir>/usr/local/share/fonts</dir>"
     )
-    # global.pri has <dir> here, which is a typo: this is a cache directory.
+    # (the removed qmake build had <dir> here, which was a typo: this is a cache directory)
     list(APPEND FC_CACHEDIR "<cachedir>/var/cache/fontconfig</cachedir>")
 endif()
 string(REPLACE ";" " " FC_DEFAULT_FONTS "${FC_DEFAULT_FONTS}")
 string(REPLACE ";" " " FC_CACHEDIR "${FC_CACHEDIR}")
-# fonts.conf.in is written for qmake's QMAKE_SUBSTITUTES: quotes are
-# escaped (\" and \') and variables are $$NAME.
+# fonts.conf.in uses the syntax of qmake's QMAKE_SUBSTITUTES, from the removed qmake build:
+# quotes are escaped (\" and \') and variables are $$NAME.
 file(READ "${NATRON_RESOURCES_SOURCE_DIR}/etc/fonts/fonts.conf.in" _fonts_conf)
 string(REPLACE "\\\"" "\"" _fonts_conf "${_fonts_conf}")
 string(REPLACE "\\'" "'" _fonts_conf "${_fonts_conf}")
@@ -102,19 +102,18 @@ if(NOT NATRON_OCIO_CONFIG_DIRS AND NATRON_INSTALL_LAYOUT STREQUAL "PORTABLE")
 endif()
 
 if(APPLE)
-    # Natron.app, as built by App/App.pro (QMAKE_INFO_PLIST, ICON,
-    # QMAKE_PKGINFO_TYPEINFO, QMAKE_BUNDLE_DATA).
+    # Natron.app: Info.plist, icons, PkgInfo and bundle resources.
     set(NATRON_BUNDLE_ICON "${NATRON_RESOURCES_SOURCE_DIR}/Images/natronIcon.icns")
     set(NATRON_BUNDLE_PROJECT_ICON "${NATRON_RESOURCES_SOURCE_DIR}/Images/natronProjectIcon_osx.icns")
-    set(NATRON_BUNDLE_SIGNATURE "Ntrn") # QMAKE_PKGINFO_TYPEINFO
+    set(NATRON_BUNDLE_SIGNATURE "Ntrn")
     set(NATRON_PKGINFO "${CMAKE_CURRENT_BINARY_DIR}/PkgInfo")
     file(WRITE "${NATRON_PKGINFO}.tmp" "APPL${NATRON_BUNDLE_SIGNATURE}\n")
     configure_file("${NATRON_PKGINFO}.tmp" "${NATRON_PKGINFO}" COPYONLY)
 
-    # NatronInfo.plist.in is written for qmake (QMAKE_SUBSTITUTES, then
-    # QMAKE_INFO_PLIST): turn it into a template for CMake's
+    # NatronInfo.plist.in uses the syntax of qmake's QMAKE_SUBSTITUTES (from the removed
+    # qmake build): turn it into a template for CMake's
     # MACOSX_BUNDLE_INFO_PLIST, which is filled from the MACOSX_BUNDLE_*
-    # target properties below. Unlike QMAKE_SUBSTITUTES, this keeps the
+    # target properties below. Unlike qmake's substitution, this keeps the
     # double quotes of the XML declaration and DOCTYPE (issue #1074);
     # quotes escaped for qmake (\") are unescaped.
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/NatronInfo.plist.in" _plist)
@@ -150,8 +149,7 @@ if(APPLE)
         PROPERTIES MACOSX_PACKAGE_LOCATION Resources/etc/fonts)
     set_source_files_properties(${NATRON_FONTS_CONF_D}
         PROPERTIES MACOSX_PACKAGE_LOCATION Resources/etc/fonts/conf.d)
-    # OpenColorIO-Configs.pri: QMAKE_BUNDLE_DATA += OCIO
-    # (Contents/Resources/OpenColorIO-Configs). As bundle resources, the files
+    # The OCIO configs (Contents/Resources/OpenColorIO-Configs). As bundle resources, the files
     # are copied into Natron.app only when they change, and "cmake --install"
     # installs them with the bundle.
     foreach(_ocio_dir IN LISTS NATRON_OCIO_CONFIG_DIRS)
@@ -176,10 +174,10 @@ endif()
 add_executable(Natron ${Natron_SOURCES})
 natron_set_main_thread_stack_size(Natron)
 if(WIN32)
-    # GUI subsystem: no console window (qmake's default for an application).
+    # GUI subsystem: no console window.
     set_target_properties(Natron PROPERTIES WIN32_EXECUTABLE TRUE)
     if(MSVC)
-        # Natron defines wmain, not WinMain (App.pro uses /ENTRY too).
+        # Natron defines wmain, not WinMain.
         target_link_options(Natron PRIVATE /ENTRY:wmainCRTStartup)
     endif()
 endif()
@@ -191,7 +189,7 @@ if(APPLE)
         # (the executable name comes from the target).
         MACOSX_BUNDLE_INFO_PLIST "${NATRON_INFO_PLIST_TEMPLATE}"
         MACOSX_BUNDLE_ICON_FILE "${_icon_name}"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "fr.inria.${PROJECT_NAME}" # QMAKE_TARGET_BUNDLE_PREFIX = fr.inria
+        MACOSX_BUNDLE_GUI_IDENTIFIER "fr.inria.${PROJECT_NAME}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     )
 endif()
@@ -261,8 +259,7 @@ else()
     # PORTABLE: the layout of the binary installers (tools/jenkins/build-*-installer.sh).
     # Not installed here, left to the installer scripts: the DMG background
     # (Gui/Resources/Images/splashscreen.*, copied by tools/jenkins/build-natron.sh).
-    # The qmake build also creates Contents/Resources/empty.lproj, but the DMG never
-    # shipped it (build-natron.sh only copies the executables, Info.plist and PkgInfo).
+    # No Contents/Resources/empty.lproj: the DMG never shipped it.
     if(WIN32)
         install(FILES ../Gui/Resources/Images/natronProjectIcon_windows.ico
             DESTINATION "${NATRON_INSTALL_RESOURCESDIR}/pixmaps")

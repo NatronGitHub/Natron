@@ -104,7 +104,6 @@ if(WIN32)
 endif()
 if(APPLE)
     # Global/ProcInfo.cpp uses CoreFoundation; the OpenGL framework is glad's (and HostSupport's CGL backend's)
-    # (global.pri links these frameworks into every qmake target).
     target_link_libraries(NatronEngine PRIVATE "-framework CoreFoundation" "-framework OpenGL")
 endif()
 
