@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compare two Natron builds, e.g. the one built with qmake and the one built with CMake
-# (#1181), on macOS, Linux or Windows (MSYS2).
+# Compare two Natron builds, e.g. two packages of the same commit built on different machines
+# or with different options, on macOS, Linux or Windows (MSYS2).
 #
 #   tools/compare-builds.sh [-k] [-r] [-w WRAPPER] [-o OUTDIR] [-x REGEX]... TREE_A TREE_B
 #
