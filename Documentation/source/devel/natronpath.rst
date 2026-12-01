@@ -116,9 +116,11 @@ install PyPlugs).
 
 A startup script can add a directory with
 :func:`natron.appendToNatronPath(path)<NatronEngine.PyCoreApplication.appendToNatronPath>`.
-This adds the directory to the "PyPlugs search path" setting, which is saved in the Preferences,
-and to the Python path. Because Natron gathers the PyPlug files while it runs the startup scripts,
-the PyPlugs of a directory added this way are only registered the next time Natron starts.
+This adds the directory to the PyPlug search paths for this session, after all the other search
+paths: once the startup scripts have run, it is added to the Python path and its PyPlugs are loaded
+(its own ``init.py`` is not run). The directory is not saved in the Preferences. The directories
+that this function saved in Natron 2.5 and earlier stay in the "PyPlugs search path" preference:
+remove them there if they are no longer needed.
 
 OpenFX plug-ins have their own search paths, and they are set with the ``OFX_PLUGIN_PATH``
 environment variable (see :doc:`../_environment`) and in the *Plug-ins* tab of the Preferences.

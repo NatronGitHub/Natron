@@ -187,6 +187,12 @@ public:
     // Copy of the setting knob for faster access from OfxImage constructor
     bool pluginsUseInputImageCopyToRender;
 
+    // The directories added by natron.appendToNatronPath() (e.g. in init.py): searched for PyPlugs in this session
+    // only, after the "PyPlugs search path" of the preferences (#1271)
+    QStringList sessionPyPlugsPaths;
+    bool pyPlugsSearched = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
+    mutable QMutex sessionPyPlugsPathsMutex;
+
     // True if we can use OpenGL
     struct OpenGLRequirementsData
     {

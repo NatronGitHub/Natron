@@ -132,8 +132,18 @@ points to. This is equivalent to calling::
 
     :param path: :class:`str`
 
-Adds a new path to the Natron search paths. See :ref:`this section<natronPath>` for a detailed explanation
+Adds a new path to the Natron search paths, for this session, after all the other search paths
+(a PyPlug of the same module name in another search path is loaded instead). Called from
+``init.py`` or ``initGui.py``: once the startup scripts have run, the directory and its
+sub-directories are added to the Python path (``sys.path``), and its PyPlugs are loaded (its own
+``init.py`` is not run). Called later, e.g. from the Script Editor, it changes neither the Python
+path nor the loaded PyPlugs, and prints a warning. The path is not saved: to keep it, add it to the
+*PyPlugs search path* in the Preferences (Plug-ins tab). See :ref:`this section<natronPath>` for a detailed explanation
 of Natron search paths.
+
+.. versionchanged:: 2.6
+   The PyPlugs of the directory are loaded in the same session (they were only from the next start),
+   and the path is no longer saved in the Preferences.
 
 
 
