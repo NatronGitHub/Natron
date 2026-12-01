@@ -640,10 +640,11 @@ TEST(DeepGraphRender, RenderTimeIsLinear)
     if ( !canRunTest() ) {
         return;
     }
-    // Well below the limit of GraphDepthGuard, which is lower in debug builds (larger stack frames):
-    // the other tests render kChainLength filters, and a chain of 2000 filters rendered on macOS arm64.
-    const int shortLength = 50;
-    const int longLength = 24 * shortLength;
+    // Below the limit of GraphDepthGuard: a chain of 2000 filters rendered on macOS arm64. In unoptimized builds,
+    // whose stack frames are larger, the limit is about 600 filters and the chains are a third as long (as
+    // kChainLength): 1200 filters were "too deep" there (#2125).
+    const int longLength = 1200 / kStackFrameScale;
+    const int shortLength = longLength / 24;
     const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
 
     // the shortest of a few renders of a chain, each from empty caches. One chain at a time: the
