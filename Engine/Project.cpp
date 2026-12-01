@@ -2347,6 +2347,7 @@ Project::getProjectDefaultLayers() const
     std::list<ImagePlaneDesc> ret;
     std::list<std::vector<std::string> > table;
 
+    ++_imp->defaultLayersDecodeCount;
     _imp->defaultLayersList->decodeFromKnobTableFormat(encodedTable, &table);
     for (std::list<std::vector<std::string> >::iterator it = table.begin();
          it != table.end(); ++it) {
@@ -2402,6 +2403,12 @@ Project::getProjectDefaultLayers() const
     }
 
     return ret;
+}
+
+unsigned int
+Project::takeDefaultLayersDecodeCountForTesting() const
+{
+    return _imp->defaultLayersDecodeCount.exchange(0);
 }
 
 void

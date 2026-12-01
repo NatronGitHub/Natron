@@ -36,7 +36,10 @@
 #include "Engine/AppManager.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/Project.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -136,4 +139,90 @@ TEST(ProjectDefaultLayers, FollowTheParameter)
     // back to the value of before (the guard also does it if an ASSERT fails)
     knob->setValue( restore.value() );
     EXPECT_TRUE(project->getProjectDefaultLayers() == before);
+}
+
+// The layers are decoded once per value of the "Default Layers" parameter, not at each call: decoding at each call
+// made a parameter that refreshes the metadata of a long chain of nodes slow
+// (https://github.com/NatronGitHub/Natron/pull/2213). The decodes are counted, so the test can't flake on a loaded
+// machine as a timing could (https://github.com/NatronGitHub/Natron/issues/2215).
+TEST(ProjectDefaultLayers, DecodedOncePerValue)
+{
+    const int kCalls = 20;
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+    ASSERT_TRUE( bool(project) );
+    KnobLayersPtr knob = std::dynamic_pointer_cast<KnobLayers>( project->getKnobByName("defaultLayers") );
+    ASSERT_TRUE( bool(knob) );
+    const DefaultLayersRestore restore(knob);
+
+    // a value that no earlier call decoded
+    std::list<std::vector<std::string> > table;
+    std::vector<std::string> row(2);
+    row[0] = "NatronTestCountedLayer";
+    row[1] = "X Y";
+    table.push_back(row);
+    // each phase counts from before its change, so a decode done by the change itself is counted too
+    project->takeDefaultLayersDecodeCountForTesting();
+    knob->setTable(table);
+    for (int i = 0; i < kCalls; ++i) {
+        project->getProjectDefaultLayers();
+    }
+    EXPECT_EQ( 1u, project->takeDefaultLayersDecodeCountForTesting() ) << kCalls << " calls with the same value";
+
+    std::vector<std::string> channels;
+    channels.push_back("U");
+    channels.push_back("V");
+    project->addProjectDefaultLayer( ImagePlaneDesc("NatronTestAddedLayer", "NatronTestAddedLayer", "", channels) );
+    for (int i = 0; i < kCalls; ++i) {
+        project->getProjectDefaultLayers();
+    }
+    EXPECT_EQ( 1u, project->takeDefaultLayersDecodeCountForTesting() ) << "after addProjectDefaultLayer()";
+
+    row[0] = "NatronTestOtherLayer";
+    table.back() = row;
+    knob->setTable(table);
+    for (int i = 0; i < kCalls; ++i) {
+        project->getProjectDefaultLayers();
+    }
+    EXPECT_EQ( 1u, project->takeDefaultLayersDecodeCountForTesting() ) << "after setTable()";
+}
+
+// The path measured in https://github.com/NatronGitHub/Natron/pull/2213: one change of the Disable parameter of the
+// first node of a chain refreshes the metadata of all the nodes downstream, which ask for the default layers
+// several times each. They must be decoded at most once, whatever the length of the chain
+// (https://github.com/NatronGitHub/Natron/issues/2215). Grade nodes of openfx-misc, as in the measures; the test is
+// skipped without them.
+TEST(ProjectDefaultLayers, DecodedOnceAlongAChain)
+{
+    const char* const kGrade = "net.sf.openfx.GradePlugin";
+
+    if ( !NatronTest::requirePlugins({kGrade}, "openfx-misc") ) {
+        return;
+    }
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ASSERT_TRUE( bool(project) );
+    const int chainLengths[] = {10, 50};
+    for (int length : chainLengths) {
+        NatronTest::NodeScope nodes;
+        std::vector<NodePtr> chain;
+        for (int i = 0; i < length; ++i) {
+            NodePtr node = nodes.create(kGrade);
+            ASSERT_TRUE( bool(node) );
+            if ( !chain.empty() ) {
+                ASSERT_TRUE( node->connectInput(chain.back(), 0) );
+            }
+            chain.push_back(node);
+        }
+        KnobBoolPtr disabled = chain.front()->getDisabledKnob();
+        ASSERT_TRUE( bool(disabled) );
+
+        project->getProjectDefaultLayers(); // the value is decoded, if it was not yet
+        project->takeDefaultLayersDecodeCountForTesting();
+        disabled->setValue(true);
+        EXPECT_LE( project->takeDefaultLayersDecodeCountForTesting(), 1u ) << "Disable set on a chain of " << length << " nodes";
+        disabled->setValue(false);
+        EXPECT_LE( project->takeDefaultLayersDecodeCountForTesting(), 1u ) << "Disable unset on a chain of " << length << " nodes";
+    }
 }

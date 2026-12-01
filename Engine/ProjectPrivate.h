@@ -103,6 +103,9 @@ public:
     mutable std::string defaultLayersCacheKey;
     mutable std::list<ImagePlaneDesc> defaultLayersCache;
     mutable bool defaultLayersCacheValid = false;
+    // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
+    // Project::takeDefaultLayersDecodeCountForTesting()
+    mutable std::atomic<unsigned int> defaultLayersDecodeCount{0};
     KnobButtonPtr setupForStereoButton;
     KnobBoolPtr previewMode; //< auto or manual
     KnobChoicePtr colorSpace8u;

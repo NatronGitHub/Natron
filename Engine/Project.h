@@ -298,6 +298,12 @@ public:
     std::vector<std::string> getProjectDefaultLayerNames() const;
     std::list<ImagePlaneDesc> getProjectDefaultLayers() const;
 
+    /**
+     * @brief Tests only: the number of times getProjectDefaultLayers() decoded the "Default Layers" parameter
+     * since the last call; resets it to 0.
+     **/
+    unsigned int takeDefaultLayersDecodeCountForTesting() const;
+
     void addProjectDefaultLayer(const ImagePlaneDesc& comps);
 
     /**
