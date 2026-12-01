@@ -2339,7 +2339,8 @@ Project::getProjectDefaultLayers() const
     const std::string encodedTable = _imp->defaultLayersList->getValue();
     {
         QMutexLocker k(&_imp->defaultLayersCacheMutex);
-        if ( _imp->defaultLayersCacheValid && (_imp->defaultLayersCacheKey == encodedTable) ) {
+        // the initial entry is right too: the empty value decodes to no layers
+        if (_imp->defaultLayersCacheKey == encodedTable) {
             return _imp->defaultLayersCache;
         }
     }
@@ -2399,7 +2400,6 @@ Project::getProjectDefaultLayers() const
         QMutexLocker k(&_imp->defaultLayersCacheMutex);
         _imp->defaultLayersCacheKey = encodedTable;
         _imp->defaultLayersCache = ret;
-        _imp->defaultLayersCacheValid = true;
     }
 
     return ret;
