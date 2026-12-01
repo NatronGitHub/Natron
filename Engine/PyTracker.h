@@ -101,6 +101,9 @@ public:
 
     void stopTracking();
 
+    // Whether a tracking started by startTracking() (or by the buttons of the node) is not finished
+    bool isTracking() const;
+
 private:
 
     TrackerContextWPtr _ctx;

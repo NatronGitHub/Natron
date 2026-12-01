@@ -190,6 +190,10 @@ public:
 
     bool isCurrentlyTracking() const;
 
+    // Whether a tracking is running or was asked for and did not start yet: unlike isCurrentlyTracking(), it is true
+    // as soon as trackMarkers() returns
+    bool isTrackingQueuedOrActive() const;
+
     void quitTrackerThread_non_blocking();
 
     bool hasTrackerThreadQuit() const;

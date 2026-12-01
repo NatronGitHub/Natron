@@ -19,6 +19,7 @@ Functions
 - def :meth:`getSelectedTracks<NatronEngine.Tracker.getSelectedTracks>` ()
 - def :meth:`startTracking<NatronEngine.Tracker.startTracking>` (tracks, start, end, forward)
 - def :meth:`stopTracking<NatronEngine.Tracker.stopTracking>` ()
+- def :meth:`isTracking<NatronEngine.Tracker.isTracking>` ()
 
 .. _tracker.details:
 
@@ -72,7 +73,40 @@ Member functions description
     Start tracking the given *tracks* from *start* frame to *end* frame (*end* frame will
     not be tracked) in the direction given by *forward*.
     If *forward* is **False**, then *end* is expected to be lesser than *start*.
+    The tracking runs in the background: this function returns at once, and
+    :meth:`isTracking()<NatronEngine.Tracker.isTracking>` is True until the tracking ends.
 
 .. method:: Tracker.stopTracking()
 
     Stop any ongoing tracking for this Tracker.
+
+
+.. method:: Tracker.isTracking()
+
+    :rtype: :class:`bool`
+
+    Returns True while a tracking of this Tracker is not finished: from
+    :meth:`startTracking()<NatronEngine.Tracker.startTracking>` (also before the tracking
+    thread starts), or from one of the tracking buttons of the node, until the last frame is
+    tracked, all the tracks are lost, or :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>`
+    stops it. A :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>` right after
+    :meth:`startTracking()<NatronEngine.Tracker.startTracking>`, before the tracking thread has
+    started, does not stop it yet (`issue #2239 <https://github.com/NatronGitHub/Natron/issues/2239>`_).
+    When the node computes a transform from the tracks (its *Motion Type* is not *None*), the
+    solve runs on the main thread after the tracking: process the events, e.g. with
+    :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`, to get its result::
+
+        import time
+
+        tracker.startTracking(tracks, 1, 11, True)
+        deadline = time.time() + 600
+        while tracker.isTracking() and time.time() < deadline:
+            time.sleep(0.1)
+        if tracker.isTracking():
+            tracker.stopTracking()  # too long
+        app.waitForRenders()  # the transform solved from the tracks
+
+    In the GUI (the Script Editor, a callback), the interface does not respond while such a
+    loop waits: see :ref:`runTracking`.
+
+    .. versionadded:: 2.6
