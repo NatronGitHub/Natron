@@ -25,6 +25,7 @@
 
 #include "Global/Macros.h"
 
+#include <exception>
 #include <list>
 #include <string>
 #include <vector>
@@ -52,11 +53,47 @@ hasLayer(const std::list<ImagePlaneDesc>& layers,
 
     return false;
 }
+
+// Gives the "Default Layers" parameter of the project its value back when the test ends, also when an ASSERT
+// fails, so that the next tests, which share the project, see the default layers (E.19).
+class DefaultLayersRestore
+{
+public:
+    explicit DefaultLayersRestore(const KnobLayersPtr& knob)
+        : _knob(knob)
+        , _value( knob->getValue() )
+    {
+    }
+
+    DefaultLayersRestore(const DefaultLayersRestore&) = delete;
+    DefaultLayersRestore& operator=(const DefaultLayersRestore&) = delete;
+
+    // a destructor must not throw (C.36): a failure is reported as a test failure
+    ~DefaultLayersRestore()
+    {
+        try {
+            _knob->setValue(_value);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "restoring the default layers of the project: " << e.what();
+        }
+    }
+
+    // the value of the parameter when the guard was created
+    const std::string& value() const
+    {
+        return _value;
+    }
+
+private:
+    KnobLayersPtr _knob;
+    std::string _value;
+};
 } // namespace
 
 // Project::getProjectDefaultLayers() keeps the layers that it decoded from the "Default Layers" parameter of the
 // project (it is called several times per node when the layer menus of the nodes are refreshed). It must still follow
 // the parameter: a layer added by Project::addProjectDefaultLayer(), then a value given to the parameter itself.
+// https://github.com/NatronGitHub/Natron/pull/2213
 TEST(ProjectDefaultLayers, FollowTheParameter)
 {
     AppInstancePtr app = appPTR->getTopLevelInstance();
@@ -66,7 +103,7 @@ TEST(ProjectDefaultLayers, FollowTheParameter)
     ASSERT_TRUE( bool(project) );
     KnobLayersPtr knob = std::dynamic_pointer_cast<KnobLayers>( project->getKnobByName("defaultLayers") );
     ASSERT_TRUE( bool(knob) );
-    const std::string valueBefore = knob->getValue();
+    const DefaultLayersRestore restore(knob);
     const std::list<ImagePlaneDesc> before = project->getProjectDefaultLayers();
 
     EXPECT_FALSE( before.empty() );
@@ -96,7 +133,7 @@ TEST(ProjectDefaultLayers, FollowTheParameter)
     EXPECT_EQ( "NatronTestOnlyLayer", only.front().getPlaneID() );
     EXPECT_EQ( 3, only.front().getNumComponents() );
 
-    // back to the value of before, for the other tests
-    knob->setValue(valueBefore);
+    // back to the value of before (the guard also does it if an ASSERT fails)
+    knob->setValue( restore.value() );
     EXPECT_TRUE(project->getProjectDefaultLayers() == before);
 }
