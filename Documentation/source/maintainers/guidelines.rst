@@ -13,8 +13,8 @@ OpenFX repositories built with it: `openfx
 <https://github.com/NatronGitHub/openfx-gmic>`_. Unless a rule says otherwise,
 it applies to all of these repositories; `Differences between the
 repositories`_ lists the exceptions. Other chapters have the details:
-:doc:`contributing` (branches, tests, the CHANGELOG), :doc:`github-builds`
-(the CI and the packages) and :doc:`issue-triage`.
+:doc:`contributing` (branches, tests, the CHANGELOG) and :doc:`github-builds`
+(the CI and the packages).
 
 The project has a single maintainer, so most of these rules exist to save
 review time and CI runs, and to keep the release branches mergeable.
@@ -623,7 +623,11 @@ Issues
   with a minimal reproduction (openfx-gmic: a ``gmic`` command line).
   openfx-io drafts them first in an issue labelled ``upstream`` and
   ``prio:low``, and files nothing upstream before the 2.6 release.
-- See :doc:`issue-triage` for Natron's open issues.
+- **The labels are the triage:** Natron's open issues by priority are the
+  `prio:high <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Ahigh>`__,
+  `prio:normal <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Anormal>`__
+  and `prio:low <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Alow>`__
+  queries. :doc:`issue-triage` is an older snapshot, kept for its method.
 
 Tests
 -----
@@ -744,8 +748,9 @@ Differences between the repositories
    * - Merge method
      - Natron: squash for one issue, rebase for several (see `Pull
        requests`_). openfx-io: one commit per pull request (review fixes
-       squashed). openfx-arena: squash. openfx: upstream OpenFX is merged in
-       regularly, with a real merge commit.
+       squashed). openfx-arena: squash. openfx-gmic: squash for one issue,
+       rebase for several. openfx: upstream OpenFX is merged in regularly,
+       with a real merge commit.
    * - CHANGELOG
      - Every pull request has a ``### CHANGELOG`` section. Natron's collection
        also reads those of the plug-in repositories (see

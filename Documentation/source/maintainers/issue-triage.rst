@@ -5,18 +5,19 @@ Open Issue Triage
 
 This chapter categorizes and prioritizes the project's open issues on the
 `GitHub tracker <https://github.com/NatronGitHub/Natron/issues>`_ to help
-maintainers decide what to work on. It is a **snapshot** (271 open issues at the
-time of writing) and a *method*, not a live list — re-run the analysis
-periodically. Issue numbers link to GitHub.
+maintainers decide what to work on. It is a **snapshot** from July 2026 (271
+open issues at the time), kept for its *method*: it is not a live list, and it
+is not updated. Issue numbers link to GitHub.
 
 .. note::
 
    Snapshot generated in July 2026 against the ``NatronGitHub/Natron`` tracker.
    The absolute counts below will drift; the categories and prioritization
-   method are the durable part. Re-generate with the GitHub issues API plus
-   label aggregation (a few lines of Python) when you need fresh numbers.
+   method are the durable part.
    Many of the issues listed below have been closed since (marked "closed");
-   check an issue's state before working on it.
+   check an issue's state before working on it. Since 2026-11-24, the
+   current triage is the ``prio:`` and ``difficulty:`` labels of the open
+   issues (see :doc:`guidelines`, "Issues").
 
 How the tracker is labeled
 --------------------------
