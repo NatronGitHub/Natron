@@ -289,6 +289,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
 #define kTransformParamBlackOutside "black_outside"
+#define kTransformParamPrefilter "prefilter"
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"
 #define kTransformParamShutterOffset "shutterOffset"
@@ -418,6 +419,7 @@ public:
     KnobChoiceWPtr filter;
     KnobBoolWPtr clamp;
     KnobBoolWPtr blackOutside;
+    KnobBoolWPtr prefilter; // NULL if the Transform and CornerPin plug-ins don't have the parameter
     KnobDoubleWPtr motionBlur;
     KnobDoubleWPtr shutter;
     KnobChoiceWPtr shutterOffset;

@@ -223,6 +223,10 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushBlackOutsideParamLabel "Black Outside"
 #define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black"
 
+#define kRotoBrushPrefilterParam "clonePrefilter"
+#define kRotoBrushPrefilterParamLabel "Prefilter Downscaling"
+#define kRotoBrushPrefilterParamHint "When the clone transform scales the image down, filter it so that it doesn't alias."
+
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
 #define kFilterBox "Box"
@@ -766,6 +770,7 @@ public:
     KnobDoublePtr cloneCenter;
     KnobChoicePtr cloneFilter;
     KnobBoolPtr cloneBlackOutside;
+    KnobBoolPtr clonePrefilter;
     KnobChoicePtr sourceColor;
     KnobIntPtr timeOffset;
     KnobChoicePtr timeOffsetMode;
@@ -824,6 +829,7 @@ public:
         , cloneCenter()
         , cloneFilter()
         , cloneBlackOutside()
+        , clonePrefilter()
         , sourceColor()
         , timeOffset()
         , timeOffsetMode()
@@ -1163,6 +1169,14 @@ public:
         cloneBlackOutside->populate();
         cloneBlackOutside->setDefaultValue(true);
         knobs.push_back(cloneBlackOutside);
+
+        // On, as in the Transform plug-in (#2211)
+        clonePrefilter = std::make_shared<KnobBool>((KnobHolder*)NULL, tr(kRotoBrushPrefilterParamLabel), 1, true);
+        clonePrefilter->setName(kRotoBrushPrefilterParam);
+        clonePrefilter->setHintToolTip( tr(kRotoBrushPrefilterParamHint) );
+        clonePrefilter->populate();
+        clonePrefilter->setDefaultValue(true);
+        knobs.push_back(clonePrefilter);
 
         sourceColor = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushSourceColorLabel), 1, true);
         sourceColor->setName(kRotoBrushSourceColor);
@@ -1725,6 +1739,15 @@ public:
             knobs.push_back(blackOutside);
             cloneKnobs.push_back(blackOutside);
             cloneBlackOutsideKnob = blackOutside;
+
+            KnobBoolPtr prefilter = AppManager::createKnob<KnobBool>(effect.get(), tr(kRotoBrushPrefilterParamLabel), 1, true);
+            prefilter->setName(kRotoBrushPrefilterParam);
+            prefilter->setHintToolTip( tr(kRotoBrushPrefilterParamHint) );
+            prefilter->setDefaultValue(true);
+            prefilter->setDefaultAllDimensionsEnabled(false);
+            clonePage->addKnob(prefilter);
+            knobs.push_back(prefilter);
+            cloneKnobs.push_back(prefilter);
 
             KnobIntPtr timeOffset = AppManager::createKnob<KnobInt>(effect.get(), tr(kRotoBrushTimeOffsetParamLabel), 1, true);
             timeOffset->setName(kRotoBrushTimeOffsetParam);

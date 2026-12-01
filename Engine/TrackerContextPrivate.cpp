@@ -652,6 +652,13 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         KnobBoolPtr blackOutsideKnob = createDuplicateKnob<KnobBool>(kTransformParamBlackOutside, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         blackOutsideKnob->setSecret(true);
         blackOutside = blackOutsideKnob;
+        // Prefilter Downscaling (Transform 1.1 and CornerPin 2.1; older plug-ins don't have it), with the default of
+        // the plug-in (on): the internal nodes are not saved, so without it they would prefilter with no control (#2211)
+        if ( tNode->getKnobByName(kTransformParamPrefilter) && cNode && cNode->getKnobByName(kTransformParamPrefilter) ) {
+            KnobBoolPtr prefilterKnob = createDuplicateKnob<KnobBool>(kTransformParamPrefilter, tNode, effect, transformPage, KnobGroupPtr(), cNode);
+            prefilterKnob->setSecret(true);
+            prefilter = prefilterKnob;
+        }
         KnobDoublePtr motionBlurKnob = createDuplicateKnob<KnobDouble>(kTransformParamMotionBlur, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         motionBlurKnob->setSecret(true);
         motionBlur = motionBlurKnob;
@@ -1448,6 +1455,10 @@ TrackerContextPrivate::refreshVisibilityFromTransformTypeInternal(TrackerTransfo
     filter.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     clamp.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     blackOutside.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
+    KnobBoolPtr prefilterKnob = prefilter.lock();
+    if (prefilterKnob) {
+        prefilterKnob->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
+    }
 
     invertTransform.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     motionBlur.lock()->setSecret(motionType == eTrackerMotionTypeNone);

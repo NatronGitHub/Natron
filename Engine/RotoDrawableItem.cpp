@@ -81,6 +81,7 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
+#define kTransformParamPrefilter "prefilter" // Transform 1.1
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 
@@ -168,6 +169,18 @@ setRotoPluginNoClip(Node& rotoNode)
     }
 }
 
+// Copies the Prefilter Downscaling of a Clone or Reveal stroke to its Transform node (Transform 1.0 doesn't have it)
+static void
+copyClonePrefilter(KnobBool& clonePrefilter,
+                   Node& transformNode)
+{
+    KnobBoolPtr prefilter = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamPrefilter) );
+
+    if (prefilter) {
+        prefilter->clone(&clonePrefilter);
+    }
+}
+
 void
 RotoDrawableItem::createNodes(bool connectNodes)
 {
@@ -244,6 +257,8 @@ RotoDrawableItem::createNodes(bool connectNodes)
 
         if (type == eRotoStrokeTypeSolid) {
             setRotoPluginNoClip(*_imp->effectNode);
+        } else if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
+            copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
         }
 
         if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
@@ -663,6 +678,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             if (bo) {
                 bo->clone( _imp->cloneBlackOutside.get() );
             }
+        } else if (knob == _imp->clonePrefilter) {
+            copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
         }
     }
 
@@ -1023,6 +1040,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         if (bo) {
             bo->clone( _imp->cloneBlackOutside.get() );
         }
+        copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
 
         int offsetMode_i = _imp->timeOffsetMode->getValue();
         KnobIPtr offsetKnob;
