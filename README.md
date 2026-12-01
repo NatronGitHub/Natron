@@ -67,7 +67,7 @@ If you are willing to help, please contact the development team on the [pixls.us
 
 Natron 2.6 binaries are 64-bit only:
 
-- Windows 10 or later, 64-bit (x86-64).
+- Windows 10 or later, 64-bit (x86-64), and Windows 11 on Arm (ARM64, a preview; Windows 10 on Arm is untested).
 - macOS 14 (Sonoma) or later, on Apple Silicon (arm64) or Intel (x86-64).
 - Linux (x86-64 or aarch64) with glibc 2.34 or later, for example RHEL/Rocky Linux/AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later. The binaries are built on Rocky Linux 9, and use the system's C++ runtime, X11 and OpenGL libraries.
 

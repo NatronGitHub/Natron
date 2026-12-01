@@ -348,8 +348,10 @@ Where to start
 
 The project README grades starter tasks by difficulty. A reasonable on-ramp is:
 build Natron locally; fix a small, well-scoped bug labeled ``difficulty:easy``;
-then take on a ``difficulty:medium`` item. The :ref:`maint-issue-triage` chapter
-lists concrete good-first-issue candidates.
+then take on a ``difficulty:medium`` item. The open issues labelled
+`difficulty:easy
+<https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Adifficulty%3Aeasy>`__
+are the current good first issues.
 
 .. _maint-building-manual:
 
