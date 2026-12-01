@@ -1452,12 +1452,13 @@ TrackerContextPrivate::refreshVisibilityFromTransformTypeInternal(TrackerTransfo
     skewX.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     skewY.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     skewOrder.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    filter.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    clamp.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    blackOutside.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
+    // The filtering parameters drive both the internal Transform and CornerPin: shown in both modes
+    filter.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    clamp.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    blackOutside.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     KnobBoolPtr prefilterKnob = prefilter.lock();
     if (prefilterKnob) {
-        prefilterKnob->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
+        prefilterKnob->setSecret(motionType == eTrackerMotionTypeNone);
     }
 
     invertTransform.lock()->setSecret(motionType == eTrackerMotionTypeNone);
