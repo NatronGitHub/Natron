@@ -701,49 +701,49 @@ getTexPixel(int x,
     }
 }
 
-static bool
-copyAndSwap(const TextureRect& srcRect,
-            const TextureRect& dstRect,
-            std::size_t dstBytesCount,
-            ImageBitDepthEnum bitdepth,
-            unsigned char* srcBuf,
-            unsigned char** dstBuf)
+unsigned char*
+copyLastPaintTexture(const TextureRect& srcRect,
+                     const unsigned char* srcBuf,
+                     const TextureRect& dstRect,
+                     std::size_t dstBytesCount,
+                     ImageBitDepthEnum bitdepth)
 {
-    // Ensure it has the correct size, resize it if needed
-    if ( (srcRect.x1 == dstRect.x1) &&
-         ( srcRect.y1 == dstRect.y1) &&
-         ( srcRect.x2 == dstRect.x2) &&
-         ( srcRect.y2 == dstRect.y2) ) {
-        *dstBuf = srcBuf;
+    assert( dstRect.contains(srcRect) );
+    // malloc, not calloc: only the areas of dstRect outside srcRect are cleared (transparent black), below
+    unsigned char* dstBuf = (unsigned char*)malloc(dstBytesCount);
 
-        return false;
+    if (!dstBuf) {
+        return 0;
     }
 
-    // Use calloc so that newly allocated areas are already black and transparent
-    unsigned char* tmpBuf = (unsigned char*)calloc(dstBytesCount, 1);
-
-    if (!tmpBuf) {
-        *dstBuf = 0;
-
-        return true;
+    const std::size_t pixelSize = getSizeOfForBitDepth(bitdepth) * 4;
+    const std::size_t srcRowSize = srcRect.width() * pixelSize;
+    const std::size_t dstRowSize = dstRect.width() * pixelSize;
+    const std::size_t dstSize = dstRowSize * dstRect.height();
+    assert(dstSize <= dstBytesCount);
+    if (srcRect == dstRect) {
+        std::memcpy(dstBuf, srcBuf, dstSize);
+    } else {
+        const std::size_t leftSize = (srcRect.x1 - dstRect.x1) * pixelSize;
+        const std::size_t rightSize = dstRowSize - leftSize - srcRowSize;
+        unsigned char* dstRow = dstBuf;
+        const unsigned char* srcRow = srcBuf; // (srcRect.x1, srcRect.y1)
+        for (int y = dstRect.y1; y < dstRect.y2; ++y, dstRow += dstRowSize) {
+            if ( (y < srcRect.y1) || (y >= srcRect.y2) ) {
+                std::memset(dstRow, 0, dstRowSize);
+            } else {
+                std::memset(dstRow, 0, leftSize);
+                std::memcpy(dstRow + leftSize, srcRow, srcRowSize);
+                std::memset(dstRow + leftSize + srcRowSize, 0, rightSize);
+                srcRow += srcRowSize;
+            }
+        }
+    }
+    if (dstSize < dstBytesCount) {
+        std::memset(dstBuf + dstSize, 0, dstBytesCount - dstSize);
     }
 
-    std::size_t pixelDepth = getSizeOfForBitDepth(bitdepth);
-    unsigned char* dstPixels = getTexPixel(srcRect.x1, srcRect.y1, dstRect, pixelDepth, tmpBuf);
-    assert(dstPixels);
-    const unsigned char* srcPixels = getTexPixel(srcRect.x1, srcRect.y1, srcRect, pixelDepth, srcBuf);
-    assert(srcPixels);
-
-    std::size_t srcRowSize = srcRect.width() * 4 * pixelDepth;
-    std::size_t dstRowSize = dstRect.width() * 4 * pixelDepth;
-
-    for (int y = srcRect.y1; y < srcRect.y2;
-         ++y, srcPixels += srcRowSize, dstPixels += dstRowSize) {
-        std::memcpy(dstPixels, srcPixels, srcRowSize);
-    }
-    *dstBuf = tmpBuf;
-
-    return true;
+    return dstBuf;
 }
 
 ViewerInstance::ViewerRenderRetCode
@@ -1266,25 +1266,26 @@ canReuseLastPaintTexture(const UpdateViewerParams& last,
            rect.contains(last.tiles.front().rect);
 }
 
-void
-shareLastPaintTexture(const UpdateViewerParamsPtr& last,
-                      bool copied,
-                      UpdateViewerParams* params)
+bool
+allocatePaintTexture(const UpdateViewerParams* last,
+                     UpdateViewerParams* params,
+                     UpdateViewerParams::CachedTile* tile)
 {
-    assert(last && params);
-    if (copied) {
-        // its own copy (null if the allocation failed)
-        params->mustFreeRamBuffer = true;
-        params->ramBufferOwner.reset();
+    assert(params && tile);
+    // (the tiles of the params of a render that failed are cleared)
+    const bool reuse = last && (last->tiles.size() == 1) && last->tiles.front().ramBuffer &&
+                       canReuseLastPaintTexture(*last, *params, tile->rect);
+
+    params->mustFreeRamBuffer = true;
+    if (reuse) {
+        const UpdateViewerParams::CachedTile& lastTile = last->tiles.front();
+        tile->ramBuffer = copyLastPaintTexture(lastTile.rect, lastTile.ramBuffer, tile->rect, tile->bytesCount, params->depth);
     } else {
-        // the buffer of last: keep the params that allocated it (last, or its owner, so that owners don't chain)
-        params->mustFreeRamBuffer = false;
-        if (last->ramBufferOwner) {
-            params->ramBufferOwner = last->ramBufferOwner;
-        } else {
-            params->ramBufferOwner = last;
-        }
+        // calloc: the texture parts that the image does not cover stay transparent black (#2143)
+        tile->ramBuffer = (unsigned char*)calloc(tile->bytesCount, 1);
     }
+
+    return reuse;
 }
 
 ViewerInstance::ViewerRenderRetCode
@@ -1650,57 +1651,33 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
             }
             // If we are actively painting, re-use the last texture instead of re-drawing everything
             else if (rotoPaintNode) {
-                /*
-                   Check if we have a last valid texture and re-use the old texture only if the new texture is at least as big
-                   as the old texture.
-                 */
-                QMutexLocker k(&_imp->lastRenderParamsMutex);
-                assert(!_imp->lastRenderParams[updateParams->textureIndex] || _imp->lastRenderParams[updateParams->textureIndex]->tiles.size() == 1);
-
-
-                const bool canUseOldTex = _imp->lastRenderParams[updateParams->textureIndex] &&
-                                          canReuseLastPaintTexture(*_imp->lastRenderParams[updateParams->textureIndex], *updateParams, tile.rect);
-
-                if (!canUseOldTex) {
-                    //The old texture did not exist or was not usable, just make a new buffer
-                    updateParams->mustFreeRamBuffer = true;
-                    // calloc: the texture parts that the image does not cover stay transparent black (#2143)
-                    tile.ramBuffer = (unsigned char*)calloc(tile.bytesCount, 1);
-                    if (!tile.ramBuffer) {
-                        k.unlock(); // the dialog waits for the user
-                        return textureAllocationFailed(tile.bytesCount);
-                    }
-                    unCachedTiles.push_back(tile);
-                } else {
+                // The params of the last render, under the lock (the main thread resets them at the end of a stroke,
+                // clearLastRenderedImage()), but the texture is copied after: it may be large (#2209).
+                UpdateViewerParamsPtr last;
+                {
+                    QMutexLocker k(&_imp->lastRenderParamsMutex);
+                    last = _imp->lastRenderParams[updateParams->textureIndex];
+                }
+                // its own buffer, which it frees: the main thread may still be uploading the buffer of the last render
+                // to the GPU while this render draws into its own (it drew into the same buffer, a torn frame, #2209)
+                const bool reused = allocatePaintTexture(last.get(), updateParams.get(), &tile);
+                if (!tile.ramBuffer) {
+                    return textureAllocationFailed(tile.bytesCount);
+                }
+                if (reused) {
                     //Overwrite the RoI to only the last portion rendered
                     RectD lastPaintBbox = getApp()->getLastPaintStrokeBbox();
 
                     lastPaintBboxPixel = lastPaintBbox.toPixelEnclosing(updateParams->mipmapLevel, par);
-
-
-                    //The last buffer must be valid
-                    const UpdateViewerParams::CachedTile& lastTile = _imp->lastRenderParams[updateParams->textureIndex]->tiles.front();
-                    assert(lastTile.ramBuffer);
-                    tile.ramBuffer =  0;
-
-                    //If the old buffer size is the same as the requested texture size, this function does nothing
-                    //otherwise it allocates a new buffer and copies the content of the old one.
-                    const bool copied = copyAndSwap(lastTile.rect, tile.rect, tile.bytesCount, updateParams->depth, lastTile.ramBuffer, &tile.ramBuffer);
-
-                    //The new params share the old buffer or own the copy: the buffer is freed with the last params
-                    //that use it (it was leaked at the end of each stroke, #2188)
-                    shareLastPaintTexture(_imp->lastRenderParams[updateParams->textureIndex], copied, updateParams.get());
-                    _imp->lastRenderParams[updateParams->textureIndex].reset();
-
-                    //Allocation may have failed
-                    if (!tile.ramBuffer) {
-                        k.unlock(); // the dialog waits for the user
-                        return textureAllocationFailed(tile.bytesCount);
-                    }
-
-                    unCachedTiles.push_back(tile);
                 }
-                _imp->lastRenderParams[updateParams->textureIndex] = updateParams;
+                unCachedTiles.push_back(tile);
+                {
+                    QMutexLocker k(&_imp->lastRenderParamsMutex);
+                    // unless the stroke ended meanwhile (clearLastRenderedImage())
+                    if (_imp->lastRenderParams[updateParams->textureIndex] == last) {
+                        _imp->lastRenderParams[updateParams->textureIndex] = updateParams;
+                    }
+                }
             }
             // Make a new buffer that will be freed when the params get destroyed
             else {
