@@ -235,8 +235,8 @@ private:
     virtual void run() OVERRIDE FINAL;
 
     /**
-     * @brief Reads a message that the main process wrote to the input pipe. Called by run().
-     * @returns True if the input channel should close (the render was aborted). Throws on an unknown message.
+     * @brief Reads the messages that the main process wrote to the input pipe (every complete line). Called by run().
+     * @returns True if the input channel should close (the render was aborted). An unknown message is logged and ignored.
      **/
     bool onInputChannelMessageReceived();
 

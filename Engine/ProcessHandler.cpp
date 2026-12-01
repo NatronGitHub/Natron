@@ -370,20 +370,25 @@ ProcessInputChannel::sendPendingOutput()
 bool
 ProcessInputChannel::onInputChannelMessageReceived()
 {
-    QString str = QString::fromUtf8( _backgroundInputPipe->readLine() );
+    // every complete line: several messages may arrive at once
+    while ( _backgroundInputPipe->canReadLine() ) {
+        QString str = QString::fromUtf8( _backgroundInputPipe->readLine() );
 
-    while ( str.endsWith( QChar::fromLatin1('\n') ) ) {
-        str.chop(1);
-    }
-    if ( str.startsWith( QString::fromUtf8(kAbortRenderingStringShort) ) ) {
-        qDebug() << "Aborting render!";
-        appPTR->abortAnyProcessing();
+        while ( str.endsWith( QChar::fromLatin1('\n') ) ) {
+            str.chop(1);
+        }
+        if ( str.startsWith( QString::fromUtf8(kAbortRenderingStringShort) ) ) {
+            qDebug() << "Aborting render!";
+            appPTR->abortAnyProcessing();
 
-        return true;
-    } else {
-        std::cerr << "Error: Unable to interpret message: " << str.toStdString() << std::endl;
-        throw std::runtime_error("ProcessInputChannel::onInputChannelMessageReceived() received erroneous message");
+            return true;
+        }
+        // the main process only sends the abort message: an unknown one must not terminate the render (#2095)
+        std::cerr << "Warning: ignoring an unknown message on the input pipe of the background process: "
+                  << str.toStdString() << std::endl;
     }
+
+    return false;
 }
 
 void
@@ -411,7 +416,9 @@ ProcessInputChannel::run()
                 qDebug() << "Background process now closing the input channel...";
                 listening = false;
             } else if (_backgroundInputPipe->state() != QLocalSocket::ConnectedState) {
-                // the main process closed the pipe: waitForReadyRead() would return at once, wait for the output
+                // the main process closed the pipe: waitForReadyRead() would return at once, wait for the output.
+                // The lines it wrote before closing it are still read (e.g. an abort sent just before).
+                onInputChannelMessageReceived();
                 listening = false;
             }
         } else {
