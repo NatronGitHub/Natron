@@ -31,6 +31,17 @@ def check_font(size, family, what):
         check(info.pointSize() == size, "%s: %s has a %d pt font, not %d" % (what, name, info.pointSize(), size))
         if family is not None:
             check(info.family() == family, "%s: the font of %s is %r, not %r" % (what, name, info.family(), family))
+        # a tab is 4 spaces of the font of the text, not of the interface
+        check_close(w.tabStopDistance(), 4 * QtGui.QFontMetricsF(w.font()).horizontalAdvance(" "), 0.01,
+                    "%s: the tab width of %s" % (what, name))
+        if name == "Natron::InputScriptTextEdit":
+            # the line-number gutter is as wide as the numbers in the font of the text (InputScriptTextEdit::getLineNumberAreaWidth())
+            gutters = [c for c in w.children() if c.objectName() == "LineNumberWidget"]
+            check(len(gutters) == 1, "%s: %d line-number gutters" % (what, len(gutters)))
+            digits = len(str(max(1, w.blockCount())))
+            expected = 3 + QtGui.QFontMetrics(w.font()).horizontalAdvance("9") * digits
+            check(gutters[0].width() == expected,
+                  "%s: the line-number gutter is %d pixels wide, not %d" % (what, gutters[0].width(), expected))
 
 
 def available(family):

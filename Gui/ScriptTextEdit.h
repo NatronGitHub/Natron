@@ -100,6 +100,7 @@ private:
     virtual void dragEnterEvent(QDragEnterEvent* e) OVERRIDE FINAL;
     virtual void dropEvent(QDropEvent* e) OVERRIDE FINAL;
     virtual void resizeEvent(QResizeEvent *event) OVERRIDE FINAL;
+    virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
     virtual void dragMoveEvent(QDragMoveEvent* e) OVERRIDE FINAL;
     virtual void enterEvent(QtCompat::QEnterEvent* e) OVERRIDE FINAL;
     virtual void leaveEvent(QEvent* e) OVERRIDE FINAL;
@@ -121,6 +122,8 @@ public:
         , codeEditor(editor)
     {
         codeEditor = editor;
+        // no Q_OBJECT: the GUI tests find the gutter by its name
+        setObjectName( QString::fromUtf8("LineNumberWidget") );
     }
 
     virtual QSize sizeHint() const OVERRIDE FINAL
@@ -160,6 +163,7 @@ private:
 
     virtual void showEvent(QShowEvent* e) OVERRIDE FINAL;
     virtual void scrollContentsBy(int dx, int dy) OVERRIDE FINAL;
+    virtual void changeEvent(QEvent* e) OVERRIDE FINAL;
 };
 
 NATRON_NAMESPACE_EXIT

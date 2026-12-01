@@ -33,6 +33,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QPainter>
+#include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QMimeData>
 CLANG_DIAG_ON(deprecated)
@@ -312,6 +313,20 @@ PySyntaxHighlighterPrivate::reload()
     initializeRules();
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// A tab is 4 spaces of the font of the text area. Set again on each QEvent::FontChange, since the font can
+// change after the text area is created (the stylesheets, ScriptEditor::reloadFont()).
+// QPlainTextEdit and QTextEdit have no common base with setTabStopDistance().
+template <typename TextEdit>
+void
+setTabWidthFromFont(TextEdit* edit)
+{
+    edit->setTabStopDistance( 4 * QFontMetricsF( edit->font() ).horizontalAdvance( QLatin1Char(' ') ) );
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 InputScriptTextEdit::InputScriptTextEdit(Gui* gui,
                                          QWidget* parent)
     : QPlainTextEdit(parent)
@@ -324,6 +339,7 @@ InputScriptTextEdit::InputScriptTextEdit(Gui* gui,
 
     _highlighter = new PySyntaxHighlighter( document() );
     setPlainText(QString::fromUtf8(""));
+    setTabWidthFromFont(this);
 }
 
 void
@@ -362,9 +378,25 @@ InputScriptTextEdit::resizeEvent(QResizeEvent *e)
 }
 
 void
+InputScriptTextEdit::changeEvent(QEvent* e)
+{
+    QPlainTextEdit::changeEvent(e);
+    if (e->type() == QEvent::FontChange) {
+        setTabWidthFromFont(this);
+        // the width of the line numbers depends on the font, also while the editor is hidden
+        updateLineNumberAreaWidth(0);
+    }
+}
+
+void
 InputScriptTextEdit::updateLineNumberAreaWidth(int /* newBlockCount */)
 {
-    setViewportMargins(getLineNumberAreaWidth(), 0, 0, 0);
+    const int width = getLineNumberAreaWidth();
+
+    setViewportMargins(width, 0, 0, 0);
+    // also after a change of the font, which changes no size of the editor (so no resizeEvent())
+    const QRect cr = contentsRect();
+    _lineNumber->setGeometry( QRect( cr.left(), cr.top(), width, cr.height() ) );
 }
 
 void
@@ -526,6 +558,16 @@ InputScriptTextEdit::leaveEvent(QEvent* /*e*/)
 OutputScriptTextEdit::OutputScriptTextEdit(QWidget* parent)
     : QTextEdit(parent)
 {
+    setTabWidthFromFont(this);
+}
+
+void
+OutputScriptTextEdit::changeEvent(QEvent* e)
+{
+    QTextEdit::changeEvent(e);
+    if (e->type() == QEvent::FontChange) {
+        setTabWidthFromFont(this);
+    }
 }
 
 OutputScriptTextEdit::~OutputScriptTextEdit()
