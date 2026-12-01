@@ -223,6 +223,15 @@ Tracker::stopTracking()
     ctx->abortTracking();
 }
 
+bool
+Tracker::isTracking() const
+{
+    TrackerContextPtr ctx = getInternalContext();
+
+    // from startTracking(): the tracking thread may not have started yet (isCurrentlyTracking() is false then)
+    return ctx && ctx->isTrackingQueuedOrActive();
+}
+
 void
 Tracker::getAllTracks(std::list<Track*>* tracks) const
 {

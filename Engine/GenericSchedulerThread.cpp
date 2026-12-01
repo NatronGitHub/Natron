@@ -325,6 +325,16 @@ GenericSchedulerThread::getThreadState() const
 }
 
 bool
+GenericSchedulerThread::hasTaskQueuedOrActive() const
+{
+    // the lock order of startTask() and run(); the thread state is set while enqueuedTasksMutex is held
+    QMutexLocker k1(&_imp->enqueuedTasksMutex);
+    QMutexLocker k2(&_imp->abortRequestedMutex);
+
+    return !_imp->enqueuedTasks.empty() || !_imp->queuedTaskWhileProcessingAbort.empty() || isWorking();
+}
+
+bool
 GenericSchedulerThread::abortThreadedTask(bool keepOldestRender)
 {
     if ( !isRunning() ) {
@@ -500,11 +510,11 @@ GenericSchedulerThread::run()
                         break;
                     }
                 }
-            }
-            {
+                // Active before the task leaves the queue (enqueuedTasksMutex is held), so that hasTaskQueuedOrActive()
+                // never sees an idle thread with an empty queue while a task is starting
                 _imp->setThreadState(eThreadStateActive);
-                Q_EMIT stateChanged( (int)state );
             }
+            Q_EMIT stateChanged( (int)state );
             
             
             if ( args && !args->isNull() ) {

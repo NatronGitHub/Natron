@@ -191,6 +191,12 @@ public:
     }
 
     /**
+     * @brief Returns true if the scheduler is working, or has a task that it did not start yet. Unlike isWorking(), it
+     * is true as soon as startTask() returns true, until the tasks are done or aborted.
+     **/
+    bool hasTaskQueuedOrActive() const;
+
+    /**
      * @brief Requests the thread to execute the given task. Inherit GenericThreadStartArgs to customize the action.
      * The task is what will be passed to threadLoopOnce().
      * @returns true if the task could be enqueued, false otherwise.

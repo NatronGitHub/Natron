@@ -615,3 +615,43 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
         }
     }
 }
+
+// Tracker.isTracking() in Python is True from startTracking(), also before the tracking thread starts (when
+// TrackerContext::isCurrentlyTracking() is still false), until the tracking ends: a script can wait for the end of a
+// tracking (#1256)
+TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    ASSERT_TRUE( _tracker->connectInput(checkerBoard, 0) );
+    // a corner of the checkerboard (64x64 boxes)
+    KnobDoublePtr center = _track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+
+    const std::string script =
+        "import time\n"
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
+        "tracker.startTracking(tracker.getAllTracks(), 1, 4, True)\n"
+        "started = tracker.isTracking()\n"
+        "deadline = time.time() + 60\n"
+        "while tracker.isTracking() and time.time() < deadline:\n"
+        "    time.sleep(0.01)\n"
+        "ended = not tracker.isTracking()\n"
+        "del tracker\n"
+        "assert started, 'isTracking() is False right after startTracking()'\n"
+        "assert ended, 'the tracking did not end'\n"
+        "del started, ended, deadline\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    // frames 2 and 3 tracked (the end frame is not), plus the keyframe at frame 1
+    EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "isTracking() was False before the end of the tracking";
+    EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
+    // the events posted by the tracking
+    QCoreApplication::processEvents();
+}

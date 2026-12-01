@@ -532,6 +532,12 @@ TrackerContext::isCurrentlyTracking() const
     return _imp->scheduler.isWorking();
 }
 
+bool
+TrackerContext::isTrackingQueuedOrActive() const
+{
+    return _imp->scheduler.hasTaskQueuedOrActive();
+}
+
 void
 TrackerContext::abortTracking()
 {
