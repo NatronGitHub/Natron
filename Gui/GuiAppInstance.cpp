@@ -30,6 +30,10 @@
 #include <sstream> // stringstream
 
 #include <QDir>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QStringList>
 #include <QSettings>
 #include <QMutex>
 #include <QCoreApplication>
@@ -43,6 +47,7 @@
 #include "Engine/Image.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeGroupSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/ProcessHandler.h"
@@ -1322,6 +1327,68 @@ GuiAppInstance::loadProject(const std::string& filename,
                             const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     return _imp->_gui->openProject(filename, missingPluginsAction);
+}
+
+MissingPluginsActionEnum
+GuiAppInstance::chooseMissingPluginsAction(const QString& projectFile,
+                                           const std::list<MissingPluginNode>& nodes,
+                                           bool* listShown)
+{
+    *listShown = false;
+    // as in background mode, the command line may say
+    if ( const std::optional<MissingPluginsActionEnum> action = appPTR->getMissingPluginsAction() ) {
+        return *action;
+    }
+    const QString title = tr("Missing plug-ins");
+    const QString text = tr("%1 has nodes whose plug-in is missing or unsupported on this machine:")
+                         .arg( QFileInfo(projectFile).fileName() );
+    const QString list = MissingPluginNode::describe(nodes);
+    const QString question = tr("Use placeholder nodes, which keep their parameters and connections so that saving the project keeps them, "
+                                "but cannot render? Or delete these nodes, and load the rest of the project? Cancel does not load the project.");
+    if ( appPTR->isDialogsDisabled() || !_imp->_gui ) {
+        // --no-dialogs: Cancel, which loses nothing (the load error lists the nodes again)
+        Dialogs::printDismissedDialog( title.toStdString(), ( text + QLatin1Char('\n') + list + QLatin1Char('\n') + question ).toStdString() );
+
+        return eMissingPluginsActionFail;
+    }
+    appPTR->hideSplashScreen();
+    // at most kShownNodes nodes in the text, so that the dialog fits on the screen; all of them in the details
+    const int kShownNodes = 10;
+    QStringList lines = list.split( QLatin1Char('\n') );
+    if (lines.size() > kShownNodes) {
+        const int more = lines.size() - kShownNodes;
+        lines = lines.mid(0, kShownNodes);
+        lines.push_back( tr("and %1 more (see the details)").arg(more) );
+    }
+    QMessageBox box(QMessageBox::Warning, title, text + QString::fromUtf8("\n\n") + lines.join( QLatin1Char('\n') ) + QString::fromUtf8("\n\n") + question,
+                    QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, _imp->_gui);
+    if ( (int)nodes.size() > kShownNodes ) {
+        box.setDetailedText(list);
+    }
+    box.button(QMessageBox::Yes)->setText( tr("Use Placeholders") );
+    box.button(QMessageBox::No)->setText( tr("Delete Nodes") );
+    box.setDefaultButton(QMessageBox::Yes);
+    box.setEscapeButton(QMessageBox::Cancel);
+    {
+        QMutexLocker l(&_imp->_showingDialogMutex);
+        ++_imp->_showingDialog;
+    }
+    const int ret = box.exec();
+    {
+        QMutexLocker l(&_imp->_showingDialogMutex);
+        --_imp->_showingDialog;
+    }
+    switch (ret) {
+    case QMessageBox::Yes:
+        return eMissingPluginsActionPlaceholder;
+    case QMessageBox::No:
+        return eMissingPluginsActionDelete;
+    default:
+        // Cancel: the user saw the list, the load fails without another dialog
+        *listShown = true;
+
+        return eMissingPluginsActionFail;
+    }
 }
 
 ///Close the current project but keep the window

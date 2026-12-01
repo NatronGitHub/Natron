@@ -348,7 +348,7 @@ CLArgs::printUsage(const std::string& programName)
         "    \"delete\" (they are deleted, the rest of the project is loaded) and\n"
         "    \"placeholder\" (each one is a placeholder node, which keeps its\n"
         "    parameters so that saving the project keeps them, and fails to\n"
-        "    render).\n"
+        "    render). Without it, %1 (with a GUI) asks.\n"
         "  --test <Python script path>\n"
         "    Run a GUI test script (see the Developers Guide, \"Testing Natron's GUI\n"
         "    from scripts\"), then quit.\n"

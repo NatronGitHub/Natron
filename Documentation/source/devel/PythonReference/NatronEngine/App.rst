@@ -724,8 +724,8 @@ inform the user of various information, warnings or errors.
     or unsupported on this machine: fail (the load fails, and the error lists them), delete them,
     or replace each one with a placeholder node (see
     :attr:`Natron.MissingPluginsActionEnum<NatronEngine.Natron.MissingPluginsActionEnum>`).
-    Without it, the :option:`--missing-plugins` option of the command line says, and the load
-    fails if it wasn't given.
+    Without it, the :option:`--missing-plugins` option of the command line says; if it wasn't
+    given, the load fails in background mode, and Natron asks with a dialog in GUI mode.
 
     .. versionchanged:: 2.6
        The *missingPlugins* argument. Before, such a project was loaded without these nodes.
