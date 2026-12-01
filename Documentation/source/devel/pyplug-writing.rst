@@ -234,6 +234,21 @@ Expressions are evaluated where they are needed, also during the render, while a
 called when a parameter changes, in the main thread, and not when only the current frame changes
 (see :ref:`paramExpr` and :ref:`callbacks`).
 
+**Bytes parameters.** An OpenFX plug-in may keep data of its own, which is not text, in a Bytes
+parameter (OpenFX 1.5): it has no user interface and can't be animated. A PyPlug can read and set
+the Bytes parameters of the nodes inside its group, as Python ``bytes``, e.g. to copy the data of
+one node to another::
+
+    data = group.getNode("MyEffect1").getParam("data").getValue()  # bytes
+    group.getNode("MyEffect2").getParam("data").setValue(data)
+
+Only plug-ins create Bytes parameters: there is no ``createBytesParam()``, so the group can't
+have a Bytes parameter of its own. When the group is exported, the value of a Bytes parameter
+that was changed is written in hexadecimal (``param.setValue(bytes.fromhex("..."))``). If the
+Bytes values of the exported file add up to more than about 256 MB, the ones that don't fit are
+left out (the script gets a comment in their place), and Natron prints a warning in the terminal.
+See :doc:`BytesParam<PythonReference/NatronEngine/BytesParam>`.
+
 .. _pyplugWriting-ext:
 
 Exported PyPlugs and the Ext.py file
@@ -541,6 +556,25 @@ Errors in ``createInstance()`` are printed in the terminal, or shown in a dialog
 interface. Errors in callbacks are printed in the Script Editor. Set ``NATRON_PLUGIN_PATH`` to the
 directory of the PyPlug to test it without installing it (see :ref:`natronPath`).
 
+To run such a check automatically, e.g. before distributing a new version of the PyPlug, end the
+script with :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>`: the Python prompt is
+then not opened, and NatronRenderer exits with *status*, 0 if the check passed::
+
+    # checkMyEffect.py, run with: NatronRenderer -t checkMyEffect.py; echo $?
+    # (in cmd.exe, run "NatronRenderer -t checkMyEffect.py", then "echo %ERRORLEVEL%" on its own line)
+    from NatronEngine import natron
+    status = 1
+    try:
+        node = natron.getInstance(0).createNode("org.mystudio.MyEffect")
+        if node is not None and len(node.getChildren()) > 0:
+            status = 0
+    finally:
+        natron.quit(status)
+
+To check the parts of the PyPlug that need the user interface (its dialogs, its panel, its viewer
+functions), run a script with Natron itself, with the :option:`--no-dialogs` option, so that no
+message or question blocks the script: see :ref:`guiTesting`.
+
 .. _pyplugWriting-pitfalls:
 
 Pitfalls
@@ -588,6 +622,27 @@ These mistakes are the most frequent ones, and most of them fail without any mes
     value at another frame. For a value that changes with the frame, use an expression. Frames are
     rendered in parallel, in any order: don't keep anything from one frame to the next in Python
     variables.
+
+**Callbacks must not wait for the event loop.**
+    A button or param changed callback runs in the main thread: while it runs, the user interface
+    is frozen, and nothing else happens. Don't make it wait for something:
+
+    - a loop of ``time.sleep()`` freezes the user interface, and what it waits for (a render, a
+      redraw) never comes, since Natron can't run until the callback returns;
+    - an event loop of your own (``QEventLoop.exec_()``) holds back
+      :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` until it ends, as a modal dialog
+      does;
+    - a loop of PySide's ``QCoreApplication.processEvents()`` lets Natron run, but it doesn't know
+      about the loop: the project may be closed in the middle of it (after ``natron.quit()``, or
+      when the user closes the main window), and the callback then goes on with nodes that are
+      gone.
+
+    To wait for a render, call
+    :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`; to do something later, return
+    from the callback and use a timer (``QtCore.QTimer.singleShot()``). Natron's own dialogs and
+    :doc:`PyModalDialog<PythonReference/NatronGui/PyModalDialog>` are safe. Make
+    ``natron.quit()`` the last call of the callback: in the user interface, it returns at once, and
+    the project is closed once the callback has returned.
 
 **A PyPlug doesn't process pixels in Python.**
     A PyPlug only builds a graph of existing nodes. For an effect that no node does, use, inside
