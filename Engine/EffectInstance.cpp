@@ -185,10 +185,6 @@ static void removeFromLayersList(const std::list<ImagePlaneDesc>& toRemove,
 const std::vector<std::string>&
 EffectInstance::getUserPlanes() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
-    assert(tls);
-    tls->userPlaneStrings.clear();
-
     std::list<ImagePlaneDesc> projectLayers = getApp()->getProject()->getProjectDefaultLayers();
 
 
@@ -196,11 +192,21 @@ EffectInstance::getUserPlanes() const
     getNode()->getUserCreatedComponents(&userCreatedLayers);
     mergeLayersList(userCreatedLayers, &projectLayers);
 
-
+    std::vector<std::string> planes;
+    planes.reserve( projectLayers.size() );
     for (std::list<ImagePlaneDesc>::iterator it = projectLayers.begin(); it != projectLayers.end(); ++it) {
-        std::string ofxPlane = ImagePlaneDesc::mapPlaneToOFXPlaneString(*it);
-        tls->userPlaneStrings.push_back(ofxPlane);
+        planes.push_back( ImagePlaneDesc::mapPlaneToOFXPlaneString(*it) );
     }
+
+    // The values of kNatronOfxExtraCreatedPlanes point into these strings: replace them only when the planes changed,
+    // so that the strings a plug-in got from an earlier read stay valid when it reads the property again (#2030).
+    // They are per thread, so another thread never replaces them under a plug-in that reads them.
+    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    assert(tls);
+    if (tls->userPlaneStrings != planes) {
+        tls->userPlaneStrings.swap(planes);
+    }
+
     return tls->userPlaneStrings;
 }
 
