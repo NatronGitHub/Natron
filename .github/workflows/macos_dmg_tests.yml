@@ -5,7 +5,8 @@ name: macOS DMG tests
 # is no MacPorts and no SDK), and tools/tart/run-natron-tests.sh runs the whole suite against the
 # copied app, with the known failures of Natron-Tests (an unexpected pass fails the job), as
 # tools/tart/natron-test.sh does in a tart VM. Called by macos_dmg.yml (the DMG it builds, for
-# macos_x86_64.yml on the latest Intel runner and macos_arm64.yml on the latest arm64 runner) and
+# macos_x86_64.yml on the latest Intel runner and macos_arm64.yml on the latest arm64 runner),
+# macos_arm64.yml and macos_x86_64.yml (that DMG on macOS 15, with the name suffix -macos15), and
 # macos_arm64.yml (a DMG given to it, e.g. one built with tools/tart), with the DMG as an artifact
 # of the calling run. The results are kept as an artifact for 14 days.
 on:
@@ -23,6 +24,10 @@ on:
         description: 'The name of the artifact with the test results'
         type: string
         required: true
+      name_suffix:
+        description: 'Appended to the DMG name in the names of the result files (<dmg><suffix>-tests.txt, ...), e.g. -macos15, so that they do not collide with those of another runner'
+        type: string
+        default: ''
       natron_tests_ref:
         description: 'The Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with'
         type: string
@@ -61,9 +66,10 @@ jobs:
           [ ${#dmgs[@]} = 1 ] || { echo "::error::artifact $ARTIFACT: ${#dmgs[@]} DMG files, not 1"; ls -l "$RUNNER_TEMP/dmg"; exit 1; }
           ls -l "${dmgs[0]}"
           echo "DMG=${dmgs[0]}" >> "$GITHUB_ENV"
-          echo "DMG_NAME=$(basename "${dmgs[0]%.dmg}")" >> "$GITHUB_ENV"
+          echo "DMG_NAME=$(basename "${dmgs[0]%.dmg}")$NAME_SUFFIX" >> "$GITHUB_ENV"
         env:
           ARTIFACT: ${{ inputs.artifact }}
+          NAME_SUFFIX: ${{ inputs.name_suffix }}
 
       - name: Check the DMG and the runner
         run: |

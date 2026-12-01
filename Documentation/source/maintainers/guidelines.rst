@@ -237,6 +237,11 @@ The workflows are described in :doc:`github-builds`; the rules are:
   its first build step (within 2 minutes of starting). A job cancelled because
   a newer run superseded it (``concurrency``) doesn't count: judge the newer
   run. A job that ran and failed is red.
+- **In the package workflows (weekly, on demand, pre-release tags), the macOS
+  DMGs are also tested on macOS 15,** besides the latest runner: that test
+  blocks publishing when it runs and fails (known failures excepted), but not
+  when it gets no runner (none assigned after 2.5 to 3 hours, or the job
+  ended without one).
 - **Test locally before every push, but only what the change affects:** build
   the changed targets and run the tests that cover the changed code (and,
   where CI lacks them, the GUI tests, plug-ins or Natron-Tests it touches);
@@ -877,3 +882,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
        platform and architecture always (it replaced "kept at least 14
        days"). The plug-in repositories reuse Natron's SDKs. One shared
        script in Natron, called through a pinned reusable workflow.
+   * - 2026-12-01
+     - The macOS DMGs are also tested on macOS 15, in every run that builds
+       them: blocking when that test runs and fails, not when it gets no
+       runner.
