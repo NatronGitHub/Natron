@@ -27,6 +27,7 @@
 #include "KnobImpl.h"
 
 #include <algorithm> // min, max
+#include <atomic>
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
@@ -503,6 +504,12 @@ struct KnobHelperPrivate
     ///A slave link CANNOT be master at the same time (i.e: if _slaveLinks[i] != NULL  then _masterLinks[i] == NULL )
     mutable QReadWriteLock mastersMutex; //< protects _masters & ignoreMasterPersistence & listeners
     MastersMap masters; //from what knob is slaved each curve if any
+
+    // False as long as the parameter never had an expression that reads another parameter, nor a master: set (and never
+    // cleared) where a dependency is added (addListener()) and where a master is set (slaveTo()), under the mutex that
+    // protects each. getAllExpressionDependenciesRecursive() reads it first, without a lock: it is called for each
+    // parameter of each node upstream each time the render args of a tree are set.
+    std::atomic<bool> mayReadOtherParameters;
     bool ignoreMasterPersistence; //< when true masters will not be serialized
 
     //Used when this knob is an alias of another knob. The other knob is set in "slaveForAlias"
@@ -591,6 +598,7 @@ struct KnobHelperPrivate
         , curves(dimension_)
         , mastersMutex()
         , masters(dimension_)
+        , mayReadOtherParameters(false)
         , ignoreMasterPersistence(false)
         , slaveForAlias()
         , listeners()
@@ -3751,6 +3759,10 @@ KnobHelper::slaveToInternal(int dimension,
         _imp->ignoreMasterPersistence = ignoreMasterPersistence;
         _imp->masters[dimension].second = other;
         _imp->masters[dimension].first = otherDimension;
+        _imp->mayReadOtherParameters.store(true);
+        if (_imp->holder) {
+            _imp->holder->onKnobMayReadOtherParameters();
+        }
     }
 
     KnobHelper* masterKnob = dynamic_cast<KnobHelper*>( other.get() );
@@ -4386,6 +4398,10 @@ KnobHelper::addListener(const bool isExpression,
         std::lock_guard<std::mutex> k(listenerIsHelper->_imp->expressionMutex);
         assert(listenerDimension >= 0 && listenerDimension < listenerIsHelper->_imp->dimension);
         listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::make_pair(thisShared, listenedToDimension) );
+        listenerIsHelper->_imp->mayReadOtherParameters.store(true);
+        if (listenerIsHelper->_imp->holder) {
+            listenerIsHelper->_imp->holder->onKnobMayReadOtherParameters();
+        }
     }
 }
 
@@ -4958,9 +4974,8 @@ void
 KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nodes,
                                                           std::set<const KnobHelper*>& visitedKnobs) const
 {
-    // Parameters may read each other through their expressions (a.x = b.y, b.y = a.x): follow each one once,
-    // otherwise this recursed until the stack overflowed (#1564)
-    if ( !visitedKnobs.insert(this).second ) {
+    // Most parameters never read another one: no lock, no allocation for them (see mayReadOtherParameters)
+    if ( !_imp->mayReadOtherParameters.load() ) {
         return;
     }
 
@@ -4988,6 +5003,17 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
             }
         }
     }
+    // It reads no other parameter now: nothing to follow, and nothing to remember (no cycle can go through it)
+    if ( deps.empty() ) {
+        return;
+    }
+
+    // Parameters may read each other through their expressions (a.x = b.y, b.y = a.x): follow each one once,
+    // otherwise this recursed until the stack overflowed (#1564)
+    if ( !visitedKnobs.insert(this).second ) {
+        return;
+    }
+
     std::list<KnobIPtr> knobsToInspectRecursive;
 
     for (std::set<KnobIPtr>::iterator it = deps.begin(); it != deps.end(); ++it) {
@@ -5018,6 +5044,10 @@ struct KnobHolder::KnobHolderPrivate
     AppInstanceWPtr app;
     QMutex knobsMutex;
     std::vector<KnobIPtr> knobs;
+
+    // True once a parameter of the holder may read another parameter (see KnobHelperPrivate::mayReadOtherParameters);
+    // never cleared.
+    std::atomic<bool> aKnobMayReadOtherParameters;
     bool knobsInitialized;
     bool isInitializingKnobs;
     bool isSlave;
@@ -5053,6 +5083,7 @@ struct KnobHolder::KnobHolderPrivate
         : app(appInstance_)
         , knobsMutex()
         , knobs()
+        , aKnobMayReadOtherParameters(false)
         , knobsInitialized(false)
         , isInitializingKnobs(false)
         , isSlave(false)
@@ -5987,8 +6018,21 @@ KnobHolder::isSetValueCurrentlyPossible() const
 }
 
 void
+KnobHolder::onKnobMayReadOtherParameters()
+{
+    _imp->aKnobMayReadOtherParameters.store(true);
+}
+
+void
 KnobHolder::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const
 {
+    // This is called for each node upstream each time the render args of a tree are set (at each connection, at each
+    // change of a parameter of a plug-in...): do not go through the parameters of a node that has no expression and no
+    // link, which is most of them. On a chain of 2000 nodes, a connection at the end took 74 ms, most of it here.
+    if ( !_imp->aKnobMayReadOtherParameters.load() ) {
+        return;
+    }
+
     QMutexLocker k(&_imp->knobsMutex);
 
     for (KnobsVec::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
