@@ -2845,25 +2845,23 @@ exportAllNodeKnobs(int indentLevel,
         }
     }
 
+    // The order of the pages, which the .ntp saves for every node (NodeSerialization): also without user pages, since
+    // a node's pages may be in another order than a new node's, e.g. reordered, or saved by an older version of the
+    // plug-in (#2018)
+    const std::list<std::string> pagesOrdering = node->getPagesOrder();
+    if ( !userPages.empty() || (pagesOrdering.size() > 1) ) {
+        QString line = QString::fromUtf8("lastNode.setPagesOrder([");
+        for (std::list<std::string>::const_iterator it = pagesOrdering.begin(); it != pagesOrdering.end(); ++it) {
+            if ( it != pagesOrdering.begin() ) {
+                line += QString::fromUtf8(", ");
+            }
+            line += ESC(*it);
+        }
+        line += QString::fromUtf8("])");
+        WRITE_INDENT(indentLevel); WRITE_STRING(line);
+    }
     if ( !userPages.empty() ) {
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Refresh the GUI with the newly created parameters");
-        std::list<std::string> pagesOrdering = node->getPagesOrder();
-        if ( !pagesOrdering.empty() ) {
-            QString line = QString::fromUtf8("lastNode.setPagesOrder([");
-            std::list<std::string>::iterator next = pagesOrdering.begin();
-            ++next;
-            for (std::list<std::string>::iterator it = pagesOrdering.begin(); it != pagesOrdering.end(); ++it) {
-                line += QLatin1Char('\'');
-                line += QString::fromUtf8( it->c_str() );
-                line += QLatin1Char('\'');
-                if ( next != pagesOrdering.end() ) {
-                    line += QString::fromUtf8(", ");
-                    ++next;
-                }
-            }
-            line += QString::fromUtf8("])");
-            WRITE_INDENT(indentLevel); WRITE_STRING(line);
-        }
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("lastNode.refreshUserParamsGUI()");
     }
 
