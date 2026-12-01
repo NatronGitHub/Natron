@@ -794,7 +794,9 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
             }
 #endif
             messageContainer->getPersistentMessage(&message, &type);
-            if (message.isEmpty()) {
+            if ( message.isEmpty() && (stat == kOfxStatUnlicensed) ) {
+                throw std::runtime_error( unlicensedMessage().toStdString() );
+            } else if ( message.isEmpty() ) {
                 throw std::runtime_error("Could not create effect instance for plugin");
             } else {
                 throw std::runtime_error(message.toStdString());
@@ -2458,6 +2460,17 @@ OfxEffectInstance::isIdentity(double time,
     //throw std::runtime_error("isIdentity failed");
 } // isIdentity
 
+// OFX after 1.5.1 (openfx main, ofxCore.h): "kOfxStatUnlicensed: OfxStatus returned indicating that the plug-in is
+// unlicensed". Natron does not set kOfxImageEffectPropBehaviourWhenUnlicensed, so a plug-in should then render a
+// watermarked image and return kOfxStatOK ("If kOfxImageEffectPropBehaviourWhenUnlicensed is not set [...] plug-in
+// should render an image (typically watermarked or a placeholder) and return kOfxStatOK", ofxImageEffect.h). An action
+// that returns kOfxStatUnlicensed anyway failed: say why, instead of a generic error (#1142).
+QString
+OfxEffectInstance::unlicensedMessage() const
+{
+    return tr("The plug-in %1 is not licensed.").arg( QString::fromUtf8( getPluginLabel().c_str() ) );
+}
+
 StatusEnum
 OfxEffectInstance::beginSequenceRender(double first,
                                        double last,
@@ -2493,6 +2506,10 @@ OfxEffectInstance::beginSequenceRender(double first,
     }
 
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
+        if ( (stat == kOfxStatUnlicensed) && !getNode()->hasPersistentMessage() ) {
+            setPersistentMessage( eMessageTypeError, unlicensedMessage().toStdString() );
+        }
+
         return eStatusFailed;
     }
 
@@ -2705,6 +2722,8 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             err = tr("Bad image format was supplied by %1.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) );
         } else if (stat == kOfxStatErrMemory) {
             err = tr("Out of memory!");
+        } else if (stat == kOfxStatUnlicensed) {
+            err = unlicensedMessage();
         } else if ( !aborted() ) {
             // A plug-in may stop a render that the host aborted (abort() returns "1 if the effect should
             // abort whatever processing it is doing", ofxImageEffect.h) with kOfxStatFailed: not an error.

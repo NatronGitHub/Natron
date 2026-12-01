@@ -357,6 +357,9 @@ private:
 
     void destroyInteracts();
 
+    // The error message of an action that returned kOfxStatUnlicensed (#1142).
+    QString unlicensedMessage() const;
+
 private:
 
     friend class InstanceChangedBracket_RAII;
