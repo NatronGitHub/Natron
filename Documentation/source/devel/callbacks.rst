@@ -81,8 +81,10 @@ From Python, set a callback parameter like any string parameter, e.g.
 ``app.Blur1.onParamChanged.set("myCallback")``, ``app.afterProjectLoad.set("myCallback")`` or
 ``natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
 
-An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender* aborts the render.
-Errors in the other callbacks are printed in the Script Editor (see :ref:`debuggingPython`).
+An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*, or a wrong
+signature of one of them, makes the render fail (NatronRenderer then exits with status 1). Errors in
+the other callbacks, *afterRender* included, are printed in the Script Editor (see
+:ref:`debuggingPython`).
 
 Callback persistence
 --------------------

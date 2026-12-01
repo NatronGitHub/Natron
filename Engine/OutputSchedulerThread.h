@@ -388,8 +388,10 @@ protected:
 
     /**
      * @brief Callback when startRender() is called
+     * @returns false if the render failed (it was notified with notifyRenderFailure()): startRender() then
+     * doesn't start it.
      **/
-    virtual void aboutToStartRender() {}
+    virtual bool aboutToStartRender() { return true; }
 
     /**
      * @brief Called by startRender(): set if the frames must be rendered one at a time, in frame order, on a
@@ -485,7 +487,7 @@ private:
 
     virtual void handleRenderFailure(const std::string& errorMessage) OVERRIDE FINAL;
     virtual SchedulingPolicyEnum getSchedulingPolicy() const OVERRIDE FINAL;
-    virtual void aboutToStartRender() OVERRIDE FINAL;
+    virtual bool aboutToStartRender() OVERRIDE FINAL;
     virtual FrameOrderRenderPtr createFrameOrderRender() const OVERRIDE FINAL;
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
     OutputEffectInstanceWPtr _effect;
