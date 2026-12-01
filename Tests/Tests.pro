@@ -141,6 +141,7 @@ SOURCES += \
     PrecompLoad_Test.cpp \
     ProcessHandler_Test.cpp \
     ProjectAutoSave_Test.cpp \
+    ProjectDefaultLayers_Test.cpp \
     PyEffectEquality_Test.cpp \
     PyPlugToolset_Test.cpp \
     PyExprUtilsNoise_Test.cpp \
