@@ -1,5 +1,9 @@
-# The two text areas of the Script Editor have the font of the preferences "Script Editor > Font" and
-# "Font Size": the application stylesheet used to give them the font of the interface, whatever these said.
+# Regression test for https://github.com/NatronGitHub/Natron/pull/2214: the two text areas of the Script Editor
+# have the font of the preferences "Script Editor > Font" and "Font Size" (the application stylesheet used to
+# give them the font of the interface, whatever these said), with the tab width and the line-number gutter of
+# that font, and the default font is a fixed-pitch one.
+import os
+
 from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
@@ -25,6 +29,15 @@ def text_areas():
 
 
 def check_font(size, family, what):
+    """Checks the font of both text areas, their tab width and the width of the line-number gutter.
+
+    Args:
+      size: the expected size of the font, in points.
+      family: the expected family, or None to check only the size.
+      what: what was done before, for the messages.
+    """
+    # Family names are compared exactly, while ScriptEditor::reloadFont() ignores the case: both names come from
+    # QFontDatabase here (the options of the preference and QFontInfo), so they agree in case.
     for name, w in text_areas().items():
         w.ensurePolished()
         info = QtGui.QFontInfo(w.font())
@@ -45,6 +58,7 @@ def check_font(size, family, what):
 
 
 def available(family):
+    """Whether the font family is installed (QFontInfo gives the family that a QFont resolves to)."""
     return QtGui.QFontInfo(QtGui.QFont(family, 12)).family() == family
 
 
@@ -66,10 +80,10 @@ family = family_param.getOption(family_param.get())
 if not available(family):
     family = None  # the family of the preference is not on this system: only the size is applied
 
-# as Natron starts: the size of the preferences, not the one of the interface
+# as Natron starts: the font of the preferences, not the one of the interface (under --test, which implies
+# --no-settings, both sizes are the default one: the family is the part that fails without the fix)
 size = size_param.get()
-if size != interface_size:
-    check_font(size, family, "at start-up")
+check_font(size, family, "at start-up")
 
 # the preference is followed when it changes
 for size in (interface_size + 6, interface_size + 2, interface_size + 9):
@@ -77,16 +91,31 @@ for size in (interface_size + 6, interface_size + 2, interface_size + 9):
     wait_idle()
     check_font(size, family, "after setting the font size to %d" % size)
 
-# and so is the family
-others = [f for f in family_param.getOptions() if f != family and available(f)]
+# and so is the family: the first other family that is installed, smoothly scalable (the size of the
+# preference is applied) and not private (".AppleSystemUIFont" on macOS may resolve to another font),
+# or the family named by NATRON_TEST_SCRIPT_EDITOR_FONT (to check one by hand)
+try:
+    font_db = QtGui.QFontDatabase()
+except TypeError:
+    font_db = QtGui.QFontDatabase  # Qt 6: only static functions
+forced = os.environ.get("NATRON_TEST_SCRIPT_EDITOR_FONT")
+if forced:
+    check(forced in family_param.getOptions(), "NATRON_TEST_SCRIPT_EDITOR_FONT=%r is not a choice" % forced)
+    others = [forced]
+else:
+    others = [f for f in family_param.getOptions()
+              if f != family and available(f) and font_db.isSmoothlyScalable(f) and not font_db.isPrivateFamily(f)]
 if others:
     other = others[0]
     family_param.set(family_param.getOptions().index(other))
     wait_idle()
     check_font(size, other, "after choosing the font %r" % other)
 
-# the rest of the interface keeps its font, down to the scroll bars and the menus of the two text areas
+# the rest of the interface keeps its font, down to the scroll bars and the context menus of the two text areas
 check(QtGui.QFontInfo(QtWidgets.QApplication.font()).pointSize() == interface_size, "the font of the application changed")
+# a context menu exists only while it is open: create the standard one of each text area (its parent is the text area)
+menus = [w.createStandardContextMenu() for w in text_areas().values()]
+checked = {"QScrollBar": 0, "QMenu": 0}
 for w in QtWidgets.QApplication.allWidgets():
     parent = w.parentWidget()
     in_editor = False
@@ -99,3 +128,9 @@ for w in QtWidgets.QApplication.allWidgets():
         w.ensurePolished()
         got = QtGui.QFontInfo(w.font()).pointSize()
         check(got == interface_size, "a %s of the editor has a %d pt font, not %d" % (w.metaObject().className(), got, interface_size))
+        checked["QMenu" if isinstance(w, QtWidgets.QMenu) else "QScrollBar"] += 1
+check(checked["QScrollBar"] > 0 and checked["QMenu"] == len(menus),
+      "the scroll bars and the context menus of the editor were not all found: %r" % checked)
+# the wrappers own the menus (createStandardContextMenu() gives them to the caller): dropping them deletes the menus
+del menus
+wait_idle()

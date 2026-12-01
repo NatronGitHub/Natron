@@ -297,7 +297,9 @@ ScriptEditor::reloadFont()
     if (fontSize > 0) {
         css += QString::fromUtf8("font-size: %1pt; ").arg(fontSize);
     }
-    // QFont::exactMatch() is not the question (it is false for Courier New at 11 points on Windows, true at 12)
+    // QFont::exactMatch() is not the question (it is false for Courier New at 11 points on Windows, true at 12).
+    // QFontInfo gives the family without a foundry: a choice such as "Courier New [Monotype]" (QFontDatabase
+    // lists a family that way when several foundries provide it) does not match, and only the size is applied.
     if (QFontInfo(font).family().compare(fontFamily, Qt::CaseInsensitive) == 0) {
         // a family that is not on this system is left to the application font: only the size is applied
         fontFamily.replace( QLatin1Char('\\'), QString::fromUtf8("\\\\") );
