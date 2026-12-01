@@ -162,6 +162,13 @@ Limitations
   is saved as a reference to its PyPlug, which must be installed, with its parameters and the
   parameters of its nodes (editing a PyPlug instance converts it to a Group, which is saved with its
   nodes).
+- The parameter definitions of such a PyPlug instance: the installed PyPlug creates its parameters,
+  and the script only sets their values. The instance gets the help texts, menu entries, ranges,
+  defaults and pages of the installed version of the PyPlug, and its user parameters (some may have
+  been added or removed), where a *.ntp* file keeps the ones it saved. The values of the parameters
+  that the installed PyPlug no longer has, and of the nodes inside it that it no longer creates, are
+  left out. So a Python project always follows the installed version of the PyPlug (`#2014
+  <https://github.com/NatronGitHub/Natron/issues/2014>`_).
 - The project information that every save changes (*Last Saved On*, *Last Author*, *Saved With*), so
   that saving the same project twice writes the same file.
 - A keyframe whose tangents Natron would compute differently (edited, or computed by an older Natron)
@@ -187,9 +194,6 @@ These losses are known, each tracked by an issue:
   *Decoder* menu is kept since Natron 2.6
   (`#1783 <https://github.com/NatronGitHub/Natron/issues/1783>`_), and the defaults that the decoders
   and encoders set from the file (e.g. the first and last frame) too.
-- A PyPlug instance gets the parameter definitions (help, menu entries, ranges, user parameters) of
-  the installed PyPlug, not those saved with it
-  (`#2014 <https://github.com/NatronGitHub/Natron/issues/2014>`_).
 - A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
   Reformat node, which follows its format
   (`#2017 <https://github.com/NatronGitHub/Natron/issues/2017>`_).
