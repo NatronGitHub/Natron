@@ -589,7 +589,8 @@ and runners:
   for the previous macOS release is the well-supported case. When the
   deployment target moves, move the build runners and ``XCODE_APP`` with it,
   then run both workflows with ``sdk=scratch``. The tests run on the latest
-  runners (``macos-26``, ``macos-26-intel``).
+  runners (``macos-26``, ``macos-26-intel``) and on macOS 15 (``macos-15``,
+  ``macos-15-intel``).
 
 1. **SDK** (``macos_sdk.yml``, called up to four times as ``sdk-1`` …
    ``sdk-4``): the MacPorts SDK of ``tools/tart/provision.sh``
@@ -649,11 +650,26 @@ and runners:
 3. **test**: Natron-Tests on another fresh runner of the latest macOS, against
    the DMG's ``Natron.app``, with Homebrew moved away and no SDK
    (``macos_dmg_tests.yml``, ``tools/tart/run-natron-tests.sh``).
-4. **release**: on pre-release tags only, the DMG and the test results are
-   attached to the GitHub pre-release.
-5. **natron_testing**: on RB-2.6, weekly and by hand, the DMG and its test
-   results replace those of natron_testing (`The natron_testing pre-release`_),
-   and are added, dated, to natron-weekly (`The natron-weekly pre-release`_).
+   ``test-macos15`` (in ``macos_arm64.yml`` and ``macos_x86_64.yml``) then runs
+   the same tests on macOS 15, with results named ``<dmg>-macos15-tests.txt``
+   etc. The ``macos15`` job (``wait_for_job.sh``, on a Linux runner) is its
+   verdict: it fails if the tests ran on a runner and failed, and passes if
+   they passed or if the job got no runner (none assigned after 3 hours on
+   arm64, 2.5 hours on x86_64, which leaves the tests time to run within the
+   gate's 350 minutes, under GitHub's 6-hour job limit; or the job ended without one). It polls the job instead of
+   needing it, so publishing doesn't wait for a job queued for want of a
+   runner; its late result, if any, is ignored. The run itself stays open
+   until that job runs or GitHub drops it (up to 24 hours), which only delays
+   a manual run on the same ref (``concurrency``).
+4. **release**: on pre-release tags only, if ``macos15`` passed, the DMG and
+   the test results are attached to the GitHub pre-release.
+5. **natron_testing**: on RB-2.6, weekly and by hand, if ``macos15`` passed,
+   the DMG and its test results replace those of natron_testing (`The
+   natron_testing pre-release`_), and are added, dated, to natron-weekly (`The
+   natron-weekly pre-release`_). The macOS 15 results are published as
+   ``<name>-macos15-tests-summary.txt``, ``-tests.txt`` and
+   ``-tests-failures.zip``; a run without them deletes the earlier ones from
+   natron_testing.
 6. **sdk_release** (in ``macos_dmg.yml``): on RB-2.6, weekly and by hand, the
    SDK that built the DMG goes to the ``macos-sdk`` release, unless it came
    from there, on a Linux runner (the jobs that build never get the write

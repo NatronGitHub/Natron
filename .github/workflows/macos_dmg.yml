@@ -9,7 +9,7 @@ name: macOS DMG
 # macos_sdk.sh): building for the previous macOS release is the well-supported case, while SDKs,
 # toolchains and MacPorts binary archives two releases ahead are not. The build runners (and
 # XCODE_APP in macos_sdk.sh) must move when the target moves. The tests may run on a newer macOS
-# (macos-26, macos-26-intel). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
+# (macos-26, macos-26-intel; the callers also run them on macOS 15). GitHub has no macOS 14 image any more: the GitHub-built arm64 DMG
 # was checked once in a clean macOS 14 tart VM (tools/tart/natron-test.sh, #2047), which is not
 # part of the release path; repeat that after a change of the SDK or of the deployment target.
 #
