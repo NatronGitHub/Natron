@@ -129,6 +129,7 @@ set(Tests_SOURCES
     ReadWriteVersion_Test.cpp
     RenderSetup_Test.cpp
     RenderStatsFile_Test.cpp
+    RenderTLSLifetime_Test.cpp
     RenderThreadSafety_Test.cpp
     RenderThreads_Test.cpp
     RotoPaint_Test.cpp
