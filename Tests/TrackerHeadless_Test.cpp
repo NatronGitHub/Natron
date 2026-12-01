@@ -78,6 +78,7 @@
 #define kTransformParamRotate "rotate"
 #define kTransformParamScale "scale"
 #define kTransformParamCenter "center"
+const int kMotionTypeNone = 0; // eTrackerMotionTypeNone
 const int kMotionTypeMatchMove = 2; // eTrackerMotionTypeMatchMove
 const int kTransformTypeTransform = 0; // eTrackerTransformNodeTransform
 const int kTransformTypeCornerPin = 1; // eTrackerTransformNodeCornerPin
@@ -529,4 +530,37 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
         _context->removeMarker(track);
     }
     _context->abortTracking_blocking();
+}
+
+// Filter, Clamp, Black Outside and Prefilter Downscaling drive the internal Transform and CornerPin: they are shown
+// with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
+TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobChoicePtr motionType = knob<KnobChoice>(kTrackerParamMotionType);
+    KnobChoicePtr transformType = knob<KnobChoice>(kTrackerParamTransformType);
+    ASSERT_TRUE(motionType && transformType);
+    std::vector<KnobIPtr> filtering;
+    for (const char* name : { "filter", "clamp", "black_outside", "prefilter" }) {
+        KnobIPtr k = _tracker->getKnobByName(name);
+        if (k) {
+            filtering.push_back(k);
+        } else {
+            // prefilter needs Transform 1.1 and CornerPin 2.1
+            EXPECT_STREQ("prefilter", name) << "no " << name << " on the Tracker";
+        }
+    }
+    motionType->setValue(kMotionTypeMatchMove);
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        transformType->setValue(type);
+        for (const KnobIPtr& k : filtering) {
+            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << (type == kTransformTypeTransform ? "Transform" : "CornerPin") << " mode";
+        }
+    }
+    motionType->setValue(kMotionTypeNone);
+    for (const KnobIPtr& k : filtering) {
+        EXPECT_TRUE( k->getIsSecret() ) << k->getName() << " shown without a motion type";
+    }
 }
