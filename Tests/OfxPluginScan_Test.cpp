@@ -19,7 +19,7 @@
 // The OFX plug-in scan skips what the packaging spec says to skip (#1380): "Any bundle or sub-directory
 // name starting with the character '@' is to be ignored. Such directories or bundles must be skipped by
 // the host." (ofxPackaging.rst), and a bundle is a directory whose name ends with ".ofx.bundle". The
-// build puts copies of the test bundle next to it (Tests/CMakeLists.txt, OfxTestPlugin/OfxTestPlugin.pro):
+// build puts copies of the test bundle next to it (Tests/CMakeLists.txt):
 // - @NatronTestPluginDisabled.ofx.bundle: a bundle whose name starts with '@' (it was loaded);
 // - @Disabled/NatronTestPluginInDisabledDir.ofx.bundle: a bundle in a directory whose name starts with '@';
 // - NatronTestPluginOld.ofx.bundle.old: not a bundle (it was recorded as an invalid binary).

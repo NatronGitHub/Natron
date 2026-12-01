@@ -15,9 +15,9 @@ def list_typesystem_cpp_sources(typesystem, out):
     sources = [f"{package.lower()}_module_wrapper.cpp"]
     sources.extend([f"{typename.lower()}_wrapper.cpp" for typename in types])
 
-    # Return normalized paths that can be consumed by cmake/qmake.
+    # Return normalized paths that can be consumed by cmake.
     # These paths must be in posix form (i.e. have forward slashes) since that
-    # is what cmake/qmake uses internally.
+    # is what cmake uses internally.
     return [PurePath(os.path.normpath(os.path.join(out, package, f))).as_posix() for f in sources]
 
 

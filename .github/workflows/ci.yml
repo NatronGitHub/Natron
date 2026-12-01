@@ -95,11 +95,6 @@ jobs:
         uses: actions/checkout@v4.1.1
         with:
           submodules: recursive
-      # No per-PR job builds with qmake any more; at least check that the qmake
-      # project files list the same sources as the CMake build.
-      - name: Check that qmake and CMake build the same sources
-        shell: bash
-        run: python3 tools/utils/checkQmakeSources.py
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v

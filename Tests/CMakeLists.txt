@@ -296,9 +296,9 @@ file(GLOB NatronTestPlugin_SOURCES CONFIGURE_DEPENDS OfxTestPlugin/*.cpp OfxTest
 add_library(NatronTestPlugin MODULE ${NatronTestPlugin_SOURCES})
 # openfx::Api: the OpenFX headers and the OFX_EXTENSIONS_*/OFX_SUPPORTS_* definitions that Natron is
 # built with (e.g. the reader and writer contexts of OfxTestPlugin/NatronTestPluginVersions.cpp, only
-# defined with OFX_EXTENSIONS_TUTTLE), as global.pri gives them to OfxTestPlugin/OfxTestPlugin.pro
+# defined with OFX_EXTENSIONS_TUTTLE)
 target_link_libraries(NatronTestPlugin PRIVATE openfx::Api)
-# OfxTestPlugin/NatronTestPluginGLDraw.cpp draws with OpenGL (global.pri links it into the qmake build)
+# OfxTestPlugin/NatronTestPluginGLDraw.cpp draws with OpenGL
 find_package(OpenGL REQUIRED)
 target_link_libraries(NatronTestPlugin PRIVATE OpenGL::GL)
 set_target_properties(NatronTestPlugin PROPERTIES

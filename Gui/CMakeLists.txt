@@ -78,7 +78,7 @@ target_link_libraries(NatronGui
         qhttpserver
 )
 if(APPLE)
-    # QtMac.mm and TaskBarMac.mm use AppKit (global.pri links it into every qmake target)
+    # QtMac.mm and TaskBarMac.mm use AppKit
     target_link_libraries(NatronGui PRIVATE "-framework AppKit")
 endif()
 if(NATRON_USE_OPENMP)

@@ -4034,7 +4034,7 @@ QString
 AppManager::getMd4cVersion() const
 {
     // md4c has no version macro or function: NATRON_MD4C_VERSION is defined
-    // by the build system (libs/md4c/CMakeLists.txt, libs.pri)
+    // by the build system (libs/md4c/CMakeLists.txt)
     return QString::fromUtf8(NATRON_MD4C_VERSION);
 }
 

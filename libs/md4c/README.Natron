@@ -27,10 +27,9 @@ and the autolink fixes above. Engine/Markdown.cpp includes the bundled header
 by path (libs/md4c/src/md4c-html.h), so that an installed md4c-html.h, for
 example in /opt/local/include, is never used instead.
 
-Natron files (not from upstream): README.Natron, CMakeLists.txt, md4c.pro.
-The md4c version (`git describe --tags`) is also stated in CMakeLists.txt (md4c_VERSION) and in the
-md4c-flags section of ../../libs.pri (NATRON_MD4C_VERSION): update them
-together. It is shown in the About dialog (AppManager::getMd4cVersion()).
+Natron files (not from upstream): README.Natron, CMakeLists.txt.
+The md4c version (`git describe --tags`) is also stated in CMakeLists.txt (md4c_VERSION): update
+it too. It is shown in the About dialog (AppManager::getMd4cVersion()).
 
 To update:
 
@@ -41,5 +40,5 @@ To update:
     cp src/entity.[ch] src/md4c.[ch] src/md4c-html.[ch] /path-to-natron/libs/md4c/src/
     cp LICENSE.md /path-to-natron/tools/license/components/LICENSE-md4c.txt
 
-then update this file and the version in CMakeLists.txt and libs.pri, build,
+then update this file and the version in CMakeLists.txt, build,
 and run the Markdown.* unit tests (Tests/Markdown_Test.cpp).
