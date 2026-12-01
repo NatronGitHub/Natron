@@ -4690,9 +4690,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
         _imp->mustSyncPrivateData = true;
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
-        ////We set the thread storage render args so that if the instance changed action
-        ////tries to call getImage it can render with good parameters.
-        ParallelRenderArgsSetterPtr setter;
+        // The render args of the tree, so that if the instance changed action reads its inputs (their region of
+        // definition, an image), they are computed with the right parameters. Only this node gets them at once: the
+        // rest of the tree when the action first uses an input (eTreeSetupWhenUsed), so that a parameter change costs
+        // O(1) instead of O(size of the tree upstream), as for the "input changed" action (#1845, #2185).
+        std::unique_ptr<ParallelRenderArgsSetter> setter;
         if (reason != eValueChangedReasonTimeChanged) {
             AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
             const bool isRenderUserInteraction = true;
@@ -4701,7 +4703,7 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
             if (isAbortable) {
                 isAbortable->setAbortInfo( isRenderUserInteraction, abortInfo, node->getEffectInstance() );
             }
-            setter = std::make_shared<ParallelRenderArgsSetter>( time,
+            setter = std::make_unique<ParallelRenderArgsSetter>( time,
                                                                   viewIdx, //view
                                                                   isRenderUserInteraction, // isRenderUserInteraction
                                                                   isSequentialRender, // isSequential
@@ -4712,7 +4714,10 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
                                                                   NodePtr(), // activeRotoPaintNode
                                                                   true, // isAnalysis
                                                                   false, // draftMode
-                                                                  RenderStatsPtr() );
+                                                                  RenderStatsPtr(),
+                                                                  FrameOrderRenderPtr(),
+                                                                  false, // isFrameRender
+                                                                  ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
         }
         {
             RECURSIVE_ACTION();

@@ -768,20 +768,34 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
     , _doNanHandling( appPTR->getCurrentSettings()->isNaNHandlingEnabled() )
     , _rootArgs()
     , _ownerThread( std::this_thread::get_id() )
+    , _outerPendingTree(nullptr)
 {
     assert(treeRoot);
-
-    // The render args of the pending setter go below the ones of this setter
-    setUpPendingTree();
 
     // getAllUpstreamNodesWithDependencies() reaches treeRoot once, and does not visit it if it is not created.
     // A root with internal nodes (Roto, RotoPaint) or children (multi-instance) gives them render args with its own,
     // which would miss the OpenGL context of the frame: set up its tree at once.
-    if ( (treeSetup == TreeSetupEnum::eTreeSetupWhenUsed) && treeRoot->isNodeCreated() &&
-         !treeRoot->getRotoContext() && !treeRoot->isMultiInstance() ) {
+    const bool deferred = (treeSetup == TreeSetupEnum::eTreeSetupWhenUsed) && treeRoot->isNodeCreated() &&
+                          !treeRoot->getRotoContext() && !treeRoot->isMultiInstance();
+    ParallelRenderArgsSetter* pending = tPendingTree;
+    const bool samePendingTree = deferred && pending && (pending->_treeRoot == treeRoot) && (pending->_time == time) &&
+                                 (pending->_view == view);
+    if (!samePendingTree) {
+        // The render args of the pending setter go below the ones of this setter
+        setUpPendingTree();
+    }
+
+    if (deferred) {
+        // the pending setter of the same tree stays pending until this one takes it over, after setUpNode(), which may
+        // throw (useTLSOf() of the root doesn't set up its tree)
         setUpNode(treeRoot, 1, false);
         _rootArgs = treeRoot->getEffectInstance()->getParallelRenderArgsTLS();
         assert(_rootArgs);
+        if (samePendingTree) {
+            // the same tree, still not used: set up both later, the pending one first (setUpTree())
+            assert(tPendingTree == pending); // setUpNode() did not set it up
+            _outerPendingTree = pending;
+        }
         tPendingTree = this;
     } else {
         setUpTree();
@@ -859,6 +873,12 @@ ParallelRenderArgsSetter::setUpTree()
     // (see useTLSOf()).
     if (tPendingTree == this) {
         tPendingTree = nullptr;
+    }
+    // the render args of the outer setter of the same tree go below the ones of this setter
+    if (_outerPendingTree) {
+        ParallelRenderArgsSetter* outer = _outerPendingTree;
+        _outerPendingTree = nullptr;
+        outer->setUpTree();
     }
 
     FindDependenciesMap dependenciesMap;
@@ -1017,7 +1037,8 @@ ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
 {
     assert( !_rootArgs || (std::this_thread::get_id() == _ownerThread) );
     if (tPendingTree == this) {
-        tPendingTree = nullptr;
+        // the outer setter of the same tree, if its tree is still not set up, is pending again
+        tPendingTree = _outerPendingTree;
     }
     for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
         if ( !(*it) || !(*it)->getEffectInstance() ) {

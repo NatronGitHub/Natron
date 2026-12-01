@@ -721,7 +721,8 @@ TEST(DeepGraphRender, ConnectingAChainIsLinear)
 // The "input changed" action of an effect that looks upstream (it reads the frame rate and the region of definition of
 // its Source, as writers do) still gets the render args of the whole tree (#1845): reading its input (the frame rate
 // first) sets up the tree, once, and the action gets the region of the input. "setFromSource" is off, so that the
-// action sets no parameter: a parameter change sets up the tree on its own (#2185), and would hide a missed set-up.
+// action sets no parameter: the change of a parameter that reads upstream sets up the tree on its own, and would hide a
+// missed set-up (see ChangingAParameterThatLooksUpstreamSetsUpTheTree).
 TEST(DeepGraphRender, ConnectingAnEffectThatLooksUpstreamSetsUpTheTree)
 {
     const char* const projectLoadID = "net.natron.test.ProjectLoad";
@@ -757,6 +758,177 @@ TEST(DeepGraphRender, ConnectingAnEffectThatLooksUpstreamSetsUpTheTree)
     // the effect, the filters and the generator, once each (the DiskCache node at the end of the chain is not
     // upstream); 1 if no read of the input set up the tree
     EXPECT_EQ(length + 2, (int)count);
+}
+
+namespace {
+// The nodes that got render args while the parameter name was set on each filter of a chain of length
+// net.natron.test.Params filters (one at a time, as a script does)
+unsigned long long
+renderArgsOfParameterChanges(int length,
+                             const char* name)
+{
+    DeepChain chain(length, kNatronTestPluginParams);
+    EXPECT_TRUE( chain.isValid() );
+    unsigned long long count = 0;
+    for (int i = 1; chain.isValid() && i <= length; ++i) {
+        KnobIPtr knob = chain.nodes[i]->getKnobByName(name);
+        KnobDouble* isDouble = dynamic_cast<KnobDouble*>( knob.get() );
+        KnobInt* isInt = dynamic_cast<KnobInt*>( knob.get() );
+        EXPECT_TRUE(isDouble || isInt) << name;
+        if (!isDouble && !isInt) {
+            break;
+        }
+        const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+        if (isDouble) {
+            isDouble->setValue(0.5);
+        } else {
+            isInt->setValue(5);
+        }
+        count += ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+    }
+    std::cerr << "DeepGraphRender: setting " << name << " on each of " << length << " filters gave render args to "
+              << count << " nodes" << std::endl;
+
+    return count;
+}
+} // anon namespace
+
+// Setting a parameter of each node of a chain, as a script does, gives render args to O(1) nodes per change: the
+// "instance changed" action of each node got render args on the whole chain upstream of it, so that a script that sets
+// a parameter on each node of a chain, or a slider drag at the bottom of a long tree, was quadratic (#2185). Counted,
+// not timed, as in ConnectingAChainIsLinear.
+TEST(DeepGraphRender, SettingAParameterOnEachNodeOfAChainIsLinear)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int shortLength = 20;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
+    const unsigned long long shortCount = renderArgsOfParameterChanges(shortLength, "doubleFrom");
+    const unsigned long long longCount = renderArgsOfParameterChanges(longLength, "doubleFrom");
+
+    // 1 node per change: the node; 230 and 20300 nodes when the whole chain upstream got render args
+    EXPECT_EQ( (unsigned long long)shortLength, shortCount );
+    EXPECT_EQ( (unsigned long long)longLength, longCount );
+    EXPECT_TRUE( NatronTest::growsLinearly(shortCount, longCount) ) << "render args given by " << shortLength << " and "
+                                                                    << longLength << " parameter changes";
+}
+
+// The same when the "instance changed" action of the change sets another parameter of the node, as many plug-ins do
+// ("chainSource" sets "chainTarget"): the change of that parameter, inside the action, made render args of its own,
+// which set up the whole tree of the first change, still unused (#2185). It only gets the render args of the node
+// now, and the two trees are set up together if the action uses an input.
+TEST(DeepGraphRender, SettingAParameterThatSetsAnotherIsLinear)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int shortLength = 20;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
+    const unsigned long long shortCount = renderArgsOfParameterChanges(shortLength, "chainSource");
+    const unsigned long long longCount = renderArgsOfParameterChanges(longLength, "chainSource");
+
+    // 2 per change: the node, for each of the two parameters
+    EXPECT_EQ( 2ULL * shortLength, shortCount );
+    EXPECT_EQ( 2ULL * longLength, longCount );
+    EXPECT_TRUE( NatronTest::growsLinearly(shortCount, longCount) ) << "render args given by " << shortLength << " and "
+                                                                    << longLength << " parameter changes";
+}
+
+// The "instance changed" action of a parameter change that looks upstream (it reads the region of definition of its
+// Source, as an analysis button does) still gets the render args of the whole tree: reading its input sets up the
+// tree, once, and the action gets the region of the input (#2185), as ConnectingAnEffectThatLooksUpstreamSetsUpTheTree
+// checks for the "input changed" action.
+TEST(DeepGraphRender, ChangingAParameterThatLooksUpstreamSetsUpTheTree)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int length = 20;
+    DeepChain chain(length);
+    ASSERT_TRUE( chain.isValid() );
+    NatronTest::NodeScope scope;
+    const NodePtr effect = scope.add( createChainNode(projectLoadID) );
+    ASSERT_TRUE( bool(effect) );
+    KnobBoolPtr setFromSource = std::dynamic_pointer_cast<KnobBool>( effect->getKnobByName("setFromSource") );
+    KnobBoolPtr readSource = std::dynamic_pointer_cast<KnobBool>( effect->getKnobByName("readSource") );
+    ASSERT_TRUE(setFromSource && readSource);
+    setFromSource->setValue(false);
+    ASSERT_TRUE( effect->getApp()->getProject()->connectNodes(0, chain.lastFilter(), effect) );
+
+    // the region of definition of the input of the effect
+    const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
+    RectD inputRoD;
+    ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), effect->getApp()->getTimeLine()->currentFrame(),
+                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+    ASSERT_FALSE( inputRoD.isNull() );
+
+    const int rodBefore = NatronTestPlugin::counter("ProjectLoad.paramRoD");
+    const int rodWidthBefore = NatronTestPlugin::counter("ProjectLoad.paramRoDWidth");
+    const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+    readSource->setValue(true);
+    const unsigned long long count = ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+    // the action got the region of definition of its input
+    EXPECT_EQ( rodBefore + 1, NatronTestPlugin::counter("ProjectLoad.paramRoD") );
+    EXPECT_EQ( rodWidthBefore + (int)(inputRoD.width() + 0.5), NatronTestPlugin::counter("ProjectLoad.paramRoDWidth") );
+    // the effect, the filters and the generator, once each; 1 if no read of the input set up the tree
+    EXPECT_EQ(length + 2, (int)count);
+}
+
+// The same when the parameter change sets another parameter of the node in its action (#2185), the nested setter of
+// render args keeping the tree of the first change pending:
+// - "chainRead" = 1 sets "readSource", whose change reads Source: the nested setter sets up the tree of the first
+//   change, then its own, from inside its own action;
+// - "chainRead" = 2 sets "frameRate", whose change reads nothing, then reads Source: the nested setter, unused, makes
+//   the tree of the first change pending again, which the read sets up.
+// Each time, the action gets the region of definition of the input.
+TEST(DeepGraphRender, ChangingAParameterThatSetsAnotherAndLooksUpstreamSetsUpTheTree)
+{
+    const char* const projectLoadID = "net.natron.test.ProjectLoad";
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ projectLoadID }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int length = 20;
+    DeepChain chain(length);
+    ASSERT_TRUE( chain.isValid() );
+    const EffectInstancePtr input = chain.lastFilter()->getEffectInstance();
+    RectD inputRoD;
+    ASSERT_NE( eStatusFailed, input->getRegionOfDefinition_public(input->getHash(), input->getApp()->getTimeLine()->currentFrame(),
+                                                                   RenderScale::identity, ViewIdx(0), &inputRoD, nullptr) );
+    ASSERT_FALSE( inputRoD.isNull() );
+
+    // the trees set up: one of each setter for chainRead 1 (both read Source), one for chainRead 2; plus the two roots
+    const int treeSize = length + 2; // the effect, the filters and the generator
+    const struct
+    {
+        int chainRead;
+        int nodesSetUp;
+    } cases[] = { { 1, 2 * treeSize }, { 2, treeSize + 1 } };
+    for (const auto& c : cases) {
+        NatronTest::NodeScope scope;
+        const NodePtr effect = scope.add( createChainNode(projectLoadID) );
+        ASSERT_TRUE( bool(effect) );
+        KnobBoolPtr setFromSource = std::dynamic_pointer_cast<KnobBool>( effect->getKnobByName("setFromSource") );
+        KnobIntPtr chainRead = std::dynamic_pointer_cast<KnobInt>( effect->getKnobByName("chainRead") );
+        ASSERT_TRUE(setFromSource && chainRead);
+        setFromSource->setValue(false);
+        ASSERT_TRUE( effect->getApp()->getProject()->connectNodes(0, chain.lastFilter(), effect) );
+
+        const int rodBefore = NatronTestPlugin::counter("ProjectLoad.paramRoD");
+        const int rodWidthBefore = NatronTestPlugin::counter("ProjectLoad.paramRoDWidth");
+        const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+        chainRead->setValue(c.chainRead);
+        const unsigned long long count = ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+        EXPECT_EQ( rodBefore + 1, NatronTestPlugin::counter("ProjectLoad.paramRoD") ) << "chainRead " << c.chainRead;
+        EXPECT_EQ( rodWidthBefore + (int)(inputRoD.width() + 0.5), NatronTestPlugin::counter("ProjectLoad.paramRoDWidth") )
+            << "chainRead " << c.chainRead;
+        EXPECT_EQ(c.nodesSetUp, (int)count) << "chainRead " << c.chainRead;
+    }
 }
 
 // The region of definition and the frame range of a Dot (and of the other effects that use the default
