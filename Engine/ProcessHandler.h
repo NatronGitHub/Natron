@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <string>
 
 CLANG_DIAG_OFF(deprecated)
@@ -225,6 +226,15 @@ public:
      **/
     void writeToOutputChannel(const QString & message);
 
+    /**
+     * @brief True once the abort message of the main process arrived on the input pipe, after the render was told to
+     * abort (AppManager::abortAnyProcessing()). Thread-safe.
+     **/
+    bool isAbortReceived() const
+    {
+        return _abortReceived;
+    }
+
 private:
 
     /**
@@ -268,6 +278,7 @@ private:
     QByteArray _pendingOutput; //< the messages written by writeToOutputChannel(), not sent yet
     bool _initialized; //< set by run() after initialize(): the constructor waits for it
     bool _mustQuit; //< set by the destructor: run() sends the pending output and returns
+    std::atomic<bool> _abortReceived; //< see isAbortReceived()
 };
 
 NATRON_NAMESPACE_EXIT
