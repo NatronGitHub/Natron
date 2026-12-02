@@ -143,15 +143,16 @@ TLSHolder<T>::getOrCreateTLSData() const
         }
     }
 
-    //getOrCreateTLSData() has never been called on the thread, lookup the TLS
+    //getOrCreateTLSData() has never been called on the thread: insert its data, then register this holder, so that
+    //the thread cleans the data up. In this order: the cleanup of another thread removes from AppTLS the holders that
+    //have no data, which this one would be between a registration before the insert and the insert (#2236).
     ThreadData data;
-    TLSHolderBaseConstPtr thisShared = shared_from_this();
-    appPTR->getAppTLS()->registerTLSHolder(thisShared);
     data.value = std::make_shared<T>();
     {
         std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
         perThreadData.insert( std::make_pair(curThread, data) );
     }
+    appPTR->getAppTLS()->registerTLSHolder( shared_from_this() );
     assert(data.value);
 
     return data.value;
