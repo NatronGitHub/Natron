@@ -266,6 +266,9 @@ recursive and unguarded, with what bounds their depth. "Iterative" means
    * - the cycle check of a connection (``Node::isUpstreamOf``, main thread)
      - upstream and downstream, in turn
      - iterative, each node once; it stops at the first walk that ends, so that appending to a chain visits no node
+   * - the effects told that their inputs are connected, after a project load or the creation of a node tree (``AppInstance::notifyInputsRestored``)
+     - upstream
+     - iterative, each node once, with the render args set up once per tree
    * - the nodes upstream that need OpenGL (the ``needs`` lambda of ``ParallelRenderArgsSetter::setUpTree``, only when the frame has an OpenGL context)
      - upstream
      - **recursive, not guarded**: each node once, but as deep as the tree, on a render thread, before any guard

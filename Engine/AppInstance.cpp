@@ -67,12 +67,15 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/FileDownloader.h"
+#include "Engine/GroupInput.h"
 #include "Engine/GroupOutput.h"
+#include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/DocumentationGroups.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/OutputEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/NodeGroupSerialization.h"
@@ -358,30 +361,128 @@ AppInstance::setIsCreatingNodeTree(bool b)
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
 
-// Append to ordered the nodes of pending that are node or upstream of it, a node after those upstream of it, each node
-// once (visited: the nodes walked through, pending or not).
-void
-appendPendingUpstreamFirst(Node* node,
-                           const std::map<Node*, NodePtr>& pending,
-                           std::set<Node*>* visited,
-                           NodesList* ordered)
+// The nodes that appendUpstreamFirst() visits before node: its inputs (Node::getInput() already redirects a Group to
+// its GroupOutput's input, a GroupInput to the input of its Group, and a Precomp to its output node, which belongs to
+// the Precomp's own app), then, for a GroupInput, the input of its Group (redundant with the redirections, but it keeps
+// a GroupInput after the input of its Group if getInput() is not redirected, e.g. when the Group has no GroupOutput),
+// then the nodes inside it for a Group.
+std::vector<NodePtr>
+getNodesBefore(const NodePtr& node)
 {
-    if ( !visited->insert(node).second ) {
-        return;
-    }
+    std::vector<NodePtr> before;
+
     for (int i = 0; i < node->getNInputs(); ++i) {
-        const NodePtr input = node->getInput(i);
-        if (input) {
-            appendPendingUpstreamFirst(input.get(), pending, visited, ordered);
+        before.push_back( node->getInput(i) );
+    }
+    if ( dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) ) {
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
+        if (group) {
+            std::vector<NodePtr> groupInputs;
+            group->getInputs(&groupInputs, false);
+            for (std::size_t i = 0; i < groupInputs.size(); ++i) {
+                if (groupInputs[i] == node) {
+                    before.push_back( group->getNode()->getInput( (int)i ) );
+                }
+            }
         }
     }
-    std::map<Node*, NodePtr>::const_iterator found = pending.find(node);
-    if ( found != pending.end() ) {
-        ordered->push_back(found->second);
+    NodeGroup* isGroup = node->isEffectGroup();
+    if (isGroup) {
+        NodesList children = isGroup->getNodes();
+        for (NodesList::iterator it = children.begin(); it != children.end(); ++it) {
+            if ( (*it)->isActivated() ) {
+                before.push_back(*it);
+            }
+        }
+    }
+
+    return before;
+}
+
+// Append to ordered the nodes of app from root upstream, each once (visited: the nodes already walked through), a
+// node after the nodes of getNodesBefore(). The order of the recursion
+//     void append(node) { if (node is visited) return; visit node; for (n : getNodesBefore(node)) append(n); ordered += node; }
+// without its stack frame per node, which would overflow the stack on a deep graph.
+void
+appendUpstreamFirst(const NodePtr& root,
+                    const AppInstance* app,
+                    std::set<Node*>* visited,
+                    NodesList* ordered)
+{
+    struct Frame
+    {
+        NodePtr node;
+        std::vector<NodePtr> before;
+        std::size_t next; // the next node of before to append
+    };
+    std::vector<Frame> stack;
+    const auto enter = [app, visited, &stack](const NodePtr& node) {
+        if ( node && (node->getApp().get() == app) && visited->insert( node.get() ).second ) {
+            stack.push_back( Frame{node, getNodesBefore(node), 0} );
+        }
+    };
+
+    enter(root);
+    while ( !stack.empty() ) {
+        Frame& frame = stack.back();
+        if ( frame.next < frame.before.size() ) {
+            const NodePtr node = frame.before[frame.next++]; // a copy: enter() may move the frame
+            enter(node);
+        } else {
+            ordered->push_back( std::move(frame.node) );
+            stack.pop_back();
+        }
     }
 }
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+AppInstance::notifyInputsRestored(const NodesList& nodes,
+                                  const std::function<bool(const NodePtr&)>& notify)
+{
+    // The roots: the nodes that no node of nodes reads, then any node they don't reach
+    std::set<Node*> toNotify;
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( (*it)->getApp().get() == this ) {
+            toNotify.insert( it->get() );
+        }
+    }
+    NodesList roots;
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( !toNotify.count( it->get() ) ) {
+            continue;
+        }
+        NodesList outputs;
+        (*it)->getOutputsWithGroupRedirection(outputs);
+        bool isRoot = true;
+        for (NodesList::const_iterator o = outputs.begin(); o != outputs.end() && isRoot; ++o) {
+            isRoot = !toNotify.count( o->get() );
+        }
+        if (isRoot) {
+            roots.push_back(*it);
+        }
+    }
+    roots.insert( roots.end(), nodes.begin(), nodes.end() );
+
+    std::set<Node*> visited;
+    for (NodesList::const_iterator root = roots.begin(); root != roots.end(); ++root) {
+        NodesList tree;
+        appendUpstreamFirst(*root, this, &visited, &tree);
+        ParallelRenderArgsSetterPtr renderArgs;
+        for (NodesList::const_iterator it = tree.begin(); it != tree.end(); ++it) {
+            if ( !toNotify.count( it->get() ) || !(*it)->getEffectInstance()->wantsInputsRestoredAfterProjectLoad() ) {
+                continue;
+            }
+            if (!renderArgs) {
+                renderArgs = (*root)->createRenderArgsForInstanceChanged();
+            }
+            if ( notify(*it) ) {
+                renderArgs.reset();
+            }
+        }
+    }
+} // AppInstance::notifyInputsRestored
 
 InputsConnectedInNodeTree_RAII::~InputsConnectedInNodeTree_RAII()
 {
@@ -414,32 +515,31 @@ AppInstance::notifyInputsConnectedInNodeTree()
     if ( nodes.empty() ) {
         return;
     }
-    // Upstream nodes first, as after a project load (ProjectPrivate::restoreFromSerialization()), so that an effect
-    // sees the metadata of its inputs as refreshed after their own action.
-    std::map<Node*, NodePtr> pending;
+    NodesList pending;
     for (std::vector<NodeWPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         const NodePtr node = it->lock();
         if ( node && node->isActivated() && (node->getApp().get() == this) ) {
-            pending[node.get()] = node;
+            pending.push_back(node);
         }
     }
-    NodesList ordered;
-    std::set<Node*> visited;
-    for (std::map<Node*, NodePtr>::const_iterator it = pending.begin(); it != pending.end(); ++it) {
-        appendPendingUpstreamFirst(it->first, pending, &visited, &ordered);
-    }
-    for (NodesList::const_iterator it = ordered.begin(); it != ordered.end(); ++it) {
+    notifyInputsRestored(pending, [](const NodePtr& node) {
+        // the knob changed handlers are called (the project is not loading): a knob that affects the render gives
+        // the node a new age, and its hash changes, which the render thread storage of its tree has
+        KnobHolder::ValueChanges changes;
         // an exception from a plug-in action must not keep the next nodes from being told
         try {
-            (*it)->onInputsRestoredAfterProjectLoad();
+            KnobHolder::ValueChangesRecorder recorder(&changes);
+            node->onInputsRestoredAfterProjectLoad();
         } catch (const std::exception& e) {
-            std::cerr << (*it)->getFullyQualifiedName() << ": instanceChanged after the node tree creation failed: "
+            std::cerr << node->getFullyQualifiedName() << ": instanceChanged after the node tree creation failed: "
                       << e.what() << std::endl;
         } catch (...) {
-            std::cerr << (*it)->getFullyQualifiedName() << ": instanceChanged after the node tree creation failed"
+            std::cerr << node->getFullyQualifiedName() << ": instanceChanged after the node tree creation failed"
                       << std::endl;
         }
-    }
+
+        return !changes.significant.empty();
+    });
 }
 
 bool

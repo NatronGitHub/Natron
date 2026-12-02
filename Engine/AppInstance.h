@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <vector>
 #include <list>
 #include <string>
@@ -423,6 +424,19 @@ public:
      * nothing while a node tree is created.
      **/
     void notifyInputsConnectedInNodeTree();
+
+    /**
+     * @brief Calls notify on each node of nodes that belongs to this app and whose effect wants to be told that its
+     * inputs are connected (EffectInstance::wantsInputsRestoredAfterProjectLoad()): notify calls
+     * Node::onInputsRestoredAfterProjectLoad(). Upstream nodes first, so that an effect sees the metadata of its inputs
+     * as refreshed after their own action: the nodes upstream of each root (a node of nodes that no node of nodes
+     * reads), and the nodes inside a Group before it. The render thread storage that the actions need is set once on
+     * the tree of each root, not once per effect: setting it walks the whole upstream tree, so once per effect costs
+     * O(n^2) on a chain of n effects (#1447, #2289). notify returns true if the action changed a knob that affects the
+     * render (the hashes changed): the storage is set again for the next action. Setting it may wait for an OpenGL
+     * context of the pool, as in Node::onInputChanged().
+     **/
+    void notifyInputsRestored(const NodesList& nodes, const std::function<bool(const NodePtr&)>& notify);
 
     /**
      * @brief Forget the nodes that notifyInputsConnectedInNodeTree() would tell: their tree creation failed, or the

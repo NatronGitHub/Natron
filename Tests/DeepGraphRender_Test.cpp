@@ -719,6 +719,47 @@ TEST(DeepGraphRender, ConnectingAChainIsLinear)
                                                                     << longLength << " connections";
 }
 
+// After the creation of a node tree (a paste, a clone, a PyPlug instance, a Python project), each effect whose inputs
+// were connected gets an instanceChanged (AppInstance::notifyInputsConnectedInNodeTree(), #1100), which needs the render
+// thread storage of its tree. It is set once per tree, as after a project load, not once per effect, which set up the
+// whole chain upstream of each of them: O(n^2) on a chain of n effects (#2289).
+TEST(DeepGraphRender, InstanceChangedAfterANodeTreeIsLinear)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    const int shortLength = 50;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
+
+    // the nodes that got render args when the effects of a chain of length filters, created and connected as one node
+    // tree, were told that their inputs are connected
+    const auto renderArgsAfterNodeTree = [](int length) {
+        AppInstancePtr app = appPTR->getTopLevelInstance();
+        ProjectPtr project = app->getProject();
+        NatronTest::NodeScope scope;
+        {
+            CreatingNodeTreeFlag_RAII creatingNodeTree(app);
+            NodePtr previous = scope.add( createChainNode(kNatronTestPluginGenerator) );
+            EXPECT_TRUE( bool(previous) );
+            for (int i = 0; previous && i < length; ++i) {
+                NodePtr filter = scope.add( createChainNode(kNatronTestPluginMultiPAR) );
+                EXPECT_TRUE( filter && project->connectNodes(0, previous, filter) );
+                previous = filter;
+            }
+        }
+        const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+        // computes the clip preferences of the tree, then tells the effects
+        project->forceComputeInputDependentDataOnAllTrees();
+
+        return ParallelRenderArgsSetter::getNodesSetUpCount() - before;
+    };
+    const unsigned long long shortCount = renderArgsAfterNodeTree(shortLength);
+    const unsigned long long longCount = renderArgsAfterNodeTree(longLength);
+    EXPECT_TRUE( NatronTest::growsLinearly(shortCount, longCount) ) << "render args given after node trees of " << shortLength
+                                                                    << " and " << longLength << " filters";
+}
+
 // The "input changed" action of an effect that looks upstream (it reads the frame rate and the region of definition of
 // its Source, as writers do) still gets the render args of the whole tree (#1845): reading its input (the frame rate
 // first) sets up the tree, once, and the action gets the region of the input. "setFromSource" is off, so that the
