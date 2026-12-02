@@ -302,9 +302,9 @@ were agreed on 2026-11-30, and the mechanism is
 `#2156 <https://github.com/NatronGitHub/Natron/issues/2156>`_.
 
 - **Status:** Natron follows these rules (its workflows, the
-  ``sdk_release.sh`` script and the reusable ``weekly_release.yml``: see
-  :doc:`github-builds`). Each other repository switches when it calls
-  ``weekly_release.yml``; until then it keeps its current weekly runs and
+  ``sdk_release.sh`` script and the reusable ``weekly_key.yml`` and
+  ``weekly_release.yml``: see :doc:`github-builds`). Each other repository
+  switches when it calls them; until then it keeps its current weekly runs and
   artifacts: a weekly run is skipped only if the default branch's head is
   the commit that the last scheduled run tested, and never for jobs that
   build against a moving upstream or use a rolling toolchain;
@@ -409,8 +409,14 @@ publish weekly packages or SDKs.
 **One shared script.** The key, the upload, the pruning and the SDK lookup
 are done by one script, whose canonical copy is in Natron's
 ``.github/workflows/``. The other repositories call it through Natron's
-reusable workflow, pinned to a commit, and bump the pin when the script
-changes, as they bump a submodule. They never copy it (see `Build
+reusable workflows, pinned to a commit: ``weekly_key.yml`` computes the key
+and records it (read-only, the ``weekly-key`` artifact; a repository that
+publishes nothing passes no ``pattern``, and its key is never "unchanged"),
+``weekly_release.yml`` publishes the ``pkg-*`` artifacts and prunes (the only
+job that needs ``contents: write``; its caller's ``needs`` lists the test
+jobs). They pin a commit of RB-2.6, never one of a pull request (a rebase
+merge rewrites the commit ids), and bump the pin when the script changes, as
+they bump a submodule. They never copy it (see `Build
 system: CMake replaces qmake`_).
 
 Pull requests

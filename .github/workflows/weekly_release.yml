@@ -1,57 +1,55 @@
 name: Weekly release
 
-# The weekly-run rules of #2156 for the repositories that build packages (the openfx* plug-in
+# The weekly-run rules of #2156 for the repositories that build packages (the openfx*
 # repositories, and Natron if it wants), around Natron's .github/workflows/sdk_release.sh, the one
-# copy of that script. Called from another repository, pinned to a commit, with script_ref set to
-# the same commit:
+# copy of that script: weekly_key.yml computes the build key, this workflow publishes. They are
+# separate so that the key job needs no write permission (GitHub checks a caller's permissions
+# against every job of a called workflow, skipped or not). Called from another repository, both
+# pinned to the same Natron commit (on RB-2.6: a rebase merge rewrites the commit ids of a pull
+# request), with script_ref set to that commit:
 #
 #   jobs:
 #     key:
-#       uses: NatronGitHub/Natron/.github/workflows/weekly_release.yml@<sha>
+#       uses: NatronGitHub/Natron/.github/workflows/weekly_key.yml@<sha>
 #       with:
-#         action: check
 #         script_ref: <sha>
 #         tag: natron_testing
 #         pattern: openfx-io-master-Linux-x86_64- openfx-io-master-Linux-aarch64-
+#         # sdk.linux: sdk_release.sh -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64-
 #         key_inputs: |
 #           self=${{ github.sha }}
 #           submodule.openfx=...
-#           sdk.linux=natron-sdk-linux-x86_64-<hash> (sdk_release.sh -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64-)
+#           sdk.linux=natron-sdk-linux-x86_64-<hash>
 #     build:
 #       needs: key
 #       # only fully pinned jobs skip an unchanged weekly (a pinned container or SDK, pinned sources)
 #       if: github.event_name != 'schedule' || needs.key.outputs.unchanged != 'true'
-#       ...  # uploads artifacts with files named <PREFIX><YYYYMMDD>-<short sha><suffix>
-#     publish:
+#       ...  # uploads pkg-* artifacts with files named <PREFIX><YYYYMMDD>-<short sha><suffix>
+#     test:
 #       needs: build
+#       ...
+#     publish:
+#       needs: [key, build, test]  # every job whose failure must hold the packages back
 #       uses: NatronGitHub/Natron/.github/workflows/weekly_release.yml@<sha>
 #       permissions:
-#         contents: write
+#         contents: write        # the only job that writes
 #       with:
-#         action: publish
 #         script_ref: <sha>
 #         tag: natron_testing
 #         pattern: ...           # the same
-#         key_inputs: ...        # the same (or ${{ needs.key.outputs.inputs }})
-#         artifacts: weekly-*
+#         key_inputs: ${{ needs.key.outputs.inputs }}
+#         artifacts: pkg-*       # never weekly-*: it would match weekly_key.yml's weekly-key
 #
-# action check: outputs the build key (key), its inputs (inputs) and whether the newest published
-#   build of every PREFIX of pattern has that key (unchanged: 'true' or 'false'; always
-#   'false' with a blank pattern); writes the job summary when unchanged: only the fully pinned
-#   jobs may skip a scheduled run then; the rolling jobs rebuild every week.
-# action publish: uploads the files of the artifacts (download-artifact pattern "artifacts",
-#   the globs "files" in them) with their .sha256, then <ID>-build-key.txt and
-#   <ID>-build-inputs.txt for each build ID among them (sdk_release.sh ids), last; with
-#   "stable", the same files again under the stable names; then deletes the builds of each
-#   PREFIX older than "days", except the "keep" newest (sdk_release.sh prune). Only dated names
-#   (id_regex) are ever deleted: the stable names never match it.
+# With the tests in publish's needs, the packages are published only when they pass. Uploads
+# the files of the artifacts (download-artifact pattern "artifacts", the globs "files" in them)
+# with their .sha256, then <ID>-build-key.txt and <ID>-build-inputs.txt for each build ID among
+# them (sdk_release.sh ids), last; with "stable", the same files again under the stable names;
+# then deletes the builds of each PREFIX older than "days", except the "keep" newest
+# (sdk_release.sh prune). Only dated names (id_regex) are ever deleted: the stable names never
+# match it.
 on:
   workflow_call:
     inputs:
-      action:
-        description: 'check or publish'
-        type: string
-        required: true
       tag:
         description: 'The release of the dated weekly assets'
         type: string
@@ -65,23 +63,23 @@ on:
         type: string
         default: '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+'
       key_inputs:
-        description: 'The inputs of the build key, NAME=VALUE lines (sdk_release.sh key)'
+        description: 'The inputs of the build key, NAME=VALUE lines (sdk_release.sh key; the inputs output of weekly_key.yml): recorded with each build. Empty: no key recorded'
         type: string
         default: ''
       artifacts:
-        description: 'publish: the artifacts to download (download-artifact pattern)'
+        description: 'The artifacts to download (download-artifact pattern, e.g. pkg-*); it must not match weekly_key.yml''s weekly-key artifact'
         type: string
-        default: ''
+        required: true
       files:
-        description: 'publish: the files to upload, globs (find -path) relative to the downloaded artifacts, separated by spaces; directories are skipped'
+        description: 'The files to upload, globs (find -path) relative to the downloaded artifacts, separated by spaces; directories are skipped'
         type: string
         default: '*'
       stable:
-        description: 'publish: PREFIX=STABLE pairs, separated by spaces: the files <PREFIX><id><suffix> are also uploaded as <STABLE><suffix>, replacing the stable names of the latest build (e.g. openfx-io-master-Linux-x86_64-=openfx-io-master-Linux-x86_64)'
+        description: 'PREFIX=STABLE pairs, separated by spaces: the files <PREFIX><id><suffix> are also uploaded as <STABLE><suffix>, replacing the stable names of the latest build (e.g. openfx-io-master-Linux-x86_64-=openfx-io-master-Linux-x86_64)'
         type: string
         default: ''
       days:
-        description: 'publish: delete the builds older than this many days...'
+        description: 'Delete the builds older than this many days...'
         type: number
         default: 30
       keep:
@@ -92,67 +90,12 @@ on:
         description: 'The commit of NatronGitHub/Natron whose sdk_release.sh is used: the commit that "uses:" pins this workflow to'
         type: string
         required: true
-    outputs:
-      key:
-        description: 'check: the build key'
-        value: ${{ jobs.check.outputs.key }}
-      inputs:
-        description: 'check: its inputs, sorted'
-        value: ${{ jobs.check.outputs.inputs }}
-      unchanged:
-        description: "check: 'true' if the newest build of every PREFIX has this key"
-        value: ${{ jobs.check.outputs.unchanged }}
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    if: inputs.action == 'check'
-    runs-on: ubuntu-latest
-    outputs:
-      key: ${{ steps.key.outputs.key }}
-      inputs: ${{ steps.key.outputs.inputs }}
-      unchanged: ${{ steps.key.outputs.unchanged }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: NatronGitHub/Natron
-          ref: ${{ inputs.script_ref }}
-          path: natron-ci
-          persist-credentials: false
-          sparse-checkout: .github/workflows/sdk_release.sh
-          sparse-checkout-cone-mode: false
-      - id: key
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
-          PATTERN: ${{ inputs.pattern }}
-          ID_REGEX: ${{ inputs.id_regex }}
-          KEY_INPUTS: ${{ inputs.key_inputs }}
-        run: |
-          tool=natron-ci/.github/workflows/sdk_release.sh
-          [ -n "$KEY_INPUTS" ] || { echo "::error::check needs key_inputs (NAME=VALUE lines)"; exit 1; }
-          key=$("$tool" key -i "$RUNNER_TEMP/build-inputs.txt" <<< "$KEY_INPUTS")
-          echo "build key $key:"; cat "$RUNNER_TEMP/build-inputs.txt"
-          # a blank pattern: nothing to compare, so changed, never vacuously unchanged
-          unchanged=false lines=''
-          [ -z "${PATTERN//[[:space:]]}" ] || unchanged=true
-          for prefix in $PATTERN; do
-            # "unchanged since <date> (<key>): <build> on <tag>"
-            u=$("$tool" unchanged -u "$ID_REGEX" "$TAG" "$prefix" "$key") || unchanged=false
-            echo "$u"; lines="$lines$u"$'\n'
-          done
-          if [ "$unchanged" = true ]; then
-            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): only the fully pinned jobs may skip a scheduled run; the rolling jobs rebuild every week"
-              echo; echo '```'; echo "$lines"; cat "$RUNNER_TEMP/build-inputs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          { echo "key=$key"; echo "unchanged=$unchanged"
-            echo "inputs<<EOF_INPUTS"; cat "$RUNNER_TEMP/build-inputs.txt"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"
-
   publish:
-    if: inputs.action == 'publish'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -160,6 +103,13 @@ jobs:
       group: weekly-release-${{ github.repository }}-${{ inputs.tag }}
       cancel-in-progress: false
     steps:
+      # an empty artifacts pattern would download every artifact of the run, weekly-key included
+      - env:
+          PATTERN: ${{ inputs.pattern }}
+          ARTIFACTS: ${{ inputs.artifacts }}
+        run: |
+          [ -n "${PATTERN//[[:space:]]}" ] || { echo "::error::weekly_release.yml needs pattern (the PREFIXes)"; exit 1; }
+          [ -n "${ARTIFACTS//[[:space:]]}" ] || { echo "::error::weekly_release.yml needs artifacts (e.g. pkg-*)"; exit 1; }
       - uses: actions/checkout@v4
         with:
           repository: NatronGitHub/Natron
@@ -200,7 +150,7 @@ jobs:
             for id in $ids; do
               echo "$key" > "$RUNNER_TEMP/$id-build-key.txt"
               cp "$RUNNER_TEMP/build-inputs.txt" "$RUNNER_TEMP/$id-build-inputs.txt"
-              # the key last: check compares it with the next one
+              # the key last: weekly_key.yml compares it with the next one
               "$tool" upload "$TAG" "$RUNNER_TEMP/$id-build-inputs.txt" "$RUNNER_TEMP/$id-build-key.txt"
             done
           fi
