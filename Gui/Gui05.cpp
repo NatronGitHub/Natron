@@ -344,6 +344,8 @@ Gui::wipeLayout()
         QMutexLocker l(&_imp->_panesMutex);
         panesCpy = _imp->_panes;
         _imp->_panes.clear();
+        // the panes are deleted below, as unregisterPane() does for a closed pane
+        _imp->_lastEnteredTabWidget = 0;
     }
     std::list<FloatingWidget*> floatingWidgets = getFloatingWindows();
 
