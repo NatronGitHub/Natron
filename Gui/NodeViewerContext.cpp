@@ -79,6 +79,7 @@ public:
     Label* nodeLabel;
     QWidget* widgetsContainer;
     QVBoxLayout* widgetsContainerLayout;
+    bool widgetsCreated;
 
     NodeViewerContextPrivate(NodeViewerContext* pi,
                              const NodeGuiPtr& node,
@@ -97,6 +98,7 @@ public:
         , nodeLabel(0)
         , widgetsContainer(0)
         , widgetsContainerLayout(0)
+        , widgetsCreated(false)
     {
     }
 
@@ -163,6 +165,20 @@ NodeViewerContext::createGui()
     QObject::connect( node.get(), SIGNAL(settingsPanelClosed(bool)), this, SLOT(onNodeSettingsPanelClosed(bool)), Qt::UniqueConnection );
     QObject::connect( node.get(), SIGNAL(settingsPanelMinimized()), this, SLOT(onNodeSettingsPanelMinimized()), Qt::UniqueConnection );
     QObject::connect( node.get(), SIGNAL(settingsPanelMaximized()), this, SLOT(onNodeSettingsPanelMaximized()), Qt::UniqueConnection );
+}
+
+void
+NodeViewerContext::createWidgetsIfNeeded()
+{
+    if (_imp->widgetsCreated) {
+        return;
+    }
+    NodeGuiPtr node = _imp->getNode();
+    if (!node || !_imp->viewer) {
+        return;
+    }
+    _imp->widgetsCreated = true;
+
     KnobsVec knobsOrdered = node->getNode()->getEffectInstance()->getViewerUIKnobs();
 
 
@@ -232,7 +248,15 @@ NodeViewerContext::createGui()
             }
         }
     }
-} // NodeViewerContext::createGui
+
+    // Hidden until ViewerTab::setPluginViewerInterface() puts them in the viewer
+    if (_imp->toolbar) {
+        _imp->toolbar->hide();
+    }
+    if (_imp->mainContainer) {
+        _imp->mainContainer->hide();
+    }
+} // NodeViewerContext::createWidgetsIfNeeded
 
 static void
 addSpacer(QBoxLayout* layout)
