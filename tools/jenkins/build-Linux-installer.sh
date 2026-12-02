@@ -653,6 +653,8 @@ installPlugin "Shadertoy" "$ALL_NATRON_LIBS"
 installPlugin "Arena" "$ALL_NATRON_LIBS"
 installPlugin "ArenaCL" "$ALL_NATRON_LIBS"
 installPlugin "GMIC" "$ALL_NATRON_LIBS"
+# installPlugin skips a missing bundle: the package must have them all (#2281)
+"$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh

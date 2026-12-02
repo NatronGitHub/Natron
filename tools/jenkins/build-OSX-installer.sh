@@ -163,6 +163,8 @@ mkdir -p "${package}/Contents/Plugins/OFX/Natron"
 
 cp -a "${TMP_BINARIES_PATH}/bin/"* "${package}/Contents/MacOS/"
 cp -a "${TMP_BINARIES_PATH}/OFX/Plugins/"*.ofx.bundle "${package}/Contents/Plugins/OFX/Natron/" || true
+# the package must have every plug-in bundle (#2281)
+"$CWD"/check-plugin-bundles.sh "${package}/Contents/Plugins/OFX/Natron"
 
 
 cp -a "${TMP_BINARIES_PATH}/PyPlugs" "${package}/Contents/Plugins/"
