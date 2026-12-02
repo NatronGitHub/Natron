@@ -17,9 +17,9 @@
 # along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
 # ***** END LICENSE BLOCK *****
 
-file(GLOB NatronEngine_HEADERS ../Engine/*.h)
-file(GLOB NatronGui_HEADERS *.h)
-file(GLOB NatronGui_SOURCES *.cpp)
+file(GLOB NatronEngine_HEADERS CONFIGURE_DEPENDS ../Engine/*.h)
+file(GLOB NatronGui_HEADERS CONFIGURE_DEPENDS *.h)
+file(GLOB NatronGui_SOURCES CONFIGURE_DEPENDS *.cpp)
 
 set(PYGUI_OUT ${CMAKE_CURRENT_BINARY_DIR}/Qt${QT_VERSION_MAJOR})
 set(PYGUI_INCLUDE_DIRS . .. ../Engine ../Global ../libs/OpenFX/include)
