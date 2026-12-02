@@ -17,7 +17,7 @@ which basically just take some text in input and may return a reply from the use
 
 ::
 
-    natron.informationDialog("Info","Here is a relevant info")
+    NatronGui.natron.informationDialog("Info","Here is a relevant info")
 
 
 .. figure::    infoDialog.png
@@ -27,7 +27,7 @@ which basically just take some text in input and may return a reply from the use
 
 ::
 
-    natron.warningDialog("Warning","Warning you might lose everything on your computer")
+    NatronGui.natron.warningDialog("Warning","Warning you might lose everything on your computer")
 
 
 .. figure:: warnDialog.png
@@ -38,7 +38,7 @@ which basically just take some text in input and may return a reply from the use
 
 ::
 
-    natron.errorDialog("Error","Something went wrong, oops.")
+    NatronGui.natron.errorDialog("Error","Something went wrong, oops.")
 
 
 .. figure:: errorDialog.png
@@ -48,7 +48,7 @@ which basically just take some text in input and may return a reply from the use
 
 ::
 
-    reply = natron.questionDialog("Question","Are you sure you paid the license for Natron ?;)")
+    reply = NatronGui.natron.questionDialog("Question","Are you sure you paid the license for Natron ?;)")
     if reply == NatronEngine.Natron.StandardButtonEnum.eStandardButtonNo:
         ...
     elif reply == NatronEngine.Natron.StandardButtonEnum.eStandardButtonYes:

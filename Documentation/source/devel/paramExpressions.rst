@@ -375,11 +375,12 @@ In the same way we can apply a negate effect::
     :width: 300px
     :align: center
 
-The loop effect is a bit more complicated and needs to have a frame-range in parameter::
+The loop effect is a bit more complicated and needs to have a frame-range in parameter, so it is a
+multi-line expression, which must set the **ret** variable::
 
     firstFrame = 0
     lastFrame = 10
-    curve(((frame - firstFrame) % (lastFrame - firstFrame + 1)) + firstFrame)
+    ret = curve(((frame - firstFrame) % (lastFrame - firstFrame + 1)) + firstFrame)
 
 .. figure:: CE_loop.png
     :width: 300px

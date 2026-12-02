@@ -67,8 +67,6 @@ to close the shape by connecting the last control point with the first.
 Once finished, you can refine the Bezier curve by adding control points with the :func:`addControlPointOnSegment(index,t)<NatronEngine.BezierCurve.addControlPointOnSegment>` function.
 You can then move and remove control points of the Bezier.
 
-You can also slave a control point to a track using the :func:`slavePointToTrack(index,trackTime,trackCenter)<NatronEngine.BezierCurve.slavePointToTrack>` function.
-
 A Bezier curve has several properties that the API allows you to modify:
 
     * opacity

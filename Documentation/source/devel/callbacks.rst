@@ -79,7 +79,7 @@ signature of the function. The sections below describe each callback.
 
 From Python, set a callback parameter like any string parameter, e.g.
 ``app.Blur1.onParamChanged.set("myCallback")``, ``app.afterProjectLoad.set("myCallback")`` or
-``natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
+``NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
 
 An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*, or a wrong
 signature of one of them, makes the render fail (NatronRenderer then exits with status 1). Errors in
@@ -268,7 +268,7 @@ the node is changed.  The signature is::
 
 - **thisNode** : This is a :ref:`Effect<Effect>` holding the input which just changed
 
-- **thisGroup** : This is a :ref:`Effect<Effect>` pointing to the group  holding **thisNode**. Note that it will be declared only if **thisNode** is part of a group.
+- **thisGroup** : This is a :ref:`Effect<Effect>` pointing to the group  holding **thisNode** or **app** otherwise if the node is in the main node-graph.
 
 - **app** : points to the correct :ref:`application instance<App>`.
 
@@ -345,7 +345,7 @@ Example, taken from the initGui.py script provided as example in :ref:`this sect
         createIconViewer()
 
 
-    natron.getSettings().getParam("afterProjectCreated").set("onProjectCreated")
+    NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("onProjectCreated")
 
 
 
@@ -373,7 +373,7 @@ This is a good place to do some checks to opened projects or to setup something:
 
     def onProjectLoaded(app):
 
-        if not natron.isBackground():
+        if not NatronEngine.natron.isBackground():
             if app.getUserPanel("fr.inria.iconviewer") is None:
                 createIconViewer()
 
@@ -573,7 +573,7 @@ This function is called prior to rendering any frame with a Write node. The sign
 To execute code specific when in background render mode or in GUI mode, use the following condition
 ::
 
-    if natron.isBackground():
+    if NatronEngine.natron.isBackground():
         #We are in background mode
 
 You can set the callback in the "Node" tab of the Write node settings panel.
@@ -605,7 +605,7 @@ The signature is::
 To execute code specific when in background render mode or in GUI mode, use the following condition
 ::
 
-    if natron.isBackground():
+    if NatronEngine.natron.isBackground():
         #We are in background mode
 
 You can set the callback in the "Node" tab of the Write node settings panel.
@@ -635,7 +635,7 @@ the Write node.  The signature is::
 To execute code specific when in background render mode or in GUI mode, use the following condition
 ::
 
-    if natron.isBackground():
+    if NatronEngine.natron.isBackground():
         #We are in background mode
 
 You can set the callback in the "Node" tab of the Write node settings panel.
@@ -670,7 +670,7 @@ the Write node or if the render was aborted.  The signature is::
 To execute code specific when in background render mode or in GUI mode, use the following condition
 ::
 
-    if natron.isBackground():
+    if NatronEngine.natron.isBackground():
         #We are in background mode
 
 You can set the callback in the "Node" tab of the Write node settings panel.
