@@ -89,11 +89,12 @@ menus, like ``RotoSmear``). ``registerBuiltInPlugin`` builds one instance with
 ``BuildEffect`` to read its description, and stores ``BuildEffect`` so that
 ``Node::load`` can create the effect of each new node.
 
-5. Add the files to both builds
--------------------------------
+5. Add the files to the build
+-----------------------------
 
-CMake picks up every ``Engine/*.cpp`` and ``Engine/*.h`` (``file(GLOB …)`` in
-``Engine/CMakeLists.txt``): re-run CMake after adding the files.
+CMake picks up every ``Engine/*.cpp`` and ``Engine/*.h`` (``file(GLOB
+CONFIGURE_DEPENDS …)`` in ``Engine/CMakeLists.txt``): the next build of an
+existing build tree finds the new files, without re-running CMake by hand.
 
 6. Document and test it
 -----------------------

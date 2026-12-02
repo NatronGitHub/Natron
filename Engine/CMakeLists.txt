@@ -21,8 +21,8 @@ include(FindPkgConfig)
 
 pkg_check_modules(Cairo REQUIRED IMPORTED_TARGET cairo fontconfig)
 
-file(GLOB NatronEngine_HEADERS *.h)
-file(GLOB NatronEngine_SOURCES *.cpp)
+file(GLOB NatronEngine_HEADERS CONFIGURE_DEPENDS *.h)
+file(GLOB NatronEngine_SOURCES CONFIGURE_DEPENDS *.cpp)
 
 set(PYENGINE_OUT ${CMAKE_CURRENT_BINARY_DIR}/Qt${QT_VERSION_MAJOR})
 set(PYENGINE_INCLUDE_DIRS ${PYSIDE_INCLUDE_DIRS} ${PYSIDE_INCLUDE_DIRS}/QtCore)
