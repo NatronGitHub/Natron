@@ -371,6 +371,7 @@ RotoPaintInteract::drawBendedArrow(double centerX,
 void
 RotoPaintInteract::drawSelectedCpsBBOX()
 {
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
     std::pair<double, double> pixelScale;
 
     p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
@@ -384,8 +385,8 @@ RotoPaintInteract::drawSelectedCpsBBOX()
         glHint(GL_LINE_SMOOTH_HINT, GL_DONT_CARE);
 
 
-        QPointF topLeft = selectedCpsBbox.topLeft();
-        QPointF btmRight = selectedCpsBbox.bottomRight();
+        QPointF topLeft = bbox.topLeft();
+        QPointF btmRight = bbox.bottomRight();
 
         double screenPixelRatio = p->publicInterface->getCurrentViewportForOverlays()->getScreenPixelRatio();
 
@@ -891,6 +892,36 @@ RotoPaintInteract::getSelectedCpsBBOXCenter()
     return selectedCpsBbox.center();
 }
 
+bool
+RotoPaintInteract::boxComesBeforeCurve(const BezierPtr& curve,
+                                       PenType pen) const
+{
+    if ( (pen == ePenTypeRMB) || ( ctrlDown && altDown && !shiftDown ) ) {
+        // the menu of the curve, or adding a point to it
+        return false;
+    }
+    for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
+        if (it->first->getBezier() == curve) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+QRectF
+RotoPaintInteract::getSelectedCpsBBoxWithMargin() const
+{
+    std::pair<double, double> pixelScale;
+
+    p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
+    const double marginX = kSelectedCpsBboxMargin * pixelScale.first;
+    const double marginY = kSelectedCpsBboxMargin * pixelScale.second;
+
+    // top() is the largest y (see computeSelectedCpsBBOX())
+    return selectedCpsBbox.adjusted(-marginX, marginY, marginX, -marginY);
+}
+
 void
 RotoPaintInteract::handleBezierSelection(const BezierPtr & curve)
 {
@@ -1184,16 +1215,17 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
 bool
 RotoPaintInteract::isNearbySelectedCpsCrossHair(const QPointF & pos) const
 {
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
     std::pair<double, double> pixelScale;
 
     p->publicInterface->getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
 
     double xHairMidSizeX = kXHairSelectedCpsBox * pixelScale.first;
     double xHairMidSizeY = kXHairSelectedCpsBox * pixelScale.second;
-    double l = selectedCpsBbox.topLeft().x();
-    double r = selectedCpsBbox.bottomRight().x();
-    double b = selectedCpsBbox.bottomRight().y();
-    double t = selectedCpsBbox.topLeft().y();
+    double l = bbox.topLeft().x();
+    double r = bbox.bottomRight().x();
+    double b = bbox.bottomRight().y();
+    double t = bbox.topLeft().y();
     double toleranceX = kXHairSelectedCpsTolerance * pixelScale.first;
     double toleranceY = kXHairSelectedCpsTolerance * pixelScale.second;
     double midX = (l + r) / 2.;
@@ -1216,13 +1248,14 @@ RotoPaintInteract::isNearbySelectedCpsCrossHair(const QPointF & pos) const
 bool
 RotoPaintInteract::isWithinSelectedCpsBBox(const QPointF& pos) const
 {
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
     //   std::pair<double, double> pixelScale;
     //    viewer->getPixelScale(pixelScale.first,pixelScale.second);
 
-    double l = selectedCpsBbox.topLeft().x();
-    double r = selectedCpsBbox.bottomRight().x();
-    double b = selectedCpsBbox.bottomRight().y();
-    double t = selectedCpsBbox.topLeft().y();
+    double l = bbox.topLeft().x();
+    double r = bbox.bottomRight().x();
+    double b = bbox.bottomRight().y();
+    double t = bbox.topLeft().y();
     double toleranceX = 0; //kXHairSelectedCpsTolerance * pixelScale.first;
     double toleranceY = 0; //kXHairSelectedCpsTolerance * pixelScale.second;
 
@@ -1235,7 +1268,8 @@ RotoPaintInteract::isNearbyBBoxTopLeft(const QPointF & p,
                                        double tolerance,
                                        const std::pair<double, double> & pixelScale) const
 {
-    QPointF corner = selectedCpsBbox.topLeft();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF corner = bbox.topLeft();
 
     if ( ( p.x() >= (corner.x() - tolerance) ) && ( p.x() <= (corner.x() + tolerance) ) &&
          ( p.y() >= (corner.y() - tolerance) ) && ( p.y() <= (corner.y() + tolerance) ) ) {
@@ -1257,8 +1291,9 @@ RotoPaintInteract::isNearbyBBoxTopRight(const QPointF & p,
                                         double tolerance,
                                         const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF corner( btmRight.x(), topLeft.y() );
 
     if ( ( p.x() >= (corner.x() - tolerance) ) && ( p.x() <= (corner.x() + tolerance) ) &&
@@ -1281,8 +1316,9 @@ RotoPaintInteract::isNearbyBBoxBtmLeft(const QPointF & p,
                                        double tolerance,
                                        const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF corner( topLeft.x(), btmRight.y() );
 
     if ( ( p.x() >= (corner.x() - tolerance) ) && ( p.x() <= (corner.x() + tolerance) ) &&
@@ -1305,7 +1341,8 @@ RotoPaintInteract::isNearbyBBoxBtmRight(const QPointF & p,
                                         double tolerance,
                                         const std::pair<double, double> & pixelScale) const
 {
-    QPointF corner = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF corner = bbox.bottomRight();
 
     if ( ( p.x() >= (corner.x() - tolerance) ) && ( p.x() <= (corner.x() + tolerance) ) &&
          ( p.y() >= (corner.y() - tolerance) ) && ( p.y() <= (corner.y() + tolerance) ) ) {
@@ -1327,8 +1364,9 @@ RotoPaintInteract::isNearbyBBoxMidTop(const QPointF & p,
                                       double tolerance,
                                       const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF topRight( btmRight.x(), topLeft.y() );
     QPointF mid = (topLeft + topRight) / 2.;
 
@@ -1352,8 +1390,9 @@ RotoPaintInteract::isNearbyBBoxMidRight(const QPointF & p,
                                         double tolerance,
                                         const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF topRight( btmRight.x(), topLeft.y() );
     QPointF mid = (btmRight + topRight) / 2.;
 
@@ -1377,8 +1416,9 @@ RotoPaintInteract::isNearbyBBoxMidBtm(const QPointF & p,
                                       double tolerance,
                                       const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF btmLeft( topLeft.x(), btmRight.y() );
     QPointF mid = (btmRight + btmLeft) / 2.;
 
@@ -1413,6 +1453,9 @@ RotoPaintInteract::isMouseInteractingWithCPSBbox(const QPointF& pos,
         state = eEventStateDraggingBBoxBtmLeft;
     } else if ( showCpsBbox && isNearbyBBoxBtmRight(pos, cpSelectionTolerance, pixelScale) ) {
         state = eEventStateDraggingBBoxBtmRight;
+    } else if ( showCpsBbox && isNearbySelectedCpsCrossHair(pos) ) {
+        // before the middle handles, which are within its reach when the box is flat or small (#833)
+        state = eEventStateDraggingSelectedControlPoints;
     } else if ( showCpsBbox && isNearbyBBoxMidTop(pos, cpSelectionTolerance, pixelScale) ) {
         state = eEventStateDraggingBBoxMidTop;
     } else if ( showCpsBbox && isNearbyBBoxMidRight(pos, cpSelectionTolerance, pixelScale) ) {
@@ -1422,8 +1465,6 @@ RotoPaintInteract::isMouseInteractingWithCPSBbox(const QPointF& pos,
     } else if ( showCpsBbox && isNearbyBBoxMidLeft(pos, cpSelectionTolerance, pixelScale) ) {
         state = eEventStateDraggingBBoxMidLeft;
     } else if ( clickAnywhere && showCpsBbox && isWithinSelectedCpsBBox(pos) ) {
-        state = eEventStateDraggingSelectedControlPoints;
-    } else if ( !clickAnywhere && showCpsBbox && isNearbySelectedCpsCrossHair(pos) ) {
         state = eEventStateDraggingSelectedControlPoints;
     }
 
@@ -1435,8 +1476,9 @@ RotoPaintInteract::isNearbyBBoxMidLeft(const QPointF & p,
                                        double tolerance,
                                        const std::pair<double, double> & pixelScale) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF btmLeft( topLeft.x(), btmRight.y() );
     QPointF mid = (topLeft + btmLeft) / 2.;
 
@@ -1459,8 +1501,9 @@ bool
 RotoPaintInteract::isNearbySelectedCpsBoundingBox(const QPointF & pos,
                                                   double tolerance) const
 {
-    QPointF topLeft = selectedCpsBbox.topLeft();
-    QPointF btmRight = selectedCpsBbox.bottomRight();
+    const QRectF bbox = getSelectedCpsBBoxWithMargin();
+    QPointF topLeft = bbox.topLeft();
+    QPointF btmRight = bbox.bottomRight();
     QPointF btmLeft( topLeft.x(), btmRight.y() );
     QPointF topRight( btmRight.x(), topLeft.y() );
 
