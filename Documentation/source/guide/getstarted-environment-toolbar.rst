@@ -68,7 +68,7 @@ Other
    Backdrop, Group, NoOp, and so on. See :doc:`/_groupOther`.
 
 Plug-ins that use their own category get their own icon after these, for
-example **GMIC** for the G'MIC plug-ins (see :doc:`/_groupGMIC`) and
+example **G'MIC** for the G'MIC plug-ins (see :doc:`/_groupGMIC`) and
 **Extra** for the openfx-arena plug-ins (see :doc:`/_groupExtra`). Plug-ins
 that declare no category are in **Misc**. Community PyPlugs and other
 third-party plug-ins can also add icons to the toolbar (see

@@ -240,9 +240,8 @@ Viewer also show:
 - **Time Offset** and **Time Offset Mode**: clone from another frame, either
   at an absolute frame number or relative to the current frame.
 
-.. note:: In Natron 2.6, the *foreground* source gives the same result as
-   *background*, so a clone stroke cannot copy what other strokes have
-   painted (`issue #629 <https://github.com/NatronGitHub/Natron/issues/629>`_).
+With the *foreground* source, a clone stroke copies what the strokes and
+shapes below it in the list have painted over **Bg**, not only **Bg** itself.
 
 Strokes last one frame by default
 ---------------------------------
@@ -297,6 +296,11 @@ to transparent. It can be set in two ways:
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape.
 
+A feather point can also be pulled **inside** the shape: the shape then fades
+out from the feather to its edge, instead of staying opaque up to the edge.
+Where the feathers of two parts of a shape overlap (a narrow gap, a concave
+corner, crossing feather points), they blend smoothly, without a hard edge.
+
 Life time
 ---------
 
@@ -324,7 +328,8 @@ operator. The result is then merged over the **Bg** input, if it is connected.
 
 - The **R**, **G**, **B** and **A** checkboxes at the top of the **General**
   tab choose the channels the node draws into. Roto only draws into alpha by
-  default, so its shapes do not change the colors of the image.
+  default, so its shapes do not change the colors of the image; RotoPaint
+  draws into all four channels.
 - **Premultiply** multiplies the red, green and blue output by the alpha, so
   that the image is black and transparent outside the shapes and strokes. Use
   it only if **Bg** is opaque or unpremultiplied, and only alpha is drawn.
@@ -341,9 +346,8 @@ the Properties panel (with the channel to use, alpha by default, next to it),
 the node only changes **Bg** where the mask is white: where the mask is
 black, the output is **Bg** unchanged, and in between the two are mixed. The
 **Mix** parameter does the same for the whole image: at 0 the output is
-**Bg**, at 1 the full result. `Issue #367
-<https://github.com/NatronGitHub/Natron/issues/367>`_ reports cases where the
-Mask input has no effect.
+**Bg**, at 1 the full result. Without a **Bg** input, the shapes are drawn
+only where the mask is white, over black and transparent.
 
 Using a shape as a mask
 -----------------------
