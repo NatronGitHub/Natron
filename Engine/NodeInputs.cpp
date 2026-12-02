@@ -25,6 +25,7 @@
 
 #include "NodePrivate.h"
 
+#include <atomic>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -474,6 +475,20 @@ Node::getNInputs() const
     return _imp->effect->getNInputs();
 }
 
+// Removes one entry of node from outputs (the outputs of a node list a node once per input it is connected to)
+static void
+removeOneOutput(NodesWList* outputs,
+                const Node* node)
+{
+    for (NodesWList::iterator it = outputs->begin(); it != outputs->end(); ++it) {
+        if (it->lock().get() == node) {
+            outputs->erase(it);
+
+            return;
+        }
+    }
+}
+
 void
 Node::initializeInputs()
 {
@@ -514,9 +529,11 @@ Node::initializeInputs()
     std::list<ImagePlaneDesc> outputComponents;
     _imp->effect->addAcceptedComponents(-1, &outputComponents);
 
+    InputsV oldGuiInputs;
     {
         QMutexLocker l(&_imp->inputsMutex);
         oldInputs = _imp->inputs;
+        oldGuiInputs = _imp->guiInputs;
 
         std::vector<bool> oldInputsVisibility = _imp->inputsVisibility;
         _imp->inputIsRenderingCounter.resize(inputCount);
@@ -527,7 +544,8 @@ Node::initializeInputs()
         for (int i = 0; i < inputCount; ++i) {
             if ( i < (int)oldInputs.size() ) {
                 _imp->inputs[i] = oldInputs[i];
-                _imp->guiInputs[i] = oldInputs[i];
+                // a connection made during a render stays pending (it was replaced by the render input)
+                _imp->guiInputs[i] = oldGuiInputs[i];
             } else {
                 _imp->inputs[i].reset();
                 _imp->guiInputs[i].reset();
@@ -545,6 +563,23 @@ Node::initializeInputs()
         _imp->outputComponents.swap(outputComponents);
     }
     _imp->inputsInitialized = true;
+
+    // The inputs past the new count are gone: this node is no longer one of their outputs, in the graph of the render
+    // inputs and in that of the GUI inputs (they stayed listed for good, and the cycle check, Node::isUpstreamOf(),
+    // reads them)
+    for (std::size_t i = inputCount; i < oldInputs.size(); ++i) {
+        const NodePtr input = oldInputs[i].lock();
+        if (input) {
+            QMutexLocker k(&input->_imp->outputsMutex);
+            removeOneOutput(&input->_imp->outputs, this);
+        }
+    }
+    for (std::size_t i = inputCount; i < oldGuiInputs.size(); ++i) {
+        const NodePtr input = oldGuiInputs[i].lock();
+        if (input) {
+            input->disconnectOutput(true /*useGuiValues: the GUI outputs only*/, this);
+        }
+    }
 
     Q_EMIT inputsInitialized();
 } // Node::initializeInputs
@@ -645,6 +680,76 @@ Node::hasOutputConnected() const
     return false;
 }
 
+namespace {
+// the nodes visited by the cycle checks of the connections (see Node::getCycleCheckVisitsCount())
+std::atomic<unsigned long long> gCycleCheckVisits(0);
+
+// One of the two walks of Node::isUpstreamOf(): from a node, through its neighbours (inputs or outputs) in both graphs,
+// each node once, looking for target. The nodes for which inGraph() is false are neither visited nor walked through.
+template <typename InGraph>
+struct CycleCheckWalk
+{
+    InGraph inGraph;
+    const Node* target;
+    std::unordered_set<const Node*> visited;
+    std::vector<NodePtr> toVisit; // kept alive until they are visited
+    bool found;
+
+    CycleCheckWalk(InGraph inGraph_,
+                   const Node* target_)
+        : inGraph(inGraph_)
+        , target(target_)
+        , visited()
+        , toVisit()
+        , found(false)
+    {
+    }
+
+    bool done() const
+    {
+        return found || toVisit.empty();
+    }
+
+    // neighbours: the neighbours of the node that was just visited
+    template <typename Neighbours>
+    void add(const Neighbours& neighbours)
+    {
+        for (const auto& weak : neighbours) {
+            NodePtr node = weak.lock();
+            if (!node) {
+                continue;
+            }
+            if (node.get() == target) {
+                found = true;
+
+                return;
+            }
+            if ( inGraph(*node) && visited.insert( node.get() ).second ) {
+                toVisit.push_back( std::move(node) );
+            }
+        }
+    }
+
+    // the next node to visit (toVisit is not empty)
+    NodePtr next()
+    {
+        NodePtr node = std::move( toVisit.back() );
+
+        toVisit.pop_back();
+        gCycleCheckVisits.fetch_add(1, std::memory_order_relaxed);
+
+        return node;
+    }
+};
+} // anon namespace
+
+// static
+unsigned long long
+Node::getCycleCheckVisitsCount()
+{
+    return gCycleCheckVisits.load(std::memory_order_relaxed);
+}
+
 bool
 Node::checkIfConnectingInputIsOk(Node* input) const
 {
@@ -653,61 +758,63 @@ Node::checkIfConnectingInputIsOk(Node* input) const
     if (!input || input == this) {
         return false;
     }
-    bool found;
-    input->isNodeUpstream(this, &found);
 
-    return !found;
+    // input -> this closes a cycle if this is upstream of input
+    return !isUpstreamOf(input);
 }
 
-void
-Node::isNodeUpstream(const Node* input,
-                     bool* ok) const
+bool
+Node::isUpstreamOf(const Node* output) const
 {
     ////Only called by the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    if (!input) {
-        *ok = false;
+    // No lock: the inputs and outputs are only written by the main thread, which this runs on.
 
-        return;
-    }
-
-    // No lock: the inputs are only written by the main thread, which this runs on.
-
+    // Two walks, one node each in turn: upstream of output (through the inputs), looking for this node, and downstream
+    // of this node (through the outputs), looking for output. The first that ends without finding its node shows that
+    // there is no path, so that the cost is that of the shorter walk: connecting a new node at the end of a chain
+    // visits no node (this node has no outputs), where the walk upstream alone visited the whole chain (#2186).
+    //
     // The inputs of both graphs: the GUI inputs, which a connection made during a render of their node goes to (it
     // reaches the render inputs when the render ends, #2233), and the render inputs, which may still differ from them
     // when another node connects (a connection to a node that doesn't render goes to both). A path that mixes them
-    // counts as well (it may not be a path once the renders end: a cautious refusal).
-    // Each upstream node is visited once (a recursion without the set visits a node once per path to it,
-    // which is exponential on chains of diamonds).
-    *ok = false;
-    std::set<const Node*> visited;
-    std::vector<NodePtr> toVisit; // the inputs to visit, kept alive until they are visited
-    NodePtr current; // keeps the visited node alive
-    const Node* node = this;
+    // counts as well (it may not be a path once the renders end: a cautious refusal). The outputs and GUI outputs of a
+    // node list the nodes that have it in their render and GUI inputs, once per input (connectOutput(),
+    // disconnectOutput(), dequeueActions(), initializeInputs()), so that the walk downstream sees the same paths, except
+    // those through a node that deactivate() removed from the outputs of its inputs (a deleted node, kept for undo; not
+    // a multi-instance node deactivated without hiding its GUI, which stays in the graph): such a path doesn't count in
+    // either walk, and activate() checks the inputs it restores. If the walk downstream finds output, the walk upstream
+    // decides alone (a cautious rule, should an output be listed that no longer reads the node).
+    // Each node is visited once (a recursion without the set visits a node once per path to it, which is exponential
+    // on chains of diamonds).
+    // the nodes that deactivate() took out of the graph: see above
+    const auto inGraph = [](const Node& node) {
+        return !node._imp->removedFromInputsOutputs;
+    };
+    CycleCheckWalk<decltype(inGraph)> upstream(inGraph, this);
+    CycleCheckWalk<decltype(inGraph)> downstream(inGraph, output);
+    upstream.add(output->_imp->guiInputs);
+    upstream.add(output->_imp->inputs);
+    downstream.add(_imp->guiOutputs);
+    downstream.add(_imp->outputs);
     for (;;) {
-        for ( const InputsV* inputs : {&node->_imp->guiInputs, &node->_imp->inputs} ) {
-            for (const NodeWPtr& inputWeak : *inputs) {
-                NodePtr in = inputWeak.lock();
-                if (!in) {
-                    continue;
-                }
-                if (in.get() == input) {
-                    *ok = true;
-
-                    return;
-                }
-                if ( visited.insert( in.get() ).second ) {
-                    toVisit.push_back(in);
-                }
-            }
+        if (upstream.found) {
+            return true;
         }
-        if ( toVisit.empty() ) {
-            break;
+        if ( upstream.done() || ( downstream.toVisit.empty() && !downstream.found ) ) {
+            return false;
         }
-        current = toVisit.back();
-        toVisit.pop_back();
-        node = current.get();
+        {
+            const NodePtr node = upstream.next();
+            upstream.add(node->_imp->guiInputs);
+            upstream.add(node->_imp->inputs);
+        }
+        if ( !downstream.done() ) {
+            const NodePtr node = downstream.next();
+            downstream.add(node->_imp->guiOutputs);
+            downstream.add(node->_imp->outputs);
+        }
     }
 }
 
