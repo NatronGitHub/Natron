@@ -7662,7 +7662,10 @@ Node::refreshChannelSelectors()
         // The default, the 5th entry, is Color.A for an RGBA input only. Until the user or a script
         // chooses an entry, select Color.A by ID when the menu has it, e.g. the 2nd entry of
         // None, Color.A for an alpha-only input, where the 5th entry does not exist and the mask
-        // selected nothing (#1685).
+        // selected nothing (#1685). The modification flag is computed again first: when the user or
+        // a script chooses an entry, this runs in the handler of that value change, before the knob's
+        // holder computes the flag (KnobHolder::endChanges()), so that the choice was replaced by Color.A.
+        channelKnob->computeHasModifications();
         if ( !channelKnob->hasModifications() ) {
             const ChoiceOption alpha = ImagePlaneDesc::getRGBAComponents().getChannelOption(3);
             for (std::size_t c = 0; c < choices.size(); ++c) {
