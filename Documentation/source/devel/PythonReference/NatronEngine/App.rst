@@ -678,7 +678,8 @@ inform the user of various information, warnings or errors.
     set by :meth:`Effect.setPosition()<NatronEngine.Effect.setPosition>`,
     :meth:`Effect.setSize()<NatronEngine.Effect.setSize>` and
     :meth:`Effect.setColor()<NatronEngine.Effect.setColor>`), and save them back. A Python project
-    saved by them has the positions, sizes and colours, but no Viewer nodes (and the Python format
+    saved by them has the positions, sizes and colours, and the Viewer nodes of a *.ntp* file that
+    they loaded, but not those of a Python project, which they don't create (and the Python format
     never has viewer settings or a window layout). The window layout of a project saved by Natron
     1.x is not saved back. The nodes inside a PyPlug instance are placed by the PyPlug: their
     positions are not GUI data. Since they read the GUI data, they can't load a project whose GUI

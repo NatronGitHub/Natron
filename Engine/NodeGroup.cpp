@@ -37,6 +37,7 @@
 #include <limits>
 
 #include <QCoreApplication>
+#include <QPointF>
 #include <QTextStream>
 
 #include <ofxImageEffect.h> // kOfxImageEffectFileParamName
@@ -3085,6 +3086,32 @@ exportKnobLinks(int indentLevel,
     return hasExportedLink;
 } // exportKnobLinks
 
+// The creation of a Viewer: its name and its position (if position isn't null), not its settings, which are GUI data;
+// its inputs are connected with those of the other nodes. NatronRenderer has no Viewers (app.createNode() returns
+// None): the lines that use it are under "if <viewer> is not None:".
+static void
+exportViewerCreation(int indentLevel,
+                     const QString& groupName,
+                     const std::string& scriptName,
+                     const std::string& pluginID,
+                     int majorVersion,
+                     const QPointF* position,
+                     QTextStream& ts)
+{
+    const QString viewerName = groupName + QString::fromUtf8( scriptName.c_str() );
+
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("# Viewer ") + ESC(scriptName) );
+    WRITE_INDENT(indentLevel); WRITE_STRING( viewerName + QString::fromUtf8(" = app.createNode(") + ESC(pluginID) + QString::fromUtf8(", ") +
+                                             NUM_INT(majorVersion) + QString::fromUtf8(", ") + groupName + QString::fromUtf8(")") );
+    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if ") + viewerName + QString::fromUtf8(" is not None:") );
+    WRITE_INDENT(indentLevel + 1); WRITE_STRING( viewerName + QString::fromUtf8(".setScriptName(") + ESC(scriptName) + QString::fromUtf8(")") );
+    if (position) {
+        WRITE_INDENT(indentLevel + 1); WRITE_STRING( viewerName + QString::fromUtf8(".setPosition(") + NUM_VALUE( position->x() ) + QString::fromUtf8(", ") +
+                                                     NUM_VALUE( position->y() ) + QString::fromUtf8(")") );
+    }
+    WRITE_STATIC_LINE("");
+}
+
 // exportViewers: false for a PyPlug, true for a project (see Project::exportToPython())
 static void
 exportGroupInternal(int indentLevel,
@@ -3164,21 +3191,17 @@ exportGroupInternal(int indentLevel,
         }
 
         if (isViewer) {
-            // NatronRenderer has no Viewers (app.createNode() returns None): only their name, position and inputs
-            // (see below), not their settings, which are GUI data
-            const QString viewerName = groupName + QString::fromUtf8( (*it)->getScriptName_mt_safe().c_str() );
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("# Viewer ") + ESC( (*it)->getScriptName_mt_safe() ) );
-            WRITE_INDENT(indentLevel); WRITE_STRING( viewerName + QString::fromUtf8(" = app.createNode(") + ESC( (*it)->getPluginID() ) + QString::fromUtf8(", ") +
-                                                     NUM_INT( (*it)->getMajorVersion() ) + QString::fromUtf8(", ") + groupName + QString::fromUtf8(")") );
-            WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if ") + viewerName + QString::fromUtf8(" is not None:") );
-            WRITE_INDENT(indentLevel + 1); WRITE_STRING( viewerName + QString::fromUtf8(".setScriptName(") + ESC( (*it)->getScriptName_mt_safe() ) + QString::fromUtf8(")") );
             double r, g, b;
-            if ( (*it)->getColor(&r, &g, &b) ) {
+            QPointF position;
+            // a node with GUI data has a colour
+            const bool hasPosition = (*it)->getColor(&r, &g, &b);
+            if (hasPosition) {
                 double x, y;
                 (*it)->getPosition(&x, &y);
-                WRITE_INDENT(indentLevel + 1); WRITE_STRING( viewerName + QString::fromUtf8(".setPosition(") + NUM_VALUE(x) + QString::fromUtf8(", ") + NUM_VALUE(y) + QString::fromUtf8(")") );
+                position = QPointF(x, y);
             }
-            WRITE_STATIC_LINE("");
+            exportViewerCreation(indentLevel, groupName, (*it)->getScriptName_mt_safe(), (*it)->getPluginID(), (*it)->getMajorVersion(),
+                                 hasPosition ? &position : nullptr, ts);
             continue;
         }
 
@@ -3304,6 +3327,29 @@ exportGroupInternal(int indentLevel,
         }
     }
 
+    // In background mode, the Viewers of the project file that the group keeps without creating them
+    // (NodeCollection::addViewerWithoutGui()), written as above, so that the GUI creates them when it opens the
+    // script (#2007)
+    const std::list<NodeSerializationPtr> viewersWithoutGui = exportViewers ? collection->getViewersWithoutGui() : std::list<NodeSerializationPtr>();
+    std::map<std::string, NodeGuiSerializationPtr> viewersWithoutGuiData; // by script name
+    if ( !viewersWithoutGui.empty() ) {
+        const std::list<NodeGuiSerializationPtr> data = collection->getViewersWithoutGuiData();
+        for (std::list<NodeGuiSerializationPtr>::const_iterator it = data.begin(); it != data.end(); ++it) {
+            const std::string& name = (*it)->getFullySpecifiedName();
+            const std::size_t dot = name.rfind('.');
+            viewersWithoutGuiData[(dot == std::string::npos) ? name : name.substr(dot + 1)] = *it;
+        }
+    }
+    for (std::list<NodeSerializationPtr>::const_iterator it = viewersWithoutGui.begin(); it != viewersWithoutGui.end(); ++it) {
+        const std::string& scriptName = (*it)->getNodeScriptName();
+        std::map<std::string, NodeGuiSerializationPtr>::const_iterator data = viewersWithoutGuiData.find(scriptName);
+        const QPointF position = ( data != viewersWithoutGuiData.end() ) ? QPointF( data->second->getX(), data->second->getY() ) : QPointF();
+        // the ID of the Viewer, whatever the file has (e.g. "Viewer" in the files of Natron 0.9, see
+        // NodeCollectionSerialization::restoreFromSerialization())
+        exportViewerCreation(indentLevel, groupName, scriptName, PLUGINID_NATRON_VIEWER, (*it)->getPluginMajorVersion(),
+                             ( data != viewersWithoutGuiData.end() ) ? &position : nullptr, ts);
+    }
+
 
     WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Now that all nodes are created we can connect them together, restore expressions");
     bool hasConnected = false;
@@ -3328,6 +3374,45 @@ exportGroupInternal(int indentLevel,
                                                                  QString::fromUtf8(", ") + inputQualifiedName + QString::fromUtf8(")") );
                 }
             }
+        }
+    }
+    // The inputs of the Viewers kept without GUI: by input label, the number of the input from 1
+    // (ViewerInstance::getInputLabel()), or by index in the files of Natron 1 (getOldInputs(), see
+    // NodeCollectionSerialization::restoreFromSerialization()), and only the nodes that the script names (not the
+    // children of a multi-instance node, which their parent creates)
+    std::set<std::string> exportedNames;
+    for (NodesList::const_iterator it = exportedNodes.begin(); it != exportedNodes.end(); ++it) {
+        if ( !(*it)->getParentMultiInstance() ) {
+            exportedNames.insert( (*it)->getScriptName_mt_safe() );
+        }
+    }
+    for (std::list<NodeSerializationPtr>::const_iterator it = viewersWithoutGui.begin(); it != viewersWithoutGui.end(); ++it) {
+        const QString viewerName = groupName + QString::fromUtf8( (*it)->getNodeScriptName().c_str() );
+        std::map<int, std::string> inputs; // by index
+        const std::vector<std::string>& oldInputs = (*it)->getOldInputs();
+        for (std::size_t i = 0; i < oldInputs.size(); ++i) {
+            inputs[(int)i] = oldInputs[i];
+        }
+        const std::map<std::string, std::string>& namedInputs = (*it)->getInputs();
+        for (std::map<std::string, std::string>::const_iterator input = namedInputs.begin(); input != namedInputs.end(); ++input) {
+            bool isNumber = false;
+            const int inputNumber = QString::fromUtf8( input->first.c_str() ).toInt(&isNumber);
+            if ( isNumber && (inputNumber >= 1) ) {
+                inputs[inputNumber - 1] = input->second;
+            }
+        }
+        bool hasInput = false;
+        for (std::map<int, std::string>::const_iterator input = inputs.begin(); input != inputs.end(); ++input) {
+            if ( !exportedNames.count(input->second) ) {
+                continue;
+            }
+            if (!hasInput) {
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("if ") + viewerName + QString::fromUtf8(" is not None:") );
+                hasInput = true;
+                hasConnected = true;
+            }
+            WRITE_INDENT(indentLevel + 1); WRITE_STRING( viewerName + QString::fromUtf8(".connectInput(") + NUM_INT(input->first) + QString::fromUtf8(", ") +
+                                                         groupName + QString::fromUtf8( input->second.c_str() ) + QString::fromUtf8(")") );
         }
     }
     if (hasConnected) {
