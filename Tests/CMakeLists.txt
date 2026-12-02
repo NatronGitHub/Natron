@@ -20,6 +20,7 @@
 set(Tests_HEADERS BaseTest.h NaNGuards_FastMath.h OfxTestPlugin.h TestUtils.h)
 set(Tests_SOURCES
     BaseTest.cpp
+    AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
     Curve_Test.cpp

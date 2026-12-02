@@ -1983,16 +1983,9 @@ EffectInstance::Implementation::tiledRenderingFunctor(EffectInstance::Implementa
                                                       const RectToRender & specificData,
                                                       QThread* callingThread)
 {
-    ///Make the thread-storage live as long as the render action is called if we're in a newly launched thread in eRenderSafetyFullySafeFrame mode
-    QThread* curThread = QThread::currentThread();
-
-    if (callingThread != curThread) {
-        ///We are in the case of host frame threading, see kOfxImageEffectPluginPropHostFrameThreading
-        ///We know that in the renderAction, TLS will be needed, so we do a deep copy of the TLS from the caller thread
-        ///to this thread
-        appPTR->getAppTLS()->copyTLS(callingThread, curThread);
-    }
-
+    // Host frame threading (kOfxImageEffectPluginPropHostFrameThreading): the render action needs the thread-local
+    // storage of the calling thread, copied to this thread while the tile renders, if it is another thread
+    const CopiedTLS_RAII copiedTLS(callingThread);
 
     EffectInstance::RenderingFunctorRetEnum ret = tiledRenderingFunctor(specificData,
                                                                         args.renderFullScaleThenDownscale,
@@ -2013,9 +2006,6 @@ EffectInstance::Implementation::tiledRenderingFunctor(EffectInstance::Implementa
                                                                         args.compsNeeded,
                                                                         args.processChannels,
                                                                         args.planes);
-
-    //Exit of the host frame threading thread
-    appPTR->getAppTLS()->cleanupTLSForThread();
 
     return ret;
 }

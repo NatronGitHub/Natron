@@ -2517,7 +2517,9 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
             tiledArgs->compsNeeded = compsNeeded;
 
             std::function<RenderingFunctorRetEnum(const RectToRender&)> render = [&](const RectToRender& rect) {
-                const OpenGLParallelWork parallelWork; // (also when QtConcurrent runs a tile on this thread)
+                // on a thread of the pool: QtConcurrent::mapped() (Qt 5.15 and Qt 6) gives its future no runnable that
+                // waitForFinished() could run on this thread, which only waits (#2235)
+                const OpenGLParallelWork parallelWork;
 
                 return self->_imp->tiledRenderingFunctor(*tiledArgs, rect, currentThread);
             };
