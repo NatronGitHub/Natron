@@ -57,8 +57,12 @@ The glue classes
 
 ``OfxParamInstance`` (``OfxParamInstance.cpp``) and ``OfxStringInstance``
     Present Natron **knobs** to the plug-in as OFX *parameters*, keeping the two
-    in sync in both directions. ``OfxParamToKnob`` maps an OFX parameter type to
-    the matching Natron ``Knob`` subclass.
+    in sync in both directions (see :ref:`maint-ofx-params`). Each parameter
+    class holds its typed knob and derives from ``OfxParamToKnob``, the common
+    base that gives access to the knob (the pure virtual ``getKnob()``) and
+    keeps the OFX properties and the knob in sync;
+    ``OfxImageEffectInstance::newParam`` picks the class (and so the ``Knob``
+    subclass) for each OFX parameter type.
 
 ``OfxOverlayInteract`` / ``OfxParamOverlayInteract``
     Route the plug-in's viewport overlay drawing and mouse/key interaction
@@ -137,7 +141,7 @@ How a plug-in becomes a node
        AI->>N: new Node, Node::load()
        N->>OH: createOfxEffect()
        OH->>OE: new OfxEffectInstance, createOfxImageEffectInstance()
-       OE->>OE: populate(): OFX clips and parameters, and the Natron knobs (OfxParamToKnob)
+       OE->>OE: populate(): OFX clips and parameters (newParam()), and the Natron knobs
        OE->>P: kOfxActionCreateInstance
 
 Loading the plug-ins happens once, at startup, in ``OfxHost::loadOFXPlugins``
@@ -180,7 +184,8 @@ context (filter, general, reader, writer, …) and calls
 which creates the ``OfxEffectInstance`` and its ``OfxImageEffectInstance``
 (``OfxEffectInstance::createOfxImageEffectInstance``). ``populate()`` creates
 the OFX clip and parameter instances, and with them the Natron knobs
-(``OfxParamToKnob`` maps each OFX parameter type to a knob class); then the
+(``OfxImageEffectInstance::newParam`` picks the parameter class, and so the
+knob class, for each OFX parameter type); then the
 saved values, if any, are loaded and ``kOfxActionCreateInstance``
 is called. The plug-in's inputs become the node's input arrows.
 
@@ -192,8 +197,7 @@ parameters.
 Host behaviour plug-in authors can notice
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-These rules changed in Natron 2.6 (`#1099 <https://github.com/NatronGitHub/Natron/pull/1099>`_, `#1108 <https://github.com/NatronGitHub/Natron/pull/1108>`_, `#1150 <https://github.com/NatronGitHub/Natron/pull/1150>`_ and the matching
-``libs/OpenFX`` updates). They are not always obvious from the OFX
+These rules changed in Natron 2.6, in Natron and in its ``libs/OpenFX``. They are not always obvious from the OFX
 specification, so check them first when a plug-in that worked in Natron 2.5
 doesn't load or behaves differently.
 
@@ -220,7 +224,7 @@ Which binary is loaded from a bundle
     matches the host process (word size and CPU, read from the ELF, Mach-O or
     PE header), so a folder earlier in the list with a binary the host can't
     load is skipped. If no binary matches, the first one found is used, as
-    before (openfx `#90 <https://github.com/NatronGitHub/openfx/pull/90>`_, `#103 <https://github.com/NatronGitHub/openfx/pull/103>`_, `#105 <https://github.com/NatronGitHub/openfx/pull/105>`_, `#106 <https://github.com/NatronGitHub/openfx/pull/106>`_, `#112 <https://github.com/NatronGitHub/openfx/pull/112>`_).
+    before.
 
 Clip depths in the clip-preferences action
     In ``kOfxImageEffectActionGetClipPreferences``, the
@@ -231,12 +235,11 @@ Clip depths in the clip-preferences action
     practice this depends on the plug-in. Otherwise these properties are
     read-only for the plug-in
     (``OfxImageEffectInstance::setupClipPreferencesArgsFromMetadata`` in
-    ``Engine/OfxImageEffectInstance.cpp``; openfx `#102 <https://github.com/NatronGitHub/openfx/pull/102>`_).
+    ``Engine/OfxImageEffectInstance.cpp``).
 
 Writes to read-only properties
     HostSupport knows which properties are read-only for plug-ins, and by
-    default refuses a plug-in's write to them with ``kOfxStatErrValue``
-    (openfx `#91 <https://github.com/NatronGitHub/openfx/pull/91>`_). Natron relaxes this to ``ePluginReadOnlyWarn``
+    default refuses a plug-in's write to them with ``kOfxStatErrValue``. Natron relaxes this to ``ePluginReadOnlyWarn``
     (``OfxHost::OfxHost`` in ``Engine/OfxHost.cpp``) so that existing
     plug-ins keep working: the write is accepted, and the first write to each
     property name prints ``OFX: warning: a plug-in wrote the read-only property
@@ -247,7 +250,7 @@ Cursors
     ``kOfxInteractHostPropSupportedCursors`` on the host and set
     ``kOfxInteractPropCursor`` on the overlay interact (see "Interact cursors
     (proposed extension)" in ``ofxInteract.h``). Natron 2.6 removed its own,
-    Natron-specific cursor extension (`#1108 <https://github.com/NatronGitHub/Natron/pull/1108>`_);
+    Natron-specific cursor extension;
     none of the bundled plug-ins used it.
 
 Obsolete plug-ins
@@ -265,9 +268,155 @@ Obsolete plug-ins
     (openfx-misc's JoinViews, OneView, Roto and TrackerPM, which are obsolete
     only in Natron, where none of their versions is left offered). Natron
     2.6 no longer reads the Natron extension
-    ``kNatronOfxImageEffectPropDeprecated``, which had the same meaning (`#1491 <https://github.com/NatronGitHub/Natron/issues/1491>`_):
+    ``kNatronOfxImageEffectPropDeprecated``, which had the same meaning:
     plug-ins must set the standard property (``setIsObsolete(true)`` in the
     Support library, instead of ``setIsDeprecated(true)``).
+
+.. _maint-ofx-image-fetch:
+
+Fetching an input image during render
+-------------------------------------
+
+A plug-in's render action asks for its input images with ``clipGetImage``
+(or the ``clipGetImagePlane`` and stereoscopic variants of the extensions).
+Most of the time the image is already there: ``renderRoI`` rendered the inputs
+before the action (step 9 of the :ref:`worked example <maint-renderroi-example>`)
+and keeps them in the :term:`thread-local storage <TLS>`. When it is not (a frame the plug-in
+did not ask for in ``getFramesNeeded``, a region larger than its
+``getRegionsOfInterest``), the fetch renders it on the spot.
+
+.. mermaid::
+   :alt: The plug-in calls clipGetImage. HostSupport calls
+         OfxClipInstance::getImage, which calls getImagePlaneInternal and
+         getInputImageInternal: it takes the plane from the call or from the
+         components that the effect needs, and the view and mip-map level from
+         the clip's thread-local storage, set by the render action, and calls
+         EffectInstance::getImage on its node without the GIL. getImage takes
+         the region of the call as the region of interest, or else reads it
+         from the render args in the TLS, with the identity state and the
+         input images of this render, and calls renderRoI on the input
+         effect with these input images. If the image was rendered before the
+         action, or is in the cache, renderRoI returns it. Otherwise renderRoI
+         releases the plug-in lock of the caller, except during a GPU render,
+         renders the image upstream, and takes the lock again. getImage converts the image if needed;
+         the clip wraps it in an OfxImage, and HostSupport returns its
+         property set to the plug-in, which releases it with
+         clipReleaseImage.
+   :caption: An OFX plug-in fetching an input image during its render action
+             (ofxhImageEffect.cpp, OfxClipInstance.cpp, EffectInstance.cpp,
+             EffectInstanceRenderRoI.cpp).
+
+   sequenceDiagram
+       participant P as OFX plug-in (render action)
+       participant HS as HostSupport
+       participant C as OfxClipInstance
+       participant E as EffectInstance (this node)
+       participant I as EffectInstance (input)
+       P->>HS: clipGetImage(clip, time, region)
+       HS->>C: getImage(time, region)
+       C->>C: getImagePlaneInternal() → getInputImageInternal():<br/>plane from the call or the components needed,<br/>view and mip-map level from the clip's TLS
+       C->>E: getImage(inputNb, time, scale, view, region, plane) without the GIL
+       E->>E: RoI from the call, or from the render args in the TLS<br/>with the identity state and the input images
+       E->>I: renderRoI(args, with the input images of this render)
+       alt rendered before the action, or cached
+           I-->>E: the image, nothing rendered
+       else not rendered yet
+           I->>I: UpstreamRenderLockRelease: the caller's plug-in lock is released (not in a GPU render)
+           I->>I: render upstream (renderRoI recursion)
+           I-->>E: the image, and the plug-in lock is taken again
+       end
+       E->>E: upscale, or convert the planes to the clip preferences, if needed
+       E-->>C: ImagePtr
+       C->>C: new OfxImage(image, read access, or a copy for a sequential plug-in)
+       C-->>HS: OfxImage
+       HS-->>P: image property set, kOfxStatOK
+       P->>HS: clipReleaseImage(image) → releaseReference()
+
+1. ``clipGetImage`` (``libs/OpenFX/HostSupport/src/ofxhImageEffect.cpp``)
+   checks the handle and calls the clip instance's ``getImage``. A null image
+   gives ``kOfxStatFailed``; a ``std::bad_alloc`` gives ``kOfxStatErrMemory``.
+2. ``OfxClipInstance::getImage`` (``Engine/OfxClipInstance.cpp``) goes through
+   ``getImagePlaneInternal`` to ``getInputImageInternal``. During an OpenGL
+   render, ``OpenGLRenderScope::Fetch`` first suspends the frame's context
+   while the image may render upstream. The :term:`plane` is the one passed to
+   ``clipGetImagePlane``, or else the one the effect needs for this input
+   (``getThreadLocalNeededComponents``), or else the clip's components. The
+   :term:`view` and the :term:`mip-map level` come from the clip's
+   thread-local storage, which ``OfxEffectInstance::render`` sets for the
+   action (``RenderThreadStorageSetter``). Each call returns a new image that
+   covers the requested region, as the spec asks.
+3. ``EffectInstance::getImage`` (``Engine/EffectInstance.cpp``) takes the
+   region passed to ``clipGetImage`` as the :term:`region of interest`.
+   Without one, it uses the regions of interest of the :term:`request pass`
+   (or of ``getRegionsOfInterest``) from the render args of the action
+   (:term:`ParallelRenderArgs`). It also reads the :term:`identity` state and
+   the input images rendered for this action. It then calls
+   ``renderRoI`` on the input with those input images, so the nested call
+   finds the image in that list or in the cache and returns at once.
+4. Otherwise the nested ``renderRoI`` renders it. If the caller's render
+   action holds its plug-in lock (an Unsafe plug-in), ``renderRoI`` releases it
+   first (``UpstreamRenderLockRelease``) and takes it back when it returns, so
+   that two renders that wait for each other's nodes can't deadlock (see the
+   :ref:`render locks <maint-render-locks>`). During a GPU render action, the
+   plug-in lock is never released, and an upstream render that would have to
+   wait fails instead: the fetch returns ``kOfxStatErrMemory``, and the frame
+   is rendered again on the CPU, or, for a plug-in that can only render on the
+   GPU, its render fails (``GPURenderAction::refuseWait``).
+5. ``getImage`` upscales the image if the plug-in doesn't support the
+   :term:`render scale`, and converts its planes to the clip preferences if needed. The clip
+   wraps it in an ``OfxImage`` (``OfxClipInstance.h``), which holds a read
+   access to the image while the plug-in uses it. A plug-in that must render
+   its frames in order gets a copy instead, so that it never keeps a source
+   image locked while it waits for an earlier frame.
+
+.. _maint-ofx-params:
+
+Parameters in both directions
+-----------------------------
+
+Each OFX parameter instance (``OfxDoubleInstance``, ``OfxChoiceInstance``, …,
+in ``Engine/OfxParamInstance.cpp``) derives both from HostSupport's
+``OFX::Host::Param::…Instance`` and from ``OfxParamToKnob``. The instance
+holds its typed knob (a ``_knob`` weak pointer per class); the base gives
+access to it (the pure virtual ``getKnob()``) and keeps the OFX properties and
+the knob in sync. ``OfxImageEffectInstance::newParam`` creates the instance of
+the right class for the parameter type, and the instance creates its knob.
+
+- **From the plug-in to the knob.** ``paramGetValue`` and ``paramSetValue``
+  (and their ``AtTime`` variants) reach the instance's ``get`` and ``set``,
+  which read the knob or call ``setValueFromPlugin`` /
+  ``setValueAtTimeFromPlugin`` on it (reason
+  ``eValueChangedReasonPluginEdited``). The plug-in's property changes
+  (enabled, secret, hint, range, …) go through the instance's setters
+  (``setEnabled``, ``setSecret``, …) to the knob. ``kOfxParamPropIsAnimating``
+  and ``kOfxParamPropIsAutoKeying`` are computed from the knob when the
+  plug-in reads them (``connectAnimationProperties``).
+- **From the knob to the plug-in.** A value change, whoever made it, goes
+  through ``KnobHelper::evaluateValueChange`` and ``KnobHolder::endChanges``
+  to ``EffectInstance::onKnobValueChanged_public``, which installs the
+  :term:`render args <ParallelRenderArgs>` of the node (``ParallelRenderArgsSetter``, the rest of the tree only
+  when the action first uses an input) and calls
+  ``OfxEffectInstance::knobChanged``. That maps the reason
+  (``kOfxChangeUserEdited``, ``kOfxChangePluginEdited`` or ``kOfxChangeTime``)
+  and calls HostSupport's ``paramInstanceChangedAction``, the plug-in's
+  ``kOfxActionInstanceChanged``, inside a
+  ``kOfxActionBeginInstanceChanged`` / ``kOfxActionEndInstanceChanged``
+  bracket (``InstanceChangedBracket_RAII``); on the main thread, the
+  consecutive changes of a group of value changes share one bracket.
+  ``endChanges`` then asks the Viewers downstream to render again
+  (``EffectInstance::evaluate``). For a change made on another thread (a
+  render or Python thread), a node that can't handle changes there moves the
+  whole of ``endChanges`` to the main thread (``doEndChangesOnMainThread``),
+  where the action of a change that came from another thread is queued again
+  (``doValueChangeOnMainThread``). A node that can
+  (``canHandleEvaluateOnChangeInOtherThread``) runs the action on that thread,
+  but its render request is always queued to the main thread
+  (``doEvaluateOnMainThread``). The knob's own property changes made on
+  Natron's side (label, enabled, secret, ranges, hint, e.g. from Python) are
+  copied back into the OFX properties (``connectDynamicProperties``).
+
+The same change also reaches the parameter's widget; see
+:ref:`maint-gui-flows`.
 
 Practical guidance
 ------------------
