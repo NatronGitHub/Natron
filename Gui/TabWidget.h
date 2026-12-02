@@ -361,6 +361,11 @@ private:
     TabWidget* splitInternal(bool autoSave, Qt::Orientation orientation);
 
     /**
+     * @brief If this pane is maximized (Space), shows the panes that its maximize hid: before it floats or closes.
+     **/
+    void restoreIfMaximized();
+
+    /**
      * @brief Deletes container and move the other split (the one that is not this) to the parent of container.
      * If the parent container is a splitter then we will insert it instead of the container.
      * Otherwise if the parent is a floating window we will insert it as embedded widget of the window.

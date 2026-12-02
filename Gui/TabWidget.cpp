@@ -645,6 +645,7 @@ TabWidget::closePane()
     if (!_imp->gui) {
         return;
     }
+    restoreIfMaximized();
 
     QWidget* parent = parentWidget();
     while (parent) {
@@ -721,6 +722,7 @@ TabWidget::floatPane(QPoint* position)
         parent = parent->parentWidget();
     }
 
+    restoreIfMaximized();
 
     FloatingWidget* floatingW = new FloatingWidget(_imp->gui, _imp->gui);
     Splitter* parentSplitter = dynamic_cast<Splitter*>( parentWidget() );
@@ -1824,6 +1826,12 @@ TabWidget::setAsAnchor(bool anchor)
 void
 TabWidget::togglePaneFullScreen()
 {
+    if ( isFloatingWindowChild() ) {
+        // Gui::maximize() does nothing for a floating pane: don't toggle its state, or the next Space would call
+        // Gui::minimize(), which shows the panes that another pane's maximize hid
+        return;
+    }
+
     bool oldFullScreen;
     {
         QMutexLocker l(&_imp->tabWidgetStateMutex);
@@ -1835,6 +1843,20 @@ TabWidget::togglePaneFullScreen()
         _imp->gui->minimize();
     } else {
         _imp->gui->maximize(this);
+    }
+}
+
+void
+TabWidget::restoreIfMaximized()
+{
+    bool wasFullScreen;
+    {
+        QMutexLocker l(&_imp->tabWidgetStateMutex);
+        wasFullScreen = _imp->fullScreen;
+        _imp->fullScreen = false;
+    }
+    if (wasFullScreen) {
+        _imp->gui->minimize();
     }
 }
 
