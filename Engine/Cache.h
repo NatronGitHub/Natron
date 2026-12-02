@@ -1717,24 +1717,11 @@ public:
         std::list<EntryTypePtr> toDelete;
         {
             QMutexLocker locker(&_lock);
-            CacheContainer* containers[2] = { &_memoryCache, &_diskCache };
-            for (int i = 0; i < 2; ++i) {
-                for (CacheIterator it = containers[i]->begin(); it != containers[i]->end();) {
-                    const std::list<EntryTypePtr> & entries = getValueFromIterator(it);
-                    // All the entries of a list have the same hash, hence the same holder and time
-                    if ( !entries.empty() && (entries.front()->getKey().getCacheHolderID() == holderID) &&
-                         (entries.front()->getTime() == time) ) {
-                        toDelete.insert( toDelete.end(), entries.begin(), entries.end() );
-                        // Erasing an element only invalidates the iterators to that element
-                        CacheIterator next = it;
-                        ++next;
-                        containers[i]->erase(it);
-                        it = next;
-                    } else {
-                        ++it;
-                    }
-                }
-            }
+            const auto isRemoved = [&holderID, time](const EntryTypePtr& entry) {
+                return entry->getKey().getCacheHolderID() == holderID && entry->getTime() == time;
+            };
+            removeEntriesIf(_memoryCache, isRemoved, &toDelete);
+            removeEntriesIf(_diskCache, isRemoved, &toDelete);
         }
         if ( !toDelete.empty() ) {
             _deleterThread.appendToQueue(toDelete);
@@ -1751,31 +1738,8 @@ public:
         std::string holderID = holder->getCacheID();
         QMutexLocker locker(&_lock);
 
-        for (ConstCacheIterator memIt = _memoryCache.begin(); memIt != _memoryCache.end(); ++memIt) {
-            const std::list<EntryTypePtr> & entries = getValueFromIterator(memIt);
-            if ( !entries.empty() ) {
-                const EntryTypePtr & front = entries.front();
-
-                if (front->getKey().getCacheHolderID() == holderID) {
-                    for (typename std::list<EntryTypePtr>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
-                        *ramOccupied += (*it)->size();
-                    }
-                }
-            }
-        }
-
-        for (ConstCacheIterator memIt = _diskCache.begin(); memIt != _diskCache.end(); ++memIt) {
-            const std::list<EntryTypePtr> & entries = getValueFromIterator(memIt);
-            if ( !entries.empty() ) {
-                const EntryTypePtr & front = entries.front();
-
-                if (front->getKey().getCacheHolderID() == holderID) {
-                    for (typename std::list<EntryTypePtr>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
-                        *diskOccupied += (*it)->size();
-                    }
-                }
-            }
-        }
+        *ramOccupied = occupiedBy(_memoryCache, holderID);
+        *diskOccupied = occupiedBy(_diskCache, holderID);
     }
 
 private:
@@ -1805,7 +1769,7 @@ private:
 
     /**
      * @brief Remove from the container, and append to toDelete, the entries of the holder with a different
-     * nodeHash (or all of them if removeAll is true). The order of the other entries is kept. _lock must be locked.
+     * nodeHash (or all of them if removeAll is true). _lock must be locked.
      **/
     static void removeEntriesOfHolder(CacheContainer& container,
                                       const std::string & holderID,
@@ -1813,16 +1777,35 @@ private:
                                       bool removeAll,
                                       std::list<EntryTypePtr>* toDelete)
     {
+        removeEntriesIf(container, [&holderID, nodeHash, removeAll](const EntryTypePtr& entry) {
+            return entry->getKey().getCacheHolderID() == holderID &&
+                   (removeAll || entry->getKey().getTreeVersion() != nodeHash);
+        }, toDelete);
+    }
+
+    /**
+     * @brief Remove from the container, and append to toDelete, the entries for which isRemoved(entry) is true, and
+     * the lists left empty. The order of the other entries is kept. _lock must be locked.
+     *
+     * Each entry is checked: the entries of a list have the same hash, but the hash does not include the holder, so
+     * the images of two identical nodes share a list (#2292).
+     **/
+    template <typename Predicate>
+    static void removeEntriesIf(CacheContainer& container,
+                                Predicate isRemoved,
+                                std::list<EntryTypePtr>* toDelete)
+    {
         for (CacheIterator it = container.begin(); it != container.end();) {
-            const std::list<EntryTypePtr> & entries = getValueFromIterator(it);
-            bool remove = true; // also remove empty lists
-            if ( !entries.empty() ) {
-                const EntryTypePtr & front = entries.front();
-                remove = (front->getKey().getCacheHolderID() == holderID) &&
-                         ( ( front->getKey().getTreeVersion() != nodeHash) || removeAll );
+            std::list<EntryTypePtr> & entries = getValueFromIterator(it);
+            for (typename std::list<EntryTypePtr>::iterator entry = entries.begin(); entry != entries.end();) {
+                if ( isRemoved(*entry) ) {
+                    toDelete->push_back(*entry);
+                    entry = entries.erase(entry);
+                } else {
+                    ++entry;
+                }
             }
-            if (remove) {
-                toDelete->insert( toDelete->end(), entries.begin(), entries.end() );
+            if ( entries.empty() ) {
                 // Erasing an element only invalidates the iterators to that element
                 CacheIterator next = it;
                 ++next;
@@ -1832,6 +1815,24 @@ private:
                 ++it;
             }
         }
+    }
+
+    /// The size of the entries of the holder in the container (see removeEntriesIf() for why each entry). _lock must be
+    /// locked. The container is not const: BoostLRUHashTable has no const begin().
+    static std::size_t occupiedBy(CacheContainer& container,
+                                  const std::string & holderID)
+    {
+        std::size_t occupied = 0;
+        for (ConstCacheIterator it = container.begin(); it != container.end(); ++it) {
+            const std::list<EntryTypePtr> & entries = getValueFromIterator(it);
+            for (typename std::list<EntryTypePtr>::const_iterator entry = entries.begin(); entry != entries.end(); ++entry) {
+                if ( (*entry)->getKey().getCacheHolderID() == holderID ) {
+                    occupied += (*entry)->size();
+                }
+            }
+        }
+
+        return occupied;
     }
 
     bool getInternal(const typename EntryType::key_type & key,

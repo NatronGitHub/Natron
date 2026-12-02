@@ -19,7 +19,8 @@
 
 // Tests of the in-memory image cache (the cache used for the images of the nodes):
 // - #1129: Cache::removeEntry(entry) removes that entry, not another one with an equal key;
-// - #1130: removing the entries of a node keeps the LRU order of the other entries.
+// - #1130: removing the entries of a node keeps the LRU order of the other entries;
+// - #2292: removing the entries of a node keeps those of an identical node, which share their hash lists.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -92,10 +93,12 @@ protected:
         return ImageKey(holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
     }
 
+    // An image of width x width pixels at the mipmap level
     ImagePtr createImage(const ImageKey& key,
-                         unsigned int mipmapLevel) const
+                         unsigned int mipmapLevel,
+                         double width = 16.) const
     {
-        const double s = 16. * (1 << mipmapLevel);
+        const double s = width * (1 << mipmapLevel);
         ImageParamsPtr params = Image::makeParams(RectD(0., 0., s, s), 1., mipmapLevel, false,
                                                   ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
                                                   eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, eStorageModeRAM);
@@ -123,6 +126,15 @@ protected:
         }
 
         return ret;
+    }
+
+    std::size_t ramOccupiedBy(const NodePtr& holder) const
+    {
+        std::size_t ram = 0;
+        std::size_t disk = 0;
+        _cache->getMemoryStatsForCacheEntryHolder(holder.get(), &ram, &disk);
+
+        return ram;
     }
 
     NodePtr _holderA, _holderB;
@@ -176,6 +188,42 @@ TEST_F(ImageCacheTest, RemovingEntriesOfANodeKeepsLRUOrder)
         EXPECT_EQ( (std::size_t)(n - i - 1), left.size() );
         EXPECT_TRUE( std::find(left.begin(), left.end(), hashesInLRUOrder[i]) == left.end() ) << "entry " << i << " was not evicted";
     }
+}
+
+// #2292: ImageKey hashes don't include the holder, so the images of two identical nodes share a hash list. When a node is
+// destroyed, the cache's cleaner thread removes its images: it must remove them wherever they are in the lists, and
+// keep those of the identical node, which lives on (it lost them when the list's front entry was the destroyed node's).
+TEST_F(ImageCacheTest, RemovingTheEntriesOfADestroyedNodeKeepsThoseOfAnIdenticalNode)
+{
+    const U64 nodeHash = 0x6666666666666666ULL;
+    const U64 otherNodeHash = 0x7777777777777777ULL;
+    // One list with the image of _holderA first, one with the image of _holderB first (at another scale, else the
+    // second node would get the image of the first one; four widths, so that the sizes tell the images apart)
+    ImagePtr imageAFirst = createImage(makeKey(_holderA, nodeHash), 0, 16.);
+    ImagePtr imageBSecond = createImage(makeKey(_holderB, nodeHash), 1, 32.);
+    ImagePtr imageBFirst = createImage(makeKey(_holderB, otherNodeHash), 0, 64.);
+    ImagePtr imageASecond = createImage(makeKey(_holderA, otherNodeHash), 1, 128.);
+    ASSERT_TRUE(imageAFirst && imageBSecond && imageBFirst && imageASecond);
+    for (const ImagePtr& image : { imageAFirst, imageBSecond, imageBFirst, imageASecond }) {
+        image->allocateMemory(); // for their sizes
+    }
+    ASSERT_EQ( imageAFirst->getHashKey(), imageBSecond->getHashKey() );
+    ASSERT_EQ( imageBFirst->getHashKey(), imageASecond->getHashKey() );
+    ASSERT_EQ( (std::size_t)4, hashesInCache().size() );
+    EXPECT_EQ( imageAFirst->size() + imageASecond->size(), ramOccupiedBy(_holderA) );
+    EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
+
+    // _holderA is destroyed: its images are removed later, by the cleaner thread (as in Node::destroyNode())
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), false);
+    _holderA->destroyNode(true, false);
+    _holderA.reset();
+    _cache->waitForDeleterThread(); // also waits for the cleaner thread
+
+    EXPECT_TRUE( isInCache(imageBSecond) ) << "the image of the live node, behind one of the destroyed node, was removed";
+    EXPECT_TRUE( isInCache(imageBFirst) );
+    EXPECT_FALSE( isInCache(imageAFirst) );
+    EXPECT_FALSE( isInCache(imageASecond) ) << "the image of the destroyed node, behind one of the live node, was kept";
+    EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
 }
 
 // #1350: the deleter and cleaner threads of the cache must be finished before the cache, which owns
