@@ -20,7 +20,7 @@ examples.
 ------------------------
 
 Derive from the class that matches what the node does (see
-:ref:`maint-architecture` for the full hierarchy):
+:ref:`maint-effect-hierarchy` for the full hierarchy):
 
 - ``EffectInstance`` for a node that renders images (``JoinViewsNode``,
   ``OneViewNode``, ``PrecompNode``);

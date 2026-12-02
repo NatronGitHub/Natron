@@ -32,25 +32,15 @@ Effects
   supports — region of definition, region of interest, frames needed, get
   metadata, and render.
 - ``OutputEffectInstance``: base for effects that can *drive* a render (it
-  owns a ``RenderEngine``). Despite the name, it is the base of most effects:
-  OpenFX effects, the Viewer, groups and the no-op nodes (see
-  :ref:`maint-architecture`).
-- OpenFX effects: ``OfxEffectInstance`` (through ``AbstractOfxEffectInstance``)
-  wraps a plug-in; see :ref:`maint-openfx`.
-- Built-in effects, by base class:
-
-  - ``OutputEffectInstance``: ``ViewerInstance``, ``DiskCacheNode``,
-    ``NoOpBase`` (and its subclasses ``Dot``, ``Backdrop``, ``GroupInput``,
-    ``GroupOutput``), ``NodeGroup``;
-  - ``NodeGroup``: ``WriteNode`` (which embeds an OFX writer plug-in) and
-    ``TrackerNode``;
-  - ``EffectInstance``: ``ReadNode`` (which embeds an OFX reader plug-in),
-    ``RotoPaint`` (and its subclass ``RotoNode``), ``RotoSmear`` (internal,
-    used by smear strokes), ``PrecompNode``, ``OneViewNode``,
-    ``JoinViewsNode``.
-
-  They are registered in ``AppManager::loadBuiltinNodePlugins()``; see
-  :ref:`maint-builtin-node` to add one.
+  owns a ``RenderEngine``). Despite the name, it is the base of most effects.
+- OpenFX effects: ``OfxEffectInstance`` wraps a plug-in; see
+  :ref:`maint-openfx`.
+- Built-in effects: ``ViewerInstance``, ``ReadNode`` and ``WriteNode`` (which
+  embed an OFX reader or writer plug-in), ``RotoPaint``, ``TrackerNode``,
+  ``NodeGroup``, ``Dot``, ``Backdrop``, ``PrecompNode``, … Which class derives
+  from which is in :ref:`maint-effect-hierarchy`. They are registered in
+  ``AppManager::loadBuiltinNodePlugins()``; see :ref:`maint-builtin-node` to
+  add one.
 
 Parameters: the Knob system
 ---------------------------
@@ -142,11 +132,12 @@ Application services
 - ``TimeLine``: the current-frame model.
 - ``StandardPaths``, ``ProcInfo``, ``MemoryInfo``, ``Log``: environment,
   process and logging utilities.
-- ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts of
-  the renders, openfx HostSupport's (``ofxhOpenGLContext.h``): the renderers,
-  the devices of the Preferences, the context of a frame render and the
-  OpenGL render of an instance (see "GPU rendering contexts" in
-  :ref:`maint-rendering`).
+- ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts
+  of the renders. The contexts themselves are openfx HostSupport's
+  (``ofxhOpenGLContext.h``). The pool lists the renderers and the devices of
+  the Preferences, and gives a frame render its context and an instance its
+  OpenGL render; see the "GPU rendering contexts" section of
+  :ref:`maint-rendering`.
 
 The Python API
 --------------
