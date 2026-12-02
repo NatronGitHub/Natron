@@ -179,14 +179,26 @@
     
     <object-type name="PyTabWidget">
         <modify-function signature="splitHorizontally()">
-            <modify-argument index="return">
-                <define-ownership class="target" owner="target"/>
-            </modify-argument>
+            <!-- Python owns the new pane object. Not None: Shiboken::Object::getOwnership(None) clears the
+                 RuntimeError raised for a closed pane (#2086). -->
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+                if (%0) {
+                    Shiboken::Object::getOwnership(%PYARG_0);
+                }
+            </inject-code>
         </modify-function>
         <modify-function signature="splitVertically()">
-            <modify-argument index="return">
-                <define-ownership class="target" owner="target"/>
-            </modify-argument>
+            <!-- Python owns the new pane object. Not None: Shiboken::Object::getOwnership(None) clears the
+                 RuntimeError raised for a closed pane (#2086). -->
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+                if (%0) {
+                    Shiboken::Object::getOwnership(%PYARG_0);
+                }
+            </inject-code>
         </modify-function>
         <modify-function signature="appendTab(PyPanel*)">
             <inject-code class="target" position="beginning">

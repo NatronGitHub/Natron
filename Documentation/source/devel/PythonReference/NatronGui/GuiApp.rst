@@ -204,7 +204,8 @@ corner of the pane)
     :rtype: :class:`bool`
 
 Attempts to move the tab with the given *tabScriptName* into the given *pane* and make it current in the *pane*.
-This function returns True upon success or False otherwise.
+This function returns True upon success or False otherwise. It raises :class:`RuntimeError` if the
+*pane* was closed (see :func:`closePane()<NatronGui.PyTabWidget.closePane>`), or if *pane* is None.
 
 .. warning::
 

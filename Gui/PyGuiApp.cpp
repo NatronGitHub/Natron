@@ -119,6 +119,14 @@ bool
 GuiApp::moveTab(const QString& scriptName,
                 PyTabWidget* pane)
 {
+    TabWidget* where = pane ? pane->getInternalTabWidget() : 0;
+
+    if (!where) {
+        PyErr_SetString(PyExc_RuntimeError, pane ? "The pane was closed" : "No pane given");
+
+        return false;
+    }
+
     PanelWidget* w;
     ScriptObject* o;
 
@@ -127,7 +135,7 @@ GuiApp::moveTab(const QString& scriptName,
         return false;
     }
 
-    return TabWidget::moveTab( w, o, pane->getInternalTabWidget() );
+    return TabWidget::moveTab(w, o, where);
 }
 
 void

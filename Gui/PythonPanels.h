@@ -33,6 +33,7 @@ CLANG_DIAG_OFF(uninitialized)
 // Include order matters here to keep shiboken happy.
 #include <QWidget>
 #include <QDialog>
+#include <QPointer>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
@@ -176,7 +177,12 @@ class PyTabWidget
     Q_DECLARE_TR_FUNCTIONS(PyTabWidget)
 
 private:
-    TabWidget* _tab;
+    // A closed pane is deleted (with its splitter, or with its floating window), and the Python object may
+    // outlive it: QPointer becomes null then (#2086).
+    QPointer<TabWidget> _tab;
+
+    // The pane, or null after setting RuntimeError if it was closed (see knobOrRaise() in PyParameter.cpp).
+    TabWidget* paneOrRaise() const;
 
 public:
 
@@ -184,10 +190,8 @@ public:
 
     ~PyTabWidget();
 
-    TabWidget* getInternalTabWidget() const
-    {
-        return _tab;
-    }
+    // The pane, or null if it was closed.
+    TabWidget* getInternalTabWidget() const;
 
     bool appendTab(PyPanel* tab);
 
