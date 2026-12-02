@@ -318,7 +318,7 @@ public Q_SLOTS:
     void floatPane(QPoint* position = NULL);
 
     /**
-     * @brief If the direct parent of this widget is a floating window then close it.
+     * @brief If this pane is in a floating window and none of the panes of that window has a tab left, close it.
      **/
     void tryCloseFloatingPane();
 

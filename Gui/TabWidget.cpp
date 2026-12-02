@@ -25,6 +25,7 @@
 
 #include "TabWidget.h"
 
+#include <algorithm> // find
 #include <stdexcept>
 #include <sstream> // stringstream
 
@@ -537,20 +538,35 @@ TabWidget::moveToPreviousTab()
     }
 }
 
+// Closes the floating window of this pane, once its last tab is gone: when none of the panes of the window has a tab
+// left, so that a split window keeps its other panes and their tabs.
 void
 TabWidget::tryCloseFloatingPane()
 {
-    QWidget* parent = parentWidget();
+    // queued: the Gui may be closing (discardGuiPointer())
+    if (!_imp->gui) {
+        return;
+    }
+    // only an open pane: not one being closed (FloatingWidget::closeEvent() closes its panes), nor one that
+    // Gui::wipeLayout() took out of the layout
+    const std::list<TabWidget*> panes = _imp->gui->getPanes_mt_safe();
 
-    while (parent) {
-        FloatingWidget* fw = dynamic_cast<FloatingWidget*>(parent);
-        if (fw) {
-            fw->close();
-
+    if ( std::find(panes.begin(), panes.end(), this) == panes.end() ) {
+        return;
+    }
+    FloatingWidget* fw = 0;
+    for (QWidget* parent = parentWidget(); parent && !fw; parent = parent->parentWidget()) {
+        fw = dynamic_cast<FloatingWidget*>(parent);
+    }
+    if (!fw) {
+        return;
+    }
+    for (std::list<TabWidget*>::const_iterator it = panes.begin(); it != panes.end(); ++it) {
+        if ( ( (*it)->count() > 0 ) && fw->isAncestorOf(*it) ) {
             return;
         }
-        parent = parent->parentWidget();
     }
+    fw->close();
 }
 
 static void
@@ -1138,10 +1154,9 @@ TabWidget::removeTab(int index,
             _imp->currentWidget = 0;
             _imp->mainLayout->addStretch();
             if ( _imp->gui && !_imp->gui->isDraggingPanel() ) {
-                if ( dynamic_cast<FloatingWidget*>( parentWidget() ) ) {
-                    l.unlock();
-                    tryCloseFloatingPane();
-                    l.relock();
+                if ( isFloatingWindowChild() ) {
+                    // queued: moveTab() removes the tab before it adds it to its new pane, which may be in this window
+                    QMetaObject::invokeMethod(this, "tryCloseFloatingPane", Qt::QueuedConnection);
                 }
             }
         }
@@ -1306,10 +1321,9 @@ TabWidget::onCurrentTabDeleted()
                 _imp->currentWidget = 0;
                 _imp->mainLayout->addStretch();
                 if ( !_imp->gui->isDraggingPanel() ) {
-                    if ( dynamic_cast<FloatingWidget*>( parentWidget() ) ) {
-                        l.unlock();
-                        tryCloseFloatingPane();
-                        l.relock();
+                    if ( isFloatingWindowChild() ) {
+                        // queued: moveTab() removes the tab before it adds it to its new pane, which may be in this window
+                        QMetaObject::invokeMethod(this, "tryCloseFloatingPane", Qt::QueuedConnection);
                     }
                 }
             }
@@ -1615,7 +1629,8 @@ bool
 TabWidget::stopDragTab(const QPoint & globalPos)
 {
     if (count() == 0) {
-        tryCloseFloatingPane();
+        // queued, after the drop: the dragged tab may go back into this window (another of its panes, or this one)
+        QMetaObject::invokeMethod(this, "tryCloseFloatingPane", Qt::QueuedConnection);
     }
 
     QSize draggedPanelSize;
