@@ -267,7 +267,9 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
    * - Linux
      - ``natron-sdk-linux-<arch>-<hash>.tar.zst`` (``linux-sdk``): ``SDK_HOME``
        (``/opt/Natron-sdk``) of the SDK image of that hash, OSMesa and LLVM
-       included
+       included; the licence files of each package's sources are in
+       ``share/licenses/<package>``, for the plug-ins that bundle its
+       libraries
      - ``linux_packages.yml`` (``sdk_archive`` job), on RB-2.6, once per hash
        (again after a ``rebuild_sdk`` run)
    * - Windows
