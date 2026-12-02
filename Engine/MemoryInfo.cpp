@@ -296,6 +296,28 @@ getAmountFreePhysicalRAM()
 
         mach_port_deallocate(mach_task_self(), host);
     }
+#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
+    // the free and inactive pages, as on macOS, and the cached pages before FreeBSD 12 (HW_USERMEM, used below if
+    // these fail, is the memory not wired by the kernel, not the free memory: #2268)
+    {
+        const auto vmStat = [](const char* name, u_int* value) {
+            size_t size = sizeof(*value);
+
+            return sysctlbyname(name, value, &size, NULL, 0) == 0 && size == sizeof(*value);
+        };
+        u_int pageSize = 0;
+        u_int freeCount = 0;
+        u_int inactiveCount = 0;
+        u_int cacheCount = 0;
+        if ( vmStat("vm.stats.vm.v_page_size", &pageSize) &&
+             vmStat("vm.stats.vm.v_free_count", &freeCount) &&
+             vmStat("vm.stats.vm.v_inactive_count", &inactiveCount) ) {
+            if ( !vmStat("vm.stats.vm.v_cache_count", &cacheCount) ) {
+                cacheCount = 0;
+            }
+            ullAvailPhys = ( (unsigned long long)freeCount + inactiveCount + cacheCount ) * pageSize;
+        }
+    }
 #endif
 
     if (!total) {
