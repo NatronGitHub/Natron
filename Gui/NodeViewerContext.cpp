@@ -79,6 +79,7 @@ public:
     Label* nodeLabel;
     QWidget* widgetsContainer;
     QVBoxLayout* widgetsContainerLayout;
+    bool connected;
     bool widgetsCreated;
 
     NodeViewerContextPrivate(NodeViewerContext* pi,
@@ -98,6 +99,7 @@ public:
         , nodeLabel(0)
         , widgetsContainer(0)
         , widgetsContainerLayout(0)
+        , connected(false)
         , widgetsCreated(false)
     {
     }
@@ -159,8 +161,14 @@ NodeViewerContext::~NodeViewerContext()
 void
 NodeViewerContext::createGui()
 {
-    QObject::connect( _imp->viewer, &ViewerGL::selectionRectangleChanged, this, &NodeViewerContext::updateSelectionFromViewerSelectionRectangle, Qt::UniqueConnection );
-    QObject::connect( _imp->viewer, &ViewerGL::selectionCleared, this, &NodeViewerContext::onViewerSelectionCleared, Qt::UniqueConnection );
+    if (_imp->connected) {
+        return;
+    }
+    _imp->connected = true;
+    // Not Qt::UniqueConnection: to check that a connection is unique, Qt goes through the connections of the signal, and
+    // each node of the project has a context connected to these two signals of the viewer
+    QObject::connect( _imp->viewer, &ViewerGL::selectionRectangleChanged, this, &NodeViewerContext::updateSelectionFromViewerSelectionRectangle );
+    QObject::connect( _imp->viewer, &ViewerGL::selectionCleared, this, &NodeViewerContext::onViewerSelectionCleared );
     NodeGuiPtr node = _imp->getNode();
     QObject::connect( node.get(), SIGNAL(settingsPanelClosed(bool)), this, SLOT(onNodeSettingsPanelClosed(bool)), Qt::UniqueConnection );
     QObject::connect( node.get(), SIGNAL(settingsPanelMinimized()), this, SLOT(onNodeSettingsPanelMinimized()), Qt::UniqueConnection );
