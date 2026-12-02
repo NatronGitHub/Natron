@@ -186,6 +186,8 @@ installPlugin CImg
 installPlugin Shadertoy
 installPlugin Arena ARENA_DLL
 installPlugin GMIC GMIC_DLL
+# installPlugin skips a missing bundle: the package must have them all (#2281)
+"$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 
 location="${TMP_PORTABLE_DIR}"
 mkdir -p "$location/docs" "$location/bin" "$location/lib" "$location/Resources" "$location/Plugins/PyPlugs"
