@@ -137,7 +137,7 @@ region of definition, and its **bitmap** records which pixels have been
 rendered (see the worked example in :ref:`maint-rendering`).
 
 The node hash (``Node::computeHashInternal`` in ``Engine/Node.cpp``) is
-computed from the node's *knobs age*, the hashes of its inputs, its script
+computed from the node's :term:`knobs age`, the hashes of its inputs, its script
 name, and the project creation time. The knobs age is a counter, not a hash of
 the knob values: every significant change of a knob increments it
 (``Node::incrementKnobsAge``), so the node hash changes and every downstream

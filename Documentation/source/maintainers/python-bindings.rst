@@ -4,7 +4,7 @@ Python Bindings (Shiboken / PySide)
 ===================================
 
 Natron embeds a Python 3 interpreter and exposes much of its API to Python. This
-powers parameter expressions, user scripts and callbacks, PyPlugs, and custom
+powers parameter expressions, user scripts and callbacks, :term:`PyPlugs <PyPlug>`, and custom
 GUI panels — everything documented in the :ref:`developers-guide`. This chapter
 covers the *machinery* that produces those bindings. The build regenerates them
 whenever a header or a typesystem file changes.

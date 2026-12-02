@@ -52,7 +52,7 @@ to keep them in mind when reading the code:
 
 - **Interactivity with real-time feedback.** Everything the user does produces
   immediate feedback in the viewer. This drives the demand-driven renderer, the
-  cache, proxy (downscaled) rendering, and the separation of rendering from the
+  cache, :term:`proxy` (downscaled) rendering, and the separation of rendering from the
   GUI thread.
 
 - **Headless operation.** The same engine must run without any GUI for
@@ -61,7 +61,7 @@ to keep them in mind when reading the code:
   depend on the Gui.** The abstract interface pattern described in
   :ref:`maint-design` exists to enforce exactly this.
 
-- **Extensibility.** Users extend Natron with OpenFX plug-ins, with *PyPlugs*
+- **Extensibility.** Users extend Natron with OpenFX plug-ins, with :term:`PyPlugs <PyPlug>`
   (node groups saved as Python), and with Python callbacks and panels. The
   Python binding layer (Shiboken/PySide) and the ``Py*`` classes in ``Engine``
   and ``Gui`` exist for this.
@@ -365,7 +365,7 @@ This split is deliberate and worth internalizing. The ``Node`` is a durable
 graph object with a stable identity, connections and undo history. The
 ``EffectInstance`` is the possibly-replaceable behavior. Keeping them apart lets
 Natron do things like reset or reload a plug-in, swap a Read node's decoder when
-the file type changes, or run several render clones of the same effect
+the file type changes, or run several :term:`render clones <render clone>` of the same effect
 concurrently, all without disturbing the graph topology the user built.
 
 The OpenFX host at the center
@@ -385,15 +385,15 @@ The rendering pipeline in one paragraph
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Rendering is **pull-based**. An output effect (the Viewer or a Writer) asks its
-input for a *region of interest* of an image at a given time, view and
-resolution (mip-map level / proxy). That call — ``EffectInstance::renderRoI()``
+input for a :term:`region of interest` of an image at a given time, view and
+resolution (:term:`mip-map level` / proxy). That call — ``EffectInstance::renderRoI()``
 — recurses upstream: each effect computes which region of *its* inputs it needs,
 asks for them (again through ``renderRoI``), then renders its own output,
 possibly split into rectangles rendered on several threads. Results are stored
 in the cache under a hash of everything that can affect them, so unchanged
 sub-results are reused on the next frame or the next parameter tweak. The whole
 recursive render is coordinated by scheduler threads and carries per-render
-state through thread-local storage (``ParallelRenderArgs``). This is the single
+state through :term:`thread-local storage <TLS>` (``ParallelRenderArgs``). This is the single
 most complex part of the code and has its own chapter, :ref:`maint-rendering`.
 
 .. _maint-startup:

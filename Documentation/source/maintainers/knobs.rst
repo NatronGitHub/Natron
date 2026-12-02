@@ -87,7 +87,7 @@ then calls ``KnobHelper::evaluateValueChange``. That brackets the change in
 
 1. If the change is *significant* (it affects the image), it first calls
    ``onSignificantEvaluateAboutToBeCalled`` — for an effect, this aborts the
-   renders in progress and increments the node's knobs age, which changes its
+   renders in progress and increments the node's :term:`knobs age`, which changes its
    hash (see :ref:`maint-cache`).
 2. Then, for each knob changed in the bracket:
 
