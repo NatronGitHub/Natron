@@ -1793,6 +1793,11 @@ foreach {module module_info} [array get modules] {
                 # Fix build on macOS 15+
                 patchfiles-append patch-qtwebengine-chromium-freetype-gzip.diff
 
+                # Fix build on macOS 27+
+                if {${os.platform} eq "darwin" && ${os.major} >= 27} {
+                    patchfiles-append   patch-qtwebengine-seatbelt-macos27.diff
+                }
+
                 # see https://trac.macports.org/ticket/59294
                 use_xcode yes
 

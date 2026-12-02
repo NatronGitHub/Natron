@@ -1,0 +1,20 @@
+--- src/3rdparty/chromium/sandbox/mac/seatbelt.cc.orig	2025-04-23 12:00:55
++++ src/3rdparty/chromium/sandbox/mac/seatbelt.cc	2026-12-01 19:25:00
+@@ -26,12 +26,12 @@
+ // Initialize the static member variables.
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+-const char* Seatbelt::kProfileNoInternet = kSBXProfileNoInternet;
+-const char* Seatbelt::kProfileNoNetwork = kSBXProfileNoNetwork;
+-const char* Seatbelt::kProfileNoWrite = kSBXProfileNoWrite;
++const char* Seatbelt::kProfileNoInternet = "no-internet";
++const char* Seatbelt::kProfileNoNetwork = "no-network";
++const char* Seatbelt::kProfileNoWrite = "no-write";
+ const char* Seatbelt::kProfileNoWriteExceptTemporary =
+-    kSBXProfileNoWriteExceptTemporary;
+-const char* Seatbelt::kProfilePureComputation = kSBXProfilePureComputation;
++    "no-write-except-temporary";
++const char* Seatbelt::kProfilePureComputation = "pure-computation";
+ #pragma clang diagnostic pop
+ 
+ // static
