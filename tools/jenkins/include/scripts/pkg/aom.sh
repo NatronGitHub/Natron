@@ -2,14 +2,14 @@
 
 # Install aom (Alliance for Open Media AV1)
 # see https://aomedia.googlesource.com/aom/
-AOM_VERSION=3.15.1
+AOM_VERSION=3.15.3
 #AOM_TAR="aom-${AOM_VERSION}.tar.gz"
 #AOM_SITE=""
 AOM_GIT="https://aomedia.googlesource.com/aom.git"
 AOM_TAG="v${AOM_VERSION}"
-# the commit of the tag (git ls-remote https://aomedia.googlesource.com/aom.git 'refs/tags/v3.15.1^{}'),
+# the commit of the tag (git ls-remote https://aomedia.googlesource.com/aom.git "refs/tags/v${AOM_VERSION}^{}"),
 # checked after cloning (googlesource archives are not reproducible, so there is no tarball checksum)
-AOM_COMMIT=44d0a57786f432d933ff64b653347c66f4d0fa1d
+AOM_COMMIT=b141d9c45db236335351c8a4b2a14b3ade27c937
 # if download_step; then
 #     download "$AOM_SITE" "$AOM_TAR"
 # fi
