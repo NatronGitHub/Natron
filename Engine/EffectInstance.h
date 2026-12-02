@@ -747,21 +747,16 @@ public:
     virtual bool onKnobValueChanged_public(KnobI* k, ValueChangedReasonEnum reason, double time, ViewSpec view, bool originatedFromMainThread) OVERRIDE FINAL;
 
     /**
-     * @brief Returns a pointer to the first non disabled upstream node.
-     * When cycling through the tree, we prefer non optional inputs and we span inputs
-     * from last to first.
-     * If this not is not disabled, it will return a pointer to this.
+     * @brief Returns a pointer to the first non disabled upstream node, following from each disabled node its input B
+     * (A for the Shuffle before version 3), else the other one of A and B, else its first non optional input, else its
+     * first optional input. If this node is not disabled, it will return a pointer to this; if a disabled node has no
+     * input, a pointer to it.
      **/
     EffectInstancePtr getNearestNonDisabled() const;
 
     /**
-     * @brief Same as getNearestNonDisabled() except that it returns the *last* disabled node before the nearest non disabled node.
-     * @param inputNb[out] The inputNb of the node that is non disabled.
-     **/
-    EffectInstancePtr getNearestNonDisabledPrevious(int* inputNb);
-
-    /**
-     * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node.
+     * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node, following the
+     * identity input of each identity node.
      * This function calls the action isIdentity and getRegionOfDefinition and can be expensive!
      **/
     EffectInstancePtr getNearestNonIdentity(double time);
@@ -1898,6 +1893,11 @@ public:
 
 
     void getAvailableLayers(double time, ViewIdx view, int inputNb, std::list<ImagePlaneDesc>* availableLayers) ;
+
+private:
+    void computeComponentsNeededUpstreamFirst(double time, ViewIdx view);
+
+public:
 
     const std::vector<std::string>& getUserPlanes() const;
 

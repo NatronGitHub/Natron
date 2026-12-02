@@ -269,18 +269,15 @@ recursive and unguarded, with what bounds their depth. "Iterative" means
    * - the effects told that their inputs are connected, after a project load or the creation of a node tree (``AppInstance::notifyInputsRestored``)
      - upstream
      - iterative, each node once, with the render args set up once per tree
-   * - the nodes upstream that need OpenGL (the ``needs`` lambda of ``ParallelRenderArgsSetter::setUpTree``, only when the frame has an OpenGL context)
+   * - the nodes upstream that need OpenGL (in ``ParallelRenderArgsSetter::setUpTree``, only when the frame has an OpenGL context)
      - upstream
-     - **recursive, not guarded**: each node once, but as deep as the tree, on a render thread, before any guard
+     - iterative, each node once
    * - the nearest node that is not an :term:`identity` (``EffectInstance::getNearestNonIdentity``)
      - upstream
-     - **recursive, not guarded**: as deep as a run of identity nodes
-   * - the nearest enabled node:
-
-       | ``EffectInstance::getNearestNonDisabled``
-       | ``EffectInstance::getNearestNonDisabledPrevious``
+     - iterative (a loop along the identity inputs)
+   * - the nearest enabled node (``EffectInstance::getNearestNonDisabled``)
      - upstream
-     - **recursive, not guarded**: as deep as a run of disabled nodes
+     - iterative (a loop along the followed inputs)
    * - the dope sheet's walks (``Gui/DopeSheet.cpp``, main thread):
 
        | ``getNearestTimeFromOutputs_recursive``

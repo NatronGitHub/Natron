@@ -4310,6 +4310,142 @@ EffectInstance::getComponentsNeededDefault(double time, ViewIdx view,
     } // for each input
 }
 
+namespace {
+// The results of getComponentsNeededAndProduced_public() that are not cached (the getClipComponents action of an
+// OpenFX effect failed, or gave the defaults, #2063), kept for the outermost call of the thread only: within it, a
+// node asked again (by the nodes downstream, by the walk upstream first) gives the same result without calling its
+// action, and without asking its inputs again, so that a run of such nodes is computed once, without a recursion
+// as deep as the run. The next outermost call calls the action again, as #2063 wants.
+struct ComponentsMemoKey
+{
+    const EffectInstance* effect;
+    U64 hash; // the key that the call received: the render hash of effect (see getAvailableLayers())
+    double time;
+    int view;
+
+    bool operator<(const ComponentsMemoKey& other) const
+    {
+        return std::tie(effect, hash, time, view) < std::tie(other.effect, other.hash, other.time, other.view);
+    }
+};
+
+struct ComponentsMemoValue
+{
+    StatusEnum status;
+    EffectInstance::ComponentsNeededMap comps;
+    std::list<ImagePlaneDesc> passThroughPlanes;
+    bool processAll;
+    double passThroughTime;
+    int passThroughView;
+    std::bitset<4> processChannels;
+    int passThroughInputNb;
+};
+
+thread_local int tComponentsNeededDepth = 0;
+thread_local std::map<ComponentsMemoKey, ComponentsMemoValue> tComponentsNeededMemo; // empty while the depth is 0
+
+// the depth of the calls of getComponentsNeededAndProduced_public() of the thread; the memo is cleared when it
+// returns to 0
+struct ComponentsNeededDepth_RAII
+{
+    ComponentsNeededDepth_RAII()
+    {
+        ++tComponentsNeededDepth;
+    }
+
+    ~ComponentsNeededDepth_RAII()
+    {
+        if (--tComponentsNeededDepth == 0) {
+            tComponentsNeededMemo.clear();
+        }
+    }
+
+    ComponentsNeededDepth_RAII(const ComponentsNeededDepth_RAII&) = delete;
+    ComponentsNeededDepth_RAII& operator=(const ComponentsNeededDepth_RAII&) = delete;
+};
+} // anon namespace
+
+namespace {
+// see EffectInstance::computeComponentsNeededUpstreamFirst()
+thread_local bool tComputingComponentsUpstreamFirst = false;
+}
+
+/**
+ * @brief Before this node computes its components (its result is not cached): computes those of the nodes upstream
+ * whose results are not cached, upstream first. Computing them asks each input for its layers (getAvailableLayers(),
+ * from getComponentsNeededDefault() for every input, and from the getClipComponents action of an OpenFX effect for each
+ * clip), which asks its own inputs, one recursion per node: that overflowed the stack on a deep graph, e.g. on the main
+ * thread when the channel selectors of a node at the bottom of a chain of thousands of Dot nodes were refreshed. Here
+ * the nodes are visited without a recursion (each node once, through every input), and their results computed in
+ * post-order, so that each one finds those of its inputs cached: the recursion that follows is one level deep. A node
+ * caches its result under its own render hash (see getAvailableLayers()), so that the walk stops at the first input
+ * whose result is cached.
+ * Nothing is done when called from that computation (the results upstream are being computed), and nothing is
+ * allocated when the results of the inputs are cached.
+ **/
+void
+EffectInstance::computeComponentsNeededUpstreamFirst(double time,
+                                                     ViewIdx view)
+{
+    if (tComputingComponentsUpstreamFirst) {
+        return;
+    }
+    const auto isCached = [time, view](const EffectInstancePtr& node) {
+        const U64 hash = node->getRenderHash();
+        EffectInstance::ComponentsNeededMap comps;
+        std::bitset<4> processChannels;
+        bool processAll;
+        std::list<ImagePlaneDesc> passThroughPlanes;
+        int passThroughInputNb;
+        ViewIdx passThroughView;
+        double passThroughTime;
+
+        // or computed already by the outermost call of the thread (see ComponentsMemoKey)
+        return node->_imp->actionsCache->getComponentsNeededResults(hash, time, view, &comps, &processChannels, &processAll, &passThroughPlanes,
+                                                                    &passThroughInputNb, &passThroughView, &passThroughTime) ||
+               ( tComponentsNeededDepth > 0 && tComponentsNeededMemo.count( ComponentsMemoKey{node.get(), hash, time, (int)view} ) );
+    };
+    struct Frame
+    {
+        EffectInstancePtr node; // its result is not cached
+        int nextInput; // the next input to visit
+    };
+    std::vector<Frame> stack;
+    std::set<const EffectInstance*> visited;
+    for (int i = 0; i < getNInputs(); ++i) {
+        EffectInstancePtr input = getInput(i);
+        if ( !input || isCached(input) || !visited.insert( input.get() ).second ) {
+            continue;
+        }
+        struct UpstreamFirst_RAII
+        {
+            UpstreamFirst_RAII() { tComputingComponentsUpstreamFirst = true; }
+            ~UpstreamFirst_RAII() { tComputingComponentsUpstreamFirst = false; }
+        } upstreamFirst;
+        stack.push_back( Frame{input, 0} );
+        while ( !stack.empty() ) {
+            Frame& frame = stack.back();
+            if ( frame.nextInput < frame.node->getNInputs() ) {
+                EffectInstancePtr next = frame.node->getInput(frame.nextInput++);
+                if ( next && !isCached(next) && visited.insert( next.get() ).second ) {
+                    stack.push_back( Frame{std::move(next), 0} ); // frame is no longer used
+                }
+                continue;
+            }
+            EffectInstance::ComponentsNeededMap comps;
+            std::list<ImagePlaneDesc> passThroughPlanes;
+            double passThroughTime = 0.;
+            int passThroughView = 0;
+            int passThroughInputNb = -1;
+            std::bitset<4> processChannels;
+            bool processAll = false;
+            ignore_result( frame.node->getComponentsNeededAndProduced_public(frame.node->getRenderHash(), time, view, &comps, &passThroughPlanes, &processAll,
+                                                                            &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
+            stack.pop_back();
+        }
+    }
+} // EffectInstance::computeComponentsNeededUpstreamFirst
+
 StatusEnum
 EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
                                                       double time,
@@ -4333,7 +4469,29 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
             return eStatusOK;
         }
     }
+
+    const ComponentsNeededDepth_RAII depth;
+    const ComponentsMemoKey memoKey = {this, hash, time, (int)view};
+    {
+        std::map<ComponentsMemoKey, ComponentsMemoValue>::const_iterator found = tComponentsNeededMemo.find(memoKey);
+        if ( found != tComponentsNeededMemo.end() ) {
+            const ComponentsMemoValue& v = found->second;
+            if (v.status == eStatusOK) {
+                *comps = v.comps;
+                *passThroughPlanes = v.passThroughPlanes;
+                *processAllRequested = v.processAll;
+                *passThroughTime = v.passThroughTime;
+                *passThroughView = v.passThroughView;
+                *processChannels = v.processChannels;
+                *passThroughInputNb = v.passThroughInputNb;
+            } // else the outputs are left as they were, as by the failed call
+
+            return v.status;
+        }
+    }
     
+
+    computeComponentsNeededUpstreamFirst(time, view);
 
     if ( !isMultiPlanar() ) {
         getComponentsNeededDefault(time, view, comps, passThroughPlanes, processAllRequested, passThroughTime, passThroughView, processChannels, passThroughInputNb);
@@ -4346,9 +4504,12 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
     // again (#2063).
     const ComponentsNeededStatusEnum actionStatus = getComponentsNeededAndProduced(time, view, comps, passThroughTime, passThroughView, passThroughInputNb);
     if (actionStatus == eComponentsNeededStatusFailed) {
+        ComponentsMemoValue& v = tComponentsNeededMemo[memoKey];
+        v.status = eStatusFailed;
+
         return eStatusFailed;
     } else if (actionStatus == eComponentsNeededStatusOutOfMemory) {
-        return eStatusOutOfMemory;
+        return eStatusOutOfMemory; // not kept: the action may succeed after a memory purge
     }
 
 
@@ -4406,6 +4567,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 
     if (actionStatus == eComponentsNeededStatusOK) {
         _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+    } else {
+        tComponentsNeededMemo.insert( std::make_pair( memoKey, ComponentsMemoValue{eStatusOK, *comps, *passThroughPlanes, *processAllRequested, *passThroughTime,
+                                                                                     *passThroughView, *processChannels, *passThroughInputNb} ) );
     }
 
     return eStatusOK;
@@ -4425,7 +4589,6 @@ EffectInstance::getAvailableLayers(double time, ViewIdx view, int inputNb, std::
     if (!effect) {
         return;
     }
-
 
     std::list<ImagePlaneDesc> passThroughLayers;
     {
@@ -4805,223 +4968,104 @@ EffectInstance::aboutToRestoreDefaultValues()
 }
 
 /**
- * @brief Returns a pointer to the first non disabled upstream node.
- * When cycling through the tree, we prefer non optional inputs and we span inputs
- * from last to first.
+ * @brief The input of a disabled node that getNearestNonDisabled() follows: the input named B (A for the Shuffle
+ * before version 3), else the other one of A and B, else the first non optional input, else the first optional input,
+ * or -1 if no input is connected.
  **/
-EffectInstancePtr
-EffectInstance::getNearestNonDisabled() const
+static int
+getInputFollowedWhenDisabled(const EffectInstance& effect)
 {
-    NodePtr node = getNode();
-
-    if ( !node->isNodeDisabled() ) {
-        return node->getEffectInstance();
-    } else {
-        ///Test all inputs recursively, going from last to first, preferring non optional inputs.
-        std::list<EffectInstancePtr> nonOptionalInputs;
-        std::list<EffectInstancePtr> optionalInputs;
-        // the following is wrong, because the behavior of scripts or PyPlugs when rendering will then depend on the preferences!
-        //bool useInputA = appPTR->getCurrentSettings()->useInputAForMergeAutoConnect() || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-        const bool useInputA = false || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-
-        ///Find an input named A
-        std::string inputNameToFind, otherName;
-        if (useInputA) {
-            inputNameToFind = "A";
-            otherName = "B";
-        } else {
-            inputNameToFind = "B";
-            otherName = "A";
-        }
-        int foundOther = -1;
-        int maxinputs = getNInputs();
-        for (int i = 0; i < maxinputs; ++i) {
-            std::string inputLabel = getInputLabel(i);
-            if (inputLabel == inputNameToFind) {
-                EffectInstancePtr inp = getInput(i);
-                if (inp) {
-                    nonOptionalInputs.push_front(inp);
-                    break;
-                }
-            } else if (inputLabel == otherName) {
-                foundOther = i;
-            }
-        }
-
-        if ( (foundOther != -1) && nonOptionalInputs.empty() ) {
-            EffectInstancePtr inp = getInput(foundOther);
-            if (inp) {
-                nonOptionalInputs.push_front(inp);
-            }
-        }
-
-        ///If we found A or B so far, cycle through them
-        for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-
-        ///We cycle in reverse by default. It should be a setting of the application.
-        ///In this case it will return input B instead of input A of a merge for example.
-        for (int i = 0; i < maxinputs; ++i) {
-            EffectInstancePtr inp = getInput(i);
-            bool optional = isInputOptional(i);
-            if (inp) {
-                if (optional) {
-                    optionalInputs.push_back(inp);
-                } else {
-                    nonOptionalInputs.push_back(inp);
-                }
-            }
-        }
-
-        ///Cycle through all non optional inputs first
-        for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-        ///Cycle through optional inputs...
-        for (std::list<EffectInstancePtr> ::iterator it = optionalInputs.begin(); it != optionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-        ///We didn't find anything upstream, return
-        return node->getEffectInstance();
-    }
-} // EffectInstance::getNearestNonDisabled
-
-EffectInstancePtr
-EffectInstance::getNearestNonDisabledPrevious(int* inputNb)
-{
-    assert( getNode()->isNodeDisabled() );
-
-    ///Test all inputs recursively, going from last to first, preferring non optional inputs.
-    std::list<EffectInstancePtr> nonOptionalInputs;
-    std::list<EffectInstancePtr> optionalInputs;
-    int localPreferredInput = -1;
     // the following is wrong, because the behavior of scripts or PyPlugs when rendering will then depend on the preferences!
     //bool useInputA = appPTR->getCurrentSettings()->useInputAForMergeAutoConnect() || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-    const bool useInputA = false || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-    ///Find an input named A
-    std::string inputNameToFind, otherName;
-    if (useInputA) {
-        inputNameToFind = "A";
-        otherName = "B";
-    } else {
-        inputNameToFind = "B";
-        otherName = "A";
-    }
+    const bool useInputA = false || (effect.getPluginID() == PLUGINID_OFX_SHUFFLE && effect.getMajorVersion() < 3);
+    const std::string inputNameToFind = useInputA ? "A" : "B";
+    const std::string otherName = useInputA ? "B" : "A";
+    const int maxinputs = effect.getNInputs();
     int foundOther = -1;
-    int maxinputs = getNInputs();
+
     for (int i = 0; i < maxinputs; ++i) {
-        std::string inputLabel = getInputLabel(i);
+        const std::string inputLabel = effect.getInputLabel(i);
         if (inputLabel == inputNameToFind) {
-            EffectInstancePtr inp = getInput(i);
-            if (inp) {
-                nonOptionalInputs.push_front(inp);
-                localPreferredInput = i;
-                break;
+            if ( effect.getInput(i) ) {
+                return i;
             }
         } else if (inputLabel == otherName) {
             foundOther = i;
         }
     }
-
-    if ( (foundOther != -1) && nonOptionalInputs.empty() ) {
-        EffectInstancePtr inp = getInput(foundOther);
-        if (inp) {
-            nonOptionalInputs.push_front(inp);
-            localPreferredInput = foundOther;
-        }
+    if ( (foundOther != -1) && effect.getInput(foundOther) ) {
+        return foundOther;
     }
-
-    ///If we found A or B so far, cycle through them
-    for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-    }
-
-
-    ///We cycle in reverse by default. It should be a setting of the application.
-    ///In this case it will return input B instead of input A of a merge for example.
+    int firstOptional = -1;
     for (int i = 0; i < maxinputs; ++i) {
-        EffectInstancePtr inp = getInput(i);
-        bool optional = isInputOptional(i);
-        if (inp) {
-            if (optional) {
-                if (localPreferredInput == -1) {
-                    localPreferredInput = i;
-                }
-                optionalInputs.push_back(inp);
-            } else {
-                if (localPreferredInput == -1) {
-                    localPreferredInput = i;
-                }
-                nonOptionalInputs.push_back(inp);
+        if ( effect.getInput(i) ) {
+            if ( !effect.isInputOptional(i) ) {
+                return i;
+            }
+            if (firstOptional == -1) {
+                firstOptional = i;
             }
         }
     }
 
+    return firstOptional;
+}
 
-    ///Cycle through all non optional inputs first
-    for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
+/**
+ * @brief Returns a pointer to the first non disabled upstream node: from this node, the input that
+ * getInputFollowedWhenDisabled() gives is followed while the node is disabled. If it has no input, the last disabled
+ * node is returned. A loop, not a recursion, which overflowed the stack on a long run of disabled nodes.
+ **/
+EffectInstancePtr
+EffectInstance::getNearestNonDisabled() const
+{
+    EffectInstancePtr effect = getNode()->getEffectInstance();
+    std::set<const EffectInstance*> visited; // against a broken graph with a cycle
+
+    while ( effect->getNode()->isNodeDisabled() && visited.insert( effect.get() ).second ) {
+        const int inputNb = getInputFollowedWhenDisabled(*effect);
+        if (inputNb < 0) {
+            break;
         }
+        EffectInstancePtr input = effect->getInput(inputNb);
+        if (!input) {
+            break;
+        }
+        effect = input;
     }
 
-    ///Cycle through optional inputs...
-    for (std::list<EffectInstancePtr> ::iterator it = optionalInputs.begin(); it != optionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-    }
+    return effect;
+}
 
-    *inputNb = localPreferredInput;
-
-    return shared_from_this();
-} // EffectInstance::getNearestNonDisabledPrevious
-
+/**
+ * @brief Returns the first node upstream that is not an identity at time: the identity input of each identity node is
+ * followed. A loop, not a recursion, which overflowed the stack on a long run of identity nodes.
+ **/
 EffectInstancePtr
 EffectInstance::getNearestNonIdentity(double time)
 {
-    U64 hash = getRenderHash();
     Format frmt;
 
     getApp()->getProject()->getProjectDefaultFormat(&frmt);
 
-    double inputTimeIdentity;
-    int inputNbIdentity;
-    ViewIdx inputView;
-    if ( !isIdentity_public(true, hash, time, RenderScale::identity, frmt, ViewIdx(0), &inputTimeIdentity, &inputView, &inputNbIdentity) ) {
-        return shared_from_this();
-    } else {
-        if (inputNbIdentity < 0) {
-            return shared_from_this();
+    EffectInstancePtr effect = shared_from_this();
+    std::set<const EffectInstance*> visited; // against a broken graph with a cycle
+    while ( visited.insert( effect.get() ).second ) {
+        double inputTimeIdentity;
+        int inputNbIdentity;
+        ViewIdx inputView;
+        if ( !effect->isIdentity_public(true, effect->getRenderHash(), time, RenderScale::identity, frmt, ViewIdx(0), &inputTimeIdentity, &inputView, &inputNbIdentity) ||
+             (inputNbIdentity < 0) ) {
+            break;
         }
-        EffectInstancePtr effect = getInput(inputNbIdentity);
-
-        return effect ? effect->getNearestNonIdentity(time) : shared_from_this();
+        EffectInstancePtr input = effect->getInput(inputNbIdentity);
+        if (!input) {
+            break;
+        }
+        effect = input;
     }
+
+    return effect;
 }
 
 void
