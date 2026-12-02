@@ -33,6 +33,9 @@ change:
 5. :ref:`Build Natron <maint-building>` and run one test of the knob links:
    ``Tests --gtest_filter='KnobSlave*'`` (see :ref:`maint-tests`).
 
+The :ref:`maint-glossary` defines the engine terms (RoD, RoI, render clone,
+knobs age, request pass…) that these chapters use.
+
 .. toctree::
     :maxdepth: 2
     :caption: Start here
@@ -40,6 +43,7 @@ change:
     overview
     codebase-map
     building
+    glossary
 
 .. toctree::
     :maxdepth: 2

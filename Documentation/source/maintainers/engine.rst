@@ -17,7 +17,7 @@ Nodes and the graph
   ``AppManager`` factory path.
 - ``NodeCollection`` and ``NodeGroup`` (``NodeGroup.cpp``): containers of nodes.
   ``NodeGroup`` is both an effect and a collection, giving Natron recursive
-  sub-graphs and PyPlugs. ``GroupInput``/``GroupOutput`` are the group's I/O
+  sub-graphs and :term:`PyPlugs <PyPlug>`. ``GroupInput``/``GroupOutput`` are the group's I/O
   proxies.
 - ``Project`` (``Project.cpp``, ``ProjectPrivate.*``): the document root, a
   ``NodeCollection`` and a ``KnobHolder``. Owns project format, frame range,
@@ -29,7 +29,7 @@ Effects
 - ``EffectInstance`` (``EffectInstance.cpp``, ``EffectInstanceRenderRoI.cpp``,
   ``EffectInstancePrivate.*``): the abstract behavior of a node and the entry
   point to rendering (:ref:`maint-rendering`). Defines the *actions* an effect
-  supports — region of definition, region of interest, frames needed, get
+  supports — :term:`region of definition`, :term:`region of interest`, frames needed, get
   metadata, and render.
 - ``OutputEffectInstance``: base for effects that can *drive* a render (it
   owns a ``RenderEngine``). Despite the name, it is the base of most effects.

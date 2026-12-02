@@ -19,11 +19,11 @@ The central call is::
     RenderRoIRetCode EffectInstance::renderRoI(const RenderRoIArgs& args,
                                                std::map<ImagePlaneDesc, ImagePtr>* outputPlanes)
 
-``RenderRoIArgs`` says *what* to produce: the time, the view, the render scale
-(mip-map level — a power-of-two downscale used for proxy and for zoomed-out
-viewing), the region of interest (a ``RectI``), and the desired planes
-(components) and bit depth. ``renderRoI`` finds the region of definition,
-handles identity and cached results, recursively renders the inputs it needs,
+``RenderRoIArgs`` says *what* to produce: the time, the view, the :term:`render scale`
+(mip-map level — a power-of-two downscale used for :term:`proxy` and for zoomed-out
+viewing), the :term:`region of interest` (a ``RectI``), and the desired :term:`planes <plane>`
+(components) and bit depth. ``renderRoI`` finds the :term:`region of definition`,
+handles :term:`identity` and cached results, recursively renders the inputs it needs,
 and then calls the effect's render action on what is left. The
 :ref:`worked example <maint-renderroi-example>` below follows one call step by
 step.
@@ -31,7 +31,7 @@ step.
 The *actions* an effect implements mirror the OpenFX action set:
 ``getRegionOfDefinition``, ``getRegionsOfInterest``, ``getFramesNeeded``,
 ``isIdentity``, ``getPreferredMetadata`` (components, bit depth,
-premultiplication state, pixel aspect, frame rate),
+:term:`premultiplication` state, pixel aspect, frame rate),
 ``beginSequenceRender``/``endSequenceRender``, and ``render``. The engine
 calls them through ``…_public`` wrappers (``getRegionOfDefinition_public``,
 ``isIdentity_public``, ``render_public``, …), which add caching of the results
@@ -272,7 +272,7 @@ Natron's side:
   other). So a context is never current on two threads, a tile never
   waits for the frame's context, and the instances are attached by frame
   threads only (they are detached on the main thread when a node is
-  destroyed, and a render clone cleared on a parameter change is detached by
+  destroyed, and a :term:`render clone` cleared on a parameter change is detached by
   the next frame of a render thread that waits for its context, then destroyed
   on the main thread).
 - The OpenGL render of an instance is a ``RenderSession``
@@ -427,7 +427,7 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     ``renderRoIInternal`` calls ``beginSequenceRender_public``, then
     ``tiledRenderingFunctor`` on each rectangle, then
     ``endSequenceRender_public``. The rectangles are rendered in parallel with
-    ``QtConcurrent::mapped`` only if the effect's render thread safety is
+    ``QtConcurrent::mapped`` only if the effect's :term:`render thread safety` is
     ``eRenderSafetyFullySafeFrame``, there is more than one rectangle and the
     render is not on the GPU; otherwise they are rendered one after the other.
     Around ``renderRoIInternal``, ``renderRoI`` holds the lock that the thread
