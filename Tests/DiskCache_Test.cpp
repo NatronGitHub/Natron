@@ -20,7 +20,8 @@
 // Tests of the bookkeeping of the non-tiled disk cache (the cache used by the DiskCache node):
 // - #1112: the restore cleanup removes the files that are not in the table of contents;
 // - #1128: the size of the cache is counted correctly, and a cache hit does not drop the other entries of the hash;
-// - #1265: NATRON_DISK_CACHE_PATH takes precedence over the "Disk cache path" preference;
+// - #1265, #2276: --cache-dir takes precedence over NATRON_DISK_CACHE_PATH, which takes precedence over the "Disk cache
+//   path" preference; outside of the default folder, the cache version is in a file of the folder;
 // - #192: the disk space of the cache files is allocated before they are written;
 // - the unreferenced files are not deleted while another Natron process uses the cache.
 // - #1594: the table of contents is replaced atomically, so a reader never sees a partial one.
@@ -34,6 +35,7 @@
 // ***** END PYTHON BLOCK *****
 
 #include "Global/Macros.h"
+#include "Global/GlobalDefines.h"
 
 #include <atomic>
 #include <chrono>
@@ -66,6 +68,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/Cache.h"
 #include "Engine/CacheSerialization.h"
+#include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/FrameEntry.h"
@@ -313,34 +316,55 @@ TEST_F(DiskCacheTest, DiskHitKeepsEntriesWithTheSameHash)
     }
 }
 
-// #1265: NATRON_DISK_CACHE_PATH takes precedence over the "Disk cache path" preference (see its documentation).
-TEST(DiskCacheLocation, EnvironmentVariableOverridesPreference)
+// #1265, #2276: the --cache-dir option takes precedence over NATRON_DISK_CACHE_PATH, which takes precedence over the
+// "Disk cache path" preference (see their documentation); a folder of the variable or of the preference that can't be
+// created is skipped. The Tests binary
+// runs with --cache-dir (see wmain.cpp): changing the environment variable or the preference does not move its caches.
+TEST(DiskCacheLocation, OptionOverridesEnvironmentVariableOverridesPreference)
 {
+    const QString base = QDir::tempPath() + QString::fromUtf8("/NatronTest1265-%1").arg( QCoreApplication::applicationPid() );
+    const QString optionPath = base + QString::fromUtf8("/option");
+    const QString envPath = base + QString::fromUtf8("/env");
+    const QString prefPath = base + QString::fromUtf8("/pref");
+    const QString defaultPath = base + QString::fromUtf8("/default");
+    // a folder below a file can't be created
+    const QString notAFolder = base + QString::fromUtf8("/file");
+    QDir().mkpath(base);
+    {
+        QFile f(notAFolder);
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+    }
+    const QString impossible = notAFolder + QString::fromUtf8("/cache");
+    const QString none;
+
+    EXPECT_EQ( optionPath, AppManager::chooseDiskCacheLocation(optionPath, envPath, prefPath, defaultPath) );
+    EXPECT_EQ( envPath, AppManager::chooseDiskCacheLocation(none, envPath, prefPath, defaultPath) );
+    EXPECT_EQ( prefPath, AppManager::chooseDiskCacheLocation(none, none, prefPath, defaultPath) );
+    EXPECT_EQ( defaultPath, AppManager::chooseDiskCacheLocation(none, none, none, defaultPath) );
+    // a folder of the environment variable or of the preference that can't be created is skipped
+    EXPECT_EQ( prefPath, AppManager::chooseDiskCacheLocation(none, impossible, prefPath, defaultPath) );
+    EXPECT_EQ( defaultPath, AppManager::chooseDiskCacheLocation(none, impossible, impossible, defaultPath) );
+    // the folder of --cache-dir is never skipped: Natron doesn't start if it can't be created (run_cache_dir_test.py)
+    EXPECT_EQ( impossible, AppManager::chooseDiskCacheLocation(impossible, envPath, prefPath, defaultPath) );
+    // the chosen folders of the variable and of the preference were created (the one of --cache-dir is created by
+    // AppManager::loadFromArgs())
+    EXPECT_FALSE( QDir(optionPath).exists() );
+    EXPECT_TRUE( QDir(envPath).exists() );
+    EXPECT_TRUE( QDir(prefPath).exists() );
+
+    // this process: the --cache-dir folder, whatever the environment variable and the preference say
     const QByteArray oldEnv = qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR);
     const QString oldLocation = appPTR->getDiskCacheLocation();
     KnobPathPtr prefKnob = std::dynamic_pointer_cast<KnobPath>( appPTR->getCurrentSettings()->getKnobByName("diskCachePath") );
     ASSERT_TRUE( bool(prefKnob) );
     const std::string oldPref = prefKnob->getValue();
-
-    const QString base = QDir::tempPath() + QString::fromUtf8("/NatronTest1265-%1").arg( QCoreApplication::applicationPid() );
-    const QString envPath = base + QString::fromUtf8("/env");
-    const QString prefPath = base + QString::fromUtf8("/pref");
-    QDir().mkpath(envPath);
-    QDir().mkpath(prefPath);
-
     qputenv( NATRON_DISK_CACHE_PATH_ENV_VAR, envPath.toUtf8() );
-    appPTR->refreshDiskCacheLocation();
-    EXPECT_EQ( envPath.toStdString(), appPTR->getDiskCacheLocation().toStdString() );
-
-    // Setting the preference must neither change the location nor the environment variable
-    prefKnob->setValue( prefPath.toStdString() );
-    EXPECT_EQ( envPath.toStdString(), appPTR->getDiskCacheLocation().toStdString() );
+    prefKnob->setValue( prefPath.toStdString() ); // refreshes the location
+    // setting the preference leaves the environment variable alone (#1265)
     EXPECT_EQ( envPath.toStdString(), std::string( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR).constData() ) );
-
-    // Without the environment variable, the preference is used
-    qunsetenv(NATRON_DISK_CACHE_PATH_ENV_VAR);
     appPTR->refreshDiskCacheLocation();
-    EXPECT_EQ( prefPath.toStdString(), appPTR->getDiskCacheLocation().toStdString() );
+    EXPECT_EQ( oldLocation.toStdString(), appPTR->getDiskCacheLocation().toStdString() );
+    EXPECT_FALSE( appPTR->isDefaultDiskCacheLocation() );
 
     // Restore the previous state
     prefKnob->setValue(oldPref);
@@ -352,6 +376,90 @@ TEST(DiskCacheLocation, EnvironmentVariableOverridesPreference)
     appPTR->refreshDiskCacheLocation();
     EXPECT_EQ( oldLocation.toStdString(), appPTR->getDiskCacheLocation().toStdString() );
     QDir(base).removeRecursively();
+}
+
+// #2276: the cache version of a folder other than the default one is in a file of that folder, not in the user's
+// preferences (where a test run made an installed Natron of another cache version clear its disk caches): the
+// previous version is read from it (the current one without a file, as for a folder of an earlier Natron, whose
+// restore files have their own version; 0 for an unreadable file), and the current one is written.
+TEST(DiskCacheLocation, CacheVersionFileOfTheFolder)
+{
+    const QString folder = QDir::tempPath() + QString::fromUtf8("/NatronTest2276-%1").arg( QCoreApplication::applicationPid() );
+    QDir(folder).removeRecursively();
+    ASSERT_TRUE( QDir().mkpath(folder) );
+    const QString path = folder + QString::fromUtf8("/" kNatronCacheVersionFileName);
+
+    EXPECT_EQ( NATRON_CACHE_VERSION, AppManager::exchangeCacheVersionInFolder(folder) ); // no file: the caches are kept
+    ASSERT_TRUE( QFile::exists(path) );
+    EXPECT_EQ( NATRON_CACHE_VERSION, AppManager::exchangeCacheVersionInFolder(folder) );
+    {
+        QFile f(path);
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        f.write("not a version\n");
+    }
+    EXPECT_EQ( 0, AppManager::exchangeCacheVersionInFolder(folder) );
+    {
+        QFile f(path);
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly) );
+        f.write( QByteArray::number(NATRON_CACHE_VERSION + 1) );
+    }
+    EXPECT_EQ( NATRON_CACHE_VERSION + 1, AppManager::exchangeCacheVersionInFolder(folder) );
+    QFile f(path);
+    ASSERT_TRUE( f.open(QIODevice::ReadOnly) );
+    EXPECT_EQ( QByteArray::number(NATRON_CACHE_VERSION), f.readAll().trimmed() );
+    f.close();
+
+    // this process (--cache-dir, see wmain.cpp) has recorded its version in its folder
+    QFile own( appPTR->getDiskCacheLocation() + QString::fromUtf8("/" kNatronCacheVersionFileName) );
+    ASSERT_TRUE( own.open(QIODevice::ReadOnly) );
+    EXPECT_EQ( QByteArray::number(NATRON_CACHE_VERSION), own.readAll().trimmed() );
+    QDir(folder).removeRecursively();
+}
+
+// #2276: the default folder keeps its cache version in the preferences: it is recognized through a symbolic link, and
+// with another case where the file system ignores it (macOS, Windows), or it would get a version file
+TEST(DiskCacheLocation, SameFolder)
+{
+    const QString base = QDir::tempPath() + QString::fromUtf8("/NatronTest2276-same-%1").arg( QCoreApplication::applicationPid() );
+    const QString folder = base + QString::fromUtf8("/Folder");
+    const QString other = base + QString::fromUtf8("/other");
+    ASSERT_TRUE( QDir().mkpath(folder) );
+    ASSERT_TRUE( QDir().mkpath(other) );
+    EXPECT_TRUE( AppManager::isSameFolder(folder, folder + QString::fromUtf8("/")) );
+    EXPECT_TRUE( AppManager::isSameFolder(folder, other + QString::fromUtf8("/../Folder")) );
+    EXPECT_FALSE( AppManager::isSameFolder(folder, other) );
+    // folders that don't exist: compared by their paths
+    EXPECT_TRUE( AppManager::isSameFolder( base + QString::fromUtf8("/none"), base + QString::fromUtf8("/x/../none") ) );
+    EXPECT_FALSE( AppManager::isSameFolder( base + QString::fromUtf8("/none"), base + QString::fromUtf8("/none2") ) );
+#ifndef _WIN32
+    const QString link = base + QString::fromUtf8("/link");
+    ASSERT_TRUE( QFile::link(folder, link) );
+    EXPECT_TRUE( AppManager::isSameFolder(folder, link) );
+    EXPECT_FALSE( AppManager::isSameFolder(other, link) );
+#endif
+    const QString otherCase = base + QString::fromUtf8("/FOLDER");
+    if ( QFileInfo::exists(otherCase) ) { // a case-insensitive file system
+        EXPECT_TRUE( AppManager::isSameFolder(folder, otherCase) );
+    }
+    QDir(base).removeRecursively();
+}
+
+// #2276: --cache-dir <folder> is parsed, made absolute, and needs a folder
+TEST(DiskCacheLocation, CacheDirOption)
+{
+    const QString natron = QString::fromUtf8("Natron");
+    EXPECT_TRUE( CLArgs(QStringList() << natron << QString::fromUtf8("--no-settings"), false).getCacheDir().isEmpty() );
+    const QString folder = QDir::tempPath() + QString::fromUtf8("/NatronTest2276-option");
+    CLArgs cl(QStringList() << natron << QString::fromUtf8("--cache-dir") << folder << QString::fromUtf8("--no-settings"), false);
+    EXPECT_FALSE( cl.getError() );
+    EXPECT_EQ( QFileInfo(folder).absoluteFilePath(), cl.getCacheDir() );
+    EXPECT_TRUE( cl.isLoadedUsingDefaultSettings() );
+    CLArgs relative(QStringList() << natron << QString::fromUtf8("--cache-dir") << QString::fromUtf8("rel/cache"), false);
+    EXPECT_EQ( QDir::current().absoluteFilePath( QString::fromUtf8("rel/cache") ), relative.getCacheDir() );
+    // without a folder
+    EXPECT_TRUE( bool( CLArgs(QStringList() << natron << QString::fromUtf8("--cache-dir"), false).getError() ) );
+    const QStringList noFolder = QStringList() << natron << QString::fromUtf8("--cache-dir") << QString::fromUtf8("--no-settings");
+    EXPECT_TRUE( bool( CLArgs(noFolder, false).getError() ) );
 }
 
 // #192: resize() creates a sparse file on Unix, reserve() allocates its disk space so that writing to it is safe.

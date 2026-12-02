@@ -29,10 +29,11 @@ Natron runs the script given on the command line while it creates the project, b
 event loop starts and before the main window is shown on screen. Do the test from a timer, so
 that it runs once the GUI is up::
 
-    Natron --no-dialogs --no-settings test_transform.py
+    Natron --no-dialogs --no-settings --cache-dir /tmp/natron-test-cache test_transform.py
 
 *--no-settings* uses the default preferences, so that the test does not depend on the user's
-preferences. In the script, *app* is the :doc:`GuiApp<PythonReference/NatronGui/GuiApp>` of the
+preferences, and :option:`--cache-dir` gives it caches of its own, which leave the user's disk caches
+alone. In the script, *app* is the :doc:`GuiApp<PythonReference/NatronGui/GuiApp>` of the
 project, and the PySide module that Natron uses (PySide2 with Qt 5, PySide6 with Qt 6) is
 available.
 
@@ -83,7 +84,7 @@ exits with 0 on success and 1 on failure. It needs the openfx-io and openfx-misc
 
 Run it and check the exit status::
 
-    Natron --no-dialogs --no-settings test_screenshot.py; echo "exit status: $?"
+    Natron --no-dialogs --no-settings --cache-dir /tmp/natron-test-cache test_screenshot.py; echo "exit status: $?"
 
 The GUI smoke test of the Natron sources, ``Tests/gui/run_gui_smoke_test.py``, is a longer
 version of this example that also checks that the screenshots are not black, and that
@@ -143,15 +144,17 @@ CMake registers each one as a ``ctest`` test named ``gui.<name>`` with the ``gui
 display and OpenGL: without them (e.g. on Linux without ``DISPLAY``: run them under ``xvfb-run``),
 they are reported as skipped. In CI (``CI`` set), they only run where the job sets
 ``NATRON_GUI_TESTS=1``, and are skipped otherwise: the Linux job of ``.github/workflows/ci.yml``
-sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable ``NATRON_GUI_TESTS``) not to
-register them. Their caches go to the build tree (``NATRON_DISK_CACHE_PATH``). The plug-ins of ``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
+sets it, and runs them under ``xvfb-run`` with the openbox window manager (they are skipped if there is no OpenGL
+context). Configure with ``-DNATRON_BUILD_GUI_TESTS=OFF`` (a CMake option, unlike the environment variable
+``NATRON_GUI_TESTS``) not to register them. Their caches go to the build tree (:option:`--cache-dir`). The plug-ins of
+``Tests/OfxTestPlugin`` are on their ``OFX_PLUGIN_PATH``,
 before the user's one (with CMake older than 3.22, before the ``OFX_PLUGIN_PATH`` of the configure
 step); a test that needs another plug-in (e.g. openfx-misc's Transform) is skipped
 when that plug-in is not found.
 
 A test that needs no user interface is a headless test instead: ``Tests/gui/headless_<name>.py``,
-run by ``NatronRenderer --no-settings -t`` (the Natron settings are neither restored from the user's preferences
-nor saved in them; only the cache version is still read and written there) and
+run by ``NatronRenderer --no-settings --cache-dir <folder> -t`` (the Natron settings are neither restored from the
+user's preferences nor saved in them, and the caches go to the build tree, with their cache version) and
 registered as ``headless.<name>`` with the ``headless`` label. It
 uses the helpers of ``natronheadless.py`` (which only import ``NatronEngine``), and runs in CI on
 every platform.
@@ -255,7 +258,8 @@ and work as usual. The test mode also isolates the test from the user's session:
 The test mode does not isolate everything:
 
 - a test run by hand (not through ``ctest``) uses the user's disk cache and OpenFX plug-in cache,
-  unless ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` sets it to the build tree);
+  unless :option:`--cache-dir` is given or ``NATRON_DISK_CACHE_PATH`` is set (``ctest`` gives a folder
+  of the build tree);
 - a test that opens a project file, and is ended by the watchdog or a crash, leaves that project's
   ``.lock`` file: give the tests copies of the projects;
 - ``NATRON_TEST_NO_FOCUS=0`` (set explicitly) lets the windows take the focus;

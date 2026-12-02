@@ -103,6 +103,8 @@
 #include <QSet>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QSysInfo>
 #include <QThread>
 #include <QTimer>
@@ -376,6 +378,15 @@ AppManager::loadFromArgs(const CLArgs& cl)
 
     // Before creating qApp and before initPython(): the GUI registers the test module only in test mode.
     _imp->testMode = !cl.getTestScript().isEmpty() && !cl.isBackgroundMode();
+    _imp->cacheDirOption = cl.getCacheDir();
+    if ( !_imp->cacheDirOption.isEmpty() && !QDir().mkpath(_imp->cacheDirOption) ) {
+        // no fallback on another folder: it could be the user's caches, the very thing the option avoids (#2276)
+        std::cerr << "Error: --cache-dir: cannot create the folder " << _imp->cacheDirOption.toStdString() << std::endl;
+        _imp->requestedExitCode = 1;
+        _imp->quitRequested = true;
+
+        return false;
+    }
     if ( _imp->testMode && !qEnvironmentVariableIsEmpty("CI") && (qgetenv("NATRON_GUI_TESTS") != "1") ) {
         // In CI, the GUI tests only run where the job enables them (NATRON_GUI_TESTS=1, e.g. under Xvfb with
         // Mesa): skipped here, before anything is initialized, not in the test script, which runs much later.
@@ -1099,7 +1110,12 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
     }
 
     int oldCacheVersion = 0;
-    if ( isTestMode() ) {
+    if ( !isDefaultDiskCacheLocation() ) {
+        // The cache version of another folder (--cache-dir, NATRON_DISK_CACHE_PATH, the "Disk cache path" preference)
+        // is in that folder: the preferences hold the version of the default folder, which the installed Natron
+        // versions use, and a run with its own caches (e.g. a test) must not make them clear their caches (#2276)
+        oldCacheVersion = exchangeCacheVersionInFolder( getDiskCacheLocation() );
+    } else if ( isTestMode() ) {
         // a test does not record its cache version in the user's preferences (the next launch of an
         // installed Natron would clear the user's caches)
         oldCacheVersion = NATRON_CACHE_VERSION;
@@ -2910,28 +2926,12 @@ NATRON_NAMESPACE_ANONYMOUS_EXIT
 void
 AppManager::refreshDiskCacheLocation()
 {
-    // The environment variable takes precedence over the "Disk cache path" preference, as documented (#1265).
     // The settings do not exist yet when this is first called by loadInternal().
-    QStringList paths;
-    paths << QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
-    if (_imp->_settings) {
-        paths << _imp->_settings->getDiskCachePath();
-    }
+    const QString environmentVariable = QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
+    const QString preference = _imp->_settings ? _imp->_settings->getDiskCachePath() : QString();
+    const QString location = chooseDiskCacheLocation( _imp->cacheDirOption, environmentVariable, preference,
+                                                      StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
     QMutexLocker k(&_imp->diskCachesLocationMutex);
-    QString location;
-    Q_FOREACH(const QString &path, paths) {
-        if ( !path.isEmpty() ) {
-            QDir d(path);
-            // create the full path if the directory does not exist
-            if ( d.exists() || d.mkpath(path) ) {
-                location = path;
-                break;
-            }
-        }
-    }
-    if ( location.isEmpty() ) {
-        location = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache);
-    }
     if ( (location != _imp->diskCachesLocation) || !_imp->diskCachesInstanceFile ) {
         // Tell the other processes that this one uses the caches in the new location
         if (_imp->diskCachesInstanceFile) {
@@ -2947,6 +2947,88 @@ AppManager::refreshDiskCacheLocation()
         _imp->startDiskCachesInstanceFileToucher();
     }
     _imp->diskCachesLocation = location;
+}
+
+QString
+AppManager::chooseDiskCacheLocation(const QString& cacheDirOption,
+                                    const QString& environmentVariable,
+                                    const QString& preference,
+                                    const QString& defaultLocation)
+{
+    // --cache-dir, then the environment variable, then the "Disk cache path" preference, as documented (#1265, #2276).
+    // The folder of --cache-dir was created by loadFromArgs(), which fails if it can't be.
+    if ( !cacheDirOption.isEmpty() ) {
+        return cacheDirOption;
+    }
+    for (const QString& path : { environmentVariable, preference }) {
+        // create the full path if the directory does not exist
+        if ( !path.isEmpty() && ( QDir(path).exists() || QDir().mkpath(path) ) ) {
+            return path;
+        }
+    }
+
+    return defaultLocation;
+}
+
+int
+AppManager::exchangeCacheVersionInFolder(const QString& folder)
+{
+    const QString path = folder + QLatin1Char('/') + QString::fromUtf8(kNatronCacheVersionFileName);
+    // Without a file (e.g. a folder of an earlier version, which kept the version in the preferences), the caches
+    // are kept: each restore file has its own version, and restoreCache() clears a cache of another version.
+    int oldVersion = NATRON_CACHE_VERSION;
+    {
+        QFile file(path);
+        if ( file.exists() ) {
+            oldVersion = 0; // unreadable: another version
+            if ( file.open(QIODevice::ReadOnly) ) {
+                bool ok = false;
+                const int version = QString::fromUtf8( file.readAll() ).trimmed().toInt(&ok);
+                if (ok) {
+                    oldVersion = version;
+                }
+            }
+        }
+    }
+    // replaced atomically: another process reading it never sees a partial file
+    QSaveFile file(path);
+    if ( !file.open(QIODevice::WriteOnly) ||
+         ( file.write( QByteArray::number(NATRON_CACHE_VERSION) + '\n' ) < 0 ) || !file.commit() ) {
+        std::cerr << "Warning: could not write the cache version to " << path.toStdString() << std::endl;
+    }
+
+    return oldVersion;
+}
+
+bool
+AppManager::isSameFolder(const QString& a,
+                         const QString& b)
+{
+    const QFileInfo infoA(a);
+    const QFileInfo infoB(b);
+
+    if ( infoA.exists() && infoB.exists() ) {
+        // the same folder through a symbolic link, or with another case on a case-insensitive file system (macOS)
+#ifdef Q_OS_UNIX
+        struct stat statA {};
+        struct stat statB {};
+        if ( ( stat(QFile::encodeName( infoA.absoluteFilePath() ).constData(), &statA) == 0 ) &&
+             ( stat(QFile::encodeName( infoB.absoluteFilePath() ).constData(), &statB) == 0 ) ) {
+            return (statA.st_dev == statB.st_dev) && (statA.st_ino == statB.st_ino);
+        }
+#endif
+
+        // the canonical paths, compared without case on Windows
+        return infoA == infoB;
+    }
+
+    return QDir::cleanPath( infoA.absoluteFilePath() ) == QDir::cleanPath( infoB.absoluteFilePath() );
+}
+
+bool
+AppManager::isDefaultDiskCacheLocation() const
+{
+    return isSameFolder( getDiskCacheLocation(), StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
 }
 
 void

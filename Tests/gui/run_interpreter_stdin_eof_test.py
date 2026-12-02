@@ -66,7 +66,7 @@ def run(renderer, script, out_path, stdin, stdin_data=None):
         # FP traps on, as before (the other drivers disable them, as Natron --test does)
         env = natronrunner.natron_env(os.path.dirname(out_path),
                                       NATRON_NO_FP_TRAPS=os.environ.get("NATRON_NO_FP_TRAPS"))
-        p = subprocess.Popen([renderer, "--no-settings", "-t", script], env=env,
+        p = subprocess.Popen(natronrunner.with_cache_dir([renderer, "--no-settings", "-t", script], env), env=env,
                              stdin=stdin, stdout=out, stderr=subprocess.STDOUT)
         if stdin_data is not None:
             p.stdin.write(stdin_data)

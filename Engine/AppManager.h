@@ -553,6 +553,31 @@ public:
     const QString& getDiskCacheLocation() const;
 
     /**
+     * @brief The folder of the disk caches: the --cache-dir option if it is given (loadFromArgs() fails if its folder
+     * can't be created), else the first of the NATRON_DISK_CACHE_PATH environment variable and the "Disk cache path"
+     * preference that is not empty and exists or can be created, else defaultLocation (#1265, #2276).
+     **/
+    static QString chooseDiskCacheLocation(const QString& cacheDirOption, const QString& environmentVariable,
+                                           const QString& preference, const QString& defaultLocation);
+
+    /**
+     * @brief True if the disk caches are in the default folder, whose cache version is in the preferences (shared
+     * with the installed Natron versions); the other folders keep theirs in a file (see exchangeCacheVersionInFolder()).
+     **/
+    bool isDefaultDiskCacheLocation() const;
+
+    /// True if a and b are the same folder, also through a symbolic link or with another case where the file system
+    /// ignores it
+    static bool isSameFolder(const QString& a, const QString& b);
+
+    /**
+     * @brief Returns the cache version recorded in the file kNatronCacheVersionFileName of folder, and records
+     * NATRON_CACHE_VERSION there (#2276). Without the file, NATRON_CACHE_VERSION (the caches are kept: each restore
+     * file has its version); with an unreadable one, 0.
+     **/
+    static int exchangeCacheVersionInFolder(const QString& folder);
+
+    /**
      * @brief Returns true if another Natron process (Natron, NatronRenderer, a background render...) uses the disk caches
      * in the same location. The cache files that are not known to this process must then not be deleted.
      **/

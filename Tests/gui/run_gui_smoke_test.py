@@ -132,6 +132,7 @@ RUN_TIMEOUT = int(os.environ.get("NATRON_TEST_RUN_TIMEOUT", "300"))
 
 def run(cmd, env):
     """Runs cmd (its output is not captured); returns its exit status, or None after a timeout."""
+    cmd = natronrunner.with_cache_dir(cmd, env)
     print("Running: " + " ".join(cmd))
     sys.stdout.flush()
     # in its own process group, so that a timeout kills the wrapper and Natron

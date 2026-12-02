@@ -381,6 +381,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_exit_unload_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
+    # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
+    # cleared), never in the preferences (#2276)
+    add_test(NAME RendererCacheDirTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_cache_dir_test.py $<TARGET_FILE:NatronRenderer>)
+    set_tests_properties(RendererCacheDirTest PROPERTIES TIMEOUT 960)
     # a -t script presses a Write render button, or calls app.render(), with Python render callbacks (#1568)
     add_test(NAME RendererCallbacksTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_callbacks_test.py $<TARGET_FILE:NatronRenderer>)
@@ -476,7 +481,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     get_filename_component(_natron_gui_test_name "${_natron_gui_test}" NAME_WE)
     string(REGEX REPLACE "^test_" "" _natron_gui_test_name "${_natron_gui_test_name}")
     set(_natron_gui_test_target "gui.${_natron_gui_test_name}")
-    add_test(NAME ${_natron_gui_test_target} COMMAND Natron --test "${_natron_gui_test}")
+    # the caches (images, OFX plug-ins) in the build tree, not in the user's cache directory, with their cache
+    # version (#2276)
+    add_test(NAME ${_natron_gui_test_target} COMMAND Natron --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/gui-tests-cache"
+        --test "${_natron_gui_test}")
     # A test that needs the real focus or mouse calls NatronGuiTest.requireInteractive() (it is skipped
     # unless NATRON_TEST_INTERACTIVE=1) and has the line "# NatronGuiTest: interactive": label gui-interactive.
     file(STRINGS "${_natron_gui_test}" _natron_gui_test_interactive REGEX "^# NatronGuiTest: interactive")
@@ -491,8 +499,7 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
         TIMEOUT 180
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        # the caches (images, OFX plug-ins) in the build tree, not in the user's cache directory
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>;NATRON_DISK_CACHE_PATH=${CMAKE_CURRENT_BINARY_DIR}/gui-tests-cache")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>")
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION
@@ -518,20 +525,21 @@ endif()
 # script, which exits with 0 (pass), 77 (skipped, e.g. without a plug-in that the test needs) or 1 (fail). The
 # docstring of each script says what it checks. ctest test headless.<name> (label "headless") runs
 # headless_<name>.py, with the caches (images, OFX plug-ins) in the build tree, not in the user's cache
-# directory (#1569). --no-settings: the Natron settings are neither restored from the user's preferences nor
-# saved in them (a test that adds a PyPlug path, run by an old Natron, saved it, #1271). The cache-version key is
-# still read and written there.
+# directory (#1569), given with --cache-dir so that their cache version is kept there, not in the user's preferences
+# (#2276). --no-settings: the Natron settings are neither restored from the user's preferences nor saved in them (a
+# test that adds a PyPlug path, run by an old Natron, saved it, #1271).
 file(GLOB NatronHeadlessTests_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gui/headless_*.py")
 foreach(_natron_headless_test ${NatronHeadlessTests_SCRIPTS})
     get_filename_component(_natron_headless_test_name "${_natron_headless_test}" NAME_WE)
     string(REGEX REPLACE "^headless_" "" _natron_headless_test_name "${_natron_headless_test_name}")
     set(_natron_headless_test_target "headless.${_natron_headless_test_name}")
-    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer --no-settings -t "${_natron_headless_test}")
+    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer --no-settings
+        --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/${_natron_headless_test_name}"
+        -t "${_natron_headless_test}")
     set_tests_properties(${_natron_headless_test_target} PROPERTIES
         LABELS headless
         SKIP_RETURN_CODE 77
-        TIMEOUT 120
-        ENVIRONMENT "NATRON_DISK_CACHE_PATH=${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/${_natron_headless_test_name}")
+        TIMEOUT 120)
 endforeach()
 # thousands of nodes; several renders
 set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through

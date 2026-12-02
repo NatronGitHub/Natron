@@ -105,6 +105,8 @@ public:
     std::set<std::string> retiredCacheIDs;
     mutable QMutex diskCachesLocationMutex;
     QString diskCachesLocation;
+    // --cache-dir (#2276): set before the first refreshDiskCacheLocation()
+    QString cacheDirOption;
     // The file that tells the other Natron processes that this one uses the disk caches in diskCachesLocation
     // (see AppManager::isDiskCacheUsedByAnotherProcess()), protected by diskCachesLocationMutex
     std::unique_ptr<QFile> diskCachesInstanceFile;

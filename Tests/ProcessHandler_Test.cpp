@@ -24,6 +24,7 @@
 // An unknown message on its input pipe must not terminate the background render process (#2095).
 // The abort message that the main process writes to the input pipe must arrive (#2055; on Windows with Qt 5 it never
 // did while the input pipe was created on another thread than the one that reads it, fixed by #2031).
+// The background render process uses the disk cache folder of the main process (#2276).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -250,6 +251,24 @@ TEST(ProcessHandler, FailedToStartFinishesTheRender)
     }
 
     node->destroyNode(true, false);
+}
+
+// #2276: the background render gets the disk cache folder of this process with --cache-dir, before the project: it
+// would otherwise choose its own (NATRON_DISK_CACHE_PATH, the saved "Disk cache path" preference or the default)
+TEST(ProcessHandler, RenderUsesTheCacheFolder)
+{
+    const QString project = QString::fromUtf8("project.ntp");
+    const QStringList args = ProcessHandler::processArguments("Write1", QString::fromUtf8("pipe"), project);
+    const int i = args.indexOf( QString::fromUtf8("--cache-dir") );
+    ASSERT_GE(i, 0);
+    ASSERT_LT(i + 1, args.size());
+    EXPECT_EQ( appPTR->getDiskCacheLocation(), args[i + 1] );
+    // #2134: the nodes loaded as placeholders by this session are loaded as placeholders by the render too
+    const int j = args.indexOf( QString::fromUtf8("--missing-plugins") );
+    ASSERT_GE(j, 0);
+    ASSERT_LT(j + 1, args.size());
+    EXPECT_EQ( QString::fromUtf8("placeholder"), args[j + 1] );
+    EXPECT_EQ( project, args.back() );
 }
 
 // What the main process (ProcessHandler) does with the pipes of a background render process, on another thread:

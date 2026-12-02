@@ -150,7 +150,7 @@ class Watchdog:
     """Runs one NatronRenderer command and follows its progress (output lines and files)."""
 
     def __init__(self, cmd, env, out_dir, stall_timeout, log_path, wrapped):
-        self.cmd = cmd
+        self.cmd = natronrunner.with_cache_dir(cmd, env)
         self.env = env
         self.out_dir = out_dir
         self.stall_timeout = stall_timeout

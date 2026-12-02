@@ -69,6 +69,7 @@ public:
     bool useDefaultSettings;
     bool clearCacheOnLaunch;
     bool clearOpenFXCacheOnLaunch;
+    QString cacheDir; // --cache-dir
     QString ipcPipe;
     std::optional<int> error;
     bool isInterpreterMode;
@@ -95,6 +96,7 @@ public:
         , useDefaultSettings(false)
         , clearCacheOnLaunch(false)
         , clearOpenFXCacheOnLaunch(false)
+        , cacheDir()
         , ipcPipe()
         , isInterpreterMode(false)
         , frameRanges()
@@ -245,6 +247,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->defaultOnProjectLoadedScript = other._imp->defaultOnProjectLoadedScript;
     _imp->clearCacheOnLaunch = other._imp->clearCacheOnLaunch;
     _imp->clearOpenFXCacheOnLaunch = other._imp->clearOpenFXCacheOnLaunch;
+    _imp->cacheDir = other._imp->cacheDir;
     _imp->writers = other._imp->writers;
     _imp->readers = other._imp->readers;
     _imp->pythonCommands = other._imp->pythonCommands;
@@ -316,6 +319,11 @@ CLArgs::printUsage(const std::string& programName)
         "    Clears the image cache on startup.\n"
         "  --clear-openfx-cache\n"
         "    Clears the OpenFX plugins cache on startup.\n"
+        "  --cache-dir <folder>\n"
+        "    Use this folder for the disk caches (the cached images and the OpenFX\n"
+        "    plugins cache), instead of NATRON_DISK_CACHE_PATH or the \"Disk cache\n"
+        "    path\" preference. Outside of the default folder, the cache version is\n"
+        "    kept in a file of the folder, not in the preferences.\n"
         "  --no-settings\n"
         "    When passed on the command-line, the %1 settings will not be restored\n"
         "    from the preferences file on disk so that %1 uses the default ones.\n"
@@ -517,6 +525,12 @@ bool
 CLArgs::isCacheClearRequestedOnLaunch() const
 {
     return _imp->clearCacheOnLaunch;
+}
+
+const QString&
+CLArgs::getCacheDir() const
+{
+    return _imp->cacheDir;
 }
 
 bool
@@ -837,6 +851,26 @@ CLArgsPrivate::parse()
             it = args.erase(it);
 
             clearOpenFXCacheOnLaunch = true;
+        }
+    }
+
+    {
+        QStringList::iterator it = hasToken( QString::fromUtf8("cache-dir"), QString() );
+        if ( it != args.end() ) {
+            it = args.erase(it);
+            if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+                std::cout << tr("--cache-dir specified, you must enter a folder afterwards.").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            cacheDir = *it;
+            it = args.erase(it);
+#ifdef __NATRON_UNIX__
+            cacheDir = AppManager::qt_tildeExpansion(cacheDir);
+#endif
+            // the folder does not have to exist (it is created), but the working directory of the process may change
+            cacheDir = QFileInfo(cacheDir).absoluteFilePath();
         }
     }
 
@@ -1302,6 +1336,7 @@ CLArgsPrivate::parse()
     qDebug() << "* Command-line parsing results:";
     qDebug() << "clearCacheOnLaunch:" << clearCacheOnLaunch;
     qDebug() << "clearOpenFXCacheOnLaunch:" << clearOpenFXCacheOnLaunch;
+    qDebug() << "cacheDir:" << cacheDir;
     qDebug() << "useDefaultSettings:" << useDefaultSettings;
     qDebug() << "isBackground:" << isBackground;
     qDebug() << "isInterpreterMode:" << isInterpreterMode;
