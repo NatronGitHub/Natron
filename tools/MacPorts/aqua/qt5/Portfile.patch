@@ -1,17 +1,20 @@
---- Portfile.orig	2026-11-21 11:18:04
-+++ Portfile	2026-11-21 18:52:03
-@@ -89,6 +89,10 @@
+--- Portfile.orig	2026-12-04 16:32:06
++++ Portfile	2026-12-04 16:53:22
+@@ -88,6 +88,13 @@
+ 
      # Backport fix for bundled libpng
      patchfiles-append   patch-qtwebengine-libpng.diff
- 
-+    # Natron: the macOS 27 SDK no longer declares the kSBXProfile* constants
-+    # in <sandbox.h> (libsystem_sandbox still exports them)
-+    patchfiles-append   patch-qtwebengine-sandbox-kSBXProfile-macos27.diff
 +
++    # Natron: the macOS 27 SDK no longer declares the kSBXProfile* constants
++    # in <sandbox.h> (libsystem_sandbox still exports them). Kept next to
++    # upstream's patch-qtwebengine-seatbelt-macos27.diff, which is applied only
++    # on a Darwin >= 27 host: this one also covers a macOS 27 SDK on an older
++    # host. Both apply together.
++    patchfiles-append   patch-qtwebengine-sandbox-kSBXProfile-macos27.diff
+ 
      # fixes for newer LLVM/Clang; Sequoia or newer
      if {${os.platform} eq "darwin" && ${os.major} >= 24} {
-         patchfiles-append \
-@@ -249,7 +253,7 @@
+@@ -249,7 +256,7 @@
          {"Qt Core" "Qt GUI" "Qt Network" "Qt SQL" "Qt Test" "Qt Widgets" "Qt Concurrent" "Qt D-Bus" "Qt OpenGL" "Qt Platform Headers" "Qt Print Support" "Qt XML"}
          ""
          "variant overrides: "
@@ -20,7 +23,7 @@
          "License: "
      }
      qtcharts {
-@@ -1088,6 +1092,13 @@
+@@ -1088,6 +1095,13 @@
              # https://trac.macports.org/ticket/72729
              patchfiles-append patch-qtbase-tahoe-no-agl-framework.diff
  
@@ -34,10 +37,11 @@
              # find the Rez program
              patchfiles-append patch-find_rez.diff
              post-patch {
-@@ -2360,3 +2371,37 @@
+@@ -2364,4 +2378,38 @@
+             conflicts-delete ${qt_replace_name}-qtbase
          }
      }
- }
++}
 +
 +# Natron: MacPorts only installs a port from a binary archive if the port's own ports tree lists
 +# archive sites, which this overlay doesn't: every qt5 subport would be built from source, and
@@ -64,7 +68,7 @@
 +    qt5-qtserialport qt5-qtspeech qt5-qtsvg qt5-qttools qt5-qttranslations qt5-qtvirtualkeyboard
 +    qt5-qtwebchannel qt5-qtwebengine qt5-qtwebsockets qt5-qtwebview qt5-qtxmlpatterns
 +    qt5-sqlite-plugin
-+}
+ }
 +if {${subport} in ${natron_archive_subports}
 +    && ${prefix} eq "/opt/local"
 +    && ${frameworks_dir} eq "/opt/local/Library/Frameworks"
