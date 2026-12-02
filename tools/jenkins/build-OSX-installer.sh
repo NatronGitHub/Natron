@@ -1013,6 +1013,9 @@ for l in "${alllibs[@]+${alllibs[@]}}"; do
     ${GSED} -e "s@${MACPORTS}@${MACPORTSRAND}@g" -e "s@$HOMEBREW@${HOMEBREWRAND}@g" -e "s@${LOCAL}@${LOCALRAND}@g" -e "s@${SDK_HOME}@${SDKRAND}@g" --in-place "${package}/Contents/Frameworks/${lib}"
 done
 
+# every bundled library has a licence entry (#2228)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${package}/Contents/Frameworks" "${package}/Contents/Plugins/OFX/Natron/"*.ofx.bundle/Contents/Libraries
+
 # and now, obfuscate all the default paths in dynamic libraries
 # and ImageMagick modules and config files
 

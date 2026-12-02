@@ -393,6 +393,9 @@ cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronIcon256_linux.png" "${TMP_PORTA
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronProjectIcon_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
 cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
 cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
+# Natron uses none of these SQL drivers: no MySQL or PostgreSQL client libraries (and licences)
+# in the package, as on Windows (#2228)
+rm -f "${TMP_PORTABLE_DIR}/bin/sqldrivers"/{*mysql*,*psql*}
 
 # Copy dependencies
 for i in $CORE_DEPENDS; do
@@ -657,6 +660,8 @@ bash "$CWD"/gen-natron-doc.sh
 # No system runtime may be bundled, and the binaries must run with the system libraries of
 # the oldest supported distribution (Rocky Linux 9)
 checkBundle "${TMP_PORTABLE_DIR}"
+# every bundled library has a licence entry (#2228)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
 
 # The OFX plug-in bundles, with openfx's linuxCheckBundle.sh: it also checks their DT_RUNPATH/
 # DT_RPATH, which fixrpath and installPlugin set with "patchelf ... || true", and that every

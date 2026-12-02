@@ -224,7 +224,9 @@ fi
 
 # Qt plug-ins, and the DLLs of genDllVersions.sh (all the Qt DLLs among them, for PySide)
 cp -a "$SDK_HOME/share/qt${QT_VERSION_MAJOR}/plugins"/* "$location/bin/"
-rm "$location/bin/sqldrivers"/{*mysql*,*psql*} || true
+# Natron uses none of these SQL drivers: no MySQL, PostgreSQL or Firebird client libraries (and
+# licences) in the package (#2228)
+rm "$location/bin/sqldrivers"/{*mysql*,*psql*,*ibase*} || true
 if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
     # the Qt plug-ins that link the GPL-3-only Qt modules
     rm -rf "$location/bin/designer" "$location/bin/virtualkeyboard" "$location/bin/assetimporters"
@@ -356,6 +358,9 @@ echo "Done"
 
 # Clean and perms
 (cd "${TMP_PORTABLE_DIR}" && find . -type d -name .git -prune -exec rm -rf {} \;)
+
+# every bundled library has a licence entry (#2228)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
 
 # A COMMERCIAL build must not contain or link any GPL library (#1302, #1177). This runs on the
 # finished tree (after Mesa, the docs and pip), just before it is zipped: it inspects the contents
