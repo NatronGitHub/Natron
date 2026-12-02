@@ -25,6 +25,8 @@
 
 #include "Global/Macros.h"
 
+#include <chrono>
+#include <future>
 #include <memory>
 #include <thread>
 
@@ -39,10 +41,36 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// a deadline for the waits of the tests, which never block when the code is right
+const std::chrono::seconds kTimeout(30);
+
 struct TestData
 {
     int value = 0;
 };
+
+// The data of the holder of the test, whose construction waits while the gate is set: it is created by
+// TLSHolder::getOrCreateTLSData(), which can then be stopped there.
+struct GatedData
+{
+    struct Gate
+    {
+        std::promise<void> entered; // set when the construction starts
+        std::shared_future<void> released; // the construction ends when it is set
+    };
+
+    static Gate* gate;
+
+    GatedData()
+    {
+        if (gate) {
+            gate->entered.set_value();
+            gate->released.wait_for(kTimeout);
+        }
+    }
+};
+
+GatedData::Gate* GatedData::gate = nullptr;
 
 // Runs f() on a new thread, which then cleans up its thread-local storage, as the threads of Natron do when they end.
 template <typename F>
@@ -87,4 +115,36 @@ TEST(AppTLS, CopiedTLSCleansUpTheStorageOfAnotherThread)
         }
         EXPECT_FALSE( holder->getTLSData() );
     });
+}
+
+// TLSHolder::getOrCreateTLSData() registers the holder in AppTLS, so that the threads clean up their data in it.
+// The cleanup of another thread removes the holders without data from AppTLS: it must not remove one whose data is
+// being created, which then stayed after its thread had cleaned up its storage
+// (https://github.com/NatronGitHub/Natron/issues/2236).
+TEST(AppTLS, CleanupOfAnotherThreadKeepsAHolderWhoseDataIsBeingCreated)
+{
+    std::shared_ptr<TLSHolder<GatedData> > holder = std::make_shared<TLSHolder<GatedData> >();
+    std::promise<void> release;
+    GatedData::Gate gate;
+    gate.released = release.get_future().share();
+    std::future<void> entered = gate.entered.get_future();
+    GatedData::gate = &gate;
+
+    bool dataAfterCleanup = true;
+    std::thread creator([&holder, &dataAfterCleanup]() {
+        (void)holder->getOrCreateTLSData(); // stops in the construction of the data
+        appPTR->getAppTLS()->cleanupTLSForThread(); // the end of the thread
+        dataAfterCleanup = bool( holder->getTLSData() );
+    });
+    const bool creating = entered.wait_for(kTimeout) == std::future_status::ready;
+    if (creating) {
+        // another thread ends while the data is being created
+        runOnThreadAndCleanup([]() {});
+    }
+    release.set_value();
+    creator.join();
+    GatedData::gate = nullptr;
+
+    ASSERT_TRUE(creating);
+    EXPECT_FALSE(dataAfterCleanup) << "the data of the thread stayed in the holder after the thread cleaned up its storage";
 }
