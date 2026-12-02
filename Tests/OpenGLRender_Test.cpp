@@ -50,6 +50,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Image.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
@@ -68,6 +69,7 @@ NATRON_NAMESPACE_USING
 #define kGLDrawXY "net.natron.test.GLDrawXY"
 #define kGLDrawNeeded "net.natron.test.GLDrawNeeded"
 #define kTileFetcher "net.natron.test.TileFetcher"
+#define kGLDrawMasked "net.natron.test.GLDrawMasked"
 
 namespace {
 bool
@@ -232,6 +234,65 @@ TEST(OpenGLRender, ChainMatchesTheCPURender)
     }
     ASSERT_TRUE(cpu);
     EXPECT_EQ( 2, counter("GLDraw.cpuRenders") - cpuRenders );
+    const double d = maxDifference(gl, cpu, window);
+    EXPECT_GE(d, 0.);
+    EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
+}
+
+// Host masking of an OpenGL render, with the R channel of an RGBA mask selected (#2196): Generator (0.5) -> GLDrawMasked
+// (the gradient of mode 2), whose Mask input is another gradient, R = (x + 0.5) / 4096 and A = 1. The masking blends
+// Source and the OpenGL render with the R channel, as on the CPU (#2037: the OpenGL mask shader always read A, which
+// gave the unmasked gradient; since #2153, the masking runs on the RAM images, through the mask channel extraction)
+TEST(OpenGLRender, HostMaskingWithTheRChannel)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGLDrawMasked }) ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr masked = nodes.create(kGLDrawMasked);
+    NodePtr maskGenerator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr mask = nodes.create(kGLDraw);
+    ASSERT_TRUE( connect(generator, masked) );
+    ASSERT_TRUE( connect(maskGenerator, mask) );
+    ASSERT_TRUE( setMode(masked, 2) );
+    ASSERT_TRUE( setMode(mask, 2) );
+    int maskInput = -1;
+    for (int i = 0; i < masked->getNInputs(); ++i) {
+        if (masked->getInputLabel(i) == "Mask") {
+            maskInput = i;
+        }
+    }
+    ASSERT_NE(-1, maskInput) << "no Mask input";
+    ASSERT_TRUE( masked->connectInput(mask, maskInput) );
+    KnobBoolPtr enableMask = std::dynamic_pointer_cast<KnobBool>( masked->getKnobByName("enableMask_Mask") );
+    KnobChoicePtr maskChannel = std::dynamic_pointer_cast<KnobChoice>( masked->getKnobByName("maskChannel_Mask") );
+    ASSERT_TRUE(enableMask && maskChannel);
+    enableMask->setValue(true);
+    // None, Color.R, Color.G, Color.B, Color.A
+    ASSERT_EQ( 5, maskChannel->getNumEntries() );
+    maskChannel->setValue(1);
+    ASSERT_EQ( ImagePlaneDesc::getRGBAComponents().getChannelOption(0).id, maskChannel->getActiveEntry().id );
+
+    const RectI window(900, 100, 964, 164);
+    const int glRenders = counter("GLDrawMasked.glRenders");
+    ImagePtr gl = NatronTestPlugin::renderFrame(masked, 1., true, AbortableRenderInfoPtr(), &window);
+    ASSERT_TRUE(gl);
+    EXPECT_EQ( 1, counter("GLDrawMasked.glRenders") - glRenders ) << "not rendered with OpenGL";
+    // the mask m = R of the mask gradient: m * gradient + (1 - m) * Source; with A (m = 1) the gradient
+    const double m = 900.5 / 4096.;
+    EXPECT_NEAR( m * m + (1. - m) * 0.5, value(gl, 900, 100, 0), kTolerance ) << "not masked with the R channel";
+    EXPECT_NEAR( m * (100.5 / 4096.) + (1. - m) * 0.5, value(gl, 900, 100, 1), kTolerance );
+    EXPECT_NEAR( m * 0.25 + (1. - m) * 0.5, value(gl, 900, 100, 2), kTolerance );
+
+    // the same on the CPU
+    ImagePtr cpu;
+    {
+        NatronTest::ScopedOpenGLRendering disabler(Settings::eEnableOpenGLDisabled);
+        cpu = NatronTestPlugin::renderFrame(masked, 2., false, AbortableRenderInfoPtr(), &window);
+    }
+    ASSERT_TRUE(cpu);
     const double d = maxDifference(gl, cpu, window);
     EXPECT_GE(d, 0.);
     EXPECT_LT(d, kTolerance) << "the OpenGL render differs from the CPU render";
