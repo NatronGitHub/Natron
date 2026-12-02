@@ -506,7 +506,7 @@ struct KnobHelperPrivate
     MastersMap masters; //from what knob is slaved each curve if any
 
     // False as long as the parameter never had an expression that reads another parameter, nor a master: set (and never
-    // cleared) where a dependency is added (addListener()) and where a master is set (slaveTo()), under the mutex that
+    // cleared) where a dependency is added (addListener()) and where a master is set (slaveToInternal()), under the mutex that
     // protects each. getAllExpressionDependenciesRecursive() reads it first, without a lock: it is called for each
     // parameter of each node upstream each time the render args of a tree are set.
     std::atomic<bool> mayReadOtherParameters;
@@ -6033,9 +6033,9 @@ KnobHolder::onKnobMayReadOtherParameters()
 void
 KnobHolder::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const
 {
-    // This is called for each node upstream each time the render args of a tree are set (at each connection, at each
-    // change of a parameter of a plug-in...): do not go through the parameters of a node that has no expression and no
-    // link, which is most of them. On a chain of 2000 nodes, a connection at the end took 74 ms, most of it here.
+    // This is called for each node upstream each time the render args of a tree are set up (ParallelRenderArgsSetter):
+    // do not go through the parameters of a node that has no expression and no link, which is most of them. Each of
+    // them took two locks and allocated a set node, about 70 per node for a Grade.
     if ( !_imp->aKnobMayReadOtherParameters.load() ) {
         return;
     }
