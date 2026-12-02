@@ -5,7 +5,7 @@ Natron as an OpenFX Host
 
 `OpenFX (OFX) <http://openeffects.org/>`_ is the industry-standard C API for
 image-effect plug-ins, also used by Nuke, DaVinci Resolve, Fusion and others.
-Natron implements the **host** side of OFX v1.5 (with many extensions), which is
+Natron implements the **host** side of OFX 1.5.1 (with many extensions), which is
 why Natron can load the same plug-ins as those commercial applications, and why
 its own bundled effects (``openfx-io``, ``openfx-misc``, ``openfx-arena``,
 ``openfx-gmic``) are just OFX plug-ins living in separate repositories.
@@ -44,7 +44,7 @@ The glue classes
     ``knobChanged``) into OFX actions, and vice versa.
     ``AbstractOfxEffectInstance`` (in ``OfxEffectInstance.h``) derives from
     ``OutputEffectInstance``, so every OFX effect is also an output effect
-    that can drive a render (see :ref:`maint-architecture`).
+    that can drive a render (see :ref:`maint-effect-hierarchy`).
 
 ``OfxImageEffectInstance`` (``OfxImageEffectInstance.cpp``), which derives from ``OFX::Host::ImageEffect::Instance``
     The concrete host-side image-effect instance; it owns the plug-in's clips
