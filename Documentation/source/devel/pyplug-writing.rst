@@ -22,7 +22,8 @@ The steps, from a first PyPlug to its distribution:
 2. **Parameters.** Give the group its own parameters and drive the nodes inside with
    expressions or links (:ref:`pyplugWriting-params`).
 3. **Callbacks.** React to the user, e.g. to a button, in the ``Ext.py`` file
-   (:ref:`pyplugWriting-ext`, and :ref:`callbacks` for every callback).
+   (:ref:`pyplugWriting-ext`, and :ref:`callbacks` for every callback), render and read back the
+   result, and make the changes undoable (:ref:`pyplugWriting-renderReadBack`).
 4. **IDs, versions and updates.** Choose the plug-in ID and version
    (:ref:`pyplugWriting-versions`), and edit an installed PyPlug and export it again
    (:ref:`pyplugWriting-update`). A script that adds nodes to the graph instead of making a
@@ -33,9 +34,6 @@ The steps, from a first PyPlug to its distribution:
    (:ref:`pyplugWriting-python3`).
 6. **Debugging.** Find out why a PyPlug doesn't appear or fails (:ref:`pyplugWriting-debug`),
    and avoid the usual mistakes (:ref:`pyplugWriting-pitfalls`).
-
-.. see pyplugWriting-renderReadBack, once #1478 and #1480 are merged: rendering and reading
-   back the result, waitForRenders, undo groups, and what works headless. Link it from step 3.
 
 .. mermaid::
    :alt: A Group built in the user interface is exported with Export as PyPlug, which writes
@@ -105,8 +103,7 @@ file name, and reads these functions:
    * - ``getIsToolset()``
      - no
      - ``True`` if the file is a :ref:`toolset<pyplugWriting-toolsets>`. Defaults to ``False``.
-       It must return ``True`` or ``False``: other values, even ``1``, are not supported (see
-       `#1528 <https://github.com/NatronGitHub/Natron/issues/1528>`_).
+       Return a ``bool``; any other value counts by its truth value.
 
 If the module can't be imported (for example because of a syntax error), Natron writes
 *Was not recognized as a PyPlug* and the Python error to the error log
@@ -334,11 +331,13 @@ inside it nor its list of parameters. Its node graph shows a lock at the top rig
    tab, or click the lock in its node graph. *Manage user parameters...* also offers to convert it;
 2. make the changes;
 3. click **Export as PyPlug**. When the Group comes from a PyPlug, the dialog starts with the
-   values of that PyPlug (ID, label, grouping, icon, description and directory), so OK
-   overwrites the same file. The *Version* always starts at 1 (see
-   `#1527 <https://github.com/NatronGitHub/Natron/issues/1527>`_): enter the version of the
-   PyPlug again, plus one if the change modifies the result of existing projects (see
-   :ref:`pyplugWriting-versions`). Otherwise a version 2 PyPlug is overwritten as version 1;
+   values of that PyPlug (ID, label, grouping, version, icon, description and directory), so OK
+   overwrites the same file. Increase the *Version* if the change modifies the result of
+   existing projects (see :ref:`pyplugWriting-versions`). If the Group was saved in a project and
+   the project reopened, the dialog starts empty, as for a new Group, with *Version* 1
+   (`#1754 <https://github.com/NatronGitHub/Natron/issues/1754>`_): enter the values of the
+   PyPlug again, its ID, directory and version included, or a version 2 PyPlug is overwritten as
+   version 1;
 4. restart Natron: PyPlugs are read only at startup, and so are their Ext files.
 
 A PyPlug can hide the lock of its node graph with
@@ -439,9 +438,16 @@ A PyPlug button that renders and reads the result back (e.g. to "bake" a value i
 ask the viewer for the image, once the render is displayed. :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`
 returns when no render runs any more and its result is shown, and
 :meth:`PyViewer.getPixel()<NatronGui.PyViewer.getPixel>` returns the linear colour of the image (the value
-of the colour picker, before the display LUT)::
+of the colour picker, before the display LUT). The button calls a helper from the
+:ref:`param changed callback<pyplugWriting-ext>` of the PyPlug::
 
-    def onBakeButton(thisNode, app):
+    import NatronEngine
+
+    def paramChanged(thisParam, thisNode, thisGroup, app, userEdited):
+        if thisParam.getScriptName() == "bake":
+            bakeMeasuredColor(thisNode, app)
+
+    def bakeMeasuredColor(thisNode, app):
         # the viewer functions only exist in the user interface
         if NatronEngine.natron.isBackground():
             return
@@ -462,9 +468,10 @@ set up the view, e.g. for a review tool.
 
 Edits made from Python are not undoable, unless they are made in an undo group: then they are one
 undo step, which *Edit > Undo* in the node graph (or :meth:`app.undo()<NatronEngine.App.undo>`)
-undoes at once. A button callback that builds a few nodes makes them one step::
+undoes at once. A button that builds a few nodes makes them one step (called from
+``paramChanged()`` as above, when ``thisParam`` is that button)::
 
-    def onBuildButton(thisNode, app):
+    def buildBlur(thisNode, app):
         with app.undoGroup("Build blur"):
             blur = app.createNode("net.sf.cimg.CImgBlur")
             blur.connectInput(0, thisNode)
@@ -588,9 +595,8 @@ These mistakes are the most frequent ones, and most of them fail without any mes
     already exists (``colorsys.py``, ``string.py``...) is ignored. Prefix your file names.
 
 **The values returned by the functions must have the right type.**
-    ``getVersion()`` returns an integer, and ``getIsToolset()`` must return ``True`` or ``False``:
-    other values, even ``1``, are not supported
-    (`#1528 <https://github.com/NatronGitHub/Natron/issues/1528>`_).
+    ``getVersion()`` returns an integer, and ``getIsToolset()`` should return ``True`` or ``False``
+    (any other value counts by its truth value).
 
 **Callbacks need the module name, and a public name.**
     Register a callback as ``MyPyPlug.myCallback``, with the arguments named as in

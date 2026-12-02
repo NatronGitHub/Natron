@@ -144,10 +144,8 @@ and the menus show the result: ``My Blur`` becomes ``My_Blur``.
 The *Grouping* is the menu where the plug-in appears, with ``/`` between the sub-menus, e.g.
 ``Filter/MyStudio`` (see :ref:`pyplugWriting-menus`).
 
-The *Version* is the major version of the plug-in. It always starts at 1, even when you export
-again a Group made from a PyPlug of a higher version
-(`#1527 <https://github.com/NatronGitHub/Natron/issues/1527>`_): enter it again. Increase it when a
-change modifies the result of existing projects.
+The *Version* is the major version of the plug-in. Increase it when a change modifies the result
+of existing projects.
 
 The *Icon relative path* is the file name of an image to use as icon for the plug-in, relative to
 the directory of the Python script, e.g. ``MyBlurGroup.png``.
@@ -160,7 +158,10 @@ hence if you select a directory that is not yet in the search-paths, it will pro
 to add it.
 
 When the Group was made from a PyPlug (see :ref:`pyplugWriting-update`), the dialog starts with
-the values of that PyPlug, except the version.
+the values of that PyPlug, its version included. If that Group was saved in a project and the
+project reopened, the dialog starts empty, as for a new Group, with *Version* 1
+(`#1754 <https://github.com/NatronGitHub/Natron/issues/1754>`_): enter the values of the PyPlug
+again, its ID and version included.
 
 
 .. note::

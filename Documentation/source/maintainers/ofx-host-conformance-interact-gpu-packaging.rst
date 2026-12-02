@@ -283,8 +283,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G1
      - `ofxGPURender.h:41-59 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L41-L59>`__ kOfxImageEffectPropOpenGLRenderSupported, host descriptor RO; plug-in default "false"; V1.4 instance may switch
      - MUST / DEFAULT
-     - Host "true" (Engine/OfxHost.cpp:312-320, static so the cache stays valid, even when OpenGL is disabled in the preferences or unavailable); plug-in default "false" (ofxhIE:111); instance value read at render time (``OfxEffectInstance::supportsOpenGLRender``, OfxEffectInstance.cpp:2839-2853; any value other than false/true is treated as "needed", assert in debug). A "needed" plug-in on a host without usable GL describes fine and fails at render (EffectInstanceRenderRoI.cpp:815-818).
-     - PARTIAL
+     - Host "true" (Engine/OfxHost.cpp:312-320, static so the cache stays valid, even when OpenGL is disabled in the preferences or unavailable); plug-in default "false" (ofxhIE:111); instance value read at render time (``OfxEffectInstance::supportsOpenGLRender``, OfxEffectInstance.cpp:2839-2853; any value other than false/true is treated as "needed", assert in debug). A "needed" plug-in on a host without usable GL describes fine and fails at render (EffectInstanceRenderRoI.cpp:815-818). Fixed: the host property is "true" only if the startup probe found an OpenGL renderer, before the plug-in scan (``OfxHost::setProperties()``), so a plug-in that needs OpenGL can refuse in describe, as the spec asks; the plug-in cache has one file per value (``getCacheFilePath()``). It still doesn't depend on the preferences: with OpenGL rendering disabled there, a "needed" plug-in says at render why it can't render (`#1419 <https://github.com/NatronGitHub/Natron/pull/1419>`__).
+     - OK (fixed by `#2153 <https://github.com/NatronGitHub/Natron/pull/2153>`__)
 
        Issue: `#1384 <https://github.com/NatronGitHub/Natron/issues/1384>`__
    * - G2
@@ -566,7 +566,7 @@ Spec-only
 
 15. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
-16. **G1 PARTIAL: OpenGL render advertised "true" even when GL is disabled or unavailable** (static for the cache, OfxHost.cpp:312-320); "needed" plug-ins then fail at render rather than in describe. Related closed issue `#779 <https://github.com/NatronGitHub/Natron/issues/779>`__. **Issue:** `#1384 <https://github.com/NatronGitHub/Natron/issues/1384>`__.
+16. **G1 PARTIAL: OpenGL render advertised "true" even when GL is disabled or unavailable** (static for the cache, OfxHost.cpp:312-320); "needed" plug-ins then fail at render rather than in describe. Related closed issue `#779 <https://github.com/NatronGitHub/Natron/issues/779>`__. **Issue:** `#1384 <https://github.com/NatronGitHub/Natron/issues/1384>`__. **Fixed** by `#2153 <https://github.com/NatronGitHub/Natron/pull/2153>`__: "true" only when an OpenGL renderer is found.
 
 17. **G2 PARTIAL: kOfxOpenGLPropPixelDepth is never consulted** (``isOpenGLPixelDepthSupported`` unused; output textures always float, OfxClipInstance.cpp:1046). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
 
@@ -599,9 +599,9 @@ Over the 72 table rows (sections 1, 2, 4, 5, 6; the `#1349 <https://github.com/N
    * - verdict
      - count
    * - OK
-     - 45
+     - 46
    * - PARTIAL
-     - 11
+     - 10
    * - WRONG
      - 5
    * - MISSING
