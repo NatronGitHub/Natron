@@ -1455,6 +1455,36 @@ findTabWidgetRecursive(QWidget* w)
     }
 }
 
+// Where a tab dropped at globalPos goes in pane: into it (over its header, with the tab bar, or in its middle), or into
+// a new split along one of its borders. The position and the size are both the pane's: the widget under the mouse may
+// be a child of the pane (e.g. the node graph's viewport, or the tab bar), and comparing the position in the pane with
+// the size of that child dropped the tab into a new split of the pane depending on the child under the mouse.
+static TabWidget::DropRectType
+getDropRectType(const TabWidget* pane,
+                const QPoint& globalPos)
+{
+    const QPointF localPos = pane->mapFromGlobal(globalPos);
+    const int w = pane->width();
+    const int h = pane->height();
+    const TabWidgetHeader* header = pane->findChild<TabWidgetHeader*>(QString(), Qt::FindDirectChildrenOnly);
+
+    if ( (localPos.x() < 0) || (localPos.x() >= w) || (localPos.y() < 0) || (localPos.y() >= h) ) {
+        return TabWidget::eDropRectNone;
+    } else if ( header && header->geometry().contains( localPos.toPoint() ) ) {
+        return TabWidget::eDropRectAll;
+    } else if (localPos.x() / (double)w < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
+        return TabWidget::eDropRectLeftSplit;
+    } else if ( localPos.x() / (double)w > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
+        return TabWidget::eDropRectRightSplit;
+    } else if (localPos.y() / (double)h < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
+        return TabWidget::eDropRectTopSplit;
+    } else if ( localPos.y() / (double)h > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
+        return TabWidget::eDropRectBottomSplit;
+    }
+
+    return TabWidget::eDropRectAll;
+}
+
 void
 TabBar::mouseMoveEvent(QMouseEvent* e)
 {
@@ -1473,21 +1503,7 @@ TabBar::mouseMoveEvent(QMouseEvent* e)
         if (widgetUnderMouse) {
             TabWidget* topLvlTabWidget = findTabWidgetRecursive(widgetUnderMouse);
             if (topLvlTabWidget) {
-                QPointF localPos = topLvlTabWidget->mapFromGlobal(globalPos);
-                int w = widgetUnderMouse->width();
-                int h = widgetUnderMouse->height();
-                TabWidget::DropRectType dropType = TabWidget::eDropRectAll;
-                if ( (localPos.x() < 0) || (localPos.x() >= w) || (localPos.y() < 0) || (localPos.y() >= h) ) {
-                    dropType = TabWidget::eDropRectNone;
-                } else if (localPos.x() / (double)w < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
-                    dropType = TabWidget::eDropRectLeftSplit;
-                } else if ( localPos.x() / (double)w > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
-                    dropType = TabWidget::eDropRectRightSplit;
-                } else if (localPos.y() / (double)h < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
-                    dropType = TabWidget::eDropRectTopSplit;
-                } else if ( localPos.y() / (double)h > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
-                    dropType = TabWidget::eDropRectBottomSplit;
-                }
+                TabWidget::DropRectType dropType = getDropRectType(topLvlTabWidget, globalPos);
 
 
                 const std::list<TabWidget*> panes = _tabWidget->getGui()->getPanes();
@@ -1626,21 +1642,7 @@ TabWidget::stopDragTab(const QPoint & globalPos)
     if (widgetUnderMouse) {
         TabWidget* topLvlTabWidget = findTabWidgetRecursive(widgetUnderMouse);
         if (topLvlTabWidget) {
-            QPointF localPos = topLvlTabWidget->mapFromGlobal(globalPos);
-            int w = widgetUnderMouse->width();
-            int h = widgetUnderMouse->height();
-            TabWidget::DropRectType dropType = TabWidget::eDropRectAll;
-            if ( (localPos.x() < 0) || (localPos.x() >= w) || (localPos.y() < 0) || (localPos.y() >= h) ) {
-                dropType = TabWidget::eDropRectNone;
-            } else if (localPos.x() / (double)w < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
-                dropType = TabWidget::eDropRectLeftSplit;
-            } else if ( localPos.x() / (double)w > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
-                dropType = TabWidget::eDropRectRightSplit;
-            } else if (localPos.y() / (double)h < TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) {
-                dropType = TabWidget::eDropRectTopSplit;
-            } else if ( localPos.y() / (double)h > (1. - TAB_DRAG_WIDGET_PERCENT_FOR_SPLITTING) ) {
-                dropType = TabWidget::eDropRectBottomSplit;
-            }
+            TabWidget::DropRectType dropType = getDropRectType(topLvlTabWidget, globalPos);
 
             TabWidget* where = 0;
             if (dropType == eDropRectLeftSplit) {
@@ -1894,7 +1896,9 @@ TabWidget::moveTab(PanelWidget* what,
 
 DragPixmap::DragPixmap(const QPixmap & pixmap,
                        const QPoint & offsetFromMouse)
-    : QWidget(0, Qt::ToolTip | Qt::FramelessWindowHint | Qt::X11BypassWindowManagerHint)
+    // WindowTransparentForInput: the pixmap, under the mouse during the drag, is not the window under the mouse that
+    // QApplication::widgetAt() finds (on macOS, WA_TransparentForMouseEvents alone makes it find no widget there)
+    : QWidget(0, Qt::ToolTip | Qt::FramelessWindowHint | Qt::X11BypassWindowManagerHint | Qt::WindowTransparentForInput)
     , _pixmap(pixmap)
     , _offset(offsetFromMouse)
 {
