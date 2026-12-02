@@ -2258,6 +2258,18 @@ Bezier::transformPoint(const BezierCPPtr & point,
         _imp->setMustCopyGuiBezier(true);
     }
 
+    // the matrix applies where the point is shown: the shape's transform, the matrix, then back to the shape's
+    // coordinates; a shape that its transform flattens is transformed in its own coordinates, as before
+    Transform::Matrix3x3 shapeMatrix = *matrix;
+    {
+        Transform::Matrix3x3 transform;
+        getTransformAtTime(time, &transform);
+        const double det = Transform::matDeterminant(transform);
+        if (det != 0.) {
+            shapeMatrix = Transform::matMul( Transform::matInverse(transform, det), Transform::matMul(*matrix, transform) );
+        }
+    }
+
     {
         QMutexLocker l(&itemMutex);
         Transform::Point3D cp, leftCp, rightCp;
@@ -2270,9 +2282,9 @@ Bezier::transformPoint(const BezierCPPtr & point,
         leftCp.z = 1.;
         rightCp.z = 1.;
 
-        cp = matApply(*matrix, cp);
-        leftCp = matApply(*matrix, leftCp);
-        rightCp = matApply(*matrix, rightCp);
+        cp = matApply(shapeMatrix, cp);
+        leftCp = matApply(shapeMatrix, leftCp);
+        rightCp = matApply(shapeMatrix, rightCp);
 
         // A point that the matrix sends to the line at infinity has no image: don't move it.
         Point newCp, newLeftCp, newRightCp;

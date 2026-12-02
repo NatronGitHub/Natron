@@ -2283,6 +2283,8 @@ RotoPaint::onOverlayPenDown(double time,
                             PenType pen,
                             KeyboardModifiers /*modifiers*/)
 {
+    // the hit tests of the event read the box of the selected points: it is computed once
+    SelectedCpsBBoxScope bboxScope(*_imp->ui);
     NodePtr node = getNode();
 
     std::pair<double, double> pixelScale;
@@ -2739,6 +2741,8 @@ RotoPaint::onOverlayPenMotion(double time,
                               double timestamp,
                               KeyboardModifiers /*modifiers*/)
 {
+    // the hit tests of the event read the box of the selected points: it is computed once
+    SelectedCpsBBoxScope bboxScope(*_imp->ui);
     std::pair<double, double> pixelScale;
 
     getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
@@ -3036,7 +3040,7 @@ RotoPaint::onOverlayPenMotion(double time,
             }
         }
 
-        const QRectF& bbox = _imp->ui->selectedCpsBbox;
+        const QRectF bbox = _imp->ui->getSelectedCpsBBox();
 
         switch (type) {
         case TransformUndoCommand::eTransformMidBottom:
@@ -3411,6 +3415,8 @@ RotoPaint::onSelectionChanged(int reason)
 {
     if ( (RotoItem::SelectionReasonEnum)reason != RotoItem::eSelectionReasonOverlayInteract ) {
         _imp->ui->selectedItems = getNode()->getRotoContext()->getSelectedCurves();
+        // e.g. a shape removed from Python
+        _imp->ui->deselectPointsOfUnselectedShapes();
         redrawOverlayInteract();
     }
 }
