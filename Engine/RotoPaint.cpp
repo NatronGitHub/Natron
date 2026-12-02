@@ -2406,8 +2406,13 @@ RotoPaint::onOverlayPenDown(double time,
 
 
         if (nearbyBezier) {
-            ///check if the user clicked nearby the cross hair of the selection rectangle in which case
-            ///we drag all the control points selected
+            // The handles and the crosshair of the selected points' box are drawn over the curve of their shape: they
+            // come before it, else the selected points cannot be moved together when the crosshair is on that curve
+            // (#833). The curves of the other shapes, a click that adds a point (Ctrl+Alt) and the menu still go to
+            // the curve.
+            const EventStateEnum bboxState = _imp->ui->boxComesBeforeCurve(nearbyBezier, pen) ?
+                                             _imp->ui->isMouseInteractingWithCPSBbox(pos, cpSelectionTolerance, pixelScale) :
+                                             eEventStateNone;
             if (nearbyCP.first) {
                 _imp->ui->handleControlPointSelection(nearbyCP);
                 _imp->ui->handleBezierSelection(nearbyBezier);
@@ -2426,6 +2431,9 @@ RotoPaint::onOverlayPenDown(double time,
                     _imp->ui->handleBezierSelection(nearbyBezier);
                 }
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                didSomething = true;
+            } else if (bboxState != eEventStateNone) {
+                _imp->ui->state = bboxState;
                 didSomething = true;
             } else {
                 bool found = false;
@@ -2789,6 +2797,9 @@ RotoPaint::onOverlayPenMotion(double time,
             newState = eHoverStateBboxTopRight;
         } else if ( _imp->ui->isNearbyBBoxTopLeft(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxTopLeft;
+        } else if ( _imp->ui->isNearbySelectedCpsCrossHair(pos) ) {
+            // a click there drags the crosshair, not a middle handle (isMouseInteractingWithCPSBbox())
+            newState = eHoverStateNothing;
         } else if ( _imp->ui->isNearbyBBoxMidTop(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxMidTop;
         } else if ( _imp->ui->isNearbyBBoxMidRight(pos, bboxTol, pixelScale) ) {
@@ -2833,31 +2844,34 @@ RotoPaint::onOverlayPenMotion(double time,
                 }
             }
         }
+        // the curve, the feather bar and the box under the pointer, in the order of onOverlayPenDown() (#833)
+        BezierPtr nearbyBezier;
         if ( !cursorSet && (_imp->ui->state != eEventStateDraggingControlPoint) && (_imp->ui->state != eEventStateDraggingSelectedControlPoints) && (_imp->ui->state != eEventStateDraggingLeftTangent) &&
              ( _imp->ui->state != eEventStateDraggingRightTangent) ) {
             double bezierSelectionTolerance = kBezierSelectionTolerance * pixelScale.first;
             double nearbyBezierT;
             int nearbyBezierCPIndex;
             bool isFeather;
-            BezierPtr nearbyBezier =
-                context->isNearbyBezier(pos.x(), pos.y(), bezierSelectionTolerance, &nearbyBezierCPIndex, &nearbyBezierT, &isFeather);
+            nearbyBezier = context->isNearbyBezier(pos.x(), pos.y(), bezierSelectionTolerance, &nearbyBezierCPIndex, &nearbyBezierT, &isFeather);
             if (isFeather && !featherVisible) {
                 nearbyBezier.reset();
             }
-            if (nearbyBezier) {
-                setCurrentCursor(eCursorPointingHand);
-                cursorSet = true;
-            }
         }
-
-        bool clickAnywhere = _imp->ui->isBboxClickAnywhereEnabled();
-
-        if ( !cursorSet && (_imp->ui->selectedCps.size() > 1) ) {
-            if ( ( clickAnywhere && _imp->ui->isWithinSelectedCpsBBox(pos) ) ||
-                 ( !clickAnywhere && _imp->ui->isNearbySelectedCpsCrossHair(pos) ) ) {
+        // a click takes a feather bar before the box with these tools
+        const bool featherBarFirst = featherVisible &&
+                                     ( (_imp->ui->selectedTool == eRotoToolSelectAll) || (_imp->ui->selectedTool == eRotoToolSelectFeatherPoints) ) &&
+                                     _imp->ui->isNearbyFeatherBar(time, pixelScale, pos).first;
+        if ( !cursorSet && (_imp->ui->selectedCps.size() > 1) && !featherBarFirst &&
+             ( !nearbyBezier || _imp->ui->boxComesBeforeCurve(nearbyBezier, ePenTypeLMB) ) ) {
+            const bool clickAnywhere = _imp->ui->isBboxClickAnywhereEnabled();
+            if ( ( clickAnywhere && _imp->ui->isWithinSelectedCpsBBox(pos) ) || _imp->ui->isNearbySelectedCpsCrossHair(pos) ) {
                 setCurrentCursor(eCursorSizeAll);
                 cursorSet = true;
             }
+        }
+        if (!cursorSet && nearbyBezier) {
+            setCurrentCursor(eCursorPointingHand);
+            cursorSet = true;
         }
 
         SelectedCP nearbyFeatherBar;

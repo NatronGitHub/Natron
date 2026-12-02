@@ -48,6 +48,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
@@ -62,6 +63,7 @@
 #include "Engine/RotoPaintInteract.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
 
 #include "TestUtils.h"
@@ -88,9 +90,12 @@ public:
     virtual void getPixelScale(double & xScale,
                                double & yScale) const OVERRIDE FINAL
     {
-        xScale = 1.;
-        yScale = 1.;
+        xScale = pixelScale;
+        yScale = pixelScale;
     }
+
+    // canonical units per screen pixel: 2 when the viewer is zoomed out to 50%
+    double pixelScale = 1.;
 
 #ifdef OFX_EXTENSIONS_NATRON
     virtual double getScreenPixelRatio() const OVERRIDE FINAL
@@ -231,9 +236,21 @@ protected:
     }
 
     void penDown(double x,
-                 double y)
+                 double y,
+                 PenType pen = ePenTypeLMB)
     {
-        EXPECT_TRUE( ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), QPointF(x, y), QPointF(x, y), 1., 0., ePenTypeLMB, KeyboardModifiers()) );
+        EXPECT_TRUE( ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), QPointF(x, y), QPointF(x, y), 1., 0., pen, KeyboardModifiers()) );
+    }
+
+    // A drag with the left button from (x0, y0) to (x1, y1)
+    void drag(double x0,
+              double y0,
+              double x1,
+              double y1)
+    {
+        penDown(x0, y0);
+        penMotion(x1, y1);
+        penUp(x1, y1);
     }
 
     void penMotion(double x,
@@ -304,6 +321,70 @@ protected:
         std::list<RotoDrawableItemPtr> items = _context->getCurvesByRenderOrder(false);
 
         return items.empty() ? BezierPtr() : std::dynamic_pointer_cast<Bezier>( items.front() );
+    }
+
+    // A finished square from (x0, y0) to (x1, y1), by default (100, 100) to (300, 300), its points counterclockwise
+    // from the bottom left one, not selected
+    BezierPtr makeSquare(double x0 = 100.,
+                         double y0 = 100.,
+                         double x1 = 300.,
+                         double y1 = 300.)
+    {
+        BezierPtr square = _context->makeBezier(x0, y0, kRotoBezierBaseName, kTime, false);
+
+        if (!square) {
+            return square;
+        }
+        square->addControlPoint(x1, y0, kTime);
+        square->addControlPoint(x1, y1, kTime);
+        square->addControlPoint(x0, y1, kTime);
+        square->setCurveFinished(true);
+        _context->clearSelection(RotoItem::eSelectionReasonOther);
+
+        return square;
+    }
+
+    // Where the viewer shows a control point: with the transform of its shape
+    static QPointF shownPoint(const BezierPtr& bezier,
+                              int index)
+    {
+        Transform::Point3D p;
+        p.z = 1.;
+        bezier->getControlPointAtIndex(index)->getPositionAtTime(true, kTime, ViewIdx(0), &p.x, &p.y);
+        Transform::Matrix3x3 transform;
+        bezier->getTransformAtTime(kTime, &transform);
+        p = Transform::matApply(transform, p);
+        QPointF shown;
+        EXPECT_TRUE( Transform::toEuclidean(p, &shown.rx(), &shown.ry()) );
+
+        return shown;
+    }
+
+    // Checks where the viewer shows a control point
+    static void expectShownAt(const BezierPtr& bezier,
+                              int index,
+                              double x,
+                              double y)
+    {
+        const QPointF shown = shownPoint(bezier, index);
+
+        EXPECT_NEAR(x, shown.x(), 1e-9) << "x of point " << index;
+        EXPECT_NEAR(y, shown.y(), 1e-9) << "y of point " << index;
+    }
+
+    // Selects the control points shown at these positions, by clicking them (with Shift after the first one)
+    void selectPoints(const std::vector<QPointF>& points)
+    {
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            if (i == 1) {
+                keyDown(Key_Shift_L);
+            }
+            penDown( points[i].x(), points[i].y() );
+            penUp( points[i].x(), points[i].y() );
+        }
+        if (points.size() > 1) {
+            keyUp(Key_Shift_L);
+        }
     }
 
     AppInstancePtr _app;
@@ -786,4 +867,122 @@ TEST_F(RotoPaintOverlayTest, CloneFilterGivesTheStrokeTheChosenFilter)
     _context->deselect(stroke, RotoItem::eSelectionReasonSettingsPanel);
     EXPECT_EQ( "cubic", strokeFilter->getEntryID_mt_safe( strokeFilter->getValue() ) );
     EXPECT_EQ( "cubic", transformFilter->getEntryID_mt_safe( transformFilter->getValue() ) );
+}
+
+// Two aligned points of a shape, selected, are moved together by dragging the crosshair of their box: the box was
+// flat, so its middle handles were on the crosshair, and they were all on the curve, which the click dragged
+// instead, with the whole shape (issue 833). The box now has a margin of 10 screen pixels, its crosshair comes before
+// its middle handles, and its handles before the curve of the selected points.
+TEST_F(RotoPaintOverlayTest, AlignedSelectedPointsMoveWithTheBoxCrosshair)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 100.) }); // the bottom side
+
+    // the crosshair is in the middle of the bottom side: a click a few pixels off its centre, where the middle
+    // handles of the flat box used to be, takes it too
+    drag(203., 105., 203., 135.);
+    expectShownAt(square, 0, 100., 130.);
+    expectShownAt(square, 1, 300., 130.);
+    expectShownAt(square, 2, 300., 300.);
+    expectShownAt(square, 3, 100., 300.);
+
+    // zoomed out to 50%, the margin and the reach of the crosshair are twice as large in the image
+    _viewport.pixelScale = 2.;
+    drag(206., 140., 206., 160.);
+    _viewport.pixelScale = 1.;
+    expectShownAt(square, 0, 100., 150.);
+    expectShownAt(square, 1, 300., 150.);
+    expectShownAt(square, 2, 300., 300.);
+}
+
+// The margin of the box is in screen pixels: zoomed out to 50%, a middle handle is 20 image units out, where only the
+// scaled margin puts it (issue 833).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxMarginIsInScreenPixels)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    _viewport.pixelScale = 2.;
+    selectPoints({ QPointF(100., 100.), QPointF(300., 300.) });
+
+    // The middle of the right side is at x = 300 + 2 * 10, picked within 2 * 8 of it: x in [304, 336]. A margin in image
+    // units would put it at 310 (picked in [294, 326]) and its arrow at 340 ([330, 350]): x = 328 is only the scaled one.
+    // Dragging it twice as far from the centre (200, 200) scales the points by 2 horizontally.
+    drag(328., 200., 456., 200.);
+    _viewport.pixelScale = 1.;
+    expectShownAt(square, 0, 0., 100.);
+    expectShownAt(square, 2, 400., 300.);
+    expectShownAt(square, 1, 300., 100.);
+}
+
+// The curve under the box still gets the clicks that are its own: Ctrl+Alt+click adds a point to it, and a right
+// click opens its menu (issue 833).
+TEST_F(RotoPaintOverlayTest, CurveUnderTheBoxStillAddsPointsAndOpensItsMenu)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 100.) }); // the bottom side, its crosshair at (200, 100)
+
+    keyDown(Key_Control_L);
+    keyDown(Key_Alt_L);
+    penDown(200., 100.);
+    penUp(200., 100.);
+    keyUp(Key_Alt_L);
+    keyUp(Key_Control_L);
+    EXPECT_EQ( 5, square->getControlPointsCount() ) << "Ctrl+Alt+click did not add a point to the curve";
+    expectShownAt(square, 0, 100., 100.);
+
+    KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamRightClickMenu) );
+    ASSERT_TRUE( bool(menu) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 100.) });
+    penDown(250., 100., ePenTypeRMB);
+    penUp(250., 100.);
+    const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
+    EXPECT_TRUE( std::find_if( entries.begin(), entries.end(), [](const ChoiceOption& o) {
+        return o.id == kRotoUIParamRightClickMenuActionLockShapes; // in the menu of a curve, not of a point
+    } ) != entries.end() ) << "the right click did not open the menu of the curve";
+}
+
+// With Sticky Bounding Box, the curve of another shape inside the box of the selected points is still picked: the
+// box used to come first (issue 833).
+TEST_F(RotoPaintOverlayTest, StickyBoxDoesNotHideTheCurvesOfOtherShapes)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    KnobButtonPtr sticky = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamStickyBbox) );
+    ASSERT_TRUE( bool(sticky) );
+    sticky->setValue(true);
+    BezierPtr square = makeSquare();
+    BezierPtr inner = makeSquare(180., 180., 220., 220.);
+    ASSERT_TRUE(square && inner);
+    selectPoints({ QPointF(100., 100.), QPointF(300., 300.) }); // the box is the whole square
+
+    // the bottom side of the inner square: it is dragged, not the selected points
+    drag(200., 180., 200., 190.);
+    expectShownAt(inner, 0, 180., 190.);
+    expectShownAt(inner, 2, 220., 230.);
+    expectShownAt(square, 0, 100., 100.);
+    expectShownAt(square, 2, 300., 300.);
+}
+
+// With Sticky Bounding Box, a click inside the box on the curve of the selected points drags them, not the whole
+// shape (issue 833).
+TEST_F(RotoPaintOverlayTest, StickyBoxComesBeforeTheCurveOfTheSelectedPoints)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    KnobButtonPtr sticky = std::dynamic_pointer_cast<KnobButton>( _node->getKnobByName(kRotoUIParamStickyBbox) );
+    ASSERT_TRUE( bool(sticky) );
+    sticky->setValue(true);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 300.) });
+
+    // the bottom side of the square, inside the box
+    drag(200., 100., 200., 110.);
+    expectShownAt(square, 0, 100., 110.);
+    expectShownAt(square, 1, 300., 100.);
+    expectShownAt(square, 2, 300., 310.);
+    expectShownAt(square, 3, 100., 300.);
 }

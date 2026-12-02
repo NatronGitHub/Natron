@@ -50,6 +50,7 @@ NATRON_NAMESPACE_ENTER
 #define kTransformArrowLenght 10
 #define kTransformArrowWidth 3
 #define kTransformArrowOffsetFromPoint 15
+#define kSelectedCpsBboxMargin 10 // screen pixels around the selected points (#833)
 
 
 // parameters
@@ -669,6 +670,16 @@ public:
     void computeSelectedCpsBBOX();
 
     QPointF getSelectedCpsBBOXCenter();
+
+    // The box around the selected points that is drawn and picked: selectedCpsBbox with a margin of
+    // kSelectedCpsBboxMargin screen pixels, so that its handles are not on the points, nor its middle handles on
+    // its crosshair, when the points are aligned (#833)
+    QRectF getSelectedCpsBBoxWithMargin() const;
+
+    // Whether a click with pen on curve goes to the box of the selected points (its handles, its crosshair, or its
+    // inside with Sticky Bounding Box) before the curve: when the curve has selected points, unless the click opens
+    // the curve's menu or adds a point to it (Ctrl+Alt) (#833)
+    bool boxComesBeforeCurve(const BezierPtr& curve, PenType pen) const;
 
     void drawSelectedCpsBBOX();
 
