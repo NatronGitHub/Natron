@@ -107,7 +107,7 @@ def rod_center(node):
 
 
 def pane_widgets():
-    """The panes (Natron::TabWidget widgets) alive, closed ones included: a closed pane may stay alive.
+    """The panes (Natron::TabWidget widgets) alive, closed ones included: a closed pane stays alive until it is deleted.
 
     GuiApp.getTabWidget(name) gives the pane of an open one (name: its objectName()).
     """
