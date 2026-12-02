@@ -445,6 +445,7 @@ function git_clone_commit() {
         local repo=${1##*/}
         repo=${repo%.git}
         git clone -n "$1" && ( cd "$repo" && git checkout "$2" )
+        install_licenses "$repo"
     fi
 }
 
@@ -453,15 +454,62 @@ function git_clone_branch_or_tag() {
         local repo=${1##*/}
         repo=${repo%.git}
         git clone --depth 1 -b "$2" "$1"
+        install_licenses "$repo"
     fi
 }
 
+# install_licenses DIR: copy the licence files at the top of the source directory DIR (COPYING*,
+# LICENSE*, LICENCE*, COPYRIGHT*, NOTICE*, PATENTS*, files or directories) to
+# $SDK_HOME/share/licenses/<step>/, which a rebuilt step replaces: the packages and plug-ins that
+# bundle a library of the SDK ship its licence from there (#2230). The sources that a step
+# extracts after its first ones (pystring for OpenColorIO, the demosaic packs for LibRaw...) put
+# theirs in a subdirectory, named after their directory (also when the first ones have none). A
+# licence file that can't be copied (a dangling symbolic link) gets a warning.
+function install_licenses() {
+    local src="$1" dest="$SDK_HOME/share/licenses/$step" f found=0
+    if [ "${licenses_step:-}" = "$step" ]; then
+        dest="$dest/$(basename "$src")"
+    else
+        rm -rf "$dest"
+        licenses_step="$step"
+    fi
+    mkdir -p "$dest"
+    for f in "$src"/*; do
+        case "$(basename "$f" | tr '[:lower:]' '[:upper:]')" in
+            COPYING*|LICENSE*|LICENCE*|COPYRIGHT*|NOTICE*|PATENTS*)
+                # -L: a licence file can be a symbolic link (libpsl's COPYING)
+                if cp -RL "$f" "$dest/"; then
+                    found=1
+                else
+                    echo "Warning: $step: cannot copy $f"
+                fi
+                ;;
+        esac
+    done
+    if [ "$found" = 0 ]; then
+        rmdir "$dest"
+        echo "Warning: $step: no licence file at the top of $src"
+    fi
+}
+
+# untar ARCHIVE: extract ARCHIVE in the current directory, and install the licence files of the
+# directories it creates (install_licenses; a directory that was already there is not looked at:
+# each step extracts into a fresh directory)
 function untar() {
     if dobuild; then
+        local before d
         echo "*** extracting $1"
+        before=" $(echo */) "
         # --no-same-owner: some tarballs have uids that are not mapped in rootless
         # docker/podman user namespaces ("Cannot change ownership to uid ...")
         tar --no-same-owner -xf "$1"
+        for d in */; do
+            [ -d "$d" ] || continue
+            case "$before" in
+                *" $d "*) ;;
+                *) install_licenses "${d%/}";;
+            esac
+        done
     fi
 }
 
