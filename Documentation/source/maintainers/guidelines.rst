@@ -885,4 +885,6 @@ and the rule each one replaced, so that the rules themselves need no dates:
    * - 2026-12-01
      - The macOS DMGs are also tested on macOS 15, in every run that builds
        them: blocking when that test runs and fails, not when it gets no
-       runner.
+       runner. Natron is built with CMake only, on RB-2.6 too (#1181,
+       #2217; it replaced "on RB-2.6, qmake stays, and the source lists of the
+       ``*.pro`` files and ``CMakeLists.txt`` are kept in sync").
