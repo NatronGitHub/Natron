@@ -530,17 +530,10 @@ ViewerTab::createNodeViewerInterface(const NodeGuiPtr& n)
     nodeContext->createGui();
     _imp->nodesContext.insert( std::make_pair(n, nodeContext) );
 
+    // The widgets of the interface are created by setPluginViewerInterface(), when the interface is first shown
+    // in this viewer
     if ( n->isSettingsPanelVisible() ) {
         setPluginViewerInterface(n);
-    } else {
-        QToolBar *toolbar = nodeContext->getToolBar();
-        if (toolbar) {
-            toolbar->hide();
-        }
-        QWidget* w = nodeContext->getContainerWidget();
-        if (w) {
-            w->hide();
-        }
     }
 }
 
@@ -570,6 +563,7 @@ ViewerTab::setPluginViewerInterface(const NodeGuiPtr& n)
         return;
     }
 
+    it->second->createWidgetsIfNeeded();
     QToolBar* newToolbar = it->second->getToolBar();
     QWidget* newContainer = it->second->getContainerWidget();
 
