@@ -908,26 +908,49 @@ ParallelRenderArgsSetter::setUpTree()
     const OpenGLFrameLease* glLease = _openGLLease.get();
 
     // The nodes with a plug-in that needs OpenGL upstream of them: they render their tiles and their thread functions
-    // on the frame's thread (OpenGLParallelWork, #1927)
+    // on the frame's thread (OpenGLParallelWork, #1927). A node needs it if one of its inputs needs OpenGL or has such
+    // a node upstream. Each node is visited once, depth first, without a recursion, which would overflow the stack of
+    // the render thread on a deep tree before any GraphDepthGuard is reached; a node whose visit is not done yet counts
+    // as false (a graph is acyclic: only against a broken one).
     std::map<const Node*, bool> upstreamNeedsOpenGL;
     if ( glLease->context() ) {
-        std::function<bool(const NodePtr&)> needs = [&](const NodePtr& node) -> bool {
-            std::map<const Node*, bool>::iterator found = upstreamNeedsOpenGL.find( node.get() );
-            if ( found != upstreamNeedsOpenGL.end() ) {
-                return found->second;
-            }
-            upstreamNeedsOpenGL[node.get()] = false; // (a graph is acyclic: only against a broken one)
-            bool ret = false;
-            for (int i = 0; i < node->getNInputs() && !ret; ++i) {
-                NodePtr input = node->getInput(i);
-                ret = input && ( (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) || needs(input) );
-            }
-            upstreamNeedsOpenGL[node.get()] = ret;
-
-            return ret;
+        struct Frame
+        {
+            NodePtr node;
+            int nextInput;
         };
+        std::vector<Frame> stack;
         for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
-            needs(it->first);
+            if ( !upstreamNeedsOpenGL.insert( std::make_pair(it->first.get(), false) ).second ) {
+                continue;
+            }
+            stack.push_back( Frame{it->first, 0} );
+            while ( !stack.empty() ) {
+                Frame& frame = stack.back();
+                bool& needs = upstreamNeedsOpenGL[frame.node.get()]; // (std::map: stays valid)
+                if ( needs || ( frame.nextInput >= frame.node->getNInputs() ) ) {
+                    // done: the node downstream needs OpenGL if this one does
+                    stack.pop_back();
+                    if ( needs && !stack.empty() ) {
+                        upstreamNeedsOpenGL[stack.back().node.get()] = true;
+                    }
+                    continue;
+                }
+                NodePtr input = frame.node->getInput(frame.nextInput++);
+                if (!input) {
+                    continue;
+                }
+                if (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) {
+                    needs = true;
+                    continue;
+                }
+                std::pair<std::map<const Node*, bool>::iterator, bool> inserted = upstreamNeedsOpenGL.insert( std::make_pair(input.get(), false) );
+                if (inserted.second) {
+                    stack.push_back( Frame{std::move(input), 0} ); // frame and needs are no longer used
+                } else {
+                    needs = inserted.first->second;
+                }
+            }
         }
     }
 
