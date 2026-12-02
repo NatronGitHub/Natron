@@ -1,6 +1,6 @@
---- Portfile.orig	2026-11-15 17:34:25
-+++ Portfile	2026-11-15 17:34:25
-@@ -156,12 +156,12 @@
+--- Portfile.orig	2026-12-02 23:16:10
++++ Portfile	2026-12-02 23:16:10
+@@ -155,12 +155,12 @@
  if {${universal_possible} && [variant_isset universal]} {
      set merger_host(x86_64) x86_64-apple-${os.platform}${os.major}
      set merger_host(i386) i686-apple-${os.platform}${os.major}

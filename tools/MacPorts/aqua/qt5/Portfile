@@ -90,7 +90,10 @@ if { ${subport} in [list "${name}-qtwebengine" "${name}-qtwebengine-docs"] } {
     patchfiles-append   patch-qtwebengine-libpng.diff
 
     # Natron: the macOS 27 SDK no longer declares the kSBXProfile* constants
-    # in <sandbox.h> (libsystem_sandbox still exports them)
+    # in <sandbox.h> (libsystem_sandbox still exports them). Kept next to
+    # upstream's patch-qtwebengine-seatbelt-macos27.diff, which is applied only
+    # on a Darwin >= 27 host: this one also covers a macOS 27 SDK on an older
+    # host. Both apply together.
     patchfiles-append   patch-qtwebengine-sandbox-kSBXProfile-macos27.diff
 
     # fixes for newer LLVM/Clang; Sequoia or newer
@@ -1803,6 +1806,11 @@ foreach {module module_info} [array get modules] {
 
                 # Fix build on macOS 15+
                 patchfiles-append patch-qtwebengine-chromium-freetype-gzip.diff
+
+                # Fix build on macOS 27+
+                if {${os.platform} eq "darwin" && ${os.major} >= 27} {
+                    patchfiles-append   patch-qtwebengine-seatbelt-macos27.diff
+                }
 
                 # see https://trac.macports.org/ticket/59294
                 use_xcode yes
