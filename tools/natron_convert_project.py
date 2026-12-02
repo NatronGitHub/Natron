@@ -52,12 +52,12 @@ the project it builds, not by copying it: its comments and its other code
 NatronRenderer keeps the GUI data of a .ntp project (node positions, sizes
 and colours, Viewers, viewer settings, window layout) and saves them back, and
 a Python project keeps the positions, sizes and colours of its nodes (the
-Python format has no viewer settings or window layout). But NatronRenderer
-does not create Viewer nodes: the Viewers of a .ntp project are not written to
-a Python project, and those that a Python project creates are not created. So
-a project with Viewers is not converted to or from the Python format, unless
-discard_gui is True. Convert such a project in Natron with "File > Save
-As...", which has a "File format" choice.
+Python format has no viewer settings or window layout). The Viewers of a .ntp
+project are written to the Python project (their name, position and inputs),
+but NatronRenderer does not create the Viewers that a Python project creates.
+So a Python project with Viewers is not converted, unless discard_gui is True.
+Convert such a project in Natron with "File > Save As...", which has a "File
+format" choice.
 """
 
 import os
@@ -78,8 +78,8 @@ _FORMATS = {
 # Engine/EffectInstance.h), with which a .ntp file (text or binary) saves its
 # Viewers and a Python project creates them: in lower case in Natron 1 files,
 # and "Viewer" in the text files of Natron 0.9 (the binary ones are not
-# recognised). NatronRenderer does not create the Viewers, and no API lists
-# those it keeps: _has_viewers() looks for this ID in the project file.
+# recognised). NatronRenderer does not create the Viewers of a Python project,
+# and no API lists them: _has_viewers() looks for this ID in the project file.
 _VIEWER_PLUGIN_ID = re.compile(
     rb"fr\.inria\.built-in\.viewer|<Plugin_id>Viewer</Plugin_id>",
     re.IGNORECASE)
@@ -102,10 +102,11 @@ def convert(src: str, dst: str | None = None, to: str = "text",
             next to it, which must not exist (pass dst to replace a file).
         to: "text" (human-readable XML), "binary", or "python" (a Python
             script). Natron 2.5 and earlier cannot open any of them.
-        discard_gui: If False (the default), a project that has Viewers is
-            not converted to or from the Python format, because the
-            converted project would not have them. If True, it is converted
-            without them, with a warning on sys.stderr.
+        discard_gui: If False (the default), a Python project that has
+            Viewers is not converted, because the converted project would not
+            have them. If True, it is converted without them, with a warning
+            on sys.stderr. (A .ntp project converted to Python keeps its
+            Viewers.)
 
     Raises:
         ValueError: to is not "text", "binary" or "python", or the extension
@@ -115,9 +116,8 @@ def convert(src: str, dst: str | None = None, to: str = "text",
             stands for exists (a file or a directory).
         IsADirectoryError: dst is a directory.
         RuntimeError: Natron is not in background mode; the project could
-            not be loaded, or loaded with errors; it has Viewers, src or dst
-            is a Python project, and discard_gui is False; or it could not
-            be saved.
+            not be loaded, or loaded with errors; src is a Python project
+            with Viewers, and discard_gui is False; or it could not be saved.
     """
     if not natron.isBackground():
         raise RuntimeError('run the conversion in NatronRenderer; in Natron, '
@@ -202,9 +202,9 @@ def _check_and_save(app, src: str, dst: str, file_format,
                     discard_gui: bool) -> None:
     """Saves the project loaded from src as dst, after the checks of convert().
 
-    A project that loaded with errors is not saved, nor one with Viewers
-    converted to or from the Python format, unless discard_gui. The data that
-    the format of dst does not save (see the module docstring) are dropped.
+    A project that loaded with errors is not saved, nor a Python project with
+    Viewers, unless discard_gui. The data that the format of dst does not save
+    (see the module docstring) are dropped.
 
     Raises:
         RuntimeError: See convert().
@@ -216,15 +216,13 @@ def _check_and_save(app, src: str, dst: str, file_format,
                            "installed?): it is not converted" % src)
     # the extension, not app.getProjectFormat(), which is also Python for
     # the (binary) auto-save of a Python project
-    if ((_has_extension(src, _FORMATS["python"][1]) or
-            file_format == _FORMAT_ENUM.eProjectFileFormatPython) and
-            _has_viewers(app, src)):
+    if _has_extension(src, _FORMATS["python"][1]) and _has_viewers(app, src):
         if not discard_gui:
             raise RuntimeError(
-                "%s has Viewers, which NatronRenderer does not keep in a "
-                "conversion to or from the Python format: convert it in "
-                'Natron with "File > Save As...", or pass discard_gui=True '
-                "to convert it without them" % src)
+                "%s has Viewers, which NatronRenderer does not create when it "
+                'loads a Python project: convert it in Natron with "File > '
+                'Save As...", or pass discard_gui=True to convert it without '
+                "them" % src)
         sys.stderr.write("natron_convert_project: warning: the Viewers of "
                          "%s are not converted\n" % src)
         sys.stderr.flush()

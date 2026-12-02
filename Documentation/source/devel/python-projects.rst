@@ -70,8 +70,9 @@ Converting projects
     The ``natron_convert_project`` module converts projects to and from the Python format in
     NatronRenderer (see :ref:`natron-convert-project`), e.g.
     ``NatronRenderer -t -c "import natron_convert_project as c; c.convert_and_quit('in.ntp', 'in.py', 'python')"``.
-    It keeps the node positions, sizes and colours, but not the Viewers, which NatronRenderer doesn't
-    create (see the limitations below): it refuses to convert a project with Viewers unless asked to.
+    It keeps the node positions, sizes and colours, and the Viewers of a *.ntp* project, but
+    NatronRenderer doesn't create the Viewers of a Python project (see the limitations below): it
+    refuses to convert a Python project with Viewers unless asked to.
 
 The auto-saves of a Python project are binary, as for every project; a restored auto-save is saved
 as Python again.
@@ -156,8 +157,10 @@ Limitations
   node parameters are saved).
 - The GUI data: the window layout, the viewer settings and the node graph zoom
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
-  by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, but not its
-  Viewer nodes, which NatronRenderer doesn't create.
+  by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
+  Viewer nodes of a *.ntp* file (their name, position and inputs), which the GUI creates when it opens
+  the project. NatronRenderer doesn't create Viewers: a Python project that it loads and saves again
+  loses them (`#2241 <https://github.com/NatronGitHub/Natron/issues/2241>`_).
 - The nodes added or removed from Python inside a PyPlug instance that was never edited: the instance
   is saved as a reference to its PyPlug, which must be installed, with its parameters and the
   parameters of its nodes (editing a PyPlug instance converts it to a Group, which is saved with its

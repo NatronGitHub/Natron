@@ -41,11 +41,13 @@ project is not replaced. The projects saved by the Natron GUI,
 Tests/data/ProjectGuiData.ntp and ProjectGuiData.py (node positions, sizes and
 colours, and a Viewer), keep their GUI data in text -> binary -> text, and
 keep the positions, sizes and colours of their nodes in conversions to and
-from the Python format; those, which lose the Viewer, are done only with
-discard_gui=True, and the Python project without a Viewer that the first one
-gives converts to text and back to Python without it. A copy with a node whose
-plug-in is missing (.ntp or .py) is not converted (exit status 1, no output
-file). The other load errors are tested by run_project_load_info_test.py.
+from the Python format. The .ntp ones converted to Python keep the Viewer
+(#2007), also one saved with the plug-in ID of Natron 0.9; the Python ones,
+which lose it, are converted only with discard_gui=True, and the Python
+project without a Viewer that this gives converts back to Python without it.
+A copy with a node whose plug-in is missing (.ntp or .py) is not converted
+(exit status 1, no output file). The other load errors are tested by
+run_project_load_info_test.py.
 
 Exit status: 0 on success, 1 on failure, 2 on a usage error.
 --debugger runs NatronRenderer under natron-lldb.sh, or set
@@ -376,7 +378,7 @@ class ConvertProjectTest:
     def convert_gui_project(self, src, dst, to, what, refused=True):
         """Converts src, which has GUI data, to dst; checks dst.
 
-        If refused (src or dst is a Python project, and src has a Viewer),
+        If refused (src is a Python project with a Viewer),
         the conversion is refused without discard_gui, and converted with it,
         with a warning. dst must have the node positions, sizes and colours
         of src (the callers check its Viewer, see check_viewer()).
@@ -403,8 +405,9 @@ class ConvertProjectTest:
         """The projects saved by the GUI keep their GUI data.
 
         All of them in .ntp files, their node positions, sizes and colours in
-        conversions to and from the Python format, which lose their Viewer:
-        those are done only with discard_gui=True.
+        conversions to and from the Python format. A .ntp converted to Python
+        keeps its Viewer (#2007); a Python project loses it, and is converted
+        only with discard_gui=True.
         """
         ntp = self.path("gui.ntp")
         shutil.copyfile(natronrunner.GUI_TEST_PROJECT, ntp)
@@ -415,23 +418,50 @@ class ConvertProjectTest:
                 self.convert_gui_project(binary, text, "text", "GUI binary "
                                          "-> text", refused=False)):
             self.check_viewer(text, True, "GUI binary -> text")
-        # the Viewer is also found in a binary project
+        # a .ntp project, text or binary, keeps its Viewer in Python (#2007)
         dst = self.path("gui.bin.py")
-        self.check_refused(self.runner.convert(binary, dst, "python"), dst,
-                           "RuntimeError: %s has Viewers" % binary,
-                           "GUI binary -> python")
+        if self.convert_gui_project(binary, dst, "python",
+                                    "GUI binary -> python", refused=False):
+            self.check_viewer(dst, True, "GUI binary -> python")
         python = self.path("gui.py")
         if self.convert_gui_project(ntp, python, "python",
-                                    "GUI .ntp -> python"):
-            self.check_viewer(python, False, "GUI .ntp -> python")
-            # without a Viewer, the Python project converts both ways
+                                    "GUI .ntp -> python", refused=False):
+            self.check_viewer(python, True, "GUI .ntp -> python")
+            # which NatronRenderer doesn't create when it loads it (#2241)
             back = self.path("gui.py.ntp")
-            if self.convert_gui_project(python, back, "text", "GUI python "
-                                        "without a Viewer -> text",
-                                        refused=False):
-                self.convert_gui_project(back, self.path("gui2.py"), "python",
-                                         "GUI text without a Viewer -> "
-                                         "python", refused=False)
+            if self.convert_gui_project(python, back, "text",
+                                        "GUI .ntp -> python -> text"):
+                self.check_viewer(back, False, "GUI .ntp -> python -> text")
+                # without a Viewer, the project converts to Python and back
+                again = self.path("gui2.py")
+                if self.convert_gui_project(back, again, "python",
+                                            "GUI text without a Viewer -> "
+                                            "python", refused=False):
+                    self.check_viewer(again, False, "GUI text without a "
+                                      "Viewer -> python")
+                    self.convert_gui_project(again, self.path("gui2.py.ntp"),
+                                             "text", "GUI python without a "
+                                             "Viewer -> text", refused=False)
+        # a Viewer saved with the plug-in ID of Natron 0.9 ("Viewer") is
+        # written with the current one, which the converter finds in the
+        # Python project: converting that one back is refused
+        with open(ntp, "rb") as f:
+            old_id = f.read().replace(natronrunner.VIEWER_PLUGIN_TAG,
+                                      b"<Plugin_id>Viewer</Plugin_id>")
+        old = self.path("gui09.ntp")
+        with open(old, "wb") as f:
+            f.write(old_id)
+        python = self.path("gui09.py")
+        if self.convert_gui_project(old, python, "python", "GUI .ntp with "
+                                    "the 0.9 Viewer ID -> python",
+                                    refused=False):
+            self.check_viewer(python, True, "GUI .ntp with the 0.9 Viewer "
+                              "ID -> python")
+            dst = self.path("gui09.py.ntp")
+            self.check_refused(self.runner.convert(python, dst, "text"), dst,
+                               "RuntimeError: %s has Viewers" % python,
+                               "GUI .ntp with the 0.9 Viewer ID -> python "
+                               "-> text")
         # saved as Python by the GUI, with its Viewer
         python = self.path("guiviewer.py")
         shutil.copyfile(natronrunner.GUI_TEST_PYTHON_PROJECT, python)
