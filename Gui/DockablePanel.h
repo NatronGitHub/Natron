@@ -283,6 +283,10 @@ private:
 
     void setClosedInternal(bool c);
 
+    // Takes the panel out of its floating window and deletes that window: the panel is no longer floating, but it
+    // is not docked in the properties bin either (floatPanel() does that).
+    void deleteFloatingWindow();
+
     void initializeKnobsInternal();
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL
     {
