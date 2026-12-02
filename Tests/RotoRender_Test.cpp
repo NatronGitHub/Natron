@@ -235,7 +235,8 @@ protected:
     virtual void SetUp() OVERRIDE FINAL
     {
         // Every shape is rendered by OpenFX nodes (see RotoDrawableItem::createNodes()).
-        _havePlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc");
+        // Without them, the test is skipped: its body does not run.
+        (void)NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc");
     }
 
     // A Roto node, destroyed at the end of the test
@@ -279,7 +280,6 @@ protected:
 
     NatronTest::ProjectResetScope _projectReset;
     NatronTest::NodeScope _nodes;
-    bool _havePlugins = false;
 };
 
 // The 300 px square from (100, 100) to (400, 400)
@@ -290,9 +290,6 @@ const std::vector<XY> kSquare = { {100., 400.}, {400., 400.}, {400., 100.}, {100
 // inward feather below).
 TEST_F(RotoRenderTest, OutwardFeatherRamp)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} }) ) );
@@ -315,9 +312,6 @@ TEST_F(RotoRenderTest, OutwardFeatherRamp)
 // there to the shape, which is transparent; it was opaque up to the shape.
 TEST_F(RotoRenderTest, InwardFeatherRamp)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {150., 350.}, {350., 350.}, {350., 150.}, {150., 150.} }) ) );
@@ -343,9 +337,6 @@ TEST_F(RotoRenderTest, InwardFeatherRamp)
 // #157: a feather pulled inward on one side of the square and outward on the other (25 px): each side fades as above.
 TEST_F(RotoRenderTest, MixedInwardOutwardFeather)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {125., 400.}, {425., 400.}, {425., 100.}, {125., 100.} }) ) );
@@ -368,9 +359,6 @@ TEST_F(RotoRenderTest, MixedInwardOutwardFeather)
 // #157: with a feather fall-off other than 1, an inward feather is the mirror of the outward one.
 TEST_F(RotoRenderTest, InwardFeatherFallOffMirrorsOutward)
 {
-    if (!_havePlugins) {
-        return;
-    }
     const double fallOff = 2.;
     NodePtr outward = makeRoto();
     ASSERT_TRUE( bool(outward) );
@@ -403,9 +391,6 @@ TEST_F(RotoRenderTest, InwardFeatherFallOffMirrorsOutward)
 // both lobes.
 TEST_F(RotoRenderTest, BowTieOutwardFeather)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     // the sides cross at (200, 200): a small lobe on the left, a large one on the right
@@ -433,9 +418,6 @@ TEST_F(RotoRenderTest, BowTieOutwardFeather)
 // cover the other, with a jump from 0 to 0.66 where it ended.
 TEST_F(RotoRenderTest, OverlappingFeathers)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     const std::vector<XY> u = { {100., 100.}, {400., 100.}, {400., 400.}, {300., 400.}, {300., 200.}, {200., 200.}, {200., 400.}, {100., 400.} };
@@ -460,9 +442,6 @@ TEST_F(RotoRenderTest, OverlappingFeathers)
 // #367: the Mask input of Roto limits the shapes to the mask; outside the mask, the output is the Bg input.
 TEST_F(RotoRenderTest, MaskInput)
 {
-    if (!_havePlugins) {
-        return;
-    }
     // Bg: transparent gray
     NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
     ASSERT_TRUE( bool(bg) );
@@ -509,9 +488,6 @@ TEST_F(RotoRenderTest, MaskInput)
 // level 1, the output is that of MaskInput at half the coordinates.
 TEST_F(RotoRenderTest, MaskInputFullScaleThenDownscale)
 {
-    if (!_havePlugins) {
-        return;
-    }
     // Bg: transparent gray
     NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
     ASSERT_TRUE( bool(bg) );
@@ -541,9 +517,6 @@ TEST_F(RotoRenderTest, MaskInputFullScaleThenDownscale)
 // #367: without Bg input, outside the mask the output is transparent black.
 TEST_F(RotoRenderTest, MaskInputWithoutBg)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
@@ -563,9 +536,6 @@ TEST_F(RotoRenderTest, MaskInputWithoutBg)
 // shapes were clipped to the RoD of the mask.
 TEST_F(RotoRenderTest, DisabledMaskInput)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr roto = makeRoto();
     ASSERT_TRUE( bool(roto) );
     ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0.) ) );
@@ -599,9 +569,6 @@ TEST_F(RotoRenderTest, DisabledMaskInput)
 // which showed what was left in them, and that changed with the zoom (the mipmap level).
 TEST_F(RotoRenderTest, NoShapeAfterCard3D)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr card = makeCard3D();
     if (!card) {
         return;
@@ -636,9 +603,6 @@ TEST_F(RotoRenderTest, NoShapeAfterCard3D)
 // of its input: both RoDs were extended to the origin.
 TEST_F(RotoRenderTest, EmptyStrokeAfterCard3D)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr card = makeCard3D();
     if (!card) {
         return;
@@ -689,9 +653,6 @@ TEST_F(RotoRenderTest, EmptyStrokeAfterCard3D)
 // memory (MallocScribble on macOS, MALLOC_PERTURB_ on Linux), which makes it fail without the fix.
 TEST_F(RotoRenderTest, FullScaleThenDownscaleBgStartsOnOddPixel)
 {
-    if (!_havePlugins) {
-        return;
-    }
     NodePtr bg = makeRoto();
     ASSERT_TRUE( bool(bg) );
     ASSERT_TRUE( bool( makePolygon(bg->getRotoContext(), { {251., 450.}, {451., 450.}, {451., 50.}, {251., 50.} }, 0.) ) );

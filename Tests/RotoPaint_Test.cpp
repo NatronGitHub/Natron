@@ -183,8 +183,8 @@ protected:
         _app = appPTR->getTopLevelInstance();
 
         // Every shape is backed by OpenFX nodes (see RotoDrawableItem::createNodes()).
-        _havePlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO }, "openfx-misc");
-        if (!_havePlugins) {
+        // Without them, the test is skipped: its body does not run.
+        if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO }, "openfx-misc") ) {
             return;
         }
 
@@ -393,7 +393,6 @@ protected:
     }
 
     AppInstancePtr _app;
-    bool _havePlugins;
     NodePtr _node;
     EffectInstancePtr _effect;
     RotoContextPtr _context;
@@ -405,9 +404,6 @@ protected:
 // yet, so they show it): issue 510.
 TEST_F(RotoPaintOverlayTest, PencilStrokeEvaluatesNodeOnPenUp)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamBezierEditionToolButton, kRotoUIParamPencilToolButtonAction);
 
     penDown(100., 100.);
@@ -437,18 +433,12 @@ TEST_F(RotoPaintOverlayTest, PencilStrokeEvaluatesNodeOnPenUp)
 // what that one painted, and "foreground" did the same as "background": issue 629.
 TEST_F(RotoPaintOverlayTest, CloneFromForegroundStartsNewStroke)
 {
-    if (!_havePlugins) {
-        return;
-    }
     checkForegroundStartsNewStroke(kRotoUIParamCloneToolButtonAction);
 }
 
 // The Reveal tool too: issue 629.
 TEST_F(RotoPaintOverlayTest, RevealFromForegroundStartsNewStroke)
 {
-    if (!_havePlugins) {
-        return;
-    }
     checkForegroundStartsNewStroke(kRotoUIParamRevealToolButtonAction);
 }
 
@@ -479,9 +469,6 @@ RotoPaintOverlayTest::checkForegroundStartsNewStroke(const char* toolName)
 // A clone stroke from a background input still goes to the same multi-stroke item: issue 629 must not change that.
 TEST_F(RotoPaintOverlayTest, CloneFromBackgroundIsAppendedToMultiStroke)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
@@ -504,9 +491,6 @@ TEST_F(RotoPaintOverlayTest, CloneFromBackgroundIsAppendedToMultiStroke)
 // item already in the hierarchy (added to it again), and undoing it removed the whole multi-stroke.
 TEST_F(RotoPaintOverlayTest, UncheckingMultiStrokeStartsNewStroke)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
     KnobBoolPtr multiStroke = std::dynamic_pointer_cast<KnobBool>( _node->getKnobByName(kRotoUIParamMultiStrokeEnabled) );
     ASSERT_TRUE( multiStroke && multiStroke->getValue() );
@@ -524,9 +508,6 @@ TEST_F(RotoPaintOverlayTest, UncheckingMultiStrokeStartsNewStroke)
 // to it must not re-render the node. FinishingBezierByChangingToolEvaluatesNode checks that finishing it does.
 TEST_F(RotoPaintOverlayTest, UnfinishedBezierPointDoesNotEvaluateNodeOnPenUp)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamBezierEditionToolButton, kRotoUIParamDrawBezierToolButtonAction);
 
     penDown(100., 100.);
@@ -549,9 +530,6 @@ TEST_F(RotoPaintOverlayTest, UnfinishedBezierPointDoesNotEvaluateNodeOnPenUp)
 // (closed beziers are not rendered before they are finished): that must evaluate the node as well.
 TEST_F(RotoPaintOverlayTest, FinishingBezierByChangingToolEvaluatesNode)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamBezierEditionToolButton, kRotoUIParamDrawBezierToolButtonAction);
 
     penDown(100., 100.);
@@ -580,9 +558,6 @@ TEST_F(RotoPaintOverlayTest, FinishingBezierByChangingToolEvaluatesNode)
 // which left an empty item in the panel: issue 405.
 TEST_F(RotoPaintOverlayTest, PythonLayerRemoveItemDeselectsAndNotifies)
 {
-    if (!_havePlugins) {
-        return;
-    }
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Roto PyRotoContext;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Layer PyLayer;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::BezierCurve PyBezierCurve;
@@ -630,9 +605,6 @@ TEST_F(RotoPaintOverlayTest, PythonLayerRemoveItemDeselectsAndNotifies)
 // Python Roto.getSelectedItems() returns the selected items, with the wrapper of their type: issue 406.
 TEST_F(RotoPaintOverlayTest, PythonRotoGetSelectedItems)
 {
-    if (!_havePlugins) {
-        return;
-    }
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Roto PyRotoContext;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::ItemBase PyItemBase;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::BezierCurve PyBezierCurve;
@@ -661,9 +633,6 @@ TEST_F(RotoPaintOverlayTest, PythonRotoGetSelectedItems)
 // again and shown in the Roto panel (itemInserted), with its children: removeItem() takes it out of the context.
 TEST_F(RotoPaintOverlayTest, PythonLayerAddItemAfterRemoveItem)
 {
-    if (!_havePlugins) {
-        return;
-    }
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Roto PyRotoContext;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Layer PyLayer;
     typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::BezierCurve PyBezierCurve;
@@ -705,9 +674,6 @@ TEST_F(RotoPaintOverlayTest, PythonLayerAddItemAfterRemoveItem)
 // used to change the size, and a small move to the left made the brush more opaque: issue 1813.
 TEST_F(RotoPaintOverlayTest, CtrlShiftDragChangesBrushOpacity)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
     KnobDoublePtr opacity = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName(kRotoUIParamOpacity) );
     KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName(kRotoUIParamSize) );
@@ -734,9 +700,6 @@ TEST_F(RotoPaintOverlayTest, CtrlShiftDragChangesBrushOpacity)
 // the tool's default (background for Clone), also when a tablet eraser switched back to the tool: issue 1814.
 TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 {
-    if (!_havePlugins) {
-        return;
-    }
     KnobChoicePtr sourceType = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(kRotoUIParamSourceType) );
     ASSERT_TRUE( bool(sourceType) );
 
@@ -766,9 +729,6 @@ TEST_F(RotoPaintOverlayTest, CloneToolKeepsChosenSource)
 // for points that came too close in time, which appendPoint() spaces out (issue 1928).
 TEST_F(RotoPaintOverlayTest, StrokeFromPointsMatchesPaintedStroke)
 {
-    if (!_havePlugins) {
-        return;
-    }
     selectTool(kRotoUIParamPaintBrushToolButton, kRotoUIParamDrawBrushToolButtonAction);
     // (x, y, pressure, timestamp in seconds), as a tablet gives them: the second point is 4 ms after the first one
     const double points[][4] = { { 100., 100., 0.3, 1000. }, { 120., 110., 0.5, 1000.004 }, { 150.3, 130., 0.8, 1000.03 },

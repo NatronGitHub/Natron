@@ -60,8 +60,8 @@ protected:
     {
         _app = appPTR->getTopLevelInstance();
         // A node with several inputs: Merge (B, A, Mask), from openfx-misc
-        _havePlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc");
-        if (!_havePlugins) {
+        // Without it, the test is skipped: its body does not run.
+        if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
             return;
         }
         _source = createNode(PLUGINID_NATRON_DOT);
@@ -101,16 +101,12 @@ protected:
     }
 
     AppInstancePtr _app;
-    bool _havePlugins;
     NodePtr _source, _merge, _inserted;
 };
 } // anonymous namespace
 
 TEST_F(MultiInputLinksTest, OutputsConnectedToThisNodeListsEveryInput)
 {
-    if (!_havePlugins) {
-        return;
-    }
     std::list<std::pair<NodePtr, int> > outputs;
     _source->getOutputsConnectedToThisNode(&outputs);
 
@@ -124,9 +120,6 @@ TEST_F(MultiInputLinksTest, OutputsConnectedToThisNodeListsEveryInput)
 // connected to the selected node must now be connected to the inserted node.
 TEST_F(MultiInputLinksTest, InsertNodeAfterNodeFeedingSeveralInputs)
 {
-    if (!_havePlugins) {
-        return;
-    }
     _inserted = createNode(PLUGINID_NATRON_DOT);
     ASSERT_TRUE( bool(_inserted) );
 
