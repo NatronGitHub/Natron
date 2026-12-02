@@ -36,8 +36,9 @@ name: Weekly release
 #         artifacts: weekly-*
 #
 # action check: outputs the build key (key), its inputs (inputs) and whether the newest published
-#   build of every PREFIX of pattern has that key (unchanged: 'true' or 'false'); writes the
-#   job summary when unchanged.
+#   build of every PREFIX of pattern has that key (unchanged: 'true' or 'false'; always
+#   'false' with a blank pattern); writes the job summary when unchanged: only the fully pinned
+#   jobs may skip a scheduled run then; the rolling jobs rebuild every week.
 # action publish: uploads the files of the artifacts (download-artifact pattern "artifacts",
 #   the globs "files" in them) with their .sha256, then <ID>-build-key.txt and
 #   <ID>-build-inputs.txt for each build ID among them (sdk_release.sh ids), last; with
@@ -135,14 +136,16 @@ jobs:
           [ -n "$KEY_INPUTS" ] || { echo "::error::check needs key_inputs (NAME=VALUE lines)"; exit 1; }
           key=$("$tool" key -i "$RUNNER_TEMP/build-inputs.txt" <<< "$KEY_INPUTS")
           echo "build key $key:"; cat "$RUNNER_TEMP/build-inputs.txt"
-          unchanged=true lines=''
+          # a blank pattern: nothing to compare, so changed, never vacuously unchanged
+          unchanged=false lines=''
+          [ -z "${PATTERN//[[:space:]]}" ] || unchanged=true
           for prefix in $PATTERN; do
             # "unchanged since <date> (<key>): <build> on <tag>"
             u=$("$tool" unchanged -u "$ID_REGEX" "$TAG" "$prefix" "$key") || unchanged=false
             echo "$u"; lines="$lines$u"$'\n'
           done
           if [ "$unchanged" = true ]; then
-            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): a scheduled run builds and publishes nothing"
+            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): only the fully pinned jobs may skip a scheduled run; the rolling jobs rebuild every week"
               echo; echo '```'; echo "$lines"; cat "$RUNNER_TEMP/build-inputs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           { echo "key=$key"; echo "unchanged=$unchanged"
