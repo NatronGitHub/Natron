@@ -71,8 +71,6 @@ Interpretation
 
 These settings change how the image is written to disk.
 
-.. image:: _images/TheNodes-Image/read_node_interpret_footage.jpg
-
 - **Input Premult**
 
    If the image has transparent areas and the graph keeps track of
@@ -93,9 +91,11 @@ These settings change how the image is written to disk.
 
 .. note::
    For QuickTime and other movie files, alpha is also an encoder option
-   (**Alpha**). Most codecs cannot store an alpha channel: among those
-   Natron can write, ProRes 4444 and Hap Alpha can, but DNxHD and DNxHR
-   cannot.
+   (**Alpha**). Most codecs cannot store an alpha channel: among the codecs
+   for digital intermediates, only ProRes 4444 / 4444 XQ and FFV1 can, while
+   DNxHD, DNxHR and the other ProRes profiles drop it (see
+   :ref:`tutorials-ffmpeg-di`). Hap (with the **Hap Alpha** format) also
+   stores alpha. Image sequences (EXR, TIFF, PNG, DPX) can store alpha.
 
 
 Encoding

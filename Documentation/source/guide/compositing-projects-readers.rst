@@ -296,6 +296,8 @@ for JPEG, PNG, Targa, BMP and the other 8-bit formats, and 16-bit integer for
 the others (DPX, TIFF, JPEG 2000, ...). Set it explicitly when you need, for
 example, 10-bit DPX or 32-bit float EXR.
 
+.. _readers-layers:
+
 Layers and alpha
 ~~~~~~~~~~~~~~~~
 

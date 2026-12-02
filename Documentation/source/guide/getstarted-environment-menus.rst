@@ -58,6 +58,8 @@ Export Project As Group
 Quit
   Quit Natron (in the :menuselection:`Natron` menu on macOS).
 
+.. _project-file-formats:
+
 Project files are saved in one of three formats:
 
 - *Binary* (``.ntp``, the default for new projects): smaller, and faster to

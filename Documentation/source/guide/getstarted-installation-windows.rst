@@ -179,7 +179,8 @@ Software OpenGL
 
 If your graphics driver doesn't provide the OpenGL features that Natron needs,
 use the software OpenGL renderer that comes with Natron. It is much slower
-than a graphics card.
+than a graphics card. Only the x86-64 builds include it: the Windows on Arm
+(ARM64) builds do not have a software renderer yet.
 
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics
