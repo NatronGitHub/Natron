@@ -116,6 +116,39 @@ counter(const std::string& name)
     return NatronTestPlugin::counter(name);
 }
 
+// The preference "System RAM to keep free (% of total RAM)" for the lifetime of the object. Before it creates an image,
+// the cache evicts the images not in use while the free RAM is below that part of the total RAM
+// (AppManager::checkCacheFreeMemoryIsGoodEnough()); on Linux, where the free RAM leaves out the page cache (#2226),
+// this can happen on CI runners. At 0 %, nothing is evicted for that reason (#2225).
+class ScopedRAMToKeepFree
+{
+public:
+    explicit ScopedRAMToKeepFree(int percent)
+        : _knob( std::dynamic_pointer_cast<KnobInt>( appPTR->getCurrentSettings()->getKnobByName("unreachableRAMPercent") ) )
+        , _old( _knob ? _knob->getValue() : 0 )
+    {
+        if (_knob) {
+            _knob->setValue(percent);
+        }
+    }
+
+    ~ScopedRAMToKeepFree()
+    {
+        if (_knob) {
+            _knob->setValue(_old);
+        }
+    }
+
+    ScopedRAMToKeepFree(const ScopedRAMToKeepFree&) = delete;
+    ScopedRAMToKeepFree& operator=(const ScopedRAMToKeepFree&) = delete;
+
+    bool isValid() const { return bool(_knob); }
+
+private:
+    const KnobIntPtr _knob;
+    const int _old;
+};
+
 // the largest difference between two RGBA float images in window (both must cover it), -1 if they can't be compared
 double
 maxDifference(const ImagePtr& a,
@@ -295,8 +328,14 @@ TEST(OpenGLRender, TilesRenderUpstreamOnTheCPU)
     ASSERT_TRUE( connect(generator, gradient) );
     ASSERT_TRUE( connect(gradient, tiles) );
     ASSERT_TRUE( setMode(gradient, 2) );
-    // Natron renders the rectangles left to render of a cached image as tiles in parallel: the middle first, cached
+    // Natron renders the rectangles left to render of a cached image as tiles in parallel: the middle first, cached,
+    // and kept in the cache (#2225): the cache removes no image for lack of free RAM, and the removals of the images
+    // of the nodes destroyed before, done by the cache's threads, are over before it is cached (they could remove it:
+    // an identical node has the same image hash)
     ASSERT_TRUE( forceCaching(tiles) );
+    ScopedRAMToKeepFree noEviction(0);
+    ASSERT_TRUE( noEviction.isValid() );
+    appPTR->waitForCacheThreads();
     const RectI middle(400, 200, 600, 300);
     ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
     NatronTestPlugin::setCounter("TileFetcher.threads", 0);
@@ -335,8 +374,12 @@ TEST(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
     ASSERT_TRUE( connect(gradient, tiles) );
     ASSERT_TRUE( setMode(gradient, 2) );
     ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, gradient->getCurrentOpenGLRenderSupport() );
-    // the middle first, cached: the rest are several rectangles, which would be tiles rendered in parallel
+    // the middle first, cached (and kept, as above, #2225): the rest are several rectangles, which would be tiles
+    // rendered in parallel
     ASSERT_TRUE( forceCaching(tiles) );
+    ScopedRAMToKeepFree noEviction(0);
+    ASSERT_TRUE( noEviction.isValid() );
+    appPTR->waitForCacheThreads();
     const RectI middle(400, 200, 600, 300);
     ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
     NatronTestPlugin::setCounter("TileFetcher.threads", 0);
