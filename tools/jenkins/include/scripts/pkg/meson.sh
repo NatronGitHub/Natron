@@ -5,8 +5,8 @@
 MESON_VERSION=1.12.1
 # sha256 of the PyPI wheels (pure Python), checked by pip --require-hashes
 MESON_WHEEL_SHA256=930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02
-PACKAGING_VERSION=26.3 # glib >= 2.80 needs the packaging module
-PACKAGING_WHEEL_SHA256=d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+PACKAGING_VERSION=26.4 # glib >= 2.80 needs the packaging module
+PACKAGING_WHEEL_SHA256=81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
 #MESON_TAR="meson-${MESON_VERSION}.tar.gz"
 #MESON_SITE="https://github.com/mesonbuild/meson/releases/download/v${MESON_VERSION}"
 

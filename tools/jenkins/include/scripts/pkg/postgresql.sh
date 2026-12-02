@@ -2,9 +2,9 @@
 
 # Install PostgreSQL (for the Qt postgresql plugin and the python postgresql adapter)
 # see http://www.linuxfromscratch.org/blfs/view/svn/server/postgresql.html
-POSTGRESQL_VERSION=15.19
+POSTGRESQL_VERSION=15.20
 POSTGRESQL_TAR="postgresql-${POSTGRESQL_VERSION}.tar.bz2"
-POSTGRESQL_SHA256=e1a64a87a46b825b88c082e4518161a47aab53c45694964f8ba1df28f7859f89
+POSTGRESQL_SHA256=30e65cbbb771a39b553ed2df7e65622e65647aed55dbc19bd0fe853ff0a08442
 POSTGRESQL_SITE="https://ftp.postgresql.org/pub/source/v${POSTGRESQL_VERSION}"
 if download_step; then
     download "$POSTGRESQL_SITE" "$POSTGRESQL_TAR" "$POSTGRESQL_SHA256"
