@@ -165,6 +165,7 @@ public:
         , cacheID()
         , cacheIDReserved(false)
         , deactivatedState()
+        , removedFromInputsOutputs(false)
         , nodesDeactivatedWithGroup()
         , activatedMutex()
         , activated(true)
@@ -358,6 +359,9 @@ public:
     std::string cacheID; // protected by nameMutex
     bool cacheIDReserved; // cacheID was given by AppManager::reserveCacheID() and not released yet, protected by nameMutex
     DeactivatedState deactivatedState;
+    // deactivate() removed the node from the outputs of its inputs (always, except for a multi-instance node
+    // deactivated without hiding its GUI): it is not part of the graph until activate() (main thread only)
+    bool removedFromInputsOutputs;
     // For a group: the nodes in it that were active when deactivate() deactivated them with the
     // group, i.e. the nodes that activate() activates again. Main thread only.
     NodesWList nodesDeactivatedWithGroup;

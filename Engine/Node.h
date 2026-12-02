@@ -1179,6 +1179,12 @@ public:
      **/
     bool checkIfConnectingInputIsOk(Node* input) const;
 
+    /**
+     * @brief The number of nodes that the cycle checks of checkIfConnectingInputIsOk() visited since the start, for the
+     * tests that check that connecting a node costs the same whatever the size of the graph.
+     **/
+    static unsigned long long getCycleCheckVisitsCount();
+
     bool isForceCachingEnabled() const;
 
 
@@ -1644,10 +1650,11 @@ private:
 
 
     /**
-     * @brief Set ok to true if input is upstream of this node: every upstream
-     * node is visited once.
+     * @brief Whether this node is upstream of output: through the render and GUI inputs, not through a deactivated
+     * node. Each node is visited at most once; the cost is that of the shorter of a walk upstream of output and a walk
+     * downstream of this node.
      **/
-    void isNodeUpstream(const Node* input, bool* ok) const;
+    bool isUpstreamOf(const Node* output) const;
 
     void declareNodeVariableToPython(const std::string& nodeName);
     void setNodeVariableToPython(const std::string& oldName, const std::string& newName);

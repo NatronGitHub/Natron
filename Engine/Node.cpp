@@ -3082,6 +3082,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 input->disconnectOutput(false, this);
             }
         }
+        _imp->removedFromInputsOutputs = true;
     }
 
 
@@ -3224,11 +3225,33 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     ///No need to lock, guiInputs is only written to by the main-thread
     NodePtr thisShared = shared_from_this();
 
-    ///for all inputs, reconnect their output to this node
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        NodePtr input = _imp->inputs[i].lock();
-        if (input) {
-            input->connectOutput(false, thisShared);
+    // For all inputs, reconnect their output to this node, if deactivate() disconnected it. An input that would make
+    // a cycle is dropped: while this node was out of the graph, the cycle check of the connections ignored it
+    // (isUpstreamOf()), so that a node downstream of it may have been connected upstream of it, e.g. with a script,
+    // outside of the undo stack, after this node and the nodes between them were deleted.
+    std::vector<std::pair<int, NodePtr> > droppedInputs;
+    if (_imp->removedFromInputsOutputs) {
+        _imp->removedFromInputsOutputs = false;
+        for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
+            NodePtr input = _imp->inputs[i].lock();
+            if (!input) {
+                continue;
+            }
+            if ( (input.get() != this) && !isUpstreamOf( input.get() ) ) {
+                input->connectOutput(false, thisShared);
+                continue;
+            }
+            {
+                QMutexLocker l(&_imp->inputsMutex);
+                _imp->inputs[i].reset();
+                _imp->guiInputs[i].reset();
+            }
+            const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
+                                    .arg(i)
+                                    .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+            std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
+            droppedInputs.push_back( std::make_pair( (int)i, input ) );
         }
     }
 
@@ -3285,6 +3308,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
         _imp->activated = true; //< flag it true before notifying the GUI because the gui rely on this flag (especially the Viewer)
     }
 
+
     NodeCollectionPtr group = getGroup();
     if (group) {
         group->notifyNodeActivated( shared_from_this() );
@@ -3294,6 +3318,22 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
 
     declareAllPythonAttributes();
     getApp()->recheckInvalidExpressions();
+
+    // A dropped input is disconnected as disconnectInput() does: the GUI removes its edge, the effect is told, the hash
+    // no longer includes the input (images cached with it must not be used), and the Python inputChanged callback is
+    // called, now that the node is in its group and its Python variable is declared again
+    for (std::vector<std::pair<int, NodePtr> >::const_iterator it = droppedInputs.begin(); it != droppedInputs.end(); ++it) {
+        QObject::disconnect( it->second.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+        Q_EMIT inputChanged(it->first);
+        beginInputEdition();
+        onInputChanged(it->first);
+        computeHashAfterInputChange();
+        const std::string inputChangedCB = getInputChangedCallback();
+        if ( !inputChangedCB.empty() ) {
+            _imp->runInputChangedCallback(it->first, inputChangedCB);
+        }
+        endInputEdition(true);
+    }
 
 
     ///If the node is a group, activate the nodes within the group that deactivate() deactivated with it
@@ -5977,6 +6017,7 @@ Node::dequeueActions()
 
 
     std::set<int> inputChanges;
+    std::vector<std::pair<NodePtr, NodePtr> > renderInputChanges; // (old, new) render inputs
     {
         QMutexLocker k(&_imp->inputsMutex);
         assert( _imp->guiInputs.size() == _imp->inputs.size() );
@@ -5987,12 +6028,29 @@ Node::dequeueActions()
             if (inp != guiInp) {
                 inputChanges.insert(i);
                 _imp->inputs[i] = guiInp;
+                renderInputChanges.push_back( std::make_pair(inp, guiInp) );
             }
         }
     }
-    {
-        QMutexLocker k(&_imp->outputsMutex);
-        _imp->outputs = _imp->guiOutputs;
+    // The render outputs of a node list the nodes that have it as a render input, once per input, as its GUI outputs
+    // do for the GUI inputs: they change with the render inputs of this node, not when the node itself dequeues (the
+    // cycle check walks them, Node::isUpstreamOf(), #2186). Copying the GUI outputs of this node to its render outputs
+    // dropped an output whose render inputs were not dequeued yet.
+    for (std::vector<std::pair<NodePtr, NodePtr> >::const_iterator it = renderInputChanges.begin(); it != renderInputChanges.end(); ++it) {
+        if (it->first) {
+            QMutexLocker k(&it->first->_imp->outputsMutex);
+            NodesWList& outputs = it->first->_imp->outputs;
+            for (NodesWList::iterator o = outputs.begin(); o != outputs.end(); ++o) {
+                if (o->lock().get() == this) {
+                    outputs.erase(o);
+                    break;
+                }
+            }
+        }
+        if (it->second) {
+            QMutexLocker k(&it->second->_imp->outputsMutex);
+            it->second->_imp->outputs.push_back( shared_from_this() );
+        }
     }
 
     if ( !inputChanges.empty() ) {
