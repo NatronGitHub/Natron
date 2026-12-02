@@ -1,8 +1,11 @@
-# To draw the overlay of a node, or to give it a pen event, the viewer looks for the node upstream (to apply the
-# transforms and the time offsets of the nodes in between). The search tried every path: a node whose inputs
-# meet again upstream was searched once per path, so that each level of the ladder below doubled the time, even
-# for a node that is not upstream at all (any node with an open settings panel). With 40 levels there are 2^40
-# paths: without the list of the nodes already searched, this test does not end (ctest stops it at its timeout).
+# Regression test for #2296: the search of a node for its overlay visits each upstream node once, so that drawing
+# the overlay and giving it a pen event take a time linear in the number of nodes, and still find the node (and
+# apply its transform) whatever the order of the inputs. To draw the overlay of a node, or to give it a pen event,
+# the viewer looks for the node upstream (to apply the transforms and the time offsets of the nodes in between).
+# The search tried every path: a node whose inputs meet again upstream was searched once per path, so that each
+# level of the ladder below doubled the time, even for a node that is not upstream at all (any node with an open
+# settings panel). With 40 levels there are 2^40 paths: without the list of the nodes already visited, this test
+# does not end (ctest stops it at its timeout).
 import time
 
 import NatronGuiTest
