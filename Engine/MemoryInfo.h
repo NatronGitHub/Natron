@@ -29,6 +29,8 @@
 #include "Global/Macros.h"
 
 #include <cstddef> // std::size_t
+#include <optional>
+#include <string>
 
 #include <QString>
 
@@ -50,7 +52,13 @@ U64 getSystemTotalRAM_conditionnally();
 // prints RAM value as KB, MB or GB
 QString printAsRAM(U64 bytes);
 
+// the physical memory that is free or that the system can reclaim for programs, in bytes: it includes the file cache
+// (Linux: MemAvailable, macOS: the inactive pages, Windows: the standby list)
 std::size_t getAmountFreePhysicalRAM();
+
+// the memory that the kernel can give to programs without swapping, in bytes, read from the text of Linux's
+// /proc/meminfo (its MemAvailable line, Linux 3.14+), or none if the text doesn't have it
+std::optional<U64> parseMemAvailable(const std::string& procMeminfo);
 
 NATRON_NAMESPACE_EXIT
 
