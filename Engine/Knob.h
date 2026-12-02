@@ -2718,8 +2718,8 @@ public:
 
     void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const;
 
-    // Called by a parameter of this holder the first time it gets an expression that reads another parameter, or a
-    // master: until then getAllExpressionDependenciesRecursive() has nothing to look at.
+    // Called by a parameter of this holder each time it gets an expression that reads another parameter, or a
+    // master (only the first call matters): until then getAllExpressionDependenciesRecursive() has nothing to look at.
     void onKnobMayReadOtherParameters();
 
     /**
