@@ -4970,6 +4970,12 @@ KnobHelper::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) cons
     getAllExpressionDependenciesRecursiveInternal(nodes, visitedKnobs);
 }
 
+namespace {
+// see KnobHolder::getExpressionDependenciesHoldersWalkedCount()
+std::atomic<unsigned long long> gExpressionDependenciesHoldersWalkedCount(0);
+std::atomic<unsigned long long> gExpressionDependenciesKnobsWalkedCount(0);
+}
+
 void
 KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nodes,
                                                           std::set<const KnobHelper*>& visitedKnobs) const
@@ -4978,6 +4984,7 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
     if ( !_imp->mayReadOtherParameters.load() ) {
         return;
     }
+    gExpressionDependenciesKnobsWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
     std::set<KnobIPtr> deps;
     {
@@ -6032,12 +6039,27 @@ KnobHolder::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) cons
     if ( !_imp->aKnobMayReadOtherParameters.load() ) {
         return;
     }
+    gExpressionDependenciesHoldersWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
     QMutexLocker k(&_imp->knobsMutex);
 
     for (KnobsVec::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         (*it)->getAllExpressionDependenciesRecursive(nodes);
     }
+}
+
+// static
+unsigned long long
+KnobHolder::getExpressionDependenciesHoldersWalkedCount()
+{
+    return gExpressionDependenciesHoldersWalkedCount.load(std::memory_order_relaxed);
+}
+
+// static
+unsigned long long
+KnobHolder::getExpressionDependenciesKnobsWalkedCount()
+{
+    return gExpressionDependenciesKnobsWalkedCount.load(std::memory_order_relaxed);
 }
 
 KnobHolder::MultipleParamsEditEnum

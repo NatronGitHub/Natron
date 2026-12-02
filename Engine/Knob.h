@@ -2722,6 +2722,15 @@ public:
     // master: until then getAllExpressionDependenciesRecursive() has nothing to look at.
     void onKnobMayReadOtherParameters();
 
+    /**
+     * @brief The number of holders whose parameters getAllExpressionDependenciesRecursive() went through, and of
+     * parameters whose expression dependencies and masters it read, since the program started: the cost of the
+     * expression dependencies in the render args set-up, for the tests (#2224). A diagnostic only, which no logic may
+     * depend on.
+     **/
+    static unsigned long long getExpressionDependenciesHoldersWalkedCount();
+    static unsigned long long getExpressionDependenciesKnobsWalkedCount();
+
     
 protected:
 

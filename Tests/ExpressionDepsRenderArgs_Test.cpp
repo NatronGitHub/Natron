@@ -588,8 +588,8 @@ TEST_F(ExpressionDepsRenderArgsTest, ExpressionResultIsCachedPerContext)
 }
 
 // The parameters of a node are not looked at as long as none of them ever read another parameter (a flag of the
-// node, set by the first expression that reads a parameter and by the first link): an expression or a link made
-// after the dependencies were asked once must be followed, as well as their removal, and what is made after it.
+// node, set by the first expression that reads a parameter and by the first link, #2224): an expression or a link
+// made after the dependencies were asked once must be followed, as well as their removal, and what is made after it.
 TEST_F(ExpressionDepsRenderArgsTest, DependencyMadeAfterTheNodeHadNone)
 {
     if ( skipped() ) {
@@ -634,4 +634,58 @@ TEST_F(ExpressionDepsRenderArgsTest, DependencyMadeAfterTheNodeHadNone)
         EXPECT_FALSE( bool( renderArgs(b) ) );
     }
     EXPECT_FALSE( bool( renderArgs(c) ) );
+}
+
+// The render args set-up asks each node upstream for the nodes that its expressions read: it went through every
+// parameter of every node (two locks and an allocation each), which made each set-up cost the number of parameters
+// of the tree (#2224). Only the nodes that have a parameter with an expression or a link, and only those parameters,
+// are looked at now. The parameters are counted, not timed, so that a slow machine can't make the test fail: if
+// either early return goes away, a chain of plain nodes walks its nodes, or the node with an expression walks all its
+// parameters.
+TEST_F(ExpressionDepsRenderArgsTest, SetUpWalksOnlyTheParametersThatReadOthers)
+{
+    if ( skipped() ) {
+        return;
+    }
+    struct Walked
+    {
+        unsigned long long holders;
+        unsigned long long knobs;
+    };
+    // the holders and parameters walked by the render args set-up of the tree of root
+    const auto walkedBySetUp = [](const NodePtr& root) {
+        const unsigned long long holdersBefore = KnobHolder::getExpressionDependenciesHoldersWalkedCount();
+        const unsigned long long knobsBefore = KnobHolder::getExpressionDependenciesKnobsWalkedCount();
+        {
+            AbortableRenderInfoPtr abortInfo = makeAbortInfo();
+            std::unique_ptr<ParallelRenderArgsSetter> setter( makeRenderArgs(root, abortInfo) );
+        }
+
+        return Walked { KnobHolder::getExpressionDependenciesHoldersWalkedCount() - holdersBefore,
+                        KnobHolder::getExpressionDependenciesKnobsWalkedCount() - knobsBefore };
+    };
+    for (int length : { 5, 50 }) {
+        SCOPED_TRACE("a chain of " + std::to_string(length) + " nodes");
+        std::vector<NodePtr> chain;
+        for (int i = 0; i < length; ++i) {
+            NodePtr node = createNode();
+            ASSERT_TRUE( bool(node) );
+            if ( !chain.empty() ) {
+                ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, chain.back(), node) );
+            }
+            chain.push_back(node);
+        }
+
+        // plain nodes: no parameter reads another one
+        Walked walked = walkedBySetUp( chain.back() );
+        EXPECT_EQ(0ULL, walked.holders) << "the nodes of a chain without expressions were walked";
+        EXPECT_EQ(0ULL, walked.knobs);
+
+        // one expression, at the top of the chain, that reads a parameter of the next node, which reads nothing
+        ASSERT_TRUE( setExpressionReading(chain[0], "doubleTo", chain[1], "doubleFrom") );
+        walked = walkedBySetUp( chain.back() );
+        EXPECT_EQ(1ULL, walked.holders) << "only the node with the expression is walked";
+        EXPECT_EQ(1ULL, walked.knobs) << "only the parameter with the expression is walked";
+        EXPECT_TRUE( dependsOn(chain[0], chain[1]) );
+    }
 }
