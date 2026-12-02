@@ -172,6 +172,23 @@ private:
     ThreadSpawnMap _spawns;
 };
 
+/**
+ * @brief The thread-local storage of a thread that does work for another one, e.g. a tile of a render with host frame
+ * threading: a copy of the storage of the other thread while this object lives, cleaned up when it is destroyed. On
+ * the other thread itself, nothing: its storage is in use, e.g. by the render that the tile belongs to (#2235).
+ **/
+class CopiedTLS_RAII
+{
+public:
+    explicit CopiedTLS_RAII(QThread* fromThread);
+    ~CopiedTLS_RAII();
+
+    CopiedTLS_RAII(const CopiedTLS_RAII&) = delete;
+    CopiedTLS_RAII& operator=(const CopiedTLS_RAII&) = delete;
+
+private:
+    const bool _otherThread; // fromThread is not the current thread
+};
 
 /**
  * @brief Use this class if you need to hold TLS data on an object.

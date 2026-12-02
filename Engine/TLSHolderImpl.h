@@ -35,47 +35,6 @@
 
 NATRON_NAMESPACE_ENTER
 
-//Template specialization for EffectInstance::EffectTLSData:
-//We do this  for the following reasons:
-//We may be here in 2 cases: either in a thread from the multi-thread suite or from a thread that just got spawned
-//from the host-frame threading (executing tiledRenderingFunctor).
-//A multi-thread suite thread is not allowed by OpenFX to call clipGetImage, which does not require us to apply TLS
-//on OfxClipInstance and also RenderArgs in EffectInstance. But a multi-thread suite thread may call the abort() function
-//which needs the ParallelRenderArgs set on the EffectInstance.
-//Similarly a host-frame threading thread is spawned at a time where the spawner thread only has the ParallelRenderArgs
-//set on the TLS, so just copy this instead of the whole TLS.
-
-template <>
-EffectInstance::EffectTLSDataPtr
-TLSHolder<EffectInstance::EffectTLSData>::copyAndReturnNewTLS(const QThread* fromThread,
-                                                              const QThread* toThread) const
-{
-    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
-    ThreadDataMap::iterator found = perThreadData.find(fromThread);
-
-    if ( found == perThreadData.end() ) {
-        ///No TLS for fromThread
-        return EffectInstance::EffectTLSDataPtr();
-    }
-
-    ThreadData data;
-    //Copy constructor
-    data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
-    perThreadData[toThread] = data;
-
-    return data.value;
-}
-
-template <>
-void
-TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
-                                                  const QThread* toThread) const
-{
-    EffectInstance::EffectTLSDataPtr tlsDataPtr = copyAndReturnNewTLS(fromThread, toThread);
-
-    Q_UNUSED(tlsDataPtr);
-}
-
 template <typename T>
 void
 TLSHolder<T>::copyTLS(const QThread* fromThread,
