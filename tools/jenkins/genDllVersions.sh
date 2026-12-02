@@ -441,7 +441,7 @@ for m in "$SDK_HOME"/bin/Qt"${QT_VERSION_MAJOR}"*.dll; do
 done
 for m in "$QT_PLUGINS_DIR"/*/*.dll; do
     case "${m,,}" in
-        *mysql*|*psql*) ;; # removed by build-Windows-installer.sh
+        *mysql*|*psql*|*ibase*) ;; # removed by build-Windows-installer.sh
         *) qt_gpl_root "$m" || RUNTIME_ROOTS+=("$m") ;;
     esac
 done

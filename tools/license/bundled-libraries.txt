@@ -1,0 +1,137 @@
+# The component of each library bundled in the Natron packages, for check-bundled-licenses.sh
+# (read its header). Each line is
+#   <ERE matched against the file name> ; <component> ; <licence files of components/>
+# The component is the name of a "* <component> (<licence>)" line of components/README.md. The
+# first line whose ERE matches is used.
+
+# Main components
+^(lib)?Qt5?(Charts|DataVisualization|NetworkAuth|Designer|VirtualKeyboard|Quick3D)  ; Qt modules under the GPL 3.0 only ; LICENSE-GPL-3.0.txt
+^(lib)?Qt[0-9A-Z]                                                  ; Qt ; LICENSE-Qt-LGPL.txt LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt LICENSE-GPL-2.0.txt
+^Python\.framework$|^(lib)?python3                                 ; Python ; LICENSE-Python.txt
+^libpyside2                                                        ; PySide ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
+^libshiboken2                                                      ; libshiboken ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
+^libboost_                                                         ; Boost ; LICENSE-Boost.txt
+^libcairo                                                          ; Cairo ; LICENSE-LGPL-2.1.txt
+^libomp|^libc\+\+|^libunwind                                       ; LLVM runtimes ; LICENSE-LLVM.txt
+^libmd4c                                                           ; md4c ; LICENSE-md4c.txt
+
+# openfx-io
+^libOpenImageIO                                                    ; OpenImageIO ; LICENSE-OpenImageIO.txt
+^libOpenColorIO|^libyaml-cpp|^libpystring|^libminizip-ng           ; OpenColorIO ; LICENSE-OpenColorIO.txt
+^(lib)?(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale|postproc)[.-] ; FFmpeg ; LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt
+^libSeExpr                                                         ; SeExpr ; LICENSE-SeExpr.txt
+^libx264                                                           ; x264 ; LICENSE-GPL-2.0.txt
+^libx265                                                           ; x265 ; LICENSE-GPL-2.0.txt
+^libogg                                                            ; libogg ; LICENSE-libogg.txt
+^libvorbis                                                         ; libvorbis ; LICENSE-libvorbis.txt
+^libtheora                                                         ; libtheora ; LICENSE-libtheora.txt
+^libspeex                                                          ; libspeex ; LICENSE-libspeex.txt
+^libopus[.-]                                                       ; libopus ; LICENSE-libopus.txt
+^libmodplug                                                        ; libmodplug ;
+^libmp3lame                                                        ; libmp3lame ; LICENSE-LGPL-2.1.txt
+^libopenh264                                                       ; openh264 ; LICENSE-openh264.txt
+^libsnappy                                                         ; Snappy ; LICENSE-Snappy.txt
+^libaom                                                            ; libaom ; LICENSE-libaom.txt
+^libdav1d                                                          ; dav1d ; LICENSE-dav1d.txt
+^libSvtAv1                                                         ; SVT-AV1 ; LICENSE-SVT-AV1.txt
+^librav1e                                                          ; rav1e ; LICENSE-rav1e.txt
+^libvpx                                                            ; libvpx ; LICENSE-libvpx.txt
+^(lib)?xvidcore                                                    ; Xvid ; LICENSE-GPL-2.0.txt
+^libvidstab                                                        ; vid.stab ; LICENSE-GPL-2.0.txt
+^libzvbi                                                           ; zvbi ; LICENSE-zvbi.txt
+^libsoxr                                                           ; libsoxr ; LICENSE-LGPL-2.1.txt
+^libOpenEXR|^libIex|^libIlmThread                                  ; OpenEXR ; LICENSE-OpenEXR.txt
+^libImath                                                          ; Imath ; LICENSE-Imath.txt
+^libdeflate                                                        ; libdeflate ; LICENSE-libdeflate.txt
+^libopenjph                                                        ; OpenJPH ; LICENSE-OpenJPH.txt
+^libtiff                                                           ; libtiff ; LICENSE-libtiff.txt
+^libLerc                                                           ; LERC ; LICENSE-Apache-2.0.txt LICENSE-LERC.txt
+^libjbig                                                           ; JBIG-KIT ; LICENSE-GPL-2.0.txt
+^libpng                                                            ; libpng ; LICENSE-libpng.txt
+^libjpeg                                                           ; libjpeg ; LICENSE-libjpeg.txt
+^libopenjp2                                                        ; openjpeg ; LICENSE-openjpeg.txt
+^lib(webp|sharpyuv)                                                ; webp ; LICENSE-webp.txt
+^libjxl                                                            ; libjxl ; LICENSE-libjxl.txt
+^libhwy                                                            ; Highway ; LICENSE-Apache-2.0.txt
+^libbrotli                                                         ; Brotli ; LICENSE-Brotli.txt
+^libgif                                                            ; GIFLIB ; LICENSE-GIFLIB.txt
+^libraw                                                            ; LibRaw ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
+^libjasper                                                         ; JasPer ; LICENSE-JasPer.txt
+^libheif                                                           ; libheif ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
+^libde265                                                          ; libde265 ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
+^libkvazaar                                                        ; kvazaar ; LICENSE-kvazaar.txt
+^libcryptopp                                                       ; Crypto++ ; LICENSE-Boost.txt
+^libtbb                                                            ; oneTBB ; LICENSE-Apache-2.0.txt
+
+# openfx-arena
+^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt
+^libfontconfig                                                     ; fontconfig ; LICENSE-fontconfig.txt
+^libpango                                                          ; Pango ; LICENSE-LGPL-2.1.txt
+^libfribidi                                                        ; FriBidi ; LICENSE-LGPL-2.1.txt
+^lib(thai|datrie)                                                  ; libthai ; LICENSE-LGPL-2.1.txt
+^liblcms2                                                          ; Little CMS ; LICENSE-Little-CMS.txt
+^librsvg                                                           ; librsvg ; LICENSE-LGPL-2.1.txt
+^libzip[.-]|^libzip\.dll$                                          ; libzip ; LICENSE-libzip.txt
+^librevenge                                                        ; librevenge ; LICENSE-MPL-2.0.txt
+^libcdr                                                            ; libcdr ; LICENSE-MPL-2.0.txt
+^libxml2                                                           ; libxml ; LICENSE-libxml2.txt
+^libpoppler                                                        ; poppler ; LICENSE-GPL-2.0.txt
+^libcurl                                                           ; curl ; LICENSE-curl.txt
+^libnghttp2                                                        ; nghttp2 ; LICENSE-nghttp2.txt
+^libnghttp3                                                        ; nghttp3 ; LICENSE-nghttp3.txt
+^libngtcp2                                                         ; ngtcp2 ; LICENSE-ngtcp2.txt
+^libssh2                                                           ; libssh2 ; LICENSE-libssh2.txt
+^libpsl                                                            ; libpsl ; LICENSE-libpsl.txt
+^libidn2                                                           ; libidn2 ; LICENSE-LGPL-3.0.txt LICENSE-GPL-2.0.txt
+^libunistring                                                      ; libunistring ; LICENSE-LGPL-3.0.txt LICENSE-GPL-2.0.txt
+^(lib)?(nss3|nssutil3|smime3|ssl3)\.|^libsoftokn3|^libfreebl3       ; NSS ; LICENSE-MPL-2.0.txt
+^(lib)?(nspr4|plc4|plds4)\.                                        ; NSPR ; LICENSE-MPL-2.0.txt
+^libgpgme                                                          ; GPGME ; LICENSE-LGPL-2.1.txt
+^libassuan                                                         ; libassuan ; LICENSE-LGPL-2.1.txt
+^libgpg-error                                                      ; libgpg-error ; LICENSE-LGPL-2.1.txt
+^libsox                                                            ; SoX ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
+^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
+^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
+^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt
+^libmad                                                            ; libmad ; LICENSE-GPL-2.0.txt
+^libid3tag                                                         ; libid3tag ; LICENSE-GPL-2.0.txt
+^libtwolame                                                        ; TwoLAME ; LICENSE-LGPL-2.1.txt
+^libwavpack                                                        ; WavPack ; LICENSE-WavPack.txt
+^libopusfile                                                       ; opusfile ; LICENSE-opusfile.txt
+^libgsm                                                            ; libgsm ; LICENSE-libgsm.txt
+^libmagic                                                          ; file ; LICENSE-file.txt
+^libltdl                                                           ; libltdl ; LICENSE-LGPL-2.1.txt
+^libopencore-amr                                                   ; opencore-amr ; LICENSE-Apache-2.0.txt LICENSE-opencore-amr.txt
+^libvo-amrwbenc                                                    ; vo-amrwbenc ; LICENSE-Apache-2.0.txt LICENSE-vo-amrwbenc.txt
+^libao-                                                            ; libao ; LICENSE-GPL-2.0.txt
+
+# Indirect dependencies
+^libfreetype                                                       ; FreeType ; LICENSE-FreeType.txt
+^libexpat                                                          ; Expat ; LICENSE-expat.txt
+^libpixman                                                         ; Pixman ; LICENSE-Pixman.txt
+^libmng                                                            ; libmng ; LICENSE-libmng.txt
+^lib(ssl|crypto)[.-]                                               ; OpenSSL 3 ; LICENSE-OpenSSL.txt
+^libgdk_pixbuf                                                     ; gdk_pixbuf ; LICENSE-LGPL-2.1.txt
+^lib(glib|gio|gmodule|gobject|gthread)-2                           ; GLib ; LICENSE-LGPL-2.1.txt
+^libharfbuzz                                                       ; HarfBuzz ; LICENSE-HarfBuzz.txt
+^libffi                                                            ; libffi ; LICENSE-libffi.txt
+^libicu                                                            ; ICU ; LICENSE-ICU.txt
+^libgraphite2                                                      ; Graphite ; LICENSE-LGPL-2.1.txt
+^libedit                                                           ; libedit ; LICENSE-libedit.txt
+^libsqlite3                                                        ; SQLite ;
+^libbz2                                                            ; bzip2 ; LICENSE-bzip2.txt
+^liblzma                                                           ; liblzma ;
+^libz[.-]|^zlib1\.dll$                                             ; zlib ; LICENSE-zlib.txt
+^libiconv                                                          ; libiconv ; LICENSE-LGPL-2.1.txt
+^libintl                                                           ; libintl ; LICENSE-LGPL-2.1.txt
+^lib(ncurses|panel)                                                ; ncurses ; LICENSE-ncurses.txt
+^libreadline                                                       ; GNU Readline ; LICENSE-GPL-3.0.txt
+^libdouble-conversion                                              ; double-conversion ; LICENSE-double-conversion.txt
+^libpcre2                                                          ; PCRE2 ; LICENSE-PCRE2.txt
+^libdbus                                                           ; D-Bus ; LICENSE-GPL-2.0.txt
+^libzstd                                                           ; Zstandard ; LICENSE-zstd.txt
+^libmpdec                                                          ; mpdecimal ; LICENSE-mpdecimal.txt
+^lib(blkid|mount|uuid)\.                                           ; util-linux ; LICENSE-LGPL-2.1.txt LICENSE-libuuid.txt
+^lib(xcb|xkbcommon)                                                ; libxcb, xcb-util and libxkbcommon ;
+^lib(gcc_s|stdc\+\+|gomp)                                          ; GCC runtime libraries ; LICENSE-GPL-3.0.txt LICENSE-GCC-Runtime-Exception.txt
+^libwinpthread                                                     ; winpthreads ; LICENSE-winpthreads.txt

@@ -98,6 +98,13 @@ jobs:
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+      # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
+      # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
+      # package-check scripts' own tests (a few seconds)
+      - name: Unit tests of the licence and package checks
+        shell: bash
+        run: |
+          tools/license/check-bundled-licenses_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
