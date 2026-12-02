@@ -21,6 +21,11 @@ more information.
   For an image sequence, put ``#`` characters where the frame number goes,
   one per digit: ``render.####.exr`` writes ``render.0001.exr``,
   ``render.0002.exr``, and so on.
+- The **Encoder** menu chooses the plug-in that writes the file. **Default**
+  uses the best plug-in for the extension; the other entries are the plug-ins
+  that can write it, best first, shown by their plug-in ID (for example
+  ``fr.inria.openfx.WriteFFmpeg``). A project keeps the
+  version of the encoder that it was saved with (see :ref:`decoder-version`).
 - Choose the frames to render with **Frame Range**: **Union of input
   ranges**, **Project frame range**, or **Manual** with **First Frame** and
   **Last Frame**. In the screenshot below, the range is 1 to 665.

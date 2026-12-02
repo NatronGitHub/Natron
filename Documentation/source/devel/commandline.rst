@@ -324,6 +324,8 @@ In background mode, Natron does the following, in this order:
 6. apply the :option:`-w` and :option:`-o` options, then the :option:`-i` file names;
 7. render (in interpreter mode, read commands from the standard input instead).
 
+.. _cl-exit-status:
+
 Exit status
 -----------
 

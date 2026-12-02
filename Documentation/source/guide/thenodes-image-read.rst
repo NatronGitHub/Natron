@@ -20,6 +20,19 @@ File
 | See :doc:`The File Browser <getstarted-environment-fileselect>` section for
   more information.
 
+Decoder
+-------
+
+The **Decoder** menu chooses the plug-in that reads the file. **Default**
+uses the best plug-in for the extension of the file; the other entries are the
+plug-ins that can read it, best first, shown by their plug-in ID (for example
+``fr.inria.openfx.ReadOIIO``). The parameters
+under **Decoder Options** are those of the chosen plug-in. See
+:doc:`compositing-projects-readers`.
+
+A project keeps the version of the decoder that it was saved with, so that an
+old project reads its files as before (see :ref:`decoder-version`).
+
 Timing
 ------
 
@@ -44,9 +57,11 @@ Other settings
   animations such as a tree swaying in the wind. **Black** outputs a black,
   transparent image, and **Error** reports an error, which stops a render.
 * **On Missing Frame**: what to do when a frame of the sequence is missing:
-  **Hold previous**, **Load next** or **Load nearest** frame, **Error**, or
-  **Black**. This lets you use a test render in which only every other frame
-  was rendered, or a sequence with a broken frame that you removed.
+  **Hold previous**, **Load next** or **Load nearest** frame, **Error** (the
+  default), or **Black**. This lets you use a test render in which only every
+  other frame was rendered, or a sequence with a broken frame that you
+  removed. With **Error**, a missing frame makes the render fail, instead of
+  giving a black frame (see :ref:`render-failures`).
 
 .. note::
    **Tip:**

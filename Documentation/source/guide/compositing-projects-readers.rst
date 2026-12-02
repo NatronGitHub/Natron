@@ -96,6 +96,24 @@ parameter of the Read node or the **Encoder** parameter of the Write node: the
 menu lists the plug-ins that can handle the extension of the current file,
 best first. **Default** means "the plug-in with the highest score".
 
+.. _decoder-version:
+
+Decoder and encoder versions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A plug-in can exist in several major versions, for example ReadSVG 3 and
+ReadSVG 4 in openfx-arena, which may give different results. Since Natron 2.6,
+a project saves the major version of the decoder of each Read node and of the
+encoder of each Write node, and loads that version again, so that an old
+project renders as it did when it was saved. If that version is no longer
+installed, Natron uses the closest higher version, or else the newest one.
+Projects saved by Natron 2.5 and earlier have no version, and get the lowest
+installed one, which is usually the one those versions used.
+
+New Read and Write nodes get the newest version, and so does a node when you
+choose another decoder or encoder, or a file that needs another one. To use
+the newest version in an old project, create a new Read or Write node.
+
 If no installed plug-in supports an extension, the Read or Write node reports
 that it could not find a decoder or an encoder for that file format.
 
@@ -381,7 +399,8 @@ image, or an **Error**.
 
 **On Missing Frame** sets what happens when a frame inside the range is missing
 on disk. The default, **Error**, reports an error, so that a missing frame is
-not silently replaced in the output. **Hold previous**, **Load next** and
+not silently replaced in the output: since Natron 2.6, this makes the render
+fail (see :ref:`render-failures`). **Hold previous**, **Load next** and
 **Load nearest** use another frame of the sequence instead, and **Black**
 outputs a black image.
 

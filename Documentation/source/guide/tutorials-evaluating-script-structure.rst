@@ -32,7 +32,7 @@ and every file path then has to be fixed by hand. A path relative to the
 project keeps working.
 
 In Natron, relative paths use the ``[Project]`` project path, which is the
-folder that contains the saved ``.ntp`` file (see **Project Paths** in the
+folder that contains the saved project file (see **Project Paths** in the
 project settings, where you can also add your own path variables). For
 example, with this folder layout:
 

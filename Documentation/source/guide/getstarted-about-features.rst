@@ -36,3 +36,5 @@ New in Natron 2.6:
 * **Project file formats:** projects are saved in a binary format by default, smaller and faster to load and save. To share a project with Natron 2.5 users, save it as *Text (Natron 2.5 compatible)*. A project can also be saved as a Python script. See :ref:`the project file formats <project-file-formats>`.
 * **Arm processors:** native builds for Linux on aarch64 and, as a preview, for Windows 11 on Arm, in addition to macOS on Apple Silicon.
 * **JPEG XL** images can be read and written by the Natron builds for macOS, Linux and Windows.
+* **Projects render as they were saved:** Read and Write nodes keep the version of the decoder or encoder that the project was saved with (see :ref:`decoder-version`).
+* **Renders fail on errors:** a render fails when a node it needs is in error, for example a Read node with a missing file, instead of writing black frames (see :ref:`render-failures`).

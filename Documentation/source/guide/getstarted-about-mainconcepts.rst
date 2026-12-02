@@ -88,7 +88,7 @@ Dope sheet:
 Non destructive workflow
 ########################
 
-Natron project files (``.ntp``) contain no pixels, only the description of the node graph.
+Natron project files (``.ntp``, or ``.py`` for a project saved as a Python script) contain no pixels, only the description of the node graph.
 
 To display an image, Natron reads the source files, processes each node in turn, and displays the result.
 
