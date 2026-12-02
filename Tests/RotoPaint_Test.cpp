@@ -742,3 +742,48 @@ TEST_F(RotoPaintOverlayTest, StrokeFromPointsMatchesPaintedStroke)
         }
     }
 }
+
+// The Filter of the Clone page is linked by index to the Filter of the selected strokes, which their Transform
+// node gets: the RotoPaint node's had no Box option, so every option after Impulse gave the stroke the next one
+// (Cubic gave Bilinear): issues 2158 and 2232.
+TEST_F(RotoPaintOverlayTest, CloneFilterGivesTheStrokeTheChosenFilter)
+{
+    KnobChoicePtr nodeFilter = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("cloneFilter") );
+    ASSERT_TRUE( bool(nodeFilter) );
+    selectTool(kRotoUIParamCloneBrushToolButton, kRotoUIParamCloneToolButtonAction);
+    paintStroke(100., 100., 150., 100.);
+    const std::list<RotoStrokeItemPtr> strokes = getStrokes();
+    ASSERT_EQ( 1u, strokes.size() );
+    const RotoStrokeItemPtr stroke = strokes.front();
+    KnobChoicePtr strokeFilter = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("cloneFilter") );
+    ASSERT_TRUE( bool(strokeFilter) );
+    NodePtr transform = stroke->getEffectNode();
+    ASSERT_TRUE( bool(transform) );
+    KnobChoicePtr transformFilter = std::dynamic_pointer_cast<KnobChoice>( transform->getKnobByName("filter") );
+    ASSERT_TRUE( bool(transformFilter) );
+
+    EXPECT_EQ( strokeFilter->getNumEntries(), nodeFilter->getNumEntries() );
+    EXPECT_EQ( "cubic", nodeFilter->getEntryID_mt_safe( nodeFilter->getDefaultValue(0) ) );
+
+    // the panel shows the filter of the selected stroke
+    _context->select(stroke, RotoItem::eSelectionReasonSettingsPanel);
+    EXPECT_EQ( "cubic", nodeFilter->getEntryID_mt_safe( nodeFilter->getValue() ) );
+
+    // picking each option of the panel while the stroke is selected
+    const int count = std::min( nodeFilter->getNumEntries(), strokeFilter->getNumEntries() );
+    for (int i = 0; i < count; ++i) {
+        nodeFilter->setValue(i);
+        const std::string chosen = nodeFilter->getEntryID_mt_safe(i);
+        EXPECT_EQ( chosen, strokeFilter->getEntryID_mt_safe( strokeFilter->getValue() ) );
+        EXPECT_EQ( chosen, transformFilter->getEntryID_mt_safe( transformFilter->getValue() ) );
+    }
+
+    // a project saved before the fix stores the option of the panel as "Cubic"
+    nodeFilter->setValueFromID("Cubic", 0);
+    EXPECT_EQ( "cubic", strokeFilter->getEntryID_mt_safe( strokeFilter->getValue() ) );
+
+    // the stroke keeps it when it is deselected
+    _context->deselect(stroke, RotoItem::eSelectionReasonSettingsPanel);
+    EXPECT_EQ( "cubic", strokeFilter->getEntryID_mt_safe( strokeFilter->getValue() ) );
+    EXPECT_EQ( "cubic", transformFilter->getEntryID_mt_safe( transformFilter->getValue() ) );
+}

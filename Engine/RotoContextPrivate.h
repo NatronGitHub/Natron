@@ -716,6 +716,31 @@ struct RotoDrawableItemPrivate
     Q_DECLARE_TR_FUNCTIONS(RotoDrawableItem)
 
 public:
+    // The option of the Clone Filter that a new stroke gets
+    static constexpr const char* kCloneFilterDefault = "cubic";
+
+    // The options of the Clone Filter of a stroke, which its Transform node gets by index: those of the Transform
+    // plug-in's Filter (SupportExt's ofxsFilter.h). The RotoPaint node's Filter, which is linked to the selected
+    // strokes' Filter by index, has the same ones (#2158, #2232).
+    static std::vector<ChoiceOption> cloneFilterOptions()
+    {
+        std::vector<ChoiceOption> choices;
+
+        choices.push_back(ChoiceOption("impulse", kFilterImpulse, tr(kFilterImpulseHint).toStdString()));
+        choices.push_back(ChoiceOption("box", kFilterBox, tr(kFilterBoxHint).toStdString()));
+        choices.push_back(ChoiceOption("bilinear", kFilterBilinear, tr(kFilterBilinearHint).toStdString()));
+        choices.push_back(ChoiceOption("cubic", kFilterCubic, tr(kFilterCubicHint).toStdString()));
+        choices.push_back(ChoiceOption("keys", kFilterKeys, tr(kFilterKeysHint).toStdString()));
+        choices.push_back(ChoiceOption("simon", kFilterSimon, tr(kFilterSimonHint).toStdString()));
+        choices.push_back(ChoiceOption("rifman", kFilterRifman, tr(kFilterRifmanHint).toStdString()));
+        choices.push_back(ChoiceOption("mitchell", kFilterMitchell, tr(kFilterMitchellHint).toStdString()));
+        choices.push_back(ChoiceOption("parzen", kFilterParzen, tr(kFilterParzenHint).toStdString()));
+        choices.push_back(ChoiceOption("notch", kFilterNotch, tr(kFilterNotchHint).toStdString()));
+
+        return choices;
+    }
+
+public:
     /*
      * The effect node corresponds to the following given the selected tool:
      * Stroke= RotoOFX
@@ -1141,25 +1166,8 @@ public:
         cloneFilter->setName(kRotoBrushFilterParam);
         cloneFilter->setHintToolTip( tr(kRotoBrushFilterParamHint) );
         cloneFilter->populate();
-        int defVal = 0;
-        {
-            std::vector<ChoiceOption> choices;
-//#pragma message WARN("TODO: better sync with OFX filter param")
-            // must be kept in sync with ofxsFilter.h
-            choices.push_back(ChoiceOption("impulse", kFilterImpulse, tr(kFilterImpulseHint).toStdString()));
-            choices.push_back(ChoiceOption("box", kFilterBox, tr(kFilterBoxHint).toStdString()));
-            choices.push_back(ChoiceOption("bilinear", kFilterBilinear, tr(kFilterBilinearHint).toStdString()));
-            defVal = choices.size(); // cubic
-            choices.push_back(ChoiceOption("cubic", kFilterCubic, tr(kFilterCubicHint).toStdString()));
-            choices.push_back(ChoiceOption("keys", kFilterKeys, tr(kFilterKeysHint).toStdString()));
-            choices.push_back(ChoiceOption("simon", kFilterSimon, tr(kFilterSimonHint).toStdString()));
-            choices.push_back(ChoiceOption("rifman", kFilterRifman, tr(kFilterRifmanHint).toStdString()));
-            choices.push_back(ChoiceOption("mitchell", kFilterMitchell, tr(kFilterMitchellHint).toStdString()));
-            choices.push_back(ChoiceOption("parzen", kFilterParzen, tr(kFilterParzenHint).toStdString()));
-            choices.push_back(ChoiceOption("notch", kFilterNotch, tr(kFilterNotchHint).toStdString()));
-            cloneFilter->populateChoices(choices);
-        }
-        cloneFilter->setDefaultValue(defVal);
+        cloneFilter->populateChoices( cloneFilterOptions() );
+        cloneFilter->setDefaultValueFromID(kCloneFilterDefault);
         knobs.push_back(cloneFilter);
 
 
@@ -1709,20 +1717,9 @@ public:
             KnobChoicePtr filter = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushFilterParamLabel), 1, true);
             filter->setName(kRotoBrushFilterParam);
             filter->setHintToolTip( tr(kRotoBrushFilterParamHint) );
-            {
-                std::vector<ChoiceOption> choices;
-                choices.push_back(ChoiceOption(kFilterImpulse, "", tr(kFilterImpulseHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterBilinear, "", tr(kFilterBilinearHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterCubic, "", tr(kFilterCubicHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterKeys, "", tr(kFilterKeysHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterSimon, "", tr(kFilterSimonHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterRifman, "", tr(kFilterRifmanHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterMitchell, "", tr(kFilterMitchellHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterParzen, "", tr(kFilterParzenHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterNotch, "", tr(kFilterNotchHint).toStdString()));
-                filter->populateChoices(choices);
-            }
-            filter->setDefaultValue(2);
+            // the same options as the strokes' Filter: they are linked by index (#2158, #2232)
+            filter->populateChoices( RotoDrawableItemPrivate::cloneFilterOptions() );
+            filter->setDefaultValueFromID(RotoDrawableItemPrivate::kCloneFilterDefault);
             filter->setDefaultAllDimensionsEnabled(false);
             filter->setAddNewLine(false);
             clonePage->addKnob(filter);
