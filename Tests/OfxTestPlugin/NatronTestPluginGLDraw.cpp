@@ -38,6 +38,9 @@
 // - net.natron.test.ThreadFetcher: a CPU filter without tiles whose render calls multiThread() with 2 threads
 //   (#2131): it counts multiThreadNumCPUs() ("ThreadFetcher.numCPUs"), the threadMax its thread functions get
 //   ("ThreadFetcher.nThreads") and their calls ("ThreadFetcher.calls"); output = Source.
+// - net.natron.test.InputFetcher: a CPU filter whose kOfxActionInstanceChanged fetches the image of Source when Source
+//   or its "fetch" parameter changed (#2201), and counts the images it got ("InputFetcher.fetched") and the fetches
+//   that failed ("InputFetcher.fetchFailed"); output = Source.
 // Counters ("<label>.*", the label is GLDraw, GLDrawXY, GLDrawNeeded or GLDrawMasked): glRenders, cpuRenders, attach,
 // detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
 
@@ -472,6 +475,105 @@ struct GLDrawVariant
     bool hostMasking = false;                   // kNatronOfxImageEffectPropHostMasking
 };
 
+// net.natron.test.InputFetcher. "Images may be fetched from an attached clip in the following situations... in the
+// kOfxImageEffectActionRender action; in the kOfxActionInstanceChanged and kOfxActionEndInstanceChanged actions with a
+// kOfxPropChangeReason of kOfxChangeUserEdited" (Documentation/sources/Reference/ofxImageClip.rst)
+OfxStatus
+inputFetcherMain(const char* action,
+                 const void* handle,
+                 OfxPropertySetHandle inArgs,
+                 OfxPropertySetHandle /*outArgs*/)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        return loadSuites();
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        OfxPropertySetHandle props;
+        OfxStatus stat = gEffectSuite->getPropertySet(effect, &props);
+        if (stat != kOfxStatOK) {
+            return stat;
+        }
+        gPropSuite->propSetString(props, kOfxPropLabel, 0, "InputFetcher");
+        gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        OfxPropertySetHandle props;
+        if ( (gEffectSuite->clipDefine(effect, kOfxImageEffectSimpleSourceClipName, &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        if (gEffectSuite->clipDefine(effect, kOfxImageEffectOutputClipName, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+        gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
+        OfxParamSetHandle paramSet = 0;
+        if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "fetch", &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        const char* type = 0;
+        const char* name = 0;
+        const char* reason = 0;
+        OfxTime time = 0.;
+        gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type);
+        gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name);
+        gPropSuite->propGetString(inArgs, kOfxPropChangeReason, 0, &reason);
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        if ( !reason || (std::strcmp(reason, kOfxChangeUserEdited) != 0) ) {
+            return kOfxStatReplyDefault;
+        }
+        const bool sourceChanged = type && name && (std::strcmp(type, kOfxTypeClip) == 0) &&
+                                   (std::strcmp(name, kOfxImageEffectSimpleSourceClipName) == 0);
+        const bool fetchChanged = type && name && (std::strcmp(type, kOfxTypeParameter) == 0) && (std::strcmp(name, "fetch") == 0);
+        if (!sourceChanged && !fetchChanged) {
+            return kOfxStatReplyDefault;
+        }
+        OfxImageClipHandle source = getClip(effect, kOfxImageEffectSimpleSourceClipName);
+        int connected = 0;
+        OfxPropertySetHandle clipProps = 0;
+        if ( source && (gEffectSuite->clipGetPropertySet(source, &clipProps) == kOfxStatOK) ) {
+            gPropSuite->propGetInt(clipProps, kOfxImageClipPropConnected, 0, &connected);
+        }
+        if (!connected) {
+            return kOfxStatOK; // (disconnected)
+        }
+        OfxPropertySetHandle image = 0;
+        if ( (gEffectSuite->clipGetImage(source, time, 0, &image) == kOfxStatOK) && image ) {
+            natronTestIncrementCounter("InputFetcher.fetched");
+            gEffectSuite->clipReleaseImage(image);
+        } else {
+            natronTestIncrementCounter("InputFetcher.fetchFailed");
+        }
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        OfxTime time = 0.;
+        int window[4] = { 0, 0, 0, 0 };
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, window);
+
+        return copySource(effect, time, window);
+    }
+
+    return kOfxStatReplyDefault;
+}
+
 OfxStatus
 pluginMain(const char* action,
            OfxImageEffectHandle effect,
@@ -628,10 +730,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.TileFetcher", 1, 0, setHost, tileFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawMasked", 1, 0, setHost, glDrawMaskedMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.InputFetcher", 1, 0, setHost, inputFetcherMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
     NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
+    NatronTestPluginRegistrar(&gPlugins[6]),
 };
 } // anonymous namespace
