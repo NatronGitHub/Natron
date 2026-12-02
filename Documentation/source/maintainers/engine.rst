@@ -136,8 +136,7 @@ Application services
   of the renders. The contexts themselves are openfx HostSupport's
   (``ofxhOpenGLContext.h``). The pool lists the renderers and the devices of
   the Preferences, and gives a frame render its context and an instance its
-  OpenGL render; see the "GPU rendering contexts" section of
-  :ref:`maint-rendering`.
+  OpenGL render; see :ref:`maint-gpu-contexts`.
 
 The Python API
 --------------
