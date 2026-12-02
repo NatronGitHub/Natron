@@ -74,6 +74,19 @@ look at the rendered files in the Viewer.
 See :ref:`fr.inria.built-in.Write` for all the parameters of the Write node,
 and :doc:`thenodes-image-write` for an overview.
 
+.. _render-failures:
+
+When a render fails
+~~~~~~~~~~~~~~~~~~~
+
+Since Natron 2.6, a render fails when a node that it needs reports an error,
+instead of writing black frames. The most common case is a Read node whose
+file is missing: its **On Missing Frame** parameter is **Error** by default.
+The task is then marked *Failed* in the Progress panel. Look for the node that
+shows an error in the Node Graph, or in **Display > Show Project Errors
+Log...**, and fix it, or set **On Missing Frame** to **Black** if black frames
+are what you want.
+
 
 The Render menu
 ---------------
@@ -168,6 +181,16 @@ Write node named ``Write1`` from frame 1 to frame 100::
   (`issue #1263 <https://github.com/NatronGitHub/Natron/issues/1263>`_).
 - ``-s`` writes the ``-stats.txt`` render statistics described above. It
   does not work when writing video files.
+
+``NatronRenderer`` also opens projects saved as Python scripts (``.py``,
+see :ref:`pythonProjects`).
+
+``NatronRenderer`` exits with status 0 when everything was rendered, and with
+status 1 when the project cannot be loaded, when a Python script fails, or
+when the render of a Write node fails, for example because a node upstream is
+in error (see `When a render fails`_) or the output file cannot be written.
+Render farms can use this status to detect failed jobs. See
+:ref:`cl-exit-status` in the Developers Guide.
 
 Since the frames to render are given on the command line, a render farm can
 split a shot into chunks of frames and render each chunk on a different

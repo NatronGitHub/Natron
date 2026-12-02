@@ -5,7 +5,30 @@ Using the file browser
 ======================
 
 The file browser opens when you click the folder button of a file parameter,
-for example the *File* parameter of a Read or Write node.
+for example the *File* parameter of a Read or Write node, and for **File >
+Open Project...** and **File > Save Project As..**.
+
+Opening and saving projects
+---------------------------
+
+*Open Project...* shows the three kinds of project files: ``.ntp`` files
+(binary or text) and ``.py`` projects saved as Python scripts. *Save Project
+As..* has a *File format* menu: *Binary*, *Text (Natron 2.5 compatible)* or
+*Python script*. It starts with the format of the project, or, for a new
+project, with the one set by the *Save projects as binary by default*
+preference. The extension of the chosen format (``.ntp`` or ``.py``) is added
+to the file name. See :doc:`compositing-projects-saving` for the formats.
+
+Typing a file name
+------------------
+
+- A file name typed without a folder goes in the folder shown by the dialog.
+- Typing the name of a subfolder, then :kbd:`Return`, opens that subfolder. A
+  folder typed with a project path, such as ``[Project]/plates``, also works.
+- In a save dialog, the extension selected in the dialog is added, unless the
+  name already ends with it: ``comp.v003`` gives ``comp.v003.ntp``.
+- A dialog that has no folder to remember yet (for example the first time
+  after installing Natron) opens in your home folder.
 
 Relative paths
 --------------

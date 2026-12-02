@@ -21,7 +21,8 @@ File menu
 New Project
   Start a new, empty project.
 Open Project...
-  Open a ``.ntp`` project file. A project file describes the node graph: it
+  Open a project file: a ``.ntp`` file (binary or text), or a ``.py`` project
+  saved as a Python script. A project file describes the node graph: it
   contains no image data, only the instructions to process the images.
 Open Recent
   Open one of the recently opened project files.
@@ -73,7 +74,8 @@ Project files are saved in one of three formats:
 
 A project keeps its format when it is saved: choose another one with *Save
 Project As..*. The *Save projects as binary by default* preference (General
-tab) gives the format of new projects.
+tab) gives the format of new projects. Auto-saves are always binary. See
+:doc:`compositing-projects-saving` for which format to choose.
 
 To convert projects without opening them, for example many of them in a
 script, use the ``natron_convert_project`` Python module, which is installed

@@ -8,6 +8,7 @@ Managing Projects
    :maxdepth: 2
 
    compositing-projects-setup
+   compositing-projects-saving
    compositing-projects-proxy
    compositing-projects-readers
    compositing-projects-render
