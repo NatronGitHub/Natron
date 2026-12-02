@@ -2,9 +2,9 @@
 
 # Install expat
 # see http://www.linuxfromscratch.org/lfs/view/development/chapter08/expat.html
-EXPAT_VERSION=2.10.0
+EXPAT_VERSION=2.11.0
 EXPAT_TAR="expat-${EXPAT_VERSION}.tar.xz"
-EXPAT_SHA256=c624ba2998fc65df1163a49641ff3f9ab73138b11641d92c86bee0fb01b1bc7f
+EXPAT_SHA256=61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa
 EXPAT_TAG="R_${EXPAT_VERSION//./_}"
 EXPAT_SITE="https://github.com/libexpat/libexpat/releases/download/${EXPAT_TAG}"
 if download_step; then
