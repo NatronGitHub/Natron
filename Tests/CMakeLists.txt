@@ -57,6 +57,7 @@ set(Tests_SOURCES
     NaNGuards_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeGroup_Test.cpp
+    NodeInputs_Test.cpp
     NodePresets_Test.cpp
     NodePreview_Test.cpp
     NodeTreeHash_Test.cpp
