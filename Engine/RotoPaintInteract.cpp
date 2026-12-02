@@ -27,6 +27,7 @@
 #include "RotoPaintInteract.h"
 
 #include <limits>
+#include <set>
 
 #include <QLineF>
 
@@ -61,7 +62,6 @@ RotoPaintInteract::RotoPaintInteract(RotoPaintPrivate* p)
     : p(p)
     , selectedItems()
     , selectedCps()
-    , selectedCpsBbox()
     , showCpsBbox(false)
     , transformMode()
     , builtBezier()
@@ -510,8 +510,6 @@ RotoPaintInteract::clearCPSSelection()
     selectedCps.clear();
     showCpsBbox = false;
     transformMode = eSelectedCpsTransformModeTranslateAndScale;
-    selectedCpsBbox.setTopLeft( QPointF(0, 0) );
-    selectedCpsBbox.setTopRight( QPointF(0, 0) );
 }
 
 void
@@ -542,38 +540,34 @@ RotoPaintInteract::removeItemFromSelection(const RotoDrawableItemPtr& b)
     return false;
 }
 
+// Extends the box (l, b, r, t) to a control point and its tangents, where the viewer shows them: with the transform
+// of their shape (#178)
 static void
 handleControlPointMaximum(double time,
                           const BezierCP & p,
+                          const Transform::Matrix3x3& transform,
                           double* l,
                           double *b,
                           double *r,
                           double *t)
 {
-    double x, y, xLeft, yLeft, xRight, yRight;
+    Transform::Point3D points[3];
 
-    p.getPositionAtTime(true, time, ViewIdx(0), &x, &y);
-    p.getLeftBezierPointAtTime(true, time, ViewIdx(0), &xLeft, &yLeft);
-    p.getRightBezierPointAtTime(true, time,  ViewIdx(0), &xRight, &yRight);
-
-    *r = std::max(x, *r);
-    *l = std::min(x, *l);
-
-    *r = std::max(xLeft, *r);
-    *l = std::min(xLeft, *l);
-
-    *r = std::max(xRight, *r);
-    *l = std::min(xRight, *l);
-
-    *t = std::max(y, *t);
-    *b = std::min(y, *b);
-
-    *t = std::max(yLeft, *t);
-    *b = std::min(yLeft, *b);
-
-
-    *t = std::max(yRight, *t);
-    *b = std::min(yRight, *b);
+    p.getPositionAtTime(true, time, ViewIdx(0), &points[0].x, &points[0].y);
+    p.getLeftBezierPointAtTime(true, time, ViewIdx(0), &points[1].x, &points[1].y);
+    p.getRightBezierPointAtTime(true, time,  ViewIdx(0), &points[2].x, &points[2].y);
+    for (Transform::Point3D& point : points) {
+        point.z = 1.;
+        double x, y;
+        // a point that the transform sends to the line at infinity is not shown
+        if ( !Transform::toEuclidean(Transform::matApply(transform, point), &x, &y) ) {
+            continue;
+        }
+        *l = std::min(x, *l);
+        *r = std::max(x, *r);
+        *b = std::min(y, *b);
+        *t = std::max(y, *t);
+    }
 }
 
 bool
@@ -682,8 +676,6 @@ RotoPaintInteract::onRoleChangedInternal(const KnobGroupPtr& roleGroup)
     selectedCps.clear();
     showCpsBbox = false;
     transformMode = eSelectedCpsTransformModeTranslateAndScale;
-    selectedCpsBbox.setTopLeft( QPointF(0, 0) );
-    selectedCpsBbox.setTopRight( QPointF(0, 0) );
 
 
     // Roto action bar
@@ -862,34 +854,59 @@ RotoPaintInteract::setCurrentTool(const KnobButtonPtr& tool)
 void
 RotoPaintInteract::computeSelectedCpsBBOX()
 {
-    NodePtr n = p->publicInterface->getNode();
-
-    if ( !n || !n->isActivated() ) {
-        return;
-    }
-
-    double time = p->publicInterface->getCurrentTime();
-
-    double l = std::numeric_limits<int>::max(), r = std::numeric_limits<int>::min();
-    double b = std::numeric_limits<int>::max(), t = std::numeric_limits<int>::min();
-    for (SelectedCPs::iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
-        handleControlPointMaximum(time, *(it->first), &l, &b, &r, &t);
-        if (it->second) {
-            handleControlPointMaximum(time, *(it->second), &l, &b, &r, &t);
-        }
-    }
-    selectedCpsBbox.setCoords(l, t, r, b);
-    if (selectedCps.size() > 1) {
-        showCpsBbox = true;
-    } else {
-        showCpsBbox = false;
+    showCpsBbox = (selectedCps.size() > 1);
+    if (selectedCpsBboxCache) {
+        selectedCpsBboxCache = computeSelectedCpsBBoxNow();
     }
 }
 
-QPointF
-RotoPaintInteract::getSelectedCpsBBOXCenter()
+QRectF
+RotoPaintInteract::getSelectedCpsBBox() const
 {
-    return selectedCpsBbox.center();
+    return selectedCpsBboxCache ? *selectedCpsBboxCache : computeSelectedCpsBBoxNow();
+}
+
+QRectF
+RotoPaintInteract::computeSelectedCpsBBoxNow() const
+{
+    NodePtr n = p->publicInterface->getNode();
+
+    if ( !n || !n->isActivated() || selectedCps.empty() ) {
+        return QRectF();
+    }
+
+    const double time = p->publicInterface->getCurrentTime();
+    double l = std::numeric_limits<int>::max(), r = std::numeric_limits<int>::min();
+    double b = std::numeric_limits<int>::max(), t = std::numeric_limits<int>::min();
+    // the transform of the shape is read every time, so that the box follows its changes (#178)
+    BezierPtr bezier;
+    Transform::Matrix3x3 transform;
+    for (SelectedCPs::const_iterator it = selectedCps.begin(); it != selectedCps.end(); ++it) {
+        BezierPtr pointBezier = it->first->getBezier();
+        if (!pointBezier) {
+            // a point of a shape that was removed (see RotoPaint::onSelectionChanged())
+            continue;
+        }
+        if (pointBezier != bezier) {
+            bezier = pointBezier;
+            bezier->getTransformAtTime(time, &transform);
+        }
+        handleControlPointMaximum(time, *(it->first), transform, &l, &b, &r, &t);
+        if (it->second) {
+            handleControlPointMaximum(time, *(it->second), transform, &l, &b, &r, &t);
+        }
+    }
+    QRectF bbox;
+    // top() is the largest y
+    bbox.setCoords(l, t, r, b);
+
+    return bbox;
+}
+
+QPointF
+RotoPaintInteract::getSelectedCpsBBOXCenter() const
+{
+    return getSelectedCpsBBox().center();
 }
 
 bool
@@ -918,8 +935,8 @@ RotoPaintInteract::getSelectedCpsBBoxWithMargin() const
     const double marginX = kSelectedCpsBboxMargin * pixelScale.first;
     const double marginY = kSelectedCpsBboxMargin * pixelScale.second;
 
-    // top() is the largest y (see computeSelectedCpsBBOX())
-    return selectedCpsBbox.adjusted(-marginX, marginY, marginX, -marginY);
+    // top() is the largest y (see getSelectedCpsBBox())
+    return getSelectedCpsBBox().adjusted(-marginX, marginY, marginX, -marginY);
 }
 
 void
@@ -945,7 +962,40 @@ RotoPaintInteract::handleBezierSelection(const BezierPtr & curve)
         RotoContextPtr ctx = p->publicInterface->getNode()->getRotoContext();
         assert(ctx);
         ctx->select(curve, RotoItem::eSelectionReasonOverlayInteract);
+        if (!shiftDown) {
+            // the points of the shapes that were deselected, and their box
+            deselectPointsOfUnselectedShapes();
+        }
     }
+}
+
+void
+RotoPaintInteract::deselectPointsOfUnselectedShapes()
+{
+    // matched against the points of the selected shapes, as a point of a removed shape has no shape
+    std::set<const BezierCP*> points;
+
+    for (SelectedItems::const_iterator it = selectedItems.begin(); it != selectedItems.end(); ++it) {
+        const Bezier* isBezier = dynamic_cast<const Bezier*>( it->get() );
+        if (isBezier) {
+            const std::list<BezierCPPtr>& cps = isBezier->getControlPoints();
+            const std::list<BezierCPPtr>& fps = isBezier->getFeatherPoints();
+            for (std::list<BezierCPPtr>::const_iterator cp = cps.begin(); cp != cps.end(); ++cp) {
+                points.insert( cp->get() );
+            }
+            for (std::list<BezierCPPtr>::const_iterator fp = fps.begin(); fp != fps.end(); ++fp) {
+                points.insert( fp->get() );
+            }
+        }
+    }
+    for (SelectedCPs::iterator it = selectedCps.begin(); it != selectedCps.end(); ) {
+        if ( points.count( it->first.get() ) ) {
+            ++it;
+        } else {
+            it = selectedCps.erase(it);
+        }
+    }
+    computeSelectedCpsBBOX();
 }
 
 void

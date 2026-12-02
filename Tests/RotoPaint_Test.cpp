@@ -34,6 +34,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <list>
 #include <memory>
@@ -371,6 +372,10 @@ protected:
         EXPECT_NEAR(x, shown.x(), 1e-9) << "x of point " << index;
         EXPECT_NEAR(y, shown.y(), 1e-9) << "y of point " << index;
     }
+
+    // Checks that the box of the selected points 0 and 2 of square is where the viewer shows them, and that its
+    // crosshair and its handles move and scale them there
+    void checkSelectedPointsBox(const BezierPtr& square);
 
     // Selects the control points shown at these positions, by clicking them (with Shift after the first one)
     void selectPoints(const std::vector<QPointF>& points)
@@ -965,6 +970,17 @@ TEST_F(RotoPaintOverlayTest, StickyBoxDoesNotHideTheCurvesOfOtherShapes)
     expectShownAt(inner, 2, 220., 230.);
     expectShownAt(square, 0, 100., 100.);
     expectShownAt(square, 2, 300., 300.);
+
+    // selecting the inner square deselected the points of the square: their box is gone, a drag inside it moves
+    // nothing (issue 178: the box stayed, around points that were no longer selected)
+    const QPointF inside(150., 150.);
+    const QPointF moved(150., 170.);
+    bool used = ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), inside, inside, 1., 0., ePenTypeLMB, KeyboardModifiers());
+    used = ( (*_effect).*OverlayActions::penMotion() )(kTime, RenderScale(), ViewIdx(0), moved, moved, 1., 0., KeyboardModifiers()) || used;
+    Q_UNUSED(used);
+    penUp( moved.x(), moved.y() );
+    expectShownAt(square, 0, 100., 100.);
+    expectShownAt(square, 2, 300., 300.);
 }
 
 // With Sticky Bounding Box, a click inside the box on the curve of the selected points drags them, not the whole
@@ -985,4 +1001,158 @@ TEST_F(RotoPaintOverlayTest, StickyBoxComesBeforeTheCurveOfTheSelectedPoints)
     expectShownAt(square, 1, 300., 100.);
     expectShownAt(square, 2, 300., 310.);
     expectShownAt(square, 3, 100., 300.);
+}
+
+void
+RotoPaintOverlayTest::checkSelectedPointsBox(const BezierPtr& square)
+{
+    // the box of the selected points 0 and 2, where they are shown
+    const QPointF p0 = shownPoint(square, 0);
+    const QPointF p1 = shownPoint(square, 1);
+    const QPointF p2 = shownPoint(square, 2);
+    const double left = std::min( p0.x(), p2.x() );
+    const double right = std::max( p0.x(), p2.x() );
+    const double centerX = ( left + right ) / 2.;
+    const double centerY = ( p0.y() + p2.y() ) / 2.;
+
+    // dragging its crosshair moves them by the drag
+    drag(centerX, centerY, centerX + 30., centerY);
+    expectShownAt(square, 0, p0.x() + 30., p0.y());
+    expectShownAt(square, 2, p2.x() + 30., p2.y());
+    expectShownAt(square, 1, p1.x(), p1.y()); // not selected
+
+    // dragging the middle of its right side (plus the margin) twice as far from its centre scales them by 2
+    // horizontally around it, where they are shown
+    const double center = centerX + 30.;
+    const double handle = right + 30. + 10.;
+    drag(handle, centerY, center + 2. * (handle - center), centerY);
+    expectShownAt(square, 0, center + 2. * (p0.x() + 30. - center), p0.y());
+    expectShownAt(square, 2, center + 2. * (p2.x() + 30. - center), p2.y());
+    expectShownAt(square, 1, p1.x(), p1.y());
+}
+
+// The box of the selected points of a transformed shape is where the viewer shows them, and its handles transform
+// them there: the box stayed where the points were before the shape's transform, and scaling it scaled the points
+// around a center in the shape's own coordinates (issue 178).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxFollowsTheShapeTransform)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("translate") );
+    ASSERT_TRUE( bool(translate) );
+    translate->setValues(100., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    expectShownAt(square, 0, 200., 150.);
+
+    selectPoints({ shownPoint(square, 0), shownPoint(square, 2) });
+    checkSelectedPointsBox(square);
+}
+
+// The box follows a change of the transform made while the points are selected, in the Transform tab of the node,
+// to which the selected shapes are linked: it stayed where the shape was when the points were selected (issue 178).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxFollowsTheTransformTab)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 300.) });
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( _node->getKnobByName("translate") );
+    ASSERT_TRUE( bool(translate) );
+    translate->setValues(100., 50., ViewSpec::all(), eValueChangedReasonUserEdited);
+    expectShownAt(square, 0, 200., 150.);
+    checkSelectedPointsBox(square);
+}
+
+// The same with a change made from Python (issue 178).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxFollowsATransformSetFromPython)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    selectPoints({ QPointF(100., 100.), QPointF(300., 300.) });
+    const std::string script = _app->getAppIDString() + "." + _node->getFullyQualifiedName() +
+                               ".getParam('translate').set(100., 50.)\n";
+    std::string error, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    expectShownAt(square, 0, 200., 150.);
+    checkSelectedPointsBox(square);
+}
+
+// With a rotation of 90 degrees, scaling the box horizontally changes the shape's y: the box's axes are the shown
+// ones (issue 178).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxOfARotatedShape)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("center") );
+    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("rotate") );
+    ASSERT_TRUE(center && rotate);
+    center->setValues(200., 200., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    rotate->setValue(90.);
+    // the points turned by a quarter turn around (200, 200)
+    const QPointF bottomLeft = shownPoint(square, 0);
+    EXPECT_NEAR(200., std::abs( bottomLeft.x() - 200. ) + std::abs( bottomLeft.y() - 200. ), 1e-9);
+    EXPECT_GT(std::abs( bottomLeft.x() - 100. ) + std::abs( bottomLeft.y() - 100. ), 1.) << "the shape did not turn";
+
+    selectPoints({ shownPoint(square, 0), shownPoint(square, 2) });
+    checkSelectedPointsBox(square);
+}
+
+// The same with a shape scaled by 2 horizontally (issue 178).
+TEST_F(RotoPaintOverlayTest, SelectedPointsBoxOfAScaledShape)
+{
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    BezierPtr square = makeSquare();
+    ASSERT_TRUE( bool(square) );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("center") );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( square->getKnobByName("scale") );
+    ASSERT_TRUE(center && scale);
+    center->setValues(200., 200., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    KnobBoolPtr uniform = std::dynamic_pointer_cast<KnobBool>( square->getKnobByName("uniform") );
+    ASSERT_TRUE( bool(uniform) );
+    uniform->setValue(false);
+    scale->setValues(2., 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    expectShownAt(square, 0, 0., 100.);
+    expectShownAt(square, 2, 400., 300.);
+
+    selectPoints({ shownPoint(square, 0), shownPoint(square, 2) });
+    checkSelectedPointsBox(square);
+}
+
+// A shape with selected points removed from Python, e.g. by layer.removeItem(), deselects its points: the box of the
+// selected points, which reads their shapes every time it is drawn or picked, would read a shape that is gone
+// (issue 178).
+TEST_F(RotoPaintOverlayTest, RemovingAShapeFromPythonDeselectsItsPoints)
+{
+    typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Roto PyRotoContext;
+    typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Layer PyLayer;
+    typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::BezierCurve PyBezierCurve;
+    selectTool(kRotoUIParamSelectionToolButton, kRotoUIParamSelectAllToolButtonAction);
+    PyRotoContext roto(_context);
+    std::unique_ptr<PyBezierCurve> curve( roto.createRectangle(100., 100., 200., kTime) );
+    ASSERT_TRUE( bool(curve) );
+    QPointF first, third;
+    RotoLayerPtr layer;
+    {
+        BezierPtr bezier = std::dynamic_pointer_cast<Bezier>( curve->getInternalItem() );
+        ASSERT_TRUE( bool(bezier) );
+        layer = bezier->getParentLayer();
+        first = shownPoint(bezier, 0);
+        third = shownPoint(bezier, 2);
+    }
+    ASSERT_TRUE( bool(layer) );
+    _context->clearSelection(RotoItem::eSelectionReasonOther);
+    selectPoints({ first, third });
+    const QPointF center( ( first.x() + third.x() ) / 2., ( first.y() + third.y() ) / 2. );
+
+    PyLayer(layer).removeItem( curve.get() );
+    curve.reset();
+
+    // no box is left: moving over its crosshair and clicking there do nothing
+    const bool redraw = ( (*_effect).*OverlayActions::penMotion() )(kTime, RenderScale(), ViewIdx(0), center, center, 1., 0., KeyboardModifiers());
+    Q_UNUSED(redraw);
+    EXPECT_FALSE( ( (*_effect).*OverlayActions::penDown() )(kTime, RenderScale(), ViewIdx(0), center, center, 1., 0., ePenTypeLMB, KeyboardModifiers()) )
+        << "the box of the removed shape's points is still there";
+    penUp( center.x(), center.y() );
 }
