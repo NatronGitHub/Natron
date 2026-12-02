@@ -323,8 +323,10 @@ pinned in ``.git-hooks/pre-commit``::
     astyle -p -H -f -j -z2 -c -k3 -U -A8
 
 The hook runs on every staged ``.c``/``.cpp``/``.h`` file under ``Global/``,
-``Engine/``, ``Gui/``, ``Readers/`` and ``Writers/`` and **rejects the commit**
-if the file is not already formatted. Install it once per clone::
+``Engine/``, ``Gui/``, ``App/``, ``Renderer/``, ``PythonBin/`` and ``Tests/``
+(not the bundled ``libs/``, nor the generated glad loaders in ``Global/``) and
+**rejects the commit** if the file is not already formatted. Install it once
+per clone::
 
     cd Natron
     mkdir -p .git/hooks
