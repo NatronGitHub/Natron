@@ -65,6 +65,7 @@
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/ProjectGui.h"
+#include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
@@ -368,8 +369,8 @@ Gui::maximize(TabWidget* what)
 
             bool hasProperties = false;
             for (int i = 0; i < (*it)->count(); ++i) {
-                QString tabName = (*it)->tabAt(i)->getWidget()->objectName();
-                if ( tabName == QString::fromUtf8(kPropertiesBinName) ) {
+                // the Properties bin itself: its object name is "PropertiesBin", its script name kPropertiesBinName
+                if ( (*it)->tabAt(i)->getWidget() == _imp->_propertiesBin ) {
                     hasProperties = true;
                     break;
                 }
