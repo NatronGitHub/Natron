@@ -308,6 +308,15 @@ property for all its widgets), the tab script name (e.g. ``Viewer1``) for a view
 ``PropertiesBin``, and ``nodeCreationDialog`` (with its ``NodeCreationDialogLineEdit``) for the node
 creation dialog.
 
+The tests of the panes and windows use the helpers of ``Tests/gui/natronpanes.py``: the panes and their
+tabs, the header buttons and the menu of a pane (``pane_menu(name, "Split vertical")``), tab drags,
+the menu bar, a file dialog answer that types a path, and the description of the layout.
+
+A widget that Natron deletes with ``QObject::deleteLater()`` (e.g. a closed pane) stays alive until
+the test ends: the test runs from one event of the event loop, and :func:`NatronGuiTest.waitIdle`
+does not delete it. Call ``QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)`` first
+(``process_deferred_deletes()`` in ``natronpanes.py``) to check that it was deleted.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

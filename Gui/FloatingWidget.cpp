@@ -28,6 +28,7 @@
 #include <cassert>
 #include <algorithm> // min, max
 #include <stdexcept>
+#include <vector>
 
 #include <QSize>
 #include <QHBoxLayout>
@@ -36,6 +37,8 @@
 #include <QScreen>
 
 #include <QScrollArea>
+#include <QPointer>
+
 #include "Engine/Project.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
@@ -77,22 +80,39 @@ FloatingWidget::onProjectNameChanged(const QString& filePath,
     setWindowFilePath(filePath);
 }
 
+// Appends the panes of w, a TabWidget or a Splitter of them, to panes.
 static void
-closeWidgetRecursively(QWidget* w)
+getPanesRecursively(QWidget* w,
+                    std::vector<QPointer<TabWidget> >* panes)
 {
-    Splitter* isSplitter = dynamic_cast<Splitter*>(w);
     TabWidget* isTab = dynamic_cast<TabWidget*>(w);
 
-    if (!isSplitter && !isTab) {
+    if (isTab) {
+        panes->push_back(isTab);
+
         return;
     }
-
-    if (isTab) {
-        isTab->closePane();
-    } else {
-        assert(isSplitter);
+    Splitter* isSplitter = dynamic_cast<Splitter*>(w);
+    if (isSplitter) {
         for (int i = 0; i < isSplitter->count(); ++i) {
-            closeWidgetRecursively( isSplitter->widget(i) );
+            getPanesRecursively(isSplitter->widget(i), panes);
+        }
+    }
+}
+
+// Closes every pane of w, a TabWidget or a Splitter of them.
+// The panes are listed first: TabWidget::closePane() moves the other side of its split out of the splitter (it
+// becomes the embedded widget of the window), so walking the splitters while closing missed the panes after the
+// first one, which stayed registered and hidden, with their tabs (#2086).
+static void
+closePanes(QWidget* w)
+{
+    std::vector<QPointer<TabWidget> > panes;
+
+    getPanesRecursively(w, &panes);
+    for (std::vector<QPointer<TabWidget> >::const_iterator it = panes.begin(); it != panes.end(); ++it) {
+        if (*it) {
+            (*it)->closePane();
         }
     }
 }
@@ -100,7 +120,7 @@ closeWidgetRecursively(QWidget* w)
 FloatingWidget::~FloatingWidget()
 {
     if (_embeddedWidget) {
-        closeWidgetRecursively(_embeddedWidget);
+        closePanes(_embeddedWidget);
     }
 }
 
@@ -162,7 +182,7 @@ FloatingWidget::closeEvent(QCloseEvent* e)
 {
     Q_EMIT closed();
 
-    closeWidgetRecursively(_embeddedWidget);
+    closePanes(_embeddedWidget);
     removeEmbeddedWidget();
     _gui->unregisterFloatingWindow(this);
     QWidget::closeEvent(e);
