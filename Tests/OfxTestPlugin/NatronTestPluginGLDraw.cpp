@@ -29,6 +29,8 @@
 // - net.natron.test.GLDrawXY: the same with a two-component (XY) output, which HostSupport can't give as an
 //   OpenGL texture: Natron renders it on the CPU (zeros);
 // - net.natron.test.GLDrawNeeded: GLDraw with kOfxImageEffectPropOpenGLRenderSupported "needed" (its CPU render fails);
+// - net.natron.test.GLDrawMasked: GLDraw with the host's masking (kNatronOfxImageEffectPropHostMasking): Natron adds a
+//   Mask input, with its "maskChannel_Mask" menu, and blends Source and the render with the mask (#2196);
 // - net.natron.test.TileFetcher: a CPU filter rendered in tiles in parallel (kOfxImageEffectRenderFullySafe, host
 //   frame threading), which asks for no region of Source in getRegionsOfInterest and fetches the render window of
 //   Source in its render action, so that the tiles render Source (#1927). It counts its renders ("TileFetcher.renders")
@@ -36,8 +38,8 @@
 // - net.natron.test.ThreadFetcher: a CPU filter without tiles whose render calls multiThread() with 2 threads
 //   (#2131): it counts multiThreadNumCPUs() ("ThreadFetcher.numCPUs"), the threadMax its thread functions get
 //   ("ThreadFetcher.nThreads") and their calls ("ThreadFetcher.calls"); output = Source.
-// Counters ("<label>.*", the label is GLDraw or GLDrawXY): glRenders, cpuRenders, attach, detach, and textureFailed
-// (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
+// Counters ("<label>.*", the label is GLDraw, GLDrawXY, GLDrawNeeded or GLDrawMasked): glRenders, cpuRenders, attach,
+// detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
 
 #include <cstring>
 #include <mutex>
@@ -461,15 +463,25 @@ threadFetcherMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+// what distinguishes the GLDraw plug-ins
+struct GLDrawVariant
+{
+    std::string label;                          // of the plug-in, and the prefix of its counters
+    bool xy = false;                            // a two-component (XY) output
+    const char* openGLRenderSupported = "true"; // kOfxImageEffectPropOpenGLRenderSupported
+    bool hostMasking = false;                   // kNatronOfxImageEffectPropHostMasking
+};
+
 OfxStatus
 pluginMain(const char* action,
            OfxImageEffectHandle effect,
            OfxPropertySetHandle inArgs,
            OfxPropertySetHandle outArgs,
-           const std::string& label,
-           bool xy,
-           const char* openGLRenderSupported = "true")
+           const GLDrawVariant& variant)
 {
+    const std::string& label = variant.label;
+    const bool xy = variant.xy;
+    const char* const openGLRenderSupported = variant.openGLRenderSupported;
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         return loadSuites();
     }
@@ -487,6 +499,9 @@ pluginMain(const char* action,
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 1);
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, gGLSuite ? openGLRenderSupported : "false");
+        if (variant.hostMasking) {
+            gPropSuite->propSetInt(props, kNatronOfxImageEffectPropHostMasking, 0, 1);
+        }
 
         return kOfxStatOK;
     }
@@ -562,7 +577,9 @@ glDrawMain(const char* action,
            OfxPropertySetHandle inArgs,
            OfxPropertySetHandle outArgs)
 {
-    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDraw", false);
+    static const GLDrawVariant variant{ "GLDraw" };
+
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, variant);
 }
 
 OfxStatus
@@ -571,7 +588,9 @@ glDrawXYMain(const char* action,
              OfxPropertySetHandle inArgs,
              OfxPropertySetHandle outArgs)
 {
-    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDrawXY", true);
+    static const GLDrawVariant variant{ "GLDrawXY", true };
+
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, variant);
 }
 
 OfxStatus
@@ -580,7 +599,20 @@ glDrawNeededMain(const char* action,
                  OfxPropertySetHandle inArgs,
                  OfxPropertySetHandle outArgs)
 {
-    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, "GLDrawNeeded", false, "needed");
+    static const GLDrawVariant variant{ "GLDrawNeeded", false, "needed" };
+
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, variant);
+}
+
+OfxStatus
+glDrawMaskedMain(const char* action,
+                 const void* handle,
+                 OfxPropertySetHandle inArgs,
+                 OfxPropertySetHandle outArgs)
+{
+    static const GLDrawVariant variant{ "GLDrawMasked", false, "true", true };
+
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, variant);
 }
 
 void
@@ -595,10 +627,11 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawNeeded", 1, 0, setHost, glDrawNeededMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.TileFetcher", 1, 0, setHost, tileFetcherMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ThreadFetcher", 1, 0, setHost, threadFetcherMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GLDrawMasked", 1, 0, setHost, glDrawMaskedMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
     NatronTestPluginRegistrar(&gPlugins[2]), NatronTestPluginRegistrar(&gPlugins[3]),
-    NatronTestPluginRegistrar(&gPlugins[4]),
+    NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
 };
 } // anonymous namespace
