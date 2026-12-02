@@ -224,6 +224,8 @@ Rendered images are kept in the caches owned by ``AppManager`` (node images,
 ``DiskCache`` node images and Viewer textures), under a hash that changes
 whenever a parameter or an input changes. See :ref:`maint-cache`.
 
+.. _maint-gpu-contexts:
+
 GPU rendering contexts
 ----------------------
 

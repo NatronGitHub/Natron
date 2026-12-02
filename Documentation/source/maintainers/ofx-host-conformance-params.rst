@@ -3,8 +3,9 @@
 OFX host conformance: parameters
 ================================
 
-This page is part of the :ref:`OpenFX 1.5.1 host conformance audit <ofx-host-conformance>`.
-It covers parameters and the parameter suites.
+This page is part of the :ref:`OpenFX 1.5.1 host conformance <ofx-host-conformance>` pages.
+It covers parameters and the parameter suites, in Natron RB-2.6 at commit 01c7767d1 with
+HostSupport at commit c7ffe369.
 
 **Spec scope.** The headers ``ofxParam.h`` and ``ofxParametricParam.h``, and the Reference page
 ``ofxParameter.rst`` (the suite reference pages ``ofxParametersSuiteReference.rst`` and
@@ -21,9 +22,9 @@ in ``libs/OpenFX/HostSupport/src/``. Other Natron files are named without their 
 (``Engine/`` or ``Gui/``).
 
 The table rows have their own identifiers (H, T, P, S, L, R); the problems at the end of the page
-are numbered "Problem 1" to "Problem 20", and the verdict column refers to them as "problem N".
+are numbered "Problem 1" to "Problem 8", and the verdict column refers to them as "problem N".
 
-Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but contradicts the spec); **PARTIAL** (partly implemented, or only in some cases); **N/A** (does not apply to Natron); **NEXT** (seen, but out of scope of this audit). The level column gives the strength of the spec statement (MUST, SHOULD, MAY) or DEFAULT for a default value. Spec references link to the upstream ``OFX_Release_1.5.1`` tag. Code references are plain paths with line numbers at the audited commits (Natron RB-2.6 at 7dea437a6, HostSupport at 93c21ed7); they are not updated when the code moves. Each row or problem that is not OK links to the issue that tracks it; items marked **deliberate, won't fix** are known deviations that Natron keeps on purpose.
+Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but contradicts the spec); **PARTIAL** (partly implemented, or only in some cases); **N/A** (does not apply to Natron); **NEXT** (seen, but out of scope of these pages). The level column gives the strength of the spec statement (MUST, SHOULD, MAY) or DEFAULT for a default value. Spec references link to the upstream ``OFX_Release_1.5.1`` tag. Code references are plain paths. Where they give line numbers, these are those of Natron 7dea437a6 and HostSupport 93c21ed7, and they are not updated when the code moves; references by function name are those of 01c7767d1 and c7ffe369. Items marked **deliberate, won't fix** are known deviations that Natron keeps on purpose.
 
 Table 1: ofxParam.h, host properties
 ------------------------------------
@@ -41,10 +42,8 @@ Table 1: ofxParam.h, host properties
    * - H1
      - `ofxParam.h:98-104 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L98-L104>`__ ``kOfxParamHostPropSupportsCustomAnimation`` host, ro, 0/1
      - DEFAULT
-     - OfxHost.cpp:303 sets ``KnobString::canAnimateStatic()`` = 1 (KnobTypes.h:760). The interpolation callback is passed the wrong handle and its status is ignored (see P3), so animated custom params get "" between keys
-     - PARTIAL
-
-       Issue: `#1370 <https://github.com/NatronGitHub/Natron/issues/1370>`__
+     - OfxHost.cpp (``OfxHost::setProperties``) sets ``KnobString::canAnimateStatic()`` = 1. Between two keys, an animated custom param calls the plug-in's interpolation callback with the param set handle and checks its status (T15)
+     - OK
    * - H2
      - `ofxParam.h:106-112 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L106-L112>`__ SupportsStringAnimation
      - DEFAULT
@@ -88,7 +87,7 @@ Table 1: ofxParam.h, host properties
    * - H10
      - `ofxParam.h:694-702 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L694-L702>`__ SupportsStrChoice (1.5)
      - DEFAULT
-     - OfxHost.cpp sets it to 1 (``OfxStrChoiceInstance``, issue `#1101 <https://github.com/NatronGitHub/Natron/issues/1101>`__)
+     - OfxHost.cpp sets it to 1 (``OfxStrChoiceInstance``)
      - OK
    * - H11
      - `ofxParametricParam.h:88-96 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L88-L96>`__ SupportsParametricAnimation
@@ -112,18 +111,18 @@ Table 2: ofxParam.h, parameter types
    * - T1
      - `ofxParam.h:41-74 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L41-L74>`__ the 17 types + Parametric; `ofxParameter.rst:79-97 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L79-L97>`__
      - MUST (paramDefine)
-     - hP.cpp:218-237 type map; OIEI.cpp ``newParam`` builds a knob for every type (StrChoice since `#1101 <https://github.com/NatronGitHub/Natron/issues/1101>`__, Bytes since `#1102 <https://github.com/NatronGitHub/Natron/issues/1102>`__)
+     - hP.cpp:218-237 type map; OIEI.cpp ``newParam`` builds a knob for every type (StrChoice and Bytes included)
      - OK
    * - T2
      - `ofxParam.h:49 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L49>`__ StrChoice (1.5)
      - MAY
-     - SupportsStrChoice=1, so paramDefine accepts them; OIEI ``newParam`` makes an ``OfxStrChoiceInstance``: a ``KnobChoice`` whose entry IDs are the enums and labels the options (ChoiceParam in Python). paramGetValue/paramSetValue pass the enum (kOfxStatErrValue for another string; per-thread storage for the returned string), the default is the plug-in's enum or the first option. Issue `#1101 <https://github.com/NatronGitHub/Natron/issues/1101>`__
-     - OK (fixed by `#1101 <https://github.com/NatronGitHub/Natron/issues/1101>`__)
+     - SupportsStrChoice=1, so paramDefine accepts them; OIEI ``newParam`` makes an ``OfxStrChoiceInstance``: a ``KnobChoice`` whose entry IDs are the enums and labels the options (ChoiceParam in Python). paramGetValue/paramSetValue pass the enum (kOfxStatErrValue for another string; per-thread storage for the returned string), the default is the plug-in's enum or the first option
+     - OK
    * - T3
      - `ofxParam.h:67-85 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L67-L85>`__ Bytes + OfxBytes
      - MAY
-     - hP.cpp:2264-2272: ErrUnsupported unless ``kOfxHostSupportHostPropSupportsBytes``, which Natron doesn't set. The spec has no host property for it: the status is the only way for a plug-in to find out. Issue `#1102 <https://github.com/NatronGitHub/Natron/issues/1102>`__
-     - N/A
+     - Natron sets ``kOfxHostSupportHostPropSupportsBytes`` (``OfxHost::setProperties``), so paramDefine accepts Bytes params (hP.cpp ``paramDefineImpl``, which gives kOfxStatErrUnsupported to a host that doesn't set it: the spec has no host property for Bytes, so the status is the only way for a plug-in to find out). OIEI ``newParam`` makes an ``OfxBytesInstance``, held by a ``KnobBytes``: like a Custom param it has no user interface, and it doesn't animate (kOfxParamPropAnimates = 1 is ignored with a warning, OIEI.cpp ``warnIfAnimates``)
+     - OK
    * - T4
      - `ofxParameter.rst:120-124 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L120-L124>`__ multi-dim params are atomic, "this applies to keyframes as well"; X/Y/Z labels
      - SHOULD
@@ -152,13 +151,13 @@ Table 2: ofxParam.h, parameter types
    * - T9
      - `ofxParameter.rst:197-261 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L197-L261>`__, `ofxParam.h:630-666 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L630-L666>`__ ChoiceOrder (1.5): "If the host supports this property, it should sort the options... display in increasing order"; "To query whether a host supports this, a plugin should attempt to set the property and check the return status"
      - SHOULD
-     - HostSupport declares the property on Choice and StrChoice descriptors (hP.cpp:334,342), so setting it **succeeds**. Natron sorts the options by it (stable sort; no order, or not one value per option: the natural order) into ``KnobChoice``'s display order (``OfxChoiceInstance``, ``KnobChoice::getDisplayOrder_mt_safe()``), which the menus (cascading ones included: they show their items in the order they are added), the tooltip and the generated documentation use (Gui/KnobGuiChoice.cpp); changes on an instance are followed (notify hook). Options with negative values are shown ("some hosts may choose to hide" them). The value stays the option index, and projects restore by option string (T8). Issues `#1137 <https://github.com/NatronGitHub/Natron/issues/1137>`__, `#1106 <https://github.com/NatronGitHub/Natron/issues/1106>`__
-     - OK (fixed by `#1137 <https://github.com/NatronGitHub/Natron/issues/1137>`__)
+     - HostSupport declares the property on Choice and StrChoice descriptors (hP.cpp:334,342), so setting it **succeeds**. Natron sorts the options by it (stable sort; no order, or not one value per option: the natural order) into ``KnobChoice``'s display order (``OfxChoiceInstance``, ``KnobChoice::getDisplayOrder_mt_safe()``), which the menus (cascading ones included: they show their items in the order they are added), the tooltip and the generated documentation use (Gui/KnobGuiChoice.cpp); changes on an instance are followed (notify hook). Options with negative values are shown ("some hosts may choose to hide" them). The value stays the option index, and projects restore by option string (T8)
+     - OK
    * - T10
      - `ofxParameter.rst:264-309 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L264-L309>`__ StrChoice behaviour (store the enum, restore by enum, unknown enum → default)
      - SHOULD
      - The project saves the enum (the option string of the ``KnobChoice``, T8) and restores it by exact match (``KnobChoice::eOptionRestorationExactIDOrDefault``); an enum that is not found gives the default, which is the plug-in's (not the option index saved in the project). Options and enums changed on an instance keep the selected enum. ChoiceOrder: T9
-     - OK (fixed by `#1101 <https://github.com/NatronGitHub/Natron/issues/1101>`__)
+     - OK
    * - T11
      - `ofxParameter.rst:311-331 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L311-L331>`__, `ofxParameter.rst:798-847 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L798-L847>`__ String modes: SingleLine/MultiLine/FilePath/DirectoryPath/Label/RichText
      - DEFAULT
@@ -177,17 +176,13 @@ Table 2: ofxParam.h, parameter types
    * - T14
      - `ofxParameter.rst:363-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L363-L394>`__ Custom: no interface by default; "if they animate, the host's animation sheet should present a keyframe/curve representation"; "if the custom param sets kOfxParamPropInteractV1, this should be used by the host in any normal interface"
      - SHOULD
-     - OIEI.cpp:618-619 forces every Custom param secret and disabled, and OPI.cpp custom setSecret/setEnabled are no-ops (comment: "Always make custom parameters secret"). So a custom param with an InteractV1 is never shown, and an animated custom param shows no key representation
-     - PARTIAL
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - OIEI.cpp:762-763 forces every Custom param secret and disabled, and OPI.cpp custom setSecret/setEnabled are no-ops (comment: "Always make custom parameters secret"). So a custom param with an InteractV1 is never shown, and an animated custom param shows no key representation
+     - PARTIAL (problem 5)
    * - T15
      - `ofxParameter.rst:373-379 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L373-L379>`__, `ofxParameter.rst:787-796 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L787-L796>`__, `ofxParameter.rst:879-902 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L879-L902>`__ Custom interp callback: called with ``(OfxParamSetHandle instance, inArgs{Name,Time,CustomValue x2,InterpolationTime x2,InterpolationAmount}, outArgs{CustomValue})``
      - MUST (host calls it as typed)
-     - inArgs/outArgs are built correctly (StringAnimationManager.cpp:158-182). **The first argument is the param handle** (``(void*)getHandle()`` of the Param::Instance, OPI.cpp:4352), not the param set handle. The return status is ignored, and the result is read from outArgs, whose default is "" (StringAnimationManager.cpp:184-185)
-     - WRONG (P3)
-
-       Issue: `#1370 <https://github.com/NatronGitHub/Natron/issues/1370>`__
+     - inArgs/outArgs are built as specified (``StringAnimationManager::customInterpolation``). The first argument is the param set handle of the effect instance (``effectInstance()->getParamSetHandle()``, given in the ``OfxCustomInstance`` constructor). On an error status, or a C++ exception, the value of the previous key is used (``AnimatingKnobStringHelper::getStringFromCurve``, Knob.cpp), not outArgs' default ""
+     - OK
    * - T16
      - `ofxParameter.rst:401-408 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L401-L408>`__ PushButton: "if pressed, kOfxActionInstanceChanged... with kOfxChangeUserEdited"
      - MUST
@@ -225,17 +220,13 @@ Table 3: ofxParam.h, parameter properties
    * - P-Int2
      - `ofxParam.h:200-207 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L200-L207>`__ InteractSize double x2 "set by a host to indicate the current size of a custom interface" on the param **instance**
      - MUST (host sets)
-     - Natron writes the size (as int) to the *interact descriptor* (OfxOverlayInteract.cpp:382-387, from CustomParamInteract.cpp:162), never to the param instance, where it stays (0,0) (hP.cpp:462) Fixed: ``OfxParamOverlayInteract::setSize()`` also sets the double kOfxParamPropInteractSize of the parameter instance.
-     - OK (fixed by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - ``OfxParamOverlayInteract::setSize()`` (OfxOverlayInteract.cpp), called when the widget is resized (Gui/CustomParamInteract.cpp), sets the double kOfxParamPropInteractSize of the parameter instance, and the int one of the interact descriptor that the Support library reads
+     - OK
    * - P-Int3
      - `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__ InteractSizeAspect (default 1), MinimumSize (10,10), PreferedSize (10,10) on the **param descriptor**; "A host should attempt to set ... to be this size"
      - SHOULD
-     - Defaults OK (hP.cpp:463-465). Natron reads them from the *interact descriptor*, filled with its own defaults (OEI.cpp:769-771, OIEI.cpp:522-533), so values the plug-in set on the param descriptor are ignored (the Support library sets them on the interact descriptor, which hides this). Aspect is read with ``getIntProperty`` on a double property (CustomParamInteract.cpp:76), which returns 0, so the aspect is always ignored
-     - PARTIAL
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - Defaults OK (hP.cpp:463-465). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget takes the minimum and preferred sizes (Gui/CustomParamInteract.cpp); the aspect is read as a double but not applied to the widget
+     - PARTIAL (problem 6)
    * - P1
      - `ofxParam.h:242-249 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L242-L249>`__ ParamPropType, ro, "set to the type the parameter was created with"
      - MUST
@@ -249,24 +240,18 @@ Table 3: ofxParam.h, parameter properties
    * - P3
      - `ofxParam.h:262-269 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L262-L269>`__ CanUndo default 1: "whether changes to a parameter should be put on the undo/redo stack"
      - DEFAULT/MUST
-     - Default OK (hP.cpp:487); OIEI.cpp:738 ``setCanUndo``. But ``KnobGui::pushUndoCommand`` (Gui/KnobGui.cpp:169-177) pushes only if ``getCanUndo() && getEvaluateOnChange()``, so **params with EvaluateOnChange=0 are never undoable**, even for user edits. A CanUndo=0 param that is the first write of an edit block makes the following writes merge into the previous undo entry (see P7)
-     - WRONG (P5)
-
-       Issue: `#1372 <https://github.com/NatronGitHub/Natron/issues/1372>`__
+     - Default OK (hP.cpp); OIEI.cpp ``setCanUndo(descriptor.getCanUndo())`` for every OFX param. ``KnobHelper::getCanUndo`` is the one rule, whatever EvaluateOnChange, and ``KnobGui::pushUndoCommand`` (Gui/KnobGui.cpp) pushes the command only if it is true. Plug-in writes to CanUndo=0 params are applied without an undo command and don't start the undo command of an edit block (S19)
+     - OK
    * - P4
      - `ofxParam.h:271-295 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L271-L295>`__ kOfxPropParamSetNeedsSyncing on the param set: the host "will examine this property each time it does a copy or save"; if unset, "will always call SyncPrivateData"
      - MUST
-     - hIE.cpp:1319-1340 honours it if present. But neither HostSupport nor Natron declares it on the instance properties (``git grep`` finds only hIE.cpp:1327), and propSet on an undeclared property returns kOfxStatErrUnknown (hPS.cpp:860-864). The plug-in can't set it, so the host always syncs: allowed by the "not set" branch. Sync before save and copy: NodeSerialization.cpp:64-70. Fixed: HostSupport declares it on the effect instance, hidden from the plug-in until its first propSetInt; then 1 syncs (and is reset to 0) and 0 doesn't; a plug-in that never sets it is always synced
-     - OK (fixed by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__, in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - HostSupport declares it on the effect instance (hIE.cpp), hidden from the plug-in until its first propSetInt (``Property::Set::hideNeedsSyncingUntilPluginSets``). ``Instance::syncPrivateDataAction`` (hIE.cpp) then calls SyncPrivateData for 1 (and resets it to 0) and not for 0; a plug-in that never sets it is always synced. Natron syncs before save and copy (``syncPrivateData_other_thread()``, NodeSerialization.cpp; L6)
+     - OK
    * - P5
      - `ofxParam.h:297-307 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L297-L307>`__ IsAnimating, inst ro: "set by a host... non-constant value... animation, scripting or expression"
      - MUST (host sets)
-     - Only writer: OPI.cpp:360-374 (``onKnobAnimationLevelChanged``), from the animation level of **dimension 0 only**. The ``animationLevelChanged`` signal is emitted only if the knob has a GUI and the GUI isn't frozen for playback (Knob.cpp:3856-3860), and the slot is connected only if animation is enabled (OIEI.cpp:742-747). So with NatronRenderer, or before a panel exists, IsAnimating stays 0 for animated params; for 2D/3D params animated only in Y/Z it is 0
-     - WRONG (P4)
-
-       Issue: `#1371 <https://github.com/NatronGitHub/Natron/issues/1371>`__
+     - Computed when the plug-in reads it: a get hook (``OfxParamToKnob::connectAnimationProperties``, called from OIEI.cpp ``newParam``) returns ``OfxParamToKnob::isAnimatingForOfx()``, which is 1 if any dimension of the param has keys or an expression, following links to the master knob. No GUI is needed (NatronRenderer too), and every dimension counts
+     - OK
    * - P6
      - `ofxParam.h:309-321 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L309-L321>`__ PluginMayWrite (deprecated in 1.4) default 0
      - DEFAULT
@@ -281,21 +266,17 @@ Table 3: ofxParam.h, parameter properties
      - `ofxParam.h:334-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L334-L343>`__ EvaluateOnChange default 1, inst rw
      - DEFAULT
      - hP.cpp:486; notify hook hP.cpp:720/843 → ``setEvaluateOnChange`` in each OPI class; OIEI.cpp:712
-     - OK (but see P3)
-
-       Issue: `#1372 <https://github.com/NatronGitHub/Natron/issues/1372>`__
+     - OK (EvaluateOnChange doesn't affect undo: P3)
    * - P9
      - `ofxParam.h:345-356 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L345-L356>`__ Secret default 0, inst rw; hidden "but should otherwise behave as a normal parameter"
      - MUST
-     - hP.cpp:274; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node (#1107)
+     - hP.cpp:274; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
      - OK
    * - P10
      - `ofxParam.h:358-367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L358-L367>`__ ScriptName default = name: "the name of a parameter in [host] scripts"
      - MAY
      - hP.cpp:277 default; Natron's Python API uses the param name, and ScriptName is never read (``git grep kOfxParamPropScriptName`` in Engine/Gui finds nothing)
      - PARTIAL (low)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - P11
      - `ofxParam.h:369-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L369-L394>`__ CacheInvalidation default ValueChange
      - MAY
@@ -311,8 +292,6 @@ Table 3: ofxParam.h, parameter properties
      - DEFAULT
      - hP.cpp:218-237, 507-512; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults)
      - PARTIAL (low)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - P14
      - `ofxParam.h:431-487 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L431-L487>`__ DoubleType default Plain; Angle in degrees, Scale, Time/AbsoluteTime in frames, X/Y/XY(Absolute) canonical
      - DEFAULT
@@ -333,8 +312,6 @@ Table 3: ofxParam.h, parameter properties
      - MAY
      - hP.cpp:579-583 declared; Natron never reads it
      - PARTIAL (low)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - P18
      - `ofxParam.h:549-558 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L549-L558>`__ PluginPropParamPageOrder, default declaration order
      - SHOULD
@@ -374,7 +351,7 @@ Table 3: ofxParam.h, parameter properties
      - `ofxParam.h:630-666 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L630-L666>`__ ChoiceOrder
      - SHOULD
      - See T9
-     - OK (fixed by `#1137 <https://github.com/NatronGitHub/Natron/issues/1137>`__)
+     - OK
    * - P26
      - `ofxParam.h:668-682 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L668-L682>`__ ChoiceEnum (StrChoice)
      - MAY
@@ -383,10 +360,8 @@ Table 3: ofxParam.h, parameter properties
    * - P27
      - `ofxParam.h:704-742 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L704-L742>`__ Min/Max/DisplayMin/DisplayMax defaults INT_MIN/MAX, ±DBL_MAX; inst rw; "Setting [Min] will also reset kOfxParamPropDisplayMin" (same for Max)
      - DEFAULT/MUST
-     - Defaults OK (hP.cpp:533-545; colour display range 0..1). Notify hooks → setRange/setDisplayRange (hP.cpp:714-719, 837-841). Neither HostSupport nor Natron resets DisplayMin/Max when Min/Max is set (no such code in hP.cpp or OPI.cpp setRange, e.g. OPI.cpp:905-920). Fixed: the plug-in's setting of Min/Max sets DisplayMin/Max to the new value, per dimension, on descriptors and instances (instances: setRange(), then setDisplayRange()); Natron's own updates of the OFX range from a knob (``OfxParamToKnob::onMinMaxChanged()``) don't (tests ``OfxParamRange.RangeResetsDisplayRange``, ``OfxParamLinkedProperties``)
-     - OK (fixed by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__, in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - Defaults OK (hP.cpp:533-545; colour display range 0..1). Notify hooks → setRange/setDisplayRange in each OPI class. The plug-in's setting of Min/Max sets DisplayMin/Max to the new value, per dimension, on descriptors and instances (a linked-property hook in hP.cpp; instances: setRange(), then setDisplayRange()); Natron's own updates of the OFX range from a knob (``OfxParamToKnob::onMinMaxChanged()``) don't (tests ``OfxParamRange.RangeResetsDisplayRange``, ``OfxParamLinkedProperties``)
+     - OK
    * - P28
      - `ofxParam.h:744-753 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L744-L753>`__ Increment default 1, >0
      - DEFAULT
@@ -405,28 +380,22 @@ Table 3: ofxParam.h, parameter properties
    * - P31
      - `ofxParam.h:777-785 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L777-L785>`__ IsAutoKeying, inst ro: "set by the host simply to indicate the state"
      - MUST (host sets)
-     - OPI.cpp:373: set to ``level == eAnimationLevelInterpolatedValue``, i.e. 1 only between keys, 0 on a key. In Natron a change to an animated knob always keys it. Same signal problems as P5 (GUI-only, dimension 0)
-     - PARTIAL
-
-       Issue: `#1371 <https://github.com/NatronGitHub/Natron/issues/1371>`__
+     - Computed when the plug-in reads it, by the same get hook as P5: ``OfxParamToKnob::isAutoKeyingForOfx()`` is 1 if the param can animate and a dimension that is not linked and has no expression has keys, since in Natron a change to such a dimension always sets a key (``Knob<T>::setValue``). No GUI needed, every dimension counts
+     - OK
    * - P32
      - `ofxParam.h:787-796 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L787-L796>`__ CustomInterpCallbackV1
      - MUST
      - See T15
-     - WRONG
-
-       Issue: `#1370 <https://github.com/NatronGitHub/Natron/issues/1370>`__
+     - OK
    * - P33
      - Read-only properties on instances ("instance (read only)": Animates, CanUndo, Persistant, ScriptName, DoubleType, DimensionLabel, StringMode, ...)
      - MUST
-     - Instances copy the descriptor PropSpecs with the same "host only" flag, which is false for these (hP.cpp:272-300, 481-488). A plug-in can write them on an instance with kOfxStatOK and nothing happens. Only Type is enforced (hP.cpp:281) Fixed: the instance copies of these properties (and kOfxParamInterpType) are plug-in read-only; kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write still succeeds, with one warning per property name.
-     - OK (warns, deliberate: core R2). Fixed by `NatronGitHub/openfx#205 <https://github.com/NatronGitHub/openfx/pull/205>`__, in libs/OpenFX since `#1507 <https://github.com/NatronGitHub/Natron/pull/1507>`__.
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - The instance copies of these properties (and kOfxParamInterpType) are plug-in read-only (``gInstanceReadOnlyProps`` in hP.cpp); kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write succeeds, with one warning per property name
+     - OK (warns, deliberate: core R2)
    * - P34
      - kOfxParamInterpType (HostSupport hP.cpp:629-635)
      -
-     - NEXT, out of scope (`#1138 <https://github.com/NatronGitHub/Natron/issues/1138>`__)
+     - NEXT, out of scope
      - NEXT
 
 Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L905-L1278>`__)
@@ -445,15 +414,13 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S1
      - paramDefine `ofxParam.h:908-932 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L908-L932>`__: OK / ErrBadHandle / ErrExists / **ErrUnknown if the type is unknown** / ErrUnsupported if known but unsupported
      - MUST
-     - hP.cpp:2217-2290. ErrBadHandle (2226) OK, ErrExists (2234-2246) OK, ErrUnsupported for StrChoice/Bytes (2252-2272) OK. **An unknown type** gets ``SetDescriptor::paramDefine`` → NULL (hP.cpp:688-689) → **kOfxStatErrUnsupported** (hP.cpp:2282-2288), not ErrUnknown. Natron's override (OIEI.cpp:1524-1529) passes through. A NULL paramType reaches ``std::string(paramType)`` / ``strcmp`` (crash), but a NULL type is invalid anyway Re-checked at HostSupport bdfb48d4: an unknown type gives kOfxStatErrUnknown, and a NULL type kOfxStatErrUnknown instead of a crash.
-     - OK (fixed by `NatronGitHub/openfx#187 <https://github.com/NatronGitHub/openfx/pull/187>`__, in libs/OpenFX since bb1f18a72 (`#1422 <https://github.com/NatronGitHub/Natron/pull/1422>`__); found fixed)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - hP.cpp ``paramDefineImpl``: a handle that is not a param set descriptor → ErrBadHandle; a NULL or unknown type → ErrUnknown; a NULL name → ErrValue; an existing name → ErrExists (with the existing param's property set); StrChoice or Bytes on a host that doesn't support them → ErrUnsupported (ErrUnknown on a host that doesn't declare the host property at all, i.e. one older than the type). Natron's override of ``SetDescriptor::paramDefine`` (``OfxImageEffectDescriptor::paramDefine``, OIEI.cpp) is called only after these checks
+     - OK
    * - S2
      - paramDefine "Parameters cannot be defined outside describe"
      - MAY enforce
-     - Not checked: a SetInstance handle is reinterpret_cast to SetDescriptor (hP.cpp:2224)
-     - OK (plug-in obligation)
+     - hP.cpp ``paramDefineImpl`` returns kOfxStatErrBadHandle for the param set of an instance (only a descriptor's set is accepted), so params can only be defined in describe actions
+     - OK
    * - S3
      - paramGetHandle `ofxParam.h:934-951 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L934-L951>`__: OK / ErrBadHandle / ErrUnknown; "you cannot call this in a plugin's describe function"
      - MUST
@@ -492,12 +459,10 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S10
      - paramGetNumKeys `ofxParam.h:1134-1149 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1149>`__
      - MUST
-     - OPI.cpp:125-136. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp:97-108, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. NULL numberOfKeys is dereferenced (hP.cpp:2729)
-     - PARTIAL (P12, deliberate, won't fix; the NULL dereference is fixed by `NatronGitHub/openfx#187 <https://github.com/NatronGitHub/openfx/pull/187>`__, in libs/OpenFX since bb1f18a72 (`#1422 <https://github.com/NatronGitHub/Natron/pull/1422>`__); found fixed)
+     - OPI.cpp:125-136. **An expression on dimension 0 reports exactly 2 fake keys at t=0 and t=1** (OPI.cpp:97-108, deliberate, for GeneratorPlugin isIdentity); paramGetKeyTime then returns these fake times. A NULL numberOfKeys gives kOfxStatErrBadHandle (hP.cpp ``paramGetNumKeysImpl``)
+     - PARTIAL (problem 4, deliberate, won't fix)
 
        **Deliberate, won't fix.**
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - S11
      - paramGetKeyTime `ofxParam.h:1151-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1151-L1164>`__: ErrBadIndex if nthKey does not exist
      - MUST
@@ -506,17 +471,13 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S12
      - paramGetKeyIndex `ofxParam.h:1167-1185 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1167-L1185>`__: direction 0/±; **index "set to -1 if no key was found"**; kOfxStatFailed if none
      - MUST
-     - OPI.cpp:158-224. (a) **direction<0 fails when a key exists exactly at** ``time``: with keys {1,5} and time=5 it returns kOfxStatFailed instead of index 0 (the loop returns Failed as soon as it reaches the key at ``time``, OPI.cpp:200-201). (b) index is never set to -1 on failure Fixed: the last key before ``time`` is found (a key within 1e-6 of ``time`` is at ``time``), and ``index`` is set to -1 when no key is found.
-     - OK (fixed by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - ``OfxKeyFrame::getKeyIndex`` (OPI.cpp), used by every param type: direction 0 finds the key at ``time``, direction<0 the last key before it, direction>0 the first key after it (a key within 1e-6 of ``time`` is at ``time``); ``index`` is set to -1 and kOfxStatFailed returned when no key is found
+     - OK
    * - S13
      - paramDeleteKey `ofxParam.h:1187-1198 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1187-L1198>`__: **ErrBadIndex if no key at the given time**
      - MUST
-     - OPI.cpp:226-245 always returns kOfxStatOK (parametric returns BadIndex, ofxhParametricParam.cpp:269-272) Fixed: kOfxStatErrBadIndex when no key is at ``time``.
-     - OK (fixed by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - ``OfxKeyFrame::deleteKey`` (OPI.cpp), used by every param type: kOfxStatErrBadIndex when no key is at ``time``; parametric params (no keys) also return kOfxStatErrBadIndex (oPP.cpp)
+     - OK
    * - S14
      - paramDeleteAllKeys `ofxParam.h:1200-1212 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1200-L1212>`__
      - MUST
@@ -525,36 +486,30 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S15
      - paramCopy `ofxParam.h:1216-1237 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1216-L1237>`__: "copies the value of paramFrom to paramTo, including any animation... All the previous values in paramTo will be lost"; frameRange NULL or **[0,0] = all**; dstOffset
      - MUST
-     - OPI.cpp:268-293 loops ``for (i = startDim; i < endDim; ++i)`` with the default startDim=endDim=-1, so **nothing is copied for Integer, Double, Boolean, Choice, RGB, RGBA, Integer3D, String, Custom and Parametric** (OPI.cpp:886, 1223, 1423, 1726, 2043, 2349, 3604, 4297, 4537, 4890), and it returns kOfxStatOK. Only Double2D, Integer2D and Double3D pass explicit dimensions (OPI.cpp:2722, 3002, 3344). Regression from 441a6d3d0 (2016-04-14), which replaced ``to->clone(from, offset, range)`` with this loop. Also: [0,0] is deliberately treated as the range [0,0], not "all" (Curve.cpp:448-450), dstOffset is truncated to an int (``KnobHelper::cloneCurves(..., int offset, ...)``, Knob.cpp:4207), and different types → silent kOfxStatOK
-     - WRONG (P1)
-
-       Issue: `#1369 <https://github.com/NatronGitHub/Natron/issues/1369>`__
+     - Every type's ``copyFrom`` calls ``OfxKeyFrame::copyFrom`` (OPI.cpp), which clones all the dimensions with ``KnobI::clone(from, dstOffset, frameRange)`` (values and keys), or, for the rectangle halves and matrix rows that share a knob (Double2D, Integer2D, Double3D), only their own dimensions, from a snapshot when both are in the same knob; then it sends a plug-in-edited value change for each copied dimension. frameRange [0,0] means all keys; dstOffset is a double (``KnobHelper::cloneCurves``); params of different types → kOfxStatErrBadHandle. StrChoice copies the enum (its options may differ); Parametric copies its curves, which don't depend on time, so offset and range don't apply. Tests/OfxParamCopy_Test.cpp covers every type
+     - OK
    * - S16
      - paramEditBegin `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ "start of a set of parameter changes that should be considered part of a single undo/redo block"; ``name`` = "label to attach to any undo/redo string"
      - MUST
-     - hP.cpp:2980-2998 → OIEI.cpp:1049-1061 ``setMultipleParamsEditLevel(OnCreateNewCommand)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (KnobImpl.h:1046-1090, Gui/KnobGui20.cpp:750-758). The block survives nested actions since `#1335 <https://github.com/NatronGitHub/Natron/issues/1335>`__ (OIEI.cpp:189-208). ``name`` **is ignored**: the label is always "Multiple edits of <node>" (KnobUndoCommand.cpp:257-264). Also: ``std::string(name)`` with name==NULL (hP.cpp:2992), and the param set handle is reinterpret_cast without checking that it is an instance
-     - PARTIAL (P6)
-
-       Issue: `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__
+     - hP.cpp ``paramEditBeginImpl`` returns kOfxStatErrBadHandle unless the handle is a param set instance, and turns a NULL ``name`` into "" → OIEI.cpp ``editBegin`` → ``setMultipleParamsEditLevel(OnCreateNewCommand, name)``. Plug-in writes in the block → one ``MultipleKnobEditsUndoCommand`` (``Knob<T>::setValue`` in KnobImpl.h). Its text is "Multiple edits of <node> (<name>)", or "Multiple edits of <node>" for an empty name (Gui/KnobUndoCommand.cpp). The block survives nested actions: an unmatched Begin is closed when the outermost main-thread action returns (``MainThreadAction_RAII`` → ``endPluginEditBlocks``, OIEI.cpp). Blocks are supported on the Qt main thread only; a Begin on another thread is ignored with a warning (the changes are then not grouped), although the spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on other threads for nodes that handle changes there
+     - PARTIAL (problem 1: edit blocks opened off the main thread are ignored)
    * - S17
      - paramEditEnd `ofxParam.h:1260-1277 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1260-L1277>`__
      - MUST
-     - OIEI.cpp:1066-1077 → EditOff; an unmatched Begin is closed when the outermost main-thread action returns (OIEI.cpp:189-208, `#708 <https://github.com/NatronGitHub/Natron/issues/708>`__)
+     - OIEI.cpp ``editEnd`` → EditOff, for a block that the plug-in opened on the main thread only (an unmatched End doesn't end a block of Natron); an unmatched Begin is closed when the outermost main-thread action returns (``endPluginEditBlocks``)
      - OK
    * - S18
      - `ofxParameter.rst:575-583 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L575-L583>`__: writes outside an edit block "will ordinarily be put on the undo stack, one event per parameter"
      - SHOULD
-     - Outside a block, plug-in writes are undoable only during interact actions (KnobImpl.h:1095-1106 ``isDoingInteractAction`` → one ``KnobUndoCommand`` per dimension). Writes made from kOfxActionInstanceChanged (e.g. one param's handler setting others) are never on the undo stack. Undoing the user's edit replays instanceChanged, which usually recomputes them
-     - PARTIAL (P8)
+     - Outside a block, plug-in writes are undoable only during interact actions (``Knob<T>::setValue`` in KnobImpl.h: ``isDoingInteractAction`` → one ``KnobUndoCommand`` per dimension). Writes made from kOfxActionInstanceChanged (e.g. one param's handler setting others) stay off the undo stack, on purpose (documented in ``Knob<T>::setValue``): they follow the change of another param, whose undo and redo make the plug-in recompute them, and pushing commands while the stack undoes or redoes that change would corrupt the redo history. A plug-in that wants them undoable as one step brackets them with paramEditBegin/paramEditEnd
+     - PARTIAL (problem 2, deliberate: "ordinarily" leaves room)
 
-       Issue: `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__
+       **Deliberate, won't fix.**
    * - S19
      - `ofxParameter.rst:572-573 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L572-L573>`__, `ofxParameter.rst:262-269 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L262-L269>`__: params with CanUndo=0 are "excluded from being undone/redone"; the sky-preset example (`ofxParameter.rst:585-600 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L585-L600>`__) mixes a CanUndo=0 preset with undoable params in one block
      - MUST
-     - Writes to CanUndo=0 knobs are applied without an undo entry (KnobGui.cpp:169-177): OK. But if the **first** write of a block is to a CanUndo=0 knob, the ``createNew=true`` command is dropped (applied and deleted), and the next writes of the block (``createNew=false``) are merged by ``QUndoStack::push`` into whatever ``MultipleKnobEditsUndoCommand`` is on top of the node's undo stack (KnobUndoCommand.cpp:515-560 merges whenever createNew is false), e.g. a previous edit block of the same node: two undo steps become one
-     - WRONG (P7)
-
-       Issue: `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__
+     - Writes to CanUndo=0 knobs are applied directly, without an undo command (``Knob<T>::setValue`` / ``setValueAtTime`` in KnobImpl.h check ``getCanUndo()`` before taking the block's "create new command" state), so they don't start the block's command: the first undoable write of the block creates it (``takeMultipleParamsEditCreateNewCommand``), and the block is one undo step of its own, without the preset write, as in the sky-preset example. Tests/OfxParamUndo_Test.cpp
+     - OK
 
 Table 5: Parameter persistence / project load (`ofxParameter.rst:612-640 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L612-L640>`__)
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -594,8 +549,6 @@ Table 5: Parameter persistence / project load (`ofxParameter.rst:612-640 <https:
      - MUST
      - Defaults overwritten by the defaults saved in the project (Node.cpp:1174): see P13
      - PARTIAL (low)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
    * - L6
      - SyncPrivateData before save/copy (`ofxParam.h:283-293 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L283-L293>`__, `ofxParameter.rst:20-25 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L20-L25>`__)
      - MUST
@@ -628,10 +581,8 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R2
      - `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__ ParametricUIColour, default unset, 3 doubles per dimension; "**If not set, the host should generally draw these in white**"
      - SHOULD
-     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:653-661), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698). Since f2e952a00 (2016-10-15)
-     - WRONG (P11)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:653-661), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698)
+     - WRONG (problem 3)
    * - R3
      - `ofxParametricParam.h:73-86 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L73-L86>`__ ParametricInteractBackground default NULL; host draws the default background; ortho transform in parametric space; no pen/key actions
      - MAY
@@ -650,10 +601,8 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R6
      - parametricParamGetValue `ofxParametricParam.h:143-160 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L143-L160>`__: OK / ErrBadHandle / **ErrBadIndex for a bad curve index**
      - MUST
-     - oPP.cpp:371-405 → OPI.cpp:4728-4743: a bad curveIndex → ``knob->getValue`` fails → **kOfxStatFailed**, not ErrBadIndex Fixed: every parametric suite function of ``OfxParametricInstance`` returns kOfxStatErrBadIndex for a bad curve index, and for a bad control point index.
-     - OK (fixed by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__)
-
-       Issue: `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__
+     - oPP.cpp → ``OfxParametricInstance::getValue`` (OPI.cpp): every parametric suite function of ``OfxParametricInstance`` returns kOfxStatErrBadIndex for a bad curve index, and for a bad control point index
+     - OK
    * - R7
      - GetNControlPoints `ofxParametricParam.h:163-178 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L163-L178>`__ OK/ErrBadHandle/ErrBadIndex
      - MUST
@@ -687,90 +636,48 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R13
      - `ofxParameter.rst:973-975 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L973-L975>`__ "All [other] functions in the standard parameter suite are valid" (keys: none without animation; paramCopy)
      - MUST
-     - Key functions return "no keys" (oPP.cpp:252-276). paramCopy goes to ``OfxParametricInstance::copyFrom`` → no-op (S15)
-     - WRONG (via P1)
-
-       Issue: `#1369 <https://github.com/NatronGitHub/Natron/issues/1369>`__
+     - Key functions return "no keys" (oPP.cpp:252-276). paramCopy goes to ``OfxParametricInstance::copyFrom`` → ``OfxKeyFrame::copyFrom``, which copies the curves (``KnobParametric::cloneExtraData``; S15)
+     - OK
 
 Problems (MISSING / WRONG / PARTIAL), by severity
 -------------------------------------------------
 
-Severity order: crash or data loss > wrong results > spec-only. Each problem lists the second check and the related issues.
+Severity order: crash or data loss > wrong results > spec-only. No problem on this page causes a crash, data loss
+or wrong results.
 
-Wrong results / data loss
-~~~~~~~~~~~~~~~~~~~~~~~~~
+Undo grouping (no data loss)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 1.** ``paramCopy`` **copies nothing for 10 of the 13 value types and still returns kOfxStatOK (WRONG).** Spec `ofxParam.h:1216-1237 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1216-L1237>`__. ``OfxKeyFrame::copyFrom`` (Engine/OfxParamInstance.cpp:268-293) loops ``for (int i = startDim; i < endDim; ++i)`` with the defaults startDim=endDim=-1. Integer, Double, Boolean, Choice, RGB, RGBA, Integer3D, String, Custom and Parametric call it without dimensions (OPI.cpp:886, 1223, 1423, 1726, 2043, 2349, 3604, 4297, 4537, 4890), so neither ``clone()`` nor ``evaluateValueChange()`` runs. Also: frameRange [0,0] is treated as the range [0,0], not "all" (Curve.cpp:445-450, with a comment calling the spec a bug); dstOffset is truncated to an int (Knob.cpp:4207 ``int offset``); different types return OK without copying. **Issue:** `#1369 <https://github.com/NatronGitHub/Natron/issues/1369>`__.
+**Problem 1. Edit blocks opened off the main thread are ignored (PARTIAL).** Spec `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__. Natron supports edit blocks on the Qt main thread only: ``OfxImageEffectInstance::editBegin`` (OIEI.cpp) ignores a paramEditBegin made on another thread, with a warning, so the changes made there are not grouped into one undo step. The spec allows edit blocks in kOfxActionInstanceChanged, which Natron runs on other threads for nodes that handle changes there. The label, a NULL name and a handle that is not a param set instance are handled as the spec says (S16, S17).
 
-*Second check:* no other override (each OfxXxxInstance::copyFrom calls this helper; HostSupport's base ``Instance::copyFrom`` returns ErrMissingHostFeature, hP.cpp:857, and is overridden). ``KnobI::clone(..., dimension=-1)`` would mean "all dimensions" (Knob.cpp:4214-4219), but the loop never reaches it. ``git show 441a6d3d0`` (2016-04-14, "KnobGuiValue: add support for matrices...") replaced ``to->clone(from, offset, range)`` with the loop: a regression.
+*Second check:* ``editBegin`` has one override (OIEI.cpp), and ``editEnd`` only ends a block opened on the main thread.
 
-**Problem 2.** ``paramGetKeyIndex`` **with direction<0 fails when a key exists at** ``time``\ **, and never sets index=-1 (WRONG).** Spec `ofxParam.h:1167-1185 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1167-L1185>`__. OPI.cpp:181-208: with keys {1,5} and time=5 the loop doesn't return at i=0 (because ``*next > time`` is false), then sees ``*it == time``, which is not ``< time``, and returns kOfxStatFailed. The correct answer is index 0. This breaks "previous keyframe" navigation from a key, the most common call. On failure ``index`` is left unchanged (the spec says -1). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__.
-
-*Second check:* all param types funnel into this one helper (OPI.cpp getKeyIndex methods), and HostSupport only forwards to it (hP.cpp:2805-2838). No other implementation.
-
-**Problem 3. Custom param interpolation gets the param handle instead of the param set handle, and its status is ignored (WRONG).** Spec `ofxParam.h:879-902 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L879-L902>`__. OPI.cpp:4352 passes ``(void*)getHandle()`` (an OfxParamHandle) as the ``OfxParamSetHandle instance`` argument. StringAnimationManager.cpp:182-185 ignores the returned status and reads outArgs' CustomValue, whose default is "". With the Support library (ofxsImageEffect.cpp:5951-5968 at 93c21ed7), the handle is passed to ``retrieveImageEffectPointer`` → getPropertySet magic check fails (hIE.cpp:3531-3534) → the plug-in throws internally and returns an error, so between keys the custom param reads "". Meanwhile the host advertises ``kOfxParamHostPropSupportsCustomAnimation=1`` (OfxHost.cpp:303). **Issue:** `#1370 <https://github.com/NatronGitHub/Natron/issues/1370>`__.
-
-*Second check:* ``setCustomInterpolation`` has one caller (OPI.cpp:4352); ``AnimatingKnobStringHelper::getStringFromCurve`` (Knob.cpp:6464-6476) catches only C++ exceptions, not error statuses.
-
-**Problem 4.** ``kOfxParamPropIsAnimating`` **(and IsAutoKeying) is updated only when the knob has a GUI, and only from dimension 0 (WRONG).** Spec `ofxParam.h:297-307 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L297-L307>`__. The only writer is OPI.cpp:360-374, a slot on ``animationLevelChanged``. That signal is emitted only ``if (changed && _signalSlotHandler && hasGui && !hasGui->isGuiFrozenForPlayback())`` (Knob.cpp:3856-3860), and the slot reads ``getAnimationLevel(0)`` only. In NatronRenderer, or before a node's panel exists, IsAnimating stays 0 for animated params; for multi-dimensional params animated only in Y/Z it is 0. A plug-in that uses it to skip per-frame work (e.g. an isIdentity shortcut) gives wrong results in headless renders. **Issue:** `#1371 <https://github.com/NatronGitHub/Natron/issues/1371>`__.
-
-*Second check:* ``git grep kOfxParamPropIsAnimating`` in Engine/Gui/libs/OpenFX_extensions finds only OPI.cpp:372; HostSupport only declares it (hP.cpp:481); there's no GetHook. The GUI gating dates from 2016 (5903f000a/31f8f2580).
-
-**Problem 5. Params with EvaluateOnChange=0 are never undoable (WRONG).** Spec `ofxParam.h:262-269 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L262-L269>`__ (CanUndo governs undo); `ofxParameter.rst:572-573 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L572-L573>`__. ``KnobGui::pushUndoCommand`` (Gui/KnobGui.cpp:169-177) pushes only if ``getCanUndo() && getEvaluateOnChange()``, otherwise it applies and deletes the command. User edits of UI-only OFX params (EvaluateOnChange=0, CanUndo=1 by default) can't be undone. **Issue:** `#1372 <https://github.com/NatronGitHub/Natron/issues/1372>`__.
-
-*Second check:* this is the only push path for KnobGui commands; ``setCanUndo``/``getCanUndo`` have no other users (OIEI.cpp:738, Knob.cpp:3404-3413). The condition dates from at least 24d9073da (``git log -S``).
-
-Wrong undo grouping (no data loss, undo history wrong)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**Problem 7. An edit block whose first write is to a CanUndo=0 param merges into the previous undo entry (WRONG).** Spec `ofxParameter.rst:585-600 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L585-L600>`__ (the sky-preset example mixes these on purpose). KnobImpl.h:1052-1070 emits the block's first write with ``createNew=true``; KnobGui.cpp:169-177 drops it (CanUndo=0); the next writes have ``createNew=false``, and ``MultipleKnobEditsUndoCommand::mergeWith`` (KnobUndoCommand.cpp:515-560) merges them into any ``MultipleKnobEditsUndoCommand`` on top of the node's undo stack, e.g. a previous edit block of the same node. **Issue:** `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__.
-
-*Second check:* QUndoStack merges whenever ``id()`` matches (kMultipleKnobsUndoChangeCommandCompressionID) and ``mergeWith`` returns true; nothing resets the "new command" state after the first command is dropped.
-
-*Issues:* related to `#1335 <https://github.com/NatronGitHub/Natron/issues/1335>`__ (closed: the edit-block nesting fix), not the same bug.
-
-**Problem 6. The paramEditBegin label is ignored (PARTIAL).** Spec `ofxParam.h:1240-1258 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1240-L1258>`__ (``name``: "label to attach to any undo/redo string"). OIEI.cpp:1049 drops ``name``; the undo text is always "Multiple edits of <node>" (KnobUndoCommand.cpp:264). Also, hP.cpp:2992 builds ``std::string(name)`` without a NULL check, and casts the param set handle without checking it. **Issue:** `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__.
-
-*Second check:* ``editBegin`` has one override (OIEI.cpp:1049); ``MultipleKnobEditsUndoCommand`` has no other ``setText``.
-
-**Problem 8. Plug-in writes outside an edit block are undoable only in interact actions (PARTIAL).** Spec `ofxParameter.rst:575-578 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L575-L578>`__ ("will ordinarily be put on the undo stack, one event per parameter"). KnobImpl.h:1046-1109: without an edit block, plug-in writes get an undo command only if ``holder->isDoingInteractAction()``. Writes from kOfxActionInstanceChanged are applied without undo; undoing the user's triggering edit replays instanceChanged, which usually recomputes them. **Issue:** `#1373 <https://github.com/NatronGitHub/Natron/issues/1373>`__.
+**Problem 2. Plug-in writes outside an edit block are undoable only in interact actions (PARTIAL, deliberate).** Spec `ofxParameter.rst:575-578 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L575-L578>`__ ("will ordinarily be put on the undo stack, one event per parameter"). Without an edit block, plug-in writes get an undo command only if ``holder->isDoingInteractAction()`` (``Knob<T>::setValue`` in KnobImpl.h). Writes from kOfxActionInstanceChanged are applied without undo; undoing the user's triggering edit replays instanceChanged, which usually recomputes them. **Deliberate, won't fix** (documented in ``Knob<T>::setValue``): pushing undo commands while the undo stack undoes or redoes the triggering change would corrupt the redo history; a plug-in that wants its writes undoable as one step uses paramEditBegin/paramEditEnd (S18).
 
 *Second check:* no other path pushes undo commands for eValueChangedReasonPluginEdited outside an edit level.
 
 Spec-only / UI / return codes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Problem 9.** ``paramDeleteKey`` **returns kOfxStatOK when there is no key at** ``time`` **(WRONG, low).** Spec `ofxParam.h:1192-1196 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1192-L1196>`__ (ErrBadIndex). OPI.cpp:226-245 always returns OK. *Second check:* one helper for all types; parametric returns BadIndex (ofxhParametricParam.cpp:269-272). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__.
+**Problem 3. Parametric UI colour: black when unset, and the default-colour code clobbers DisplayMax (WRONG, UI).** Spec `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__. The ``OfxParametricInstance`` constructor (OPI.cpp) reads the colours into a zero-filled vector, so unset colours give black curves. ofxhParametricParam.cpp:177-187 reads and writes **kOfxParamPropDisplayMax** where it means kOfxParamPropParametricUIColour (dim\*3 values, pattern [1,0,0,0,1,0,...]), which can set a 0 display max for curves 1 and 2 through the DisplayMax notify hook (R2).
 
-**Problem 10.** ``paramDefine`` **with an unknown type returns kOfxStatErrUnsupported, not kOfxStatErrUnknown (WRONG, low).** Spec `ofxParam.h:922-927 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L922-L927>`__. hP.cpp:688-689 returns NULL, then hP.cpp:2282-2288 returns Unsupported. *Second check:* Natron's override OIEI.cpp:1524-1543 calls the base class first and doesn't change the status. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `NatronGitHub/openfx#187 <https://github.com/NatronGitHub/openfx/pull/187>`__ (in libs/OpenFX since bb1f18a72, `#1422 <https://github.com/NatronGitHub/Natron/pull/1422>`__).
+*Second check:* no other code sets UIColour. Plug-ins that set UIColour for every curve (most openfx-misc ones) are not affected.
 
-**Problem 11. Parametric UI colour: black when unset, and the default-colour code clobbers DisplayMax (WRONG, UI).** Spec `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__. OPI.cpp:4557-4566 reads a zero-filled vector, so unset colours give black curves. ofxhParametricParam.cpp:177-187 reads and writes **kOfxParamPropDisplayMax** where it means kOfxParamPropParametricUIColour (dim\*3 values, pattern [1,0,0,0,1,0,...]), which can set a 0 display max for curves 1 and 2 through the DisplayMax notify hook (OPI.cpp:4683-4698). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+**Problem 4. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. ``getOfxKeyFrames`` (OPI.cpp, a documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. **Deliberate, won't fix** (S10).
 
-*Second check:* no other code sets UIColour; the block was written in f2e952a00 (2016-10-15, "ofxhParametricParam: many fixes"). Plug-ins that set UIColour for every curve (most openfx-misc ones) are not affected.
+**Problem 5. Custom params are always hidden and disabled, so their InteractV1 is never shown (PARTIAL).** Spec `ofxParameter.rst:381-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L381-L394>`__. OIEI.cpp ``newParam`` makes them secret and disabled; ``OfxCustomInstance::setSecret`` and ``setEnabled`` (OPI.cpp) are no-ops (T14).
 
-**Problem 12. paramGetNumKeys/KeyTime report 2 fake keys (t=0, t=1) when dimension 0 has an expression (PARTIAL, deliberate).** Spec `ofxParam.h:1134-1164 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1134-L1164>`__. OPI.cpp:97-108 (documented workaround so that GeneratorPlugin isIdentity sees animation). The expression on dimension 0 is used for every dimension. A NULL ``numberOfKeys`` is dereferenced (hP.cpp:2729). The fake keys are deliberate, won't fix; the NULL dereference is in `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+**Problem 6. The param interact aspect is not applied (PARTIAL).** Spec `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__. Natron reads kOfxParamPropInteractSizeAspect (``OfxParamOverlayInteract::getPixelAspectRatio``), but the widget doesn't keep that aspect (Gui/CustomParamInteract.cpp). Also, a size or aspect set on the param that equals the default (10x10, aspect 1) counts as unset, so the interact descriptor's value is used instead (P-Int3).
 
-**Problem 13. kOfxPropParamSetNeedsSyncing couldn't be set by the plug-in (fixed).** Spec `ofxParam.h:271-295 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L271-L295>`__. Not declared on instance properties, so propSet returns ErrUnknown (hPS.cpp:860-864); hIE.cpp:1327 never finds it, so the host always calls SyncPrivateData (allowed by the "not set" branch). *Second check:* ``git grep`` in HostSupport and Engine. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__ (in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__).
+**Problem 7. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, low).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). ``cloneDefaultValues`` in Node.cpp; this only affects "reset to default" for knobs saved in the project (P13, L5).
 
-**Problem 14. kOfxParamPropChoiceOrder was accepted but ignored (fixed).** Spec `ofxParam.h:630-666 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L630-L666>`__, `ofxParameter.rst:197-261 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L197-L261>`__ (plug-ins detect support by setting the property). HostSupport declares it (hP.cpp:334,342), so the set succeeds; Natron ignored it, so the menu order was wrong (no project risk: Natron restores choices by option string, Node.cpp:1176-1192). Fixed by `#1137 <https://github.com/NatronGitHub/Natron/issues/1137>`__: the menus show the options in that order (T9). *Issues:* `#1137 <https://github.com/NatronGitHub/Natron/issues/1137>`__, `#1106 <https://github.com/NatronGitHub/Natron/issues/1106>`__, `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
+**Problem 8. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
 
-**Problem 15. Custom params are always hidden and disabled, so their InteractV1 is never shown (PARTIAL).** Spec `ofxParameter.rst:381-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L381-L394>`__. OIEI.cpp:618-619 forces it; OPI.cpp custom setSecret/setEnabled are no-ops. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
-
-**Problem 16. Param interact size properties are read from and written to the interact descriptor, not the param (PARTIAL).** Spec `ofxParam.h:200-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L200-L240>`__. Values the plug-in sets on the param descriptor (Aspect, MinimumSize, PreferedSize) are ignored; the instance's InteractSize is never updated; the aspect is read with ``getIntProperty`` on a double, which returns 0 (CustomParamInteract.cpp:76, OfxOverlayInteract.cpp:358-394, OEI.cpp:769-771). Hidden by the Support library, which sets them on the interact descriptor. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. The sizes are read from the parameter, and the current size is set on it, since `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__; the aspect is still not applied.
-
-**Problem 17. IsAutoKeying means "between keys" (PARTIAL).** Spec `ofxParam.h:777-785 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L777-L785>`__. OPI.cpp:373; same GUI/dimension-0 limits as problem 4. **Issue:** `#1371 <https://github.com/NatronGitHub/Natron/issues/1371>`__.
-
-**Problem 18. Setting Min/Max didn't reset DisplayMin/DisplayMax (fixed).** Spec `ofxParam.h:710 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L710>`__, 720. No such code in hP.cpp notify or in the OPI setRange methods. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. **Fixed** by `NatronGitHub/openfx#384 <https://github.com/NatronGitHub/openfx/pull/384>`__ (in libs/OpenFX since `#2041 <https://github.com/NatronGitHub/Natron/pull/2041>`__), for the plug-in's writes.
-
-**Problem 19. Project load replaces plug-in defaults with the defaults saved in the project (PARTIAL, low).** Spec `ofxParameter.rst:630 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L630>`__ (step 4). Node.cpp:1174 ``cloneDefaultValues``; this only affects "reset to default" for knobs saved in the project. **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__.
-
-**Problem 20. Small ones (PARTIAL, low):** ScriptName ignored (Python uses the param name); ShowTimeMarker ignored; parametricParamGetValue returns kOfxStatFailed instead of ErrBadIndex for a bad curve index (OPI.cpp:4728-4743); "instance (read only)" properties are writable on instances with no effect (hP.cpp:272-300, 481-488). **Issue:** `#1385 <https://github.com/NatronGitHub/Natron/issues/1385>`__. The parametricParamGetValue bad curve index is fixed by `#1484 <https://github.com/NatronGitHub/Natron/pull/1484>`__. The "instance (read only)" properties are plug-in read-only on instances since `NatronGitHub/openfx#205 <https://github.com/NatronGitHub/openfx/pull/205>`__ (in libs/OpenFX since `#1507 <https://github.com/NatronGitHub/Natron/pull/1507>`__); Natron warns and accepts the write.
-
-NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:629-635, `#1138 <https://github.com/NatronGitHub/Natron/issues/1138>`__). InstanceChanged after project load is sent for clips only (#1107): params whose value changes after createInstance (links and expressions restored later) are not notified.
+NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:629-635). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
 
 Counts
 ------
 
-Table rows (105): OK 83, PARTIAL 11, WRONG 8, N/A 1, NEXT 2. Some bugs appear in more than one row: paramCopy in S15 and R13, custom interpolation in T15 and P32, ChoiceOrder in T9 and P25.
+Table rows (105): OK 93, PARTIAL 9, WRONG 1, NEXT 2. Some topics appear in more than one row: paramCopy in S15 and R13, custom interpolation in H1, T15 and P32, ChoiceOrder in T9 and P25, the project defaults (problem 7) in P13 and L5.
 
-Distinct problems (1-20): 9 WRONG (1, 2, 3, 4, 5, 7, 9, 10, 11), 8 PARTIAL (6, 8, 12, 15-17, 19, 20); 13, 14 and 18 are fixed.
+Distinct problems (1-8): 1 WRONG (3), 7 PARTIAL (1; 2 and 4 deliberate; 5, 6, 7, 8).
