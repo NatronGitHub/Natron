@@ -26,8 +26,9 @@ of each other:
    the parameter panels, roto/paint and tracking tools, and a Python scripting
    environment.
 
-These three layers map almost directly onto the top-level source directories:
-``HostSupport`` and ``libs/OpenFX`` (the OFX host), ``Engine`` (nodes, rendering,
+These three layers map almost directly onto the source directories:
+``libs/OpenFX`` (the OFX API and its generic host library,
+``libs/OpenFX/HostSupport``), ``Engine`` (nodes, rendering,
 cache, built-in effects, the Python API), and ``Gui`` (the Qt application). The
 ``App``, ``Renderer`` and ``PythonBin`` directories are thin ``main()`` wrappers
 that produce the executables.
@@ -123,9 +124,11 @@ libraries; **each layer may depend only on the layers below it.**
        cache, the built-in effects, color, images, the project model, and the
        Python API.
    * - OpenFX host
-     - ``HostSupport/`` · ``libs/OpenFX``
+     - ``libs/OpenFX/HostSupport`` · ``libs/OpenFX_extensions``
      - The implementation of the OpenFX host contract that loads and drives
-       plug-ins (most nodes are OFX plug-ins).
+       plug-ins (most nodes are OFX plug-ins). CMake builds it as openfx's
+       ``OfxHost`` target, which Natron's ``CMakeLists.txt`` aliases as
+       ``HostSupport`` (and ``OfxHostOpenGL`` as ``HostSupportOpenGL``).
    * - Bundled libraries
      - ``libs/``
      - Third-party code built from source (listed in
@@ -136,18 +139,18 @@ libraries; **each layer may depend only on the layers below it.**
 The diagram shows the CMake targets of these layers and what each one links.
 ``natron-python`` is a plain Python interpreter (``Py_Main``): it shares a few
 ``Global/`` helpers with Natron but does not link the Engine. ``HostSupport``
-is compiled from the sources of ``libs/OpenFX``.
+is openfx's ``OfxHost`` target, built from ``libs/OpenFX/HostSupport`` and the
+parametric parameters of ``libs/OpenFX_extensions``.
 
 .. mermaid::
    :alt: Natron links NatronGui; NatronGui and NatronRenderer link
-         NatronEngine; NatronEngine links HostSupport, which is compiled from
-         the libs/OpenFX sources, embeds Python, and links the bundled ceres,
+         NatronEngine; NatronEngine links HostSupport (built from
+         libs/OpenFX/HostSupport), embeds Python, and links the bundled ceres,
          libmv, openMVG, md4c and libtess; NatronGui also links qhttpserver;
          natron-python links only Python. NatronGui implements the interfaces
          that NatronEngine declares in its *I.h headers.
-   :caption: Layers and executables. Solid arrows: "links". Dotted arrows:
-             HostSupport is compiled from libs/OpenFX; the GUI implements the
-             Engine's ``*I.h`` interfaces.
+   :caption: Layers and executables. Solid arrows: "links". Dotted arrow:
+             the GUI implements the Engine's ``*I.h`` interfaces.
 
    flowchart TB
        subgraph apps ["Executables"]
@@ -157,8 +160,7 @@ is compiled from the sources of ``libs/OpenFX``.
        end
        Gui["Gui/<br/>NatronGui"]
        Engine["Engine/<br/>NatronEngine"]
-       HostSupport["HostSupport/<br/>HostSupport"]
-       OpenFX["libs/OpenFX<br/>OFX headers and host support sources"]
+       HostSupport["libs/OpenFX/HostSupport<br/>HostSupport (OfxHost)"]
        Python(["Python"])
        subgraph bundled ["Bundled libraries (libs/)"]
            EngineLibs["ceres, libmv, openMVG,<br/>md4c, libtess"]
@@ -173,7 +175,6 @@ is compiled from the sources of ``libs/OpenFX``.
        Engine --> EngineLibs
        Engine --> Python
        PythonBin --> Python
-       HostSupport -. "compiled from" .-> OpenFX
        Gui -. "implements NodeGuiI, KnobGuiI, ..." .-> Engine
 
 The golden rule is that **dependencies only point downward**. ``Gui`` knows

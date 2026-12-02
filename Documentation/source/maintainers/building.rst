@@ -35,21 +35,29 @@ Modules and their build order
 -----------------------------
 
 The module dependency graph comes from the targets' link dependencies (each
-``CMakeLists.txt`` links the modules it uses). In short::
+``CMakeLists.txt`` links the targets it uses; the directory is in
+parentheses). In short::
 
-    libmv    → ceres
-    openMVG  → ceres
-    Engine   → libmv openMVG HostSupport libtess ceres md4c
-    Renderer → Engine
-    Gui      → Engine qhttpserver
-    Tests    → Gui Engine NatronTestPlugin
-    App      → Gui Engine
+    mv (libs/libmv)             → ceres
+    openMVG (libs/openMVG)      → ceres
+    NatronEngine (Engine)       → ceres mv openMVG tess md4c
+                                  HostSupport HostSupportOpenGL
+    NatronRenderer (Renderer)   → NatronEngine
+    NatronGui (Gui)             → NatronEngine qhttpserver
+    Natron (App)                → NatronGui
+    Tests                       → NatronEngine mv openMVG qhttpserver
+    NatronTestPlugin (Tests)    → openfx::Api (the OFX headers) and OpenGL
+    NatronPython (PythonBin)    → Python only
 
-So the build order is: the bundled libraries first (``ceres``, ``libmv``,
-``openMVG``, ``qhttpserver``, ``md4c``, ``libtess``),
-then ``HostSupport``, then ``Engine``, then the front-ends (``Renderer``,
-``Gui``), then ``App``, ``Tests`` (with the OpenFX test plug-in of
-``Tests/OfxTestPlugin``) and ``PythonBin``.
+``HostSupport`` and ``HostSupportOpenGL`` are aliases of openfx's ``OfxHost``
+and ``OfxHostOpenGL`` targets, built from ``libs/OpenFX/HostSupport``.
+
+So the build order is: the bundled libraries first (``ceres``, ``mv``,
+``openMVG``, ``qhttpserver``, ``md4c``, ``tess``) and ``HostSupport``, then
+``NatronEngine``, then ``NatronRenderer``, ``NatronGui`` and ``Tests``, then
+``Natron``. ``NatronPython`` (the ``natron-python`` executable) and the OpenFX
+test plug-in ``NatronTestPlugin`` (built from ``Tests/OfxTestPlugin``, which
+the tests load at run time) depend on none of them.
 
 Third-party dependencies
 ------------------------
@@ -58,7 +66,7 @@ Some dependencies are **bundled** in ``libs/`` and built from source as part of
 the project: ``ceres``, ``openMVG`` and ``libmv`` (the tracker), ``Eigen3``
 (headers), ``md4c`` (CommonMark Markdown → HTML for node docs and tooltips),
 ``libtess`` (polygon tessellation for roto), ``qhttpserver`` (the internal
-documentation web server) and ``SequenceParsing`` (image sequence detection). With CMake, ``-DNATRON_SYSTEM_LIBS=ON``
+documentation web server) and ``SequenceParsing`` (image sequence detection). ``-DNATRON_SYSTEM_LIBS=ON``
 uses system copies of some of these instead.
 
 Other dependencies must be present on the system: **Qt** (5 or 6), **Boost**

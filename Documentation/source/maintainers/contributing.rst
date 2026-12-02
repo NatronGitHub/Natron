@@ -219,7 +219,7 @@ the consolidated list (several are referenced from the P0 leads in
   enables **floating-point exception trapping** at startup
   (``Global/FloatingPointExceptions.h``), so a stray ``NaN`` or division by
   zero aborts at the source instead of silently polluting the image pipeline.
-- **AddressSanitizer.** With CMake, configure with
+- **AddressSanitizer.** Configure with
   ``-DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer"``,
   ``-DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer"`` and
   ``-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address``
@@ -403,7 +403,7 @@ that they can be reviewed and updated like the rest of the text. For example::
 
        flowchart TB
            Gui["Gui/"] --> Engine["Engine/"]
-           Engine --> HostSupport["HostSupport/"]
+           Engine --> HostSupport["libs/OpenFX/HostSupport"]
 
 - Use the diagram types of `Mermaid 11 <https://mermaid.js.org/intro/>`_
   (``flowchart``, ``sequenceDiagram``, ``classDiagram``, ``stateDiagram-v2``,
