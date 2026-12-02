@@ -10,8 +10,8 @@ Getting started
 Start with the :ref:`quickstart`, which goes from a first line of Python in the Script Editor
 to a script run without the user interface. The other pages explain the basics that every script
 uses: the objects that Natron declares for your scripts and how they are named, where the output
-and the errors go, where Natron looks for scripts, which scripts it runs at startup, and which
-Python it uses.
+and the errors go, where Natron looks for scripts, which scripts it runs at startup, how to set the
+preferences, and which Python it uses.
 
 .. toctree::
     :maxdepth: 1
@@ -22,4 +22,5 @@ Python it uses.
     debugging-python.rst
     natronpath.rst
     startupscripts.rst
+    preferences.rst
     python-environment.rst

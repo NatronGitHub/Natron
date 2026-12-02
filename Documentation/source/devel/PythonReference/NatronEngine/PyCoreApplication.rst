@@ -201,6 +201,8 @@ Returns a string describing the development status of Natron. This can be one of
     * Beta : Meaning the software has all features that were planned are implemented but there may be bugs
     * RC : Meaning the software seems in a good shape and should be ready for release unless some last minute show-stoppers are found
     * Release : Meaning the software is ready for production
+    * Snapshot : A snapshot build, made automatically from the development branch
+    * Devel : A build made without a release configuration, e.g. a build from the sources
 
 
 
@@ -439,10 +441,9 @@ with *check.py*::
 
 .. note::
 
-    With some OpenFX plug-ins, Natron may crash at exit, after closing the projects, which
-    changes the exit status to that of the crash (e.g. 139 for a segmentation fault): see
-    `issue #1253 <https://github.com/NatronGitHub/Natron/issues/1253>`_.
-    A test can also write its result to a file before calling :func:`quit`.
+    A crash at exit, after the projects are closed, changes the exit status to that of the
+    crash (e.g. 139 for a segmentation fault): a test that relies on its result can also write
+    it to a file before calling :func:`quit`.
 
 .. method:: PyCoreApplication.setOnProjectLoadedCallback(pythonFunctionName)
 
