@@ -686,9 +686,9 @@ TabWidget::closePane()
         closeSplitterAndMoveOtherSplitToParent(container);
     }
 
-    // Give up the name and remove the app.<name> variable: a closed pane may stay alive (FloatingWidget
-    // orphans its pane instead of deleting it), and Gui::getAvailablePaneName() gives the name to the
-    // next pane. Last: moving the tabs above needs the name.
+    // Give up the name and remove the app.<name> variable: a closed pane stays alive until its deferred
+    // deletion (with its splitter, or by FloatingWidget::closeEvent()), and Gui::getAvailablePaneName()
+    // gives the name to the next pane. Last: moving the tabs above needs the name.
     setObjectName_mt_safe( QString() );
 } // closePane
 

@@ -1,7 +1,7 @@
 """A closed pane gives up its script name: no two live panes share a name, and app.<name> goes away.
 
-Regression test: a closed pane may stay alive (FloatingWidget::closeEvent() takes its pane out of the
-window with QScrollArea::takeWidget(), which orphans it, and nothing deletes it), and it kept its name.
+Regression test: a closed pane stays alive until its deferred deletion (up to #2104, the pane of a closed
+floating window was never deleted: FloatingWidget::closeEvent() orphaned it), and it kept its name.
 Gui::getAvailablePaneName() only looks at the open panes, so the next new pane got the same name: after
 a floating panel was docked back, the next floated panel's pane and the closed one were both "pane4"
 (gui.gl_panel_tab_drag on Qt 6, in the RB-2.6 to RB-2.7 forward merge #2076). The closed pane's

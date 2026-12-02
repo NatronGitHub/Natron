@@ -100,11 +100,13 @@ getPanesRecursively(QWidget* w,
     }
 }
 
-// Closes every pane of w, a TabWidget or a Splitter of them.
+// Closes every pane of w, a TabWidget or a Splitter of them. Returns true if w had panes and all of them were closed:
+// false for a DockablePanel, and while the Gui closes, when TabWidget::closePane() does nothing and the panes stay
+// registered, with their tabs (e.g. the Node Graph, which ~Gui() still uses). closePane() clears the name last.
 // The panes are listed first: TabWidget::closePane() moves the other side of its split out of the splitter (it
 // becomes the embedded widget of the window), so walking the splitters while closing missed the panes after the
 // first one, which stayed registered and hidden, with their tabs (#2086).
-static void
+static bool
 closePanes(QWidget* w)
 {
     std::vector<QPointer<TabWidget> > panes;
@@ -115,6 +117,13 @@ closePanes(QWidget* w)
             (*it)->closePane();
         }
     }
+    for (std::vector<QPointer<TabWidget> >::const_iterator it = panes.begin(); it != panes.end(); ++it) {
+        if ( *it && !(*it)->objectName_mt_safe().isEmpty() ) {
+            return false;
+        }
+    }
+
+    return !panes.empty();
 }
 
 FloatingWidget::~FloatingWidget()
@@ -182,8 +191,15 @@ FloatingWidget::closeEvent(QCloseEvent* e)
 {
     Q_EMIT closed();
 
-    closePanes(_embeddedWidget);
+    const bool emptiedPanes = closePanes(_embeddedWidget);
+    // the last closed pane, or the DockablePanel
+    QWidget* closed = _embeddedWidget;
     removeEmbeddedWidget();
+    if (emptiedPanes && closed) {
+        // Delete the closed panes, as TabWidget::closePane() does for a docked pane (with its splitter): the window
+        // only took the pane out, and nothing else deleted it (#2104). A PyTabWidget of it then raises RuntimeError.
+        closed->deleteLater();
+    }
     _gui->unregisterFloatingWindow(this);
     QWidget::closeEvent(e);
 }
