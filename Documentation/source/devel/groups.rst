@@ -105,6 +105,9 @@ and the node on the node-graph has a green "E" indicator.
     :width: 200px
     :align: center
 
+The expressions inside a group refer to the parameters of the group with the ``thisGroup.``
+prefix: see :ref:`paramExpr-thisGroup`.
+
 
 .. _groups-export:
 
@@ -125,44 +128,8 @@ of the Group node. The Group must contain an *Output* node.
 Exporting a group as a plug-in, means that it will create a Python script that will be able
 to re-create the group entirely and that will be loaded on startup like any other plug-in.
 That means that the group will also appear in the left toolbar of Natron and can potentially
-have an icon too.
-
-
-.. figure:: exportWindow.png
-    :width: 400px
-    :align: center
-
-The *Unique ID* identifies the plug-in, in projects and in scripts, e.g.
-``org.example.MyBlurGroup`` (see :ref:`pyplugWriting-versions`). When you finish editing the
-*Label* and the *Unique ID* is empty, the dialog fills it with the label, as typed. The dialog
-refuses an empty *Unique ID*.
-
-The *Label* is the name of the plug-in in the user interface, and the name of the Python file,
-``<Label>.py``. Natron first makes it a valid Python module name (see :ref:`pyplugWriting-ext`),
-and the menus show the result: ``My Blur`` becomes ``My_Blur``.
-
-The *Grouping* is the menu where the plug-in appears, with ``/`` between the sub-menus, e.g.
-``Filter/MyStudio`` (see :ref:`pyplugWriting-menus`).
-
-The *Version* is the major version of the plug-in. Increase it when a change modifies the result
-of existing projects.
-
-The *Icon relative path* is the file name of an image to use as icon for the plug-in, relative to
-the directory of the Python script, e.g. ``MyBlurGroup.png``.
-
-The *Description* is shown by the **?** button of the settings panel of the node.
-
-The *Directory* is where the script is written.
-For the plug-in to be loaded by Natron, it should be in its :ref:`search-paths<natronPath>`
-hence if you select a directory that is not yet in the search-paths, it will prompt you
-to add it.
-
-When the Group was made from a PyPlug (see :ref:`pyplugWriting-update`), the dialog starts with
-the values of that PyPlug, its version included. If that Group was saved in a project and the
-project reopened, the dialog starts empty, as for a new Group, with *Version* 1
-(`#1754 <https://github.com/NatronGitHub/Natron/issues/1754>`_): enter the values of the PyPlug
-again, its ID and version included.
-
+have an icon too. The button opens the export dialog, whose fields are described in
+:ref:`pyplugWriting-exportDialog`.
 
 .. note::
 
@@ -181,20 +148,9 @@ and even in the tab menu of the node-graph:
     :align: center
 
 
-.. note::
-
-    The plug-in ID of the group is the *Unique ID* that you entered in the export dialog:
-    the exported script returns it from its *getPluginID()* function. To create a node using
-    the group from a Python script, pass that ID to createNode, e.g.::
-
-        app.createNode("org.example.MyBlurGroup")
-
-    If several plug-ins have the same *pluginID*, Natron will then sort plug-ins by version.
-
-The exported script returns the *Unique ID* and the *Version* from its ``getPluginID()`` and
-``getVersion()`` functions. To change them, export the Group again rather than editing the
-script. See :ref:`pyplugWriting-versions`, and :ref:`pyplugWriting-ext` for what the script
-contains.
+To create a node from the PyPlug in a Python script, pass its *Unique ID* to
+:func:`app.createNode()<NatronEngine.App.createNode>`, e.g. ``app.createNode("org.example.MyBlurGroup")``.
+See :ref:`pyplugWriting-ext` for what the exported script contains.
 
 
 Exporting a project as group
@@ -213,14 +169,6 @@ From the "File" menu, select "Export project as group".
     exporting a project containing Readers will probably not work very well in another project
     or computer because of file-paths no longer pointing to a valid location.
 
-
-.. warning::
-
-    If you were to write a group plug-in and then want to have your expressions persist when
-    your group will be instantiated, it is important to prefix the name of the nodes you reference
-    in your expression by the **thisGroup.** prefix. Without it, Natron thinks you're referencing
-    a top-level node, i.e: a node which belongs to the main node-graph, however, since you're using
-    a group, all your nodes are no longer top-level and the expression will fail.
 
 Moving nodes between groups
 ----------------------------

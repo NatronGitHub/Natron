@@ -16,8 +16,9 @@ hand, and how to distribute it.
 
 The steps, from a first PyPlug to its distribution:
 
-1. **A first PyPlug.** Build a Group and export it (:ref:`groups-export`), or write the file by
-   hand (:ref:`pyplugWriting-createInstance`). Either way, the file must follow the rules of
+1. **A first PyPlug.** Build a Group and export it (:ref:`groups-export`,
+   :ref:`pyplugWriting-exportDialog`), or write the file by hand
+   (:ref:`pyplugWriting-createInstance`). Either way, the file must follow the rules of
    :ref:`pyplugWriting-file`.
 2. **Parameters.** Give the group its own parameters and drive the nodes inside with
    expressions or links (:ref:`pyplugWriting-params`).
@@ -192,8 +193,7 @@ Then create it from the node menus (:menuselection:`Filter --> Examples --> Simp
 .. note::
 
     In expressions inside a PyPlug, refer to the nodes and parameters of the group with the
-    ``thisGroup.`` prefix, as above. Without it, the expression looks for a node of the main
-    node graph, which doesn't exist in the user's project (see :ref:`paramExpr`).
+    ``thisGroup.`` prefix, as above: see :ref:`paramExpr-thisGroup`.
 
 The PyPlug is **imported** as a module: inside it, only the arguments of ``createInstance``,
 the modules it imports, and its own globals are visible. Don't rely on the ``app1`` variables or
@@ -246,13 +246,59 @@ Bytes values of the exported file add up to more than about 256 MB, the ones tha
 left out (the script gets a comment in their place), and Natron prints a warning in the terminal.
 See :doc:`BytesParam<PythonReference/NatronEngine/BytesParam>`.
 
+.. _pyplugWriting-exportDialog:
+
+The export dialog
+-----------------
+
+**Export as PyPlug**, in the *Node* tab of a Group's settings panel (see :ref:`groups-export`),
+opens this dialog.
+
+.. figure:: exportWindow.png
+    :width: 400px
+    :align: center
+
+The *Unique ID* identifies the plug-in, in projects and in scripts, e.g.
+``org.example.MyBlurGroup`` (see :ref:`pyplugWriting-versions`). When you finish editing the
+*Label* and the *Unique ID* is empty, the dialog fills it with the label, as typed. The dialog
+refuses an empty *Unique ID*.
+
+The *Label* is the name of the plug-in in the user interface, and the name of the Python file,
+``<Label>.py``. Natron first makes it a valid Python module name (see :ref:`pyplugWriting-ext`),
+and the menus show the result: ``My Blur`` becomes ``My_Blur``.
+
+The *Grouping* is the menu where the plug-in appears, with ``/`` between the sub-menus, e.g.
+``Filter/MyStudio`` (see :ref:`pyplugWriting-menus`).
+
+The *Version* is the major version of the plug-in. Increase it when a change modifies the result
+of existing projects (see :ref:`pyplugWriting-versions`).
+
+The *Icon relative path* is the file name of an image to use as icon for the plug-in, relative to
+the directory of the Python script, e.g. ``MyBlurGroup.png``.
+
+The *Description* is shown by the **?** button of the settings panel of the node.
+
+The *Directory* is where the script is written. For the plug-in to be loaded by Natron, it must be
+in one of its :ref:`search paths<natronPath>`: if you select a directory that is not in them yet,
+the dialog offers to add it.
+
+When the Group was made from a PyPlug (see :ref:`pyplugWriting-update`), the dialog starts with
+the values of that PyPlug (ID, label, grouping, version, icon, description and directory), so OK
+overwrites the same file. The project keeps these values, except the directory: when the project
+is reopened, choose the *Directory* again. A project saved by an older version of Natron doesn't
+keep them: the dialog then starts empty, as for a new Group, with *Version* 1; enter the values of
+the PyPlug again, its ID and version included, or a version 2 PyPlug is overwritten as version 1.
+
+The exported script returns the *Unique ID* and the *Version* from its ``getPluginID()`` and
+``getVersion()`` functions. To change them, export the Group again rather than editing the script.
+
 .. _pyplugWriting-ext:
 
 Exported PyPlugs and the Ext.py file
 ------------------------------------
 
 The **Export as PyPlug** button, in the *Node* tab of a Group's settings panel, writes the
-Group as a PyPlug (see :ref:`groups-export` for the dialog). The *Label* is also the file name,
+Group as a PyPlug (see :ref:`pyplugWriting-exportDialog`). The *Label* is also the file name,
 ``<Label>.py``, so Natron makes it a valid Python module name: spaces become underscores, the
 other characters that a module name can't contain are removed, a leading digit gets a ``p``
 prefix, and ``from`` and ``lambda`` become ``pFrom`` and ``pLambda``. ``getLabel()`` returns the
@@ -330,14 +376,10 @@ inside it nor its list of parameters. Its node graph shows a lock at the top rig
 1. create the PyPlug node, and make it a regular Group: click **Convert to Group** in its *Node*
    tab, or click the lock in its node graph. *Manage user parameters...* also offers to convert it;
 2. make the changes;
-3. click **Export as PyPlug**. When the Group comes from a PyPlug, the dialog starts with the
-   values of that PyPlug (ID, label, grouping, version, icon, description and directory), so OK
-   overwrites the same file. Increase the *Version* if the change modifies the result of
-   existing projects (see :ref:`pyplugWriting-versions`). If the Group was saved in a project and
-   the project reopened, the dialog starts empty, as for a new Group, with *Version* 1
-   (`#1754 <https://github.com/NatronGitHub/Natron/issues/1754>`_): enter the values of the
-   PyPlug again, its ID, directory and version included, or a version 2 PyPlug is overwritten as
-   version 1;
+3. click **Export as PyPlug**: the dialog starts with the values of the PyPlug, so OK overwrites
+   the same file (after the project was reopened, choose the *Directory* again: see
+   :ref:`pyplugWriting-exportDialog`). Increase the *Version* if the change modifies the result
+   of existing projects (see :ref:`pyplugWriting-versions`);
 4. restart Natron: PyPlugs are read only at startup, and so are their Ext files.
 
 A PyPlug can hide the lock of its node graph with
@@ -358,7 +400,7 @@ don't run.
     is unchecked, or when the PyPlug file isn't found or can't be imported, Natron loads each
     PyPlug node from the content saved in the project (see :ref:`natronPath` for where the file is
     looked for). From Natron 2.2.3 to the 2.6 betas, the preference had the opposite
-    effect (`#1646 <https://github.com/NatronGitHub/Natron/issues/1646>`_).
+    effect.
 
 .. _pyplugWriting-menus:
 
@@ -610,7 +652,7 @@ These mistakes are the most frequent ones, and most of them fail without any mes
     the nodes that a script creates on them. Use another name.
 
 **Expressions inside a PyPlug start with thisGroup.**
-    See the note in :ref:`pyplugWriting-createInstance`.
+    See :ref:`paramExpr-thisGroup`.
 
 **Menus that depend on the input are empty when the PyPlug is created.**
     The exported script sets each menu by the name of its entry. A layer or channel menu, e.g. of a

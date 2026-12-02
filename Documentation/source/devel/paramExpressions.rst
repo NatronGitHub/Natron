@@ -44,7 +44,8 @@ See :ref:`this section<nodeScriptName>` to learn how to determine the *script-na
 See :ref:`this section<paramScriptName>` to learn how to determine the *script-name* of a parameter.
 
 By default a parameter's expression can only refer to parameters of nodes belonging to the
-same Group, or to parameters belonging to the parent :doc:`PythonReference/NatronEngine/Group` node.
+same Group, or to parameters belonging to the parent :doc:`PythonReference/NatronEngine/Group` node
+(through ``thisGroup``).
 
 Parameters of a Group node are also granted in the scope the parameters contained within that group.
 
@@ -61,13 +62,13 @@ For instance if your graph hierarchy looks like this::
     Viewer1
 
 
-A parameter of *Read1* would be able to reference any parameter of *Read1*, *Blur1*, *Group1*, *Viewer1*
-but could not reference any parameter of the nodes within *Group1*.
+A parameter of *Read1* can reference any parameter of *Read1*, *Blur1*, *Group1* and *Viewer1*,
+and the nodes within *Group1* through it (``Group1.Blur1.size``).
 
-Similarly, a parameter of *Group1.Blur1* would be able to reference any parameter of
-*Group1*, *Group1.Input1* , *Group1.Blur1* , *Group1.Convolve1* , *Group1.Roto1* , *Group1.Output1* but
-would not be able to reference any top-level node (*Read1*, *Blur1*, *Viewer1*) except the
-*Group1* node.
+A parameter of *Group1.Blur1* can reference the nodes of *Group1* by their names (*Input1*,
+*Blur1*, *Convolve1*, *Roto1*, *Output1*) and the parameters of *Group1* itself through
+``thisGroup``, but no top-level node (*Read1*, *Blur1*, *Viewer1*). *Group1* is not reachable by
+its name from inside: use ``thisGroup``.
 
 A parameter of *Group1* would on the other hand be able to reference any parameter in
 top-level nodes and in the nodes of *Group1*.
@@ -222,9 +223,12 @@ Natron can also link parameters without an expression:
 - **Ctrl+drag** (**Cmd+drag** on macOS) a parameter onto another parameter of the same type
   creates a *hard link*: the target parameter takes the value of the source.
 - **Ctrl+Shift+drag** (**Cmd+Shift+drag** on macOS) writes an expression for you on the target,
-  of the form ``app1.Node1.param.getValue() * curve(frame,0)`` for a node of the main node graph,
-  or ``thisGroup.Node1.param.getValue() * curve(frame,0)`` for a node inside a group (the
-  dimension passed to ``curve`` is the target dimension, or ``dimension`` when all dimensions are linked).
+  of the form ``app1.Node1.param.getValue() * curve(frame,0)`` when the source node is in the main
+  node graph, or ``thisGroup.Node1.param.getValue() * curve(frame,0)`` when it is inside a group
+  (the dimension passed to ``curve`` is the target dimension, or ``dimension`` when all dimensions
+  are linked). When both nodes are in the main node graph, remove the ``app1.`` prefix
+  (``Node1.param.getValue() * curve(frame,0)``), so that the expression keeps working when the
+  project is opened as another instance (see the warning above).
 - Right-click a parameter, choose :menuselection:`Copy --> Copy Link`, then right-click the target and choose
   :guilabel:`Paste Link`.
 - From Python, use :func:`slaveTo(otherParam,thisDimension,otherDimension)<NatronEngine.Param.slaveTo>`
@@ -304,14 +308,18 @@ To write more advanced expressions based on fractal noise or perlin noise you ma
 the functions available in the :ref:`ExprUtils<ExprUtils>` class.
 
 
-Expressions persistence
-------------------------
+.. _paramExpr-thisGroup:
 
-If you were to write a group plug-in and then want to have your expressions persist when
-your group will be instantiated, it is important to prefix the name of the nodes you reference
-in your expression by the **thisGroup.** prefix. Without it, Natron thinks you're referencing
-a top-level node, i.e: a node which belongs to the main node-graph, however, since you're using
-a group, all your nodes are no longer top-level and the expression will fail.
+Expressions in groups and PyPlugs
+---------------------------------
+
+In a Group or a PyPlug, an expression refers to the parameters of the group with the
+**thisGroup.** prefix, e.g. ``thisGroup.blurSize.get()``. The name of the group is not defined
+inside it (``Group1.blurSize.get()`` is refused), and an ``app1.`` path
+(``app1.Group1.blurSize.get()``) breaks as soon as the group node has another name, which is the
+case of every node made from a PyPlug (``MyBlur1``, ``MyBlur2``...). The other nodes of the same
+group can be named directly (``Blur1.size.get()``) or with the same prefix
+(``thisGroup.Blur1.size.get()``), which shows that the node is in the group.
 
 Examples
 ----------
