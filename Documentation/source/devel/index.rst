@@ -22,9 +22,10 @@ The chapters follow a learning path. If you are new to Python scripting in Natro
 :ref:`quickstart`, which takes you to a running script in three steps.
 
 1. :ref:`devel-gettingStarted`: the quickstart, the objects that Natron gives to your scripts
-   (``natron``, ``app1``, nodes, parameters), the Script Editor and debugging, and the startup
-   scripts.
-2. :ref:`devel-scriptingProject`: nodes, parameters, expressions, rendering, Roto and Tracker.
+   (``natron``, ``app1``, nodes, parameters), the Script Editor and debugging, the startup
+   scripts and the preferences.
+2. :ref:`devel-scriptingProject`: nodes, parameters, expressions, project settings, rendering,
+   Roto and Tracker.
 3. :ref:`callbacks`: functions that Natron calls when a parameter, an input or the project changes,
    and around a render.
 4. :ref:`pyplugs`: turn a Group into a reusable node.
@@ -34,7 +35,7 @@ The chapters follow a learning path. If you are new to Python scripting in Natro
 7. :ref:`guiTesting`: drive and test the user interface from scripts.
 8. :ref:`devel-openfx`: for authors of OpenFX plug-ins (C or C++).
 9. :ref:`tutorials` and :ref:`devel-faq`: short scripts for common tasks.
-10. The :ref:`apiReference` lists all the classes and functions.
+10. The :ref:`apiReference` lists all the classes and functions, and says what is part of the API.
 
 .. toctree::
     :maxdepth: 2

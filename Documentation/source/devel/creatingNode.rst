@@ -137,3 +137,39 @@ checks whether it is okay to do the connection or not. You can then safely write
 Note that internally *connectInput* calls *canConnectInput* to validate whether the connection is possible.
 
 To disconnect an existing connection, you can use the :func:`disconnectInput(inputNumber)<NatronEngine.Effect.disconnectInput>` function.
+
+.. _creatingNode-properties:
+
+Node creation properties
+------------------------
+
+The last argument of :func:`createNode(pluginID, majorVersion, group, properties)<NatronEngine.App.createNode>`
+(and of :func:`createReader()<NatronEngine.App.createReader>` and
+:func:`createWriter()<NatronEngine.App.createWriter>`) is a dictionary of *creation properties*,
+which change how the node is created. Each value is a
+:doc:`NodeCreationProperty<PythonReference/NatronEngine/NodeCreationProperty>` of the type that
+the property expects (``BoolNodeCreationProperty``, ``IntNodeCreationProperty``,
+``FloatNodeCreationProperty`` or ``StringNodeCreationProperty``). For example, to create a Blur
+node named ``Soften`` whose *Size* starts at 4 instead of its default value::
+
+    props = {
+        "CreateNodeArgsPropNodeInitialName": NatronEngine.StringNodeCreationProperty("Soften"),
+        "CreateNodeArgsPropNodeInitialParamValues": NatronEngine.StringNodeCreationProperty(["size"]),
+        "CreateNodeArgsPropParamValue_size": NatronEngine.FloatNodeCreationProperty([4.0, 4.0]),
+    }
+    blur = app.createNode("net.sf.cimg.CImgBlur", -1, app, props)
+    print(blur.getScriptName(), blur.getParam("size").getValue(0))   # Soften 4.0
+
+``CreateNodeArgsPropNodeInitialParamValues`` lists the parameters whose initial value is given,
+and each of them has a ``CreateNodeArgsPropParamValue_<script name>`` property with one value per
+dimension.
+
+Other properties keep the node out of the project (``CreateNodeArgsPropOutOfProject``: the node
+gets a script name and is returned by ``getChildren()``, but it is not shown in the node graph and
+not saved, which is useful for a temporary node that a script uses internally), or act on the
+user interface only, e.g. ``CreateNodeArgsPropSettingsOpened`` (open the settings panel) and
+``CreateNodeArgsPropNodeInitialPosition`` (the position in the node graph). In background mode,
+set the position with :func:`setPosition()<NatronEngine.Effect.setPosition>` instead. A property
+name that Natron doesn't know is printed as an error and ignored, and the node is still created.
+The list of all the properties, with their types and default values, is in the description of
+:func:`App.createNode()<NatronEngine.App.createNode>`.

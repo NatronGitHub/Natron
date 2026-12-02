@@ -86,8 +86,10 @@ again in another project.
     or the ``thisGroup.`` prefix (``thisGroup.Blur1.size``) instead.
 
 
-All functions available in the Python API are made available to expressions. Also for
-convenience the **math** Python module has been made available by default to expressions.
+The Python API is available to expressions through the ``NatronEngine`` module, e.g.
+``NatronEngine.ExprUtils.noise(frame * 0.1)`` (see :ref:`paramExpr-noise`), and the functions of
+the **math** Python module can be used directly, without the ``math.`` prefix, e.g.
+``sin(frame)``.
 
 .. _settingExpr:
 
@@ -301,11 +303,33 @@ For integers, use the :func:`randomInt(min,max)<>` function instead::
     seed = 5
     randomInt(1,100,frame,seed)
 
-Advanced expressions:
-----------------------
+.. _paramExpr-noise:
 
-To write more advanced expressions based on fractal noise or perlin noise you may use
-the functions available in the :ref:`ExprUtils<ExprUtils>` class.
+Noise in expressions:
+---------------------
+
+The :ref:`ExprUtils<ExprUtils>` class has the noise functions of SeExpr: Perlin noise
+(``noise``, ``snoise``, ``vnoise``...), fractal sums of noise (``fbm``, ``turbulence``...),
+cell noise, and functions to shape a value (``smoothstep``, ``remap``...). Call them as
+``NatronEngine.ExprUtils.<function>`` in an expression. Their result only depends on their arguments, so a
+frame always gets the same value, in every render and after the project is reopened.
+
+For example, a camera shake: this expression on the first dimension of the *Translate*
+parameter of a Transform node moves the image horizontally by up to about 20 pixels, smoothly from frame
+to frame::
+
+    40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 0.0, 0.0))
+
+``snoise`` takes a 3D point and returns a value nominally between -1 and 1, in practice about
+-0.5 to 0.5, hence the factor 40 for about 20 pixels; use ``1.0`` instead of ``0.0``
+as the second coordinate of the second dimension, so that the two dimensions move differently.
+``frame * 0.2`` sets the speed: a larger factor shakes faster. From a script::
+
+    transform = app.createNode("net.sf.openfx.TransformPlugin")
+    translate = transform.getParam("translate")
+    translate.setExpression("40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 0.0, 0.0))", False, 0)
+    translate.setExpression("40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 1.0, 0.0))", False, 1)
+    print([round(translate.getValueAtTime(f, 0), 2) for f in (1, 2, 3)])
 
 
 .. _paramExpr-thisGroup:

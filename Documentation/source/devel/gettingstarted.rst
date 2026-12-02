@@ -9,9 +9,9 @@ Scripting a project
 ===================
 
 This section covers what a Python script can do with a project: create and connect nodes,
-control their parameters, write expressions, render, and script the Roto and Tracker nodes.
-All of this also works in background mode (NatronRenderer). To run code when something changes,
-see :ref:`callbacks`.
+control their parameters, write expressions, change the project settings, render, and script the
+Roto and Tracker nodes. All of this also works in background mode (NatronRenderer). To run code
+when something changes, see :ref:`callbacks`.
 
 .. toctree::
     :maxdepth: 1
@@ -19,6 +19,7 @@ see :ref:`callbacks`.
     creatingNode.rst
     controllingParameters.rst
     paramExpressions.rst
+    projectsettings.rst
     renderingWriteNode.rst
     roto.rst
     tracker.rst

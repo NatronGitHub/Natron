@@ -172,7 +172,9 @@ format. For instance::
 
     HD 1920x1080 1
 
-Wrongly formatted format will be omitted and a warning will be printed in the *ScriptEditor*.
+A *formatSpec* that can't be read adds no format, and is printed in the *Script Editor*. A format
+with the same size and pixel aspect ratio as an existing one is not added again. See
+:ref:`projectSettings` for an example.
 
 .. method:: App.createNode(pluginID[, majorVersion=-1[, group=None] [, properties=None]])
 
@@ -194,7 +196,7 @@ In Natron you can call the  following function to get a sequence with all plug-i
 
 The optional parameter *properties* is a dictionary containing properties that may modify
 the creation of the node, such as hiding the node GUI, disabling auto-connection in the
-NodeGraph, etc...
+NodeGraph, etc. (see :ref:`creatingNode-properties` for an introduction).
 
 The properties are values of type Bool, Int, Float or String and are mapped against a unique
 *key* identifying them.
@@ -202,7 +204,7 @@ The properties are values of type Bool, Int, Float or String and are mapped agai
 Most properties have a default value and don't need to be specified, except the pluginID property.
 
 Below is a list of all the properties available that are recognized by Natron. If you specify
-an unknown property, Natron will print a warning in the Script Editor.
+an unknown property, Natron prints an error and ignores it; the node is still created.
 
 All properties type have been wrapped to Natron types (see :doc:`NodeCreationProperty`):
 
@@ -249,6 +251,7 @@ Here is an example on how to pass properties to the createNode function::
 
   *Description*: Indicates the initial position of the node in the nodegraph.
   By default Natron will position the node according to the state of the interface (current selection, position of the viewport, etc...)
+  Only used in GUI mode: in background mode, use :func:`Effect.setPosition()<NatronEngine.Effect.setPosition>`.
 
 - *Name*: **CreateNodeArgsPropNodeInitialName**
 
@@ -308,9 +311,9 @@ Here is an example on how to pass properties to the createNode function::
 
   *Default*: False
 
-  *Description*:  * If True, the node settings panel will not be opened by default when created.
+  *Description*:  * If True, the node settings panel is opened when the node is created.
   If the property CreateNodeArgsPropNoNodeGUI is set to true or CreateNodeArgsPropOutOfProject
-  is set to true, this property has no effet.
+  is set to true, this property has no effect.
 
 
 - *Name*: **CreateNodeArgsPropAutoConnect**
@@ -376,8 +379,8 @@ should be created, *None* meaning the project's top level.
 In case 2 plug-ins can decode the same format, e.g. ReadPSD and ReadOIIO can both
 read .psd files, internally Natron picks the "best" OpenFX plug-in to decode the image sequence/video
 according to the settings in the Preferences of Natron.
-If however you need a specific decoder to decode the file format, you can use
-the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
+If however you need a specific decoder to decode the file format, use
+:func:`createNode()<NatronEngine.App.createNode>` with the exact plug-in ID of the decoder.
 
 If *filename* uses the ``[Project]`` path while the project has never been saved (``[Project]``
 has no value), no node is created and :class:`ValueError` is raised: save the project first.
@@ -390,15 +393,15 @@ has no value), no node is created and :class:`ValueError` is raised: save the pr
     :param group: :class:`Group<NatronEngine.Group>`
     :rtype: :class:`Effect<NatronEngine.Effect>`
 
-Creates a reader to decode the given *filename*.
+Creates a writer to encode the given *filename*.
 The optional *group* parameter can be used to specify into which :doc:`group<Group>` the node
 should be created, *None* meaning the project's top level.
 
 In case 2 plug-ins can encode the same format, e.g. WritePFM and WriteOIIO can both
 write .pfm files, internally Natron picks the "best" OpenFX plug-in to encode the image sequence/video
 according to the settings in the Preferences of Natron.
-If however you need a specific decoder to encode the file format, you can use
-the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
+If however you need a specific encoder to encode the file format, use
+:func:`createNode()<NatronEngine.App.createNode>` with the exact plug-in ID of the encoder.
 
 If *filename* uses the ``[Project]`` path while the project has never been saved (``[Project]``
 has no value), no node is created and :class:`ValueError` is raised: save the project first.
@@ -836,7 +839,7 @@ inform the user of various information, warnings or errors.
 .. method:: App.undoGroup(text)
 
     :param text: :class:`str`
-    :rtype: a context manager
+    :rtype: :class:`UndoGroup<NatronEngine.UndoGroup>`
 
     Makes the edits of a block of Python code one undo step named *text*, used as::
 
