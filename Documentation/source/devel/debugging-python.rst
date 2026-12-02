@@ -81,6 +81,8 @@ standard Python debugger (``import pdb; pdb.pm()`` after an exception). Nothing 
 until you call :func:`app.render()<NatronEngine.App.render>`. Only ``init.py`` is run in this mode,
 not ``initGui.py``. See :ref:`natronExec`.
 
+.. _debuggingPython-versions:
+
 Checking versions
 -----------------
 

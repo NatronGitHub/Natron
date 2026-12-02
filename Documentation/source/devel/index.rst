@@ -18,32 +18,36 @@ of Natron and PySide6 in Qt 6 builds. Write your Qt code against
 `qtpy <https://github.com/spyder-ide/qtpy>`_ (``from qtpy import QtCore, QtGui, QtWidgets``), which
 Natron bundles and loads at startup, so that it works with both.
 
-Where to start:
+The chapters follow a learning path. If you are new to Python scripting in Natron, start with the
+:ref:`quickstart`, which takes you to a running script in three steps.
 
-- :ref:`natronObjects` explains the objects that Natron gives to your scripts (``natron``, ``app1``,
-  nodes, parameters), then :ref:`creatingNode` shows how to build a node graph.
-- :ref:`natronExec` explains how to render from the command line with NatronRenderer.
-- :ref:`pythonProjects` explains how to save and open projects as Python scripts, and how other
-  programs can generate Natron projects.
-- :ref:`guiTesting` explains how to drive and test the user interface from scripts.
-- :ref:`groups` explains how to turn a Group into a PyPlug, and :ref:`pyplugWriting` how to write one.
-- :ref:`debuggingPython` explains where the output and the errors of your scripts go.
-- :ref:`pythonEnvironment` explains which Python Natron uses and how to add modules such as numpy.
-- :ref:`devel-openfx` is for authors of OpenFX plug-ins (C or C++), with the OpenFX Programming Guide
-  and Reference.
-- The :ref:`apiReference` lists all the classes and functions.
+1. :ref:`devel-gettingStarted`: the quickstart, the objects that Natron gives to your scripts
+   (``natron``, ``app1``, nodes, parameters), the Script Editor and debugging, and the startup
+   scripts.
+2. :ref:`devel-scriptingProject`: nodes, parameters, expressions, rendering, Roto and Tracker.
+3. :ref:`callbacks`: functions that Natron calls when a parameter, an input or the project changes,
+   and around a render.
+4. :ref:`pyplugs`: turn a Group into a reusable node.
+5. :ref:`python-gui`: menu commands, dialogs, panels and the viewer.
+6. :ref:`natronExec` and :ref:`pythonProjects`: render from the command line with NatronRenderer,
+   and save projects as Python scripts.
+7. :ref:`guiTesting`: drive and test the user interface from scripts.
+8. :ref:`devel-openfx`: for authors of OpenFX plug-ins (C or C++).
+9. :ref:`tutorials` and :ref:`devel-faq`: short scripts for common tasks.
+10. The :ref:`apiReference` lists all the classes and functions.
 
 .. toctree::
     :maxdepth: 2
 
     introduction
     gettingstarted
+    callbacks
     pyplugs
     python-gui
     commandline
     python-projects
     guitesting
     openfx
-    devel-faq
     tutorials
+    devel-faq
     APIReference

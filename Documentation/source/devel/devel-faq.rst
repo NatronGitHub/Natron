@@ -1,19 +1,31 @@
 .. _devel-faq:
 
-Natron Python FAQ
-=================
+Recipes
+=======
 
-Here are a few frequently asked questions.
+Short answers to frequent questions. More answers are in the
+`Natron forum <https://discuss.pixls.us/tags/natron-python>`_, especially in the
+`All About Natron Python Scripting <https://discuss.pixls.us/t/all-about-natron-python-scripting/13031>`_
+topic. To start from the beginning, see :ref:`quickstart`.
 
-There may be more answers in the `Natron forum <https://discuss.pixls.us/tags/natron-python>`_, especially in the `All About Natron Python Scripting <https://discuss.pixls.us/t/all-about-natron-python-scripting/13031>`_ topic.
+Get the location of the Natron executable
+-----------------------------------------
 
-Q: How can I get the location of the current Natron executable?
 ::
 
     import sys
     print(sys.executable)
 
-Q: How can I get all widgets from a :doc:`modal dialog <PythonReference/NatronGui/PyModalDialog>`?
+Get all the widgets of a modal dialog
+-------------------------------------
 
-:doc:`PythonReference/NatronGui/PyModalDialog` inherits from `QDialog <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QDialog.html>`_, which inherits from `QObject <https://doc.qt.io/qtforpython-6/PySide6/QtCore/QObject.html>`_, which has a `children() <https://doc.qt.io/qtforpython-6/PySide6/QtCore/QObject.html#PySide6.QtCore.QObject.children>`_ method.
+A :doc:`modal dialog <PythonReference/NatronGui/PyModalDialog>` is a
+`QDialog <https://doc.qt.io/qtforpython-6/PySide6/QtWidgets/QDialog.html>`_, and so a
+`QObject <https://doc.qt.io/qtforpython-6/PySide6/QtCore/QObject.html>`_: its
+`children() <https://doc.qt.io/qtforpython-6/PySide6/QtCore/QObject.html#PySide6.QtCore.QObject.children>`_
+method returns its widgets.
 
+Check the versions of Natron, Python and Qt
+-------------------------------------------
+
+See :ref:`debuggingPython-versions`.
