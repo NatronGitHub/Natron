@@ -659,6 +659,13 @@ public:
     void renderCurrentFrame(bool enableRenderStats, bool canAbort);
 
     /**
+     * @brief Renders the current frame of a viewer at once, with the current-frame scheduler, never as a playback
+     * (re)start, unlike renderCurrentFrame(), which is posted and continues a playback that auto-restart allows.
+     * Main thread only.
+     **/
+    void renderCurrentFrameNotAsPlayback(bool enableRenderStats, bool canAbort);
+
+    /**
      * @brief Whether the playback can be automatically restarted by a single render request
      **/
     bool isPlaybackAutoRestartEnabled() const;
@@ -705,8 +712,14 @@ public:
      * @returns False if the no thread was currently running, true if the abort request was taken into account.
      * The AutoRestart version attempts to restart the playback upon a call to renderCurrentFrame
      **/
-    bool abortRenderingAutoRestart();
+    bool abortRenderingAutoRestart(bool keepOldestRender = true);
     bool abortRenderingNoRestart(bool keepOldestRender = true);
+
+    /**
+     * @brief The user's stop of a playback (K, the stop button): unlike abortRenderingNoRestart(), it also stops a
+     * playback that is between the abort for a restart and that restart, and drops the queued playback start.
+     **/
+    void stopPlayback();
 
 private:
 

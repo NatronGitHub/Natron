@@ -3,8 +3,10 @@
 # and next keyframes of the nodes whose settings panel is open, a frame typed in the current frame field is shown,
 # the player buttons step too, Alt+I/Alt+O set the playback in and out points at the current frame, L, J and K
 # play forward, backward and stop, looping at the in and out points, and the playback mode button sets Bounce,
-# which turns back there. At each frame, the viewer displays the image of that frame: a constant whose
-# grey value is animated (keyframes 0, 0.3 and 0.9 at frames 1, 4 and 10).
+# which turns back there; after Previous Keyframe during a playback (which restarts it), the current frame follows the
+# playback, and K stops it; a node deleted during a playback does not stop it; after a colour change during a
+# playback then K at once, the viewer shows the new colour. At each frame, the viewer displays the image of that
+# frame: a constant whose grey value is animated (keyframes 0, 0.3 and 0.9 at frames 1, 4 and 10).
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -191,3 +193,79 @@ play("L", [4, 5, 6], "L in Bounce mode, from the in point")
 v.seek(8)
 wait_idle()
 play("J", [7, 6, 5], "J in Bounce mode, from the out point")
+
+
+def stop_and_check(what):
+    """K, then the playback is stopped on the displayed frame."""
+    NatronGuiTest.sendKey("Viewer1", "K")
+    check(NatronGuiTest.waitIdle(10), "%s: K did not stop the playback" % what)
+    stopped = v.getCurrentFrame()
+    NatronGuiTest.waitIdle(1.0, 0.8)
+    check(v.getCurrentFrame() == stopped, "%s: frame %d after K, then %d" % (what, stopped, v.getCurrentFrame()))
+    check(displayed_frame() == stopped, "%s: frame %d after K displays the grey of frame %r"
+          % (what, stopped, displayed_frame()))
+
+
+# Previous Keyframe (Ctrl+Shift+Left) during a playback moves the current frame to the keyframe at frame 4, and
+# restarts the playback there: the current frame follows it, and K stops it
+v.setPlaybackMode(PlaybackMode.ePlaybackModeLoop)
+v.seek(5)
+wait_idle()
+NatronGuiTest.sendKey("Viewer1", "L")
+try:
+    check(wait_until(lambda: displayed_frame() == 6, 5, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0)),
+          "the playback from frame 5 did not display frame 6")
+    NatronGuiTest.sendKey("Viewer1", "Ctrl+Shift+Left")
+    check(v.getCurrentFrame() == 4, "Previous Keyframe during a playback: frame %d, not 4" % v.getCurrentFrame())
+    # 7, 8, 3, then 4 again, at 2 fps
+    moved = wait_until(lambda: v.getCurrentFrame() != 4 and v.getCurrentFrame() == displayed_frame(), 6,
+                       step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    print("after Previous Keyframe during a playback: frame %d, displayed %r"
+          % (v.getCurrentFrame(), displayed_frame()))
+finally:
+    stop_and_check("Previous Keyframe during a playback")
+check(moved, "after Previous Keyframe during a playback, the current frame stayed at 4")
+
+# a node deleted during a playback (here one connected to another input of the viewer) does not stop it
+other = app.createNode(CONSTANT)
+viewer.connectInput(1, other)
+v.setAInput(0)  # the input connected last is shown as A
+wait_idle()
+v.seek(3)
+wait_idle()
+NatronGuiTest.sendKey("Viewer1", "L")
+try:
+    check(wait_until(lambda: displayed_frame() == 4, 5, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0)),
+          "the playback from frame 3 did not display frame 4")
+    # as the user does: select it and press Backspace in the node graph (an undoable deletion)
+    app.selectNode(other, True)
+    NatronGuiTest.sendKey("NodeGraph", "Backspace")
+    went_on = wait_until(lambda: displayed_frame() == 6, 3, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    print("a node deleted during a playback: frame %d, displayed %r" % (v.getCurrentFrame(), displayed_frame()))
+finally:
+    stop_and_check("a node deleted during a playback")
+check(went_on, "the playback stopped when a node was deleted")
+
+# a colour changed during a playback, then K at once (a user's reaction time): the viewer shows the new colour (here
+# on a second, not animated, constant shown as A)
+fixed = app.createNode(CONSTANT)
+fixed_color = fixed.getParam("color")
+fixed_color.set(0.2, 0.2, 0.2, 1.0)
+viewer.disconnectInput(0)
+check(viewer.connectInput(0, fixed), "the second constant could not be connected to the viewer")
+v.setAInput(0)
+for value in (0.6, 0.3, 0.7, 0.4):
+    v.seek(3)
+    wait_idle()
+    NatronGuiTest.sendKey("Viewer1", "L")
+    try:
+        check(wait_until(lambda: v.getCurrentFrame() == 5, 5, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0)),
+              "a colour change then K: the playback from frame 3 did not reach frame 5")
+        fixed_color.set(value, value, value, 1.0)
+        NatronGuiTest.waitIdle(0.1, 0.0)
+    finally:
+        NatronGuiTest.sendKey("Viewer1", "K")
+    check(NatronGuiTest.waitIdle(10), "a colour change then K: the playback did not stop")
+    shown_red = NatronGuiTest.getDisplayedPixel("Viewer1", x, y)[0]
+    print("a colour change to %g then K: displayed %d" % (value, shown_red))
+    check_close(shown_red, srgb8(value), 3, "a colour change to %g then K: the displayed grey" % value)
