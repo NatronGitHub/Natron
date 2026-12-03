@@ -653,26 +653,33 @@ CurveWidgetPrivate::isNearbyCurve(const QPoint &pt,
     QPointF openGL_pos = zoomCtx.toZoomCoordinates( pt.x(), pt.y() );
     for (Curves::const_iterator it = _curves.begin(); it != _curves.end(); ++it) {
         if ( (*it)->isVisible() ) {
-            //Try once with expressions
-            double yCurve;
-
-            try {
-                CurvePtr internalCurve = (*it)->getInternalCurve();
-                yCurve = (*it)->evaluate( internalCurve && !internalCurve->isAnimated(), openGL_pos.x() );
-            } catch (...) {
-                yCurve = (*it)->evaluate( false, openGL_pos.x() );
+            // the curve of the keyframes and, for a parameter with an expression, the curve of the expression,
+            // as CurveGui::drawCurve() draws them
+            std::vector<double> yCurves;
+            KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->get() );
+            KnobIPtr knob = isKnobCurve ? isKnobCurve->getInternalKnob() : KnobIPtr();
+            const bool hasExpression = knob && !knob->getExpression( isKnobCurve->getDimension() ).empty();
+            if ( !(*it)->getKeyFramesForDisplay().empty() ) { // drawCurve() draws no curve without keyframes
+                yCurves.push_back( (*it)->evaluate( false, openGL_pos.x() ) );
             }
-
-            double yWidget = zoomCtx.toWidgetCoordinates(0, yCurve).y();
-            if ( (pt.y() < yWidget + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.y() > yWidget - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {
-                if (x != NULL) {
-                    *x = openGL_pos.x();
+            if (hasExpression) {
+                try {
+                    yCurves.push_back( (*it)->evaluate( true, openGL_pos.x() ) );
+                } catch (...) {
                 }
-                if (y != NULL) {
-                    *y = yCurve;
-                }
+            }
+            for (std::size_t i = 0; i < yCurves.size(); ++i) {
+                double yWidget = zoomCtx.toWidgetCoordinates(0, yCurves[i]).y();
+                if ( (pt.y() < yWidget + CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) && (pt.y() > yWidget - CLICK_DISTANCE_FROM_CURVE_ACCEPTANCE) ) {
+                    if (x != NULL) {
+                        *x = openGL_pos.x();
+                    }
+                    if (y != NULL) {
+                        *y = yCurves[i];
+                    }
 
-                return it;
+                    return it;
+                }
             }
         }
     }

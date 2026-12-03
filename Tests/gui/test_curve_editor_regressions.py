@@ -109,6 +109,23 @@ def check_exact_undo_of_a_box_transform():
     gen.destroy()
 
 
+def check_click_on_an_expression_curve():
+    """A click on the curve of the expression of a parameter with keyframes selected nothing: only the curve of the
+    keyframes was hit-tested."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)), fps_keys=((50, 5.0),))
+    par = gen.getParam("par")
+    open_settings_panel(gen)
+    show_tab("CurveEditor")
+    click_tree_item(TREE, gen.getLabel())  # both curves
+    NatronGuiTest.sendKey(CE, "A")
+    wait_idle()
+    par.setExpression("frame / 10 + 1", False, 0)
+    wait_idle()
+    click(CE, 45, 5.0)  # fps
+    check(curve_name().endswith(".fps"), "a click on fps selected %r" % curve_name())
+    click(CE, 35, 4.5)  # the expression of par, far from its keyframes' curve (1 there)
+    check(curve_name().endswith(".par"), "a click on the expression curve of par selected %r" % curve_name())
+    gen.destroy()
 
 
 
@@ -119,4 +136,4 @@ def check_exact_undo_of_a_box_transform():
 
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve])
