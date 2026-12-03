@@ -149,10 +149,26 @@ def check_expression_field_one_undo_step():
     gen.destroy()
 
 
+def check_removed_animation_hides_the_row():
+    """After Param.removeAnimation(), the Curve Editor kept the row and the curve of the parameter: the curve shown
+    by the GUI was not cleared, and a row shown when the node was added could not be hidden."""
+    gen = generator(par_keys=((10, 1.0),), fps_keys=((50, 5.0),))
+    fps = gen.getParam("fps")
+    show(gen, gen.getParam("par"))
+    row = "%s/%s" % (gen.getLabel(), fps.getLabel())
+    NatronGuiTest.getTreeItemPosition(TREE, row)  # shown
+    fps.removeAnimation(0)
+    wait_idle()
+    try:
+        NatronGuiTest.getTreeItemPosition(TREE, row)
+        raise AssertionError("after removeAnimation(), fps still has a row in the Curve Editor")
+    except ValueError:
+        pass
+    gen.destroy()
 
 
 
 
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve, check_expression_field_one_undo_step])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve, check_expression_field_one_undo_step, check_removed_animation_hides_the_row])
