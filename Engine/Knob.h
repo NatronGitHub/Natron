@@ -2187,6 +2187,11 @@ private:
 
     void initMinMax();
 
+    // Adds the key of a set queued during a render (see isSetValueCurrentlyPossible()) to the GUI curve, on the main
+    // thread; returns true if it did, and *added tells whether the GUI curve had no key at that time
+    bool addQueuedKeyFrameToGuiCurve(const KeyFrame& key, ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason, bool* added);
+    CurvePtr guiCurveForQueuedKeys(ViewSpec view, int dimension) const;
+
     T clampToMinMax(const T& value, int dimension) const;
 
     void signalMinMaxChanged(const T& mini, const T& maxi, int dimension);
@@ -2287,6 +2292,10 @@ public:
         Natron::ValueChangedReasonEnum reason() const;
 
         bool valueChangesBlocked() const;
+
+        // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
+        bool keyOnGuiCurve() const;
+        void setKeyOnGuiCurve();
 
 private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
