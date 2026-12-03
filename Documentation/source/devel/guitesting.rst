@@ -521,7 +521,8 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_zoom_pan``: + and -, Ctrl+1, the zoom menu, the wheel zoom around the pointer, the middle-button
   pan, F and Fit.
 - ``test_viewer_gain_gamma``: the gain and gamma fields and toggle buttons, Up in a field, the display curve menu.
-- ``test_viewer_wipe``: the A and B menus, the number keys, W, the compositing menu, the wipe centre drag, Shift+F.
+- ``test_viewer_wipe``: the A and B menus, the number keys and Shift+number, W, the compositing menu, the wipe
+  centre drag, Shift+F, Switch Input A and B (the right-click menu).
 - ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
   interest (Alt+W and a drag from each corner, an edge drag past the opposite edge, Shift+W), the pause (P and its button).
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and

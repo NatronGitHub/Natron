@@ -1,8 +1,8 @@
 # Viewer inputs A and B and the wipe (#2316): the input connected last is shown as A, the A menu of the viewer
 # chooses A, W toggles the wipe between A and B (W-Under), the B menu (enabled with any compositing operator)
 # chooses B, the compositing menu sets the operator, a drag of the wipe centre moves the split, Shift+F centres the
-# wipe under the pointer, and the number keys show an input as A. Checked on the displayed pixels of a red and a blue
-# constant on the viewer's inputs 1 and 2.
+# wipe under the pointer, the number keys show an input as A (Shift: as B), and Switch Input A and B swaps them.
+# Checked on the displayed pixels of a red and a blue constant on the viewer's inputs 1 and 2.
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -113,7 +113,7 @@ choose("viewerCompositing", " - ")
 check(v.getCompositingOperator() == Operator.eViewerCompositingOperatorNone,
       "' - ' in the menu: %s" % v.getCompositingOperator())
 
-# the number keys show that input of the viewer as A
+# the number keys show that input of the viewer as A, Shift+number as B
 NatronGuiTest.sendKey("Viewer1", "1")
 wait_idle()
 check(v.getAInput() == 0, "the 1 key: input A is %d, not 0" % v.getAInput())
@@ -122,6 +122,22 @@ NatronGuiTest.sendKey("Viewer1", "2")
 wait_idle()
 check(v.getAInput() == 1, "the 2 key: input A is %d, not 1" % v.getAInput())
 check_colors(("blue", "blue"), "the 2 key")
+NatronGuiTest.sendKey("Viewer1", "1")
+NatronGuiTest.sendKey("Viewer1", "Shift+2")
+wait_idle()
+check(v.getBInput() == 1, "Shift+2: input B is %d, not 1" % v.getBInput())
+check(v.getAInput() == 0, "Shift+2: input A is %d, not 0" % v.getAInput())
+
+# Switch Input A and B, in the viewer's right-click menu (its key, Return, acts only while the viewer has the
+# keyboard focus, which synthetic events don't give); twice, back to A red and B blue
+for a, b in ((1, 0), (0, 1)):
+    NatronGuiTest.setDialogAnswers(["Switch Input A and B"])
+    NatronGuiTest.penEvent("Viewer1", "move", cx, cy, "none")
+    NatronGuiTest.penEvent("Viewer1", "press", cx, cy, "right")
+    NatronGuiTest.penEvent("Viewer1", "release", cx, cy, "right")
+    wait_idle()
+    check((v.getAInput(), v.getBInput()) == (a, b), "Switch Input A and B: inputs A and B are %d and %d, not %d and %d"
+          % (v.getAInput(), v.getBInput(), a, b))
 
 # the A menu: the blue constant as A again
 choose("viewerInputA", blue.getScriptName())
