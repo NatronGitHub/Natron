@@ -80,6 +80,32 @@ Natron extensions
     these extensions and those of the other hosts; the header itself
     documents each property.
 
+View parameters (Nuke extension)
+    Natron supports the two parameter types of ``nuke/fnOfxExtensions.h`` that
+    the host draws: ``kFnOfxParamTypeViewChooser``, a 1D int parameter whose
+    value is a view, and ``kFnOfxParamTypeViewPair``, a 2D int parameter whose
+    values are two views. Natron shows a view chooser as a menu of the
+    project's views, and a view pair as two such menus. The plug-in reads and
+    sets the view index with the int calls of the parameter suite
+    (``paramGetValue(param, &view)``, ``paramGetValue(param, &view1,
+    &view2)``); the value is saved, animated and driven by expressions like a
+    choice parameter's. The menus follow the views of the project (**Views**
+    tab of the project settings, see :doc:`/guide/compositing-stereo`): a
+    chosen view keeps its index
+    when it is renamed and gets its new index when other views are added,
+    removed or moved; a chosen view that is removed is replaced by the main
+    view (index 0), with a warning in the log. An index that is not a view of
+    the project, e.g. a default of 1 in a single-view project, is read as the
+    main view. A project saved when the plug-in had a choice parameter of the
+    same name loads its option index as the view index. Hosts that don't
+    support these types refuse them with ``kOfxStatErrUnknown``, and Natron
+    2.5 and older crash on a parameter type they don't know: define an int or
+    choice parameter of the same name instead. The C++ support library's
+    ``OFX::ParamSetDescriptor::defineViewChooserParam()`` and
+    ``defineViewPairParam()`` return ``NULL`` on such hosts (without calling
+    ``paramDefine`` on Natron 2.5), so that the plug-in can define its
+    fallback.
+
 Examples
     The plug-ins of `openfx-misc <https://github.com/NatronGitHub/openfx-misc>`_
     are complete, maintained examples. They use the C++ support library of

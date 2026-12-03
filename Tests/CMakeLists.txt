@@ -106,6 +106,7 @@ set(Tests_SOURCES
     OfxSuiteStatus_Test.cpp
     OfxSyncPrivateData_Test.cpp
     OfxTestPlugin_Test.cpp
+    OfxViewParams_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
@@ -463,9 +464,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_project_python_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(ProjectPythonTest PROPERTIES TIMEOUT 400)
     # a project saved as Python keeps everything the .ntp keeps: .ntp -> .py -> .ntp, on the built-in projects (#2001;
-    # all of Natron-Tests: .github/workflows/project_python_roundtrip.yml)
+    # all of Natron-Tests: .github/workflows/project_python_roundtrip.yml), with the test plug-ins (the view params of
+    # Tests/data/ViewParams-2.5.ntp)
     add_test(NAME NtpPythonRoundTripTest
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>)
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_ntp_python_roundtrip_test.py $<TARGET_FILE:NatronRenderer>
+                --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(NtpPythonRoundTripTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 if(Python3_Interpreter_FOUND)

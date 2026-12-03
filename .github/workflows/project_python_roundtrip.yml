@@ -2,7 +2,8 @@ name: Python project round trip
 
 # Checks that the Python project format keeps everything the .ntp keeps (#2001), on every
 # Natron-Tests project (BayMax and Spaceship included) and the projects of Tests/data, with the
-# packaged Linux and Windows builds, which have the plug-ins: Tests/gui/run_ntp_python_roundtrip_test.py
+# packaged Linux and Windows builds, which have the plug-ins but not Natron's test plug-ins (so
+# Tests/data/ViewParams-2.5.ntp is skipped): Tests/gui/run_ntp_python_roundtrip_test.py
 # saves each project as a text .ntp (A), and as Python, which it loads and saves as a text .ntp (B),
 # and compares A and B. A difference fails the job unless Tests/gui/ntp_python_roundtrip_allowlist.txt
 # has it, with its issue. The ctest NtpPythonRoundTripTest runs the same check on the built-in

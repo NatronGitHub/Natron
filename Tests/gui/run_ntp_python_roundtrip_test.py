@@ -40,14 +40,16 @@ plug-in included. A Python project P.py that doesn't load (step 3) is the
 difference "/(PythonProjectLoad)".
 
 Without a project (or with --builtin): the built-in corpus, which needs no
-OpenFX plug-in: the project of run_project_python_test.py, built by
-natronprojectpython.py (as text .ntp and as Python), and the projects of
-Tests/data.
+OpenFX plug-in other than Natron's test plug-ins (Tests/OfxTestPlugin, see
+--ofx-path; without them, Tests/data/ViewParams-2.5.ntp is skipped): the
+project of run_project_python_test.py, built by natronprojectpython.py (as
+text .ntp and as Python), and the projects of Tests/data.
 
 Options:
   --debugger         run NatronRenderer under natron-lldb.sh (or set
                      NATRON_TEST_WRAPPER, see natronrunner.py)
   --builtin          also check the built-in corpus
+  --ofx-path DIR     add DIR to OFX_PLUGIN_PATH (the test plug-ins)
   --projects-from FILE  also check the projects listed in FILE, one per line
   --allowlist FILE   the allowlist (default: ntp_python_roundtrip_allowlist.txt
                      next to this script)
@@ -475,6 +477,7 @@ def _parse_args(argv):
     parser.add_argument("projects", nargs="*")
     parser.add_argument("--debugger", action="store_true")
     parser.add_argument("--builtin", action="store_true")
+    parser.add_argument("--ofx-path", default="")
     parser.add_argument("--projects-from")
     parser.add_argument("--allowlist", default=DEFAULT_ALLOWLIST)
     parser.add_argument("--next-to-project", action="store_true")
@@ -499,6 +502,9 @@ def main(argv):
     tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="natron-ntp-python-roundtrip-"))
     try:
         env = natronrunner.natron_env(tmp_dir)
+        if options.ofx_path:
+            env["OFX_PLUGIN_PATH"] = os.pathsep.join(
+                [options.ofx_path] + [p for p in env.get("OFX_PLUGIN_PATH", "").split(os.pathsep) if p])
         script = os.path.join(tmp_dir, "save.py")
         with open(script, "w", encoding="utf-8") as f:
             f.write(SAVE)

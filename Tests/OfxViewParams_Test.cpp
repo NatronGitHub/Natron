@@ -1,0 +1,407 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// The view params of the Nuke OFX extension (nuke/fnOfxExtensions.h): kFnOfxParamTypeViewChooser, a "1D int
+// param" whose value is a view, and kFnOfxParamTypeViewPair, a "2D int param" whose values are a pair of views.
+// Natron opts in (OfxHost::supportsNukeViewParams()) and makes them menus of the project's views (a KnobChoice of
+// one or two dimensions, OfxViewParamInstance): the plug-in reads and sets the view index as an int, the project
+// saves it as the index of a choice, and the menus follow the views of the project. The test plug-in is
+// Tests/OfxTestPlugin/NatronTestPluginViewParams.cpp.
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <cstring>
+#include <list>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include <QtCore/QFile>
+#include <QtCore/QTemporaryDir>
+
+#include <ofxParam.h>
+#include <ofxhImageEffect.h>
+#include <ofxhParam.h>
+#include <nuke/fnOfxExtensions.h>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/KnobFile.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
+#include "Engine/Node.h"
+#include "Engine/Project.h"
+
+#include "OfxTestPlugin.h"
+
+// Tests/OfxTestPlugin/NatronTestPluginViewParams.cpp
+#define kNatronTestPluginViewParams "net.natron.test.ViewParams"
+
+NATRON_NAMESPACE_USING
+
+namespace {
+// the number of log entries whose message contains message
+int
+logCount(const std::string& message)
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    const QString m = QString::fromUtf8( message.c_str() );
+    int n = 0;
+    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+        if ( it->message.contains(m) ) {
+            ++n;
+        }
+    }
+
+    return n;
+}
+
+class OfxViewParamsTest
+    : public testing::Test
+{
+protected:
+
+    virtual void SetUp() OVERRIDE FINAL
+    {
+        _app = appPTR->getTopLevelInstance();
+        ASSERT_TRUE( _tmpDir.isValid() );
+        _viewsList = std::dynamic_pointer_cast<KnobPath>( _app->getProject()->getKnobByName("viewsList") );
+        ASSERT_TRUE( bool(_viewsList) );
+        _savedViewsList = _viewsList->getValue();
+        if ( !NatronTestPlugin::isAvailable(kNatronTestPluginViewParams) ) {
+            return;
+        }
+        setViews({ "Left", "Right" });
+        _node = createNode();
+        ASSERT_TRUE( bool(_node) );
+        // a fatal failure here skips the test: without the view params (a host that refuses them), the tests would
+        // use knobs and params that don't exist
+        ASSERT_TRUE( _node->getKnobByName("view") && _node->getKnobByName("views") ) << "paramDefine refused the view params";
+    }
+
+    virtual void TearDown() OVERRIDE FINAL
+    {
+        if (_node) {
+            _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+        _node.reset();
+        if (_projectLoaded) {
+            // leave the shared app with an untitled empty project, as the other tests find it, before the temporary
+            // directory of the saved project is removed
+            _app->getProject()->resetProject();
+            _projectLoaded = false;
+        }
+        // back to the views the other tests expect (a single view)
+        _viewsList = std::dynamic_pointer_cast<KnobPath>( _app->getProject()->getKnobByName("viewsList") );
+        if (_viewsList) {
+            _viewsList->setValue(_savedViewsList);
+        }
+    }
+
+    NodePtr createNode()
+    {
+        CreateNodeArgs args( kNatronTestPluginViewParams, _app->getProject() );
+
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+
+        return _app->createNode(args);
+    }
+
+    // the views of the project (Project settings, Views)
+    void setViews(const std::list<std::string>& views)
+    {
+        _viewsList->setValue( _viewsList->encodeToKnobTableFormatSingleCol(views) );
+        ASSERT_EQ( (int)views.size(), _app->getProject()->getProjectViewsCount() );
+    }
+
+    KnobChoicePtr knob(const char* name) const
+    {
+        KnobChoicePtr k = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(name) );
+
+        EXPECT_TRUE( bool(k) ) << name;
+
+        return k;
+    }
+
+    OfxParamHandle param(const char* name) const
+    {
+        OFX::Host::Param::Instance* p = NatronTestPlugin::ofxParam(_node, name);
+
+        return p ? p->getHandle() : 0;
+    }
+
+    // the value of a view chooser, as the plug-in reads it
+    int getView(const char* name) const
+    {
+        int v = -1;
+
+        EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param(name), &v) ) << name;
+
+        return v;
+    }
+
+    // the values of the view pair "views", as the plug-in reads them
+    std::vector<int> getViews() const
+    {
+        int v1 = -1, v2 = -1;
+
+        EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param("views"), &v1, &v2) );
+
+        return std::vector<int>{ v1, v2 };
+    }
+
+    // the project saved and loaded again; the node is found again by its name
+    void saveAndLoad()
+    {
+        const std::string name = _node->getScriptName_mt_safe();
+
+        _node.reset();
+        const QString dir = _tmpDir.path() + QLatin1Char('/');
+        QString savedPath;
+        ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParams.ntp"), &savedPath ) );
+        _projectLoaded = true;
+        ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParams.ntp") ) );
+        _node = _app->getProject()->getNodeByName(name);
+        ASSERT_TRUE( bool(_node) );
+    }
+
+    AppInstancePtr _app;
+    QTemporaryDir _tmpDir; // removed with the test fixture
+    KnobPathPtr _viewsList;
+    std::string _savedViewsList;
+    bool _projectLoaded = false;
+    NodePtr _node;
+};
+} // anonymous namespace
+
+#define SKIP_IF_NO_PLUGIN() \
+    if (!_node) { \
+        NatronTestPlugin::reportMissing(kNatronTestPluginViewParams); \
+        return; \
+    }
+
+TEST(OfxViewParamsHost, Supported)
+{
+    ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
+    EXPECT_TRUE( OFX::Host::ImageEffect::gImageEffectHost->supportsNukeViewParams() );
+}
+
+// paramDefine accepts both types (HostSupport refuses them unless the host opts in), and refuses a type it doesn't
+// know with "kOfxStatErrUnknown - if the type is unknown" (ofxParam.h). A view chooser is a KnobChoice of one
+// dimension, a view pair one of two, whose options are the views of the project.
+TEST_F(OfxViewParamsTest, Defined)
+{
+    SKIP_IF_NO_PLUGIN();
+    // (ASSERT: without the params, the other checks have nothing to check)
+    ASSERT_EQ( kOfxStatOK + 1, NatronTestPlugin::counter("ViewParams.chooserStatus") );
+    ASSERT_EQ( kOfxStatOK + 1, NatronTestPlugin::counter("ViewParams.pairStatus") );
+    EXPECT_EQ( kOfxStatErrUnknown + 1, NatronTestPlugin::counter("ViewParams.unknownStatus") );
+    EXPECT_FALSE( _node->getKnobByName("unknown") );
+    OFX::Host::Param::Instance* view = NatronTestPlugin::ofxParam(_node, "view");
+    OFX::Host::Param::Instance* views = NatronTestPlugin::ofxParam(_node, "views");
+    ASSERT_TRUE(view != NULL);
+    ASSERT_TRUE(views != NULL);
+    EXPECT_EQ( std::string(kFnOfxParamTypeViewChooser), view->getType() );
+    EXPECT_EQ( std::string(kFnOfxParamTypeViewPair), views->getType() );
+
+    const char* names[] = { "view", "view1", "view2", "views" };
+    for (const char* name : names) {
+        KnobChoicePtr k = knob(name);
+        ASSERT_TRUE( bool(k) );
+        EXPECT_EQ( (std::strcmp(name, "views") == 0) ? 2 : 1, k->getDimension() ) << name;
+        EXPECT_EQ( KnobChoice::eOptionRestorationIndex, k->getOptionRestoration() ) << name;
+        EXPECT_TRUE( k->isAnimationEnabled() ) << name;
+        const std::vector<ChoiceOption> options = k->getEntries_mt_safe();
+        ASSERT_EQ( 2u, options.size() ) << name;
+        EXPECT_EQ( std::string("Left"), options[0].id );
+        EXPECT_EQ( std::string("Right"), options[1].id );
+    }
+    EXPECT_EQ( std::string("View 2"), knob("view2")->getLabel() );
+    // the defaults
+    EXPECT_EQ( 0, getView("view") );
+    EXPECT_EQ( 1, getView("view2") );
+    EXPECT_EQ( (std::vector<int>{ 0, 1 }), getViews() );
+}
+
+// The plug-in reads and sets the view index through the int calls of the parameter suite, with and without a
+// time, and a change calls its kOfxActionInstanceChanged; keyframes and expressions work as on a choice param.
+TEST_F(OfxViewParamsTest, GetAndSetThroughTheParameterSuite)
+{
+    SKIP_IF_NO_PLUGIN();
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    const int changedView = NatronTestPlugin::counter("ViewParams.changed.view");
+    const int changedViews = NatronTestPlugin::counter("ViewParams.changed.views");
+
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValue(param("view"), 1) );
+    EXPECT_EQ( 1, knob("view")->getValue() );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    EXPECT_GT( NatronTestPlugin::counter("ViewParams.changed.view"), changedView );
+
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValue(param("views"), 1, 0) );
+    EXPECT_EQ( 1, knob("views")->getValue(0) );
+    EXPECT_EQ( 0, knob("views")->getValue(1) );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    EXPECT_GT( NatronTestPlugin::counter("ViewParams.changed.views"), changedViews );
+
+    // keyframes
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("views"), 10., 0, 1) );
+    EXPECT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param("views"), 20., 1, 1) );
+    unsigned int nKeys = 0;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetNumKeys(param("views"), &nKeys) );
+    EXPECT_EQ( 2u, nKeys );
+    int v1 = -1, v2 = -1;
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("views"), 10., &v1, &v2) );
+    EXPECT_EQ( 0, v1 );
+    EXPECT_EQ( 1, v2 );
+    EXPECT_EQ( kOfxStatOK, suite->paramGetValueAtTime(param("views"), 20., &v1, &v2) );
+    EXPECT_EQ( 1, v1 );
+    EXPECT_EQ( 1, v2 );
+
+    // an expression
+    knob("view1")->setExpression(0, "1", false, false);
+    EXPECT_EQ( 1, getView("view1") );
+}
+
+// An index that is not a view of the project (a default of 1 in a single-view project, or a value the plug-in set)
+// is read as the main view, and becomes that view again when the project has it.
+TEST_F(OfxViewParamsTest, IndexOutsideTheViewsIsTheMainView)
+{
+    SKIP_IF_NO_PLUGIN();
+    // a node created in a single-view project (a node whose views are removed gets the main view instead,
+    // ProjectViewsChange)
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    setViews({ "Main" });
+    _node = createNode();
+    ASSERT_TRUE( bool(_node) );
+    EXPECT_EQ( 1, knob("views")->getValue(1) );
+    EXPECT_EQ( (std::vector<int>{ 0, 0 }), getViews() );
+    EXPECT_EQ( 0, getView("view2") );
+    EXPECT_EQ( std::string("Main"), knob("view2")->getActiveEntry().id );
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(param("view"), 5) );
+    EXPECT_EQ( 0, getView("view") );
+
+    setViews({ "Main", "Right" });
+    EXPECT_EQ( (std::vector<int>{ 0, 1 }), getViews() );
+    EXPECT_EQ( 1, getView("view2") );
+}
+
+// The menus follow the views of the project: a chosen view keeps its new index when other views are added,
+// removed or moved, and its index when it is renamed. A chosen view that is removed is replaced by the main view,
+// with a warning in the log.
+TEST_F(OfxViewParamsTest, ProjectViewsChange)
+{
+    SKIP_IF_NO_PLUGIN();
+    setViews({ "Left", "Right", "Center" });
+    ASSERT_EQ( 3, knob("view")->getNumEntries() );
+    knob("view")->setValue(2); // Center
+    knob("views")->setValue(1, ViewSpec::all(), 0); // (Right, Right)
+
+    // Right is removed: Center moves to index 1, the pair gets the main view
+    const std::string warning("(views): the view \"Right\" does not exist, using the main view \"Left\".");
+    const std::string warning2("(view2): the view \"Right\" does not exist, using the main view \"Left\".");
+    const int warnings = logCount(warning);
+    const int warnings2 = logCount(warning2);
+    setViews({ "Left", "Center" });
+    EXPECT_EQ( 2, knob("view")->getNumEntries() );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Center"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( (std::vector<int>{ 0, 0 }), getViews() );
+    // one per dimension
+    EXPECT_EQ( warnings + 2, logCount(warning) );
+    // a view chooser on its default (1, Right)
+    EXPECT_EQ( 0, getView("view2") );
+    EXPECT_EQ( warnings2 + 1, logCount(warning2) );
+
+    // renamed: the same index
+    setViews({ "Left", "Middle" });
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // moved: the same view
+    setViews({ "Middle", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+    EXPECT_EQ( std::string("Middle"), knob("view")->getActiveEntry().id );
+
+    // a view added
+    setViews({ "Right", "Middle", "Left" });
+    EXPECT_EQ( 1, getView("view") );
+
+    // the chosen view removed
+    setViews({ "Right", "Left" });
+    EXPECT_EQ( 0, getView("view") );
+}
+
+// The project saves the view indices as the value of a choice param, and loads them back, every dimension of the
+// view pair and its keyframes included.
+TEST_F(OfxViewParamsTest, ProjectRoundTrip)
+{
+    SKIP_IF_NO_PLUGIN();
+    knob("view")->setValue(1);
+    knob("views")->setValue(1, ViewSpec::all(), 0);
+    knob("views")->setValue(0, ViewSpec::all(), 1);
+    knob("view1")->setValueAtTime(5., 1, ViewSpec::all(), 0);
+    knob("view1")->setValueAtTime(15., 0, ViewSpec::all(), 0);
+
+    saveAndLoad();
+    EXPECT_EQ( 2, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("Right"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    EXPECT_EQ( 1, getView("view2") ); // the default
+    int v = -1;
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view1"), 5., &v) );
+    EXPECT_EQ( 1, v );
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view1"), 15., &v) );
+    EXPECT_EQ( 0, v );
+}
+
+// A project saved by Natron 2.5.0, when the plug-ins had choice params of the same names instead (openfx-misc's
+// OneView 2.0, "view", and SideBySide 1.0, "view1" and "view2"): the saved option index is the view index, whatever
+// the label of the saved option. Tests/data/ViewParams-2.5.ntp is written by hand in the format of Natron 2.5.0
+// (Tests/data/ProjectFileFormat-2.5.ntp), with the test plug-in for the node and views named L and R: SideBySide's
+// options were always Left and Right, OneView's the views of the project.
+TEST_F(OfxViewParamsTest, LoadNatron25ChoiceParams)
+{
+    SKIP_IF_NO_PLUGIN();
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( QFile::copy( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ViewParams-2.5.ntp"), dir + QString::fromUtf8("ViewParams-2.5.ntp") ) );
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParams-2.5.ntp") ) );
+    _node = _app->getProject()->getNodeByName("ViewParams1");
+    ASSERT_TRUE( bool(_node) );
+    ASSERT_EQ( 2, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 1, getView("view") ); // R
+    EXPECT_EQ( std::string("R"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( 1, getView("view1") ); // "Right", the second view
+    EXPECT_EQ( 0, getView("view2") ); // "Left", the first view
+    EXPECT_EQ( std::string("L"), knob("view2")->getActiveEntry().id );
+    // not in the project: the default
+    EXPECT_EQ( (std::vector<int>{ 0, 1 }), getViews() );
+}

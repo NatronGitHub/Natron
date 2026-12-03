@@ -181,6 +181,15 @@ public:
         return true;
     }
 
+#ifdef OFX_EXTENSIONS_NUKE
+    /// The view params of the Nuke extension (nuke/fnOfxExtensions.h): kFnOfxParamTypeViewChooser and
+    /// kFnOfxParamTypeViewPair are menus of the project's views (OfxViewChooserInstance, OfxViewPairInstance).
+    virtual bool supportsNukeViewParams() const OVERRIDE FINAL
+    {
+        return true;
+    }
+#endif
+
     ///fetch the parametric parameters suite or returns the base class version
     virtual const void* fetchSuite(const char *suiteName, int suiteVersion) OVERRIDE;
 
