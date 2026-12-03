@@ -1756,9 +1756,26 @@ Node::onInputChanged(int inputNb,
                                 _imp->effect->isRotoPaintNode();
 
     if (shouldDoInputChanged) {
-        ///When loading a group (or project) just wait until everything is setup to actually compute input
-        ///related data such as clip preferences
-        ///Exception for the Rotopaint node which needs to setup its own graph internally
+        // While a node tree is created (project load, paste, PyPlug instance), the action waits: the input-related
+        // data, such as the clip preferences, are refreshed once the tree is complete. Exception: the RotoPaint node,
+        // which runs it to set up its internal graph.
+
+        /*
+         * The action may fetch an image of the input: "Images may be fetched from an attached clip in the following
+         * situations... in the kOfxActionInstanceChanged and kOfxActionEndInstanceChanged actions with a
+         * kOfxPropChangeReason of kOfxChangeUserEdited" (ofxImageClip.rst, OFX 1.5.1 and openfx main), which is the
+         * reason OfxEffectInstance::onInputChanged() gives. The clip preferences give the components of the image, so
+         * they are those of the new input first: "This should be called once after creation of an instance, each time
+         * an input clip is changed" (kOfxImageEffectActionGetClipPreferences, ofxImageEffect.h) (#2286). This node and
+         * its dirty inputs only: endInputEdition() refreshes this node and the nodes downstream after the action, which
+         * may change the parameters they depend on. Not for the RotoPaint node while a node tree is created (see
+         * above): the tree is refreshed once complete, as in endInputEdition().
+         */
+        if ( !getApp()->isCreatingNodeTree() ) {
+            markAllInputRelatedDataDirty();
+            InputRelatedDataRefresh refresh;
+            refreshInputRelatedDataInternal(refresh);
+        }
 
         /**
          * The plug-in might call getImage, set a valid thread storage on the tree. On the tree upstream of this node
@@ -1788,8 +1805,6 @@ Node::onInputChanged(int inputNb,
                                                   false, // isFrameRender
                                                   ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
 
-
-        ///Don't do clip preferences while loading a project, they will be refreshed globally once the project is loaded.
         _imp->effect->onInputChanged(inputNb);
         _imp->inputsModified.insert(inputNb);
 
