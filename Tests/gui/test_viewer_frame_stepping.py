@@ -1,9 +1,11 @@
 # Viewer frame stepping and playback (#2316): the Left/Right keys step one frame, Ctrl+Left/Right go to the first and
 # last frames, Shift+Left/Right step by the frame increment of the viewer, Ctrl+Shift+Left/Right go to the previous
 # and next keyframes of the nodes whose settings panel is open, a frame typed in the current frame field is shown,
-# the player buttons step too, Alt+I/Alt+O set the playback in and out points at the current frame, and L, J and K
-# play forward, backward and stop. At each frame, the viewer displays the image of that frame: a constant whose
+# the player buttons step too, Alt+I/Alt+O set the playback in and out points at the current frame, L, J and K
+# play forward, backward and stop, looping at the in and out points, and the playback mode button sets Bounce,
+# which turns back there. At each frame, the viewer displays the image of that frame: a constant whose
 # grey value is animated (keyframes 0, 0.3 and 0.9 at frames 1, 4 and 10).
+import NatronEngine
 import NatronGuiTest
 from natrontest import *
 
@@ -134,7 +136,8 @@ click_widget("viewerFpsEdit")
 check(find_widget("viewerFpsEdit").isChecked() and find_widget("viewerFps").isEnabled(),
       "a click on the fps check box did not make the fps field editable")
 type_in_field("viewerFps", "2")
-check(find_widget("viewerFps").text() in ("2", "2.0"), "the fps field shows %r, not 2" % find_widget("viewerFps").text())
+fps_text = find_widget("viewerFps").text()
+check(fps_text in ("2", "2.0"), "the fps field shows %r, not 2" % fps_text)
 v.seek(5)
 wait_idle()
 start, stopped = play("L", [6, 7, 8], "L (play forward)")
@@ -144,3 +147,18 @@ wait_idle()
 # backward, it loops from the in point (3) to the out point (8)
 start, stopped = play("J", [4, 3, 8], "J (play backward)")
 print("J: frame %d -> %d" % (start, stopped))
+
+# the playback mode button: Bounce turns back at the out point, and a forward playback from the in point goes on
+# forward
+PlaybackMode = NatronEngine.Natron.PlaybackModeEnum
+check(v.getPlaybackMode() == PlaybackMode.ePlaybackModeLoop, "the playback mode is %s, not Loop" % v.getPlaybackMode())
+click_widget("viewerPlaybackMode")
+wait_idle()
+check(v.getPlaybackMode() == PlaybackMode.ePlaybackModeBounce,
+      "the playback mode button set %s, not Bounce" % v.getPlaybackMode())
+v.seek(6)
+wait_idle()
+play("L", [7, 8, 7], "L in Bounce mode, from frame 6")
+v.seek(3)
+wait_idle()
+play("L", [4, 5, 6], "L in Bounce mode, from the in point")

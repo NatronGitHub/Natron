@@ -593,23 +593,20 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
 
         return true;
     }
+    // At the first frame, a backward loop goes on from the last frame, and a bounce turns forward; a forward playback
+    // just goes on. At the last frame, the same the other way round.
     if (frame <= firstFrame) {
         switch (pMode) {
         case ePlaybackModeLoop:
             if (direction == eRenderDirectionForward) {
                 *nextFrame = firstFrame + frameStep;
             } else {
-                *nextFrame  = lastFrame - frameStep;
+                *nextFrame = lastFrame;
             }
             break;
         case ePlaybackModeBounce:
-            if (direction == eRenderDirectionForward) {
-                *newDirection = eRenderDirectionBackward;
-                *nextFrame  = lastFrame - frameStep;
-            } else {
-                *newDirection = eRenderDirectionForward;
-                *nextFrame  = firstFrame + frameStep;
-            }
+            *newDirection = eRenderDirectionForward;
+            *nextFrame  = firstFrame + frameStep;
             break;
         case ePlaybackModeOnce:
         default:
@@ -630,13 +627,8 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
             }
             break;
         case ePlaybackModeBounce:
-            if (direction == eRenderDirectionForward) {
-                *newDirection = eRenderDirectionBackward;
-                *nextFrame = lastFrame - frameStep;
-            } else {
-                *newDirection = eRenderDirectionForward;
-                *nextFrame = firstFrame + frameStep;
-            }
+            *newDirection = eRenderDirectionBackward;
+            *nextFrame = lastFrame - frameStep;
             break;
         case ePlaybackModeOnce:
         default:
