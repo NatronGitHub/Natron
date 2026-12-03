@@ -88,6 +88,10 @@ public:
 
     void    waitUntilNextFrameIsDue ();
 
+    // Sets playState to ePlayStateRunning for a new playback: its first frame is due one frame duration from now,
+    // however long ago the last frame of the previous playback was.
+    void startPlayback();
+
 
     //-------------------------------------------------
     // Set and get the frame rate, in frames per second
@@ -110,6 +114,8 @@ Q_SIGNALS:
     void fpsChanged(double actualfps, double desiredfps);
 
 private:
+
+    void resetTiming();
 
     double _spf;                 // desired frame rate,
     // in seconds per frame

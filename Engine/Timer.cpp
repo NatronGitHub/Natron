@@ -138,6 +138,24 @@ Timer::~Timer()
 }
 
 void
+Timer::resetTiming()
+{
+    gettimeofday (&_lastFrameTime, 0);
+    _timingError = 0;
+    _lastFpsFrameTime = _lastFrameTime;
+    _framesSinceLastFpsFrame = 0;
+}
+
+void
+Timer::startPlayback()
+{
+    playState = ePlayStateRunning;
+    // else the time since the end of the previous playback counts as a late frame, and the first frames of this
+    // one are shown without waiting, until the timing error is caught up
+    resetTiming();
+}
+
+void
 Timer::waitUntilNextFrameIsDue ()
 {
     if (playState != ePlayStateRunning) {
@@ -145,11 +163,7 @@ Timer::waitUntilNextFrameIsDue ()
         // If we are not running, reset all timing state
         // variables and return without waiting.
         //
-
-        gettimeofday (&_lastFrameTime, 0);
-        _timingError = 0;
-        _lastFpsFrameTime = _lastFrameTime;
-        _framesSinceLastFpsFrame = 0;
+        resetTiming();
 
         return;
     }
