@@ -4873,6 +4873,28 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
     return false;
 }
 
+bool
+NATRON_PYTHON_NAMESPACE::raiseIfNodeDeleted(const Node* node,
+                                             bool nullIsDestroyed)
+{
+    if (!node) {
+        if (nullIsDestroyed) {
+            PyErr_SetString(PyExc_RuntimeError, "The node was destroyed");
+        }
+
+        return nullIsDestroyed;
+    }
+    // the beforeNodeRemoval callback of a deleted node uses what is being removed: that node, or the deleted Group
+    // being removed that contains it, and every node inside it; any other deleted node raises
+    if ( !node->isDeleted() || Node::isNodeOfRunningCallback(node) ) {
+        return false;
+    }
+    const std::string message = "Node " + node->getScriptName_mt_safe() + " was deleted";
+    PyErr_SetString( PyExc_RuntimeError, message.c_str() );
+
+    return true;
+}
+
 #if !defined(NDEBUG) && !defined(DEBUG_PYTHON_GIL)
 //#pragma message WARN("define DEBUG_PYTHON_GIL in AppManager.h to debug Python GIL issues")
 #endif

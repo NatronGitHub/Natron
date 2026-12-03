@@ -44,6 +44,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PyNodeGroup.h"
+#include "Engine/AppManager.h"
 #include "Engine/PyNode.h"
 #include "Engine/PyParameter.h" // ColorTuple
 #include "Engine/ScriptObject.h"
@@ -64,6 +65,19 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// A deleted node (kept for undo) can't be selected or rendered, nor a deleted Group used (see raiseIfNodeDeleted())
+static bool
+raiseIfEffectDeleted(const Effect* effect)
+{
+    return effect && raiseIfNodeDeleted( effect->getInternalNode().get() );
+}
+
+static bool
+raiseIfGroupDeleted(Group* group)
+{
+    return raiseIfEffectDeleted( dynamic_cast<Effect*>(group) );
+}
 
 GuiApp::GuiApp(const GuiAppInstancePtr& app)
     : App(app)
@@ -343,6 +357,9 @@ GuiApp::getSelectedNodes(Group* group) const
     std::list<Effect*> ret;
     NodeGraph* graph = 0;
 
+    if ( raiseIfGroupDeleted(group) ) {
+        return ret;
+    }
     if (group) {
         Effect* isEffect = dynamic_cast<Effect*>(group);
         if (isEffect) {
@@ -383,7 +400,7 @@ void
 GuiApp::selectNode(Effect* effect,
                    bool clearPreviousSelection)
 {
-    if ( !effect || appPTR->isBackground() ) {
+    if ( !effect || raiseIfEffectDeleted(effect) || appPTR->isBackground() ) {
         return;
     }
     NodeCollectionPtr collection = effect->getInternalNode()->getGroup();
@@ -412,6 +429,11 @@ GuiApp::selectNode(Effect* effect,
 void
 GuiApp::setSelection(const std::list<Effect*>& nodes)
 {
+    for (std::list<Effect*>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( raiseIfEffectDeleted(*it) ) {
+            return;
+        }
+    }
     if ( appPTR->isBackground() ) {
         return;
     }
@@ -455,7 +477,7 @@ GuiApp::setSelection(const std::list<Effect*>& nodes)
 void
 GuiApp::selectAllNodes(Group* group)
 {
-    if ( appPTR->isBackground() ) {
+    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -486,7 +508,7 @@ GuiApp::selectAllNodes(Group* group)
 void
 GuiApp::copySelectedNodes(Group* group)
 {
-    if ( appPTR->isBackground() ) {
+    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -516,7 +538,7 @@ GuiApp::copySelectedNodes(Group* group)
 void
 GuiApp::pasteNodes(Group* group)
 {
-    if ( appPTR->isBackground() ) {
+    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -546,7 +568,7 @@ GuiApp::pasteNodes(Group* group)
 void
 GuiApp::deselectNode(Effect* effect)
 {
-    if ( !effect || appPTR->isBackground() ) {
+    if ( !effect || raiseIfEffectDeleted(effect) || appPTR->isBackground() ) {
         return;
     }
 
@@ -576,7 +598,7 @@ GuiApp::deselectNode(Effect* effect)
 void
 GuiApp::clearSelection(Group* group)
 {
-    if ( appPTR->isBackground() ) {
+    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
 

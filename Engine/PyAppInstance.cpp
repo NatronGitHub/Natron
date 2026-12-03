@@ -36,6 +36,7 @@
 #include <QThread>
 
 #include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Project.h"
 #include "Engine/Node.h"
@@ -81,7 +82,10 @@ App::getCollectionFromGroup(Group* group) const
             collection = std::dynamic_pointer_cast<NodeCollection>( isApp->getInternalApp()->getProject() );
         } else if (isEffect) {
             NodePtr node = isEffect->getInternalNode();
-            assert(node);
+            // no node can be created in a deleted group: RuntimeError, as for every use of a deleted node
+            if ( raiseIfNodeDeleted(node.get(), true) ) {
+                return NodeCollectionPtr();
+            }
             NodeGroupPtr isGrp = std::dynamic_pointer_cast<NodeGroup>( node->getEffectInstance()->shared_from_this() );
             if (!isGrp) {
                 qDebug() << "The group passed to createNode() is not a group, defaulting to the project root.";
@@ -166,7 +170,9 @@ App::createNode(const QString& pluginID,
 {
     NodeCollectionPtr collection = getCollectionFromGroup(group);
 
-    assert(collection);
+    if (!collection) {
+        return NULL; // RuntimeError: the group was deleted
+    }
     CreateNodeArgs args;
     makeCreateNodeArgs(getInternalApp(), pluginID, majorVersion, collection, props, &args);
 
@@ -206,7 +212,9 @@ App::createReader(const QString& filename,
     }
     NodeCollectionPtr collection = getCollectionFromGroup(group);
 
-    assert(collection);
+    if (!collection) {
+        return NULL; // RuntimeError: the group was deleted
+    }
 
     CreateNodeArgs args;
     makeCreateNodeArgs(getInternalApp(),  QString::fromUtf8(PLUGINID_NATRON_READ), -1, collection, props, &args);
@@ -231,7 +239,9 @@ App::createWriter(const QString& filename,
     }
     NodeCollectionPtr collection = getCollectionFromGroup(group);
 
-    assert(collection);
+    if (!collection) {
+        return NULL; // RuntimeError: the group was deleted
+    }
     CreateNodeArgs args;
     makeCreateNodeArgs(getInternalApp(), QString::fromUtf8(PLUGINID_NATRON_WRITE), -1, collection, props, &args);
     NodePtr node = getInternalApp()->createWriter(filename.toStdString(), args);
@@ -359,6 +369,9 @@ App::renderInternal(bool forceBlocking,
 
         return;
     }
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
     w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
     if (!w.writer) {
         std::cerr << tr("Invalid write node").toStdString() << std::endl;
@@ -404,6 +417,9 @@ App::renderInternal(bool forceBlocking,
         if (!node) {
             std::cerr << tr("Invalid write node").toStdString() << std::endl;
 
+            return;
+        }
+        if ( raiseIfNodeDeleted( node.get() ) ) {
             return;
         }
         w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );

@@ -878,6 +878,65 @@ public:
      **/
     bool isActivated() const;
 
+    /**
+     * @brief Whether the node was deleted: deactivate() took it out of the graph, and it is kept only so that undo can
+     * activate it again. A multi-instance node deactivated without hiding its GUI (the main instance of a Natron 1
+     * tracker) stays in the graph and is not deleted, nor is a node that is not part of the project (the internal nodes
+     * of a Roto item). Any thread (the Python API checks it, e.g. in an expression evaluated by a render).
+     **/
+    bool isDeleted() const;
+
+    /**
+     * @brief While an object of this class exists on the thread, the changes that a deleted node refuses
+     * (refuseChangeIfDeleted()) are allowed: undo and redo change the inputs of deleted nodes while they restore the
+     * graph (activate(), deactivate(), the undo commands). This is for the Engine's own work only: the Python API
+     * checks every deleted node inside it too, and the callbacks that it runs on a deleted node run under a
+     * CallbackUsesNode_RAII.
+     **/
+    class DeletedNodeChangesAllowed_RAII
+    {
+    public:
+        DeletedNodeChangesAllowed_RAII();
+        ~DeletedNodeChangesAllowed_RAII();
+        DeletedNodeChangesAllowed_RAII(const DeletedNodeChangesAllowed_RAII&) = delete;
+        DeletedNodeChangesAllowed_RAII& operator=(const DeletedNodeChangesAllowed_RAII&) = delete;
+    };
+
+    /**
+     * @brief While a Python callback of a deleted node runs (its beforeNodeRemoval callback, which deactivate() runs
+     * once the node is out of the graph), the Python API lets the callback use that node: the node of the innermost
+     * such scope of the thread, or the deleted Group being removed that contains it, and every node inside it, are not
+     * checked (see raiseIfNodeDeleted()). Every other deleted
+     * node is, and the changes that a deleted node refuses (refuseChangeIfDeleted()) are refused in the callback,
+     * also inside a DeletedNodeChangesAllowed_RAII.
+     **/
+    class CallbackUsesNode_RAII
+    {
+        const Node* _previousNode;
+        int _previousAllowed;
+
+    public:
+        explicit CallbackUsesNode_RAII(const Node* node);
+        ~CallbackUsesNode_RAII();
+        CallbackUsesNode_RAII(const CallbackUsesNode_RAII&) = delete;
+        CallbackUsesNode_RAII& operator=(const CallbackUsesNode_RAII&) = delete;
+    };
+
+    // Whether node is in what the running callback of the thread removes: the deleted Group being removed (the
+    // outermost deleted Group that contains the callback's node, or that node) and every node inside it (see
+    // CallbackUsesNode_RAII)
+    static bool isNodeOfRunningCallback(const Node* node);
+
+private:
+    /**
+     * @brief Whether a change of this node (its inputs, its script-name) must be refused because it was deleted, or
+     * because input (if not null) was: then it writes "Node <name> was deleted" to the error log. A deleted node
+     * refuses every change to its state; undo and redo restore it (see DeletedNodeChangesAllowed_RAII).
+     **/
+    bool refuseChangeIfDeleted(const Node* input = 0) const;
+
+public:
+
 
     /**
      * @brief Use this function to post a transient message to the user. It will be displayed using

@@ -30,6 +30,22 @@ check(len(history) == len(history0) + 1 and history[-1] == "Bake", "one undo ste
 check(app.getUndoIndex() == len(history), "the group is done")
 check(app.getNode(gen0.getScriptName()) is None, "gen0 is deleted")
 
+
+def raises_deleted(what, f):
+    """f() raises RuntimeError("Node X was deleted"): gen0 is kept for undo, and refuses every use."""
+    try:
+        f()
+    except RuntimeError as e:
+        check("was deleted" in str(e), "%s: %s" % (what, e))
+    else:
+        check(False, "%s on a deleted node did not raise" % what)
+
+
+raises_deleted("selectNode", lambda: app.selectNode(gen0, False))
+raises_deleted("deselectNode", lambda: app.deselectNode(gen0))
+raises_deleted("setSelection", lambda: app.setSelection([gen0]))
+raises_deleted("renderBlocking", lambda: app.renderBlocking(gen0, 1, 1))
+
 app.undo()
 wait_idle()
 check(app.getNode(name) is None, "undo removed the created node")
@@ -103,3 +119,13 @@ p3.setValue(9.0)  # outside a group: not undoable, like an edit on another undo 
 app.undo()
 wait_idle()
 check_close(p3.getValue(), 9.0, 1e-9, "undo kept the value changed after the group")
+
+# the GuiApp functions that take a deleted Group raise too
+deleted_group = app.createNode("fr.inria.built-in.Group")
+with app.undoGroup("Delete group"):
+    deleted_group.destroy()
+raises_deleted("getSelectedNodes", lambda: app.getSelectedNodes(deleted_group))
+raises_deleted("clearSelection", lambda: app.clearSelection(deleted_group))
+app.undo()
+wait_idle()
+check(app.getNode(deleted_group.getScriptName()) is not None, "undo restored the deleted Group")

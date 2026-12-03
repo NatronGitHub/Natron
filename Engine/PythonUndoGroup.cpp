@@ -347,6 +347,8 @@ PythonUndoGroupCommand::setNodesActivated(bool done)
 void
 PythonUndoGroupCommand::undo()
 {
+    // the nodes that the group deleted (or created) are deleted while their inputs are restored
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     // the reverse of the group: the values, the connections, then the nodes
     restoreKnobs(false);
     restoreInputs(false);
@@ -357,6 +359,8 @@ PythonUndoGroupCommand::undo()
 void
 PythonUndoGroupCommand::redo()
 {
+    // the nodes that the group deleted (or created) are deleted while their inputs are restored
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     if (_firstRedo) {
         // pushed after the edits were made
         _firstRedo = false;

@@ -1690,6 +1690,95 @@ Node::isActivated() const
     return _imp->activated;
 }
 
+bool
+Node::isDeleted() const
+{
+    return _imp->isPartOfProject && _imp->removedFromInputsOutputs && !isActivated();
+}
+
+namespace {
+// see Node::DeletedNodeChangesAllowed_RAII
+thread_local int tDeletedNodeChangesAllowed = 0;
+}
+
+Node::DeletedNodeChangesAllowed_RAII::DeletedNodeChangesAllowed_RAII()
+{
+    ++tDeletedNodeChangesAllowed;
+}
+
+Node::DeletedNodeChangesAllowed_RAII::~DeletedNodeChangesAllowed_RAII()
+{
+    --tDeletedNodeChangesAllowed;
+}
+
+namespace {
+// see Node::CallbackUsesNode_RAII
+thread_local const Node* tNodeOfRunningCallback = nullptr;
+}
+
+Node::CallbackUsesNode_RAII::CallbackUsesNode_RAII(const Node* node)
+    : _previousNode(tNodeOfRunningCallback)
+    , _previousAllowed(tDeletedNodeChangesAllowed)
+{
+    tNodeOfRunningCallback = node;
+    tDeletedNodeChangesAllowed = 0; // user Python: the refusals apply
+}
+
+Node::CallbackUsesNode_RAII::~CallbackUsesNode_RAII()
+{
+    tNodeOfRunningCallback = _previousNode;
+    tDeletedNodeChangesAllowed = _previousAllowed;
+}
+
+bool
+Node::isNodeOfRunningCallback(const Node* node)
+{
+    if (!node || !tNodeOfRunningCallback) {
+        return false;
+    }
+    // The Group that contains n, or null
+    const auto groupNodeOf = [](const Node* n) {
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( n->getGroup() );
+
+        return group ? group->getNode() : NodePtr();
+    };
+    // What is being removed: the callback's node, or the outermost deleted Group that contains it. A Group's
+    // deactivate() deactivates its nodes one by one, whose callbacks read the Group and the other nodes in it (e.g.
+    // the beforeNodeRemoval callback of a PyPlug), and then runs the Group's own callback, which reads its nodes.
+    const Node* removed = tNodeOfRunningCallback;
+    for (NodePtr groupNode = groupNodeOf(removed); groupNode && groupNode->isDeleted(); groupNode = groupNodeOf( groupNode.get() )) {
+        removed = groupNode.get();
+    }
+    // node is removed or inside it, at any depth
+    for (const Node* n = node; n; ) {
+        if (n == removed) {
+            return true;
+        }
+        NodePtr groupNode = groupNodeOf(n);
+        n = groupNode.get();
+    }
+
+    return false;
+}
+
+bool
+Node::refuseChangeIfDeleted(const Node* input) const
+{
+    if (tDeletedNodeChangesAllowed > 0) {
+        return false;
+    }
+    const Node* deleted = isDeleted() ? this : ( ( input && input->isDeleted() ) ? input : 0 );
+    if (!deleted) {
+        return false;
+    }
+    const QString message = tr("Node %1 was deleted: the change of %2 is refused.")
+                            .arg( QString::fromUtf8( deleted->getScriptName_mt_safe().c_str() ) )
+                            .arg( QString::fromUtf8( getScriptName_mt_safe().c_str() ) );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+
+    return true;
+}
+
 std::string
 Node::makeCacheInfo() const
 {
@@ -2949,6 +3038,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
     if ( !_imp->effect || !isActivated() ) {
         return;
     }
+    // the nodes connected to this one may be deleted already (a selection deleted at once)
+    const DeletedNodeChangesAllowed_RAII deleting;
     //first tell the gui to clear any persistent message linked to this node
     clearPersistentMessage(false);
 
@@ -3192,6 +3283,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     AppInstancePtr app = getApp();
     if ( app && !app->getProject()->isProjectClosing() ) {
+        // the callback reads its node, which is out of the graph by now; it can't change it (refusals)
+        const CallbackUsesNode_RAII callbackUsesNode(this);
         _imp->runOnNodeDeleteCB();
     }
 
@@ -3217,6 +3310,8 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     if ( !_imp->effect || isActivated() ) {
         return;
     }
+    // undo restores the inputs and outputs of the node, and of the nodes connected to it, which may be deleted too
+    const DeletedNodeChangesAllowed_RAII restoring;
 
     // Create the plug-in instance of a single-instance OFX plug-in again (see deactivate()), before
     // the inputs and outputs are restored.

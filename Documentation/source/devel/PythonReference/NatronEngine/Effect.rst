@@ -91,6 +91,22 @@ then :func:`disconnectInput(inputNumber)<NatronEngine.Effect.disconnectInput>` f
 
 If you need to destroy permanently the Effect, just call :func:`destroy() <NatronEngine.Effect.destroy()>`.
 
+A node deleted in the node graph, or destroyed in an undo group (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`),
+is kept so that undo can restore it. Until then, it refuses every change: each function of its Effect, of its
+:doc:`parameters<Param>`, and of its Roto items and tracks raises :class:`RuntimeError` ("Node Blur1 was deleted").
+Only :func:`getScriptName()<NatronEngine.Effect.getScriptName>`, :func:`getLabel()<NatronEngine.Effect.getLabel>` and
+:func:`getPluginID()<NatronEngine.Effect.getPluginID>` still answer, with what the node was, as do the
+*getScriptName()* and *getLabel()* functions of its parameters, Roto items and tracks, and
+:func:`destroy()<NatronEngine.Effect.destroy>` does nothing. Connecting a deleted node as the input of another node
+with :func:`connectInput()<NatronEngine.Effect.connectInput>` raises :class:`RuntimeError` as well, and so do
+rendering it (:func:`App.render()<NatronEngine.App.render>`), selecting it, and using a deleted Group in a function
+that takes a group; :func:`canConnectInput()<NatronEngine.Effect.canConnectInput>` returns False. The
+*beforeNodeRemoval* callback, which gets the node about to be deleted, can use what is being removed (that node, or
+the deleted Group being removed and every node inside it), but it can't connect, disconnect or rename them (*connectInput()* and *setScriptName()* return
+False); any other deleted node raises there too. The other refusals (a connection that
+would make a cycle, an input that doesn't accept the node) still return False. Undo restores the node with its inputs,
+its outputs and the values of its parameters.
+
 Each function that returns a node, such as :func:`App.getNode()<NatronEngine.Group.getNode>` or
 :func:`getChildren()<NatronEngine.Group.getChildren>`, returns a new Effect object. Two Effect
 objects that refer to the same node are equal (``==``) and have the same hash, so they can be
@@ -225,6 +241,9 @@ The node is removed before this function returns: :func:`getNode()<NatronEngine.
 no longer finds it, and its script name is free for a new node. The memory of the node may be
 freed later, e.g. when it is destroyed from a node callback or while it is rendering. Its
 :doc:`parameters<Param>` raise :class:`RuntimeError` once it is freed.
+
+In an undo group, the node is deleted but kept for undo: see above for what its functions do until then. Calling
+*destroy()* on a deleted node does nothing.
 
 
 

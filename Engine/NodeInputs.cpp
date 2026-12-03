@@ -1022,6 +1022,9 @@ Node::connectInput(const NodePtr & input,
     assert(_imp->inputsInitialized);
     assert(input);
 
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
     ///Check for cycles: they are forbidden in the graph
     if ( !checkIfConnectingInputIsOk( input.get() ) ) {
         return false;
@@ -1198,6 +1201,9 @@ bool
 Node::replaceInput(const NodePtr& input,
                    int inputNumber)
 {
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
 
 
     bool useGuiInputs = isNodeRendering();
@@ -1340,6 +1346,9 @@ int
 Node::disconnectInput(int inputNumber)
 {
     assert(_imp->inputsInitialized);
+    if ( refuseChangeIfDeleted() ) {
+        return -1;
+    }
 
     NodePtr inputShared;
     bool useGuiValues = isNodeRendering();
@@ -1477,6 +1486,9 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
 int
 Node::disconnectInput(Node* input)
 {
+    if ( refuseChangeIfDeleted() ) {
+        return -1;
+    }
 
     bool useGuiValues = isNodeRendering();
     _imp->effect->abortAnyEvaluation();
