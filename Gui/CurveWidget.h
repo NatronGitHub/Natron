@@ -96,6 +96,8 @@ public:
 
     void setSelectedKeys(const SelectedKeys & keys);
 
+    const SelectedKeys & getSelectedKeyFrames() const;
+
     bool isSelectedKey(const CurveGuiPtr& curve, double time) const;
 
     void refreshSelectedKeysAndUpdate();
@@ -270,7 +272,6 @@ private:
 
     const QColor & getSelectedCurveColor() const;
     const QFont & getFont() const;
-    const SelectedKeys & getSelectedKeyFrames() const;
 
     void addKey(const CurveGuiPtr& curve, double xCurve, double yCurve);
 

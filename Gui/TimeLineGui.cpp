@@ -1414,6 +1414,18 @@ TimeLineGui::onDiskCacheCleared()
     _imp->startKeyframeChangesTimer();
 }
 
+std::list<SequenceTime>
+TimeLineGui::getCachedFrames() const
+{
+    std::list<SequenceTime> frames;
+
+    for (CachedFrames::const_iterator it = _imp->cachedFrames.begin(); it != _imp->cachedFrames.end(); ++it) {
+        frames.push_back(it->time);
+    }
+
+    return frames;
+}
+
 void
 TimeLineGui::clearCachedFrames()
 {

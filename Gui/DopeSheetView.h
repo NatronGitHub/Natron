@@ -159,6 +159,10 @@ public:
 
     void refreshSelectionBboxAndRedraw();
 
+    /// the times of the left and right edges of the clip of a node (a Read, a time node or a group) as drawn (last is
+    /// one frame after the last frame shown); false if it has none
+    bool getClipRange(const NodePtr& node, double* first, double* last) const;
+
 public Q_SLOTS:
     void redraw() OVERRIDE FINAL;
 

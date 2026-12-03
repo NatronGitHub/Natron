@@ -88,9 +88,10 @@ public:
      */
     virtual void onPanelMadeCurrent() {}
 
-protected:
-
+    /// the undo stack of the panel, or NULL
     virtual QUndoStack* getUndoStack() const { return 0; }
+
+protected:
 
     virtual void notifyGuiClosing() {}
 
