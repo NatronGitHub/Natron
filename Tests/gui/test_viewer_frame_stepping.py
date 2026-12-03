@@ -1,0 +1,148 @@
+# Viewer frame stepping and playback (#2316): the Left/Right keys step one frame, Ctrl+Left/Right go to the first and
+# last frames, Shift+Left/Right step by the frame increment of the viewer, Ctrl+Shift+Left/Right go to the previous
+# and next keyframes of the nodes whose settings panel is open, a frame typed in the current frame field is shown,
+# the player buttons step too, Alt+I/Alt+O set the playback in and out points at the current frame, and L, J and K
+# play forward, backward and stop. At each frame, the viewer displays the image of that frame: a constant whose
+# grey value is animated (keyframes 0, 0.3 and 0.9 at frames 1, 4 and 10).
+import NatronGuiTest
+from natrontest import *
+
+CONSTANT = "net.sf.openfx.ConstantPlugin"
+require_plugin(CONSTANT)
+
+FIRST, LAST = 1, 10
+app.getProjectParam("frameRange").set(FIRST, LAST)
+viewer = viewer_node(app)
+v = app.getViewer("Viewer1")
+v.setFrameRange(FIRST, LAST)
+const = app.createNode(CONSTANT)
+color = const.getParam("color")
+for frame in (1, 4, 10):
+    value = 0.1 * (frame - 1)
+    for dim in range(3):
+        color.setValueAtTime(value, frame, dim)
+color.setValue(1.0, 3)
+viewer.connectInput(0, const)
+# the keyframes of the nodes whose settings panel is open are the ones of the timeline
+open_settings_panel(const)
+v.seek(FIRST)
+fit_viewer()
+x, y = rod_center(const)
+
+
+def check_frame(expected, what):
+    wait_idle()
+    frame = v.getCurrentFrame()
+    check(frame == expected, "%s: at frame %d, expected %d" % (what, frame, expected))
+    r, g, b, a = NatronGuiTest.getDisplayedPixel("Viewer1", x, y)
+    check_close(r, srgb8(color.getValueAtTime(expected, 0)), 3, "%s: the displayed grey at frame %d" % (what, expected))
+
+
+check_frame(FIRST, "start")
+NatronGuiTest.sendKey("Viewer1", "Right")
+check_frame(2, "Right")
+NatronGuiTest.sendKey("Viewer1", "Right")
+check_frame(3, "Right twice")
+NatronGuiTest.sendKey("Viewer1", "Left")
+check_frame(2, "Left")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Right")
+check_frame(LAST, "Ctrl+Right (last frame)")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Left")
+check_frame(FIRST, "Ctrl+Left (first frame)")
+
+# the increment field, then Shift+Right/Left
+type_in_field("viewerFrameIncrement", "3")
+NatronGuiTest.sendKey("Viewer1", "Shift+Right")
+check_frame(4, "Shift+Right with an increment of 3")
+NatronGuiTest.sendKey("Viewer1", "Shift+Right")
+check_frame(7, "Shift+Right twice")
+NatronGuiTest.sendKey("Viewer1", "Shift+Left")
+check_frame(4, "Shift+Left")
+
+# keyframes: 1, 4, 10
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Shift+Right")
+check_frame(10, "Ctrl+Shift+Right (next keyframe) from frame 4")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Shift+Left")
+check_frame(4, "Ctrl+Shift+Left (previous keyframe) from frame 10")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Shift+Left")
+check_frame(1, "Ctrl+Shift+Left from frame 4")
+
+# the current frame field
+type_in_field("viewerCurrentFrame", "6")
+check_frame(6, "6 typed in the current frame field")
+
+# the player buttons
+click_widget("viewerNextFrame")
+check_frame(7, "the next frame button")
+click_widget("viewerPreviousFrame")
+check_frame(6, "the previous frame button")
+click_widget("viewerLastFrame")
+check_frame(LAST, "the last frame button")
+click_widget("viewerFirstFrame")
+check_frame(FIRST, "the first frame button")
+click_widget("viewerNextKeyFrame")
+check_frame(4, "the next keyframe button")
+click_widget("viewerPreviousKeyFrame")
+check_frame(1, "the previous keyframe button")
+
+# Alt+I / Alt+O: the playback range
+v.seek(3)
+NatronGuiTest.sendKey("Viewer1", "Alt+I")
+v.seek(8)
+NatronGuiTest.sendKey("Viewer1", "Alt+O")
+wait_idle()
+check(tuple(v.getFrameRange()) == (3, 8),
+      "Alt+I at frame 3 and Alt+O at frame 8: playback range %r" % (v.getFrameRange(),))
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Left")
+check_frame(3, "Ctrl+Left goes to the playback in point")
+
+
+def play(key, direction, what):
+    """Starts the playback with key, checks that it goes through the playback range (3 to 8, looping) in direction
+    (+1 or -1), and stops it with K."""
+    start = v.getCurrentFrame()
+    seen = [start]
+
+    def stepped():
+        frame = v.getCurrentFrame()
+        if frame != seen[-1]:
+            seen.append(frame)
+        return len(seen) > 3
+
+    NatronGuiTest.sendKey("Viewer1", key)
+    try:
+        # at 2 frames per second, the poll (every 0.05 s) sees most frames
+        ok = wait_until(stepped, 20, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    finally:
+        NatronGuiTest.sendKey("Viewer1", "K")
+    print("%s: frames %r" % (what, seen))
+    check(ok, "%s: the playback did not step 3 times from frame %d: %r" % (what, start, seen))
+    # the direction of each step in the looping range of 6 frames: a step of more than half the range is a loop
+    # (the playback may skip a frame, e.g. 5, 8, 3, 4 forward)
+    signs = [(1 if b > a else -1) * (-1 if abs(b - a) > 3 else 1) for a, b in zip(seen, seen[1:])]
+    check(signs.count(direction) >= 2, "%s: the playback showed the frames %r, not in direction %+d"
+          % (what, seen, direction))
+    # stopped: the frame does not change any more
+    check(NatronGuiTest.waitIdle(10), "%s: the playback did not stop with K" % what)
+    stopped = v.getCurrentFrame()
+    NatronGuiTest.waitIdle(1.0, 0.8)
+    check(v.getCurrentFrame() == stopped, "%s: frame %d after K, then %d" % (what, stopped, v.getCurrentFrame()))
+    check(3 <= stopped <= 8, "%s: the playback left the playback range (frame %d)" % (what, stopped))
+    return start, stopped
+
+
+# a low frame rate, so that the playback shows each frame long enough to be seen: the fps field is editable once its
+# check box is checked
+click_widget("viewerFpsEdit")
+check(find_widget("viewerFpsEdit").isChecked() and find_widget("viewerFps").isEnabled(),
+      "a click on the fps check box did not make the fps field editable")
+type_in_field("viewerFps", "2")
+check(find_widget("viewerFps").text() in ("2", "2.0"), "the fps field shows %r, not 2" % find_widget("viewerFps").text())
+v.seek(5)
+wait_idle()
+start, stopped = play("L", 1, "L (play forward)")
+print("L: frame %d -> %d" % (start, stopped))
+v.seek(5)
+wait_idle()
+start, stopped = play("J", -1, "J (play backward)")
+print("J: frame %d -> %d" % (start, stopped))

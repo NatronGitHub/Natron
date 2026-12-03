@@ -319,3 +319,58 @@ def undo_action_text():
         elif undo_keys in a.shortcuts() or a.shortcut() == undo_keys:
             return a.text().replace("&", "")
     raise AssertionError("no Edit > Undo action")
+
+
+def find_widget(name):
+    """The widget with that objectName, the visible one first (as the targets of NatronGuiTest), e.g. a control of
+    the viewer (see "Widget names" in Documentation/source/devel/python-gui.rst)."""
+    QtWidgets = qt_modules()[2]
+    found = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == name]
+    check(found, "no widget named %s" % name)
+    visible = [w for w in found if w.isVisible()]
+    return (visible or found)[0]
+
+
+def click_widget(name, button="left", modifiers=""):
+    """Clicks the centre of the widget named name, as the user does."""
+    w = find_widget(name)
+    x, y = w.width() / 2.0, w.height() / 2.0
+    NatronGuiTest.penEvent(name, "move", x, y, "none", modifiers)
+    NatronGuiTest.penEvent(name, "press", x, y, button, modifiers)
+    NatronGuiTest.penEvent(name, "release", x, y, button, modifiers)
+
+
+def choose(name, item):
+    """Opens the combo box (a Natron ComboBox) named name with a click, and chooses item in its menu."""
+    NatronGuiTest.setDialogAnswers([item])
+    click_widget(name)
+    wait_idle()
+
+
+def type_in_field(name, text):
+    """Types text in the line edit or spin box named name, replacing its text, then presses Return (type_text() types
+    in a PySide widget)."""
+    NatronGuiTest.sendKey(name, "Ctrl+A")
+    for c in text:
+        # "," separates the keys of a key sequence
+        NatronGuiTest.sendKey(name, "Comma" if c == "," else c)
+    NatronGuiTest.sendKey(name, "Return")
+    wait_idle()
+
+
+def menu_items(name):
+    """Opens the menu of the combo box named name with a click, and closes it: {item text: enabled}."""
+    QtWidgets = qt_modules()[2]
+    items = {}
+
+    def handler(title, text, className):
+        del title, text, className  # unused
+        menu = QtWidgets.QApplication.activePopupWidget()
+        items.update({a.text().replace("&", ""): a.isEnabled() for a in menu.actions() if not a.isSeparator()})
+        menu.close()
+        return None
+
+    NatronGuiTest.setDialogAnswers([handler])
+    click_widget(name)
+    wait_idle()
+    return items
