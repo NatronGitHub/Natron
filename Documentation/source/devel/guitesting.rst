@@ -416,6 +416,16 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Clear the list returned by :func:`getDialogLog`.
 
+.. function:: getMessageLog()
+
+   Return the Qt messages (``qDebug()``, ``qWarning()``...) logged by any thread since Natron started or
+   since the last :func:`clearMessageLog`, as a list of strings, without their type: e.g. a test checks
+   that a drag logs no warning. The messages are still printed to the terminal.
+
+.. function:: clearMessageLog()
+
+   Clear the list returned by :func:`getMessageLog`.
+
 .. function:: requireInteractive(reason='needs the real focus or mouse')
 
    Skip the test (exit status 77) unless the environment variable ``NATRON_TEST_INTERACTIVE`` is ``1``.

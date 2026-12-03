@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <iostream>
 #include <list>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1025,6 +1026,83 @@ py_clearDialogLog(PyObject* /*self*/,
     Py_RETURN_NONE;
 }
 
+// ----- Qt message log (#1955) -----
+// The Qt messages (qDebug(), qWarning()...) since the start or the last clearMessageLog(), from any thread: e.g. a
+// test checks that a drag logs no warning. They still go to the previous handler (the terminal).
+struct MessageLog
+{
+    std::mutex mutex;
+    std::vector<std::string> messages;
+    QtMessageHandler previousHandler = 0;
+};
+
+// never destroyed: a thread or a static destructor may log after the test ends, at exit
+MessageLog&
+messageLog()
+{
+    static MessageLog* log = new MessageLog;
+
+    return *log;
+}
+
+void
+recordMessage(QtMsgType type,
+              const QMessageLogContext& context,
+              const QString& message)
+{
+    MessageLog& log = messageLog();
+    {
+        std::lock_guard<std::mutex> l(log.mutex);
+        log.messages.push_back( message.toStdString() );
+    }
+    if (log.previousHandler) {
+        log.previousHandler(type, context, message);
+    } else {
+        std::fprintf( stderr, "%s\n", qPrintable( qFormatLogMessage(type, context, message) ) );
+    }
+}
+
+PyObject*
+py_getMessageLog(PyObject* /*self*/,
+                 PyObject* /*args*/)
+{
+    std::vector<std::string> messages;
+    {
+        MessageLog& log = messageLog();
+        std::lock_guard<std::mutex> l(log.mutex);
+        messages = log.messages;
+    }
+    PyObject* list = PyList_New(0);
+
+    if (!list) {
+        return 0;
+    }
+    for (std::vector<std::string>::const_iterator it = messages.begin(); it != messages.end(); ++it) {
+        PyObject* m = PyUnicode_DecodeUTF8( it->c_str(), it->size(), "replace" );
+        if ( !m || (PyList_Append(list, m) < 0) ) {
+            Py_XDECREF(m);
+            Py_DECREF(list);
+
+            return 0;
+        }
+        Py_DECREF(m);
+    }
+
+    return list;
+}
+
+PyObject*
+py_clearMessageLog(PyObject* /*self*/,
+                   PyObject* /*args*/)
+{
+    MessageLog& log = messageLog();
+    std::lock_guard<std::mutex> l(log.mutex);
+    log.messages.clear();
+
+    Py_RETURN_NONE;
+}
+// ----- end of the Qt message log -----
+
 PyMethodDef guiTestMethods[] = {
     { "waitIdle", (PyCFunction)(void (*)(void))py_waitIdle, METH_VARARGS | METH_KEYWORDS,
       "waitIdle(timeout=30.0, settle=0.2) -> bool\n"
@@ -1064,6 +1142,11 @@ PyMethodDef guiTestMethods[] = {
       "callable handled it, or 'reject')." },
     { "clearDialogLog", py_clearDialogLog, METH_NOARGS,
       "clearDialogLog()\nClear the dialog log." },
+    { "getMessageLog", py_getMessageLog, METH_NOARGS,
+      "getMessageLog() -> list of str\n"
+      "The Qt messages (qDebug(), qWarning()...) logged so far by any thread, without their type." },
+    { "clearMessageLog", py_clearMessageLog, METH_NOARGS,
+      "clearMessageLog()\nClear the message log." },
     { 0, 0, 0, 0 }
 };
 
@@ -1263,6 +1346,7 @@ install()
     }
     // from the start: the dialogs shown while Natron loads must not block the test either
     qApp->installEventFilter( new ModalDialogWatcher(qApp) );
+    messageLog().previousHandler = qInstallMessageHandler(&recordMessage);
 }
 
 void
