@@ -566,6 +566,8 @@ endforeach()
 set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through
     headless.read_special_paths PROPERTIES
     TIMEOUT 300)
+# timed (the last quarter of the chain against the first one): run alone, as TestsPerf
+set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
 set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
