@@ -33,6 +33,20 @@ accessibility tools and GUI tests can find them (e.g. with ``QWidget.findChild()
   script name of the parameter. A row of parameters is named ``<param>Row``, after its first parameter;
 - a viewer tab and its OpenGL widget: the script name of the tab, e.g. ``Viewer1`` (as for
   :meth:`GuiApp.getTabWidget()<NatronGui.GuiApp.getTabWidget>`); the timeline of a viewer: ``TimeLine``;
+- the controls of a viewer, the same in every viewer tab: the menus ``viewerLayer``, ``viewerAlphaChannel``,
+  ``viewerChannels``, ``viewerZoom``, ``viewerProxyLevel``, ``viewerInputA``, ``viewerCompositing``,
+  ``viewerInputB``, ``viewerColorSpace``, ``viewerViews`` and ``viewerTimeFormat``; the buttons ``viewerSync``,
+  ``viewerFit``, ``viewerClipToFormat``, ``viewerFullFrame``, ``viewerRoI``, ``viewerProxy``, ``viewerRefresh``,
+  ``viewerPause``, ``viewerGainToggle``, ``viewerAutoContrast``, ``viewerGammaToggle``, ``viewerCheckerboard``,
+  ``viewerPicker``, ``viewerFirstFrame``, ``viewerPreviousKeyFrame``, ``viewerPreviousFrame``,
+  ``viewerPlayBackward``, ``viewerPlayForward``, ``viewerNextFrame``, ``viewerNextKeyFrame``, ``viewerLastFrame``,
+  ``viewerPreviousIncrement``, ``viewerNextIncrement``, ``viewerSetPlaybackIn``, ``viewerSetPlaybackOut``,
+  ``viewerPlaybackMode``, ``viewerTripleSync`` and ``viewerTurbo``; the check box ``viewerFpsEdit`` (the frame rate
+  can be edited) and its label ``viewerFpsLabel``; the fields ``viewerGain`` (in f-stops), ``viewerGamma``,
+  ``viewerCurrentFrame``, ``viewerFrameIncrement``, ``viewerPlaybackIn``, ``viewerPlaybackOut`` and ``viewerFps``;
+  the sliders ``viewerGainSlider`` and ``viewerGammaSlider``; the info bars of the inputs A and B, ``viewerInfoA``
+  and ``viewerInfoB``, with their labels ``infoImageFormat``, ``infoResolution``, ``infoBoundingBox``,
+  ``infoMouse`` (the pixel under the pointer), ``infoRGBA`` and ``infoHSVL`` (its colour);
 - the properties bin: ``PropertiesBin``;
 - the node creation dialog (the *Tab* key in the node graph): ``nodeCreationDialog``, and its line edit
   ``NodeCreationDialogLineEdit``.
