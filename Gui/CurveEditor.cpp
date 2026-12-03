@@ -1687,6 +1687,10 @@ CurveEditor::setSelectedCurveExpression(const QString& expression)
             return;
         }
     }
+    if ( expr == knob->getExpression(dim) ) {
+        // e.g. the field loses the focus after Return: editingFinished() again, with the same text
+        return;
+    }
     pushUndoCommand( new SetExpressionCommand(knob, false, dim, expr) );
 }
 

@@ -128,6 +128,25 @@ def check_click_on_an_expression_curve():
     gen.destroy()
 
 
+def check_expression_field_one_undo_step():
+    """The expression field set the expression again when it lost the focus after Return: two "Set expression"
+    commands for one edit, and the first Ctrl+Z did nothing."""
+    gen = generator(par_keys=((10, 1.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 20, 1.0)  # select the curve
+    field = find_widget("CurveEditorExpression")
+    n = undo_index(CE)
+    field.setText("frame / 10 + 1")
+    NatronGuiTest.sendKey("CurveEditorExpression", "Return")
+    click(CE, 20, 3.0)  # the field loses the focus
+    wait_idle()
+    check(undo_index(CE) == n + 1, "one edit of the expression field made %d undo commands: %r"
+          % (undo_index(CE) - n, NatronGuiTest.getUndoStack(CE)))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(par.getExpression(0)[0] == "", "the undo of the expression left %r" % (par.getExpression(0),))
+    gen.destroy()
 
 
 
@@ -136,4 +155,4 @@ def check_click_on_an_expression_curve():
 
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve, check_expression_field_one_undo_step])
