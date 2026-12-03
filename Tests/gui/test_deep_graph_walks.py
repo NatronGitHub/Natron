@@ -151,3 +151,55 @@ expected = list(reversed(merges)) + ["diamondRead"]
 rows = [r for r in dope_sheet_rows("diamondTimeOffset") if r in expected]
 check(rows == expected, "rows under the TimeOffset below the diamonds: %r, expected %r" % (rows, expected))
 max_panels.setValue(saved_max_panels)
+
+# A drag of the clip of a TimeOffset node in the dope sheet moves it: its offset, a double parameter in the TimeOffset
+# plug-in of openfx-misc (version 2), was cast to an integer parameter, which failed an assertion
+# (moveTimeOffset()), as the placement of its clip did (computeTimeOffsetRange()).
+drag_read = create(READ, "dragRead")
+drag_read.getParam("firstFrame").setValue(1)
+drag_read.getParam("lastFrame").setValue(100)
+drag_offset = create(TIMEOFFSET, "dragTimeOffset")
+check(drag_offset.connectInput(0, drag_read), "TimeOffset not connected below the Read")
+wait_idle()
+max_panels.setValue(0)
+open_settings_panel(drag_offset)
+open_settings_panel(drag_read)
+dope_sheet_tab = False
+for i in range(1, 20):
+    pane = app.getTabWidget("pane%d" % i)
+    for t in range(pane.count() if pane is not None else 0):
+        if pane.getTabLabel(t) == "Dope Sheet":
+            pane.setCurrentIndex(t)
+            dope_sheet_tab = True
+check(dope_sheet_tab, "no Dope Sheet tab")
+wait_idle()
+views = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::DopeSheetView"]
+check(len(views) == 1 and views[0].isVisible(), "no visible dope sheet view")
+views[0].setObjectName("natronTestDopeSheetView")
+NatronGuiTest.sendKey("natronTestDopeSheetView", "F")  # frame the clips
+wait_idle()
+hierarchy = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::HierarchyView"][0]
+rows = []
+
+
+def find_row(item):
+    if item.text(0) == "dragTimeOffset":
+        rows.append(item)
+    for k in range(item.childCount()):
+        find_row(item.child(k))
+
+
+for k in range(hierarchy.topLevelItemCount()):
+    find_row(hierarchy.topLevelItem(k))
+check(len(rows) == 1, "%d rows for dragTimeOffset" % len(rows))
+y = hierarchy.visualItemRect(rows[0]).center().y()
+x = views[0].width() // 2
+offset_param = drag_offset.getParam("timeOffset")
+before = offset_param.getValue()
+NatronGuiTest.penEvent("natronTestDopeSheetView", "press", x, y)
+NatronGuiTest.penEvent("natronTestDopeSheetView", "move", x + 40, y)
+NatronGuiTest.penEvent("natronTestDopeSheetView", "move", x + 80, y)
+NatronGuiTest.penEvent("natronTestDopeSheetView", "release", x + 80, y)
+wait_idle()
+check(offset_param.getValue() > before, "the drag did not move the TimeOffset: offset %r, was %r" % (offset_param.getValue(), before))
+max_panels.setValue(saved_max_panels)

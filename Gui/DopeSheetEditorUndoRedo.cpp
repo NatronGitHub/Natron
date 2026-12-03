@@ -72,14 +72,21 @@ moveReader(const NodePtr &reader,
     Q_UNUSED(s);
 }
 
+// The offset of a TimeOffset node is a double parameter in the TimeOffset plug-in of openfx-misc (version 2), an integer
+// one before: the cast to an integer parameter failed an assertion
 void
 moveTimeOffset(const NodePtr& node,
                double dt)
 {
-    KnobIntBase* timeOffsetKnob = dynamic_cast<KnobIntBase*>( node->getKnobByName(kTimeOffsetParamNameTimeOffset).get() );
-    assert(timeOffsetKnob);
-    KnobHelper::ValueChangedReturnCodeEnum s = timeOffsetKnob->setValue(timeOffsetKnob->getValue() + dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0);
-    Q_UNUSED(s);
+    KnobIPtr knob = node->getKnobByName(kTimeOffsetParamNameTimeOffset);
+    KnobIntBase* isInt = dynamic_cast<KnobIntBase*>( knob.get() );
+    KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>( knob.get() );
+    assert(isInt || isDouble);
+    if (isInt) {
+        ignore_result( isInt->setValue(isInt->getValue() + dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0) );
+    } else if (isDouble) {
+        ignore_result( isDouble->setValue(isDouble->getValue() + dt, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited, 0) );
+    }
 }
 
 void
