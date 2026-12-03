@@ -24,7 +24,7 @@ Functions
 - def :meth:`getOptions<NatronEngine.ChoiceParam.getOptions>` ()
 - def :meth:`getValue<NatronEngine.ChoiceParam.getValue>` ([dimension=0])
 - def :meth:`getValueAtTime<NatronEngine.ChoiceParam.getValueAtTime>` (time[, dimension=0])
-- def :meth:`restoreDefaultValue<NatronEngine.ChoiceParam.restoreDefaultValue>` ()
+- def :meth:`restoreDefaultValue<NatronEngine.ChoiceParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x, frame)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (label)
@@ -56,7 +56,10 @@ are choice parameters whose options are the views of the project, and whose valu
 A view chooser has one dimension, a view pair two, one menu each: pass the *dimension* to the functions that take
 one. The options follow the views of the project (Project Settings, Views): a chosen view keeps its index when it is
 renamed, and gets its new index when other views are added, removed or reordered; a chosen view that is removed is
-replaced by the main view (the first one). An index that is not a view of the project is read as the main view.
+replaced by the main view (the first one). A dimension that is animated, driven by an expression or linked to another
+parameter keeps its indices when the views change. :func:`getValue()<NatronEngine.ChoiceParam.getValue>` returns the
+saved index, also when it is not a view of the project (e.g. a default of 1 in a single-view project): the plug-in
+reads it, and the menu shows it, as the main view, and it is a view again when the project has that many views.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -151,11 +154,12 @@ Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`, in the given *dimensio
 
 
 
-.. method:: ChoiceParam.restoreDefaultValue()
+.. method:: ChoiceParam.restoreDefaultValue([dimension=0])
 
 
+    :param dimension: :class:`int`
 
-Removes all animation and expression set on this parameter and set the value
+Removes all animation and expression set on this parameter, in the given *dimension*, and set the value
 to be the default value.
 
 

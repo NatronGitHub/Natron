@@ -4804,7 +4804,8 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         newKnob->setDisplayMinimumsAndMaximums( isDbl->getDisplayMinimums(), isDbl->getDisplayMaximums() );
         output = newKnob;
     } else if (isChoice) {
-        KnobChoicePtr newKnob = otherHolder->createChoiceKnob(newScriptName, newLabel, isUserKnob);
+        // a view pair has two dimensions (the alias needs the same dimensions, setKnobAsAliasOfThis())
+        KnobChoicePtr newKnob = otherHolder->createChoiceKnob(newScriptName, newLabel, isUserKnob, getDimension());
         if (!newKnob) {
             return KnobIPtr();
         }
@@ -4936,7 +4937,10 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
-        if (output->getDimension() > 1) {
+        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice*>( output.get() ) ) {
+            // ChoiceParam.get() returns the value of the first dimension only (a view pair has two)
+            ss << ".getValueAtTime(frame, dimension)";
+        } else if (output->getDimension() > 1) {
             ss << ".get(frame)[dimension]";
         } else {
             ss << ".get(frame)";
@@ -5717,9 +5721,10 @@ KnobHolder::createBoolKnob(const std::string& name,
 KnobChoicePtr
 KnobHolder::createChoiceKnob(const std::string& name,
                              const std::string& label,
-                             bool userKnob)
+                             bool userKnob,
+                             int dimension)
 {
-    return createUserKnob<KnobChoice>(this, name, label, 1, userKnob);
+    return createUserKnob<KnobChoice>(this, name, label, dimension, userKnob);
 }
 
 KnobButtonPtr

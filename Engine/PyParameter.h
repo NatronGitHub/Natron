@@ -815,7 +815,7 @@ public:
     /**
      * @brief Restores the default value for the given dimension
      **/
-    void restoreDefaultValue();
+    void restoreDefaultValue(int dimension = 0);
 
     /**
      * @brief Add a new option to the drop-down menu

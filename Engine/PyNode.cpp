@@ -940,12 +940,18 @@ UserParamHolder::createBooleanParam(const QString& name,
 
 ChoiceParam*
 UserParamHolder::createChoiceParam(const QString& name,
-                                   const QString& label)
+                                   const QString& label,
+                                   int dimension)
 {
     if ( raiseIfHolderDeleted(_holder) ) {
         return {};
     }
-    KnobChoicePtr knob = _holder->createChoiceKnob( name.toStdString(), label.toStdString() );
+    if ( (dimension < 1) || (dimension > 2) ) {
+        PyErr_SetString(PyExc_ValueError, "createChoiceParam: the dimension must be 1 or 2");
+
+        return 0;
+    }
+    KnobChoicePtr knob = _holder->createChoiceKnob( name.toStdString(), label.toStdString(), true, dimension );
 
     if (knob) {
         KnobPagePtr userPage = _holder->getOrCreateUserPageKnob();

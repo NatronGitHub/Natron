@@ -2073,6 +2073,17 @@ labelHasOnlyNodeText(const std::string& label)
              ( label.find(end) == label.size() - end.size() ) );
 }
 
+
+// A choice param written to Python by its index, in each dimension (param.setValue(v, dim)...), as the .ntp file
+// saves it: a view param of an OpenFX plug-in (KnobChoice::eOptionRestorationIndex), and a choice of two dimensions
+// (a copy of a view pair on a group, which a loaded project doesn't create in that mode): param.set(option) would set
+// the first dimension only.
+static bool
+exportedByIndex(const KnobChoice* isChoice)
+{
+    return isChoice && ( (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) || (isChoice->getDimension() > 1) );
+}
+
 static bool
 exportKnobValues(int indentLevel,
                  const KnobIPtr knob,
@@ -2196,7 +2207,7 @@ exportKnobValues(int indentLevel,
                         QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + vStr + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() )  + QLatin1Char(')') );
-                    } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                    } else if ( exportedByIndex(isChoice) ) {
                         // a view param: the view index, in each dimension of a view pair
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_INT( (int)it3->getValue() ) + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
@@ -2239,7 +2250,7 @@ exportKnobValues(int indentLevel,
             // whose options may change (eOptionRestorationExactIDOrDefault) (#2010). A user parameter is created with
             // its default (exportUserKnob()).
             if ( hasValue && !knob->isUserKnob() && knobHelper && knobHelper->hasDefaultValueChanged(i) && !isGrp && !dynamic_cast<KnobBytes*>(isStr) ) {
-                if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                if ( exportedByIndex(isChoice) ) {
                     // a view param: the view index, as the .ntp file saves it
                     writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                 } else if (isChoice) {
@@ -2290,7 +2301,7 @@ exportKnobValues(int indentLevel,
                 } else if (isDouble) {
                     double v = isDouble->getValue(i, ViewIdx(0), true);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_VALUE(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
-                } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                } else if ( exportedByIndex(isChoice) ) {
                     // a view param: the view index (KnobChoice::eOptionRestorationIndex), in each dimension of a view pair
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 } else if (isChoice) {
@@ -2491,9 +2502,11 @@ exportUserKnob(int indentLevel,
             WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue()") );
         }
     } else if (isChoice) {
+        // a view pair: one menu per dimension
+        const QString dimensionStr = (isChoice->getDimension() > 1) ? QString::fromUtf8(", ") + NUM_INT( isChoice->getDimension() ) : QString();
         WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param = ") + fullyQualifiedNodeName + QString::fromUtf8(".createChoiceParam(") +
                                                  ESC( isChoice->getName() ) +
-                                                 QString::fromUtf8(", ") + ESC( isChoice->getLabel() ) + QString::fromUtf8(")") );
+                                                 QString::fromUtf8(", ") + ESC( isChoice->getLabel() ) + dimensionStr + QString::fromUtf8(")") );
 
         KnobChoice* aliasedIsChoice = dynamic_cast<KnobChoice*>( aliasedParam.get() );
 
@@ -2512,17 +2525,33 @@ exportUserKnob(int indentLevel,
             }
             std::vector<int> defaultValues = isChoice->getDefaultValues_mt_safe();
             assert( (int)defaultValues.size() == isChoice->getDimension() );
-            if (defaultValues[0] != 0) {
-                std::string entryStr = isChoice->getEntry(defaultValues[0]).id;
+            if ( exportedByIndex(isChoice) ) {
+                // a copy of a view param: the default of each menu, by index (it may not be a view of the project)
+                for (int i = 0; i < (int)defaultValues.size(); ++i) {
+                    if (defaultValues[i] != 0) {
+                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                        WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+                    }
+                }
+            } else if ( (defaultValues[0] != 0) && ( defaultValues[0] < (int)entries.size() ) ) {
+                // by the ID of the option (nothing for a default that is not an option, which getEntry() would refuse)
+                const std::string& entryStr = entries[defaultValues[0]].id;
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + ESC(entryStr) + QString::fromUtf8(")") );
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue()") );
             }
         } else {
             std::vector<int> defaultValues = isChoice->getDefaultValues_mt_safe();
             assert( (int)defaultValues.size() == isChoice->getDimension() );
-            if (defaultValues[0] != 0) {
+            if ( (isChoice->getDimension() == 1) && (defaultValues[0] != 0) ) {
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[0]) + QString::fromUtf8(")") );
                 WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue()"));
+            }
+            for (int i = 0; (isChoice->getDimension() > 1) && ( i < (int)defaultValues.size() ); ++i) {
+                // a view pair: the default of each menu
+                if (defaultValues[i] != 0) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.setDefaultValue(") + NUM_INT(defaultValues[i]) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("param.restoreDefaultValue(") + NUM_INT(i) + QString::fromUtf8(")") );
+                }
             }
         }
     } else if (isColor) {

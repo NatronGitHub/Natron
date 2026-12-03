@@ -1349,6 +1349,12 @@ KnobChoice::onKnobAboutToAlias(const KnobIPtr &slave)
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( slave.get() );
 
     if (isChoice) {
+        // the param of a group that an OpenFX view param is an alias of holds view indices too: its menus follow the
+        // views of the project as the view param's do (its mode is not saved with the group's user knobs, so a
+        // loaded project gets it here, when the alias is made again)
+        if (isChoice->getOptionRestoration() == eOptionRestorationIndex) {
+            setOptionRestoration(eOptionRestorationIndex);
+        }
         populateChoices( isChoice->getEntries_mt_safe(), isChoice->getExplicitDisplayOrder_mt_safe() );
     }
 }

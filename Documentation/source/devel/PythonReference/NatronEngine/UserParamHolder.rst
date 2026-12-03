@@ -19,7 +19,7 @@ Functions
 
 - def :meth:`createBooleanParam<NatronEngine.UserParamHolder.createBooleanParam>` (name, label)
 - def :meth:`createButtonParam<NatronEngine.UserParamHolder.createButtonParam>` (name, label)
-- def :meth:`createChoiceParam<NatronEngine.UserParamHolder.createChoiceParam>` (name, label)
+- def :meth:`createChoiceParam<NatronEngine.UserParamHolder.createChoiceParam>` (name, label[, dimension=1])
 - def :meth:`createColorParam<NatronEngine.UserParamHolder.createColorParam>` (name, label, useAlpha)
 - def :meth:`createDouble2DParam<NatronEngine.UserParamHolder.createDouble2DParam>` (name, label)
 - def :meth:`createDouble3DParam<NatronEngine.UserParamHolder.createDouble3DParam>` (name, label)
@@ -103,17 +103,20 @@ push button. Use the onParamChanged callback of the Effect to handle user clicks
 
 
 
-.. method:: UserParamHolder.createChoiceParam(name, label)
+.. method:: UserParamHolder.createChoiceParam(name, label[, dimension=1])
 
 
     :param name: :class:`str`
     :param label: :class:`str`
+    :param dimension: :class:`int`
     :rtype: :class:`ChoiceParam<NatronEngine.ChoiceParam>`
 
 Creates a new user :doc:`parameter<Param>` with the given *name* and *label*. See
 :ref:`here<autoVar>` for an explanation of the difference between the *name* and *label*.
 This function will return a new parameter of type choice which will appear as a
-dropdown combobox.
+dropdown combobox. With a *dimension* of 2, it has two menus with the same options, as the
+:ref:`view pair<choice.views>` of an OpenFX plug-in (e.g. a group parameter linked to one);
+other dimensions raise :class:`ValueError`.
 
 .. warning::
 
