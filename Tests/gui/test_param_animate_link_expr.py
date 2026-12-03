@@ -1,7 +1,7 @@
 # Properties panel (#2316, https://github.com/NatronGitHub/Natron/issues/2316): the right-click menu of a
 # parameter, as the user uses it: Set Key and Remove Key (and the key that typing a value adds to an animated
-# parameter), Remove animation, Copy Link and Paste Link, Unlink, Set expression... in the expression dialog,
-# Clear expression and Reset to default, each with its undo and redo in the panel.
+# parameter), Remove animation, Copy Link and Paste Link, Unlink, Remove Alias link, Set expression... in the
+# expression dialog, Clear expression and Reset to default, each with its undo and redo in the panel.
 import NatronGuiTest
 from natrontest import *
 
@@ -15,6 +15,8 @@ src = node.createDoubleParam("tSrc", "Source")
 dst = node.createDoubleParam("tDst", "Target")
 expr = node.createDoubleParam("tExpr", "Expression")
 reset = node.createDoubleParam("tReset", "Reset")
+alias_master = node.createDoubleParam("tAliasMaster", "AliasMaster")
+alias = node.createDoubleParam("tAlias", "Alias")
 reset.setDefaultValue(0.5)
 reset.restoreDefaultValue()
 node.refreshUserParamsGUI()
@@ -88,9 +90,54 @@ redo(panel)  # the link again (a new edit would clear the redo stack)
 check_close(dst.get(), 2.0, 1e-9, "redo of Paste Link")
 set_field(field("tSrc"), "5")
 check_close(dst.get(), 5.0, 1e-9, "redo of Paste Link: the target follows the source")
+# Unlink, its undo and redo (the source is set from Python between them: an edit in the panel would clear the redo)
 menu("tDst", "Unlink from %s.tSrc" % node.getScriptName())
-set_field(field("tSrc"), "6")
-check(abs(dst.get() - 6.0) > 1e-6, "Unlink: the target still follows the source (%r)" % dst.get())
+src.set(6.0)
+wait_idle()
+check_close(dst.get(), 5.0, 1e-9, "Unlink: the target keeps the value it had from the source")
+check(undo_action_text() == "Undo Unlink Target", "the undo step of Unlink: %r" % undo_action_text())
+undo(panel)
+check_close(dst.get(), 6.0, 1e-9, "undo of Unlink: the target follows the source again")
+redo(panel)
+src.set(6.5)
+wait_idle()
+check_close(dst.get(), 6.0, 1e-9, "redo of Unlink: the target keeps the value it had from the source")
+
+# Remove Alias link (the same menu item, on an alias), its undo and redo
+alias_master.set(3.0)
+check(alias_master.setAsAlias(alias), "setAsAlias() failed")  # alias follows alias_master
+wait_idle()
+check_close(alias.get(), 3.0, 1e-9, "the alias")
+menu("tAlias", "Remove Alias link from %s.tAliasMaster" % node.getScriptName())
+check(undo_action_text() == "Undo Remove Alias link of Alias", "the undo step of Remove Alias link: %r"
+      % undo_action_text())
+alias_master.set(4.0)
+wait_idle()
+check_close(alias.get(), 3.0, 1e-9, "Remove Alias link: the parameter keeps the value it had from its master")
+undo(panel)
+check_close(alias.get(), 4.0, 1e-9, "undo of Remove Alias link: the alias follows again")
+redo(panel)
+alias_master.set(5.0)
+wait_idle()
+check_close(alias.get(), 4.0, 1e-9, "redo of Remove Alias link: the parameter keeps the value it had from its master")
+# the same from the menu of the master ("Remove alias link"): an undo step of the master's panel (after another
+# step, which an Undo would undo instead if it were none)
+set_field(field("tReset"), "2")
+check(alias_master.setAsAlias(alias), "setAsAlias() failed")
+wait_idle()
+check_close(alias.get(), 5.0, 1e-9, "the alias again")
+menu("tAliasMaster", "Remove alias link")
+check(undo_action_text() == "Undo Remove Alias link of Alias", "the undo step of Remove alias link of the master: %r"
+      % undo_action_text())
+alias_master.set(6.0)
+wait_idle()
+check_close(alias.get(), 5.0, 1e-9, "Remove alias link of the master: the alias keeps the value it had from it")
+undo(panel)
+check_close(alias.get(), 6.0, 1e-9, "undo of Remove alias link of the master: the alias follows again")
+redo(panel)
+alias_master.set(7.0)
+wait_idle()
+check_close(alias.get(), 6.0, 1e-9, "redo of Remove alias link of the master: the alias keeps the value it had")
 
 
 # Set expression... opens the expression dialog: type the expression, OK
