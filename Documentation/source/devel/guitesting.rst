@@ -339,6 +339,11 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Return ``True`` if a render is running or queued.
 
+.. function:: getTimelineKeyframes()
+
+   Return the frames of the timeline's keyframe marks, as a list of integers: one per key of a parameter shown in
+   an open settings panel, so that a frame where two parameters have a key is listed twice.
+
 .. function:: penEvent(target, type, x, y, button='left', modifiers='')
 
    Send a mouse event to *target*: a viewer (its node script name, e.g. ``"Viewer1"``), at the

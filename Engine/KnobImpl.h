@@ -990,6 +990,7 @@ struct Knob<T>::QueuedSetValuePrivate
     bool useKey;
     ValueChangedReasonEnum reason;
     bool valueChangesBlocked;
+    bool keyOnGuiCurve;
 
     QueuedSetValuePrivate(ViewSpec view, int dimension, const T &value, const KeyFrame &key_, bool useKey, ValueChangedReasonEnum reason_,
                           bool blockValueChanges)
@@ -1000,6 +1001,7 @@ struct Knob<T>::QueuedSetValuePrivate
           , useKey(useKey)
           , reason(reason_)
           , valueChangesBlocked(blockValueChanges)
+          , keyOnGuiCurve(false)
     {
     }
 };
@@ -1020,6 +1022,20 @@ Knob<T>::QueuedSetValue::QueuedSetValue(ViewSpec view,
 template<typename T>
 Knob<T>::QueuedSetValue::~QueuedSetValue()
 {
+}
+
+template<typename T>
+bool
+Knob<T>::QueuedSetValue::keyOnGuiCurve() const
+{
+    return _imp->keyOnGuiCurve;
+}
+
+template<typename T>
+void
+Knob<T>::QueuedSetValue::setKeyOnGuiCurve()
+{
+    _imp->keyOnGuiCurve = true;
 }
 
 template<typename T>
@@ -1205,7 +1221,13 @@ Knob<T>::setValue(const T & v,
         KeyFrame k;
         CurvePtr curve;
         if (newKey) {
-            curve = getCurve(view, dimension);
+            // the curve that the main thread shows and edits during the render (see addQueuedKeyFrameToGuiCurve()), else the
+            // internal one: e.g. after Set Key during the render, the typed value modifies that key; after the removal of the
+            // only key, it is a static value
+            curve = guiCurveForQueuedKeys(view, dimension);
+            if (!curve) {
+                curve = getCurve(view, dimension);
+            }
             if (curve) {
                 bool hasAnimation = curve->isAnimated();
                 bool hasKeyAtTime;
@@ -1215,6 +1237,8 @@ Knob<T>::setValue(const T & v,
                 }
                 if (hasAnimation) {
                     makeKeyFrame(curve.get(), time, view, v, &k);
+                    // the key, as outside a render: the callers mark it on the timeline and their undo removes it at its time
+                    *newKey = k;
                 }
                 if (hasAnimation && hasKeyAtTime) {
                     returnValue =  eValueChangedReturnCodeKeyframeModified;
@@ -1233,6 +1257,10 @@ Knob<T>::setValue(const T & v,
         }
 
         QueuedSetValuePtr qv = std::make_shared<QueuedSetValue>( view, dimension, v, k, returnValue != eValueChangedReturnCodeNoKeyframeAdded, reason, isValueChangesBlocked() );
+        bool keyAdded = false;
+        if ( qv->useKey() && addQueuedKeyFrameToGuiCurve(k, view, dimension, reason, &keyAdded) ) {
+            qv->setKeyOnGuiCurve();
+        }
 #ifdef DEBUG
         debugHook();
 #endif
@@ -1623,6 +1651,11 @@ Knob<T>::setValueAtTime(double time,
         }
 
         QueuedSetValueAtTimePtr qv = std::make_shared<QueuedSetValueAtTime>( time, view, dimension, v, *newKey, reason, isValueChangesBlocked() );
+        bool keyAdded = false;
+        const bool keyOnGuiCurve = addQueuedKeyFrameToGuiCurve(*newKey, view, dimension, reason, &keyAdded);
+        if (keyOnGuiCurve) {
+            qv->setKeyOnGuiCurve();
+        }
 #ifdef DEBUG
         debugHook();
 #endif
@@ -1635,6 +1668,10 @@ Knob<T>::setValueAtTime(double time,
 
         setInternalCurveHasChanged(view, dimension, true);
 
+        if (keyOnGuiCurve) {
+            // as the GUI curve sees it (see setValue())
+            return keyAdded ? eValueChangedReturnCodeKeyframeAdded : eValueChangedReturnCodeKeyframeModified;
+        }
         KeyFrame k;
         bool hasAnimation = curve->isAnimated();
         bool hasKeyAtTime = curve->getKeyFrameWithTime(time, &k);
@@ -2984,6 +3021,47 @@ Knob<T>::cloneDefaultValues(KnobI* other)
     }
 }
 
+// The GUI curve that gets the keys of the sets queued during a render: on the main thread, for a dimension that isn't slaved
+// (its GUI curve is its master's, the key is on its own curve); NULL otherwise
+template <typename T>
+CurvePtr
+Knob<T>::guiCurveForQueuedKeys(ViewSpec view,
+                               int dimension) const
+{
+    if ( ( QThread::currentThread() != qApp->thread() ) || isSlave(dimension) ) {
+        return CurvePtr();
+    }
+
+    return getGuiCurve(view, dimension);
+}
+
+// The GUI curve gets the key of a set queued during a render at once, as the GUI value of a static dimension gets the value,
+// so that the main thread reads the value it set (getValueAtTime() reads the GUI curve there): e.g. the undo command of
+// the next motion of an overlay drag reads it as its old value (#1955). The internal curve gets it in dequeueValuesSet().
+template <typename T>
+bool
+Knob<T>::addQueuedKeyFrameToGuiCurve(const KeyFrame& key,
+                                     ViewSpec view,
+                                     int dimension,
+                                     ValueChangedReasonEnum reason,
+                                     bool* added)
+{
+    CurvePtr guiCurve = guiCurveForQueuedKeys(view, dimension);
+    if (!guiCurve) {
+        return false;
+    }
+    // the views (curve editor, dope sheet, timeline keyframe marks) show it at once, as for a key set outside a render
+    // (setValueAtTime()); dequeueValuesSet() emits no s_keyFrameSet, so the mark is added once, and only by the motion of a
+    // drag that added the key to the GUI curve
+    *added = guiCurve->addKeyFrame(key);
+    if (_signalSlotHandler) {
+        _signalSlotHandler->s_redrawGuiCurve(eCurveChangeReasonInternal, view, dimension);
+        _signalSlotHandler->s_keyFrameSet(key.getTime(), view, dimension, (int)reason, *added);
+    }
+
+    return true;
+}
+
 template <typename T>
 bool
 Knob<T>::dequeueValuesSet(bool disableEvaluation)
@@ -2992,6 +3070,13 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     bool ret = false;
 
     cloneGuiCurvesIfNeeded(dimensionChanged);
+    // The dimensions whose GUI curve was edited during the render (e.g. an undo that removed a key) were just copied to
+    // the internal curve: it has the keys queued on the GUI curve already, without those the edit removed, which must not
+    // come back (addQueuedKeyFrameToGuiCurve())
+    std::set<int> guiCurveCopied;
+    for (std::map<int, ValueChangedReasonEnum>::const_iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
+        guiCurveCopied.insert(it->first);
+    }
     {
         std::lock_guard<std::recursive_mutex> kql(_setValuesQueueMutex);
         std::lock_guard<std::recursive_mutex> k(_valueMutex);
@@ -2999,9 +3084,11 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
             QueuedSetValueAtTime* isAtTime = dynamic_cast<QueuedSetValueAtTime*>( it->get() );
             bool blockValueChanges = (*it)->valueChangesBlocked();
 
+            const bool keyCopied = (*it)->keyOnGuiCurve() && ( guiCurveCopied.count( (*it)->dimension() ) > 0 );
+
             if (!isAtTime) {
                 if ( (*it)->useKey() ) {
-                    CurvePtr curve = getCurve( (*it)->view(), (*it)->dimension() );
+                    CurvePtr curve = keyCopied ? CurvePtr() : getCurve( (*it)->view(), (*it)->dimension() );
                     if (curve) {
                         curve->addKeyFrame( (*it)->key() );
                     }
@@ -3019,7 +3106,7 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
                     }
                 }
             } else {
-                CurvePtr curve = getCurve( (*it)->view(), (*it)->dimension() );
+                CurvePtr curve = keyCopied ? CurvePtr() : getCurve( (*it)->view(), (*it)->dimension() );
                 if (curve) {
                     KeyFrame existingKey;
                     const KeyFrame& key = (*it)->key();

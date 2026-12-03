@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <iostream>
+#include <list>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -644,6 +645,36 @@ py_isRendering(PyObject* /*self*/,
     return PyBool_FromLong( appPTR->hasRenderInProgress() );
 }
 
+// ----- timeline keyframe marks (#1955) -----
+PyObject*
+py_getTimelineKeyframes(PyObject* /*self*/,
+                        PyObject* /*args*/)
+{
+    std::list<SequenceTime> keys;
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+
+    if (app) {
+        app->getKeyframes(&keys);
+    }
+    PyObject* list = PyList_New(0);
+    if (!list) {
+        return 0;
+    }
+    for (std::list<SequenceTime>::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        PyObject* t = PyLong_FromLong(*it);
+        if ( !t || (PyList_Append(list, t) < 0) ) {
+            Py_XDECREF(t);
+            Py_DECREF(list);
+
+            return 0;
+        }
+        Py_DECREF(t);
+    }
+
+    return list;
+}
+// ----- end of the timeline keyframe marks -----
+
 // The widget that receives the mouse events of a pen event target (see findTarget()), and the position in
 // that widget of the target coordinates: canvas coordinates for a viewer, scene coordinates for a node graph
 // (a QGraphicsView), widget coordinates for another widget. *target is the target itself.
@@ -1001,6 +1032,9 @@ PyMethodDef guiTestMethods[] = {
       "Returns False if this did not happen within timeout seconds." },
     { "isRendering", py_isRendering, METH_NOARGS,
       "isRendering() -> bool\nTrue if a render is running or queued." },
+    { "getTimelineKeyframes", py_getTimelineKeyframes, METH_NOARGS,
+      "getTimelineKeyframes() -> list of int\n"
+      "The frames of the keyframe marks of the timeline, one per key of a parameter of an open settings panel." },
     { "penEvent", (PyCFunction)(void (*)(void))py_penEvent, METH_VARARGS | METH_KEYWORDS,
       "penEvent(target, type, x, y, button='left', modifiers='')\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
