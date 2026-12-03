@@ -99,6 +99,16 @@ def tangent_lengths(curve, index):
     return (math.hypot(lx - x, ly - y), math.hypot(rx - x, ry - y))
 
 
+def point_tool():
+    """The tool of the point tool button of the viewer toolbar (its current action), if that button is down."""
+    QtWidgets = qt_modules()[2]
+    for w in QtWidgets.QApplication.allWidgets():
+        if w.metaObject().className() == "Natron::ViewerToolButton" and w.isVisible():
+            if "Cusp Points Tool" in [a.text() for a in w.actions()]:
+                return w.defaultAction().text() if w.isDown() else None
+    return None
+
+
 def check_lengths(got, expected, what):
     check(all(abs(g - e) < 1e-6 for g, e in zip(got, expected)), "%s: tangent lengths %r, expected %r"
           % (what, got, expected))
@@ -132,3 +142,26 @@ undo("Viewer1")
 check_lengths(tangent_lengths(curve, 1), (0, 0), "undo of Smooth Points")
 redo("Viewer1")
 check_lengths(tangent_lengths(curve, 1), got, "redo of Smooth Points")
+
+
+# auto-keying off (its button in the viewer toolbar): Cusp Points still shortens the tangents, as Smooth Points and
+# the Cusp and Smooth items of the right-click menu do
+click_widget("autoKeyingEnabledButton")
+wait_idle()
+check(not find_widget("autoKeyingEnabledButton").isChecked(), "the auto-keying button is still checked")
+for _ in range(6):
+    if point_tool() == "Cusp Points Tool":
+        break
+    NatronGuiTest.sendKey("Viewer1", "D")
+    wait_idle()
+check(point_tool() == "Cusp Points Tool", "D does not select Cusp Points: %r" % point_tool())
+before = tangent_lengths(curve, 1)
+click_at(*SQUARE[1])
+cusped = tangent_lengths(curve, 1)
+print("Cusp Points without auto-keying: tangent lengths %r -> %r" % (before, cusped))
+check(all(c <= 0.9 * b + 1e-6 for c, b in zip(cusped, before)),
+      "a click with Cusp Points and auto-keying off: tangent lengths %r -> %r" % (before, cusped))
+undo("Viewer1")
+check_lengths(tangent_lengths(curve, 1), before, "undo of Cusp Points without auto-keying")
+redo("Viewer1")
+check_lengths(tangent_lengths(curve, 1), cusped, "redo of Cusp Points without auto-keying")

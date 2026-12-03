@@ -2575,7 +2575,8 @@ RotoPaint::onOverlayPenDown(double time,
         }
         break;
     case eRotoToolCuspPoints:
-        if ( nearbyCP.first && getNode()->getRotoContext()->isAutoKeyingEnabled() ) {
+        // as Smooth Points: with auto-keying off, the point is changed without a keyframe
+        if (nearbyCP.first) {
             std::list<SmoothCuspUndoCommand::SmoothCuspCurveData> datas;
             SmoothCuspUndoCommand::SmoothCuspCurveData data;
             data.curve = nearbyBezier;
