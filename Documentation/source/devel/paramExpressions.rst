@@ -39,6 +39,13 @@ You would then access a parameter of Blur1 also by its script-name::
 In fact this is exactly like referencing :ref:`auto-declared<autoVar>` nodes via the *Script Editor*
 except that the *app* prefix was removed for nodes in the scope.
 
+A node of the scope is declared by its bare script-name when the expression names it: when its
+script-name is a word of the expression, in its code or in a string (as in ``eval("Blur1")``). An
+expression that uses ``eval``, ``exec``, ``compile``, ``locals``, ``vars``, ``dir`` or ``globals``
+gets every node of the scope, since it may build a name while it runs. Any expression can also
+reach a node through its group, for instance ``thisGroup.Blur1`` or
+``getattr(thisGroup, "Blur" + str(index))``.
+
 See :ref:`this section<nodeScriptName>` to learn how to determine the *script-name* of a node.
 
 See :ref:`this section<paramScriptName>` to learn how to determine the *script-name* of a parameter.

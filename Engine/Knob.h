@@ -1654,6 +1654,13 @@ public:
     /// The Python GIL must be held before calling this, so the the PyObject remains valid.
     static bool executeExpression(const std::string& expr, PyObject** ret, std::string* error);
 
+    /**
+     * @brief The number of nodes declared in the scopes of the expressions compiled since the start (see
+     * KnobHelperPrivate::declarePythonVariables()), for the tests that check that an expression costs the same
+     * whatever the number of nodes of its group.
+     **/
+    static unsigned long long getExpressionScopeNodesCount();
+
     virtual std::pair<int, KnobIPtr> getMaster(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool isSlave(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual Natron::AnimationLevelEnum getAnimationLevel(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
