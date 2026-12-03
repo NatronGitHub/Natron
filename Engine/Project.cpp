@@ -41,6 +41,7 @@
 #include <cstdlib> // strtoul
 #include <cerrno> // errno
 #include <cassert>
+#include <cmath> // isfinite
 #include <cctype> // isalpha, isalnum
 #include <cstring> // memcmp
 #include <stdexcept>
@@ -2219,6 +2220,95 @@ Project::initializeKnobs()
     Q_EMIT knobsInitialized();
 } // initializeKnobs
 
+// A format spec, "name widthxheight [pixel aspect ratio]": what App.addFormat() reads, and the label of the formats
+// in the outputFormat menu (ProjectPrivate::generateStringFromFormat()), which the Python project exporter writes.
+// Spaces are allowed around the x, and in the name, which is kept exactly (the New Format dialog allows any name).
+struct ParsedFormatSpec
+{
+    Format format;
+    QString error; // why the spec is invalid; empty if it is valid
+};
+
+static ParsedFormatSpec
+parseFormatSpec(const QString& spec)
+{
+    ParsedFormatSpec ret;
+    const QString str = spec.trimmed();
+
+    if ( str.isEmpty() ) {
+        ret.error = QString::fromUtf8("the spec is empty");
+
+        return ret;
+    }
+    const int foundX = str.lastIndexOf( QLatin1Char('x') );
+    if (foundX == -1) {
+        ret.error = QString::fromUtf8("no \"x\" between the width and the height");
+
+        return ret;
+    }
+    // the width is the word before the x (spaces allowed between them), the name is what comes before it
+    int widthEnd = foundX;
+    while ( widthEnd > 0 && str[widthEnd - 1].isSpace() ) {
+        --widthEnd;
+    }
+    int widthStart = widthEnd;
+    while ( widthStart > 0 && !str[widthStart - 1].isSpace() ) {
+        --widthStart;
+    }
+    const QString widthStr = str.mid(widthStart, widthEnd - widthStart);
+    const QString name = str.left(widthStart).trimmed();
+    static const QRegularExpression spaces( QString::fromUtf8("\\s+") );
+    const QStringList right = str.mid(foundX + 1).split(spaces, Qt::SkipEmptyParts);
+    bool widthOk = false;
+    const int width = widthStr.toInt(&widthOk);
+    static const QRegularExpression digit( QString::fromUtf8("\\d") );
+    if ( !widthOk && !str.mid(foundX + 1).contains(digit) ) {
+        // e.g. "Box" or "Max HD": the x is in the name, there is no size
+        ret.error = QString::fromUtf8("no size \"widthxheight\"");
+
+        return ret;
+    }
+    if ( widthStr.isEmpty() ) {
+        ret.error = QString::fromUtf8("no width before the x");
+
+        return ret;
+    }
+    if ( right.isEmpty() ) {
+        ret.error = QString::fromUtf8("no height after the x");
+
+        return ret;
+    }
+    if ( !widthOk || (width <= 0) ) {
+        ret.error = QString::fromUtf8("the width \"%1\" is not a positive integer").arg(widthStr);
+
+        return ret;
+    }
+    bool ok = false;
+    const int height = right.first().toInt(&ok);
+    if ( !ok || (height <= 0) ) {
+        ret.error = QString::fromUtf8("the height \"%1\" is not a positive integer").arg( right.first() );
+
+        return ret;
+    }
+    double par = 1.;
+    if (right.size() > 1) {
+        par = right[1].toDouble(&ok);
+        if ( !ok || !(par > 0.) || !std::isfinite(par) ) {
+            ret.error = QString::fromUtf8("the pixel aspect ratio \"%1\" is not a positive number").arg(right[1]);
+
+            return ret;
+        }
+    }
+    if (right.size() > 2) {
+        ret.error = QString::fromUtf8("unexpected \"%1\" after the pixel aspect ratio").arg( right.mid(2).join( QLatin1Char(' ') ) );
+
+        return ret;
+    }
+    ret.format = Format(0, 0, width, height, name.toStdString(), par);
+
+    return ret;
+} // parseFormatSpec
+
 // don't return a reference to a mutex-protected object!
 void
 Project::getProjectDefaultFormat(Format *f) const
@@ -2229,8 +2319,9 @@ Project::getProjectDefaultFormat(Format *f) const
     // use the label here, because the id does not contain the format specifications.
     // see ProjectPrivate::generateStringFromFormat()
 //#pragma message WARN("TODO: can't we store the format somewhere instead of parsing the label???")
-    if ( !formatSpec.label.empty() ) {
-        ProjectPrivate::generateFormatFromString(QString::fromUtf8( formatSpec.label.c_str() ), f);
+    const ParsedFormatSpec parsed = parseFormatSpec( QString::fromUtf8( formatSpec.label.c_str() ) );
+    if ( parsed.error.isEmpty() ) {
+        *f = parsed.format;
     } else {
         _imp->findFormat(_imp->formatKnob->getValue(), f);
     }
@@ -4269,20 +4360,27 @@ Project::extractTreesFromNodes(const NodesList& nodes,
     }
 }
 
+
 bool
-Project::addFormat(const std::string& formatSpec)
+Project::addFormat(const std::string& formatSpec,
+                   std::string* error)
 {
-    Format f;
+    const QString spec = QString::fromUtf8( formatSpec.c_str() );
+    const ParsedFormatSpec parsed = parseFormatSpec(spec);
 
-    if ( ProjectPrivate::generateFormatFromString(QString::fromUtf8( formatSpec.c_str() ), &f) ) {
-        QMutexLocker k(&_imp->formatMutex);
-        bool existed;
-        tryAddProjectFormat(f, &existed);
+    if ( !parsed.error.isEmpty() ) {
+        if (error) {
+            *error = QString::fromUtf8("invalid format spec \"%1\": %2; expected \"name widthxheight [pixel aspect ratio]\", "
+                                       "e.g. \"HD 1920x1080 1\"").arg(spec, parsed.error).toStdString();
+        }
 
-        return true;
-    } else {
         return false;
     }
+    QMutexLocker k(&_imp->formatMutex);
+    bool existed;
+    tryAddProjectFormat(parsed.format, &existed);
+
+    return true;
 }
 
 void

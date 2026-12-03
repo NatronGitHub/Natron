@@ -50,7 +50,9 @@ whose *spec* is the name, the size and the pixel aspect ratio, separated by spac
     print(rod.x2, rod.y2)             # 1000.0 500.0
 
 A format with the size and aspect ratio of an existing one (e.g. ``2K_Square 2048x2048 1``) is not
-added again. A *spec* that can't be read is printed in the Script Editor, and no format is added.
+added again. An invalid *spec* adds no format, and a message in the Script Editor says why, e.g.
+``app.addFormat(): invalid format spec "Banner 1000x": no height after the x; expected "name
+widthxheight [pixel aspect ratio]", e.g. "HD 1920x1080 1"``.
 ``init.py`` runs before any project exists: to add formats to every project, call
 ``app.addFormat()`` in a :ref:`project created callback<callbacks>`, as the
 :ref:`init.py example<initExample>` does. Don't confuse the image format with

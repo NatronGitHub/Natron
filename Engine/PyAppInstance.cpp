@@ -447,8 +447,11 @@ App::writeToScriptEditor(const QString& message)
 void
 App::addFormat(const QString& formatSpec)
 {
-    if ( !getInternalApp()->getProject()->addFormat( formatSpec.toStdString() ) ) {
-        getInternalApp()->appendToScriptEditor( formatSpec.toStdString() );
+    std::string error;
+
+    // an invalid spec adds no format: say why, as a script can't tell otherwise (addFormat returns nothing)
+    if ( !getInternalApp()->getProject()->addFormat(formatSpec.toStdString(), &error) ) {
+        getInternalApp()->appendToScriptEditor("app.addFormat(): " + error);
     }
 }
 

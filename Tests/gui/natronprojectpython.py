@@ -112,6 +112,9 @@ def dump(a, path):
     for name in ("frameRange", "frameRate", "outputFormat", "comments",
                  "afterProjectLoad", "lockRange"):
         project[name] = _param_state(a.getProjectParam(name))
+    # the name of the format, which the loaded project must find again by that name
+    fmt = a.getProjectParam("outputFormat")
+    project["outputFormatName"] = fmt.getOption(fmt.getValue())
     # without [Project], the folder of the file, which a new project doesn't have
     paths = re.sub("<Name>Project</Name><Value>[^<]*</Value>", "",
                    a.getProjectParam("projectPaths").getValue())
@@ -130,8 +133,12 @@ try:
     a.getProjectParam("frameRange").setValue(42, 1)
     a.getProjectParam("lockRange").setValue(True)
     a.getProjectParam("frameRate").setValue(30)
-    a.addFormat("TestFormat 320x200 2")
-    a.getProjectParam("outputFormat").set("TestFormat")
+    # a name with spaces (two in a row): the exporter writes it, and the loader must read it back exactly
+    a.addFormat("Test  Format 320x200 2")
+    a.getProjectParam("outputFormat").set("Test  Format")
+    fmt = a.getProjectParam("outputFormat")
+    if fmt.getOption(fmt.getValue()) != "Test  Format":
+        raise RuntimeError("outputFormat is %r" % fmt.getOption(fmt.getValue()))
     a.getProjectParam("comments").setValue("a \"quoted\"\ncomment")
     a.getProjectParam("afterProjectLoad").setValue("testAfterProjectLoad")
     paths = a.getProjectParam("projectPaths")
