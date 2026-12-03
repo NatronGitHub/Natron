@@ -327,6 +327,20 @@ and presses *Return*, ``context_menu()`` chooses an item of the right-click menu
 ``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
 *Edit > Undo* and *Edit > Redo* in a panel or in the node graph.
 
+The functional tests of the main panels:
+
+- Node Graph: ``test_graph_create_connect.py`` (the *Tab* dialog, connecting and disconnecting arrows),
+  ``test_graph_select_edit.py`` (selection, moves, rename, disable, delete, rearrange),
+  ``test_graph_copy_paste.py`` (copy, cut, paste, duplicate, clone, declone),
+  ``test_graph_group_backdrop_view.py`` (group and ungroup, backdrops, framing, the navigator),
+  ``test_graph_insert_extract.py`` (dropping a node onto an arrow, extract, *Ctrl+click*, *Ctrl+F*, *Shift+X*);
+- Properties panel: ``test_param_edit.py`` (each parameter type, folding groups, pages),
+  ``test_param_animate_link_expr.py`` (keys, links, expressions, reset from the right-click menu),
+  ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
+  (several panels and the buttons of their header);
+- Script Editor: ``test_script_editor.py``;
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
