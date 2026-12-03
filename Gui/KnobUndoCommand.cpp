@@ -221,7 +221,9 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                         internalKnob->slaveTo(i, serializedKnob, i);
                     }
                 } else {
+                    // unlink, and give the parameter back the value and animation it had before the paste
                     internalKnob->unSlave(i, false);
+                    internalKnob->clone(serializedKnob, i, i);
                 }
             }
         }

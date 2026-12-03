@@ -82,13 +82,13 @@ check_close(dst.get(), 2.0, 1e-9, "the linked target")
 set_field(field("tSrc"), "4")
 check_close(dst.get(), 4.0, 1e-9, "the linked target after editing the source")
 undo(panel)  # the edit of the source
-undo(panel)  # the link
+undo(panel)  # the link: the target gets its value back (the source is 2 again)
+check_close(dst.get(), 7.0, 1e-9, "undo of Paste Link: the target does not have its value before the link back")
+redo(panel)  # the link again (a new edit would clear the redo stack)
+check_close(dst.get(), 2.0, 1e-9, "redo of Paste Link")
 set_field(field("tSrc"), "5")
-check_close(dst.get(), 7.0, 1e-9, "undo of Paste Link: the target follows the source")
-undo(panel)  # the edit of the source (5)
-redo(panel)  # the link again
-check_close(dst.get(), src.get(), 1e-9, "redo of Paste Link")
-menu("tDst", "Unlink")
+check_close(dst.get(), 5.0, 1e-9, "redo of Paste Link: the target follows the source")
+menu("tDst", "Unlink from %s.tSrc" % node.getScriptName())
 set_field(field("tSrc"), "6")
 check(abs(dst.get() - 6.0) > 1e-6, "Unlink: the target still follows the source (%r)" % dst.get())
 
