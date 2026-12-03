@@ -33,6 +33,7 @@
 #include <QHBoxLayout>
 #include <QPalette>
 #include <QFrame>
+#include <QPointer>
 #include <QUndoStack>
 #include <QUndoCommand>
 #include <ofxKeySyms.h>
@@ -72,9 +73,10 @@ public:
     ViewerTab* viewerTab;
     KnobIsMap knobsMapping;
     QString currentRole, currentTool;
-    QToolBar* toolbar;
+    // The toolbar and the row of parameters are children of the viewer, which may delete them first
+    QPointer<QToolBar> toolbar;
     std::map<QString, ViewerToolButton*> toolButtons;
-    ColoredFrame* mainContainer;
+    QPointer<ColoredFrame> mainContainer;
     QHBoxLayout* mainContainerLayout;
     Label* nodeLabel;
     QWidget* widgetsContainer;
@@ -92,9 +94,9 @@ public:
         , knobsMapping()
         , currentRole()
         , currentTool()
-        , toolbar(0)
+        , toolbar()
         , toolButtons()
-        , mainContainer(0)
+        , mainContainer()
         , mainContainerLayout(0)
         , nodeLabel(0)
         , widgetsContainer(0)
@@ -156,6 +158,15 @@ NodeViewerContext::NodeViewerContext(const NodeGuiPtr& node,
 
 NodeViewerContext::~NodeViewerContext()
 {
+    // The interface goes with its node (or its viewer): delete its widgets, which belong to the viewer and would
+    // otherwise stay there, hidden, until the viewer is deleted
+    for (KnobIsMap::iterator it = _imp->knobsMapping.begin(); it != _imp->knobsMapping.end(); ++it) {
+        if (it->second) {
+            it->second->setGuiRemoved();
+        }
+    }
+    delete _imp->toolbar.data();
+    delete _imp->mainContainer.data();
 }
 
 void
