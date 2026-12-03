@@ -280,12 +280,14 @@ DockablePanel::DockablePanel(Gui* gui,
         _imp->_minimize->setIconSize(mediumIconSize);
         _imp->_minimize->setCheckable(true);
         _imp->_minimize->setFocusPolicy(Qt::NoFocus);
+        _imp->_minimize->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Minimize the panel: only its header is shown."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_minimize, SIGNAL(toggled(bool)), this, SLOT(minimizeOrMaximize(bool)) );
 
         _imp->_floatButton = new Button(QIcon(pixF), QString(), _imp->_headerWidget);
         _imp->_floatButton->setFixedSize(mediumBSize);
         _imp->_floatButton->setIconSize(mediumIconSize);
         _imp->_floatButton->setFocusPolicy(Qt::NoFocus);
+        _imp->_floatButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Float the panel in a window of its own, or dock it back."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_floatButton, SIGNAL(clicked()), this, SLOT(floatPanel()) );
 
 
@@ -293,6 +295,7 @@ DockablePanel::DockablePanel(Gui* gui,
         _imp->_cross->setFixedSize(mediumBSize);
         _imp->_cross->setIconSize(mediumIconSize);
         _imp->_cross->setFocusPolicy(Qt::NoFocus);
+        _imp->_cross->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Close the panel."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_cross, SIGNAL(clicked()), this, SLOT(closePanel()) );
 
 
