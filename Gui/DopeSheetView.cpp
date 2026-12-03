@@ -26,6 +26,7 @@
 #include "DopeSheetView.h"
 
 #include <algorithm> // min, max
+#include <cmath> // trunc
 #include <limits>
 #include <stdexcept>
 
@@ -2034,11 +2035,16 @@ DopeSheetViewPrivate::computeTimeOffsetRange(DSNode *timeOffset)
             assert( nodeRanges.find( nearestReader.get() ) != nodeRanges.end() );
             FrameRange nearestReaderRange = nodeRanges.find( nearestReader.get() )->second; // map::at() is C++11
 
-            // Retrieve the time offset values
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( timeOffset->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
+            // Retrieve the time offset values: a double parameter in the TimeOffset plug-in of openfx-misc (version 2),
+            // which offsets by its integer part, an integer one before (the cast to an integer parameter failed an
+            // assertion)
+            KnobIPtr timeOffsetKnob = timeOffset->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset);
+            KnobIntBase* isIntOffset = dynamic_cast<KnobIntBase *>( timeOffsetKnob.get() );
+            KnobDoubleBase* isDoubleOffset = dynamic_cast<KnobDoubleBase *>( timeOffsetKnob.get() );
+            assert(isIntOffset || isDoubleOffset);
 
-            int timeOffsetValue = timeOffsetKnob->getValue();
+            const int timeOffsetValue = isIntOffset ? isIntOffset->getValue() :
+                                        ( isDoubleOffset ? (int)std::trunc( isDoubleOffset->getValue() ) : 0 );
 
             range.first = nearestReaderRange.first + timeOffsetValue;
             range.second = nearestReaderRange.second + timeOffsetValue;
