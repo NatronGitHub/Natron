@@ -409,10 +409,11 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
         if ( isSettingsPanelVisible() ) {
             _graph->getGui()->setNodeViewerInterface(thisShared);
         }
-    }
 
-    gui->addNodeGuiToCurveEditor(thisShared);
-    gui->addNodeGuiToDopeSheetEditor(thisShared);
+        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts)
+        gui->addNodeGuiToCurveEditor(thisShared);
+        gui->addNodeGuiToDopeSheetEditor(thisShared);
+    }
 
     //Ensure panel for all children if multi-instance
 
