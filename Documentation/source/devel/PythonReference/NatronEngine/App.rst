@@ -165,14 +165,15 @@ will be available in the menus.
     :param formatSpec: :class:`str`
 
 Attempts to add a new format to the project's formats list. The *formatSpec* parameter
-must follow this spec: First the name of the format, without any spaces and without any
-non Python compliant characters; followed by a space and then the size of the format, in
-the form *width*x*height*; followed by a space and then the pixel aspect ratio of the
-format. For instance::
+must follow this spec: First the name of the format (it may contain spaces); followed by a
+space and then the size of the format, in the form *width*x*height*; followed by a space and
+then the pixel aspect ratio of the format (optional, 1 by default). For instance::
 
     HD 1920x1080 1
 
-A *formatSpec* that can't be read adds no format, and is printed in the *Script Editor*. A format
+An invalid *formatSpec* adds no format, and a message in the *Script Editor* (the standard output
+in background mode) says what is wrong, e.g. no size, a width or height that is not a positive
+integer, a pixel aspect ratio that is not a positive number, or extra text. A format
 with the same size and pixel aspect ratio as an existing one is not added again. See
 :ref:`projectSettings` for an example.
 

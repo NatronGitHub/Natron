@@ -551,7 +551,11 @@ public:
 
     void closeProject_blocking(bool aboutToQuit);
 
-    bool addFormat(const std::string& formatSpec);
+    /**
+     * @brief Adds the format of formatSpec ("name widthxheight [pixel aspect ratio]") to the project formats.
+     * Returns false if formatSpec is invalid; *error (if not null) then says why, with the expected form.
+     **/
+    bool addFormat(const std::string& formatSpec, std::string* error = nullptr);
 
     void setTimeLine(const TimeLinePtr& timeline);
 
