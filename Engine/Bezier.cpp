@@ -1116,7 +1116,7 @@ Bezier::clone(const RotoItem* other)
             cp->clone(**it);
             _imp->points.push_back(cp);
             if (useFeather) {
-                BezierCPPtr fp = std::make_shared<BezierCP>(this_shared);
+                BezierCPPtr fp = std::make_shared<FeatherPoint>(this_shared);
                 fp->clone(**itF);
                 _imp->featherPoints.push_back(fp);
                 ++itF;

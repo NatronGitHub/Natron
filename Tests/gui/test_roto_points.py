@@ -1,7 +1,8 @@
 # Editing the points of a Roto shape in the viewer (#2316): a press and drag with the Bezier tool makes a point with
-# tangents along the drag; the D key goes to the next point tool (Add Points, Remove Points, Cusp Points): with Add
-# Points, a click on a segment adds a point there; with Remove Points, a click on a point removes it; with Cusp
-# Points, a click on a point shortens its tangents (or removes them). Each edit is undone (Ctrl+Z) and redone.
+# tangents along the drag; the D key goes to the next point tool (Add Points, Remove Points, Cusp Points, Smooth
+# Points): with Add Points, a click on a segment adds a point there; with Remove Points, a click on a point removes
+# it; with Cusp Points, a click on a point shortens its tangents (or removes them); with Smooth Points, a click on a
+# point without tangents gives it tangents. Each edit is undone (Ctrl+Z) and redone.
 import math
 
 import NatronGuiTest
@@ -117,3 +118,17 @@ undo("Viewer1")
 check_lengths(tangent_lengths(curve, 0), before, "undo of Cusp Points")
 redo("Viewer1")
 check_lengths(tangent_lengths(curve, 0), cusped, "redo of Cusp Points")
+
+# D again: Smooth Points; a click on the second point (a click made it, without tangents) gives it tangents. The
+# shape was restored by the undos above, so its feather points are copies: they must still be feather points.
+NatronGuiTest.sendKey("Viewer1", "D")
+wait_idle()
+check_lengths(tangent_lengths(curve, 1), (0, 0), "the point made by a click")
+click_at(*SQUARE[1])
+got = tangent_lengths(curve, 1)
+print("Smooth Points: tangent lengths %r" % (got,))
+check(min(got) > 1, "a click with Smooth Points did not give the point tangents: %r" % (got,))
+undo("Viewer1")
+check_lengths(tangent_lengths(curve, 1), (0, 0), "undo of Smooth Points")
+redo("Viewer1")
+check_lengths(tangent_lengths(curve, 1), got, "redo of Smooth Points")
