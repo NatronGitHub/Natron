@@ -429,10 +429,29 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    Return the part of a node graph (as for :func:`penEvent`) shown in its view, as ``(x, y, width, height)``
    in the node graph coordinates of :func:`penEvent`.
 
+.. function:: wheelEvent(target, x, y, delta, modifiers='')
+
+   Turn the mouse wheel by *delta* at (*x*, *y*) in *target* (see :func:`penEvent`): 120 is one notch, positive
+   away from the user (in a viewer: zoom in around that point).
+
 .. function:: getDisplayedPixel(viewer, x, y)
 
    Return the 8-bit ``(r, g, b, a)`` colour that the viewer displays at the canvas coordinates
    (*x*, *y*), after the display LUT.
+
+.. function:: getOverlayInfo(viewer)
+
+   Return the overlays that the viewer (its node script name) drew at its last redraw, in drawing order (the last
+   one is on top), as a list of dictionaries with the keys ``node`` (the fully qualified name of the node),
+   ``kind`` and ``param``. ``kind`` is ``"ofx"`` for the overlay interact of a node that is an OpenFX effect,
+   ``"node"`` for the overlay of a built-in node (Roto, RotoPaint, Tracker, or the OpenFX reader or writer inside a
+   Read or Write node), and ``"host"`` for a handle that Natron draws for a parameter (for
+   ``kOfxParamPropUseHostOverlayHandle``, a PyPlug point interact, or the Tracker's transform and corner-pin
+   handles); ``param`` is the script name of the parameter of a ``"host"`` handle (the position, ``translate`` or
+   ``from1`` parameter), and ``None`` for the others. A node draws its overlays while its settings panel is open,
+   and a ``"host"`` handle only while the page of its parameter is the current page of that panel; the list is
+   empty while the overlays are hidden (the *O* key). Redraw the viewer and wait first (``PyViewer.redraw()``,
+   :func:`waitIdle`).
 
 .. function:: setDialogAnswers(answers)
 

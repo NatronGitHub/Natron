@@ -48,6 +48,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/ComboBox.h"
 #include "Gui/GuiFwd.h"
 #include "Gui/NodeViewerContext.h"
+#include "Gui/ViewerTab.h" // ViewerTab::DrawnOverlay
 
 
 #define NATRON_TRANSFORM_AFFECTS_OVERLAYS
@@ -229,6 +230,9 @@ struct ViewerTabPrivate
 
     // Returns true if this node has a viewer context but it is not active
     bool hasInactiveNodeViewerContext(const NodePtr& node);
+
+    // the overlays drawn at the last redraw, in test mode (ViewerTab::getDrawnOverlays())
+    std::list<ViewerTab::DrawnOverlay> drawnOverlays;
 
     // OFX interact cursors: the overlays that received the last pen/key event (in dispatch order)
     // and the one that caught it, so that only their current requests are considered

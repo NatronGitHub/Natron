@@ -59,6 +59,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QTextEdit>
+#include <QWheelEvent>
 
 #include "Global/Enums.h"
 #include "Global/GlobalDefines.h"
@@ -1269,6 +1270,82 @@ py_getVisibleRect(PyObject* /*self*/,
     return Py_BuildValue( "(dddd)", r.x(), r.y(), r.width(), r.height() );
 }
 
+// ----------------------------------------------------------------- Viewer
+
+// getOverlayInfo(viewer): the overlays drawn at the last redraw of the viewer
+PyObject*
+py_getOverlayInfo(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* viewerName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &viewerName) ) {
+        return 0;
+    }
+    ViewerGL* gl = findViewer(viewerName);
+    if (!gl) {
+        return 0;
+    }
+    const std::list<ViewerTab::DrawnOverlay>& overlays = gl->getViewerTab()->getDrawnOverlays();
+    PyObject* list = PyList_New(0);
+    if (!list) {
+        return 0;
+    }
+    for (std::list<ViewerTab::DrawnOverlay>::const_iterator it = overlays.begin(); it != overlays.end(); ++it) {
+        PyObject* param = 0;
+        if ( it->param.empty() ) {
+            Py_INCREF(Py_None);
+            param = Py_None;
+        } else {
+            param = PyUnicode_FromString( it->param.c_str() );
+        }
+        PyObject* d = param ? Py_BuildValue( "{s:s,s:s,s:N}", "node", it->node.c_str(), "kind", it->kind.c_str(), "param", param ) : 0;
+        if ( !d || (PyList_Append(list, d) < 0) ) {
+            Py_XDECREF(d);
+            Py_DECREF(list);
+
+            return 0;
+        }
+        Py_DECREF(d);
+    }
+
+    return list;
+}
+
+// wheelEvent(target, x, y, delta, modifiers=''): a vertical mouse wheel turn at (x, y) in target (as penEvent())
+PyObject*
+py_wheelEvent(PyObject* /*self*/,
+              PyObject* args,
+              PyObject* kwds)
+{
+    static const char* kwlist[] = { "target", "x", "y", "delta", "modifiers", 0 };
+    const char* targetName = 0;
+    double x = 0., y = 0.;
+    int delta = 0;
+    const char* modsStr = "";
+
+    if ( !PyArg_ParseTupleAndKeywords(args, kwds, "sddi|s", const_cast<char**>(kwlist),
+                                      &targetName, &x, &y, &delta, &modsStr) ) {
+        return 0;
+    }
+    QPointF pos;
+    QWidget* target = 0;
+    QWidget* w = penEventWidget(targetName, x, y, &pos, &target);
+    Qt::KeyboardModifiers mods;
+    if ( !w || !parseModifiers(modsStr, &mods) ) {
+        return 0;
+    }
+    const QPoint global = w->mapToGlobal( pos.toPoint() );
+    state().cursorPos = global;
+    state().cursorPosSet = true;
+    updateHovered(w, pos);
+    QWheelEvent e( pos, QPointF(global), QPoint(), QPoint(0, delta), state().pressedButtons, mods, Qt::NoScrollPhase, false );
+    QCoreApplication::sendEvent(w, &e);
+    QCoreApplication::processEvents();
+
+    Py_RETURN_NONE;
+}
+
 PyMethodDef guiTestMethods[] = {
     { "waitIdle", (PyCFunction)(void (*)(void))py_waitIdle, METH_VARARGS | METH_KEYWORDS,
       "waitIdle(timeout=30.0, settle=0.2) -> bool\n"
@@ -1323,6 +1400,17 @@ PyMethodDef guiTestMethods[] = {
       "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
       "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
       "penEvent()." },
+    // Viewer
+    { "getOverlayInfo", py_getOverlayInfo, METH_VARARGS,
+      "getOverlayInfo(viewer) -> list of dict\n"
+      "The overlays that the viewer drew at its last redraw, in drawing order: dicts with the keys node (its fully "
+      "qualified name), kind ('ofx' for the interact of a node that is an OpenFX effect, 'node' for the overlay of a "
+      "built-in node such as Roto, Tracker, or the OpenFX reader or writer inside a Read or Write node, 'host' for a "
+      "handle that Natron draws for a parameter) and param (the parameter of a 'host' handle, else None)." },
+    { "wheelEvent", (PyCFunction)(void (*)(void))py_wheelEvent, METH_VARARGS | METH_KEYWORDS,
+      "wheelEvent(target, x, y, delta, modifiers='')\n"
+      "Turn the mouse wheel by delta (120 is one notch, positive away from the user) at (x, y) in target (as for "
+      "penEvent())." },
     { 0, 0, 0, 0 }
 };
 
