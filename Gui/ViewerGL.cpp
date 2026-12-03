@@ -1923,6 +1923,7 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
     if (!overlaysCaught &&
         buttonDownIsLeft(e) &&
         _imp->buildUserRoIOnNextPress) {
+        _imp->draggedUserRoIStart = zoomPos;
         _imp->draggedUserRoI.x1 = zoomPos.x();
         _imp->draggedUserRoI.y1 = zoomPos.y();
         _imp->draggedUserRoI.x2 = _imp->draggedUserRoI.x1 + 1;
@@ -2566,12 +2567,13 @@ ViewerGL::penMotionInternal(int x,
         break;
     }
     case eMouseStateBuildingUserRoI: {
-        if ( (_imp->draggedUserRoI.x2 - dxSinceLastMove) > _imp->draggedUserRoI.x1 ) {
-            _imp->draggedUserRoI.x2 -= dxSinceLastMove;
-        }
-        if ( (_imp->draggedUserRoI.y1 - dySinceLastMove) < _imp->draggedUserRoI.y2 ) {
-            _imp->draggedUserRoI.y1 -= dySinceLastMove;
-        }
+        // the rectangle between the press point and the pointer, whichever corner the drag started from, at least one
+        // unit wide and high, as on the press
+        const QPointF& start = _imp->draggedUserRoIStart;
+        _imp->draggedUserRoI.x1 = std::min( start.x(), zoomPos.x() );
+        _imp->draggedUserRoI.x2 = std::max( std::max( start.x(), zoomPos.x() ), _imp->draggedUserRoI.x1 + 1 );
+        _imp->draggedUserRoI.y1 = std::min( start.y(), zoomPos.y() );
+        _imp->draggedUserRoI.y2 = std::max( std::max( start.y(), zoomPos.y() ), _imp->draggedUserRoI.y1 + 1 );
         if ( displayingImage() ) {
             _imp->renderOnPenUp = true;
         }
