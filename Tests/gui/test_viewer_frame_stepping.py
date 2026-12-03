@@ -97,9 +97,9 @@ NatronGuiTest.sendKey("Viewer1", "Ctrl+Left")
 check_frame(3, "Ctrl+Left goes to the playback in point")
 
 
-def play(key, direction, what):
-    """Starts the playback with key, checks that it goes through the playback range (3 to 8, looping) in direction
-    (+1 or -1), and stops it with K."""
+def play(key, expected, what):
+    """Starts the playback with key, checks that it shows the frames expected after the current one, one by one, and
+    stops it with K."""
     start = v.getCurrentFrame()
     seen = [start]
 
@@ -107,21 +107,18 @@ def play(key, direction, what):
         frame = v.getCurrentFrame()
         if frame != seen[-1]:
             seen.append(frame)
-        return len(seen) > 3
+        return len(seen) > len(expected)
 
     NatronGuiTest.sendKey("Viewer1", key)
     try:
-        # at 2 frames per second, the poll (every 0.05 s) sees most frames
+        # at 2 frames per second, the poll (every 0.05 s) sees each frame
         ok = wait_until(stepped, 20, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
     finally:
         NatronGuiTest.sendKey("Viewer1", "K")
     print("%s: frames %r" % (what, seen))
-    check(ok, "%s: the playback did not step 3 times from frame %d: %r" % (what, start, seen))
-    # the direction of each step in the looping range of 6 frames: a step of more than half the range is a loop
-    # (the playback may skip a frame, e.g. 5, 8, 3, 4 forward)
-    signs = [(1 if b > a else -1) * (-1 if abs(b - a) > 3 else 1) for a, b in zip(seen, seen[1:])]
-    check(signs.count(direction) >= 2, "%s: the playback showed the frames %r, not in direction %+d"
-          % (what, seen, direction))
+    check(ok, "%s: the playback did not show %d frames after frame %d: %r" % (what, len(expected), start, seen))
+    check(seen[1:] == expected, "%s: the playback showed the frames %r after frame %d, not %r"
+          % (what, seen[1:], start, expected))
     # stopped: the frame does not change any more
     check(NatronGuiTest.waitIdle(10), "%s: the playback did not stop with K" % what)
     stopped = v.getCurrentFrame()
@@ -140,9 +137,10 @@ type_in_field("viewerFps", "2")
 check(find_widget("viewerFps").text() in ("2", "2.0"), "the fps field shows %r, not 2" % find_widget("viewerFps").text())
 v.seek(5)
 wait_idle()
-start, stopped = play("L", 1, "L (play forward)")
+start, stopped = play("L", [6, 7, 8], "L (play forward)")
 print("L: frame %d -> %d" % (start, stopped))
 v.seek(5)
 wait_idle()
-start, stopped = play("J", -1, "J (play backward)")
+# backward, it loops from the in point (3) to the out point (8)
+start, stopped = play("J", [4, 3, 8], "J (play backward)")
 print("J: frame %d -> %d" % (start, stopped))
