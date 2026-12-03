@@ -39,6 +39,7 @@
 #include <gtest/gtest.h>
 
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
 #include <ofxParam.h>
@@ -464,6 +465,64 @@ TEST_F(OfxViewParamsTest, PythonProjectRoundTrip)
     EXPECT_EQ( 0, v );
     EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view2"), 15., &v) );
     EXPECT_EQ( 1, v );
+}
+
+// A project saved with an Int param of the same name (the fallback of a plug-in on hosts without view params,
+// openfx-misc's): its value is the view index. Tests/data/ViewParams-2.5.ntp with the three params saved as Int
+// params instead of choices.
+TEST_F(OfxViewParamsTest, LoadIntFallback)
+{
+    SKIP_IF_NO_PLUGIN();
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    QFile in( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ViewParams-2.5.ntp") );
+    ASSERT_TRUE( in.open(QIODevice::ReadOnly) );
+    QString text = QString::fromUtf8( in.readAll() );
+    in.close();
+    text.replace( QString::fromUtf8("<Type>Choice</Type>"), QString::fromUtf8("<Type>Int</Type>") );
+    // an Int param has no option string
+    text.remove( QRegularExpression( QString::fromUtf8("\\s*<ChoiceLabel>[^<]*</ChoiceLabel>") ) );
+    ASSERT_FALSE( text.contains( QString::fromUtf8("Choice") ) );
+    // and the Int 2D fallback of the view pair: (1, 0)
+    const QString value = QString::fromUtf8(
+        "\t\t\t\t<item>\n"
+        "\t\t\t\t\t<Enabled>1</Enabled>\n"
+        "\t\t\t\t\t<HasAnimation>0</HasAnimation>\n"
+        "\t\t\t\t\t<Value>%1</Value>\n"
+        "\t\t\t\t\t<Default>%2</Default>\n"
+        "\t\t\t\t\t<HasMaster>0</HasMaster>\n"
+        "\t\t\t\t\t<Expression></Expression>\n"
+        "\t\t\t\t\t<ExprHasRet>0</ExprHasRet>\n"
+        "\t\t\t\t</item>\n");
+    const QString views = QString::fromUtf8(
+        "\t\t\t<item>\n"
+        "\t\t\t\t<Name>views</Name>\n"
+        "\t\t\t\t<Type>Int</Type>\n"
+        "\t\t\t\t<Dimension>2</Dimension>\n"
+        "\t\t\t\t<Secret>0</Secret>\n"
+        "\t\t\t\t<MasterIsAlias>0</MasterIsAlias>\n") + value.arg(1).arg(0) + value.arg(0).arg(1) + QString::fromUtf8(
+        "\t\t\t\t<UserKnob>0</UserKnob>\n"
+        "\t\t\t</item>\n");
+    const QString inputs = QString::fromUtf8("\t\t\t<Inputs_map class_id");
+    ASSERT_TRUE( text.contains(inputs) );
+    text.replace( inputs, views + inputs );
+    ASSERT_TRUE( text.contains( QString::fromUtf8("<KnobsCount>3</KnobsCount>") ) );
+    text.replace( QString::fromUtf8("<KnobsCount>3</KnobsCount>"), QString::fromUtf8("<KnobsCount>4</KnobsCount>") );
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    QFile out( dir + QString::fromUtf8("ViewParamsInt.ntp") );
+    ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
+    out.write( text.toUtf8() );
+    out.close();
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParamsInt.ntp") ) );
+    _node = _app->getProject()->getNodeByName("ViewParams1");
+    ASSERT_TRUE( bool(_node) );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("R"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( 1, getView("view1") );
+    EXPECT_EQ( 0, getView("view2") );
+    EXPECT_EQ( std::string("L"), knob("view2")->getActiveEntry().id );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
 }
 
 // A view pair picked or exported to a group (KnobI::createDuplicateOnHolder() with an alias) gets a param of two

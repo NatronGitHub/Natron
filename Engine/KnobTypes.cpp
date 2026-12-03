@@ -1284,12 +1284,33 @@ KnobChoice::warnMissingOption(const std::string& optionID,
 }
 
 void
+KnobChoice::restoreIndices(KnobI* knob)
+{
+    assert(knob);
+    clone(knob);
+    setSecret( knob->getIsSecret() );
+    if ( getDimension() == knob->getDimension() ) {
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            setEnabled( i, knob->isEnabled(i) );
+        }
+    }
+    // the active entry follows the value
+    findAndSetOldChoice();
+}
+
+void
 KnobChoice::choiceRestoration(KnobChoice* knob,
                               const std::string &optionID,
                               int id)
 {
     assert(knob);
 
+    if (_optionRestoration == eOptionRestorationIndex) {
+        // the saved indices: the saved option ID is not looked up
+        restoreIndices(knob);
+
+        return;
+    }
 
     ///Clone first and then handle restoration of the static value
     clone(knob);
@@ -1298,13 +1319,6 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
         for (int i = 0; i < knob->getDimension(); ++i) {
             setEnabled( i, knob->isEnabled(i) );
         }
-    }
-    if (_optionRestoration == eOptionRestorationIndex) {
-        // clone() restored the saved indices: the saved option ID is not looked up, the active entry
-        // follows the value
-        findAndSetOldChoice();
-
-        return;
     }
     
 

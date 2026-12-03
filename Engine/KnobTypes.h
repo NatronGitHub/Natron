@@ -595,6 +595,13 @@ public:
     void choiceRestoration(KnobChoice* knob, const std::string& optionID, int id);
 
     /**
+     * @brief eOptionRestorationIndex: the values (indices) of every dimension, the animation, the visibility and the
+     * enabled state of a loaded knob, a choice (choiceRestoration()) or an Int (the fallback of a view param on
+     * hosts without view params), of the same dimension.
+     **/
+    void restoreIndices(KnobI* knob);
+
+    /**
      * @brief Whether optionID is one of the options, as setValueFromID() matches it.
      **/
     bool hasOption_mt_safe(const std::string& optionID) const;
