@@ -4189,15 +4189,22 @@ OfxParamToKnob::onProjectViewsChanged()
     const std::vector<ChoiceOption> oldViews = knob->getEntries_mt_safe();
     const std::vector<std::string> views = projectViews( knob->getHolder() );
     const int nDims = knob->getDimension();
+    // the knob that holds the values: the param of a group that this one is an alias of (a param picked or
+    // exported to a group, KnobHelper::createDuplicateOnHolder()), which has the same dimensions and gets the
+    // options of this one (KnobChoice::handleSignalSlotsForAliasLink())
+    KnobChoicePtr values = std::dynamic_pointer_cast<KnobChoice>( knob->getAliasMaster() );
+    if ( !values || ( values->getDimension() != nDims ) ) {
+        values = knob;
+    }
     // the new index of the view chosen in each dimension, -1 if it doesn't change
     std::vector<int> newIndex(nDims, -1);
     std::vector<std::string> removed(nDims);
     for (int i = 0; i < nDims; ++i) {
         // a dimension driven by keyframes, an expression or another param keeps its indices
-        if ( knob->isAnimated(i) || !knob->getExpression(i).empty() || knob->isSlave(i) ) {
+        if ( values->isAnimated(i) || !values->getExpression(i).empty() || values->isSlave(i) ) {
             continue;
         }
-        const int index = knob->getValue(i);
+        const int index = values->getValue(i);
         if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
             // not a view (read as the main view): it may become one
             continue;
@@ -4216,8 +4223,8 @@ OfxParamToKnob::onProjectViewsChanged()
     }
     knob->populateChoices( viewOptions(views) );
     for (int i = 0; i < nDims; ++i) {
-        if ( (newIndex[i] >= 0) && ( newIndex[i] != knob->getValue(i) ) ) {
-            knob->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
+        if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
+            values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
         }
         if ( !removed[i].empty() && !views.empty() ) {
             knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));

@@ -1020,7 +1020,7 @@
                 <insert-template name="ownedResultOrRaise"/>
             </inject-code>
         </modify-function>
-        <modify-function signature="createChoiceParam(QString,QString)">
+        <modify-function signature="createChoiceParam(QString,QString,int)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>

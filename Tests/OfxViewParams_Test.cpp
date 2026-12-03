@@ -52,7 +52,9 @@
 #include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
@@ -462,4 +464,150 @@ TEST_F(OfxViewParamsTest, PythonProjectRoundTrip)
     EXPECT_EQ( 0, v );
     EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view2"), 15., &v) );
     EXPECT_EQ( 1, v );
+}
+
+// A view pair picked or exported to a group (KnobI::createDuplicateOnHolder() with an alias) gets a param of two
+// dimensions, one menu each, that holds the values: the views of the project change its values; a Python project
+// saves and loads it.
+TEST_F(OfxViewParamsTest, AliasOnGroup)
+{
+    SKIP_IF_NO_PLUGIN();
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    CreateNodeArgs groupArgs( PLUGINID_NATRON_GROUP, _app->getProject() );
+    groupArgs.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr group = _app->createNode(groupArgs);
+    ASSERT_TRUE( bool(group) );
+    NodeCollectionPtr collection = std::dynamic_pointer_cast<NodeCollection>( group->getEffectInstance() );
+    ASSERT_TRUE( bool(collection) );
+    CreateNodeArgs args( kNatronTestPluginViewParams, collection );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    _node = _app->createNode(args);
+    ASSERT_TRUE( bool(_node) );
+
+    KnobChoicePtr copy = std::dynamic_pointer_cast<KnobChoice>(
+        knob("views")->createDuplicateOnHolder(group->getEffectInstance().get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                               true /*makeAlias*/, "groupViews", "Views", std::string(),
+                                               true /*refreshParams*/, true /*isUserKnob*/) );
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( 2, copy->getDimension() );
+    EXPECT_EQ( std::static_pointer_cast<KnobI>(copy), knob("views")->getAliasMaster() );
+    EXPECT_EQ( 2, copy->getNumEntries() );
+    copy->setValue(1, ViewSpec::all(), 0);
+    copy->setValue(1, ViewSpec::all(), 1);
+    EXPECT_EQ( (std::vector<int>{ 1, 1 }), getViews() );
+
+    // a view added before Right: the group's param keeps Right
+    setViews({ "Left", "Center", "Right" });
+    EXPECT_EQ( 3, copy->getNumEntries() );
+    EXPECT_EQ( (std::vector<int>{ 2, 2 }), getViews() );
+    EXPECT_EQ( 2, copy->getValue(1) );
+    copy->setValue(1, ViewSpec::all(), 1); // (Right, Center)
+
+    // a Python project (as a PyPlug export) creates the group's param with two dimensions, and the alias again
+    const std::string groupName = group->getScriptName_mt_safe();
+    const std::string nodeName = _node->getScriptName_mt_safe();
+    copy.reset();
+    _node.reset();
+    collection.reset();
+    group.reset();
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParamsGroup.py"), &savedPath, eProjectFileFormatPython ) );
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParamsGroup.py") ) );
+    group = _app->getProject()->getNodeByName(groupName);
+    ASSERT_TRUE( bool(group) );
+    collection = std::dynamic_pointer_cast<NodeCollection>( group->getEffectInstance() );
+    ASSERT_TRUE( bool(collection) );
+    NodePtr inner = collection->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(inner) );
+    copy = std::dynamic_pointer_cast<KnobChoice>( group->getKnobByName("groupViews") );
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( 2, copy->getDimension() );
+    EXPECT_EQ( 2, copy->getValue(0) );
+    EXPECT_EQ( 1, copy->getValue(1) );
+    _node = inner;
+    EXPECT_EQ( std::static_pointer_cast<KnobI>(copy), knob("views")->getAliasMaster() );
+    EXPECT_EQ( (std::vector<int>{ 2, 1 }), getViews() );
+    // the group's param holds view indices again (the mode is not saved with user knobs): its menus follow a rename
+    EXPECT_EQ( KnobChoice::eOptionRestorationIndex, copy->getOptionRestoration() );
+    setViews({ "Left", "Center", "Renamed" });
+    EXPECT_EQ( std::string("Renamed"), copy->getActiveEntry().id );
+    EXPECT_TRUE( copy->isActiveEntryPresentInEntries() );
+    EXPECT_EQ( (std::vector<int>{ 2, 1 }), getViews() );
+
+    // the same after a .ntp reload; then a view removed: Renamed moves, the removed Center is the main view
+    copy.reset();
+    _node.reset();
+    collection.reset();
+    group.reset();
+    inner.reset();
+    ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParamsGroup.ntp"), &savedPath ) );
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParamsGroup.ntp") ) );
+    group = _app->getProject()->getNodeByName(groupName);
+    ASSERT_TRUE( bool(group) );
+    collection = std::dynamic_pointer_cast<NodeCollection>( group->getEffectInstance() );
+    ASSERT_TRUE( bool(collection) );
+    _node = collection->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(_node) );
+    copy = std::dynamic_pointer_cast<KnobChoice>( group->getKnobByName("groupViews") );
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( KnobChoice::eOptionRestorationIndex, copy->getOptionRestoration() );
+    EXPECT_EQ( std::static_pointer_cast<KnobI>(copy), knob("views")->getAliasMaster() );
+    EXPECT_EQ( (std::vector<int>{ 2, 1 }), getViews() );
+    setViews({ "Left", "Renamed" });
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    EXPECT_EQ( 1, copy->getValue(0) );
+    EXPECT_EQ( 0, copy->getValue(1) );
+    EXPECT_EQ( std::string("Renamed"), copy->getActiveEntry().id );
+    _node.reset(); // destroyed with the project
+}
+
+// The same, as a link (no alias): the view pair gets an expression per dimension, which reads the dimension of the
+// group's param.
+TEST_F(OfxViewParamsTest, LinkOnGroup)
+{
+    SKIP_IF_NO_PLUGIN();
+    CreateNodeArgs groupArgs( PLUGINID_NATRON_GROUP, _app->getProject() );
+    groupArgs.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr group = _app->createNode(groupArgs);
+    ASSERT_TRUE( bool(group) );
+    KnobChoicePtr copy = std::dynamic_pointer_cast<KnobChoice>(
+        knob("views")->createDuplicateOnHolder(group->getEffectInstance().get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                               false /*makeAlias*/, "linkedViews", "Views", std::string(),
+                                               true /*refreshParams*/, true /*isUserKnob*/) );
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( 2, copy->getDimension() );
+    EXPECT_EQ( 2, copy->getNumEntries() );
+    copy->setValue(1, ViewSpec::all(), 0);
+    copy->setValue(0, ViewSpec::all(), 1);
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    // a default that is not a view of the project
+    copy->setDefaultValueWithoutApplying(5, 1);
+
+    // a Python project (as a PyPlug export) writes the defaults and the values of both menus, by index
+    const std::string groupName = group->getScriptName_mt_safe();
+    const std::string nodeName = _node->getScriptName_mt_safe();
+    copy.reset();
+    group.reset();
+    _node.reset();
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParamsLink.py"), &savedPath, eProjectFileFormatPython ) );
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParamsLink.py") ) );
+    group = _app->getProject()->getNodeByName(groupName);
+    ASSERT_TRUE( bool(group) );
+    _node = _app->getProject()->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(_node) );
+    copy = std::dynamic_pointer_cast<KnobChoice>( group->getKnobByName("linkedViews") );
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( 2, copy->getDimension() );
+    EXPECT_EQ( 0, copy->getDefaultValue(0) );
+    EXPECT_EQ( 5, copy->getDefaultValue(1) );
+    EXPECT_EQ( 1, copy->getValue(0) );
+    EXPECT_EQ( 0, copy->getValue(1) );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    copy.reset();
 }

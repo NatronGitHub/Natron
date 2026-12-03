@@ -180,7 +180,8 @@ public:
     Double2DParam* createDouble2DParam(const QString& name, const QString& label);
     Double3DParam* createDouble3DParam(const QString& name, const QString& label);
     BooleanParam* createBooleanParam(const QString& name, const QString& label);
-    ChoiceParam* createChoiceParam(const QString& name, const QString& label);
+    // dimension: 1, or 2 for the menus of an OpenFX view pair
+    ChoiceParam* createChoiceParam(const QString& name, const QString& label, int dimension = 1);
     ColorParam* createColorParam(const QString& name, const QString& label, bool useAlpha);
     StringParam* createStringParam(const QString& name, const QString& label);
     FileParam* createFileParam(const QString& name, const QString& label);

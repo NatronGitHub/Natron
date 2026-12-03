@@ -1990,14 +1990,14 @@ ChoiceParam::getDefaultValue(int dimension) const
 }
 
 void
-ChoiceParam::restoreDefaultValue()
+ChoiceParam::restoreDefaultValue(int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(0);
+    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
 }
 
 void
