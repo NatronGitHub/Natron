@@ -185,9 +185,16 @@ NodeViewerContext::createWidgetsIfNeeded()
     if (!node || !_imp->viewer) {
         return;
     }
+    // Called when the interface is first shown, which may be long after the node was created: check that its
+    // effect still exists (Node::destroyNode() resets it)
+    NodePtr internalNode = node->getNode();
+    EffectInstancePtr effect = internalNode ? internalNode->getEffectInstance() : EffectInstancePtr();
+    if (!effect) {
+        return;
+    }
     _imp->widgetsCreated = true;
 
-    KnobsVec knobsOrdered = node->getNode()->getEffectInstance()->getViewerUIKnobs();
+    KnobsVec knobsOrdered = effect->getViewerUIKnobs();
 
 
     if ( !knobsOrdered.empty() ) {
@@ -195,8 +202,8 @@ NodeViewerContext::createWidgetsIfNeeded()
         _imp->mainContainerLayout = new QHBoxLayout(_imp->mainContainer);
         _imp->mainContainerLayout->setContentsMargins(0, 0, 0, 0);
         _imp->mainContainerLayout->setSpacing(0);
-        _imp->nodeLabel = new Label(QString::fromUtf8( node->getNode()->getLabel().c_str() ), _imp->mainContainer);
-        QObject::connect( node->getNode().get(), SIGNAL(labelChanged(QString)), _imp->nodeLabel, SLOT(setText(QString)) );
+        _imp->nodeLabel = new Label(QString::fromUtf8( internalNode->getLabel().c_str() ), _imp->mainContainer);
+        QObject::connect( internalNode.get(), SIGNAL(labelChanged(QString)), _imp->nodeLabel, SLOT(setText(QString)) );
         _imp->widgetsContainer = new QWidget(_imp->mainContainer);
         _imp->widgetsContainerLayout = new QVBoxLayout(_imp->widgetsContainer);
         _imp->widgetsContainerLayout->setContentsMargins(0, 0, 0, 0);
@@ -210,7 +217,7 @@ NodeViewerContext::createWidgetsIfNeeded()
         _imp->createKnobs(knobsOrdered);
     }
 
-    const KnobsVec& allKnobs = node->getNode()->getKnobs();
+    const KnobsVec& allKnobs = internalNode->getKnobs();
     KnobPage* toolbarPage = 0;
     for (KnobsVec::const_iterator it = allKnobs.begin(); it != allKnobs.end(); ++it) {
         KnobPage* isPage = dynamic_cast<KnobPage*>( it->get() );
