@@ -272,6 +272,9 @@ ScriptEditor::ScriptEditor(Gui* gui)
 
 ScriptEditor::~ScriptEditor()
 {
+    // ~QUndoStack() clears the history, which emits canUndoChanged(): the slots would use _imp, being deleted
+    // (a crash at exit, once a script had run)
+    QObject::disconnect( &_imp->history, 0, this, 0 );
 }
 
 void
@@ -321,16 +324,21 @@ ScriptEditor::onClearHistoryClicked()
     _imp->history.clear();
 }
 
+// The history of the scripts that ran: Previous Script (undo) and Next Script (redo) move in it, and the input
+// area shows the script at the new position, history.command( history.index() ): after the last run, Previous
+// shows the last script, then the one before... and Next goes back towards the last one.
 void
 ScriptEditor::onUndoClicked()
 {
     _imp->history.undo();
+    showHistoryScript();
 }
 
 void
 ScriptEditor::onRedoClicked()
 {
     _imp->history.redo();
+    showHistoryScript();
 }
 
 void
@@ -415,49 +423,47 @@ ScriptEditor::onSaveScriptClicked()
     }
 }
 
+// A script that ran, in the history of the Script Editor (see ScriptEditor::onUndoClicked())
 class InputScriptCommand
     : public QUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(InputScriptCommand)
 
 private:
-    ScriptEditor* _editor;
     QString _script;
-    bool _firstRedoCalled;
 
 public:
 
-    InputScriptCommand(ScriptEditor* editor,
-                       const QString& script);
+    explicit InputScriptCommand(const QString& script)
+        : QUndoCommand()
+        , _script(script)
+    {
+        setText( tr("Execute script") );
+    }
 
-    void redo();
+    const QString& getScript() const
+    {
+        return _script;
+    }
 
-    void undo();
+    // moving in the history does not run the scripts again
+    virtual void redo() OVERRIDE FINAL
+    {
+    }
+
+    virtual void undo() OVERRIDE FINAL
+    {
+    }
 };
 
-InputScriptCommand::InputScriptCommand(ScriptEditor* editor,
-                                       const QString& script)
-    : QUndoCommand()
-    , _editor(editor)
-    , _script(script)
-    , _firstRedoCalled(false)
-{
-    setText( tr("Execute script") );
-}
-
 void
-InputScriptCommand::redo()
+ScriptEditor::showHistoryScript()
 {
-    if (_firstRedoCalled) {
-        _editor->setInputScript(_script);
+    const InputScriptCommand* command = dynamic_cast<const InputScriptCommand*>( _imp->history.command( _imp->history.index() ) );
+
+    if (command) {
+        setInputScript( command->getScript() );
     }
-    _firstRedoCalled = true;
-}
-
-void
-InputScriptCommand::undo()
-{
-    _editor->setInputScript(_script);
 }
 
 void
@@ -501,7 +507,7 @@ ScriptEditor::onExecScriptClicked()
         if (_imp->outputAtBottom) {
             _imp->outputEdit->verticalScrollBar()->setValue( _imp->outputEdit->verticalScrollBar()->maximum() );
         }
-        _imp->history.push( new InputScriptCommand(this, script) );
+        _imp->history.push( new InputScriptCommand(script) );
         //_imp->inputEdit->clear();
     }
 }

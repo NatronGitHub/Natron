@@ -111,6 +111,8 @@ Q_SIGNALS:
 
 private:
 
+    void showHistoryScript();
+
     virtual void focusInEvent(QFocusEvent* e) OVERRIDE FINAL;
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL;
     virtual void enterEvent(QtCompat::QEnterEvent *e) OVERRIDE FINAL;
