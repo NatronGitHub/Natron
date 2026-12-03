@@ -4438,7 +4438,7 @@ EffectInstance::getAvailableLayers(double time, ViewIdx view, int inputNb, std::
         std::bitset<4> processChannels;
         bool processAll = false;
         // if the getClipComponents action of the effect fails, it has no layers
-        ignore_result( effect->getComponentsNeededAndProduced_public(getRenderHash(), time, view, &comps, &passThroughLayers, &processAll, &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
+        ignore_result( effect->getComponentsNeededAndProduced_public(effect->getRenderHash(), time, view, &comps, &passThroughLayers, &processAll, &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
 
         // Merge pass-through planes produced + pass-through available planes and make it as the pass-through planes for this node
         // if they are not produced by this node

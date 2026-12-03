@@ -34,6 +34,7 @@
 #include <bitset>
 #include <cstring>
 #include <list>
+#include <set>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -42,6 +43,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobFile.h"
@@ -248,5 +250,55 @@ TEST_F(OfxClipComponentsView, GetClipComponentsStatus)
             const bool expectMessage = c.message && (std::strcmp(c.message, message) == 0);
             EXPECT_EQ( expectMessage, output.find(message) != std::string::npos ) << c.id << ": " << output;
         }
+    }
+}
+
+// The nodes connected to the output of a node ask for the layers it gives (EffectInstance::getAvailableLayers()),
+// which calls its getClipComponents action. The result is kept in the actions cache of that node, by its own
+// hash: the action is called once, however many nodes ask. The hash of the node that asks was used, so the
+// action was called once per node connected to the output, in each refresh of the layers of the project.
+// https://github.com/NatronGitHub/Natron/pull/2325
+TEST_F(OfxClipComponentsView, LayersOfAnInputAskedOnceForAllItsOutputs)
+{
+    if ( !NatronTestPlugin::isAvailable(kClipComponentsViewPluginID) ) {
+        NatronTestPlugin::reportMissing(kClipComponentsViewPluginID);
+
+        return;
+    }
+    _node = NatronTestPlugin::createNode(kClipComponentsViewPluginID);
+    ASSERT_TRUE(_node != 0);
+
+    const int kOutputs = 4;
+    std::list<NodePtr> outputs;
+    for (int i = 0; i < kOutputs; ++i) {
+        CreateNodeArgs args( PLUGINID_NATRON_DOT, _app->getProject() );
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        NodePtr output = _app->createNode(args);
+        ASSERT_TRUE( bool(output) );
+        outputs.push_back(output);
+        ASSERT_TRUE( output->connectInput(_node, 0) );
+    }
+
+    const std::string counter = "ClipComponentsView.view0";
+    std::set<U64> hashes;
+    // a first call, so that the result is in the cache of the node whatever was called at the connections
+    {
+        std::list<ImagePlaneDesc> layers;
+        outputs.front()->getEffectInstance()->getAvailableLayers(0., ViewIdx(0), 0, &layers);
+    }
+    NatronTestPlugin::setCounter(counter, 0);
+    for (std::list<NodePtr>::iterator it = outputs.begin(); it != outputs.end(); ++it) {
+        std::list<ImagePlaneDesc> layers;
+        (*it)->getEffectInstance()->getAvailableLayers(0., ViewIdx(0), 0, &layers);
+        EXPECT_FALSE( layers.empty() );
+        hashes.insert( (*it)->getEffectInstance()->getRenderHash() );
+    }
+    // the test only tells something if the nodes that ask have different hashes
+    EXPECT_EQ( (std::size_t)kOutputs, hashes.size() );
+    EXPECT_EQ( 0, NatronTestPlugin::counter(counter) );
+
+    for (std::list<NodePtr>::iterator it = outputs.begin(); it != outputs.end(); ++it) {
+        (*it)->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
     }
 }
