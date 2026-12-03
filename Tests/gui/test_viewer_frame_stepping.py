@@ -4,9 +4,13 @@
 # the player buttons step too, Alt+I/Alt+O set the playback in and out points at the current frame, L, J and K
 # play forward, backward and stop, looping at the in and out points, and the playback mode button sets Bounce,
 # which turns back there; after Previous Keyframe during a playback (which restarts it), the current frame follows the
-# playback, and K stops it; a node deleted during a playback does not stop it; after a colour change during a
-# playback then K at once, the viewer shows the new colour. At each frame, the viewer displays the image of that
-# frame: a constant whose grey value is animated (keyframes 0, 0.3 and 0.9 at frames 1, 4 and 10).
+# playback, and K stops it; a parameter change during a playback does not hold it on one frame, and K still stops it;
+# J during a playback still plays backward if a parameter changes at once; a node deleted during a playback does not
+# stop it; after a colour change during a playback then K at once, the viewer shows the new colour.
+# At each frame, the viewer displays the image of that frame: a constant whose grey value is animated (keyframes 0, 0.3
+# and 0.9 at frames 1, 4 and 10).
+import time
+
 import NatronEngine
 import NatronGuiTest
 from natrontest import *
@@ -195,6 +199,16 @@ wait_idle()
 play("J", [7, 6, 5], "J in Bounce mode, from the out point")
 
 
+def loop_frames(start, count):
+    """The frames a forward playback in Loop mode shows after start, in the playback range 3 to 8."""
+    frames = []
+    frame = start
+    for _ in range(count):
+        frame = 3 if frame >= 8 else frame + 1
+        frames.append(frame)
+    return frames
+
+
 def stop_and_check(what):
     """K, then the playback is stopped on the displayed frame."""
     NatronGuiTest.sendKey("Viewer1", "K")
@@ -225,6 +239,65 @@ try:
 finally:
     stop_and_check("Previous Keyframe during a playback")
 check(moved, "after Previous Keyframe during a playback, the current frame stayed at 4")
+
+# a parameter changed during a playback (here the alpha of the constant, not animated, which leaves the displayed grey)
+# restarts it: it goes on with the next frame at the same pace, so that a change every 0.7 s at 2 fps does not hold it
+# on one frame, and K then stops it
+v.seek(3)
+wait_idle()
+shown = [displayed_frame()]
+alpha = 1.0
+NatronGuiTest.sendKey("Viewer1", "L")
+try:
+    t0 = time.monotonic()
+    next_edit = t0 + 0.7
+    while time.monotonic() - t0 < 4.0:
+        NatronGuiTest.waitIdle(0.05, 0.0)
+        if time.monotonic() >= next_edit:
+            alpha = 0.99 if alpha == 1.0 else 1.0
+            color.setValue(alpha, 3)
+            next_edit += 0.7
+        displayed = displayed_frame()
+        if displayed is not None and displayed != shown[-1]:
+            shown.append(displayed)
+finally:
+    print("a parameter change every 0.7 s: displayed frames %r" % (shown,))
+    stop_and_check("a parameter change every 0.7 s")
+check(len(shown) >= 6 and shown[1:] == loop_frames(3, len(shown) - 1),
+      "a parameter change every 0.7 s: the playback displayed the frames %r, not one by one from frame 3" % (shown,))
+color.setValue(1.0, 3)
+
+
+def backward_steps(frames):
+    """True if each frame is the one before the previous one, in the playback range 3 to 8 (8 after 3)."""
+    return all(b == (8 if a <= 3 else a - 1) for a, b in zip(frames, frames[1:]))
+
+
+# J during a forward playback, with a parameter change right after it: the playback goes backward (the start that J
+# queued renders the change, a restart must not replace it)
+v.seek(3)
+wait_idle()
+NatronGuiTest.sendKey("Viewer1", "L")
+try:
+    check(wait_until(lambda: displayed_frame() == 5, 5, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0)),
+          "the playback from frame 3 did not display frame 5")
+    NatronGuiTest.sendKey("Viewer1", "J")
+    color.setValue(0.99, 3)
+    shown = [displayed_frame()]
+
+    def three_more():
+        displayed = displayed_frame()
+        if displayed is not None and displayed != shown[-1]:
+            shown.append(displayed)
+        return len(shown) > 3
+
+    wait_until(three_more, 5, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    print("J and a parameter change during a forward playback: displayed frames %r" % (shown,))
+finally:
+    stop_and_check("J and a parameter change during a forward playback")
+color.setValue(1.0, 3)
+check(len(shown) > 3 and backward_steps(shown), "J and a parameter change during a forward playback: the playback "
+      "displayed the frames %r, not backward" % (shown,))
 
 # a node deleted during a playback (here one connected to another input of the viewer) does not stop it
 other = app.createNode(CONSTANT)

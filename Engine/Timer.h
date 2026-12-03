@@ -92,6 +92,15 @@ public:
     // however long ago the last frame of the previous playback was.
     void startPlayback();
 
+    // The frame that the last waitUntilNextFrameIsDue() waited for is not displayed (the playback was aborted): the
+    // next frame is due one frame duration after the one before it.
+    void cancelLastFrame();
+
+    // Sets playState to ePlayStateRunning for a playback that goes on after a restart: its next frame is due one frame
+    // duration after the last one displayed, unless that was more than two frame durations ago (the playback was
+    // stopped meanwhile), which would let the next frames through at once: then as startPlayback().
+    void continuePlayback();
+
 
     //-------------------------------------------------
     // Set and get the frame rate, in frames per second
@@ -122,6 +131,10 @@ private:
     timeval _lastFrameTime;         // time when we displayed the
     // last frame
     double _timingError;             // cumulative timing error
+    timeval _previousFrameTime;      // _lastFrameTime, _timingError, _framesSinceLastFpsFrame and
+    double _previousTimingError;     // _lastFpsFrameTime before the last waitUntilNextFrameIsDue(),
+    int _previousFramesSinceLastFpsFrame; // for cancelLastFrame()
+    timeval _previousLastFpsFrameTime;
     timeval _lastFpsFrameTime;      // state to keep track of the
     int _framesSinceLastFpsFrame;       // actual frame rate, averaged
     double _actualFrameRate;         // over several frames
