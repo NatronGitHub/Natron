@@ -167,8 +167,42 @@ def check_removed_animation_hides_the_row():
     gen.destroy()
 
 
+def check_frame_expression_curves():
+    """F and A framed the keyframes only: the curve of an expression stayed out of view (without keyframes, or with
+    keyframes elsewhere), and a value of the expression that is not finite must not break the framing."""
+    gen = generator()
+    fps = gen.getParam("fps")
+    fps.setExpression("frame + 2", False, 0)  # a row, without keyframes
+    show(gen, fps, frame=False)
+    NatronGuiTest.sendKey(CE, "F")
+    wait_idle()
+    check(is_visible_in(CE, 20, 22.0) and is_visible_in(CE, 200, 202.0), "F did not frame the expression curve of fps")
+    gen.destroy()
+
+    gen = generator(par_keys=((10, 1.0), (20, 3.0)))
+    par = gen.getParam("par")
+    par.setExpression("frame / 10 + 1", False, 0)  # 21 at frame 200
+    show(gen, par)  # A
+    check(is_visible_in(CE, 200, 21.0) and is_visible_in(CE, 10, 1.0),
+          "A did not frame both the keyframes and the expression of par")
+    par.setExpression("float('inf') if 120 < frame < 130 else 3", False, 0)  # not finite from 121 to 129
+    NatronGuiTest.sendKey(CE, "A")
+    wait_idle()
+    check(is_visible_in(CE, 50, 3.0), "with non-finite values of the expression, A did not frame it")
+    gen.destroy()
 
 
+def check_frame_far_from_the_origin():
+    """Frame All (A) framed the bounding box of the curves and the origin: the box started at (0, 0), so curves far
+    from it were framed with it (keyframes at 100-110 with values 500-510 showed 0-110 x 0-510)."""
+    gen = generator(par_keys=((100, 500.0), (110, 510.0)))
+    par = gen.getParam("par")
+    show(gen, par)  # A
+    check(is_visible_in(CE, 100, 500.0) and is_visible_in(CE, 110, 510.0), "A did not show the keyframes")
+    check(not is_visible_in(CE, 50, 250.0), "A framed the curve with the origin: (50, 250) is in the view")
+    gen.destroy()
 
 
-run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve, check_expression_field_one_undo_step, check_removed_animation_hides_the_row])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve,
+            check_expression_field_one_undo_step, check_removed_animation_hides_the_row, check_frame_expression_curves,
+            check_frame_far_from_the_origin])
