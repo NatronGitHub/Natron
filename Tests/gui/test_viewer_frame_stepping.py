@@ -99,17 +99,36 @@ NatronGuiTest.sendKey("Viewer1", "Ctrl+Left")
 check_frame(3, "Ctrl+Left goes to the playback in point")
 
 
+# the displayed grey of each frame, all different (0.1 more at each frame)
+GREYS = dict((frame, srgb8(color.getValueAtTime(frame, 0))) for frame in range(FIRST, LAST + 1))
+
+
+def displayed_frame():
+    """The frame whose grey the viewer displays, or None."""
+    r = NatronGuiTest.getDisplayedPixel("Viewer1", x, y)[0]
+    frames = [frame for frame, grey in GREYS.items() if abs(grey - r) <= 3]
+    return frames[0] if len(frames) == 1 else None
+
+
 def play(key, expected, what):
-    """Starts the playback with key, checks that it shows the frames expected after the current one, one by one, and
-    stops it with K."""
+    """Starts the playback with key, checks that it displays the frames expected after the current one, one by one,
+    that the current frame is the displayed one at each step, and that K stops it there."""
     start = v.getCurrentFrame()
-    seen = [start]
+    check(displayed_frame() == start, "%s: frame %d displays the grey of frame %r" % (what, start, displayed_frame()))
+    seen = [start]  # the current frames
+    shown = [start]  # the displayed frames
+    mismatches = []
 
     def stepped():
         frame = v.getCurrentFrame()
+        displayed = displayed_frame()
         if frame != seen[-1]:
             seen.append(frame)
-        return len(seen) > len(expected)
+            if displayed != frame:
+                mismatches.append((frame, displayed))
+        if displayed is not None and displayed != shown[-1]:
+            shown.append(displayed)
+        return len(seen) > len(expected) and len(shown) > len(expected)
 
     NatronGuiTest.sendKey("Viewer1", key)
     try:
@@ -117,16 +136,23 @@ def play(key, expected, what):
         ok = wait_until(stepped, 20, step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
     finally:
         NatronGuiTest.sendKey("Viewer1", "K")
-    print("%s: frames %r" % (what, seen))
-    check(ok, "%s: the playback did not show %d frames after frame %d: %r" % (what, len(expected), start, seen))
-    check(seen[1:] == expected, "%s: the playback showed the frames %r after frame %d, not %r"
+    print("%s: current frames %r, displayed frames %r" % (what, seen, shown))
+    check(ok, "%s: the playback did not show %d frames after frame %d: %r, %r" % (what, len(expected), start, seen,
+                                                                                  shown))
+    check(shown[1:] == expected, "%s: the playback displayed the frames %r after frame %d, not %r"
+          % (what, shown[1:], start, expected))
+    check(seen[1:] == expected, "%s: the current frame went through %r after frame %d, not %r"
           % (what, seen[1:], start, expected))
-    # stopped: the frame does not change any more
+    check(not mismatches, "%s: (current frame, displayed frame) differ during the playback: %r" % (what, mismatches))
+    # stopped: the frame does not change any more, and it is the one displayed when K was pressed
     check(NatronGuiTest.waitIdle(10), "%s: the playback did not stop with K" % what)
     stopped = v.getCurrentFrame()
     NatronGuiTest.waitIdle(1.0, 0.8)
     check(v.getCurrentFrame() == stopped, "%s: frame %d after K, then %d" % (what, stopped, v.getCurrentFrame()))
-    check(3 <= stopped <= 8, "%s: the playback left the playback range (frame %d)" % (what, stopped))
+    check(stopped == shown[-1], "%s: K stopped at frame %d, not at the frame displayed, %d"
+          % (what, stopped, shown[-1]))
+    check(displayed_frame() == stopped, "%s: frame %d after K displays the grey of frame %r"
+          % (what, stopped, displayed_frame()))
     return start, stopped
 
 
@@ -148,8 +174,8 @@ wait_idle()
 start, stopped = play("J", [4, 3, 8], "J (play backward)")
 print("J: frame %d -> %d" % (start, stopped))
 
-# the playback mode button: Bounce turns back at the out point, and a forward playback from the in point goes on
-# forward
+# the playback mode button: Bounce turns back at the out point, a forward playback from the in point goes on forward,
+# and a backward one from the out point goes on backward
 PlaybackMode = NatronEngine.Natron.PlaybackModeEnum
 check(v.getPlaybackMode() == PlaybackMode.ePlaybackModeLoop, "the playback mode is %s, not Loop" % v.getPlaybackMode())
 click_widget("viewerPlaybackMode")
@@ -162,3 +188,6 @@ play("L", [7, 8, 7], "L in Bounce mode, from frame 6")
 v.seek(3)
 wait_idle()
 play("L", [4, 5, 6], "L in Bounce mode, from the in point")
+v.seek(8)
+wait_idle()
+play("J", [7, 6, 5], "J in Bounce mode, from the out point")
