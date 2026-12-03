@@ -711,13 +711,38 @@ differently:
 - **Windows**: the ``mingw-w64-osmesa`` package of the package repository
   (Mesa 25.0.7, the last Mesa with OSMesa). It packages osmesa-install's
   prebuilt archive (Mesa 25.0.7, LLVM 19.1.7; the release tag and the
-  sha256 of each environment are pinned in the PKGBUILD): on UCRT64
-  ``windows-ucrt64-x86_64`` of release ``osmesa-mesa-25.0.7-llvm-19.1.7``,
-  on CLANGARM64 ``windows-clangarm64-aarch64`` of release
-  ``osmesa-mesa-25.0.7-llvm-19.1.7-r2``, into
+  sha256 of each environment are pinned in the PKGBUILD):
+  ``windows-ucrt64-x86_64`` on UCRT64 and ``windows-clangarm64-aarch64`` on
+  CLANGARM64, both of release ``osmesa-mesa-25.0.7-llvm-19.1.7-r3``, into
   ``${MINGW_PREFIX}/osmesa`` and ``${MINGW_PREFIX}/llvm``.
   ``build-plugins.sh`` links Shadertoy with the archive's
   ``link-flags.txt``.
+
+The three pins are the same osmesa-install version: commit ``0d71274``,
+which made release ``osmesa-mesa-25.0.7-llvm-19.1.7-r3``. Compared with the
+earlier pins, it changes:
+
+- **llvmpipe rounding.** Three llvmpipe fixes (viewport clipping, rounded
+  linear filtering and rounded blending) make ARM (Apple Silicon, Linux
+  aarch64, Windows ARM64) match x86_64. 16-bit unorm blending now rounds on
+  every CPU, and so does x86 without AVX2. The fixes only concern 8-bit and
+  16-bit unorm colour buffers and textures. Shadertoy in Natron renders
+  float images, so its renders, and the render tests that use it, don't
+  change.
+- **Shader cache, macOS and Linux.** Mesa's on-disk shader cache is compiled
+  in but off: nothing is written to disk unless the program using OSMesa
+  turns it on (``MESA_SHADER_CACHE_DISABLE=false`` and its own
+  ``MESA_SHADER_CACHE_DIR``, osmesa-install's ``README.md``). Natron and
+  Shadertoy don't turn it on. Mesa now reports one program binary format
+  (``GL_NUM_PROGRAM_BINARY_FORMATS`` is 1 instead of 0). Mesa 25.0.7 has no
+  shader cache on Windows, where nothing changes.
+- **zlib, macOS and Linux.** The cache needs zlib, so whatever links OSMesa
+  also links ``-lz``: the archives' ``link-flags.txt`` and ``osmesa.pc``
+  list it, and ``build-plugins.sh`` already passes it to Shadertoy with
+  the SDK builds. Shadertoy uses the zlib of the SDK, which the Linux
+  package bundles (``libz.so.1``) and the DMG bundles (``libz.1.dylib``).
+  The Linux archives use the system's ``libz.so.1``. The Windows
+  ``link-flags.txt`` is unchanged.
 
 osmesa-install also publishes prebuilt archives of Mesa 25.0.7 with LLVM
 19.1.7 (releases ``osmesa-mesa-<Mesa>-llvm-<LLVM>``), whose Linux archives
