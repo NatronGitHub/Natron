@@ -3156,6 +3156,23 @@ DopeSheetView::onHierarchyViewScrollbarMoved(int /*value*/)
     redraw();
 }
 
+bool
+DopeSheetView::getClipRange(const NodePtr& node,
+                            double* first,
+                            double* last) const
+{
+    DSNodePtr dsNode = _imp->model->findDSNode( node.get() );
+    std::map<DSNode *, FrameRange >::const_iterator found = dsNode ? _imp->nodeRanges.find( dsNode.get() ) : _imp->nodeRanges.end();
+
+    if ( found == _imp->nodeRanges.end() ) {
+        return false;
+    }
+    *first = found->second.first;
+    *last = found->second.second;
+
+    return true;
+}
+
 void
 DopeSheetView::refreshSelectionBboxAndRedraw()
 {

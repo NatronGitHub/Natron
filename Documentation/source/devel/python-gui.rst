@@ -48,5 +48,10 @@ accessibility tools and GUI tests can find them (e.g. with ``QWidget.findChild()
   and ``viewerInfoB``, with their labels ``infoImageFormat``, ``infoResolution``, ``infoBoundingBox``,
   ``infoMouse`` (the pixel under the pointer), ``infoRGBA`` and ``infoHSVL`` (its colour);
 - the properties bin: ``PropertiesBin``;
+- the Curve Editor: ``CurveEditor``, its curves ``CurveEditorCurves``, its tree of parameters
+  ``CurveEditorTree``, and under the curves the name of the selected curve ``CurveEditorCurveName``, its
+  expression ``CurveEditorExpression`` and the value of the expression ``CurveEditorExpressionResult``;
+- the Dope Sheet: ``DopeSheetEditor``, its tree of nodes and parameters ``DopeSheetHierarchy`` and its
+  keyframes ``DopeSheetView``;
 - the node creation dialog (the *Tab* key in the node graph): ``nodeCreationDialog``, and its line edit
   ``NodeCreationDialogLineEdit``.

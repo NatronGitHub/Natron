@@ -374,3 +374,100 @@ def menu_items(name):
     click_widget(name)
     wait_idle()
     return items
+
+
+# ---- animation panels (Curve Editor, Dope Sheet, timeline)
+
+
+def double_click(target, x, y, modifiers=""):
+    """A double click in target at (x, y), as Qt delivers it: a click (move, press, release, then wait), then a
+    double click and a release, then wait."""
+    click(target, x, y, modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "doubleclick", x, y, "left", modifiers)
+    NatronGuiTest.penEvent(target, "release", x, y, "left", modifiers)
+    wait_idle()
+
+
+def click_tree_item(tree, path, modifiers=""):
+    """Click the item at path ("Generator1/par") of the tree with that object name."""
+    x, y = NatronGuiTest.getTreeItemPosition(tree, path)
+    click(tree, x, y, modifiers=modifiers)
+
+
+def show_tab(objectName):
+    """Make the tab whose widget has that object name (e.g. "CurveEditor") the current tab of its pane, as a
+    click on the tab does."""
+    app = natron.getGuiInstance(0)
+    for w in pane_widgets():
+        pane = app.getTabWidget(w.objectName())
+        if pane is None:
+            continue
+        current = pane.getCurrentIndex()
+        for i in range(pane.count()):
+            pane.setCurrentIndex(i)
+            tab = pane.currentWidget()
+            if tab is not None and tab.objectName() == objectName:
+                wait_idle()
+                return pane
+        pane.setCurrentIndex(current)
+    raise AssertionError("no tab %s in the panes" % objectName)
+
+
+def is_visible_in(target, x, y):
+    """Whether the target coordinates (x, y) (e.g. a keyframe in the Curve Editor) are in the widget."""
+    wx, wy, w, h = NatronGuiTest.getWidgetPosition(target, x, y)
+    return 0 <= wx < w and 0 <= wy < h
+
+
+def undo_index(target):
+    """The number of commands that can be undone on the undo stack of a panel or of a node's panel."""
+    return NatronGuiTest.getUndoStack(target)["index"]
+
+
+def key_frames(param, dimension=0):
+    """The (time, value) of the keyframes of an animated parameter."""
+    keys = []
+    for i in range(param.getNumKeys(dimension)):
+        t = param.getKeyTime(i, dimension)[1]
+        keys.append((t, param.getValueAtTime(t, dimension)))
+    return keys
+
+
+# The sizes, in widget pixels, of the handles that the Dope Sheet draws (Gui/DopeSheetView.cpp): a keyframe is
+# KF_PIXMAP_SIZE = 14 wide, so the box of the selected keyframes extends 7 pixels (KF_X_OFFSET) left and right of
+# them; the handle of an end of a clip, or of an edge of the box, is DISTANCE_ACCEPTANCE_FROM_READER_EDGE = 14
+# pixels wide, outside the end.
+DOPE_SHEET_KEYFRAME_HALF_WIDTH = 7
+DOPE_SHEET_HANDLE_WIDTH = 14
+
+
+def frames_per_pixel(target, y=0.0):
+    """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
+    return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+
+
+def run_checks(checks):
+    """Runs each check (a function; its docstring says what it guards) and fails at the end if one failed, so
+    that one run shows every failure. A check calls NatronGuiTest.skip() to skip itself only. The top-level
+    nodes that a check leaves behind (it failed or skipped before deleting them) are deleted after it, so that
+    they don't make the later checks fail."""
+    import traceback
+    app = natron.getGuiInstance(0)
+    failed = []
+    for c in checks:
+        before = set(n.getScriptName() for n in app.getChildren())
+        try:
+            c()
+            print("PASS %s" % c.__name__)
+        except NatronGuiTest.Skip as e:
+            print("SKIP %s: %s" % (c.__name__, e))
+        except Exception:
+            print("FAIL %s: %s" % (c.__name__, (c.__doc__ or "").strip().splitlines()[0]))
+            traceback.print_exc()
+            failed.append(c.__name__)
+        finally:
+            for n in app.getChildren():
+                if n.getScriptName() not in before:
+                    n.destroy()
+            wait_idle()
+    check(not failed, "failed: %s" % ", ".join(failed))
