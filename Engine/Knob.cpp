@@ -1620,6 +1620,13 @@ KnobHelper::removeAnimationWithReason(ViewSpec view,
     if (curve) {
         curve->clearKeyFrames();
     }
+    // the curve of the GUI (Curve Editor, Dope Sheet) too, as the other edits of the keyframes do
+    if (!useGuiCurve && hasGui) {
+        CurvePtr guiCurve = hasGui->getCurve(view, dimension);
+        if (guiCurve) {
+            guiCurve->clearKeyFrames();
+        }
+    }
 
     if ( _signalSlotHandler && (reason != eValueChangedReasonUserEdited) ) {
         _signalSlotHandler->s_animationRemoved(view, dimension);

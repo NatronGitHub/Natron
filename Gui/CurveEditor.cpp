@@ -622,11 +622,18 @@ NodeCurveEditorElement::setVisible(bool visible)
         //hide the item
         //hiding is a bit more complex because we do not always hide the parent too,it also
         // depends on the item's siblings visibility
-        if (_curveDisplayed) {
+        // the rows of the curves animated when the node was added are shown without setVisible(true)
+        // (createElementsForKnob()): hide a shown row too, e.g. when its animation is removed
+        if ( _curveDisplayed || !_treeItem->isHidden() ) {
             _curveDisplayed = false;
             _treeItem->setHidden(true);
-            checkIfHiddenRecursivly( _treeWidget, _treeItem->parent() );
-            _curve->setVisibleAndRefresh(false);
+            // the rows of a node and of a multi-dimensional parameter have no curve, and a node row no parent
+            if ( _treeItem->parent() ) {
+                checkIfHiddenRecursivly( _treeWidget, _treeItem->parent() );
+            }
+            if (_curve) {
+                _curve->setVisibleAndRefresh(false);
+            }
         }
     }
 }
