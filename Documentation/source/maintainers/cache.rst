@@ -80,7 +80,8 @@ mode), and ``restoreCaches()`` reads it at startup. When
 stored in the settings, or when Natron is started with ``--clear-cache``, the
 disk caches are wiped instead. Bump ``NATRON_CACHE_VERSION``
 whenever you change the layout of a cache entry on disk, and also when the
-contents cached by earlier builds could be wrong (e.g. #2143).
+contents cached by earlier builds could be wrong (e.g. viewer tiles that
+held stale pixels outside the image: version 6).
 
 The ``Cache`` template
 ----------------------
@@ -146,7 +147,7 @@ dirty-tracking. A consequence: undoing a change does not bring back the old
 hash, so the old image is not reused.
 
 ``Node::computeHash`` propagates a change downstream depth-first, in a fixed
-order (``Node::computeHashDownstream``, iterative since #1611): each node's
+order (``Node::computeHashDownstream``, iterative): each node's
 outputs in turn, then the nodes of its RotoPaint tree. A node is visited once,
 when the first path reaches it, and it stops the propagation if its hash
 didn't change. When two paths from the changed node meet at a node (a merge
@@ -160,7 +161,7 @@ A change of the inputs of a node computes the hashes through
 (``CreatingNodeTreeFlag_RAII``: a paste, a clone, a PyPlug instance, a Python
 project), the nodes are connected one by one, and the hashes are computed once
 the outermost tree creation ends, in the order of the connections
-(``AppInstance::setIsCreatingNodeTree``, #1847). On project load, they are
+(``AppInstance::setIsCreatingNodeTree``). On project load, they are
 computed from the saved knobs ages when the input-related data are refreshed,
 upstream first (``Node::refreshAllInputRelatedData``).
 
@@ -211,10 +212,3 @@ image, the bitmap is a *trimap* (``NATRON_ENABLE_TRIMAP`` in
 rendered", so that a thread waits for another one instead of rendering the
 same pixels again (``markImageAsBeingRendered``,
 ``waitForImageBeingRenderedElsewhere``; see :ref:`maint-rendering`).
-
-Known problems
---------------
-
-- `#248 <https://github.com/NatronGitHub/Natron/issues/248>`_: rendering can
-  stall after a number of frames; the wait for pixels "being rendered
-  elsewhere" is a suspect (see :ref:`maint-issue-triage`).

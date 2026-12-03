@@ -28,8 +28,8 @@ used for releases (MacPorts is easier to customize and can build universal
 binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
 the plugins, build Natron, build the installer/DMG, run unit tests, archive
 artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
-openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (#1203,
-#1280; Natron builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
+openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (Natron
+builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
 build them by hand, see "Developing with the MacPorts SDK" in
 ``INSTALL_MACOS.md``.
 
@@ -70,7 +70,7 @@ The release scripts build Natron and the plug-ins with the system (Xcode or
 Command Line Tools) clang, ``/usr/bin/clang++``, which must support the C++17
 that Natron and the plug-ins use at the macOS 14.0 deployment target (Apple
 clang 15 or later, see `C++17 in Apple clang`_), with OpenMP from MacPorts'
-``libomp`` (#1134). ``tools/jenkins/compiler-common.sh`` checks that it
+``libomp``. ``tools/jenkins/compiler-common.sh`` checks that it
 compiles the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and
 links and runs an OpenMP program with ``libomp`` (``tools/jenkins/omp-probe.cpp``);
 otherwise it warns and falls back to a MacPorts clang if one is installed, else
@@ -215,7 +215,7 @@ Minimum macOS version
 Natron 2.6 for macOS runs on **macOS 14 (Sonoma) or later** (maintainer
 decision, 2026-11-18), and macOS 14 is the **distribution baseline**
 (2026-11-21): the DMGs are built for macOS 14.0. **Every macOS release is
-built on GitHub** (#2047, 2026-11-28): GitHub has no macOS 14 runners, so the
+built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
 arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
 ``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
 macOS release above the deployment target, and moves with it), with a

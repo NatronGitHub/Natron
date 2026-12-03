@@ -167,8 +167,8 @@ GIL while it runs Python, through ``PythonGILLocker`` (``Engine/AppManager.h``).
   and waits for the GIL. Short locks that are never held while taking the GIL (e.g.
   the value of a knob) are fine. Release the GIL first with ``PythonGILUnlocker``, a
   no-op on threads that don't hold it, as in ``OfxClipInstance::getInputImageInternal()`` and
-  ``OfxHost::multiThread()`` (#1653), ``OfxEffectInstance::onMetadataRefreshed()``
-  and ``OfxHost::mutexLock()`` (#1862), or ``AppInstance::startWritersRendering()``.
+  ``OfxHost::multiThread()``, ``OfxEffectInstance::onMetadataRefreshed()``
+  and ``OfxHost::mutexLock()``, or ``AppInstance::startWritersRendering()``.
   See `CP.21 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_
   and `CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_.
 - No Python API may be called while a ``PythonGILUnlocker`` exists, except through a

@@ -196,13 +196,13 @@ up to date, so that its curve can be shown and edited:
   dimension, and re-emit the signal with the slave's dimension. The mapping
   from master dimension to slave dimensions (``getDimensionsSlavedTo`` in
   ``Knob.cpp``) matters when the slave has fewer dimensions than the master,
-  or when slave dimension *i* is linked to master dimension *j*: before #1198
+  or when slave dimension *i* is linked to master dimension *j*: up to Natron 2.5
   the slots copied master dimension *i* into slave dimension *i*, which crashed
-  (#1018) or overwrote unlinked dimensions.
+  or overwrote unlinked dimensions.
 
 Unlinking (``KnobI::unSlave(dimension, copyState)``, which calls
 ``Knob<T>::unSlaveInternal`` in ``KnobImpl.h``) works on **one dimension**, and
-must leave the other linked dimensions of the same knob working (#1201):
+must leave the other linked dimensions of the same knob working:
 
 - ``resetMaster`` clears ``masters[dimension]`` under the masters lock (render
   threads read it), and resets the knob-wide ``ignoreMasterPersistence`` flag
