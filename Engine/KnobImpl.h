@@ -890,13 +890,15 @@ Knob<T>::getValueAtTime(double time,
         return getValueFromMaster(view, master.first, master.second.get(), clamp);
     }
     std::lock_guard<std::recursive_mutex> l(_valueMutex);
+    // On the main thread, the GUI value, as getValue() returns: it has the value of a set queued during a render
+    // (setValue()), which _values gets only when the render ends (dequeueValuesSet()), e.g. the old value that the undo
+    // command of the next motion of an overlay drag reads (#1955)
+    ret = useGuiValues ? _guiValues[dimension] : _values[dimension];
     if (clamp) {
-        ret = _values[dimension];
-
         return clampToMinMax(ret, dimension);
-    } else {
-        return _values[dimension];
     }
+
+    return ret;
 }
 
 template <>
