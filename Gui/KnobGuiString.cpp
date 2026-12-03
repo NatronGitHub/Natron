@@ -802,25 +802,38 @@ KnobGuiString::restoreTextInfoFromString()
             text = QString::fromUtf8(kItalicStartTag) + text + QString::fromUtf8(kItalicEndTag);
         }
         knob->setValue( text.toStdString() );
+        updateFontColorIcon(_fontColor);
     } else {
-        // The tag may lack the color or the face, e.g. when the label was set from Python (#1807): these
-        // keep their default
-        QFont font( _fontCombo->currentFont() );
-        font.setPointSize( static_cast<int>( _fontSizeSpinBox->value() ) );
-        QColor color(Qt::black);
-        parseFont(text, &font, &color);
-        _fontFamily = font.family();
-        _fontCombo->setCurrentFont( QFont(_fontFamily) );
-
-        _fontSize = font.pointSize();
-
-        _fontSizeSpinBox->setValue(_fontSize);
-
-        _fontColor = color;
+        syncFontWithText(text); // also sets the color icon
     }
     syncBoldItalicWithText(text);
-    updateFontColorIcon(_fontColor);
 } // restoreTextInfoFromString
+
+void
+KnobGuiString::syncFontWithText(const QString& text)
+{
+    assert(_fontCombo && _fontSizeSpinBox && _fontColorButton); // created together, for rich text only
+    if ( !text.contains( QString::fromUtf8(kFontSizeTag) ) ) {
+        return; // a label without Natron's font tag, e.g. set from Python (#1807): the next edit adds the font shown
+    }
+    // The tag may lack the color or the face, e.g. when the label was set from Python (#1807): these keep the
+    // font shown and black
+    QFont font( _fontCombo->currentFont() );
+    font.setPointSize( static_cast<int>( _fontSizeSpinBox->value() ) );
+    QColor color(Qt::black);
+    parseFont(text, &font, &color);
+    _fontFamily = font.family();
+    _fontSize = font.pointSize();
+    _fontColor = color;
+    {
+        // not an edit: their signals push undo commands
+        QSignalBlocker comboBlocker(_fontCombo);
+        QSignalBlocker sizeBlocker(_fontSizeSpinBox);
+        _fontCombo->setCurrentFont( QFont(_fontFamily) );
+        _fontSizeSpinBox->setValue(_fontSize);
+    }
+    updateFontColorIcon(_fontColor);
+}
 
 void
 KnobGuiString::syncBoldItalicWithText(const QString& text)
@@ -1212,8 +1225,9 @@ KnobGuiString::updateGUI(int /*dimension*/)
         int selectionEnd = cursor.selectionEnd();
         QString txt = QString::fromUtf8( value.c_str() );
         if ( knob->usesRichText() ) {
-            // an undo or a setValue() from Python may have added or removed the bold or italic tags
+            // an undo or a setValue() from Python may have changed the font or the bold or italic tags
             if (_setBoldButton) {
+                syncFontWithText(txt);
                 syncBoldItalicWithText(txt);
             }
             txt = removeAutoAddedHtmlTags(txt);

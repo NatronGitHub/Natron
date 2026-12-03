@@ -247,6 +247,9 @@ private:
     // Sets the Bold and Italic flags and buttons from the tags that the editor adds around the label text
     void syncBoldItalicWithText(const QString& text);
 
+    // Sets the font size, family and color, and their fields, from the font tag of the label (#1897)
+    void syncFontWithText(const QString& text);
+
 
     QString addHtmlTags(QString text) const;
 
