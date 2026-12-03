@@ -27,10 +27,7 @@ OpenFX version
     OpenFX 1.5.1. Natron supports the 1.5 Draw suite, Bytes parameters and
     string choice parameters (not animated), and OpenGL rendering when an
     OpenGL renderer is available. It doesn't support OpenFX color management,
-    nor CUDA, Metal or OpenCL rendering
-    (`#1985 <https://github.com/NatronGitHub/Natron/issues/1985>`__,
-    `#1986 <https://github.com/NatronGitHub/Natron/issues/1986>`__,
-    `#1987 <https://github.com/NatronGitHub/Natron/issues/1987>`__). Check the
+    nor CUDA, Metal or OpenCL rendering. Check the
     host properties before using them, and keep a fallback. The Maintainers
     Guide's :ref:`ofx-host-conformance` chapter is the reference for what
     Natron supports.

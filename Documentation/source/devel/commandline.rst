@@ -360,7 +360,7 @@ have already run. This applies to:
 
 A script can also call ``sys.exit(status)`` to exit with its own status.
 Up to Natron 2.5, a Python error in these scripts did not set status 1, and the Write nodes
-were still rendered (`issue #1276 <https://github.com/NatronGitHub/Natron/issues/1276>`_).
+were still rendered.
 
 In interpreter mode (:option:`-t`), a Python error in the script is printed, and the
 interpreter still starts, so that the error can be inspected.

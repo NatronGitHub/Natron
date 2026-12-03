@@ -104,8 +104,7 @@ The hash doesn't change when the node is destroyed, and an Effect whose node was
 is only equal to itself.
 
 Up to Natron 2.5, ``==`` compared the Python objects, and was always *False* for two calls to
-:func:`getNode()<NatronEngine.Group.getNode>`
-(`issue #777 <https://github.com/NatronGitHub/Natron/issues/777>`_): compare the
+:func:`getNode()<NatronEngine.Group.getNode>`: with these versions, compare the
 :func:`getScriptName()<NatronEngine.Effect.getScriptName>` of nodes of the same group instead.
 
 For convenience some GUI functionalities have been made accessible via the Effect class
