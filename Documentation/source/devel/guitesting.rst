@@ -319,6 +319,14 @@ the test ends: the test runs from one event of the event loop, and :func:`Natron
 does not delete it. Call ``QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)`` first
 (``process_deferred_deletes()`` in ``natronpanes.py``) to check that it was deleted.
 
+The helpers of ``natrontest.py`` drive the widgets that have no unique name: ``find_widgets()`` finds
+widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget can
+invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),
+``param_widgets()`` the fields of a parameter in the open settings panels, ``set_field()`` types in a field
+and presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
+``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
+*Edit > Undo* and *Edit > Redo* in a panel or in the node graph.
+
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -367,6 +375,13 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    it a *WindowActivate* event, once, as the activation by a real click would, without activating the
    window: e.g. the node graph's scene becomes active: its items are only active
    (``QGraphicsItem::isActive()``) in an active scene, and the node graph only picks active items.
+   The node graph coordinates stay those of the nodes when the view is panned or framed (*F*).
+   During a drag and drop started by the test (e.g. a *Ctrl+drag* of a parameter, which calls
+   ``QDrag::exec()`` and would follow the real mouse), the move and release events go to their target as
+   drag events instead, as ``QDrag::exec()`` sends them: to the nearest widget that accepts drops,
+   *DragEnter* and *DragLeave* as the pointer goes from a widget to another, *DragMove*, and *Drop* on the
+   release, with the modifiers of the event. A widget that refused the *DragEnter* or the last *DragMove*
+   gets no *Drop*, only a *DragLeave*.
 
 .. function:: drag(target, x0, y0, x1, y1, steps=10, button='left', modifiers='')
 
@@ -380,6 +395,19 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    text of ``QKeySequence``, e.g. ``"F"``, ``"Ctrl+Z"``, ``"Backspace"``, ``"Return"``, or several keys
    separated by commas. As for a real key press, a key that the target does not handle itself
    triggers the matching shortcut of the window's menus, e.g. *Edit > Undo*.
+
+.. function:: getEdgeLine(node, inputNb)
+
+   Return the arrow of the input *inputNb* of *node* (its fully qualified name, e.g. ``"Group1.Blur1"``), or its
+   output arrow if *inputNb* is -1, as ``((x1, y1), (x2, y2))`` in the node graph coordinates of
+   :func:`penEvent`: (*x1*, *y1*) is the end at the node (the arrow head of an input), (*x2*, *y2*) the other end
+   (the source node, or the tail of an unconnected input). ``None`` if the arrow is hidden. A drag from a point
+   of an input arrow to a node connects the input to that node, and to an empty area disconnects it.
+
+.. function:: getVisibleRect(graph='NodeGraph')
+
+   Return the part of a node graph (as for :func:`penEvent`) shown in its view, as ``(x, y, width, height)``
+   in the node graph coordinates of :func:`penEvent`.
 
 .. function:: getDisplayedPixel(viewer, x, y)
 
