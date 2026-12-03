@@ -29,6 +29,7 @@
 #include <stdexcept>
 
 #include <QDebug>
+#include <QCoreApplication>
 
 #include "Global/GlobalDefines.h"
 
@@ -48,6 +49,19 @@
 NATRON_NAMESPACE_ENTER
 
 //////////////////////////////ADD MULTIPLE KEYS COMMAND//////////////////////////////////////////////
+// The name of the undo step: "Add keyframe" for one key (e.g. Set Key on a parameter of one dimension)
+static QString
+addKeysText(const AddKeysCommand::KeysToAddList& keys)
+{
+    std::size_t n = 0;
+    for (AddKeysCommand::KeysToAddList::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        n += it->keyframes.size();
+    }
+
+    return (n == 1) ? QCoreApplication::translate("AddKeysCommand", "Add keyframe") :
+           QCoreApplication::translate("AddKeysCommand", "Add keyframes");
+}
+
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
                                const KeysToAddList & keys,
                                QUndoCommand *parent)
@@ -55,6 +69,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     , _keys(keys)
     , _curveWidget(editor)
 {
+    setText( addKeysText(_keys) );
 }
 
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
@@ -80,7 +95,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     k.keyframes = keys;
     _keys.push_back(k);
 
-    setText( tr("Add multiple keyframes") );
+    setText( addKeysText(_keys) );
 }
 
 void
