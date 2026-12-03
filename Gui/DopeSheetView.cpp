@@ -282,6 +282,7 @@ public:
     std::map<DSNode *, FrameRange > nodeRanges;
     std::list<DSNode*> nodeRangesBeingComputed; // to avoid recursion in groups
     int rangeComputationRecursion;
+    class RangeBeingComputed;
 
     // for rendering
     double _screenPixelRatio;
@@ -1842,6 +1843,39 @@ DopeSheetViewPrivate::computeSelectedKeysBRect()
     }
 } // DopeSheetViewPrivate::computeSelectedKeysBRect
 
+// A node marked as "being computed" by a compute*Range() function (nodeRangesBeingComputed, against the recursion in
+// groups) until that function returns, at any of its returns: left marked, its range would never be computed
+// again.
+class DopeSheetViewPrivate::RangeBeingComputed
+{
+public:
+    RangeBeingComputed(DopeSheetViewPrivate* view,
+                       DSNode* node)
+        : _view(view)
+        , _node(node)
+    {
+        _view->nodeRangesBeingComputed.push_back(_node);
+        ++_view->rangeComputationRecursion;
+    }
+
+    ~RangeBeingComputed()
+    {
+        --_view->rangeComputationRecursion;
+        std::list<DSNode*>::iterator found = std::find(_view->nodeRangesBeingComputed.begin(), _view->nodeRangesBeingComputed.end(), _node);
+        assert( found != _view->nodeRangesBeingComputed.end() );
+        if ( found != _view->nodeRangesBeingComputed.end() ) {
+            _view->nodeRangesBeingComputed.erase(found);
+        }
+    }
+
+    RangeBeingComputed(const RangeBeingComputed&) = delete;
+    RangeBeingComputed& operator=(const RangeBeingComputed&) = delete;
+
+private:
+    DopeSheetViewPrivate* _view;
+    DSNode* _node;
+};
+
 void
 DopeSheetViewPrivate::computeRangesBelow(DSNode *dsNode)
 {
@@ -1890,22 +1924,15 @@ DopeSheetViewPrivate::computeReaderRange(DSNode *reader)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(reader);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, reader); // until the return
 
     NodePtr node = reader->getInternalNode();
 
     KnobIntBase *startingTimeKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameStartingTime).get() );
-    if (!startingTimeKnob) {
-        return;
-    }
     KnobIntBase *firstFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameFirstFrame).get() );
-    if (!firstFrameKnob) {
-        return;
-    }
     KnobIntBase *lastFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameLastFrame).get() );
-    if (!lastFrameKnob) {
-        return;
+    if (!startingTimeKnob || !firstFrameKnob || !lastFrameKnob) {
+        return; // no frame range (yet)
     }
 
     int startingTimeValue = startingTimeKnob->getValue();
@@ -1929,10 +1956,6 @@ DopeSheetViewPrivate::computeReaderRange(DSNode *reader)
         }
     }
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), reader);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 } // DopeSheetViewPrivate::computeReaderRange
 
 void
@@ -1942,8 +1965,7 @@ DopeSheetViewPrivate::computeRetimeRange(DSNode *retimer)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(retimer);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, retimer); // until the return
 
     NodePtr node = retimer->getInternalNode();
     if (!node) {
@@ -2008,12 +2030,6 @@ DopeSheetViewPrivate::computeRetimeRange(DSNode *retimer)
         nodeRanges[retimer] = FrameRange();
     }
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), retimer);
-    assert( found != nodeRangesBeingComputed.end() );
-    if ( found != nodeRangesBeingComputed.end() ) {
-        nodeRangesBeingComputed.erase(found);
-    }
 } // DopeSheetViewPrivate::computeRetimeRange
 
 void
@@ -2023,17 +2039,25 @@ DopeSheetViewPrivate::computeTimeOffsetRange(DSNode *timeOffset)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(timeOffset);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, timeOffset); // until the return
 
     FrameRange range(0, 0);
 
     // Retrieve nearest reader useful values
     {
         DSNodePtr nearestReader = model->findDSNode( model->getNearestReader(timeOffset) );
+        std::map<DSNode *, FrameRange >::const_iterator foundReader = nodeRanges.end();
         if (nearestReader) {
-            assert( nodeRanges.find( nearestReader.get() ) != nodeRanges.end() );
-            FrameRange nearestReaderRange = nodeRanges.find( nearestReader.get() )->second; // map::at() is C++11
+            foundReader = nodeRanges.find( nearestReader.get() );
+            if ( foundReader == nodeRanges.end() ) {
+                // the range of the reader is not computed yet (e.g. the TimeOffset is added to the Dope Sheet
+                // while the ranges below the reader are computed): compute it first
+                computeNodeRange( nearestReader.get() );
+                foundReader = nodeRanges.find( nearestReader.get() );
+            }
+        }
+        if ( foundReader != nodeRanges.end() ) {
+            FrameRange nearestReaderRange = foundReader->second;
 
             // Retrieve the time offset values: a double parameter in the TimeOffset plug-in of openfx-misc (version 2),
             // which offsets by its integer part, an integer one before (the cast to an integer parameter failed an
@@ -2053,10 +2077,6 @@ DopeSheetViewPrivate::computeTimeOffsetRange(DSNode *timeOffset)
 
     nodeRanges[timeOffset] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), timeOffset);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 }
 
 void
@@ -2066,8 +2086,7 @@ DopeSheetViewPrivate::computeFRRange(DSNode *frameRange)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(frameRange);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, frameRange); // until the return
 
     NodePtr node = frameRange->getInternalNode();
 
@@ -2080,10 +2099,6 @@ DopeSheetViewPrivate::computeFRRange(DSNode *frameRange)
 
     nodeRanges[frameRange] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), frameRange);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 }
 
 void
@@ -2107,8 +2122,7 @@ DopeSheetViewPrivate::computeGroupRange(DSNode *group)
         throw std::logic_error("DopeSheetViewPrivate::computeGroupRange: node is not a group");
     }
 
-    nodeRangesBeingComputed.push_back(group);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, group); // until the return
 
 
     NodesList nodes = nodegroup->getNodes();
@@ -2170,10 +2184,6 @@ DopeSheetViewPrivate::computeGroupRange(DSNode *group)
 
     nodeRanges[group] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), group);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 } // DopeSheetViewPrivate::computeGroupRange
 
 void
