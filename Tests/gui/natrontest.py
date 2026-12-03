@@ -128,3 +128,194 @@ def srgb8(linear):
     else:
         v = 1.055 * linear ** (1.0 / 2.4) - 0.055
     return int(round(v * 255.0))
+
+
+# ---- Node graph, properties panel and project helpers (#2316)
+
+DOT = "fr.inria.built-in.Dot"
+
+
+def node_center(node):
+    """The centre of node in the node graph coordinates of NatronGuiTest.penEvent()."""
+    x, y = node.getPosition()
+    w, h = node.getSize()
+    return (x + w / 2.0, y + h / 2.0)
+
+
+def click(target, x, y, button="left", modifiers=""):
+    """A click (move, press, release) at (x, y) in target (see NatronGuiTest.penEvent()), then wait."""
+    NatronGuiTest.penEvent(target, "move", x, y, button="none", modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "press", x, y, button=button, modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "release", x, y, button=button, modifiers=modifiers)
+    wait_idle()
+
+
+def redo_shortcut():
+    """The Edit > Redo shortcut of this platform (QKeySequence::Redo: Ctrl+Shift+Z or Ctrl+Y)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.Redo).toString(QtGui.QKeySequence.PortableText)
+
+
+def undo(target="NodeGraph"):
+    """Ctrl+Z in target (Edit > Undo, on the undo stack of target), then wait."""
+    NatronGuiTest.sendKey(target, "Ctrl+Z")
+    wait_idle()
+
+
+def redo(target="NodeGraph"):
+    """The redo shortcut in target (Edit > Redo), then wait."""
+    NatronGuiTest.sendKey(target, redo_shortcut())
+    wait_idle()
+
+
+def nodes_of(group, plugin_id):
+    """The nodes of a plug-in in group (app or a Group node)."""
+    return [n for n in group.getChildren() if n.getPluginID() == plugin_id]
+
+
+def selected_names():
+    """The script names of the selected nodes of the project's node graph, sorted."""
+    return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
+
+
+def press_key(widget, key, modifiers=0):
+    """Send a key press and release to a PySide widget (key: a Qt.Key name without "Key_", e.g. "Return")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    k = getattr(QtCore.Qt, "Key_" + key)
+    mods = QtCore.Qt.KeyboardModifiers(modifiers) if modifiers else QtCore.Qt.NoModifier
+    for event_type in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QKeyEvent(event_type, k, mods))
+    QtCore.QCoreApplication.processEvents()
+
+
+def type_text(widget, text):
+    """Type text in a PySide widget (a line edit, a text edit, a spin box), one key event per character."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    for ch in text:
+        if ch == "\n":
+            press_key(widget, "Return")
+            continue
+        code = ord(ch.upper()) if ch.isalnum() and ord(ch) < 128 else 0
+        for event_type in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            QtWidgets.QApplication.sendEvent(widget, QtGui.QKeyEvent(event_type, code, QtCore.Qt.NoModifier, ch))
+    QtCore.QCoreApplication.processEvents()
+
+
+def _shiboken():
+    QtCore = qt_modules()[0]
+    return importlib.import_module("shiboken6" if QtCore.__name__.startswith("PySide6") else "shiboken2")
+
+
+def alive(widget):
+    """Whether the C++ object of a PySide wrapper still exists."""
+    return _shiboken().isValid(widget)
+
+
+_kept_wrappers = []
+
+
+def find_widgets(predicate):
+    """The widgets w of QApplication.allWidgets() for which predicate(w) is true.
+
+    With PySide, deleting the Python wrapper of a widget can invalidate the wrappers of its children ("Internal
+    C++ object already deleted", although the widget exists): the wrappers made here are kept until Natron exits.
+    """
+    QtWidgets = qt_modules()[2]
+    widgets = QtWidgets.QApplication.allWidgets()
+    _kept_wrappers.append(widgets)
+    return [w for w in widgets if alive(w) and predicate(w)]
+
+
+def _has_ancestor(w, predicate):
+    while w is not None:
+        if predicate(w):
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def param_widgets(param_name, class_name=None):
+    """The visible widgets of a parameter in the open settings panels (the widgets with its paramName property and
+    their children), of a class (e.g. "SpinBox", without the namespace) if given, from left to right."""
+    def match(w):
+        if class_name is not None and w.metaObject().className().split("::")[-1] != class_name:
+            return False
+        return w.isVisible() and _has_ancestor(w, lambda a: a.property("paramName") == param_name)
+
+    def position(w):
+        p = w.mapTo(w.window(), qt_modules()[0].QPoint(0, 0))
+        return (p.y(), p.x())
+    return sorted(find_widgets(match), key=position)
+
+
+def mouse_click(widget, x=5, y=5, button="left", modifiers=None):
+    """A click (press, release) on a PySide widget, at its widget coordinates (x, y)."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    b = {"left": QtCore.Qt.LeftButton, "right": QtCore.Qt.RightButton, "middle": QtCore.Qt.MiddleButton}[button]
+    mods = modifiers if modifiers is not None else QtCore.Qt.NoModifier
+    pos = QtCore.QPointF(x, y)
+    glob = QtCore.QPointF(widget.mapToGlobal(QtCore.QPoint(x, y)))
+    for event_type, buttons in ((QtCore.QEvent.MouseButtonPress, b),
+                                (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton)):
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(event_type, pos, glob, b, buttons, mods))
+    QtCore.QCoreApplication.processEvents()
+
+
+def context_menu(widget, answer):
+    """Open the right-click menu of a PySide widget and trigger its item answer (see setDialogAnswers())."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    NatronGuiTest.setDialogAnswers([answer])
+    pos = QtCore.QPoint(5, 5)
+    event = QtGui.QContextMenuEvent(QtGui.QContextMenuEvent.Mouse, pos, widget.mapToGlobal(pos))
+    QtWidgets.QApplication.sendEvent(widget, event)
+    wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+
+
+def set_field(widget, text):
+    """Replace the text of a line edit or spin box of a parameter and press Return, as the user does."""
+    widget.selectAll()
+    type_text(widget, text)
+    press_key(widget, "Return")
+    wait_idle()
+
+
+def settings_panel(node):
+    """The settings panel (Natron::NodeSettingsPanel) of node, by its fully qualified name."""
+    name = node.getScriptName()
+    panels = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
+                          and (w.objectName() == name or w.objectName().endswith("." + name)))
+    check(len(panels) == 1, "the settings panel of %s: %r" % (name, [p.objectName() for p in panels]))
+    return panels[0]
+
+
+def click_page(node, label):
+    """Click the tab of the page label of the settings panel of node."""
+    panel = settings_panel(node)
+    bars = find_widgets(lambda w: w.metaObject().className() == "QTabBar" and w.isVisible()
+                        and _has_ancestor(w, lambda a: a.metaObject().className() == "Natron::NodeSettingsPanel"
+                                          and a.objectName() == panel.objectName()))
+    check(len(bars) >= 1, "no pages in the panel of %s" % node.getScriptName())
+    bar = bars[0]
+    labels = [bar.tabText(i) for i in range(bar.count())]
+    check(label in labels, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), labels))
+    center = bar.tabRect(labels.index(label)).center()
+    mouse_click(bar, center.x(), center.y())
+    wait_idle()
+    check(bar.currentIndex() == labels.index(label), "the click did not show the page %r" % label)
+
+
+def undo_action_text():
+    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    undo_keys = QtGui.QKeySequence(QtGui.QKeySequence.Undo)
+    windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
+    check(len(windows) == 1, "main windows: %r" % windows)
+    actions = list(windows[0].menuBar().actions())
+    while actions:
+        a = actions.pop(0)
+        if a.menu() is not None:
+            actions += a.menu().actions()
+        elif undo_keys in a.shortcuts() or a.shortcut() == undo_keys:
+            return a.text().replace("&", "")
+    raise AssertionError("no Edit > Undo action")

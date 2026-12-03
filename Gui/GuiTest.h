@@ -31,6 +31,8 @@
 #include <QtCore/QPoint>
 #include <QtCore/QString>
 
+class QDrag;
+
 
 NATRON_NAMESPACE_ENTER
 
@@ -48,6 +50,13 @@ namespace GuiTest {
  * (NatronGuiTest.penEvent()), since the real cursor is the user's and the tests must not depend on it.
  **/
 QPoint cursorPos();
+
+/**
+ * @brief Starts a drag and drop, as QDrag::exec(), which follows the real mouse. In test mode, it returns at
+ * once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to their
+ * target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event.
+ **/
+void execDrag(QDrag* drag);
 
 /**
  * @brief Registers the NatronGuiTest built-in module, and starts watching the modal dialogs (an unexpected

@@ -44,6 +44,8 @@
 #include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDrag>
+#include <QDropEvent>
 #include <QGraphicsView>
 #include <QImage>
 #include <QKeyEvent>
@@ -52,6 +54,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -64,9 +67,11 @@
 #include "Engine/Node.h"
 #include "Engine/ViewerInstance.h"
 
+#include "Gui/Edge.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/NodeGraph.h"
+#include "Gui/NodeGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
@@ -96,6 +101,9 @@ struct GuiTestState
     QPointer<QWidget> focused; // the target of the last synthetic key event or press (for FocusIn/FocusOut)
     std::vector<QPointer<QWidget> > activated; // the widgets that got a synthetic WindowActivate (updateActivated())
     std::vector<QPointer<QWidget> > openedSubmenus; // submenus opened by a menu answer (not answered again)
+    QPointer<QDrag> drag; // the drag of GuiTest::execDrag(), until it is dropped
+    QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
+    bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
 
     GuiTestState()
         : answers(0)
@@ -108,6 +116,9 @@ struct GuiTestState
         , focused()
         , activated()
         , openedSubmenus()
+        , drag()
+        , dragOver()
+        , dragAccepted(false)
     {
     }
 };
@@ -677,7 +688,7 @@ py_getTimelineKeyframes(PyObject* /*self*/,
 // ----- end of the timeline keyframe marks -----
 
 // The widget that receives the mouse events of a pen event target (see findTarget()), and the position in
-// that widget of the target coordinates: canvas coordinates for a viewer, scene coordinates for a node graph
+// that widget of the target coordinates: canvas coordinates for a viewer, node graph coordinates for a node graph
 // (a QGraphicsView), widget coordinates for another widget. *target is the target itself.
 QWidget*
 penEventWidget(const char* targetName,
@@ -701,8 +712,13 @@ penEventWidget(const char* targetName,
     }
     QGraphicsView* view = qobject_cast<QGraphicsView*>(w);
     if (view) {
-        // a QGraphicsView receives the mouse events in its viewport, in whose coordinates mapFromScene() is
-        *pos = QPointF( view->mapFromScene( QPointF(x, y) ) );
+        // a QGraphicsView receives the mouse events in its viewport, in whose coordinates mapFromScene() is.
+        // A node graph's coordinates are those of its root item (the parent of the nodes, as
+        // Effect.getPosition()), which moves in the scene when the graph is panned or framed (F).
+        NodeGraph* graph = qobject_cast<NodeGraph*>(view);
+        QGraphicsItem* root = graph ? graph->getRootItem() : 0;
+        const QPointF scenePos = root ? root->mapToScene( QPointF(x, y) ) : QPointF(x, y);
+        *pos = QPointF( view->mapFromScene(scenePos) );
 
         return view->viewport();
     }
@@ -721,14 +737,33 @@ updateHovered(QWidget* w,
     if (hovered == w) {
         return;
     }
-    if (hovered) {
+    // as Qt does, the widgets that the pointer leaves get Leave (from the old widget up), and those it enters
+    // get Enter (down to the new widget): e.g. a node graph gets Enter when the pointer enters its viewport
+    std::vector<QWidget*> newChain;
+    for (QWidget* p = w; p; p = p->isWindow() ? 0 : p->parentWidget()) {
+        newChain.push_back(p);
+    }
+    for (QWidget* p = hovered.data(); p; p = p->isWindow() ? 0 : p->parentWidget()) {
+        if ( std::find(newChain.begin(), newChain.end(), p) != newChain.end() ) {
+            break;
+        }
         QEvent leave(QEvent::Leave);
-        QCoreApplication::sendEvent(hovered.data(), &leave);
+        QCoreApplication::sendEvent(p, &leave);
+    }
+    std::vector<QWidget*> oldChain;
+    for (QWidget* p = hovered.data(); p; p = p->isWindow() ? 0 : p->parentWidget()) {
+        oldChain.push_back(p);
     }
     hovered = w;
     const QPointF global( w->mapToGlobal( pos.toPoint() ) );
-    QEnterEvent enter( pos, w->window()->mapFromGlobal( global.toPoint() ), global );
-    QCoreApplication::sendEvent(w, &enter);
+    for (std::vector<QWidget*>::reverse_iterator it = newChain.rbegin(); it != newChain.rend(); ++it) {
+        if ( std::find(oldChain.begin(), oldChain.end(), *it) != oldChain.end() ) {
+            continue;
+        }
+        const QPointF local( (*it)->mapFromGlobal( global.toPoint() ) );
+        QEnterEvent enter( local, (*it)->window()->mapFromGlobal( global.toPoint() ), global );
+        QCoreApplication::sendEvent(*it, &enter);
+    }
 }
 
 // FocusOut and FocusIn events, as when the user clicks or types in another widget. They are synthetic: the
@@ -767,6 +802,62 @@ updateActivated(QWidget* w)
     activated.push_back(w);
     QEvent activate(QEvent::WindowActivate);
     QCoreApplication::sendEvent(w, &activate);
+}
+
+// The drag events of a move or release (evType) at pos in w, during a drag started with GuiTest::execDrag(), as
+// QDrag::exec() sends them: to the nearest widget that accepts drops, and a widget that refused the DragEnter or
+// the last DragMove gets no Drop (a DragLeave instead)
+void
+sendDragEvent(QWidget* w,
+              QPointF pos,
+              QEvent::Type evType,
+              Qt::KeyboardModifiers mods)
+{
+    QDrag* drag = state().drag.data();
+    QPointer<QWidget>& over = state().dragOver;
+    bool& accepted = state().dragAccepted;
+    const QMimeData* data = drag->mimeData();
+    const Qt::DropActions actions = drag->supportedActions();
+    const Qt::MouseButtons buttons = state().pressedButtons;
+
+    while ( w && !w->acceptDrops() && !w->isWindow() ) {
+        pos += QPointF( w->pos() ); // mapToParent() (its QPointF overload is Qt 6 only)
+        w = w->parentWidget();
+    }
+    if ( w && !w->acceptDrops() ) {
+        w = 0; // no widget under the pointer takes drops
+    }
+    if (over != w) {
+        if (over) {
+            QDragLeaveEvent leave;
+            QCoreApplication::sendEvent(over.data(), &leave);
+        }
+        over = w;
+        accepted = false;
+        if (w) {
+            QDragEnterEvent enter(pos.toPoint(), actions, data, buttons, mods);
+            enter.setAccepted(false);
+            QCoreApplication::sendEvent(w, &enter);
+            accepted = enter.isAccepted();
+        }
+    }
+    if ( (evType == QEvent::MouseMove) && w && accepted ) {
+        QDragMoveEvent move(pos.toPoint(), actions, data, buttons, mods);
+        move.setAccepted(true); // as Qt does: the answer of the DragEnter, unless the widget ignores the move
+        QCoreApplication::sendEvent(w, &move);
+        accepted = move.isAccepted();
+    } else if (evType == QEvent::MouseButtonRelease) {
+        state().drag.clear();
+        over.clear();
+        if (w && accepted) {
+            QDropEvent drop(pos, actions, data, buttons, mods);
+            QCoreApplication::sendEvent(w, &drop);
+        } else if (w) {
+            QDragLeaveEvent leave; // a refused drop: the drag only leaves the widget
+            QCoreApplication::sendEvent(w, &leave);
+        }
+        drag->deleteLater();
+    }
 }
 
 PyObject*
@@ -823,6 +914,13 @@ py_penEvent(PyObject* /*self*/,
         updateFocused(target);
         // the widget that gets the mouse events: a graph's viewport sends it to its scene (QGraphicsView::viewportEvent())
         updateActivated(w);
+    }
+    if ( state().drag && (evType != QEvent::MouseButtonPress) ) {
+        // a drag started with GuiTest::execDrag(): as during QDrag::exec(), the drop target gets drag events
+        sendDragEvent(w, pos, evType, mods);
+        QCoreApplication::processEvents();
+
+        Py_RETURN_NONE;
     }
     QMouseEvent e( evType, pos, QPointF(global), button, pressed, mods );
     QCoreApplication::sendEvent(w, &e);
@@ -1103,6 +1201,74 @@ py_clearMessageLog(PyObject* /*self*/,
 }
 // ----- end of the Qt message log -----
 
+// ----------------------------------------------------------------- Node Graph (#2316)
+
+// getEdgeLine(node, inputNb): the arrow of an input of a node (inputNb >= 0), or its output arrow (-1), as
+// ((x1, y1), (x2, y2)) in the node graph coordinates of penEvent() (those of Effect.getPosition()): (x1, y1)
+// is the end at the node (the arrow head of an input), (x2, y2) the other end (the source node, or the tail
+// of an unconnected input).
+// None if the arrow is hidden (e.g. an optional input with "auto-hide inputs").
+PyObject*
+py_getEdgeLine(PyObject* /*self*/,
+               PyObject* args)
+{
+    const char* nodeName = 0;
+    int inputNb = 0;
+
+    if ( !PyArg_ParseTuple(args, "si", &nodeName, &inputNb) ) {
+        return 0;
+    }
+    GuiAppInstancePtr app = std::dynamic_pointer_cast<GuiAppInstance>( appPTR->getTopLevelInstance() );
+    NodePtr node = app ? app->getNodeByFullySpecifiedName(nodeName) : NodePtr();
+    NodeGuiPtr nodeUi = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    if (!nodeUi) {
+        PyErr_Format(PyExc_ValueError, "no node named %s in a node graph", nodeName);
+
+        return 0;
+    }
+    if ( (inputNb < -1) || ( inputNb >= node->getNInputs() ) ) {
+        PyErr_Format(PyExc_ValueError, "%s has no input %d", nodeName, inputNb);
+
+        return 0;
+    }
+    Edge* edge = (inputNb < 0) ? nodeUi->getOutputArrow() : nodeUi->getInputArrow(inputNb);
+    if ( !edge || !edge->isVisible() ) {
+        Py_RETURN_NONE;
+    }
+    // in the coordinates of the root item of the graph (the parent of the nodes)
+    QGraphicsItem* root = nodeUi->parentItem();
+    const QPointF p1 = root ? edge->mapToItem( root, edge->line().p1() ) : edge->mapToScene( edge->line().p1() );
+    const QPointF p2 = root ? edge->mapToItem( root, edge->line().p2() ) : edge->mapToScene( edge->line().p2() );
+
+    return Py_BuildValue( "((dd)(dd))", p1.x(), p1.y(), p2.x(), p2.y() );
+}
+
+// getVisibleRect(graph="NodeGraph"): the part of a node graph shown in its view, as (x, y, width, height) in
+// the node graph coordinates of penEvent().
+PyObject*
+py_getVisibleRect(PyObject* /*self*/,
+                  PyObject* args)
+{
+    const char* graphName = "NodeGraph";
+
+    if ( !PyArg_ParseTuple(args, "|s", &graphName) ) {
+        return 0;
+    }
+    QWidget* w = findTarget(graphName);
+    if (!w) {
+        return 0;
+    }
+    NodeGraph* graph = qobject_cast<NodeGraph*>(w);
+    if ( !graph || !graph->getRootItem() ) {
+        PyErr_Format(PyExc_ValueError, "%s is not a node graph", graphName);
+
+        return 0;
+    }
+    const QRectF r = graph->getRootItem()->mapFromScene( graph->visibleSceneRect() ).boundingRect();
+
+    return Py_BuildValue( "(dddd)", r.x(), r.y(), r.width(), r.height() );
+}
+
 PyMethodDef guiTestMethods[] = {
     { "waitIdle", (PyCFunction)(void (*)(void))py_waitIdle, METH_VARARGS | METH_KEYWORDS,
       "waitIdle(timeout=30.0, settle=0.2) -> bool\n"
@@ -1147,6 +1313,16 @@ PyMethodDef guiTestMethods[] = {
       "The Qt messages (qDebug(), qWarning()...) logged so far by any thread, without their type." },
     { "clearMessageLog", py_clearMessageLog, METH_NOARGS,
       "clearMessageLog()\nClear the message log." },
+    // Node Graph (#2316)
+    { "getEdgeLine", py_getEdgeLine, METH_VARARGS,
+      "getEdgeLine(node, inputNb) -> ((x1, y1), (x2, y2)) or None\n"
+      "The arrow of the input inputNb of node (its fully qualified name), or its output arrow (inputNb -1), in "
+      "the node graph coordinates of penEvent(): (x1, y1) is the end at the node, (x2, y2) the other end. "
+      "None if the arrow is hidden." },
+    { "getVisibleRect", py_getVisibleRect, METH_VARARGS,
+      "getVisibleRect(graph='NodeGraph') -> (x, y, width, height)\n"
+      "The part of a node graph (as for penEvent()) shown in its view, in the node graph coordinates of "
+      "penEvent()." },
     { 0, 0, 0, 0 }
 };
 
@@ -1336,6 +1512,22 @@ cursorPos()
     }
 
     return QCursor::pos();
+}
+
+void
+execDrag(QDrag* drag)
+{
+    if ( appPTR && appPTR->isTestMode() ) {
+        if ( state().drag && (state().drag != drag) ) {
+            state().drag->deleteLater();
+        }
+        state().drag = drag;
+        state().dragOver.clear();
+        state().dragAccepted = false;
+
+        return;
+    }
+    drag->exec();
 }
 
 void
