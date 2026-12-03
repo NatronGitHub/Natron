@@ -236,7 +236,9 @@ Viewer also show:
 - To set the clone offset, hold :kbd:`Ctrl` (:kbd:`Cmd` on macOS) and drag in
   the Viewer. The source is drawn as a second circle with a cross. **Reset
   Transform** sets the offset back to zero. After painting, the offset of each
-  stroke can be edited (translate, rotate, scale, skew) in its **Clone** tab.
+  stroke can be edited (translate, rotate, scale, skew) in its **Clone** tab,
+  with the **Filter**, **Black Outside** and **Downscale Filtering** of the
+  transform (see :doc:`thenodes-common-properties`).
 - **Time Offset** and **Time Offset Mode**: clone from another frame, either
   at an absolute frame number or relative to the current frame.
 

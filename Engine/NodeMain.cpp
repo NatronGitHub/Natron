@@ -38,6 +38,8 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/NodeGuiI.h"
+#include "Engine/KnobSerialization.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
 
@@ -725,6 +727,15 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
+        if ( !knob && (*it)->getKnob() && ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() ) ) {
+            // a Boolean that a Choice replaced (loadChoiceFromReplacedBoolean() loaded its values): its expressions
+            // and links go to the Choice
+            const char* choiceName = filterKnobBooleanReplacedByChoiceCompat( (*it)->getName() );
+            KnobIPtr choice = choiceName ? getKnobByName(choiceName) : KnobIPtr();
+            if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
+                knob = choice;
+            }
+        }
         if (!knob) {
             LogEntry::LogEntryColor c;
             if (getColor(&c.r, &c.g, &c.b)) {

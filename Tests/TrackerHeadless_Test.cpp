@@ -145,6 +145,15 @@ protected:
         return std::dynamic_pointer_cast<K>( _tracker->getKnobByName(name) );
     }
 
+    // The Downscale Filtering choice of the Tracker, or the Prefilter Downscaling Boolean that older plug-ins have
+    // instead (NULL if the plug-ins have neither)
+    KnobIPtr downscaleFilteringKnob() const
+    {
+        KnobIPtr k = knob<KnobChoice>("downscaleFiltering");
+
+        return k ? k : knob<KnobBool>("prefilter");
+    }
+
     // A track moving by (+10, 0) per frame from frame 1 to lastFrame, and a match-move transform solve
     void animateTrack(int lastFrame = 5)
     {
@@ -533,7 +542,7 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
     _context->abortTracking_blocking();
 }
 
-// Filter, Clamp, Black Outside and Prefilter Downscaling drive the internal Transform and CornerPin: they are shown
+// Filter, Clamp, Black Outside and Downscale Filtering drive the internal Transform and CornerPin: they are shown
 // with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
 TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
 {
@@ -544,14 +553,19 @@ TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
     KnobChoicePtr transformType = knob<KnobChoice>(kTrackerParamTransformType);
     ASSERT_TRUE(motionType && transformType);
     std::vector<KnobIPtr> filtering;
-    for (const char* name : { "filter", "clamp", "black_outside", "prefilter" }) {
+    for (const char* name : { "filter", "clamp", "black_outside" }) {
         KnobIPtr k = _tracker->getKnobByName(name);
+        EXPECT_TRUE( bool(k) ) << "no " << name << " on the Tracker";
         if (k) {
             filtering.push_back(k);
-        } else {
-            // prefilter needs Transform 1.1 and CornerPin 2.1
-            EXPECT_STREQ("prefilter", name) << "no " << name << " on the Tracker";
         }
+    }
+    // Downscale Filtering, or Prefilter Downscaling in older plug-ins (none before Transform 1.1 and CornerPin 2.1)
+    KnobIPtr downscale = downscaleFilteringKnob();
+    if (downscale) {
+        filtering.push_back(downscale);
+    } else {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
     }
     motionType->setValue(kMotionTypeMatchMove);
     for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
@@ -567,7 +581,7 @@ TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
 }
 
 // Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
-// plug-in defaults (e.g. Prefilter Downscaling on while the Tracker had it off)
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Off)
 TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
 {
     if ( skipped() ) {
@@ -579,13 +593,20 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
     KnobChoicePtr filter = knob<KnobChoice>("filter");
     KnobBoolPtr clamp = knob<KnobBool>("clamp");
     KnobBoolPtr blackOutside = knob<KnobBool>("black_outside");
-    KnobBoolPtr prefilter = knob<KnobBool>("prefilter"); // Transform 1.1 and CornerPin 2.1
+    KnobIPtr downscale = downscaleFilteringKnob(); // Transform 1.1 and CornerPin 2.1
+    if (!downscale) {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+    }
+    KnobChoicePtr downscaleChoice = std::dynamic_pointer_cast<KnobChoice>(downscale);
+    KnobBoolPtr downscaleBool = std::dynamic_pointer_cast<KnobBool>(downscale);
     ASSERT_TRUE(filter && clamp && blackOutside);
     filter->setValue(0); // Impulse
     clamp->setValue( !clamp->getValue() );
     blackOutside->setValue( !blackOutside->getValue() );
-    if (prefilter) {
-        prefilter->setValue( !prefilter->getValue() );
+    if (downscaleChoice) {
+        downscaleChoice->setValue(2); // Feline
+    } else if (downscaleBool) {
+        downscaleBool->setValue( !downscaleBool->getValue() );
     }
     for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
         SCOPED_TRACE(type == kTransformTypeTransform ? "Transform" : "CornerPin");
@@ -608,10 +629,14 @@ TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
         EXPECT_EQ( filter->getValue(), exportedFilter->getValue() ) << "filter";
         EXPECT_EQ( clamp->getValue(), exportedClamp->getValue() ) << "clamp";
         EXPECT_EQ( blackOutside->getValue(), exportedBlackOutside->getValue() ) << "black_outside";
-        if (prefilter) {
-            KnobBoolPtr exportedPrefilter = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("prefilter") );
-            ASSERT_TRUE( bool(exportedPrefilter) );
-            EXPECT_EQ( prefilter->getValue(), exportedPrefilter->getValue() ) << "prefilter";
+        if (downscaleChoice) {
+            KnobChoicePtr exportedDownscale = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleChoice->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+        } else if (downscaleBool) {
+            KnobBoolPtr exportedDownscale = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleBool->getValue(), exportedDownscale->getValue() ) << downscale->getName();
         }
     }
 }

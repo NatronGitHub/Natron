@@ -972,19 +972,19 @@ TrackerContext::exportTrackDataFromExportOptions()
         }
     }
 
-    // The filtering parameters, which drive the internal Transform and CornerPin (Prefilter Downscaling: if the
-    // Tracker has it)
+    // The filtering parameters, which drive the internal Transform and CornerPin (Downscale Filtering: if the
+    // Tracker has it, under the name the plug-ins have)
     {
-        const std::pair<const char*, KnobIPtr> filtering[] = {
-            { kTransformParamFilter, _imp->filter.lock() },
-            { kTransformParamClamp, _imp->clamp.lock() },
-            { kTransformParamBlackOutside, _imp->blackOutside.lock() },
-            { kTransformParamPrefilter, _imp->prefilter.lock() },
+        const KnobIPtr filtering[] = {
+            _imp->filter.lock(),
+            _imp->clamp.lock(),
+            _imp->blackOutside.lock(),
+            _imp->downscaleFiltering.lock(),
         };
-        for (const std::pair<const char*, KnobIPtr>& p : filtering) {
-            KnobIPtr knob = createdNode->getKnobByName(p.first);
-            if (knob && p.second) {
-                knob->cloneAndUpdateGui( p.second.get() );
+        for (const KnobIPtr& trackerKnob : filtering) {
+            KnobIPtr knob = trackerKnob ? createdNode->getKnobByName( trackerKnob->getName() ) : KnobIPtr();
+            if ( knob && (knob->typeName() == trackerKnob->typeName()) ) {
+                knob->cloneAndUpdateGui( trackerKnob.get() );
             }
         }
     }

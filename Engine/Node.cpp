@@ -1279,6 +1279,7 @@ Node::loadKnob(const KnobIPtr & knob,
         }
     }
 
+    bool loaded = false;
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
 
         std::string serializedName = (*it)->getName();
@@ -1376,10 +1377,22 @@ Node::loadKnob(const KnobIPtr & knob,
         }
 
         //}
+        loaded = true;
         break;
 
     }
 
+    // A Choice that replaced a Boolean, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
+    const char* replacedBoolean = (isChoice && !loaded) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
+    if (replacedBoolean) {
+        for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
+            KnobIPtr serializedKnob = (*it)->getKnob();
+            if ( ( (*it)->getName() == replacedBoolean ) && serializedKnob && ( serializedKnob->typeName() == KnobBool::typeNameStatic() ) ) {
+                loadChoiceFromReplacedBoolean(*isChoice, *serializedKnob);
+                break;
+            }
+        }
+    }
 } // Node::loadKnob
 
 

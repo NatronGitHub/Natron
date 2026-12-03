@@ -289,7 +289,8 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamPrefilter "prefilter"
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline
+#define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"
 #define kTransformParamShutterOffset "shutterOffset"
@@ -419,7 +420,9 @@ public:
     KnobChoiceWPtr filter;
     KnobBoolWPtr clamp;
     KnobBoolWPtr blackOutside;
-    KnobBoolWPtr prefilter; // NULL if the Transform and CornerPin plug-ins don't have the parameter
+    // Downscale Filtering, or Prefilter Downscaling: the parameter that the Transform and CornerPin plug-ins have
+    // (NULL if they have neither)
+    KnobIWPtr downscaleFiltering;
     KnobDoubleWPtr motionBlur;
     KnobDoubleWPtr shutter;
     KnobChoiceWPtr shutterOffset;
