@@ -1091,6 +1091,10 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
     startRender();
 
+    // the frame that this loop last moved the timeline to: if the timeline is elsewhere, another thread moved the
+    // playhead, and the loop leaves it there until the playback reaches it
+    int timelineFrame = timelineGetTime();
+
     for (;; ) {
         ///When set to true, we don't sleep in the bufEmptyCondition but in the startCondition instead, indicating
         ///we finished a render
@@ -1241,13 +1245,14 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             expectedTimeToRenderPreviousIteration = expectedTimeToRender;
 
-            if (!renderFinished) {
-                ///Timeline might have changed if another thread moved the playhead
-                int timelineCurrentTime = timelineGetTime();
-                if (timelineCurrentTime != expectedTimeToRender) {
-                    timelineGoTo(timelineCurrentTime);
-                } else {
-                    timelineGoTo(nextFrameToRender);
+            // The timeline shows the frame just displayed (not the next one, which is displayed only after the wait
+            // for its time above), unless another thread moved the playhead elsewhere (e.g. to a keyframe, without
+            // a restart)
+            {
+                const int timelineTime = timelineGetTime();
+                if ( (timelineTime == timelineFrame) || (timelineTime == expectedTimeToRender) ) {
+                    timelineGoTo(expectedTimeToRender);
+                    timelineFrame = expectedTimeToRender;
                 }
             }
 
