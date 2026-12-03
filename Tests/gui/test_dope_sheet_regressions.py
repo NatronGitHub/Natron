@@ -112,11 +112,37 @@ def check_scale_on_two_rows():
     gen.destroy()
 
 
+def check_ctrl_double_click_on_its_row():
+    """A Ctrl+double click on a parameter row added the keyframe to the rows selected in the tree (or showed "You
+    must select at least one parameter dimension" when none was), not to the row clicked."""
+    gen = app.createNode(GENERATOR)
+    par = gen.getParam("par")
+    fps = gen.getParam("fps")
+    par.setValueAtTime(1.0, 10)
+    fps.setValueAtTime(5.0, 10)
+    show(gen)
+    par_row = "%s/%s" % (gen.getLabel(), par.getLabel())
+    fps_row = "%s/%s" % (gen.getLabel(), fps.getLabel())
+    par_y = row_y(par_row)
+    # nothing selected in the tree
+    click(DS, 25, par_y)  # clears the selection
+    double_click(DS, 12, par_y, modifiers="Ctrl")
+    wait_idle()
+    check([t for t, _ in key_frames(par)] == [10.0, 12.0], "a Ctrl+double click on the row of par at 12 gave %r"
+          % (key_frames(par),))
+    # another row selected in the tree
+    click_tree_item(TREE, fps_row)
+    double_click(DS, 14, par_y, modifiers="Ctrl")
+    wait_idle()
+    check([t for t, _ in key_frames(par)] == [10.0, 12.0, 14.0], "a Ctrl+double click on the row of par at 14, with fps "
+          "selected in the tree, gave par %r" % (key_frames(par),))
+    check(key_frames(fps) == [(10.0, 5.0)], "a Ctrl+double click on the row of par changed fps: %r" % (key_frames(fps),))
+    gen.destroy()
 
 
 
 
 try:
-    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows])
+    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_ctrl_double_click_on_its_row])
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)

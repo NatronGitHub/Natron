@@ -3696,7 +3696,8 @@ DopeSheetView::mouseDoubleClickEvent(QMouseEvent *e)
                 KeyFrame k(keyframeTime, 0);
                 DopeSheetKey key(dsKnob, k);
                 toPaste.push_back(key);
-                _imp->model->pasteKeys(toPaste, true, true);
+                // on the row that was double-clicked (not the rows selected in the tree)
+                _imp->model->pasteKeys( toPaste, std::list<DSKnobPtr>(1, dsKnob), true, true );
             }
         }
     }
