@@ -332,6 +332,31 @@ DSMoveKeysAndNodesCommand::mergeWith(const QUndoCommand *other)
 
 //////////////////////////DSTransformKeysCommand //////////////////////////
 
+// The KeyFrames of the selected keys
+static std::vector<KeyFrame>
+getKeys(const DopeSheetKeyPtrList& keys)
+{
+    std::vector<KeyFrame> ret;
+
+    for (DopeSheetKeyPtrList::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        ret.push_back( (*it)->key );
+    }
+
+    return ret;
+}
+
+// Gives the selected keys the KeyFrames of getKeys()
+static void
+setKeys(const DopeSheetKeyPtrList& keys,
+        const std::vector<KeyFrame>& keyFrames)
+{
+    std::vector<KeyFrame>::const_iterator k = keyFrames.begin();
+
+    for (DopeSheetKeyPtrList::const_iterator it = keys.begin(); it != keys.end() && k != keyFrames.end(); ++it, ++k) {
+        (*it)->key = *k;
+    }
+}
+
 DSTransformKeysCommand::DSTransformKeysCommand(const DopeSheetKeyPtrList &keys,
                                                const Transform::Matrix3x3& transform,
                                                DopeSheetEditor *model,
@@ -378,6 +403,7 @@ DSTransformKeysCommand::undo()
 
     for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         it->first->getInternalKnob()->cloneCurve(ViewSpec::all(), it->first->getDimension(), *it->second.oldCurve);
+        setKeys(it->second.keys, it->second.oldKeys);
     }
     for (std::list<KnobHolder*>::iterator it = differentKnobs.begin(); it != differentKnobs.end(); ++it) {
         (*it)->endChanges();
@@ -414,6 +440,7 @@ DSTransformKeysCommand::redo()
     if (!_firstRedoCalled) {
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             it->second.oldCurve.reset( new Curve( *it->first->getInternalKnob()->getCurve( ViewIdx(0), it->first->getDimension() ) ) );
+            it->second.oldKeys = getKeys(it->second.keys);
         }
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             for (DopeSheetKeyPtrList::iterator it2 = it->second.keys.begin(); it2 != it->second.keys.end(); ++it2) {
@@ -423,11 +450,13 @@ DSTransformKeysCommand::redo()
 
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             it->second.newCurve.reset( new Curve( *it->first->getInternalKnob()->getCurve( ViewIdx(0), it->first->getDimension() ) ) );
+            it->second.newKeys = getKeys(it->second.keys);
         }
         _firstRedoCalled = true;
     } else {
         for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
             it->first->getInternalKnob()->cloneCurve(ViewIdx(0), it->first->getDimension(), *it->second.newCurve);
+            setKeys(it->second.keys, it->second.newKeys);
         }
     }
 
@@ -476,8 +505,9 @@ DSTransformKeysCommand::mergeWith(const QUndoCommand *other)
     {
         TransformKeys::const_iterator itOther = cmd->_keys.begin();
 
-        for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
-            if ( itOther->second.keys.size() != it->second.keys.size() ) {
+        for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it, ++itOther) {
+            // the same rows (both maps hold the same rows, in the same order), with the same keys
+            if ( (it->first != itOther->first) || ( itOther->second.keys.size() != it->second.keys.size() ) ) {
                 return false;
             }
 
@@ -491,6 +521,14 @@ DSTransformKeysCommand::mergeWith(const QUndoCommand *other)
     }
 
     _transform = Transform::matMul(_transform, cmd->_transform);
+    // the redo gives the curves after the newer step (the older command keeps its curves before the first step)
+    {
+        TransformKeys::const_iterator itOther = cmd->_keys.begin();
+        for (TransformKeys::iterator it = _keys.begin(); it != _keys.end(); ++it, ++itOther) {
+            it->second.newCurve = itOther->second.newCurve;
+            it->second.newKeys = itOther->second.newKeys;
+        }
+    }
 
     return true;
 }

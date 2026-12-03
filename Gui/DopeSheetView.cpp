@@ -2217,10 +2217,13 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
         bool shiftHeld = modCASIsShift(e);
         QPointF center;
         if (!shiftHeld) {
+            // the fixed end is the first (or last) selected keyframe, not the edge of the box drawn around
+            // it, which computeSelectedKeysBRect() widens by the half width of a keyframe
+            const double halfKeyWidth = zoomContext.toZoomCoordinates(KF_X_OFFSET, 0).x() - zoomContext.toZoomCoordinates(0, 0).x();
             if (eventState == DopeSheetView::esTransformingKeyframesMiddleLeft) {
-                center.rx() = selectedKeysBRect.x2;
+                center.rx() = selectedKeysBRect.x2 - halfKeyWidth;
             } else {
-                center.rx() = selectedKeysBRect.x1;
+                center.rx() = selectedKeysBRect.x1 + halfKeyWidth;
             }
             center.ry() = (selectedKeysBRect.y1 + selectedKeysBRect.y2) / 2.;
         } else {
