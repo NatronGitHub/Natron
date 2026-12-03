@@ -497,13 +497,30 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
     else()
         set(_natron_gui_test_labels "gui")
     endif()
+    # A test that needs longer than the default 180 s has the line "# NatronGuiTest: timeout <seconds>", with the
+    # reason next to it: the ctest timeout, and Natron's own (NATRON_TEST_TIMEOUT, 120 s by default) 30 s before it.
+    # (reconfigured when the script changes, so that a new timeout line is read)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_natron_gui_test}")
+    file(STRINGS "${_natron_gui_test}" _natron_gui_test_timeout REGEX "^# NatronGuiTest: timeout [0-9]+")
+    set(_natron_gui_test_own_timeout "")
+    if(_natron_gui_test_timeout)
+        string(REGEX REPLACE "^# NatronGuiTest: timeout ([0-9]+).*" "\\1" _natron_gui_test_timeout "${_natron_gui_test_timeout}")
+        if(_natron_gui_test_timeout LESS 60)
+            message(FATAL_ERROR "${_natron_gui_test}: \"# NatronGuiTest: timeout ${_natron_gui_test_timeout}\" is below 60 seconds "
+                "(Natron's own timeout is 30 seconds less)")
+        endif()
+        math(EXPR _natron_gui_test_own_timeout "${_natron_gui_test_timeout} - 30")
+        set(_natron_gui_test_own_timeout ";NATRON_TEST_TIMEOUT=${_natron_gui_test_own_timeout}")
+    else()
+        set(_natron_gui_test_timeout 180)
+    endif()
     set_tests_properties(${_natron_gui_test_target} PROPERTIES
         LABELS "${_natron_gui_test_labels}"
         SKIP_RETURN_CODE 77
-        TIMEOUT 180
+        TIMEOUT ${_natron_gui_test_timeout}
         # one Natron GUI at a time
         RESOURCE_LOCK NatronGui
-        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>")
+        ENVIRONMENT "NATRON_TESTS_OFX_PLUGIN_BINARY=$<TARGET_FILE:NatronTestPlugin>${_natron_gui_test_own_timeout}")
     # the test plug-ins first, then the user's OFX_PLUGIN_PATH (e.g. openfx-misc for the Transform test)
     if(NOT CMAKE_VERSION VERSION_LESS 3.22)
         set_property(TEST ${_natron_gui_test_target} PROPERTY ENVIRONMENT_MODIFICATION

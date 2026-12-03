@@ -229,7 +229,9 @@ status is 0 if the script returns normally, 77 if it is skipped (:func:`NatronGu
 display or no OpenGL), and 1 if it raises an exception (e.g. a failed ``assert``), if Natron fails to
 start, if a dialog or menu was unexpected, or if the test runs longer than ``NATRON_TEST_TIMEOUT``
 seconds (120 by default: the test is then killed, after printing the Python tracebacks of all
-threads). A crash ends Natron with the signal (ctest reports it as a failure). A
+threads). ctest gives each script 180 seconds; a script that needs longer has the line
+``# NatronGuiTest: timeout <seconds>``, with the reason next to it, which sets both timeouts (Natron's
+30 seconds before ctest's). A crash ends Natron with the signal (ctest reports it as a failure). A
 ``sys.exit(status)`` or :meth:`natron.quit(status)<NatronEngine.PyCoreApplication.quit>` in the
 script sets the exit status. The script still runs to its end after ``natron.quit()``, and if it
 fails afterwards, the test fails. The Python output is not buffered (``PYTHONUNBUFFERED=1``).
