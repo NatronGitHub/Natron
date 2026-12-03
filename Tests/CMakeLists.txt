@@ -109,6 +109,7 @@ set(Tests_SOURCES
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
+    OperationCost_Test.cpp
     ParamRandom_Test.cpp
     PluginGrouping_Test.cpp
     PrecompLoad_Test.cpp
@@ -253,15 +254,18 @@ set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
     SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
     ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
 
-# The tests of operations that must stay fast (#2215): they count (calls, render args set up, RoD requests) instead
-# of timing, most of them on graphs of two sizes (NatronTest::growsLinearly() in TestUtils.h), so a slow runner can't
-# make them fail. `ctest -L perf` runs only them; Tests runs them too. Its own caches, as TestsUninitializedUpscale.
+# The tests of operations that must stay fast (#2215), on graphs of two sizes (NatronTest::growsLinearly() in
+# TestUtils.h): most of them count (calls, render args set up, RoD requests, names read), which a slow runner can't
+# make fail; the time of the parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded one
+# could, so it runs only here, alone (RUN_SERIAL): it skips itself unless NATRON_TESTS_TIMED is set, which only this
+# entry sets. `ctest -L perf` runs only them; Tests runs the others too. Its own caches, as
+# TestsUninitializedUpscale.
 # It fails if none of them matches the filter; a renamed test must be renamed here too.
 add_test(NAME TestsPerf COMMAND Tests
-    "--gtest_filter=DeepGraphRender.ConnectingAChainIsLinear:DeepGraphRender.SettingAParameterOnEachNodeOfAChainIsLinear:DeepGraphRender.SettingAParameterThatSetsAnotherIsLinear:FailedRoDRender.FailedInputIsNotAskedOncePerPath:FailedRoDRender.ProjectLoadAsksAFailedInputOnce:ProjectDefaultLayers.DecodedOncePerValue:ProjectDefaultLayers.DecodedOnceAlongAChain:ExpressionDepsRenderArgsTest.SetUpWalksOnlyTheParametersThatReadOthers:NodeInputs.CycleCheckOfAConnectionAtTheEndOfAChainVisitsNoNode:DeepGraphRender.InstanceChangedAfterANodeTreeIsLinear")
-set_tests_properties(TestsPerf PROPERTIES TIMEOUT 600 LABELS perf
+    "--gtest_filter=DeepGraphRender.ConnectingAChainIsLinear:DeepGraphRender.SettingAParameterOnEachNodeOfAChainIsLinear:DeepGraphRender.SettingAParameterThatSetsAnotherIsLinear:FailedRoDRender.FailedInputIsNotAskedOncePerPath:FailedRoDRender.ProjectLoadAsksAFailedInputOnce:ProjectDefaultLayers.DecodedOncePerValue:ProjectDefaultLayers.DecodedOnceAlongAChain:ExpressionDepsRenderArgsTest.SetUpWalksOnlyTheParametersThatReadOthers:NodeInputs.CycleCheckOfAConnectionAtTheEndOfAChainVisitsNoNode:DeepGraphRender.InstanceChangedAfterANodeTreeIsLinear:DeepGraphRender.SettingAnExpressionOnEachNodeOfAChainIsLinear:OperationCost.*")
+set_tests_properties(TestsPerf PROPERTIES TIMEOUT 600 LABELS perf RUN_SERIAL TRUE
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
-    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-perf")
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-perf;NATRON_TESTS_TIMED=1")
 
 # A minimal OFX plug-in bundle for the tests (OfxTestPlugin/NatronTestPlugin.cpp, read through
 # OfxTestPlugin.h). It is assembled in the build tree, found by the Tests binary through

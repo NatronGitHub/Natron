@@ -807,11 +807,19 @@ TEST(DeepGraphRender, ConnectingAnEffectThatLooksUpstreamSetsUpTheTree)
 }
 
 namespace {
+// How renderArgsOfParameterChanges() sets the parameters
+enum class ParameterChange
+{
+    eValue,
+    eExpression // a Python expression, which setExpression() evaluates (#1791)
+};
+
 // The nodes that got render args while the parameter name was set on each filter of a chain of length
 // net.natron.test.Params filters (one at a time, as a script does)
 unsigned long long
 renderArgsOfParameterChanges(int length,
-                             const char* name)
+                             const char* name,
+                             ParameterChange change = ParameterChange::eValue)
 {
     DeepChain chain(length, kNatronTestPluginParams);
     EXPECT_TRUE( chain.isValid() );
@@ -825,15 +833,17 @@ renderArgsOfParameterChanges(int length,
             break;
         }
         const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
-        if (isDouble) {
+        if (change == ParameterChange::eExpression) {
+            knob->setExpression(0, isDouble ? "0.5" : "5", false /*hasRetVariable*/, true /*failIfInvalid*/);
+        } else if (isDouble) {
             isDouble->setValue(0.5);
         } else {
             isInt->setValue(5);
         }
         count += ParallelRenderArgsSetter::getNodesSetUpCount() - before;
     }
-    std::cerr << "DeepGraphRender: setting " << name << " on each of " << length << " filters gave render args to "
-              << count << " nodes" << std::endl;
+    std::cerr << "DeepGraphRender: setting " << ( change == ParameterChange::eExpression ? "an expression on " : "" ) << name
+              << " on each of " << length << " filters gave render args to " << count << " nodes" << std::endl;
 
     return count;
 }
@@ -859,6 +869,44 @@ TEST(DeepGraphRender, SettingAParameterOnEachNodeOfAChainIsLinear)
     EXPECT_EQ( (unsigned long long)longLength, longCount );
     EXPECT_TRUE( NatronTest::growsLinearly(shortCount, longCount) ) << "render args given by " << shortLength << " and "
                                                                     << longLength << " parameter changes";
+}
+
+// The same with an expression on each parameter, as the script of #2213 sets: setExpression() evaluates the expression
+// and changes the parameter as setValue() does (#1791), with O(1) render args per change, and the default layers of the
+// project, which the metadata refresh reads, are decoded once at most (they were decoded at each call, #2213).
+TEST(DeepGraphRender, SettingAnExpressionOnEachNodeOfAChainIsLinear)
+{
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    const NatronTest::SmallProjectScope smallProject("DeepGraphRender");
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const int shortLength = 20;
+    const int longLength = NatronTest::kGrowthSizeRatio * shortLength;
+    project->getProjectDefaultLayers(); // decoded, if it was not yet
+    project->takeDefaultLayersDecodeCountForTesting();
+    const unsigned long long shortCount = renderArgsOfParameterChanges(shortLength, "doubleFrom", ParameterChange::eExpression);
+    const unsigned long long longCount = renderArgsOfParameterChanges(longLength, "doubleFrom", ParameterChange::eExpression);
+
+    // at most the node per change (no render args at all now: the evaluation of a constant expression reads nothing
+    // upstream); 230 and 20300 nodes if the whole chain upstream got render args
+    EXPECT_LE( shortCount, (unsigned long long)shortLength );
+    EXPECT_LE( longCount, (unsigned long long)longLength );
+    EXPECT_LE( project->takeDefaultLayersDecodeCountForTesting(), 1u ) << "default layers decoded while expressions were set";
+
+    // an expression on a parameter that drives the metadata, at the top of the chain: the metadata of every node
+    // downstream is refreshed, which reads the default layers several times per node
+    DeepChain chain(longLength, kNatronTestPluginParams);
+    ASSERT_TRUE( chain.isValid() );
+    KnobBoolPtr disabled = chain.nodes[1]->getDisabledKnob();
+    ASSERT_TRUE( bool(disabled) );
+    project->takeDefaultLayersDecodeCountForTesting();
+    disabled->setExpression(0, "1", false /*hasRetVariable*/, true /*failIfInvalid*/);
+    EXPECT_TRUE( chain.nodes[1]->isNodeDisabled() );
+    EXPECT_LE( project->takeDefaultLayersDecodeCountForTesting(), 1u ) << "default layers decoded while the expression of "
+                                                                       << "a node at the top of a chain of " << longLength
+                                                                       << " nodes was set";
+    disabled->clearExpression(0, true);
 }
 
 // The same when the "instance changed" action of the change sets another parameter of the node, as many plug-ins do

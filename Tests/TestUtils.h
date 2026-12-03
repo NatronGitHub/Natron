@@ -90,10 +90,12 @@ skipPart(const std::string& reason)
     std::cerr << "[  PARTIAL  ] " << currentTestName() << ": part not run: " << reason << std::endl;
 }
 
-// The budget of the counting tests that check that an operation stays linear in the size of the graph (#2215), in one
-// place: the cost of the operation is counted (render args set up, RoD requests...) on a graph of some size, and on one
-// kGrowthSizeRatio times larger. The count may grow twice as fast as the size: kGrowthSizeRatio times if linear,
-// kGrowthSizeRatio^2 times if quadratic. A count, unlike a time, can't make the test fail on a loaded machine.
+// The budget of the tests that check that an operation stays linear in the size of the graph (#2215), in one place:
+// the cost of the operation is measured on a graph of some size, and on one kGrowthSizeRatio times larger. The cost
+// may grow twice as fast as the size: kGrowthSizeRatio times if linear, kGrowthSizeRatio^2 times if quadratic. Most
+// of these tests count (render args set up, RoD requests, names read...): a count, unlike a time, can't make the test
+// fail on a loaded machine. The one that times (OperationCost.ReadingAParameterIsLinear) compares times in
+// microseconds, which a loaded machine can still change: it runs only in TestsPerf, alone.
 constexpr int kGrowthSizeRatio = 10;
 
 inline testing::AssertionResult
