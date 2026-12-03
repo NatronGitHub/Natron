@@ -97,6 +97,10 @@ A Param object can outlive its parameter: the parameter is deleted with its node
 then raises :class:`RuntimeError`. Up to Natron 2.5, it returned 0, an empty string or False, or
 did nothing, and the script went on with wrong values.
 
+The parameters of a node that is deleted but kept for undo (deleted in the node graph, or destroyed in an undo
+group) raise :class:`RuntimeError` too ("Node Blur1 was deleted"), until undo restores the node, except
+:func:`getScriptName()<NatronEngine.Param.getScriptName>` and :func:`getLabel()<NatronEngine.Param.getLabel>`.
+
 
 The following table sums up the different properties for all parameters including type-specific properties not listed above.
 

@@ -46,6 +46,9 @@
         <modify-function signature="getSelectedNodes(Group*)const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Effect*&gt; effects = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the group was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) effects.size());
                 int idx = 0;
                 for (std::list&lt;Effect*&gt;::iterator it = effects.begin(); it!=effects.end(); ++it,++idx) {

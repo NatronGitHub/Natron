@@ -29,11 +29,22 @@
 #include <stdexcept>
 
 #include "Engine/Node.h"
+#include "Engine/AppManager.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PyNode.h"
 #include "Engine/ReadNode.h"
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// The Group functions of the Effect of a deleted node raise, as its other functions do (see raiseIfNodeDeleted()).
+// The project (App) is never deleted.
+static bool
+raiseIfGroupDeleted(const Group* group)
+{
+    const Effect* effect = dynamic_cast<const Effect*>(group);
+
+    return effect && raiseIfNodeDeleted( effect->getInternalNode().get() );
+}
 
 Group::Group()
     : _collection()
@@ -53,6 +64,9 @@ Group::~Group()
 Effect*
 Group::getNode(const QString& fullySpecifiedName) const
 {
+    if ( raiseIfGroupDeleted(this) ) {
+        return {};
+    }
     if ( !_collection.lock() ) {
         return 0;
     }
@@ -67,6 +81,9 @@ Group::getNode(const QString& fullySpecifiedName) const
 std::list<Effect*>
 Group::getChildren() const
 {
+    if ( raiseIfGroupDeleted(this) ) {
+        return {};
+    }
     std::list<Effect*> ret;
 
     if ( !_collection.lock() ) {

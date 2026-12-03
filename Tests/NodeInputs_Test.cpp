@@ -36,8 +36,10 @@
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/PythonUndoGroup.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -350,6 +352,188 @@ TEST(NodeInputs, UndoOfADeletionDoesNotMakeACycle)
         EXPECT_EQ( (std::size_t)(dFirst ? 1 : 0), a->getOutputs().size() ) << "outputs of A";
         a->disconnectInput(0); // not left in the graph
     }
+}
+
+// A deleted node (deactivated and out of the graph, kept for undo) refuses every change to its inputs and its
+// script-name, and can't be connected as the input of another node; each refusal is written to the error log. Undo
+// (activate()) is not refused: it restores the node with its input. A -> B, B deleted: connecting B above A would close
+// the cycle A -> B -> A on the undo of the deletion (the cycle check ignores B while it is out of the graph).
+TEST(NodeInputs, DeletedNodeRefusesChanges)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && c );
+    ASSERT_TRUE( b->connectInput(a, 0) );
+    const std::string nameOfB = b->getScriptName_mt_safe();
+    EXPECT_FALSE( b->isDeleted() );
+
+    b->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/, false /*triggerRender*/);
+    ASSERT_TRUE( b->isDeleted() );
+    ASSERT_EQ( a, b->getInput(0) );
+    const auto refusals = [&nameOfB]() {
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        int n = 0;
+        for (std::list<LogEntry>::const_iterator it = log.begin(); it != log.end(); ++it) {
+            if ( it->message.contains( QString::fromUtf8( ("Node " + nameOfB + " was deleted").c_str() ) ) ) {
+                ++n;
+            }
+        }
+
+        return n;
+    };
+    const int before = refusals();
+
+    EXPECT_FALSE( a->connectInput(b, 0) ) << "a deleted node as an input";
+    EXPECT_FALSE( a->replaceInput(b, 0) );
+    EXPECT_EQ( -1, b->disconnectInput(0) );
+    EXPECT_EQ( -1, b->disconnectInput( a.get() ) );
+    EXPECT_FALSE( b->replaceInput(c, 0) );
+    EXPECT_THROW( b->setScriptName("Renamed"), std::runtime_error );
+    EXPECT_FALSE( a->getInput(0) );
+    EXPECT_EQ( a, b->getInput(0) );
+    EXPECT_EQ( nameOfB, b->getScriptName_mt_safe() );
+    EXPECT_EQ( 6, refusals() - before ) << "each refusal is logged";
+    // the other nodes are not deleted
+    EXPECT_TRUE( c->connectInput(a, 0) );
+    EXPECT_EQ( 0, c->disconnectInput(0) );
+
+    // undo of the deletion: B is restored with its input, and accepts changes again
+    b->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+    EXPECT_FALSE( b->isDeleted() );
+    EXPECT_EQ( a, b->getInput(0) );
+    EXPECT_FALSE( a->getInput(0) );
+    EXPECT_FALSE( a->connectInput(b, 0) ) << "a cycle, refused by the cycle check";
+    EXPECT_EQ( 0, b->disconnectInput(0) );
+    EXPECT_TRUE( a->connectInput(b, 0) );
+}
+
+// The Python API of a node deleted in an undo group ("with app.undoGroup(...): b.destroy()", kept for undo): every
+// function of its Effect and of its parameters raises RuntimeError, connecting it as an input raises too, and the
+// undo of the group restores it with its inputs, outputs and values. getScriptName(), getLabel() and getPluginID()
+// still answer, destroy() does nothing, and canConnectInput() of another node returns False. Undo groups do nothing
+// in background mode (NatronRenderer, these tests): the test runs the command of the group itself, as
+// AppInstance::deleteNodeInUndoGroup() does.
+TEST(NodeInputs, DeletedNodeRaisesInPython)
+{
+    // the globals of this test are deleted at its end, also when an ASSERT fails
+    struct PythonGlobals_RAII
+    {
+        ~PythonGlobals_RAII()
+        {
+            std::string error;
+            ignore_result( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                               "for natronTestName in [n for n in globals() if n.startswith('natronTestDeleted')]:\n"
+                               "    del globals()[natronTestName]\n"
+                               "globals().pop('natronTestName', None)\n", &error, 0) );
+        }
+    } pythonGlobals;
+    // B has an onParamChanged callback: a Params test plug-in (a Dot has no callbacks)
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(kNatronTestPluginParams);
+    NodePtr c = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && c );
+    ASSERT_TRUE( b->connectInput(a, 0) );
+    ASSERT_TRUE( c->connectInput(b, 0) );
+    const std::string app = b->getApp()->getAppIDString();
+    ASSERT_TRUE( runPython("natronTestDeletedA = " + app + ".getNode('" + a->getScriptName() + "')\n"
+                           "natronTestDeletedB = " + app + ".getNode('" + b->getScriptName() + "')\n"
+                           "natronTestDeletedP = natronTestDeletedB.createDoubleParam('natronTestPar', 'Par')\n"
+                           "natronTestDeletedP.setValue(1.5)\n"
+                           "natronTestDeletedB.setLabel('Label of B')\n") );
+    KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("natronTestPar") );
+    ASSERT_TRUE( bool(knob) );
+    const std::string nameOfB = b->getScriptName();
+
+    // B's onParamChanged callback reads its node. The undo of the group restores the values before it activates the
+    // nodes, while B is still deleted: no callback may get a deleted B there (today it copies the values back without
+    // running the callback)
+    ASSERT_TRUE( runPython("natronTestDeletedParamChanges = []\n"
+                           "def natronTestDeletedOnParam(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                           "    if thisParam.getScriptName() != 'natronTestPar':\n"
+                           "        return\n"
+                           "    try:\n"
+                           "        natronTestDeletedParamChanges.append((thisParam.getValue(), thisNode.getInput(0).getScriptName()))\n"
+                           "    except RuntimeError as e:\n"
+                           "        natronTestDeletedParamChanges.append(str(e))\n"
+                           "natronTestDeletedB.getParam('onParamChanged').setValue('natronTestDeletedOnParam')\n") );
+
+    // what "with app.undoGroup('Delete'): natronTestDeletedP.setValue(4.); natronTestDeletedB.destroy()" does in the GUI
+    PythonUndoGroupCommand command("Delete");
+    command.recordKnob(knob);
+    knob->setValue(4.);
+    EXPECT_EQ( "[(4.0, '" + a->getScriptName() + "')]", pythonValue("natronTestDeletedParamChanges") ) << "the callback runs";
+    command.deleteNode(b, false /*autoReconnect*/);
+    command.finish();
+    ASSERT_TRUE( b->isDeleted() );
+    ASSERT_FALSE( c->getInput(0) );
+
+    ASSERT_TRUE( runPython(
+                     "natronTestDeletedRaised = []\n"
+                     "natronTestDeletedNotRaised = []\n"
+                     "def natronTestDeletedCall(name, f):\n"
+                     "    try:\n"
+                     "        f()\n"
+                     "    except RuntimeError as e:\n"
+                     "        natronTestDeletedRaised.append((name, str(e)))\n"
+                     "    else:\n"
+                     "        natronTestDeletedNotRaised.append(name)\n"
+                     "natronTestDeletedCall('connectInput', lambda: natronTestDeletedB.connectInput(0, natronTestDeletedA))\n"
+                     "natronTestDeletedCall('disconnectInput', lambda: natronTestDeletedB.disconnectInput(0))\n"
+                     "natronTestDeletedCall('setScriptName', lambda: natronTestDeletedB.setScriptName('Renamed'))\n"
+                     "natronTestDeletedCall('setLabel', lambda: natronTestDeletedB.setLabel('Other'))\n"
+                     "natronTestDeletedCall('setValue', lambda: natronTestDeletedP.setValue(3.))\n"
+                     "natronTestDeletedCall('getValue', lambda: natronTestDeletedP.getValue())\n"
+                     "natronTestDeletedCall('getParam', lambda: natronTestDeletedB.getParam('natronTestPar'))\n"
+                     "natronTestDeletedCall('getInput', lambda: natronTestDeletedB.getInput(0))\n"
+                     "natronTestDeletedCall('getPosition', lambda: natronTestDeletedB.getPosition())\n"
+                     "natronTestDeletedCall('getChildren', lambda: natronTestDeletedB.getChildren())\n"
+                     "natronTestDeletedCall('a.connectInput', lambda: natronTestDeletedA.connectInput(0, natronTestDeletedB))\n"
+                     "natronTestDeletedCall('createDoubleParam', lambda: natronTestDeletedB.createDoubleParam('natronTestNew', 'New'))\n"
+                     "natronTestDeletedCall('render', lambda: " + app + ".render(natronTestDeletedB, 1, 1))\n"
+                     "natronTestDeletedCanConnect = natronTestDeletedA.canConnectInput(0, natronTestDeletedB)\n"
+                     "natronTestDeletedIdentity = (natronTestDeletedB.getScriptName(), natronTestDeletedB.getLabel(), natronTestDeletedB.getPluginID(),\n"
+                     "                             natronTestDeletedP.getScriptName(), natronTestDeletedP.getLabel())\n"
+                     "natronTestDeletedB.destroy()\n") );
+    EXPECT_EQ( "[('connectInput', 'Node " + nameOfB + " was deleted'), ('disconnectInput', 'Node " + nameOfB + " was deleted'), "
+               "('setScriptName', 'Node " + nameOfB + " was deleted'), ('setLabel', 'Node " + nameOfB + " was deleted'), "
+               "('setValue', 'Node " + nameOfB + " was deleted'), ('getValue', 'Node " + nameOfB + " was deleted'), "
+               "('getParam', 'Node " + nameOfB + " was deleted'), ('getInput', 'Node " + nameOfB + " was deleted'), "
+               "('getPosition', 'Node " + nameOfB + " was deleted'), ('getChildren', 'Node " + nameOfB + " was deleted'), "
+               "('a.connectInput', 'Node " + nameOfB + " was deleted'), ('createDoubleParam', 'Node " + nameOfB + " was deleted'), "
+               "('render', 'Node " + nameOfB + " was deleted')]",
+               pythonValue("natronTestDeletedRaised") );
+    EXPECT_EQ( "[]", pythonValue("natronTestDeletedNotRaised") );
+    EXPECT_EQ( "False", pythonValue("natronTestDeletedCanConnect") );
+    EXPECT_EQ( "('" + nameOfB + "', 'Label of B', '" + b->getPluginID() + "', 'natronTestPar', 'Par')", pythonValue("natronTestDeletedIdentity") );
+    EXPECT_FALSE( b->getKnobByName("natronTestNew") ) << "no parameter is created on a deleted node";
+    EXPECT_TRUE( b->isDeleted() ) << "destroy() of a deleted node does nothing";
+    EXPECT_FALSE( a->getInput(0) );
+
+    // undo of the group: B is restored intact
+    command.redo(); // the first redo does nothing: the edits are made
+    ASSERT_TRUE( runPython("natronTestDeletedParamChanges = []\n") );
+    command.undo();
+    EXPECT_FALSE( b->isDeleted() );
+    EXPECT_EQ( std::string::npos, pythonValue("natronTestDeletedParamChanges").find("was deleted") )
+        << "a callback run by the undo got the deleted B: " << pythonValue("natronTestDeletedParamChanges");
+    EXPECT_EQ( nameOfB, b->getScriptName() );
+    EXPECT_EQ( "Label of B", b->getLabel() );
+    EXPECT_EQ( a, b->getInput(0) );
+    EXPECT_EQ( b, c->getInput(0) );
+    EXPECT_FALSE( a->getInput(0) );
+    EXPECT_DOUBLE_EQ( 1.5, knob->getValue(0) );
+    // and usable from Python again
+    ASSERT_TRUE( runPython("natronTestDeletedP.setValue(2.5)\n"
+                           "natronTestDeletedDisconnected = natronTestDeletedB.disconnectInput(0)\n") );
+    EXPECT_DOUBLE_EQ( 2.5, knob->getValue(0) );
+    EXPECT_FALSE( b->getInput(0) );
 }
 
 // When a Group loses an input, the node connected to the input that initializeInputs() drops no longer lists the Group

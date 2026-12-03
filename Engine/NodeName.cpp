@@ -484,6 +484,9 @@ Node::setNameInternal(const std::string& name,
 void
 Node::setScriptName(const std::string& name)
 {
+    if ( refuseChangeIfDeleted() ) {
+        throw std::runtime_error( tr("Node %1 was deleted").arg( QString::fromUtf8( getScriptName_mt_safe().c_str() ) ).toStdString() );
+    }
     std::string newName;
 
     if ( getGroup() ) {

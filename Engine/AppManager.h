@@ -971,6 +971,16 @@ std::string makeNameScriptFriendly(const std::string& str);
 
 bool isKeyword(const std::string& str);
 
+/**
+ * @brief The objects of the Python API (Effect, Param, ItemBase, Track...) refuse every use once their node is deleted
+ * (Node::isDeleted(): kept only for undo): this sets RuntimeError("Node <name> was deleted") and returns true if node is
+ * deleted, or if it is null and nullIsDestroyed (the Effect of a destroyed node). The caller returns a dummy value,
+ * which the binding drops, as for a deleted parameter (see knobOrRaise() in PyParameter.cpp). The node of a running
+ * callback (Node::CallbackUsesNode_RAII: its beforeNodeRemoval callback), or the deleted Group being removed that
+ * contains it, and every node inside it, are not checked, so that the callback can read them. The GIL must be held.
+ **/
+bool raiseIfNodeDeleted(const Node* node, bool nullIsDestroyed = false);
+
 bool getGroupInfos(const std::string& modulePath,
                    const std::string& pythonModule,
                    std::string* pluginID,

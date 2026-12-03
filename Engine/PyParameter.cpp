@@ -32,6 +32,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobSerialization.h"
@@ -63,12 +64,21 @@ recordForUndoGroup(const std::shared_ptr<K>& knob)
 // instead of returning 0, "" or False, or doing nothing (#1615). This sets the Python error and returns the null
 // knob: the caller then returns a dummy value, which the binding drops, since it checks PyErr_Occurred() after the
 // call (the code injected by typesystem_engine.xml must check it too).
+// identity: getScriptName() and getLabel(), which answer for the parameters of a deleted node too, as Effect's do.
 template <typename K>
 static std::shared_ptr<K>
-knobOrRaise(std::shared_ptr<K> knob)
+knobOrRaise(std::shared_ptr<K> knob,
+            bool identity = false)
 {
     if (!knob) {
         PyErr_SetString(PyExc_RuntimeError, "The parameter was deleted: its node was destroyed, or removeParam() removed it");
+
+        return knob;
+    }
+    // the parameters of a deleted node (kept for undo) refuse every use, as the node does
+    EffectInstance* effect = identity ? 0 : dynamic_cast<EffectInstance*>( knob->getHolder() );
+    if ( effect && raiseIfNodeDeleted( effect->getNode().get() ) ) {
+        return std::shared_ptr<K>();
     }
 
     return knob;
@@ -126,7 +136,7 @@ Param::getNumDimensions() const
 QString
 Param::getScriptName() const
 {
-    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+    KnobIPtr knob = knobOrRaise(getInternalKnob(), true /*identity*/);
 
     if (!knob) {
         return QString();
@@ -137,7 +147,7 @@ Param::getScriptName() const
 QString
 Param::getLabel() const
 {
-    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+    KnobIPtr knob = knobOrRaise(getInternalKnob(), true /*identity*/);
 
     if (!knob) {
         return QString();
