@@ -43,7 +43,6 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
-#include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobFile.h"
@@ -269,12 +268,10 @@ TEST_F(OfxClipComponentsView, LayersOfAnInputAskedOnceForAllItsOutputs)
     ASSERT_TRUE(_node != 0);
 
     const int kOutputs = 4;
+    NatronTest::NodeScope dots; // destroyed when the test ends, also when an ASSERT fails
     std::list<NodePtr> outputs;
     for (int i = 0; i < kOutputs; ++i) {
-        CreateNodeArgs args( PLUGINID_NATRON_DOT, _app->getProject() );
-        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
-        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
-        NodePtr output = _app->createNode(args);
+        NodePtr output = dots.create(PLUGINID_NATRON_DOT);
         ASSERT_TRUE( bool(output) );
         outputs.push_back(output);
         ASSERT_TRUE( output->connectInput(_node, 0) );
@@ -295,10 +292,6 @@ TEST_F(OfxClipComponentsView, LayersOfAnInputAskedOnceForAllItsOutputs)
         hashes.insert( (*it)->getEffectInstance()->getRenderHash() );
     }
     // the test only tells something if the nodes that ask have different hashes
-    EXPECT_EQ( (std::size_t)kOutputs, hashes.size() );
+    EXPECT_EQ( static_cast<std::size_t>(kOutputs), hashes.size() );
     EXPECT_EQ( 0, NatronTestPlugin::counter(counter) );
-
-    for (std::list<NodePtr>::iterator it = outputs.begin(); it != outputs.end(); ++it) {
-        (*it)->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
-    }
 }
