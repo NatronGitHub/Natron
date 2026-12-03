@@ -120,7 +120,8 @@ Image::copyUnProcessedChannelsForPremult(const std::bitset<4> processChannels,
                // Just copy the channels, after all if the user unchecked a channel,
                // we do not want to change the values behind his back.
                // Rather we display a warning in  the GUI.
-#           define DOCHANNEL(c) dst_pixels[c] = (!src_pixels || c >= srcNComps) ? 0 : src_pixels[c];
+               // An alpha-only source has no colour channel: its only channel is alpha, not red.
+#           define DOCHANNEL(c) dst_pixels[c] = (!src_pixels || srcNComps == 1 || c >= srcNComps) ? 0 : src_pixels[c];
 #         endif // !NATRON_COPY_CHANNELS_UNPREMULT
 
             if ( (dstNComps == 1) || (dstNComps == 4) ) {
