@@ -24,6 +24,8 @@ chain upstream to look for a cycle. This test fails if the last quarter of an 80
 longer to create than the first one. It also checks what the two shortcuts must not change: a node is found
 by its name after a rename and inside a Group, the name of a destroyed node is free, and a connection that
 would make a cycle is refused.
+
+https://github.com/NatronGitHub/Natron/pull/2329
 """
 
 import time
