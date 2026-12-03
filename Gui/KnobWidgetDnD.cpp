@@ -54,6 +54,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/GuiTest.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -300,7 +301,7 @@ KnobWidgetDnD::startDrag()
     p.drawText(QPointF(0, dragImg.height() - fmetrics.height() * 2 - 10), textFirstLine);
 
     drag->setPixmap( QPixmap::fromImage(dragImg) );
-    drag->exec();
+    GuiTest::execDrag(drag); // drag->exec(), except in the GUI tests
 } // KnobWidgetDnD::startDrag
 
 bool
@@ -390,6 +391,43 @@ KnobWidgetDnDPrivate::canDrop(bool warn,
     return ret;
 } // KnobWidgetDnDPrivate::canDrop
 
+// How an expression of a parameter of target names the node source, with the shortest name that its scope
+// resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst): thisNode for
+// target itself, thisGroup for the group that contains target, the path from the group of target for a node
+// in that group or in a group inside it (Blur1, Group1.Blur1), else (or without a target node) its path from
+// the project (app1.Group1.Blur1), the only way to reach a node outside the scope of target.
+static std::string
+expressionNodePrefix(const NodePtr& source,
+                     const NodePtr& target)
+{
+    const std::string fromProject = source->getApp()->getAppIDString() + "." + source->getFullyQualifiedName();
+    if (!target) { // e.g. a parameter of the project settings
+        return fromProject;
+    }
+    if (source == target) {
+        return "thisNode";
+    }
+    const NodeCollectionPtr targetGroup = target->getGroup();
+    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( targetGroup.get() );
+    if ( isGroup && (isGroup->getNode() == source) ) {
+        return "thisGroup";
+    }
+    // the nodes of the group of target are in its scope by their names, and a Group node has its nodes as attributes
+    std::string path = source->getScriptName_mt_safe();
+    NodeCollectionPtr group = source->getGroup();
+    while (group && group != targetGroup) {
+        NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( group.get() );
+        if (!isParentGroup) {
+            return fromProject; // the project is reached: source is not inside the group of target
+        }
+        const NodePtr groupNode = isParentGroup->getNode();
+        path = groupNode->getScriptName_mt_safe() + "." + path;
+        group = groupNode->getGroup();
+    }
+
+    return group ? path : fromProject;
+}
+
 bool
 KnobWidgetDnD::drop(QDropEvent* e)
 {
@@ -410,22 +448,22 @@ KnobWidgetDnD::drop(QDropEvent* e)
                 targetDim = -1;
             }
 
-            Qt::KeyboardModifiers mods = QApplication::keyboardModifiers();
+            // the modifiers when the drag is dropped
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            Qt::KeyboardModifiers mods = e->modifiers();
+#else
+            Qt::KeyboardModifiers mods = e->keyboardModifiers();
+#endif
             if ( ( mods & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) ) == (Qt::ControlModifier | Qt::ShiftModifier) ) {
                 EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
                 if (!effect) {
                     return false;
                 }
-                NodeCollectionPtr group = effect->getNode()->getGroup();
-                NodeGroup* isGroup = dynamic_cast<NodeGroup*>( group.get() );
+                EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( thisKnob->getHolder() );
+                const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
                 std::string expr;
                 std::stringstream ss;
-                if (isGroup) {
-                    ss << "thisGroup.";
-                } else {
-                    ss << effect->getApp()->getAppIDString() << ".";
-                }
-                ss << effect->getNode()->getScriptName_mt_safe() << "." << source->getName();
+                ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
                 ss << ".getValue(";
                 if (source->getDimension() > 1) {
                     if (srcDim == -1) {
