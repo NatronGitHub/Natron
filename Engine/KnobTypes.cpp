@@ -562,8 +562,10 @@ KnobChoice::cloneExtraData(KnobI* other,
         return;
     }
 
+    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
+    ChoiceOption otherEntry = isChoice->getActiveEntry();
     QMutexLocker k(&_entriesMutex);
-    _currentEntry = isChoice->getActiveEntry();
+    _currentEntry = otherEntry;
 }
 
 bool
@@ -602,8 +604,10 @@ KnobChoice::cloneExtraData(KnobI* other,
         return;
     }
 
+    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
+    ChoiceOption otherEntry = isChoice->getActiveEntry();
     QMutexLocker k(&_entriesMutex);
-    _currentEntry = isChoice->getActiveEntry();
+    _currentEntry = otherEntry;
 }
 
 
