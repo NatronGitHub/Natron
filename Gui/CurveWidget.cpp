@@ -2390,6 +2390,29 @@ CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
 {
     _imp->selectCurve(curve);
 
+    if ( curve->areKeyFramesTimeClampedToIntegers() ) {
+        // The keyframes of a parameter are on frames, as when they are moved, so the new keyframe is on the
+        // nearest frame. (A scale of selected keyframes keeps their fractional times, as decided for 2.6.)
+        xCurve = std::floor(xCurve + 0.5);
+        CurvePtr internalCurve = curve->getInternalCurve();
+        KeyFrame existing;
+        if ( internalCurve && internalCurve->getKeyFrameWithTime(xCurve, &existing) ) {
+            // that frame already has a keyframe: don't replace it (and lose its tangents)
+            return;
+        }
+        if ( internalCurve && (internalCurve->getKeyFramesCount() > 0) ) {
+            // on the curve of the keyframes, even if the click was on the curve of an expression: the new
+            // keyframe belongs to that curve
+            yCurve = curve->evaluate(false, xCurve);
+        } else {
+            // no keyframe yet: the value that the parameter has at that frame (its expression's, if any)
+            try {
+                yCurve = curve->evaluate(true, xCurve);
+            } catch (...) {
+            }
+        }
+    }
+
     Curve::YRange yRange = curve->getCurveYRange();
     if ( (yCurve < yRange.min) || (yCurve > yRange.max) ) {
         QString err =  tr("Out of curve y range ") +
