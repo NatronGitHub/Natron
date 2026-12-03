@@ -26,7 +26,12 @@
 #include "NodeGroup.h"
 
 #include <iostream>
+#include <atomic>
+#include <iterator>
+#include <map>
 #include <set>
+#include <unordered_map>
+#include <vector>
 #include <locale>
 #include <limits>
 #include <algorithm> // min, max
@@ -81,6 +86,11 @@
 
 NATRON_NAMESPACE_ENTER
 
+namespace {
+// the nodes whose script-names the lookups of a name read (see NodeCollection::getNameReadsCount())
+std::atomic<unsigned long long> gNameReads(0);
+}
+
 struct NodeCollectionPrivate
 {
     AppInstanceWPtr app;
@@ -98,6 +108,21 @@ struct NodeCollectionPrivate
     std::list<ViewerWithoutGui> viewersWithoutGui;
     std::map<std::string, NodeGuiSerializationPtr> viewersWithoutGuiData; // by script name
 
+    // The nodes of the collection by script-name, activated or not, to look a name up without reading the name of
+    // every node: that made the creation of a node, which looks its name up several times, linear in the number of
+    // nodes, so that creating n nodes was quadratic (#2215). Kept with nodes, protected by nodesMutex.
+    struct IndexedNode
+    {
+        std::string name;
+        NodesList::iterator it; // in nodes
+    };
+    std::map<const Node*, IndexedNode> indexed;
+    std::unordered_map<std::string, std::vector<const Node*> > nodesByName;
+    // For a base name, a number such that the base name followed by any smaller number from 1 is the name of an
+    // activated node (initNodeName() looks for the smallest free number from there). Forgotten when a name may have
+    // become free: a node renamed, removed or deactivated.
+    std::map<std::string, int> firstNumberMaybeFree;
+
     NodeCollectionPrivate(const AppInstancePtr& app)
         : app(app)
         , graph(0)
@@ -107,6 +132,52 @@ struct NodeCollectionPrivate
     }
 
     NodePtr findNodeInternal(const std::string& name, const std::string& recurseName) const;
+
+    // (nodesMutex locked)
+    void unindex(const Node* node)
+    {
+        std::map<const Node*, IndexedNode>::iterator found = indexed.find(node);
+        if ( found == indexed.end() ) {
+            return;
+        }
+        std::unordered_map<std::string, std::vector<const Node*> >::iterator byName = nodesByName.find(found->second.name);
+        if ( byName != nodesByName.end() ) {
+            byName->second.erase( std::remove(byName->second.begin(), byName->second.end(), node), byName->second.end() );
+            if ( byName->second.empty() ) {
+                nodesByName.erase(byName);
+            }
+        }
+        indexed.erase(found);
+    }
+
+    // (nodesMutex locked) node is in nodes, at it
+    void index(const Node* node,
+               NodesList::iterator it)
+    {
+        unindex(node);
+        IndexedNode& n = indexed[node];
+        n.name = node->getScriptName_mt_safe();
+        n.it = it;
+        nodesByName[n.name].push_back(node);
+    }
+
+    // (nodesMutex locked)
+    bool isUsed(const std::string& name,
+                const Node* except) const
+    {
+        std::unordered_map<std::string, std::vector<const Node*> >::const_iterator found = nodesByName.find(name);
+        if ( found == nodesByName.end() ) {
+            return false;
+        }
+        for (const Node* node : found->second) {
+            gNameReads.fetch_add(1, std::memory_order_relaxed);
+            if ( (node != except) && node->isActivated() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 };
 
 NodeCollection::NodeCollection(const AppInstancePtr& app)
@@ -181,6 +252,7 @@ NodeCollection::addNode(const NodePtr& node)
     {
         QMutexLocker k(&_imp->nodesMutex);
         _imp->nodes.push_back(node);
+        _imp->index( node.get(), std::prev( _imp->nodes.end() ) );
     }
 }
 
@@ -188,12 +260,54 @@ void
 NodeCollection::removeNode(const Node* node)
 {
     QMutexLocker k(&_imp->nodesMutex);
-    for (NodesList::iterator it =_imp->nodes.begin(); it != _imp->nodes.end();++it) {
-        if ( it->get() == node ) {
-            _imp->nodes.erase(it);
-            break;
+    std::map<const Node*, NodeCollectionPrivate::IndexedNode>::iterator found = _imp->indexed.find(node);
+    if ( found == _imp->indexed.end() ) {
+        return;
+    }
+    const NodesList::iterator it = found->second.it;
+    _imp->unindex(node);
+    _imp->firstNumberMaybeFree.clear();
+    _imp->nodes.erase(it); // last: may destroy the node
+}
+
+// static
+unsigned long long
+NodeCollection::getNameReadsCount()
+{
+    return gNameReads.load(std::memory_order_relaxed);
+}
+
+bool
+NodeCollection::isScriptNameUsed(const std::string& name,
+                                 const Node* except) const
+{
+    QMutexLocker k(&_imp->nodesMutex);
+
+    return _imp->isUsed(name, except);
+}
+
+void
+NodeCollection::onNodeScriptNameChanged(const Node* node)
+{
+    QMutexLocker k(&_imp->nodesMutex);
+    std::map<const Node*, NodeCollectionPrivate::IndexedNode>::iterator found = _imp->indexed.find(node);
+
+    if ( found != _imp->indexed.end() ) {
+        const bool hadName = !found->second.name.empty();
+        const NodesList::iterator it = found->second.it;
+        _imp->index(node, it);
+        if (hadName) {
+            _imp->firstNumberMaybeFree.clear(); // the old name is free
         }
     }
+}
+
+void
+NodeCollection::onNodeNameFreed()
+{
+    QMutexLocker k(&_imp->nodesMutex);
+
+    _imp->firstNumberMaybeFree.clear();
 }
 
 NodePtr
@@ -457,6 +571,9 @@ NodeCollection::clearNodesInternal(bool blocking)
 
     {
         QMutexLocker l(&_imp->nodesMutex);
+        _imp->indexed.clear();
+        _imp->nodesByName.clear();
+        _imp->firstNumberMaybeFree.clear();
         _imp->nodes.clear();
         _imp->viewersWithoutGui.clear();
         _imp->viewersWithoutGuiData.clear();
@@ -637,33 +754,27 @@ NodeCollection::checkNodeName(const Node* node,
     }
     if (errorIfExists || !appendDigit) {
         // only this name is checked
-        QMutexLocker l(&_imp->nodesMutex);
-        for (NodesList::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
-            if ( (it->get() != node) && (*it)->isActivated() && ( (*it)->getScriptName_mt_safe() == *nodeName ) ) {
-                throw std::runtime_error( tr("A node with the script-name %1 already exists.").arg( QString::fromUtf8( nodeName->c_str() ) ).toStdString() );
-            }
+        if ( isScriptNameUsed(*nodeName, node) ) {
+            throw std::runtime_error( tr("A node with the script-name %1 already exists.").arg( QString::fromUtf8( nodeName->c_str() ) ).toStdString() );
         }
 
         return;
     }
 
-    // The script-names of the other active nodes, read once: looking each candidate name up in the list of
-    // nodes made the default naming quadratic per node, cubic for a script creating thousands of nodes (#1565)
-    std::set<std::string> usedNames;
-    {
-        QMutexLocker l(&_imp->nodesMutex);
-        for (NodesList::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
-            if ( (it->get() != node) && (*it)->isActivated() ) {
-                usedNames.insert( (*it)->getScriptName_mt_safe() );
-            }
-        }
+    // The smallest free number, from the one after the numbers known to be used: trying every number from 1 made the
+    // default naming quadratic per node, cubic for a script creating thousands of nodes (#1565), then quadratic (#2215)
+    QMutexLocker l(&_imp->nodesMutex);
+    std::map<std::string, int>::iterator hint = _imp->firstNumberMaybeFree.find(cpy);
+    if ( hint != _imp->firstNumberMaybeFree.end() ) {
+        no = hint->second;
+        *nodeName = cpy + std::to_string(no);
     }
-    while ( usedNames.count(*nodeName) ) {
+    while ( _imp->isUsed(*nodeName, node) ) {
         ++no;
-        std::stringstream ss;
-        ss << cpy << no;
-        *nodeName = ss.str();
+        *nodeName = cpy + std::to_string(no);
     }
+    // the numbers below no are used; no itself is not yet (the caller may not give that name)
+    _imp->firstNumberMaybeFree[cpy] = no;
 } // NodeCollection::checkNodeName
 
 void
@@ -891,8 +1002,14 @@ NodeCollectionPrivate::findNodeInternal(const std::string& name,
                                         const std::string& recurseName) const
 {
     QMutexLocker k(&nodesMutex);
+    std::unordered_map<std::string, std::vector<const Node*> >::const_iterator byName = nodesByName.find(name);
 
-    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+    if ( byName == nodesByName.end() ) {
+        return NodePtr();
+    }
+    for (const Node* node : byName->second) {
+        gNameReads.fetch_add(1, std::memory_order_relaxed);
+        const NodesList::const_iterator it = indexed.at(node).it;
         if ( (*it)->isActivated() && (*it)->getScriptName_mt_safe() == name ) {
             if ( !recurseName.empty() ) {
                 NodeGroup* isGrp = (*it)->isEffectGroup();

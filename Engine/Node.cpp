@@ -3163,6 +3163,9 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
         QMutexLocker l(&_imp->activatedMutex);
         _imp->activated = false;
     }
+    if (parentCol) {
+        parentCol->onNodeNameFreed(); // its name may be given to a new node
+    }
 
 
     ///If the node is a group, deactivate all nodes within the group. The nodes already deactivated

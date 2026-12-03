@@ -133,6 +133,29 @@ public:
     void checkNodeName(const Node* node, const std::string& baseName, bool appendDigit, bool errorIfExists, std::string* nodeName);
 
     /**
+     * @brief Whether an activated node of the collection other than except has the script-name name. MT-safe.
+     **/
+    bool isScriptNameUsed(const std::string& name, const Node* except) const;
+
+    /**
+     * @brief The number of nodes whose script-names the lookups of a name (isScriptNameUsed(), getNodeByName()...)
+     * read since the start, in every collection, for the tests that check that creating a node costs the same
+     * whatever the number of nodes.
+     **/
+    static unsigned long long getNameReadsCount();
+
+    /**
+     * @brief The script-name of node, a node of the collection, changed (Node::setNameInternal()). MT-safe.
+     **/
+    void onNodeScriptNameChanged(const Node* node);
+
+    /**
+     * @brief The script-name of a node of the collection may be given to a new node: the node was deactivated
+     * (Node::deactivate(), after notifyNodeDeactivated()). MT-safe.
+     **/
+    void onNodeNameFreed();
+
+    /**
      * @brief Returns true if there is one or more nodes in the collection.
      **/
     bool hasNodes() const;

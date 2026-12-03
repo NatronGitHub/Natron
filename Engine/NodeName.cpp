@@ -51,34 +51,26 @@ void trimNumber(std::string &baseName)
 }
 
 // name if no other active node of group has it, else baseName (name without its "_<number>" suffix) followed by the
-// smallest free suffix from "_2". The names of the other nodes are read once: looking each candidate name up in the
-// nodes of the group made the naming of pasted nodes quadratic per node, cubic for a paste of many copies of a node
-// (#1743, as #1565 for the default names).
+// smallest free suffix from "_2". Each candidate is looked up in the index of the names of the group
+// (NodeCollection::isScriptNameUsed()): reading the names of all the nodes for each node made the naming of pasted or
+// loaded nodes quadratic (#1743, #2215).
 static std::string
 availableScriptName(const NodeCollection& group,
                     const Node* node,
                     const std::string& name)
 {
-    std::set<std::string> usedNames;
-    const NodesList nodes = group.getNodes();
-    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( (it->get() != node) && (*it)->isActivated() ) {
-            usedNames.insert( (*it)->getScriptName_mt_safe() );
-        }
-    }
-    if ( !usedNames.count(name) ) {
+    if ( !group.isScriptNameUsed(name, node) ) {
         return name;
     }
     std::string baseName = name;
     trimNumber(baseName);
-    if ( !usedNames.count(baseName) ) {
+    if ( !group.isScriptNameUsed(baseName, node) ) {
         return baseName;
     }
     for (int no = 2;; ++no) {
-        std::stringstream ss;
-        ss << baseName << '_' << no;
-        if ( !usedNames.count( ss.str() ) ) {
-            return ss.str();
+        const std::string candidate = baseName + '_' + std::to_string(no);
+        if ( !group.isScriptNameUsed(candidate, node) ) {
+            return candidate;
         }
     }
 }
@@ -424,6 +416,9 @@ Node::setNameInternal(const std::string& name,
         if ( _imp->label.empty() ) {
             _imp->label = newName;
         }
+    }
+    if (collection) {
+        collection->onNodeScriptNameChanged(this);
     }
     std::string fullySpecifiedName = getFullyQualifiedName();
 

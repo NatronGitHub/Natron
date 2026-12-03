@@ -186,6 +186,34 @@ TEST(OperationCost, ReadingAParameterIsLinear)
     to->clearExpression(0, true);
 }
 
+// Creating nodes with their default names (Dot1, Dot2...) reads the names of the same number of nodes for each node:
+// looking a name up read the name of every node of the group (to check the name, to find the smallest free number,
+// and to find the node for its Python variable), which made creating n nodes quadratic (#1565, #2215). The names read
+// are counted (NodeCollection::getNameReadsCount()); the time is only printed.
+TEST(OperationCost, CreatingNodesIsLinear)
+{
+    const NatronTest::SmallProjectScope smallProject("OperationCost");
+    const int shortCount = 100;
+    const int longCount = NatronTest::kGrowthSizeRatio * shortCount;
+    const auto namesReadByCreations = [](int count) {
+        NatronTest::NodeScope nodes;
+        const unsigned long long before = NodeCollection::getNameReadsCount();
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        for (int i = 0; i < count; ++i) {
+            EXPECT_TRUE( bool( nodes.create(PLUGINID_NATRON_DOT) ) );
+        }
+        const unsigned long long reads = NodeCollection::getNameReadsCount() - before;
+        std::cerr << "OperationCost: creating " << count << " Dot nodes read " << reads << " names, in "
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() << " ms"
+                  << std::endl;
+
+        return reads;
+    };
+    const unsigned long long shortReads = namesReadByCreations(shortCount);
+    const unsigned long long longReads = namesReadByCreations(longCount);
+    EXPECT_TRUE( NatronTest::growsLinearly(shortReads, longReads) ) << "names read by the node creations";
+}
+
 namespace {
 // The best time (us) of three saves, then of three loads, of a project with length nodes: a generator, then a chain
 // of net.natron.test.Params filters, each with an expression that reads the node above it, then a Group with one
