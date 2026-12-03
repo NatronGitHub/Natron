@@ -111,6 +111,7 @@ ViewerGL::Implementation::Implementation(ViewerGL* this_,
     , userRoI()   // protected by mutex
     , buildUserRoIOnNextPress(false)
     , draggedUserRoI()
+    , draggedUserRoIStart()
     , zoomCtx(0.01, 1024.)   // protected by mutex
     , clipToDisplayWindow(true)   // protected by mutex
     , wipeControlsMutex()

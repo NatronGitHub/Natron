@@ -1,6 +1,6 @@
 # Viewer proxy mode, region of interest and pause (#2316): Ctrl+P and the proxy button turn the proxy mode on and
-# off, Alt+1..Alt+5 and the proxy menu set its level, and the image is still displayed; Alt+W and a drag from its
-# top-left corner draw a region of interest, outside of which the viewer renders nothing, and Shift+W turns it off
+# off, Alt+1..Alt+5 and the proxy menu set its level, and the image is still displayed; Alt+W and a drag from any
+# corner draw a region of interest, outside of which the viewer renders nothing, and Shift+W turns it off
 # and on; P pauses the viewer, which then keeps showing the old image when the input changes, until P again; the
 # pause button does the same.
 import NatronGuiTest
@@ -59,15 +59,21 @@ NatronGuiTest.sendKey("Viewer1", "Ctrl+P")
 wait_idle()
 check(not v.isProxyModeEnabled(), "Ctrl+P did not turn the proxy mode off")
 
-# a region of interest around the centre: outside of it, nothing is rendered
-NatronGuiTest.sendKey("Viewer1", "Alt+W")
-# from its top-left corner to its bottom-right corner (the region only grows rightwards and downwards)
-NatronGuiTest.drag("Viewer1", cx - 100, cy + 100, cx + 100, cy - 100, steps=5)
-wait_idle()
-app.getViewer("Viewer1").renderCurrentFrame(False)
-wait_idle()
-check_red(cx + 50, cy + 30, GREY, "inside the region of interest")
-check_red(cx + 300, cy, 0, "outside the region of interest")
+# a region of interest of 200x200 around the centre, drawn from each of its corners to the opposite one (a drag in
+# any direction draws it): outside of it, nothing is rendered
+for (sx, sy), what in (((-1, 1), "top-left"), ((1, -1), "bottom-right"), ((1, 1), "top-right"),
+                       ((-1, -1), "bottom-left")):
+    NatronGuiTest.sendKey("Viewer1", "Alt+W")
+    NatronGuiTest.drag("Viewer1", cx + sx * 100, cy + sy * 100, cx - sx * 100, cy - sy * 100, steps=5)
+    wait_idle()
+    app.getViewer("Viewer1").renderCurrentFrame(False)
+    wait_idle()
+    # away from the centre handle of the region
+    check_red(cx + 50, cy + 30, GREY, "inside the region of interest drawn from its %s corner" % what)
+    check_red(cx - 50, cy - 30, GREY, "inside the region of interest drawn from its %s corner (2)" % what)
+    for ox, oy in ((300, 0), (-300, 0), (0, 300), (0, -300)):
+        check_red(cx + ox, cy + oy, 0, "outside the region of interest drawn from its %s corner, at (%+d, %+d)"
+                  % (what, ox, oy))
 NatronGuiTest.sendKey("Viewer1", "Shift+W")
 wait_idle()
 check_red(cx + 300, cy, GREY, "with the region of interest turned off")
