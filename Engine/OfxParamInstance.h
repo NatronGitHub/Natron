@@ -888,8 +888,11 @@ private:
  * param, and a loaded project keeps the saved index (KnobChoice::eOptionRestorationIndex).
  * The menus follow the views of the project (OfxParamToKnob::onProjectViewsChanged()): a chosen view keeps its
  * index when it is renamed, and its new index when other views are added or removed. A chosen view that is removed
- * is replaced by the main view (index 0), with a warning. An index that is not a view of the project (e.g. a default
- * of 1 in a single-view project) is read by the plug-in, and shown, as the main view.
+ * is replaced by the main view (index 0), with a warning. A dimension that is animated, driven by an expression or
+ * linked keeps its indices (an alias, a param picked or exported to a group, has its values remapped on the group's
+ * param). An index that is not a view of the project (e.g. a default of 1 in a single-view project) is kept, and read
+ * by the plug-in, and shown, as the main view. A project saved with an Int param of the same name (the fallback on
+ * hosts without view params) loads its value as the view index (Node::loadKnob()).
  **/
 template <class OFXPARAM>
 class OfxViewParamInstance

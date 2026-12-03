@@ -1303,8 +1303,13 @@ Node::loadKnob(const KnobIPtr & knob,
         //if ( knob->getIsPersistent() ) {
         KnobIPtr serializedKnob = (*it)->getKnob();
 
+        // A view param (an OpenFX view chooser or view pair) saved as an Int param of the same name, its fallback
+        // on hosts without view params (e.g. Natron 2.5): the saved value is the view index
+        const bool intIntoViewParam = isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) &&
+                                      dynamic_cast<KnobInt*>( serializedKnob.get() ) && ( serializedKnob->getDimension() == knob->getDimension() );
+
         // A knob might change its type between versions, do not load it
-        if ( knob->typeName() != serializedKnob->typeName() ) {
+        if ( ( knob->typeName() != serializedKnob->typeName() ) && !intIntoViewParam ) {
             continue;
         }
 
@@ -1320,7 +1325,9 @@ Node::loadKnob(const KnobIPtr & knob,
             knob->cloneDefaultValues( serializedKnob.get() );
         }
 
-        if (isChoice) {
+        if (intIntoViewParam) {
+            isChoice->restoreIndices( serializedKnob.get() );
+        } else if (isChoice) {
             const TypeExtraData* extraData = (*it)->getExtraData();
             const ChoiceExtraData* choiceData = dynamic_cast<const ChoiceExtraData*>(extraData);
             assert(choiceData);
