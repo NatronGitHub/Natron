@@ -405,7 +405,10 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
         QObject::connect( _settingsPanel, SIGNAL(maximized()), this, SLOT(onSettingsPanelMaximized()) );
         QObject::connect( _settingsPanel, SIGNAL(colorChanged(QColor)), this, SLOT(onSettingsPanelColorChanged(QColor)) );
 
-        _graph->getGui()->setNodeViewerInterface(thisShared);
+        // a panel created closed shows its viewer interface when it is opened (onSettingsPanelClosed())
+        if ( isSettingsPanelVisible() ) {
+            _graph->getGui()->setNodeViewerInterface(thisShared);
+        }
     }
 
     gui->addNodeGuiToCurveEditor(thisShared);
@@ -1964,8 +1967,12 @@ NodeGui::showGui()
         if (_panelOpenedBeforeDeactivate) {
             setVisibleSettingsPanel(true);
         }
-        NodeGuiPtr thisShared = shared_from_this();
-        _graph->getGui()->setNodeViewerInterface(thisShared);
+        // The viewer interface is shown only with the settings panel: a node whose panel is closed or minimized
+        // would take the place of the one whose panel is open
+        if ( isSettingsPanelVisible() ) {
+            NodeGuiPtr thisShared = shared_from_this();
+            _graph->getGui()->setNodeViewerInterface(thisShared);
+        }
         // Opening the settings panel again above calls beginEditKnobs() (see onSettingsPanelClosed()). A
         // minimized panel was not closed by hideGui(): it is still open, so begin editing again too.
         if ( _settingsPanel && !_settingsPanel->isClosed() ) {
