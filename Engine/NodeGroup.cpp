@@ -34,6 +34,8 @@
 #include <cmath> // fabs, isinf, isnan
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <string>
+#include <unordered_map>
 #include <limits>
 
 #include <QCoreApplication>
@@ -86,6 +88,13 @@ struct NodeCollectionPrivate
     NodeGraphI* graph;
     mutable QMutex nodesMutex;
     NodesList nodes;
+    // The nodes of the list by script-name, protected by nodesMutex: looking a name up in the list made the
+    // creation of n nodes quadratic. A node of the list always has one entry, under the name it had when it was
+    // added or last renamed (onNodeScriptNameChanged()). Several nodes may have the same name if only one is active.
+    std::unordered_multimap<std::string, Node*> nodesByScriptName;
+    // For a base name, a number n such that the names base1 ... base(n-1) are all used by active nodes. Forgotten
+    // whenever a name may become free (a node removed, renamed or deactivated).
+    std::unordered_map<std::string, int> usedNumbersHint;
     // see NodeCollection::addViewerWithoutGui(), protected by nodesMutex
     struct ViewerWithoutGui
     {
@@ -106,6 +115,44 @@ struct NodeCollectionPrivate
     }
 
     NodePtr findNodeInternal(const std::string& name, const std::string& recurseName) const;
+
+    // nodesMutex must be held. The first active node with this script-name, other than \p except.
+    Node* findActiveNodeByScriptName(const std::string& name, const Node* except) const
+    {
+        typedef std::unordered_multimap<std::string, Node*>::const_iterator It;
+        std::pair<It, It> range = nodesByScriptName.equal_range(name);
+        for (It it = range.first; it != range.second; ++it) {
+            if ( (it->second != except) && it->second->isActivated() && (it->second->getScriptName_mt_safe() == name) ) {
+                return it->second;
+            }
+        }
+
+        return nullptr;
+    }
+
+    // nodesMutex must be held
+    bool eraseFromIndex(const Node* node, const std::string& name)
+    {
+        typedef std::unordered_multimap<std::string, Node*>::iterator It;
+        std::pair<It, It> range = nodesByScriptName.equal_range(name);
+        for (It it = range.first; it != range.second; ++it) {
+            if (it->second == node) {
+                nodesByScriptName.erase(it);
+
+                return true;
+            }
+        }
+        // not under this name (it should be): look everywhere
+        for (It it = nodesByScriptName.begin(); it != nodesByScriptName.end(); ++it) {
+            if (it->second == node) {
+                nodesByScriptName.erase(it);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
 };
 
 NodeCollection::NodeCollection(const AppInstancePtr& app)
@@ -180,7 +227,33 @@ NodeCollection::addNode(const NodePtr& node)
     {
         QMutexLocker k(&_imp->nodesMutex);
         _imp->nodes.push_back(node);
+        _imp->nodesByScriptName.insert( std::make_pair( node->getScriptName_mt_safe(), node.get() ) );
     }
+}
+
+void
+NodeCollection::onNodeScriptNameChanged(const Node* node,
+                                        const std::string& oldName,
+                                        const std::string& newName)
+{
+    QMutexLocker k(&_imp->nodesMutex);
+
+    if ( !oldName.empty() ) {
+        // the old name is free
+        _imp->usedNumbersHint.clear();
+    }
+    // a node which is not in the list (yet, or any more) is not in the index either
+    if ( _imp->eraseFromIndex(node, oldName) ) {
+        _imp->nodesByScriptName.insert( std::make_pair( newName, const_cast<Node*>(node) ) );
+    }
+}
+
+void
+NodeCollection::onNodeDeactivated()
+{
+    QMutexLocker k(&_imp->nodesMutex);
+
+    _imp->usedNumbersHint.clear();
 }
 
 void
@@ -193,6 +266,8 @@ NodeCollection::removeNode(const Node* node)
             break;
         }
     }
+    _imp->eraseFromIndex( node, node->getScriptName_mt_safe() );
+    _imp->usedNumbersHint.clear();
 }
 
 NodePtr
@@ -457,6 +532,8 @@ NodeCollection::clearNodesInternal(bool blocking)
     {
         QMutexLocker l(&_imp->nodesMutex);
         _imp->nodes.clear();
+        _imp->nodesByScriptName.clear();
+        _imp->usedNumbersHint.clear();
         _imp->viewersWithoutGui.clear();
         _imp->viewersWithoutGuiData.clear();
     }
@@ -637,32 +714,28 @@ NodeCollection::checkNodeName(const Node* node,
     if (errorIfExists || !appendDigit) {
         // only this name is checked
         QMutexLocker l(&_imp->nodesMutex);
-        for (NodesList::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
-            if ( (it->get() != node) && (*it)->isActivated() && ( (*it)->getScriptName_mt_safe() == *nodeName ) ) {
-                throw std::runtime_error( tr("A node with the script-name %1 already exists.").arg( QString::fromUtf8( nodeName->c_str() ) ).toStdString() );
-            }
+        if ( _imp->findActiveNodeByScriptName(*nodeName, node) ) {
+            throw std::runtime_error( tr("A node with the script-name %1 already exists.").arg( QString::fromUtf8( nodeName->c_str() ) ).toStdString() );
         }
 
         return;
     }
 
-    // The script-names of the other active nodes, read once: looking each candidate name up in the list of
-    // nodes made the default naming quadratic per node, cubic for a script creating thousands of nodes (#1565)
-    std::set<std::string> usedNames;
-    {
-        QMutexLocker l(&_imp->nodesMutex);
-        for (NodesList::iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
-            if ( (it->get() != node) && (*it)->isActivated() ) {
-                usedNames.insert( (*it)->getScriptName_mt_safe() );
-            }
-        }
+    // The first number that no other active node uses with this name. The names are looked up in the index, from
+    // the number where the last search for this name ended: looking each candidate name up in the list of nodes
+    // was quadratic per node (#1565), and starting from 1 each time is still quadratic for a script creating
+    // thousands of nodes.
+    QMutexLocker l(&_imp->nodesMutex);
+    std::unordered_map<std::string, int>::iterator hint = _imp->usedNumbersHint.find(cpy);
+    if ( hint != _imp->usedNumbersHint.end() ) {
+        no = hint->second;
+        *nodeName = cpy + std::to_string(no);
     }
-    while ( usedNames.count(*nodeName) ) {
+    while ( _imp->findActiveNodeByScriptName(*nodeName, node) ) {
         ++no;
-        std::stringstream ss;
-        ss << cpy << no;
-        *nodeName = ss.str();
+        *nodeName = cpy + std::to_string(no);
     }
+    _imp->usedNumbersHint[cpy] = no;
 } // NodeCollection::checkNodeName
 
 void
@@ -889,26 +962,26 @@ NodePtr
 NodeCollectionPrivate::findNodeInternal(const std::string& name,
                                         const std::string& recurseName) const
 {
-    QMutexLocker k(&nodesMutex);
-
-    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( (*it)->isActivated() && (*it)->getScriptName_mt_safe() == name ) {
-            if ( !recurseName.empty() ) {
-                NodeGroup* isGrp = (*it)->isEffectGroup();
-                if (isGrp) {
-                    return isGrp->getNodeByFullySpecifiedName(recurseName);
-                } else {
-                    NodesList children;
-                    (*it)->getChildrenMultiInstance(&children);
-                    for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
-                        if ( (*it2)->isActivated() && (*it2)->getScriptName_mt_safe() == recurseName ) {
-                            return *it2;
-                        }
-                    }
-                }
-            } else {
-                return *it;
-            }
+    NodePtr found;
+    {
+        QMutexLocker k(&nodesMutex);
+        Node* node = findActiveNodeByScriptName(name, nullptr);
+        if (node) {
+            found = node->shared_from_this();
+        }
+    }
+    if ( !found || recurseName.empty() ) {
+        return found;
+    }
+    NodeGroup* isGrp = found->isEffectGroup();
+    if (isGrp) {
+        return isGrp->getNodeByFullySpecifiedName(recurseName);
+    }
+    NodesList children;
+    found->getChildrenMultiInstance(&children);
+    for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
+        if ( (*it2)->isActivated() && (*it2)->getScriptName_mt_safe() == recurseName ) {
+            return *it2;
         }
     }
 

@@ -3149,6 +3149,13 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
         QMutexLocker l(&_imp->activatedMutex);
         _imp->activated = false;
     }
+    {
+        // its script-name is free again
+        NodeCollectionPtr collection = getGroup();
+        if (collection) {
+            collection->onNodeDeactivated();
+        }
+    }
 
 
     ///If the node is a group, deactivate all nodes within the group. The nodes already deactivated

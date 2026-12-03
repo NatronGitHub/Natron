@@ -425,6 +425,9 @@ Node::setNameInternal(const std::string& name,
             _imp->label = newName;
         }
     }
+    if (collection) {
+        collection->onNodeScriptNameChanged(this, oldName, newName);
+    }
     std::string fullySpecifiedName = getFullyQualifiedName();
 
     if (mustSetCacheID) {

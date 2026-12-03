@@ -653,6 +653,11 @@ Node::checkIfConnectingInputIsOk(Node* input) const
     if (!input || input == this) {
         return false;
     }
+    if ( _imp->outputs.empty() && _imp->guiOutputs.empty() ) {
+        // Nothing reads this node, so it is upstream of no node: no need to walk the graph upstream of input,
+        // which made the creation of a chain of n nodes quadratic.
+        return true;
+    }
     bool found;
     input->isNodeUpstream(this, &found);
 

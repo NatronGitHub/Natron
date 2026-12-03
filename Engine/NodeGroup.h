@@ -125,6 +125,13 @@ public:
     void initNodeName(const std::string& pluginLabel, std::string* nodeName);
 
     /**
+     * @brief To be called by a node of this collection when its script-name has changed, and when it is
+     * deactivated: the collection keeps its nodes by script-name.
+     **/
+    void onNodeScriptNameChanged(const Node* node, const std::string& oldName, const std::string& newName);
+    void onNodeDeactivated();
+
+    /**
      * @brief Given the baseName, set in nodeName a possible script-name for the node.
      * @param appendDigit If a node with the same script-name exists, try to add digits at the end until no match is found
      * @param errorIfExists If a node with the same script-name exists, error
