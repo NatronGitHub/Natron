@@ -274,6 +274,8 @@ sign):
 2. In the Transform tab, set **Motion Type** to **Match-Move** and
    **Transform Type** to **CornerPin**, and set the **Reference Frame** to the
    frame where the shape is drawn or the image is placed.
+   The Viewer shows the handles of the transform or of the CornerPin points
+   while the Transform tab of the Tracker's settings panel is the current one.
 3. Check **Disable CornerPin** (called **Disable Transform** when
    **Transform Type** is **Transform**), so that the Viewer shows the input
    unchanged while you edit the CornerPin points.

@@ -345,7 +345,10 @@ The functional tests of the main panels:
   ``test_param_drag_link.py`` (*Ctrl+drag* and *Ctrl+Shift+drag* links), ``test_properties_bin.py``
   (several panels and the buttons of their header);
 - Script Editor: ``test_script_editor.py``;
-- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``.
+- Project: ``test_project_file.py`` (new, open, save, save as, recent files), ``test_preferences_dialog.py``;
+- Viewer, Roto/RotoPaint and Tracker: the tests listed in `Coverage: Viewer, Roto/RotoPaint and Tracker`_ below.
+  They use the helpers of ``natrontest.py`` for the named controls of the viewer: ``find_widget()``,
+  ``click_widget()``, ``choose()`` (an item of a menu button), ``menu_items()`` and ``type_in_field()``.
 
 The NatronGuiTest module
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -507,3 +510,36 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Stop the test and report it as skipped (exit status 77), e.g. when a plug-in it needs is missing.
    It raises the ``NatronGuiTest.Skip`` exception.
+
+Coverage: Viewer, Roto/RotoPaint and Tracker
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These tests drive the viewer with its keys, toolbar buttons, menus and fields, and the mouse, and check the viewer
+state, the project and the displayed pixels (``Tests/gui``):
+
+- ``test_viewer_channels``: R, G, B, A, Y, M, Shift+R/G/B/A, the channels menu and the alpha channel menu.
+- ``test_viewer_zoom_pan``: + and -, Ctrl+1, the zoom menu, the wheel zoom around the pointer, the middle-button
+  pan, F and Fit.
+- ``test_viewer_gain_gamma``: the gain and gamma fields and toggle buttons, Up in a field, the display curve menu.
+- ``test_viewer_wipe``: the A and B menus, the number keys, W, the compositing menu, the wipe centre drag, Shift+F.
+- ``test_viewer_proxy_roi_pause``: the proxy mode (Ctrl+P, its button, Alt+1 to Alt+5, its menu), the region of
+  interest (Alt+W and a drag from each corner, Shift+W), the pause (P and its button).
+- ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
+  Ctrl+Shift+drag colour picking.
+- ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
+  playback in and out points, playback forward and backward (L, J) and stop (K).
+- ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
+- ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
+- ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
+  and the rectangle, each with undo and redo, and the rendered shapes.
+- ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove and Cusp Points tools, with
+  undo and redo.
+- ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
+  redo.
+- ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
+- ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
+  user edit for ``onParamChanged``.
+
+Not covered yet: the Return key (it swaps A and B only while the viewer has the keyboard focus, which synthetic
+events don't give), the layer menu, Full frame; the Roto feather, the Ctrl and Shift modifiers of the ellipse and
+rectangle tools, shape keyframes; the RotoPaint clone brush.
