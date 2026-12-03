@@ -597,3 +597,20 @@ state, the project and the displayed pixels (``Tests/gui``):
 Not covered yet: the Return key (it swaps A and B only while the viewer has the keyboard focus, which synthetic
 events don't give), the layer menu, Full frame; the Roto feather, the Ctrl and Shift modifiers of the ellipse and
 rectangle tools, shape keyframes; the RotoPaint clone brush.
+
+Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The functional tests of the animation panels, in ``Tests/gui/``, and what they drive (the suite grows panel by
+panel; the ``*_regressions.py`` files hold the regression tests of fixed bugs, one check per bug):
+
+- Curve Editor: ``test_curve_editor_keys.py`` (rows, Frame All, selecting, moving, scaling, deleting and adding
+  keyframes), ``test_curve_editor_interpolation.py`` (the interpolation keys and menu, the derivatives),
+  ``test_curve_editor_curves.py`` (the shown curves, copy and paste, expressions as curves and the expression
+  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop); ``test_curve_editor_regressions.py``.
+- Dope Sheet: ``test_dope_sheet_keys.py`` (rows, moving, scaling, deleting, copying and adding keyframes, the
+  interpolation keys), ``test_dope_sheet_clips.py`` (the clips of Read, TimeOffset, FrameRange and Retime nodes),
+  ``test_dope_sheet_sync.py`` (with the Curve Editor and the timeline); ``test_dope_sheet_regressions.py``.
+- Timeline: ``test_timeline.py`` (the current frame, the playback range and its in and out points, the
+  cached-frames line).
+- The undo stacks of the panels: ``test_undo_stack.py``.
