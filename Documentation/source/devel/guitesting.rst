@@ -528,7 +528,8 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_color_picker``: the info bar (bounding box, pointer position and colour), Ctrl+click and
   Ctrl+Shift+drag colour picking.
 - ``test_viewer_frame_stepping``: the frame, increment and keyframe keys and buttons, the current frame field, the
-  playback in and out points, playback forward and backward (L, J) and stop (K).
+  playback in and out points, playback forward and backward (L, J) and stop (K), the frames it shows, its loop at
+  the in and out points and the Bounce mode.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
