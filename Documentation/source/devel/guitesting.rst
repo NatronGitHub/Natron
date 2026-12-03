@@ -117,9 +117,9 @@ Tips
   (``QTimer.singleShot()``), as in the example above, rather than with such loops.
 - In the GUI, the output of the script (``print``) goes to the Script Editor. To see it in the
   terminal, write to ``sys.__stderr__``.
-- With some OpenFX plug-ins, Natron may crash at exit, after the projects were closed, which
-  changes the exit status (see `issue #1253 <https://github.com/NatronGitHub/Natron/issues/1253>`_).
-  To be safe, also write the result of the test to a file before calling
+- A crash at exit, after the projects were closed, changes the exit status (139 for a
+  segmentation fault): run the test under a debugger to get the backtrace, or also write the
+  result of the test to a file before calling
   :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>`.
 - :meth:`natron.quit()<NatronEngine.PyCoreApplication.quit>` also works with
   *NatronRenderer*, e.g. to make a rendering script exit with an error status.
@@ -265,7 +265,9 @@ The test mode does not isolate everything:
 In debug builds only, ``Natron`` and ``NatronRenderer`` trap floating point exceptions (e.g. a division
 by zero). With the environment variable ``NATRON_NO_FP_TRAPS`` set to ``1``,
 they don't, in any thread, and print a warning at startup. The test mode sets it for its child
-processes, and the *GuiSmokeTest* and *RendererQuitTest* set it (#1537).
+processes, and so do the Python test drivers (``natron_env()`` in ``Tests/gui/natronrunner.py``),
+except for a few checks that pass the caller's value through (e.g. the prompt check of
+*RendererQuitTest*).
 
 A test script runs from the event loop, once the main window is shown: it needs no timer, and
 Natron quits when the script returns, as with

@@ -91,7 +91,7 @@ Member functions description
     tracked, all the tracks are lost, or :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>`
     stops it. A :meth:`stopTracking()<NatronEngine.Tracker.stopTracking>` right after
     :meth:`startTracking()<NatronEngine.Tracker.startTracking>`, before the tracking thread has
-    started, does not stop it yet (`issue #2239 <https://github.com/NatronGitHub/Natron/issues/2239>`_).
+    started, does not stop it yet: the tracking runs to its end.
     When the node computes a transform from the tracks (its *Motion Type* is not *None*), the
     solve runs on the main thread after the tracking: process the events, e.g. with
     :meth:`app.waitForRenders()<NatronEngine.App.waitForRenders>`, to get its result::

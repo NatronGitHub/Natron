@@ -112,7 +112,6 @@ Notes:
 
 .. warning::
 
-   Up to Natron 2.5 (see `issue #1255
-   <https://github.com/NatronGitHub/Natron/issues/1255>`_), ``startTracking`` with
+   Up to Natron 2.5, ``startTracking`` with
    ``forward=False`` does not track anything. To track backward with these versions, use the
    *Track Backward* button of the Tracker node.
