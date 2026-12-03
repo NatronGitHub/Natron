@@ -773,14 +773,15 @@ public:
     /**
      * @brief Returns the value held by the parameter. If it is animated, getValueAtTime
      * will be called instead at the current's timeline position.
+     * A choice parameter has one dimension, except the view pair of an OpenFX plug-in, which has two (one menu each).
      **/
-    int getValue() const;
+    int getValue(int dimension = 0) const;
 
     /**
      * @brief Set the value held by the parameter. If it is animated
      * this function will either add a new keyframe or modify a keyframe already existing at the current time.
      **/
-    void setValue(int value);
+    void setValue(int value, int dimension = 0);
 
     void setValue(const QString& label);
 
@@ -789,17 +790,17 @@ public:
      * 2 keyframes surrounding the given time. If time is exactly one keyframe then the value of the keyframe is returned.
      * If this parameter is not animated for the given dimension, then this function returns the same as getValue(int)
      **/
-    int getValueAtTime(double time) const;
+    int getValueAtTime(double time, int dimension = 0) const;
 
     /**
      * @brief Set a new keyframe on the parameter at the given time. If a keyframe already exists, it will modify it.
      **/
-    void setValueAtTime(int value, double time);
+    void setValueAtTime(int value, double time, int dimension = 0);
 
     /**
      * @brief Set the default value for the given dimension
      **/
-    void setDefaultValue(int value);
+    void setDefaultValue(int value, int dimension = 0);
 
     /**
      * @brief Set the default value from an existing entry. If it does not match (without case sensitivity) an existing entry, nothing is done.
@@ -809,7 +810,7 @@ public:
     /**
      * @brief Return the default value for the given dimension
      **/
-    int getDefaultValue() const;
+    int getDefaultValue(int dimension = 0) const;
 
     /**
      * @brief Restores the default value for the given dimension

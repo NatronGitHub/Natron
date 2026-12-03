@@ -2196,6 +2196,10 @@ exportKnobValues(int indentLevel,
                         QString vStr = v ? QString::fromUtf8("True") : QString::fromUtf8("False");
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + vStr + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() )  + QLatin1Char(')') );
+                    } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                        // a view param: the view index, in each dimension of a view pair
+                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_INT( (int)it3->getValue() ) + QString::fromUtf8(", ")
+                                                                + NUM_TIME( it3->getTime() ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                     } else if (isChoice) {
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_INT( (int)it3->getValue() ) + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() ) + QLatin1Char(')') );
@@ -2235,7 +2239,10 @@ exportKnobValues(int indentLevel,
             // whose options may change (eOptionRestorationExactIDOrDefault) (#2010). A user parameter is created with
             // its default (exportUserKnob()).
             if ( hasValue && !knob->isUserKnob() && knobHelper && knobHelper->hasDefaultValueChanged(i) && !isGrp && !dynamic_cast<KnobBytes*>(isStr) ) {
-                if (isChoice) {
+                if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                    // a view param: the view index, as the .ntp file saves it
+                    writeParamLine( QString::fromUtf8("param.setDefaultValue(") + NUM_INT( isChoice->getDefaultValue(i) ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
+                } else if (isChoice) {
                     if (isChoice->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
                         // by the ID of its option, which doesn't depend on the order of the options (e.g. the formats
                         // of the project), as the value (param.set())
@@ -2283,6 +2290,9 @@ exportKnobValues(int indentLevel,
                 } else if (isDouble) {
                     double v = isDouble->getValue(i, ViewIdx(0), true);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_VALUE(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) ) {
+                    // a view param: the view index (KnobChoice::eOptionRestorationIndex), in each dimension of a view pair
+                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 } else if (isChoice) {
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC( isChoice->getActiveEntry().id ) + QString::fromUtf8(")") );
                 } else if (isInt) {

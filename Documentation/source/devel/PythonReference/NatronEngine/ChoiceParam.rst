@@ -18,21 +18,21 @@ Functions
 - def :meth:`addOption<NatronEngine.ChoiceParam.addOption>` (option, help)
 - def :meth:`get<NatronEngine.ChoiceParam.get>` ()
 - def :meth:`get<NatronEngine.ChoiceParam.get>` (frame)
-- def :meth:`getDefaultValue<NatronEngine.ChoiceParam.getDefaultValue>` ()
+- def :meth:`getDefaultValue<NatronEngine.ChoiceParam.getDefaultValue>` ([dimension=0])
 - def :meth:`getOption<NatronEngine.ChoiceParam.getOption>` (index)
 - def :meth:`getNumOptions<NatronEngine.ChoiceParam.getNumOptions>` ()
 - def :meth:`getOptions<NatronEngine.ChoiceParam.getOptions>` ()
-- def :meth:`getValue<NatronEngine.ChoiceParam.getValue>` ()
-- def :meth:`getValueAtTime<NatronEngine.ChoiceParam.getValueAtTime>` (time)
+- def :meth:`getValue<NatronEngine.ChoiceParam.getValue>` ([dimension=0])
+- def :meth:`getValueAtTime<NatronEngine.ChoiceParam.getValueAtTime>` (time[, dimension=0])
 - def :meth:`restoreDefaultValue<NatronEngine.ChoiceParam.restoreDefaultValue>` ()
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x, frame)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (label)
-- def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (value)
+- def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (value[, dimension=0])
 - def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (label)
 - def :meth:`setOptions<NatronEngine.ChoiceParam.setOptions>` (options)
-- def :meth:`setValue<NatronEngine.ChoiceParam.setValue>` (value)
-- def :meth:`setValueAtTime<NatronEngine.ChoiceParam.setValueAtTime>` (value, time)
+- def :meth:`setValue<NatronEngine.ChoiceParam.setValue>` (value[, dimension=0])
+- def :meth:`setValueAtTime<NatronEngine.ChoiceParam.setValueAtTime>` (value, time[, dimension=0])
 
 .. _choice.details:
 
@@ -48,6 +48,15 @@ You can also set them all at once using the :func:`setOptions(options)<NatronEng
 
 The value held internally is a 0-based index corresponding to an entry of the menu.
 the choice parameter behaves much like an :doc:`IntParam`.
+
+.. _choice.views:
+
+The view parameters of OpenFX plug-ins (the view chooser and view pair parameters of the Nuke OpenFX extension)
+are choice parameters whose options are the views of the project, and whose value is the index of a view.
+A view chooser has one dimension, a view pair two, one menu each: pass the *dimension* to the functions that take
+one. The options follow the views of the project (Project Settings, Views): a chosen view keeps its index when it is
+renamed, and gets its new index when other views are added, removed or reordered; a chosen view that is removed is
+replaced by the main view (the first one). An index that is not a view of the project is read as the main view.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -86,12 +95,13 @@ Get the value of the parameter at the current timeline's time.
 
 
 
-.. method:: ChoiceParam.getDefaultValue()
+.. method:: ChoiceParam.getDefaultValue([dimension=0])
 
 
+    :param dimension: :class:`int`
     :rtype: :class:`int`
 
-Get the default value for this parameter.
+Get the default value for this parameter, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
 
 
@@ -118,23 +128,25 @@ Returns the number of menu entries.
 
 Returns a sequence of string with all menu entries from top to bottom.
 
-.. method:: ChoiceParam.getValue()
+.. method:: ChoiceParam.getValue([dimension=0])
 
 
+    :param dimension: :class:`int`
     :rtype: :class:`int`
 
-Same as :func:`get()<NatronEngine.ChoiceParam.get>`
+Same as :func:`get()<NatronEngine.ChoiceParam.get>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
 
 
 
-.. method:: ChoiceParam.getValueAtTime(time)
+.. method:: ChoiceParam.getValueAtTime(time[, dimension=0])
 
 
     :param time: :class:`float`
-    :rtype: :class:`float`
+    :param dimension: :class:`int`
+    :rtype: :class:`int`
 
-Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`
+Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
 
 
@@ -191,13 +203,14 @@ case included; a label or a string that is not an option leaves the value unchan
    StrChoice parameters match their option strings exactly.
 
 
-.. method:: ChoiceParam.setDefaultValue(value)
+.. method:: ChoiceParam.setDefaultValue(value[, dimension=0])
 
 
     :param value: :class:`int`
+    :param dimension: :class:`int`
 
 
-Set the default *value* for this parameter.
+Set the default *value* for this parameter, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
 .. method:: ChoiceParam.setDefaultValue(label)
     :noindex:
@@ -225,21 +238,23 @@ or a pair of another length or type, raises :class:`TypeError`.
 
 
 
-.. method:: ChoiceParam.setValue(value)
+.. method:: ChoiceParam.setValue(value[, dimension=0])
 
 
     :param value: :class:`int`
+    :param dimension: :class:`int`
 
-Same as :func:`set<NatronEngine.ChoiceParam.setValue>`
+Same as :func:`set<NatronEngine.ChoiceParam.setValue>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
 
 
 
-.. method:: ChoiceParam.setValueAtTime(value, time)
+.. method:: ChoiceParam.setValueAtTime(value, time[, dimension=0])
 
 
     :param value: :class:`int`
     :param time: :class:`int`
+    :param dimension: :class:`int`
 
 Same as :func:`set(time)<NatronEngine.ChoiceParam.set`
 
