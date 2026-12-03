@@ -110,8 +110,6 @@ public:
 
 public Q_SLOTS:
 
-    void onCurrentIndexChanged(int i);
-
     void onEntriesPopulated();
 
     void onEntryAppended();
@@ -134,10 +132,14 @@ private:
     virtual void updateToolTip() OVERRIDE FINAL;
     virtual void reflectModificationsState() OVERRIDE FINAL;
 
+    // the user chose the menu item i of the menu of the dimension
+    void onCurrentIndexChanged(int dimension, int i);
+
     // the index of the menu item that shows the entry entryIndex of the knob, -1 if there is none
     int menuIndexOfEntry(int entryIndex) const;
 
-    KnobComboBox *_comboBox;
+    // one menu per dimension (two for a view pair, OfxViewPairInstance), with the same items
+    std::vector<KnobComboBox*> _comboBoxes;
     KnobChoiceWPtr _knob;
     // the entry index of the knob shown by each menu item (KnobChoice::getDisplayOrder_mt_safe()): the
     // menu shows the entries in their display order, the knob value is still the entry index. Cascading
