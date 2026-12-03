@@ -969,15 +969,12 @@ DopeSheet::pasteKeys(bool relative)
 }
 
 void
-DopeSheet::pasteKeys(const std::vector<DopeSheetKey>& keys, bool relative, bool setValuesFromDestination)
+DopeSheet::pasteKeys(const std::vector<DopeSheetKey>& keys,
+                     const std::list<DSKnobPtr>& dstKnobs,
+                     bool relative,
+                     bool setValuesFromDestination)
 {
-    if ( !keys.empty() ) {
-        std::list<DSKnobPtr> dstKnobs;
-        _imp->editor->getHierarchyView()->getSelectedDSKnobs(&dstKnobs);
-        if (dstKnobs.empty()) {
-            Dialogs::warningDialog(tr("Paste").toStdString(), tr("You must select at least one parameter dimension on the left to perform this action").toStdString());
-            return;
-        }
+    if ( !keys.empty() && !dstKnobs.empty() ) {
         if (!setValuesFromDestination) {
             warnAboutStringKeysMismatch(keys, dstKnobs);
         }
