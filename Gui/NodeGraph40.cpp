@@ -470,6 +470,12 @@ NodeGraph::centerOnAllNodes()
             }
         }
     }
+    if (xmin > xmax) {
+        // no visible node (an empty graph: after a project reset, Frame All Nodes, an empty group opened): the
+        // bounding box would be (INT_MAX, INT_MAX) to (INT_MIN, INT_MIN), and moveRootInternal() would move the
+        // root, and the nodes created next, by about -2^31 (the navigator then rendered a huge image of the scene)
+        return;
+    }
     // Move the scene so that topleft of the viewing area is at 0,0, and avoid issues
     // when topleft has negative coords.
     moveRootInternal(-xmin, -ymin);
