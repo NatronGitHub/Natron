@@ -65,6 +65,30 @@ def panel_shown(node):
                             and w.objectName() == node.getScriptName() and w.isVisible())) == 1
 
 
+def dope_sheet_names():
+    """The names that the Dope Sheet lists (its nodes and their parameters)."""
+    names = []
+    for view in find_widgets(lambda w: w.metaObject().className() == "Natron::HierarchyView"):
+        items = [view.topLevelItem(i) for i in range(view.topLevelItemCount())]
+        while items:
+            item = items.pop()
+            names.append(item.text(0))
+            items += [item.child(i) for i in range(item.childCount())]
+    return names
+
+
+# Return on a Dot, which has no settings panel, opens nothing, and the Dope Sheet does not list the Dot: when it
+# had a parameter that can be animated, the Dope Sheet listed it, and read the parameters of its missing panel
+# (an assertion failed in the builds with assertions)
+check(a.getPluginID() == DOT, "A is not a Dot: %s" % a.getPluginID())
+a.createDoubleParam("amount", "Amount")
+app.clearSelection()
+app.selectNode(a, True)
+NatronGuiTest.sendKey("NodeGraph", "Return")
+wait_idle()
+check(not panel_shown(a), "Return opened a settings panel for the Dot")
+check(a.getLabel() not in dope_sheet_names(), "the Dope Sheet lists the Dot: %r" % dope_sheet_names())
+
 gen = app.createNode(GENERATOR)  # a Dot has no settings panel
 gen.setPosition(800, 0)
 wait_idle()
