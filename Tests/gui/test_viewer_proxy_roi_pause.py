@@ -1,8 +1,8 @@
 # Viewer proxy mode, region of interest and pause (#2316): Ctrl+P and the proxy button turn the proxy mode on and
 # off, Alt+1..Alt+5 and the proxy menu set its level, and the image is still displayed; Alt+W and a drag from any
-# corner draw a region of interest, outside of which the viewer renders nothing, and Shift+W turns it off
-# and on; P pauses the viewer, which then keeps showing the old image when the input changes, until P again; the
-# pause button does the same.
+# corner draw a region of interest, whose edges then follow the pointer, outside of which the viewer renders
+# nothing, and Shift+W turns it off and on; P pauses the viewer, which then keeps showing the old image when the
+# input changes, until P again; the pause button does the same.
 import NatronGuiTest
 from natrontest import *
 
@@ -74,6 +74,22 @@ for (sx, sy), what in (((-1, 1), "top-left"), ((1, -1), "bottom-right"), ((1, 1)
     for ox, oy in ((300, 0), (-300, 0), (0, 300), (0, -300)):
         check_red(cx + ox, cy + oy, 0, "outside the region of interest drawn from its %s corner, at (%+d, %+d)"
                   % (what, ox, oy))
+# an edge of the region follows the pointer: dragged past the opposite edge, it stops there, and when the pointer
+# comes back, the edge is under it again (the right edge, from x = cx + 100, to cx - 200, then to cx + 150)
+NatronGuiTest.penEvent("Viewer1", "move", cx + 100, cy + 40, "none")
+NatronGuiTest.penEvent("Viewer1", "press", cx + 100, cy + 40, "left")
+for i in range(1, 7):
+    NatronGuiTest.penEvent("Viewer1", "move", cx + 100 - 50 * i, cy + 40, "none")
+for i in range(1, 8):
+    NatronGuiTest.penEvent("Viewer1", "move", cx - 200 + 50 * i, cy + 40, "none")
+NatronGuiTest.penEvent("Viewer1", "release", cx + 150, cy + 40, "left")
+wait_idle()
+app.getViewer("Viewer1").renderCurrentFrame(False)
+wait_idle()
+check_red(cx + 125, cy - 30, GREY, "inside the region whose right edge was dragged to cx + 150")
+check_red(cx + 185, cy - 30, 0, "right of the region whose right edge was dragged to cx + 150")
+check_red(cx - 125, cy - 30, 0, "left of the region whose right edge was dragged")
+
 NatronGuiTest.sendKey("Viewer1", "Shift+W")
 wait_idle()
 check_red(cx + 300, cy, GREY, "with the region of interest turned off")
