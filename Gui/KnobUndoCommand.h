@@ -483,6 +483,41 @@ private:
     int _dimension;
 };
 
+// Unlink, or Remove Alias link (the right-click menu of a linked parameter or of an alias): its undo links the
+// dimensions to their masters again, or makes the parameter an alias again
+class UnlinkKnobsCommand
+    : public QUndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(UnlinkKnobsCommand)
+
+public:
+
+    UnlinkKnobsCommand(const KnobGuiPtr& knob,
+                       int dimension, // -1: all the dimensions
+                       QUndoCommand *parent = 0);
+    // Remove alias link, from the menu of the master: the alias is another parameter
+    explicit UnlinkKnobsCommand(const KnobIPtr& alias,
+                                QUndoCommand *parent = 0);
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+private:
+
+    struct Link
+    {
+        int dimension;
+        KnobIWPtr master;
+        int masterDimension;
+    };
+
+    void setAlias(const KnobIPtr& alias);
+
+    KnobGuiWPtr _knob;
+    KnobIWPtr _alias; // for Remove Alias link: the alias, and what it is an alias of
+    KnobIWPtr _aliasMaster;
+    std::vector<Link> _links;
+};
+
 NATRON_NAMESPACE_EXIT
 
 #endif // NATRON_GUI_KNOBUNDOCOMMAND_H

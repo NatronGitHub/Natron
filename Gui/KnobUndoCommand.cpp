@@ -884,4 +884,99 @@ SetExpressionCommand::redo()
     knob->evaluateValueChange(_dimension == -1 ? 0 : _dimension, knob->getCurrentTime(), ViewIdx(0), eValueChangedReasonNatronGuiEdited);
 }
 
+UnlinkKnobsCommand::UnlinkKnobsCommand(const KnobGuiPtr& knob,
+                                       int dimension,
+                                       QUndoCommand *parent)
+    : QUndoCommand(parent)
+    , _knob(knob)
+    , _alias()
+    , _aliasMaster()
+    , _links()
+{
+    KnobIPtr internalKnob = knob->getKnob();
+    if ( internalKnob->getAliasMaster() ) {
+        setAlias(internalKnob);
+
+        return;
+    }
+    const QString label = QString::fromUtf8( internalKnob->getLabel().c_str() );
+    for (int i = 0; i < internalKnob->getDimension(); ++i) {
+        if ( (dimension == -1) || (i == dimension) ) {
+            const std::pair<int, KnobIPtr> master = internalKnob->getMaster(i);
+            if (master.second) {
+                Link l = { i, master.second, master.first };
+                _links.push_back(l);
+            }
+        }
+    }
+    setText( tr("Unlink %1").arg(label) );
+}
+
+UnlinkKnobsCommand::UnlinkKnobsCommand(const KnobIPtr& alias,
+                                       QUndoCommand *parent)
+    : QUndoCommand(parent)
+    , _knob()
+    , _alias()
+    , _aliasMaster()
+    , _links()
+{
+    setAlias(alias);
+}
+
+void
+UnlinkKnobsCommand::setAlias(const KnobIPtr& alias)
+{
+    _alias = alias;
+    _aliasMaster = alias->getAliasMaster();
+    setText( tr("Remove Alias link of %1").arg( QString::fromUtf8( alias->getLabel().c_str() ) ) );
+}
+
+void
+UnlinkKnobsCommand::undo()
+{
+    KnobIPtr alias = _alias.lock();
+    KnobIPtr aliasMaster = _aliasMaster.lock();
+    if (alias && aliasMaster) {
+        alias->setKnobAsAliasOfThis(aliasMaster, true);
+
+        return;
+    }
+    KnobGuiPtr knobUI = _knob.lock();
+    if (!knobUI) {
+        return;
+    }
+    KnobIPtr knob = knobUI->getKnob();
+    knob->beginChanges();
+    for (std::vector<Link>::const_iterator it = _links.begin(); it != _links.end(); ++it) {
+        KnobIPtr master = it->master.lock();
+        if (master) {
+            knob->slaveTo(it->dimension, master, it->masterDimension); // also tells the GUI (knobSlaved)
+        }
+    }
+    knob->endChanges();
+}
+
+void
+UnlinkKnobsCommand::redo()
+{
+    KnobIPtr alias = _alias.lock();
+    KnobIPtr aliasMaster = _aliasMaster.lock();
+    if (alias && aliasMaster) {
+        alias->setKnobAsAliasOfThis(aliasMaster, false);
+
+        return;
+    }
+    KnobGuiPtr knobUI = _knob.lock();
+    if (!knobUI) {
+        return;
+    }
+    KnobIPtr knob = knobUI->getKnob();
+    knob->beginChanges();
+    for (std::vector<Link>::const_iterator it = _links.begin(); it != _links.end(); ++it) {
+        knob->onKnobUnSlaved(it->dimension); // keeps the value it had from its master
+        knobUI->onKnobSlavedChanged(it->dimension, false);
+    }
+    knob->endChanges();
+}
+
 NATRON_NAMESPACE_EXIT
