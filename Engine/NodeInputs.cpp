@@ -2149,6 +2149,7 @@ InspectorNode::refreshActiveInputs(int inputNbChanged,
 {
     assert( QThread::currentThread() == qApp->thread() );
     NodePtr inputNode = getRealInput(inputNbChanged);
+    bool showsInputAsB = false;
     {
         QMutexLocker l(&_activeInputsMutex);
         if (!inputNode) {
@@ -2160,23 +2161,23 @@ InspectorNode::refreshActiveInputs(int inputNbChanged,
             }
         } else {
             if ( !isASide && (_activeInputs[0] != -1) ) {
-                ViewerInstance* isViewer = isEffectViewer();
-                if (isViewer) {
-                    OpenGLViewerI* viewerUI = isViewer->getUiContext();
-                    if (viewerUI) {
-                        ViewerCompositingOperatorEnum op = viewerUI->getCompositingOperator();
-                        if (op == eViewerCompositingOperatorNone) {
-                            viewerUI->setCompositingOperator(eViewerCompositingOperatorWipeUnder);
-                        }
-                    }
-                }
                 _activeInputs[1] = inputNbChanged;
+                showsInputAsB = true;
             } else {
                 _activeInputs[0] = inputNbChanged;
                 if (_activeInputs[1] == -1) {
                     _activeInputs[1] = inputNbChanged;
                 }
             }
+        }
+    }
+    if (showsInputAsB) {
+        // a B input is shown with a wipe. Not under _activeInputsMutex: setting the operator shows the B info bar,
+        // which can resize and repaint the viewer at once, and the repaint reads the active inputs.
+        ViewerInstance* isViewer = isEffectViewer();
+        OpenGLViewerI* viewerUI = isViewer ? isViewer->getUiContext() : 0;
+        if ( viewerUI && (viewerUI->getCompositingOperator() == eViewerCompositingOperatorNone) ) {
+            viewerUI->setCompositingOperator(eViewerCompositingOperatorWipeUnder);
         }
     }
     Q_EMIT activeInputsChanged();
