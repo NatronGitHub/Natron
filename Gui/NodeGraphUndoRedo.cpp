@@ -74,6 +74,8 @@ MoveMultipleNodesCommand::MoveMultipleNodesCommand(const NodesGuiList & nodes,
     , _dy(dy)
 {
     assert( !nodes.empty() );
+    // the text of Edit > Undo and of App.getUndoHistory() from the push on, not from the first undo
+    setText( tr("Move node(s)") );
 }
 
 void
@@ -84,7 +86,6 @@ MoveMultipleNodesCommand::move(double dx,
         QPointF pos = (*it)->getPos_mt_safe();
         (*it)->setPosition(pos.x() + dx, pos.y() + dy);
     }
-    setText( tr("Move node(s)") );
 }
 
 void
@@ -114,6 +115,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         _nodes.push_back(*it);
     }
+    setText( tr("Add node(s)") );
 }
 
 AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
@@ -126,6 +128,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
     , _isUndone(false)
 {
     _nodes.push_back(node);
+    setText( tr("Add node") );
 }
 
 AddMultipleNodesCommand::~AddMultipleNodesCommand()
@@ -138,7 +141,6 @@ AddMultipleNodesCommand::~AddMultipleNodesCommand()
             }
         }
     }
-    setText( tr("Add node") );
 }
 
 void
