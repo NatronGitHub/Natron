@@ -533,7 +533,7 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
 - ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
   and the rectangle, each with undo and redo, and the rendered shapes.
-- ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove and Cusp Points tools, with
+- ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove, Cusp and Smooth Points tools, with
   undo and redo.
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
