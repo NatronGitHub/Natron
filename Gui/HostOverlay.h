@@ -28,6 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <list>
+#include <string>
+
 #include "Global/GlobalDefines.h"
 
 #include "Engine/OfxOverlayInteract.h"
@@ -156,6 +159,12 @@ public:
     void draw(double time,
               const RenderScale& renderScale,
               ViewIdx view);
+
+    // In test mode, the handles that draw() drew since clearDrawnParams(), in drawing order: the script name of the
+    // parameter of each (the position, translate or from1 parameter), for NatronGuiTest.getOverlayInfo()
+    void clearDrawnParams();
+    void recordDrawnParam(const KnobIPtr& knob);
+    const std::list<std::string>& getDrawnParams() const;
 
 
     bool penMotion(double time,

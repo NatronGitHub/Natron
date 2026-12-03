@@ -39,6 +39,9 @@
 #include "Gui/PanelWidget.h"
 #include "Gui/GuiFwd.h"
 
+#include <list>
+#include <string>
+
 #include <QSize>
 
 NATRON_NAMESPACE_ENTER
@@ -84,6 +87,21 @@ public:
      **/
     /*All the overlay methods are forwarding calls to the default node instance*/
     void drawOverlays(double time, const RenderScale & renderScale) const;
+
+    /// An overlay that drawOverlays() drew at the last redraw of the viewer, recorded in test mode only
+    /// (NatronGuiTest.getOverlayInfo())
+    struct DrawnOverlay
+    {
+        std::string node; // the fully qualified name of the node
+        std::string kind; // "ofx" (a node that is an OpenFX effect), "node" (another node's overlay) or "host" (a handle drawn by Natron)
+        std::string param; // the parameter of a "host" handle, else empty
+    };
+
+    /// The overlays drawn at the last redraw, in drawing order (test mode only)
+    const std::list<DrawnOverlay>& getDrawnOverlays() const;
+
+    /// Called at each redraw of the viewer, before drawOverlays() (which is not called when the overlays are hidden)
+    void clearDrawnOverlays();
 
     bool notifyOverlaysPenDown(const RenderScale & renderScale, PenType pen, const QPointF & viewportPos, const QPointF & pos, double pressure, double timestamp, KeyboardModifiers modifiers);
 
@@ -465,6 +483,9 @@ public Q_SLOTS:
     void toggleTripleSync(bool toggled);
 
 private:
+
+    ///appends the overlays that drawOverlays() drew for node to getDrawnOverlays()
+    void recordDrawnOverlays(const NodePtr& node, const NodeGuiPtr& nodeUi) const;
 
     ///the name of a viewer input in the A/B menus: the name of the node, or of the first non-Dot node upstream of a Dot,
     ///made unique among the inputs

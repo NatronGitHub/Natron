@@ -44,6 +44,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
+#include "Engine/OfxEffectInstance.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -56,6 +57,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h" // isKeybind
 #include "Gui/GuiAppInstance.h"
+#include "Gui/HostOverlay.h"
 #include "Gui/KnobUndoCommand.h" // MultipleKnobEditsUndoCommand::beginOverlayGesture()
 #include "Gui/NodeGui.h"
 #include "Gui/QtEnumConvert.h"
@@ -156,7 +158,14 @@ ViewerTab::drawOverlays(double time,
             EffectInstancePtr effect = (*it)->getEffectInstance();
             assert(effect);
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
+            const bool testMode = appPTR->isTestMode();
+            if ( testMode && nodeUi && nodeUi->getHostOverlay() ) {
+                nodeUi->getHostOverlay()->clearDrawnParams();
+            }
             effect->drawOverlay_public(time, renderScale, view);
+            if (testMode) {
+                recordDrawnOverlays(*it, nodeUi);
+            }
         }
 
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
@@ -167,6 +176,47 @@ ViewerTab::drawOverlays(double time,
 #endif
     }
 } // ViewerTab::drawOverlays
+
+// What EffectInstance::drawOverlay_public() drew for node: the overlay of the effect, then the handles that the host
+// overlay recorded
+void
+ViewerTab::recordDrawnOverlays(const NodePtr& node,
+                               const NodeGuiPtr& nodeUi) const
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    const std::string name = node->getFullyQualifiedName();
+
+    // drawOverlay_public() calls drawOverlay() if the effect has an overlay or a host overlay; the overlay of a Roto
+    // or RotoPaint node (its shapes and strokes) is drawn that way, without hasOverlay()
+    if ( effect->hasOverlay() || ( node->getRotoContext() && node->hasHostOverlay() ) ) {
+        DrawnOverlay o;
+        o.node = name;
+        o.kind = std::dynamic_pointer_cast<OfxEffectInstance>(effect) ? "ofx" : "node";
+        _imp->drawnOverlays.push_back(o);
+    }
+    if ( nodeUi && nodeUi->getHostOverlay() ) {
+        const std::list<std::string>& params = nodeUi->getHostOverlay()->getDrawnParams();
+        for (std::list<std::string>::const_iterator it = params.begin(); it != params.end(); ++it) {
+            DrawnOverlay o;
+            o.node = name;
+            o.kind = "host";
+            o.param = *it;
+            _imp->drawnOverlays.push_back(o);
+        }
+    }
+}
+
+const std::list<ViewerTab::DrawnOverlay>&
+ViewerTab::getDrawnOverlays() const
+{
+    return _imp->drawnOverlays;
+}
+
+void
+ViewerTab::clearDrawnOverlays()
+{
+    _imp->drawnOverlays.clear();
+}
 
 bool
 ViewerTab::notifyOverlaysPenDown_internal(const NodePtr& node,
