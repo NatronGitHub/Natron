@@ -315,6 +315,7 @@ public:
 
     // for clip (Reader, Time nodes) user interaction
     DSNodePtr currentEditedReader;
+    int trimFrameAtPress; // the first (left trim) or last (right trim) frame of currentEditedReader at the press
 
 
     // UI
@@ -343,6 +344,7 @@ DopeSheetViewPrivate::DopeSheetViewPrivate(DopeSheetView *qq)
     , keyDragLastMovement()
     , eventState(DopeSheetView::esNoEditingState)
     , currentEditedReader()
+    , trimFrameAtPress(0)
     , contextMenu( new Menu(q_ptr) )
 {
 }
@@ -2264,32 +2266,18 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
 
         break;
     }
-    case DopeSheetView::esReaderLeftTrim: {
-        if ( (dt >= 1.0f) || (dt <= -1.0f) ) {
-            if (gui) {
-                gui->setDraftRenderEnabled(true);
-            }
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( currentEditedReader->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
-
-            double newFirstFrame = std::floor(currentTime - timeOffsetKnob->getValue() + 0.5);
-
-            model->trimReaderLeft(currentEditedReader, newFirstFrame);
-        }
-
-        break;
-    }
+    case DopeSheetView::esReaderLeftTrim:
     case DopeSheetView::esReaderRightTrim: {
-        if ( (dt >= 1.0f) || (dt <= -1.0f) ) {
-            if (gui) {
-                gui->setDraftRenderEnabled(true);
-            }
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( currentEditedReader->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
-
-            double newLastFrame = std::floor(currentTime - timeOffsetKnob->getValue() + 0.5);
-
-            model->trimReaderRight(currentEditedReader, newLastFrame);
+        // the end moves by the motion since the press, in frames: the end under the mouse when the press was on
+        // it, and no jump at the first motion (the press is anywhere in the handle, around the drawn end)
+        if (gui) {
+            gui->setDraftRenderEnabled(true);
+        }
+        const double motion = std::floor(currentTime - lastZoomCoordsOnMousePress.x() + 0.5);
+        if (eventState == DopeSheetView::esReaderLeftTrim) {
+            model->trimReaderLeft(currentEditedReader, trimFrameAtPress + motion);
+        } else {
+            model->trimReaderRight(currentEditedReader, trimFrameAtPress + motion);
         }
 
         break;
@@ -3363,6 +3351,16 @@ DopeSheetView::paintGL()
     glCheckError();
 } // DopeSheetView::paintGL
 
+// The value of the integer parameter "name" (First Frame, Last Frame) of a Read node, or 0
+static int
+readerFrameKnobValue(const DSNodePtr& reader,
+                     const char* name)
+{
+    KnobIntBase* knob = dynamic_cast<KnobIntBase*>( reader->getInternalNode()->getKnobByName(name).get() );
+
+    return knob ? knob->getValue() : 0;
+}
+
 void
 DopeSheetView::mousePressEvent(QMouseEvent *e)
 {
@@ -3465,6 +3463,7 @@ DopeSheetView::mousePressEvent(QMouseEvent *e)
 
                             _imp->model->getSelectionModel()->makeSelection(keysUnderMouse, selectedNodes, sFlags);
                             _imp->eventState = DopeSheetView::esReaderLeftTrim;
+                            _imp->trimFrameAtPress = readerFrameKnobValue(it->second, kReaderParamNameFirstFrame);
                             didSomething = true;
                             break;
                         } else if ( _imp->isNearByClipRectRight(clickZoomCoords, nodeClipRect) ) {
@@ -3474,6 +3473,7 @@ DopeSheetView::mousePressEvent(QMouseEvent *e)
 
                             _imp->model->getSelectionModel()->makeSelection(keysUnderMouse, selectedNodes, sFlags);
                             _imp->eventState = DopeSheetView::esReaderRightTrim;
+                            _imp->trimFrameAtPress = readerFrameKnobValue(it->second, kReaderParamNameLastFrame);
                             didSomething = true;
                             break;
                         } else if ( _imp->model->canSlipReader(it->second) && _imp->isNearByClipRectBottom(clickZoomCoords, nodeClipRect) ) {

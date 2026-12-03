@@ -614,7 +614,7 @@ DSLeftTrimReaderCommand::mergeWith(const QUndoCommand *other)
         return false;
     }
 
-    _newTime = cmd->_oldTime;
+    _newTime = cmd->_newTime; // the merged command ends where the newer one does
 
     return true;
 }
@@ -701,7 +701,7 @@ DSRightTrimReaderCommand::mergeWith(const QUndoCommand *other)
         return false;
     }
 
-    _newTime = cmd->_oldTime;
+    _newTime = cmd->_newTime; // the merged command ends where the newer one does
 
     return true;
 }
