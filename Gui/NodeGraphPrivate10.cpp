@@ -71,13 +71,13 @@ NodeGraphPrivate::pasteNodesInternal(const NodeClipBoard & clipboard,
             double w, h;
             (*it)->getSize(&w, &h);
             if ( (x + w) > xmax ) {
-                xmax = x;
+                xmax = x + w;
             }
             if (x < xmin) {
                 xmin = x;
             }
             if ( (y + h) > ymax ) {
-                ymax = y;
+                ymax = y + h;
             }
             if (y < ymin) {
                 ymin = y;
