@@ -70,7 +70,6 @@ NATRON_NAMESPACE_USING
 #define kGLDrawNeeded "net.natron.test.GLDrawNeeded"
 #define kTileFetcher "net.natron.test.TileFetcher"
 #define kGLDrawMasked "net.natron.test.GLDrawMasked"
-#define kInputFetcher "net.natron.test.InputFetcher"
 
 namespace {
 bool
@@ -303,23 +302,20 @@ TEST(OpenGLRender, HostMaskingWithTheRChannel)
 // up the render args of the tree when the action first uses them (ParallelRenderArgsSetter, eTreeSetupWhenUsed, #1845),
 // and the render of GLDrawNeeded gets the OpenGL context of that set-up (#2201), as for the "instance changed" action
 // of a parameter, whose render args are set up at once. On the main thread, they take a free context. GLDrawNeeded
-// renders again for the parameter change: an OpenGL render is not kept in the RAM cache. GLDrawNeeded
-// replaces a Generator already connected: the action of a clip connected for the first time can fetch no image, its
-// clip preferences are only known after it (#2286).
+// renders again for the parameter change: an OpenGL render is not kept in the RAM cache. Source is connected for the
+// first time: its clip preferences are known in the action (#2286).
 TEST(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
 {
-    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kInputFetcher }) ) {
+    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher }) ) {
         return;
     }
     NatronTest::ScopedOpenGLRendering enabler;
     NatronTest::NodeScope nodes;
     NodePtr generator = nodes.create(kNatronTestPluginGenerator);
     NodePtr needed = nodes.create(kGLDrawNeeded);
-    NodePtr fetcher = nodes.create(kInputFetcher);
-    NodePtr first = nodes.create(kNatronTestPluginGenerator);
+    NodePtr fetcher = nodes.create(kNatronTestPluginInputFetcher);
     ASSERT_TRUE( connect(generator, needed) );
     ASSERT_TRUE( setMode(needed, 2) );
-    ASSERT_TRUE( connect(first, fetcher) );
     KnobIntPtr fetch = std::dynamic_pointer_cast<KnobInt>( fetcher->getKnobByName("fetch") );
     ASSERT_TRUE(fetch);
     for (int connecting = 1; connecting >= 0; --connecting) {
@@ -329,7 +325,7 @@ TEST(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
         const int glRenders = counter("GLDrawNeeded.glRenders");
         const int cpuRenders = counter("GLDrawNeeded.cpuRenders");
         if (connecting) {
-            ASSERT_TRUE( fetcher->replaceInput(needed, 0) );
+            ASSERT_TRUE( connect(needed, fetcher) );
         } else {
             fetch->setValue(fetch->getValue() + 1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
         }

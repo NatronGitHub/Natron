@@ -65,6 +65,7 @@
 #define kNatronTestPluginGenerator "net.natron.test.Generator"
 #define kNatronTestPluginMultiPAR "net.natron.test.MultiPAR"
 #define kNatronTestPluginClipGetImage "net.natron.test.ClipGetImage"
+#define kNatronTestPluginInputFetcher "net.natron.test.InputFetcher"
 #define kNatronTestPluginSequential "net.natron.test.Sequential"
 #define kNatronTestPluginSequentialStatus "net.natron.test.SequentialStatus"
 #define kNatronTestPluginTimeBlur "net.natron.test.TimeBlur"
