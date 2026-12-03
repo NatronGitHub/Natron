@@ -84,6 +84,29 @@ def check_add_key_on_a_frame():
     gen.destroy()
 
 
+def check_exact_undo_of_a_box_transform():
+    """The undo of a scale with the box of the selected keyframes applied the inverse transform: 10 came back as
+    10.000000000000002."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    NatronGuiTest.drag(CE, 5, 0.2, 22, 3.6, steps=10)  # select 10 and 20
+    n = undo_index(CE)
+    NatronGuiTest.drag(CE, 20, 2.0, 25, 2.0, steps=10)  # the middle-right handle of the box
+    wait_idle()
+    scaled = key_frames(par)
+    check(scaled != keys, "the drag did not scale the keyframes")
+    check(undo_index(CE) == n + 1, "the scale is not one undo command: %r" % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == keys, "the undo of the scale left %r, not exactly %r" % (key_frames(par), keys))
+    redo(CE)
+    check(key_frames(par) == scaled, "the redo of the scale left %r, not %r" % (key_frames(par), scaled))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == keys, "the second undo of the scale left %r" % (key_frames(par),))
+    gen.destroy()
 
 
 
@@ -96,4 +119,4 @@ def check_add_key_on_a_frame():
 
 
 
-run_checks([check_add_key_on_a_frame])
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform])
