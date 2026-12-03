@@ -2,7 +2,8 @@
 # puts in the viewer) is created in each viewer when it is first shown there, that is when the settings panel of
 # the node is open. It was created for each such node in each viewer when the node or the viewer was created,
 # shown or not: a project with 70 Roto nodes and 16 viewers created 1100 toolbars when it was loaded, which took
-# minutes.
+# minutes. This test fails if the interfaces are created before they are shown.
+# https://github.com/NatronGitHub/Natron/pull/2314
 from natrontest import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
