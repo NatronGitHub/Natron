@@ -2415,23 +2415,43 @@ parseTokenFrom(int fromDim,
         throw std::invalid_argument("Invalid expr");
     }
 
-    //Find the start of the symbol
+    // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
+    // that are not inside the parentheses, brackets or braces of the symbol itself, e.g.
+    // getattr(thisGroup, "Blur" + str(n)).size, which stopped at the space and the "+" inside them, so that the script
+    // that registers the dependencies was invalid. A string literal is skipped whole: the characters inside it are
+    // not counted.
     int i = (int)*tokenStart - 2;
-    int nClosingParenthesisMet = 0;
+    int depth = 0; // the parentheses, brackets and braces closed, from the end of the symbol
     while (i >= 0) {
-        if (str[i] == ')') {
-            ++nClosingParenthesisMet;
-        }
-        if ( std::isspace(str[i]) ||
-             ( str[i] == '=') ||
-             ( str[i] == '\n') ||
-             ( str[i] == '\t') ||
-             ( str[i] == '+') ||
-             ( str[i] == '-') ||
-             ( str[i] == '*') ||
-             ( str[i] == '/') ||
-             ( str[i] == '%') ||
-             ( ( str[i] == '(') && !nClosingParenthesisMet ) ) {
+        const char c = str[i];
+        if ( (c == '"') || (c == '\'') ) {
+            // back to the opening quote: a quote that an odd number of backslashes precede is escaped ("a\\" ends
+            // with an escaped backslash, not an escaped quote). The same in a raw string (r"..."), as Python reads
+            // it: "even in a raw literal, quotes can be escaped with a backslash, but the backslash remains in the
+            // result" (The Python Language Reference, String and Bytes literals), so r"a\" is not a string.
+            const auto isEscaped = [&str](int pos) {
+                int backslashes = 0;
+                for (int k = pos - 1; (k >= 0) && (str[k] == '\\'); --k) {
+                    ++backslashes;
+                }
+
+                return (backslashes % 2) == 1;
+            };
+            --i;
+            while ( (i >= 0) && !( (str[i] == c) && !isEscaped(i) ) ) {
+                --i;
+            }
+            if (i < 0) {
+                break; // no opening quote: the symbol starts at the start
+            }
+        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+            ++depth;
+        } else if ( (c == '(') || (c == '[') || (c == '{') ) {
+            if (depth == 0) {
+                break;
+            }
+            --depth;
+        } else if ( (depth == 0) && ( std::isspace( (unsigned char)c ) || std::strchr("=+-*/%,<>!&|^~:;", c) ) ) {
             break;
         }
         --i;
