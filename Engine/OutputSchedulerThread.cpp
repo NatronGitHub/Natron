@@ -3724,7 +3724,10 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
 
         for (int i = 0; i < 2; ++i) {
             args[i] = std::make_shared<ViewerArgs>();
-            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, rotoPaintNode, stats, args[i].get() );
+            // without the roto paint node, as RenderCurrentFrameFunctorRunnable renders these (a neat render too): with
+            // it, the arguments would be made for a render without the texture cache, and renderViewer_internal(),
+            // which uses the texture cache, would get no tile size
+            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, NodePtr(), stats, args[i].get() );
 
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (clearTexture[i] || args[i]->params->isViewerPaused) {
