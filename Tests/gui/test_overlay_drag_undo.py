@@ -47,6 +47,13 @@ def values_at(frame):
     return (x.getValueAtTime(frame), y.getValueAtTime(frame))
 
 
+def check_merge_log(what):
+    """Checks that no mergeWith warning was logged since the last clearMessageLog()."""
+    warnings = [m for m in NatronGuiTest.getMessageLog() if "mergeWith" in m]
+    check(not warnings, "%s logged %d mergeWith warnings, e.g. %r" % (what, len(warnings), warnings[:1]))
+    NatronGuiTest.clearMessageLog()
+
+
 def check_rendering(what):
     """Checks that the viewer still renders (the values set by the drag are queued)."""
     check(NatronGuiTest.isRendering(), "%s: the render has ended, increase the delay" % what)
@@ -65,6 +72,7 @@ def start_render(what):
 check(values() == (0.0, 0.0), "initial x, y: %r" % (values(),))
 delay.setValue(50)
 wait_idle()
+NatronGuiTest.clearMessageLog()
 
 NatronGuiTest.drag("Viewer1", cx, cy, cx + 200, cy, steps=10)
 wait_idle()
@@ -78,6 +86,7 @@ wait_idle()
 second = values()
 print("after the second drag: %r" % (second,))
 check_close(second[0], cx + 300, 10.0, "x after the second drag")
+check_merge_log("the drags")
 
 # one Undo per drag
 NatronGuiTest.sendKey("Viewer1", "Ctrl+Z")
@@ -106,6 +115,7 @@ check_rendering("static undo")
 wait_idle()
 print("static, after the undo during the render: %r" % (values(),))
 check(values() == (0.0, 0.0), "after the undo during the render, x, y are %r instead of (0, 0)" % (values(),))
+check_merge_log("the static drag")
 
 # Animated, on a key: during the render, getValueAtTime() returns the dragged key (the GUI curve has it), and
 # an undo before the render ends restores the key.
@@ -123,6 +133,7 @@ check_rendering("animated undo on a key")
 wait_idle()
 print("animated, on a key, after the undo during the render: %r" % (values_at(frame),))
 check(values_at(frame) == (0.0, 0.0), "after the undo during the render, the keys are %r instead of (0, 0)" % (values_at(frame),))
+check_merge_log("the animated drag on a key")
 
 # Animated, between the keys: the drag adds a key at the current frame, which the timeline marks at once
 # (once per parameter, whatever the number of motions), and which an undo before the render ends removes for
@@ -151,6 +162,7 @@ check(keys == (2, 2), "after the undo during the render, x and y have %r keys in
 check(values_at(frame + 10) == (0.0, 0.0), "after the undo during the render, x, y are %r instead of (0, 0)" % (values_at(frame + 10),))
 after_marks = sorted(NatronGuiTest.getTimelineKeyframes())
 check(after_marks == marks, "after the undo during the render, the timeline keyframe marks are %r instead of %r" % (after_marks, marks))
+check_merge_log("the animated drag between the keys")
 
 def param_field(name):
     """The value field (spinbox) of a one-dimensional parameter in the settings panel."""
