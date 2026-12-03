@@ -288,7 +288,7 @@ ViewerTab::abortRendering()
         for (std::list<ViewerTab*>::const_iterator it = activeNodes.begin(); it != activeNodes.end(); ++it) {
             ViewerInstance* viewer = (*it)->getInternalNode();
             if (viewer) {
-                viewer->getRenderEngine()->abortRenderingNoRestart();
+                viewer->getRenderEngine()->stopPlayback();
             }
         }
     }
@@ -349,6 +349,15 @@ ViewerTab::onEngineStopped()
     _imp->mustSetUpPlaybackButtonsTimer.start(200);
 
     _imp->currentFrameBox->setValue( _imp->viewerNode->getTimeline()->currentFrame() );
+
+    // A playback stopped for good by K (a restart stops the engine too, with auto-restart on): show the current frame
+    // as it is now. A change made just before K restarted the playback, and K stopped that restart before it displayed
+    // anything. At once, not as a posted request, which would restart a playback started meanwhile (K then L).
+    RenderEnginePtr engine = _imp->viewerNode->getRenderEngine();
+    GuiAppInstancePtr app = getGui()->getApp();
+    if ( app && !engine->isPlaybackAutoRestartEnabled() ) {
+        engine->renderCurrentFrameNotAsPlayback(app->isRenderStatsActionChecked(), true);
+    }
 
     if ( getGui() && getGui()->isGUIFrozen() && appPTR->getCurrentSettings()->isAutoTurboEnabled() ) {
         getGui()->onFreezeUIButtonClicked(false);

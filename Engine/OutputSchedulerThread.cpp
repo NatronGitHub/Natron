@@ -2609,7 +2609,10 @@ ViewerDisplayScheduler::timelineGoTo(int time)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
-    viewer->getTimeline()->seekFrame(time, false, 0, eTimelineChangeReasonPlaybackSeek);
+    // the playing viewer is the one using the timeline: the timeline change does not make it render the current frame
+    // again (Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange()), which would restart the playback at every
+    // frame after a seek that made no viewer the one using the timeline (e.g. Previous Keyframe)
+    viewer->getTimeline()->seekFrame(time, true, viewer.get(), eTimelineChangeReasonPlaybackSeek);
 }
 
 int
@@ -2930,13 +2933,13 @@ RenderEngine::renderCurrentFrameInternal(bool enableRenderStats,
     }
 
 
-    ///If the scheduler is already doing playback, continue it
+    ///If the scheduler is already doing playback, continue it, unless it was stopped (stopPlayback() for K, or
+    ///abortRenderingNoRestart()) and is not done yet: then just render the current frame
     if (_imp->scheduler) {
-        bool working = _imp->scheduler->isWorking();
-        if (working) {
-            _imp->scheduler->abortThreadedTask();
-        }
-        if ( working || isPlaybackAutoRestartEnabled() ) {
+        if ( isPlaybackAutoRestartEnabled() ) {
+            if ( _imp->scheduler->isWorking() ) {
+                _imp->scheduler->abortThreadedTask();
+            }
             RenderDirectionEnum lastDirection;
             std::vector<ViewIdx> lastViews;
             _imp->scheduler->getLastRunArgs(&lastDirection, &lastViews);
@@ -2947,6 +2950,19 @@ RenderEngine::renderCurrentFrameInternal(bool enableRenderStats,
     }
 
 
+    renderCurrentFrameNotAsPlayback(enableRenderStats, canAbort);
+}
+
+void
+RenderEngine::renderCurrentFrameNotAsPlayback(bool enableRenderStats,
+                                              bool canAbort)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( _imp->output.lock().get() );
+    if (!isViewer) {
+        return;
+    }
     {
         QMutexLocker k(&_imp->schedulerCreationLock);
         if (!_imp->scheduler) {
@@ -3064,10 +3080,22 @@ RenderEngine::abortRenderingNoRestart(bool keepOldestRender)
     return false;
 }
 
-bool
-RenderEngine::abortRenderingAutoRestart()
+void
+RenderEngine::stopPlayback()
 {
-    if ( abortRenderingInternal(true) ) {
+    // Also when nothing is rendering: between the abort of a playback for a restart (e.g. after a parameter change)
+    // and the start of that restart, neither the restart that is queued nor a later one must play on
+    setPlaybackAutoRestartEnabled(false);
+    if (_imp->scheduler) {
+        _imp->scheduler->clearQueuedTasks();
+    }
+    abortRenderingInternal(true);
+}
+
+bool
+RenderEngine::abortRenderingAutoRestart(bool keepOldestRender)
+{
+    if ( abortRenderingInternal(keepOldestRender) ) {
         return true;
     }
 

@@ -5125,12 +5125,9 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
     }
     for (std::list<OutputEffectInstance*>::const_iterator it = outputNodes.begin(); it != outputNodes.end(); ++it) {
         //Abort and allow playback to restart but do not block, when this function returns any ongoing render may very
-        //well not be finished
-        if (keepOldestRender) {
-            (*it)->getRenderEngine()->abortRenderingAutoRestart();
-        } else {
-            (*it)->getRenderEngine()->abortRenderingNoRestart(keepOldestRender);
-        }
+        //well not be finished. Also for a node deactivated (deleted, cut) during a playback: the playback goes on
+        //without it.
+        (*it)->getRenderEngine()->abortRenderingAutoRestart(keepOldestRender);
     }
 }
 
