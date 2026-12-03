@@ -405,3 +405,61 @@ TEST_F(OfxViewParamsTest, LoadNatron25ChoiceParams)
     // not in the project: the default
     EXPECT_EQ( (std::vector<int>{ 0, 1 }), getViews() );
 }
+
+// Python: a view param is a ChoiceParam whose functions take the dimension, as those of an IntParam (the second
+// menu of a view pair is dimension 1), and set(label) chooses a view by its name.
+TEST_F(OfxViewParamsTest, Python)
+{
+    SKIP_IF_NO_PLUGIN();
+    const std::string script =
+        "n = " + _app->getAppIDString() + ".getNode('" + _node->getScriptName_mt_safe() + "')\n"
+        "views = n.getParam('views')\n"
+        "assert views.getNumDimensions() == 2, views.getNumDimensions()\n"
+        "assert (views.getValue(0), views.getValue(1)) == (0, 1)\n"
+        "assert (views.getDefaultValue(0), views.getDefaultValue(1)) == (0, 1)\n"
+        "views.setValue(0, 1)\n"
+        "views.setValueAtTime(1, 5, 0)\n"
+        "assert (views.getValueAtTime(5, 0), views.getValueAtTime(5, 1)) == (1, 0)\n"
+        "view = n.getParam('view')\n"
+        "assert view.getOptions() == ['Left', 'Right'], view.getOptions()\n"
+        "view.set('Right')\n"
+        "assert view.getValue() == 1, view.getValue()\n"
+        "del n, views, view\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() ); // (a single keyframe: the same value at every time)
+    EXPECT_EQ( 1, getView("view") );
+    int v1 = -1, v2 = -1;
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("views"), 5., &v1, &v2) );
+    EXPECT_EQ( 1, v1 );
+    EXPECT_EQ( 0, v2 );
+}
+
+// A Python project writes the view indices, in every dimension of a view pair, and loads them back.
+TEST_F(OfxViewParamsTest, PythonProjectRoundTrip)
+{
+    SKIP_IF_NO_PLUGIN();
+    knob("view")->setValue(1);
+    knob("views")->setValue(1, ViewSpec::all(), 0);
+    knob("views")->setValue(0, ViewSpec::all(), 1);
+    knob("view2")->setValueAtTime(5., 0, ViewSpec::all(), 0);
+    knob("view2")->setValueAtTime(15., 1, ViewSpec::all(), 0);
+    const std::string name = _node->getScriptName_mt_safe();
+    _node.reset();
+
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParams.py"), &savedPath, eProjectFileFormatPython ) );
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParams.py") ) );
+    _node = _app->getProject()->getNodeByName(name);
+    ASSERT_TRUE( bool(_node) );
+    EXPECT_EQ( 2, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    int v = -1;
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view2"), 5., &v) );
+    EXPECT_EQ( 0, v );
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view2"), 15., &v) );
+    EXPECT_EQ( 1, v );
+}

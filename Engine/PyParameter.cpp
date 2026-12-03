@@ -1891,24 +1891,25 @@ ChoiceParam::set(const QString& label)
 }
 
 int
-ChoiceParam::getValue() const
+ChoiceParam::getValue(int dimension) const
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return 0;
     }
-    return knob->getValue(0);
+    return knob->getValue(dimension);
 }
 
 void
-ChoiceParam::setValue(int value)
+ChoiceParam::setValue(int value,
+                      int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(value, ViewSpec::current(), 0);
+    knob->setValue(value, ViewSpec::current(), dimension);
 }
 
 void
@@ -1918,35 +1919,38 @@ ChoiceParam::setValue(const QString& label)
 }
 
 int
-ChoiceParam::getValueAtTime(double time) const
+ChoiceParam::getValueAtTime(double time,
+                            int dimension) const
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return 0;
     }
-    return knob->getValueAtTime(time, 0);
+    return knob->getValueAtTime(time, dimension);
 }
 
 void
 ChoiceParam::setValueAtTime(int value,
-                            double time)
+                            double time,
+                            int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValueAtTime(time, value, ViewSpec::current(), 0);
+    knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
 }
 
 void
-ChoiceParam::setDefaultValue(int value)
+ChoiceParam::setDefaultValue(int value,
+                             int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
-    knob->setDefaultValueWithoutApplying(value, 0);
+    knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
 void
@@ -1980,13 +1984,9 @@ ChoiceParam::setDefaultValue(const QString& value)
 }
 
 int
-ChoiceParam::getDefaultValue() const
+ChoiceParam::getDefaultValue(int dimension) const
 {
-    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
-        return 0;
-    }
-    return knob->getDefaultValues_mt_safe()[0];
+    return defaultValueOf<int>(knobOrRaise( _choiceKnob.lock() ), dimension);
 }
 
 void
