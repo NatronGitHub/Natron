@@ -260,6 +260,12 @@ public Q_SLOTS:
      **/
     bool clearQueuedTasks();
 
+    /**
+     * @brief Returns true if a task is queued and not started yet (unlike hasTaskQueuedOrActive(), not if one is
+     * active only).
+     **/
+    bool hasQueuedTasks() const;
+
     void onWatcherTaskAbortedEmitted();
 
     void onWatcherTaskFinishedEmitted();

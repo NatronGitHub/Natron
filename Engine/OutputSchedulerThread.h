@@ -139,6 +139,9 @@ public:
     int frameStep;
     std::vector<ViewIdx> viewsToRender;
     RenderDirectionEnum processTimelineDirection, pushTimelineDirection;
+    // A restart of a running playback (renderCurrentFrame() after an abort, e.g. for a parameter change): it goes on
+    // with the frame after the one displayed, at the same pace
+    bool isPlaybackRestart = false;
 
 
     OutputSchedulerThreadStartArgs(bool isBlocking,
@@ -235,7 +238,8 @@ public:
      **/
     void renderFromCurrentFrame(bool enableRenderStats,
                                 const std::vector<ViewIdx>& viewsToRender,
-                                RenderDirectionEnum forward);
+                                RenderDirectionEnum forward,
+                                bool isPlaybackRestart = false);
 
 
     /**

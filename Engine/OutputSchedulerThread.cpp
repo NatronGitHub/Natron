@@ -272,6 +272,10 @@ struct OutputSchedulerThreadPrivate
     ///Protected by framesToRenderMutex
     int lastFramePushedIndex;
     int expectFrameToRender;
+    // Scheduler thread only: the frame that the playback last moved the timeline to, and its direction then
+    // (startRender() of a playback restart)
+    int playbackTimelineFrame;
+    RenderDirectionEnum playbackDirection;
     OutputEffectInstanceWPtr outputEffect; //< The effect used as output device
     RenderEngine* engine;
 
@@ -310,6 +314,8 @@ struct OutputSchedulerThreadPrivate
         , framesToRenderMutex()
         , lastFramePushedIndex(0)
         , expectFrameToRender(0)
+        , playbackTimelineFrame( std::numeric_limits<int>::min() )
+        , playbackDirection(eRenderDirectionForward)
         , outputEffect(effect)
         , engine(engine)
         , bufferedOutputMutex()
@@ -888,10 +894,6 @@ OutputSchedulerThread::notifyThreadAboutToQuit(RenderThreadTask* thread)
 void
 OutputSchedulerThread::startRender()
 {
-    if ( isFPSRegulationNeeded() ) {
-        _imp->timer.startPlayback();
-    }
-
     // Start measuring
     _imp->renderTimer.reset(new TimeLapse);
 
@@ -908,7 +910,31 @@ OutputSchedulerThread::startRender()
     lastFrame = args->lastFrame;
     frameStep = args->frameStep;
     startingFrame = timelineGetTime();
+
+    // A restart of a running playback, the timeline still where the playback moved it: the timeline shows the frame
+    // already displayed, so go on with the next one, in the direction the playback was going. After a seek (the
+    // timeline elsewhere), start from the frame sought.
+    if ( args->isPlaybackRestart && (startingFrame == _imp->playbackTimelineFrame) ) {
+        int nextFrame;
+        RenderDirectionEnum newDirection;
+        if ( OutputSchedulerThreadPrivate::getNextFrameInSequence(_imp->engine->getPlaybackMode(), _imp->playbackDirection,
+                                                                  startingFrame, firstFrame, lastFrame, frameStep,
+                                                                  &nextFrame, &newDirection) ) {
+            startingFrame = nextFrame;
+            args->processTimelineDirection = newDirection;
+            args->pushTimelineDirection = newDirection;
+        }
+    }
     forward = args->pushTimelineDirection == eRenderDirectionForward;
+
+    if ( isFPSRegulationNeeded() ) {
+        if (args->isPlaybackRestart) {
+            // same pace: the next frame is due one frame duration after the last one displayed
+            _imp->timer.continuePlayback();
+        } else {
+            _imp->timer.startPlayback();
+        }
+    }
 
 
     if ( !aboutToStartRender() ) {
@@ -1094,6 +1120,8 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
     // the frame that this loop last moved the timeline to: if the timeline is elsewhere, another thread moved the
     // playhead, and the loop leaves it there until the playback reaches it
     int timelineFrame = timelineGetTime();
+    _imp->playbackTimelineFrame = timelineFrame;
+    _imp->playbackDirection = args->processTimelineDirection;
 
     for (;; ) {
         ///When set to true, we don't sleep in the bufEmptyCondition but in the startCondition instead, indicating
@@ -1232,6 +1260,9 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             state = resolveState();
             if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
+                // The frame is not displayed: the next one (of a restart) is due one frame duration after the last
+                // one displayed, not after this wait
+                _imp->timer.cancelLastFrame();
                 // Do not wait in the buf wait condition and go directly into the stopEngine()
                 renderFinished = true;
                 break;
@@ -1253,8 +1284,10 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
                 if ( (timelineTime == timelineFrame) || (timelineTime == expectedTimeToRender) ) {
                     timelineGoTo(expectedTimeToRender);
                     timelineFrame = expectedTimeToRender;
+                    _imp->playbackTimelineFrame = timelineFrame;
                 }
             }
+            _imp->playbackDirection = args->processTimelineDirection;
 
             ////////////
             /////At this point the frame has been processed by the output device
@@ -1722,7 +1755,8 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
 void
 OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
                                               const std::vector<ViewIdx>& viewsToRender,
-                                              RenderDirectionEnum timelineDirection)
+                                              RenderDirectionEnum timelineDirection,
+                                              bool isPlaybackRestart)
 {
     {
         QMutexLocker k(&_imp->lastRunArgsMutex);
@@ -1737,6 +1771,7 @@ OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
     int currentTime = timelineGetTime();
     OutputSchedulerThreadPrivate::getNearestInSequence(timelineDirection, currentTime, firstFrame, lastFrame, &currentTime);
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(false, enableRenderStats, firstFrame, lastFrame, 1, viewsToRender, timelineDirection);
+    args->isPlaybackRestart = isPlaybackRestart;
     startTask(args);
 }
 
@@ -2937,13 +2972,18 @@ RenderEngine::renderCurrentFrameInternal(bool enableRenderStats,
     ///abortRenderingNoRestart()) and is not done yet: then just render the current frame
     if (_imp->scheduler) {
         if ( isPlaybackAutoRestartEnabled() ) {
+            if ( _imp->scheduler->hasQueuedTasks() ) {
+                // a start is queued (e.g. J or L during the playback, waiting for its abort): it begins after this
+                // change, so it renders it, and a restart here would replace it
+                return;
+            }
             if ( _imp->scheduler->isWorking() ) {
                 _imp->scheduler->abortThreadedTask();
             }
             RenderDirectionEnum lastDirection;
             std::vector<ViewIdx> lastViews;
             _imp->scheduler->getLastRunArgs(&lastDirection, &lastViews);
-            _imp->scheduler->renderFromCurrentFrame( enableRenderStats, lastViews,  lastDirection);
+            _imp->scheduler->renderFromCurrentFrame(enableRenderStats, lastViews, lastDirection, true);
 
             return;
         }

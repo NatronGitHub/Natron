@@ -339,6 +339,16 @@ GenericSchedulerThread::clearQueuedTasks()
 }
 
 bool
+GenericSchedulerThread::hasQueuedTasks() const
+{
+    // the lock order of startTask() and run()
+    QMutexLocker k1(&_imp->enqueuedTasksMutex);
+    QMutexLocker k2(&_imp->abortRequestedMutex);
+
+    return !_imp->enqueuedTasks.empty() || !_imp->queuedTaskWhileProcessingAbort.empty();
+}
+
+bool
 GenericSchedulerThread::hasTaskQueuedOrActive() const
 {
     // the lock order of startTask() and run(); the thread state is set while enqueuedTasksMutex is held

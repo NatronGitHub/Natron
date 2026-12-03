@@ -125,12 +125,16 @@ Timer::Timer ()
     : playState (ePlayStateRunning),
     _spf (1 / 24.0),
     _timingError (0),
+    _previousTimingError (0),
+    _previousFramesSinceLastFpsFrame (0),
     _framesSinceLastFpsFrame (0),
     _actualFrameRate (0),
     _mutex()
 {
     gettimeofday (&_lastFrameTime, 0);
     _lastFpsFrameTime = _lastFrameTime;
+    _previousFrameTime = _lastFrameTime;
+    _previousLastFpsFrameTime = _lastFrameTime;
 }
 
 Timer::~Timer()
@@ -144,6 +148,10 @@ Timer::resetTiming()
     _timingError = 0;
     _lastFpsFrameTime = _lastFrameTime;
     _framesSinceLastFpsFrame = 0;
+    _previousFrameTime = _lastFrameTime;
+    _previousTimingError = 0;
+    _previousFramesSinceLastFpsFrame = 0;
+    _previousLastFpsFrameTime = _lastFpsFrameTime;
 }
 
 void
@@ -153,6 +161,33 @@ Timer::startPlayback()
     // else the time since the end of the previous playback counts as a late frame, and the first frames of this
     // one are shown without waiting, until the timing error is caught up
     resetTiming();
+}
+
+void
+Timer::cancelLastFrame()
+{
+    _lastFrameTime = _previousFrameTime;
+    _timingError = _previousTimingError;
+    _framesSinceLastFpsFrame = _previousFramesSinceLastFpsFrame;
+    _lastFpsFrameTime = _previousLastFpsFrameTime;
+}
+
+void
+Timer::continuePlayback()
+{
+    double spf;
+    {
+        QMutexLocker l(&_mutex);
+        spf = _spf;
+    }
+    timeval now;
+    gettimeofday (&now, 0);
+    const double timeSinceLastFrame = now.tv_sec - _lastFrameTime.tv_sec + (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6;
+    if (timeSinceLastFrame > 2 * spf) {
+        startPlayback();
+    } else {
+        playState = ePlayStateRunning;
+    }
 }
 
 void
@@ -168,6 +203,11 @@ Timer::waitUntilNextFrameIsDue ()
         return;
     }
 
+
+    _previousFrameTime = _lastFrameTime;
+    _previousTimingError = _timingError;
+    _previousFramesSinceLastFpsFrame = _framesSinceLastFpsFrame;
+    _previousLastFpsFrameTime = _lastFpsFrameTime;
 
     double spf;
     {

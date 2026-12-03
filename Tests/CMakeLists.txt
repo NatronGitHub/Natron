@@ -144,6 +144,7 @@ set(Tests_SOURCES
     ShadertoyOSMesa_Test.cpp
     ShuffleAutoConnect_Test.cpp
     StrUtilsFormat_Test.cpp
+    Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
