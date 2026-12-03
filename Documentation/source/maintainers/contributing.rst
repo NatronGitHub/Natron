@@ -72,7 +72,7 @@ RB-2.6 is *forward merged* into RB-2.7, as described below.
 Forward-merging RB-2.6 into RB-2.7
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``.github/workflows/forward_merge.yml`` workflow (#1169) runs on every push
+The ``.github/workflows/forward_merge.yml`` workflow runs on every push
 to RB-2.6 (and to RB-2.7, or by hand). It keeps one pull request open, "Merge
 RB-2.6 into RB-2.7", whose head branch is RB-2.6 itself, so GitHub updates it
 with every push. The workflow never pushes anything. Maintainers handle that
@@ -127,9 +127,9 @@ behaviour can be tested by a GUI test script in ``Tests/gui/``, run by ``Natron 
 automatically, describe your manual test steps in the pull request.
 
 This describes the current layout. The test rules, including the regression test that
-every bug fix needs, the ``Tests/functional/`` and ``Tests/regression/`` layout that
-#2052 is introducing, how a test is documented, and when one may be removed or fused,
-are in :doc:`guidelines`, "Tests".
+every bug fix needs, the ``Tests/functional/`` and ``Tests/regression/`` layout (which
+doesn't exist yet: today all tests are in ``Tests/`` and ``Tests/gui/``), how a test is
+documented, and when one may be removed or fused, are in :doc:`guidelines`, "Tests".
 
 Before writing a helper in a test, look in the shared ones: ``Tests/TestUtils.h``
 (skipping a test or a part of it, the plug-ins it needs, creating nodes, destroying
@@ -163,7 +163,7 @@ sources, run by CTest as *GuiSmokeTest*::
 It is skipped (exit status 77) without a display, in CI unless
 ``NATRON_GUI_TESTS=1`` is set, or without the openfx-io and openfx-misc
 plug-ins. It opens Natron windows (without taking the focus): run GUI tests one at
-a time. A crash at exit with some plug-ins (#1253) only prints a warning, unless
+a time. A crash at exit with some plug-ins only prints a warning, unless
 ``--strict-exit`` is given. ``--debugger`` (or ``NATRON_TEST_WRAPPER=/path/to/wrapper``)
 runs Natron under lldb with ``Tests/gui/natron-lldb.sh``: a crash prints the backtraces
 of all threads and exits with status 139, without the macOS crash dialog. The same
@@ -174,7 +174,7 @@ Caches of the test runs
 
 The tests never use the user's disk caches, because the OpenFX plug-in cache
 (``<disk cache>/OFXLoadCache/OFXCache_<version>.xml``) has the same name for every build of a
-version: two test runs at the same time would rewrite each other's (#1569).
+version: two test runs at the same time would rewrite each other's.
 
 - ``Tests`` keeps ``NATRON_DISK_CACHE_PATH`` if it is set. Otherwise, it uses
   ``NATRON_TESTS_CACHE_DIR``, which ``ctest`` sets to ``<build>/Tests/tests-cache`` for
@@ -192,7 +192,7 @@ version: two test runs at the same time would rewrite each other's (#1569).
   unless ``NATRON_DISK_CACHE_PATH`` is set.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
-Linux CI job does (#1505). Only two ``ctest`` runs in the same build tree at the same time
+Linux CI job does. Only two ``ctest`` runs in the same build tree at the same time
 share ``<build>/Tests/tests-cache``.
 
 OSMesa renders
@@ -224,10 +224,10 @@ the consolidated list (several are referenced from the P0 leads in
   ``-DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer"`` and
   ``-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address``
   (or ``-DNATRON_SANITIZE=address``) — the fastest way into
-  use-after-free and destruction-order bugs such as the teardown crashes
-  (#795/#1029/#1057).
-- **Thread sanitizer / stuck-thread backtraces.** For deadlocks and stalls
-  (#248), run under a thread sanitizer or attach a debugger and dump all thread
+  use-after-free and destruction-order bugs such as crashes when a project is
+  closed, or opened and closed repeatedly.
+- **Thread sanitizer / stuck-thread backtraces.** For deadlocks and stalls,
+  run under a thread sanitizer or attach a debugger and dump all thread
   backtraces; the suspects are the scheduler condition variables, cache-entry
   locks, and the "being rendered elsewhere" wait (see :ref:`maint-rendering`).
 - **Headless reproduction.** Reproduce render bugs with ``NatronRenderer`` (no
@@ -260,7 +260,7 @@ users won't notice (refactoring, tests, CI, documentation only) says
     ### CHANGELOG
 
     Changes:
-    - Viewer: autocontrast works in the Matte display mode. #1735
+    - Viewer: autocontrast works in the Matte display mode. #NNNN
 
 Start each line with the component it is about (``Python:``, ``Viewer:``,
 ``Node graph:``, ``Roto/RotoPaint:``, ``Tracker:``, ``OpenFX:``,
@@ -279,8 +279,7 @@ RB-2.7 only (Qt 6 work) are not collected: the script reads RB-2.6.
 ``tools/utils/collect-changelog.py`` collects the lines of the pull requests
 merged since the last collection into ``CHANGELOG.md``, in one commit, every
 week and always before a pre-release tag. The recurring task is the open
-issue labelled ``changelog`` (`#1835
-<https://github.com/NatronGitHub/Natron/issues/1835>`_). Before you start:
+issue labelled ``changelog``. Before you start:
 
 - The previous collection pull request must be merged: otherwise the new run
   collects the same pull requests again, and the two pull requests conflict.
@@ -300,8 +299,8 @@ The procedure, from an up-to-date RB-2.6 checkout with ``gh`` authenticated:
            --extra-repo NatronGitHub/openfx-arena \
            --extra-repo NatronGitHub/openfx-gmic
 
-   The first run needs ``--since <the merge commit of #1836>``, the pull
-   request that started this process; the later runs start where the last
+   The first run needs ``--since 7225f4239``, the merge commit that started
+   this process ("CHANGELOG lines live in PR descriptions"); the later runs start where the last
    collection ended. The script reports, on the standard error, the pull
    requests without a ``### CHANGELOG`` section, the lines under a heading
    that the topmost version of ``CHANGELOG.md`` doesn't have, and the lines it
@@ -451,6 +450,11 @@ Two rules from ``Documentation/README-Natron-documentation.md`` are important:
 - Everything else — the User Guide (``guide/``), the Developers Guide
   (``devel/``) and this Maintainer Guide (``maintainers/``) — is written by
   hand.
+
+The hand-written pages never cite GitHub issues or pull requests (no
+``#NNNN``, no issue or pull-request links): they describe what is true now,
+checked against the code, and what is known not to work (see
+:doc:`guidelines`, "Descriptions and the CHANGELOG").
 
 .. note::
 

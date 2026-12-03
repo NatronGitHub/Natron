@@ -161,9 +161,9 @@ The OpenColorIO configs are copied to ``Contents/Resources/OpenColorIO-Configs``
 when they are available (``NATRON_OCIO_CONFIGS_DIR``). ``NatronRenderer``, ``natron-python`` and
 ``Tests`` are plain executables, outside the bundle.
 
-The ``Info.plist`` keeps the double quotes of its XML declaration (issue
-#1074). The DMG installer script rebuilds the bundle from the executables,
-``Info.plist`` and ``PkgInfo``.
+The ``Info.plist`` keeps the double quotes of its XML declaration. The DMG
+installer script rebuilds the bundle from the executables, ``Info.plist`` and
+``PkgInfo``.
 
 ``cmake --install`` supports two layouts, selected with
 ``NATRON_INSTALL_LAYOUT``:
@@ -305,10 +305,11 @@ checkout without one is an error.
 ``NATRON_EXTRA_CMAKE_FLAGS`` adds options, separated by spaces, e.g.
 ``NATRON_EXTRA_CMAKE_FLAGS=-DNATRON_FAST_MATH=ON``. The release builds have
 no fast math, because
-``-ffinite-math-only`` defeats the NaN and infinity checks (see #1277;
-``-DNATRON_FAST_MATH=ON`` brings it back), and there is no crash reporter (the
-Breakpad one was removed in 2.6; sentry-native will replace it, #1183). The C++ standard is the one ``CMakeLists.txt`` sets;
-a ``-std=`` flag in ``$CXX`` is ignored.
+``-ffinite-math-only`` defeats the NaN and infinity checks
+(``-DNATRON_FAST_MATH=ON`` brings it back), and there is no crash reporter (the
+Breakpad one was removed in 2.6; sentry-native will replace it). The C++
+standard is the one ``CMakeLists.txt`` sets; a ``-std=`` flag in ``$CXX`` is
+ignored.
 
 ``tools/compare-builds.sh`` compares two builds: the
 file lists, the resources, ``Info.plist``, the linked libraries and rpaths of
