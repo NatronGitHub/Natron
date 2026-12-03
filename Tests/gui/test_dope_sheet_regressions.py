@@ -140,9 +140,50 @@ def check_ctrl_double_click_on_its_row():
     gen.destroy()
 
 
+def check_trim_follows_the_mouse():
+    """A trim of a Read clip moved its end to the frame under the mouse only when the motion since the press, rounded,
+    changed, so it stopped one frame short (the start dragged to 4 went to 3); its redo stopped one step short; and
+    the end must move by the motion since the press (a 1-pixel drag trims nothing)."""
+    require_reader()
+    read = app.createNode("fr.inria.built-in.Read")
+    read.getParam("filename").set(image_sequence())
+    wait_idle()
+    show(read)
+    y = row_y(read.getLabel())
+    first, last = read.getParam("firstFrame"), read.getParam("lastFrame")
+    check((first.get(), last.get()) == (1, 10), "the Read reads frames %r" % ((first.get(), last.get()),))
+    check(NatronGuiTest.getDopeSheetClip(read.getScriptName()) == (1.0, 11.0),
+          "the clip of frames 1 to 10 is %r, not drawn from 1 to 11" % (NatronGuiTest.getDopeSheetClip(read.getScriptName()),))
+    fpp = frames_per_pixel(DS, y)
+    handle = DOPE_SHEET_HANDLE_WIDTH / 2.0 * fpp  # the middle of the handle, outside the drawn end
+
+    def trim(x0, x1, what, expected):
+        n = undo_index(DS)
+        NatronGuiTest.drag(DS, x0, y, x1, y, steps=max(1, int(abs(x1 - x0) / fpp)))
+        wait_idle()
+        got = (first.get(), last.get())
+        check(got == expected, "%s: the frames are %r, expected %r" % (what, got, expected))
+        check(undo_index(DS) == n + (0 if expected == (1, 10) else 1), "%s: %d undo commands" % (what, undo_index(DS) - n))
+
+    # a 1-pixel drag of an end trims nothing
+    trim(11 + handle, 11 + handle + fpp, "a 1-pixel drag of the right end", (1, 10))
+    trim(1 - handle, 1 - handle + fpp, "a 1-pixel drag of the left end", (1, 10))
+    # the drawn end follows the mouse: the right end dragged by 3 frames to 8 (from 11), Last Frame 7
+    trim(11 + handle, 8 + handle, "the right end dragged from 11 to 8", (1, 7))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    check((first.get(), last.get()) == (1, 10), "the undo of the trim left %r" % ((first.get(), last.get()),))
+    redo(DS)
+    check((first.get(), last.get()) == (1, 7), "the redo of the trim left %r, not the end of the drag" % ((first.get(), last.get()),))
+    NatronGuiTest.sendKey(DS, "Ctrl+Z")
+    wait_idle()
+    # the left end dragged by 3 frames, to 4: First Frame 4
+    trim(1 - handle, 4 - handle, "the left end dragged from 1 to 4", (4, 10))
+    read.destroy()
 
 
 try:
-    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_ctrl_double_click_on_its_row])
+    run_checks([check_scale_keeps_the_fixed_end, check_scale_on_two_rows, check_ctrl_double_click_on_its_row,
+                check_trim_follows_the_mouse])
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
