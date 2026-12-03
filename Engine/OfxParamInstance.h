@@ -238,6 +238,11 @@ public Q_SLOTS:
     void onChoiceMenuEntryAppended();
     void onInViewportSecretChanged();
     void onInViewportLabelChanged();
+
+    /*
+       The views of the project changed: the menus of a view param (OfxViewParamInstance) list them
+     */
+    void onProjectViewsChanged();
 protected:
 
     void setDynamicPropertyModified(bool dynamicPropModified)
@@ -872,6 +877,91 @@ private:
     virtual bool hasDoubleMinMaxProps() const OVERRIDE FINAL { return false; }
 
     KnobIntWPtr _knob;
+};
+
+/**
+ * @brief The view params of the Nuke OFX extension (nuke/fnOfxExtensions.h, Host::supportsNukeViewParams()):
+ * kFnOfxParamTypeViewChooser, a "1D int param" whose value is a view (OfxViewChooserInstance), and
+ * kFnOfxParamTypeViewPair, a "2D int param" whose values are a pair of views (OfxViewPairInstance). Each is a
+ * KnobChoice of one or two dimensions whose options are the views of the project, and whose value is a view index,
+ * read and set by the plug-in as an int: it is saved, animated and driven by expressions as the index of a choice
+ * param, and a loaded project keeps the saved index (KnobChoice::eOptionRestorationIndex).
+ * The menus follow the views of the project (OfxParamToKnob::onProjectViewsChanged()): a chosen view keeps its
+ * index when it is renamed, and its new index when other views are added or removed. A chosen view that is removed
+ * is replaced by the main view (index 0), with a warning. An index that is not a view of the project (e.g. a default
+ * of 1 in a single-view project) is read by the plug-in, and shown, as the main view.
+ **/
+template <class OFXPARAM>
+class OfxViewParamInstance
+    : public OfxParamToKnob, public OFXPARAM
+{
+public:
+    OfxViewParamInstance(const OfxEffectInstancePtr& node,
+                         OFX::Host::Param::Descriptor & descriptor,
+                         int dimension);
+
+    // callback which should set enabled state as appropriate
+    virtual void setEnabled() OVERRIDE FINAL;
+    virtual void setLabel() OVERRIDE FINAL;
+
+    // callback which should set secret state as appropriate
+    virtual void setSecret() OVERRIDE FINAL;
+    virtual void setHint() OVERRIDE FINAL;
+    virtual void setDefault() OVERRIDE FINAL;
+    /// callback which should set evaluate on change
+    virtual void setEvaluateOnChange() OVERRIDE FINAL;
+
+    virtual void setInViewportSecret() OVERRIDE FINAL;
+
+    virtual void setInViewportLabel() OVERRIDE FINAL;
+
+    ///keyframes support
+    virtual OfxStatus getNumKeys(unsigned int &nKeys) const OVERRIDE FINAL;
+    virtual OfxStatus getKeyTime(int nth, OfxTime & time) const OVERRIDE FINAL;
+    virtual OfxStatus getKeyIndex(OfxTime time, int direction, int & index) const OVERRIDE FINAL;
+    virtual OfxStatus deleteKey(OfxTime time) OVERRIDE FINAL;
+    virtual OfxStatus deleteAllKeys() OVERRIDE FINAL;
+    virtual OfxStatus copyFrom(const OFX::Host::Param::Instance &instance, OfxTime offset, const OfxRangeD* range) OVERRIDE FINAL;
+    virtual KnobIPtr getKnob() const OVERRIDE FINAL;
+    virtual OFX::Host::Param::Instance* getOfxParam() OVERRIDE FINAL { return this; }
+
+protected:
+
+    // the views of the dimensions [0, count) at time (the current value if time is NULL), as the plug-in reads them
+    OfxStatus getViews(const OfxTime* time, int* views, int count);
+    // set by the plug-in (at time if it is not NULL): a view index, which the plug-in reads as the main view while it
+    // is not a view of the project
+    OfxStatus setViews(const OfxTime* time, const int* views, int count);
+
+private:
+
+    virtual bool hasDoubleMinMaxProps() const OVERRIDE FINAL { return false; }
+
+    KnobChoiceWPtr _knob;
+};
+
+class OfxViewChooserInstance
+    : public OfxViewParamInstance<OFX::Host::Param::IntegerInstance>
+{
+public:
+    OfxViewChooserInstance(const OfxEffectInstancePtr& node,
+                           OFX::Host::Param::Descriptor & descriptor);
+    virtual OfxStatus get(int &) OVERRIDE FINAL;
+    virtual OfxStatus get(OfxTime time, int &) OVERRIDE FINAL;
+    virtual OfxStatus set(int) OVERRIDE FINAL;
+    virtual OfxStatus set(OfxTime time, int) OVERRIDE FINAL;
+};
+
+class OfxViewPairInstance
+    : public OfxViewParamInstance<OFX::Host::Param::Integer2DInstance>
+{
+public:
+    OfxViewPairInstance(const OfxEffectInstancePtr& node,
+                        OFX::Host::Param::Descriptor & descriptor);
+    virtual OfxStatus get(int &, int &) OVERRIDE FINAL;
+    virtual OfxStatus get(OfxTime time, int &, int &) OVERRIDE FINAL;
+    virtual OfxStatus set(int, int) OVERRIDE FINAL;
+    virtual OfxStatus set(OfxTime time, int, int) OVERRIDE FINAL;
 };
 
 class OfxGroupInstance

@@ -4149,6 +4149,396 @@ OfxInteger3DInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     return OfxKeyFrame::copyFrom(instance, *this, other.getKnob(), getKnob(), offset, range);
 }
 
+////////////////////////// OfxViewParamInstance /////////////////////////////////////////////////
+
+// the options of the menus of a view param: the views of the project
+static std::vector<ChoiceOption>
+viewOptions(const std::vector<std::string>& views)
+{
+    std::vector<ChoiceOption> options( views.size() );
+
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        options[i].id = views[i];
+    }
+
+    return options;
+}
+
+// the views of the project of the knob's holder (the main view only if there is no project)
+static std::vector<std::string>
+projectViews(const KnobHolder* holder)
+{
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    ProjectPtr project = app ? app->getProject() : ProjectPtr();
+
+    if (!project) {
+        return std::vector<std::string>( 1, std::string("Main") );
+    }
+
+    return project->getProjectViewNames();
+}
+
+void
+OfxParamToKnob::onProjectViewsChanged()
+{
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( getKnob() );
+
+    if ( !knob || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) ) {
+        return;
+    }
+    const std::vector<ChoiceOption> oldViews = knob->getEntries_mt_safe();
+    const std::vector<std::string> views = projectViews( knob->getHolder() );
+    const int nDims = knob->getDimension();
+    // the new index of the view chosen in each dimension, -1 if it doesn't change
+    std::vector<int> newIndex(nDims, -1);
+    std::vector<std::string> removed(nDims);
+    for (int i = 0; i < nDims; ++i) {
+        // a dimension driven by keyframes, an expression or another param keeps its indices
+        if ( knob->isAnimated(i) || !knob->getExpression(i).empty() || knob->isSlave(i) ) {
+            continue;
+        }
+        const int index = knob->getValue(i);
+        if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
+            // not a view (read as the main view): it may become one
+            continue;
+        }
+        std::vector<std::string>::const_iterator found = std::find(views.begin(), views.end(), oldViews[index].id);
+        if ( found != views.end() ) {
+            // the same view, wherever it is now
+            newIndex[i] = (int)( found - views.begin() );
+        } else if ( views.size() == oldViews.size() ) {
+            // renamed: the same index
+        } else {
+            // removed: the main view
+            newIndex[i] = 0;
+            removed[i] = oldViews[index].id;
+        }
+    }
+    knob->populateChoices( viewOptions(views) );
+    for (int i = 0; i < nDims; ++i) {
+        if ( (newIndex[i] >= 0) && ( newIndex[i] != knob->getValue(i) ) ) {
+            knob->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
+        }
+        if ( !removed[i].empty() && !views.empty() ) {
+            knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
+        }
+    }
+}
+
+template <class OFXPARAM>
+OfxViewParamInstance<OFXPARAM>::OfxViewParamInstance(const OfxEffectInstancePtr& node,
+                                                     OFX::Host::Param::Descriptor & descriptor,
+                                                     int dimension)
+    : OfxParamToKnob(node)
+    , OFXPARAM( descriptor, node->effectInstance() )
+{
+    const OFX::Host::Property::Set &properties = this->getProperties();
+    KnobChoicePtr knob = checkIfKnobExistsWithNameOrCreate<KnobChoice>(descriptor.getName(), this, dimension);
+
+    _knob = knob;
+    knob->setOptionRestoration(KnobChoice::eOptionRestorationIndex);
+    knob->populateChoices( viewOptions( projectViews( knob->getHolder() ) ) );
+    knob->blockValueChanges();
+    for (int i = 0; i < dimension; ++i) {
+        knob->setDefaultValue(properties.getIntProperty(kOfxParamPropDefault, i), i);
+        knob->setDimensionName( i, properties.getStringProperty(kOfxParamPropDimensionLabel, i) );
+    }
+    knob->unblockValueChanges();
+
+    EffectInstancePtr holder = getKnobHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    if ( app && app->getProject() ) {
+        QObject::connect( app->getProject().get(), SIGNAL(projectViewsChanged()), this, SLOT(onProjectViewsChanged()) );
+    }
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getViews(const OfxTime* time,
+                                         int* views,
+                                         int count)
+{
+    KnobChoicePtr knob = _knob.lock();
+
+    if (!knob) {
+        return kOfxStatErrBadHandle;
+    }
+    for (int i = 0; i < count; ++i) {
+        const int index = time ? knob->getValueAtTime(*time, i) : knob->getValue(i);
+        views[i] = knob->optionIndexOrFirst(index);
+    }
+
+    return kOfxStatOK;
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::setViews(const OfxTime* time,
+                                         const int* views,
+                                         int count)
+{
+    KnobChoicePtr knob = _knob.lock();
+
+    if (!knob) {
+        return kOfxStatErrBadHandle;
+    }
+    if (count == 2) {
+        // a single change (as OfxInteger2DInstance::set())
+        if (time) {
+            knob->setValuesAtTime(*time, views[0], views[1], ViewSpec::current(), eValueChangedReasonPluginEdited);
+        } else {
+            knob->setValues(views[0], views[1], ViewSpec::current(), eValueChangedReasonPluginEdited);
+        }
+    } else if (time) {
+        knob->setValueAtTimeFromPlugin(*time, views[0], ViewSpec::current(), 0);
+    } else {
+        knob->setValueFromPlugin(views[0], ViewSpec::current(), 0);
+    }
+
+    return kOfxStatOK;
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setEnabled()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setAllDimensionsEnabled( this->getEnabled() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setLabel()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setLabel( getParamLabel(this) );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setSecret()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setSecret( this->getSecret() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setHint()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setHintToolTip( this->getHint() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setDefault()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        knob->setDefaultValueWithoutApplying(this->getProperties().getIntProperty(kOfxParamPropDefault, i), i);
+    }
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setEvaluateOnChange()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setEvaluateOnChange( this->getEvaluateOnChange() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setInViewportSecret()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setInViewerContextSecret( this->getProperties().getIntProperty(kNatronOfxParamPropInViewerContextSecret) );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setInViewportLabel()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setInViewerContextLabel( QString::fromUtf8( this->getProperties().getStringProperty(kNatronOfxParamPropInViewerContextLabel).c_str() ) );
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getNumKeys(unsigned int &nKeys) const
+{
+    return OfxKeyFrame::getNumKeys(_knob.lock().get(), nKeys);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getKeyTime(int nth,
+                                           OfxTime & time) const
+{
+    return OfxKeyFrame::getKeyTime(_knob.lock(), nth, time);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getKeyIndex(OfxTime time,
+                                            int direction,
+                                            int & index) const
+{
+    return OfxKeyFrame::getKeyIndex(_knob.lock(), time, direction, index);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::deleteKey(OfxTime time)
+{
+    return OfxKeyFrame::deleteKey(_knob.lock(), time);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::deleteAllKeys()
+{
+    return OfxKeyFrame::deleteAllKeys( _knob.lock() );
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::copyFrom(const OFX::Host::Param::Instance &instance,
+                                         OfxTime offset,
+                                         const OfxRangeD* range)
+{
+    const OfxParamToKnob & other = dynamic_cast<const OfxParamToKnob &>(instance);
+
+    return OfxKeyFrame::copyFrom(instance, *this, other.getKnob(), getKnob(), offset, range);
+}
+
+template <class OFXPARAM>
+KnobIPtr
+OfxViewParamInstance<OFXPARAM>::getKnob() const
+{
+    return _knob.lock();
+}
+
+template class OfxViewParamInstance<OFX::Host::Param::IntegerInstance>;
+template class OfxViewParamInstance<OFX::Host::Param::Integer2DInstance>;
+
+OfxViewChooserInstance::OfxViewChooserInstance(const OfxEffectInstancePtr& node,
+                                               OFX::Host::Param::Descriptor & descriptor)
+    : OfxViewParamInstance<OFX::Host::Param::IntegerInstance>(node, descriptor, 1)
+{
+}
+
+OfxStatus
+OfxViewChooserInstance::get(int & v)
+{
+    return getViews(NULL, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::get(OfxTime time,
+                            int & v)
+{
+    return getViews(&time, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::set(int v)
+{
+    return setViews(NULL, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::set(OfxTime time,
+                            int v)
+{
+    return setViews(&time, &v, 1);
+}
+
+OfxViewPairInstance::OfxViewPairInstance(const OfxEffectInstancePtr& node,
+                                         OFX::Host::Param::Descriptor & descriptor)
+    : OfxViewParamInstance<OFX::Host::Param::Integer2DInstance>(node, descriptor, 2)
+{
+}
+
+OfxStatus
+OfxViewPairInstance::get(int & v1,
+                         int & v2)
+{
+    int v[2];
+    OfxStatus stat = getViews(NULL, v, 2);
+
+    v1 = v[0];
+    v2 = v[1];
+
+    return stat;
+}
+
+OfxStatus
+OfxViewPairInstance::get(OfxTime time,
+                         int & v1,
+                         int & v2)
+{
+    int v[2];
+    OfxStatus stat = getViews(&time, v, 2);
+
+    v1 = v[0];
+    v2 = v[1];
+
+    return stat;
+}
+
+OfxStatus
+OfxViewPairInstance::set(int v1,
+                         int v2)
+{
+    const int v[2] = { v1, v2 };
+
+    return setViews(NULL, v, 2);
+}
+
+OfxStatus
+OfxViewPairInstance::set(OfxTime time,
+                         int v1,
+                         int v2)
+{
+    const int v[2] = { v1, v2 };
+
+    return setViews(&time, v, 2);
+}
+
 ////////////////////////// OfxGroupInstance /////////////////////////////////////////////////
 
 OfxGroupInstance::OfxGroupInstance(const OfxEffectInstancePtr& node,

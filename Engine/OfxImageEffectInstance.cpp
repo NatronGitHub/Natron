@@ -52,6 +52,7 @@ CLANG_DIAG_ON(uninitialized)
 
 //ofx extension
 #include <nuke/fnPublicOfxExtensions.h>
+#include <nuke/fnOfxExtensions.h> // kFnOfxParamTypeViewChooser, kFnOfxParamTypeViewPair
 
 //for parametric params properties
 #include <ofxParametricParam.h>
@@ -731,6 +732,18 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
         OfxInteger2DInstance *ret = new OfxInteger2DInstance(getOfxEffectInstance(), descriptor);
         knob = ret->getKnob();
         instance = ret;
+#ifdef OFX_EXTENSIONS_NUKE
+    } else if (paramType == kFnOfxParamTypeViewChooser) {
+        // a menu of the project's views, whose value is a view index (OfxHost::supportsNukeViewParams())
+        OfxViewChooserInstance *ret = new OfxViewChooserInstance(getOfxEffectInstance(), descriptor);
+        knob = ret->getKnob();
+        instance = ret;
+    } else if (paramType == kFnOfxParamTypeViewPair) {
+        // two menus of the project's views
+        OfxViewPairInstance *ret = new OfxViewPairInstance(getOfxEffectInstance(), descriptor);
+        knob = ret->getKnob();
+        instance = ret;
+#endif
     } else if (paramType == kOfxParamTypeDouble3D) {
         OfxDouble3DInstance *ret = new OfxDouble3DInstance(getOfxEffectInstance(), descriptor);
         knob = ret->getKnob();

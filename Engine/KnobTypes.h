@@ -566,7 +566,13 @@ public:
         // value, as the spec recommends. The default is not loaded from the project: it is an option index.
         // setValueFromID() and the options set again (populateChoices()...) also match the exact ID only;
         // an option that the plug-in removed from an instance gives the default too.
-        eOptionRestorationExactIDOrDefault
+        eOptionRestorationExactIDOrDefault,
+        // The value is an index that keeps its meaning when the options change: the view params of the Nuke
+        // OFX extension (OfxViewChooserInstance, OfxViewPairInstance), whose options are the project's views
+        // and whose value is a view index. A loaded project keeps the saved indices (in every dimension), and
+        // setting the options again does not change the value: the owner remaps it when the views change. An
+        // index that is not an option is shown and read as the first option (the main view).
+        eOptionRestorationIndex
     };
 
     void setOptionRestoration(OptionRestorationEnum restoration)
@@ -578,6 +584,12 @@ public:
     {
         return _optionRestoration;
     }
+
+    /**
+     * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
+     * view of a view param).
+     **/
+    int optionIndexOrFirst(int index) const;
 
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
     void choiceRestoration(KnobChoice* knob, const std::string& optionID, int id);
@@ -591,7 +603,8 @@ public:
     {
         eMissingOptionUsingDefault = 0, // the default replaces it
         eMissingOptionUsingFirst, // the first option replaces it: the default is not one of the options
-        eMissingOptionUnchanged // the value stays used
+        eMissingOptionUnchanged, // the value stays used
+        eMissingOptionUsingMainView // a view param (eOptionRestorationIndex): the main view replaces a removed view
     };
 
     /**
