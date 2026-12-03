@@ -270,9 +270,16 @@ public:
     Edge* hasEdgeNearbyRect(const QRectF & rect);
     Edge* hasBendPointNearbyPoint(const QPointF & pt);
 
-    void refreshPosition( double x, double y, bool skipMagnet = false, const QPointF & mouseScenePos = QPointF() );
+    // restack: put the node above the nodes it overlaps (see stackAboveOverlappedNodes())
+    void refreshPosition( double x, double y, bool skipMagnet = false, const QPointF & mouseScenePos = QPointF(), bool restack = true );
 
-    void changePosition(double dx, double dy);
+    void changePosition(double dx, double dy, bool restack = true);
+
+    /**
+     * @brief Put each of the moved nodes above the nodes of the graph it overlaps, as a move does, for nodes moved with
+     * restack false: a cost proportional to the number of moved nodes, not to it times the number of nodes.
+     **/
+    static void stackAboveOverlappedNodes(const std::vector<NodeGui*>& moved);
 
     void removeSettingsPanel();
 
@@ -283,15 +290,15 @@ public:
     void discardGraphPointer();
     /**
      * @brief Given the rectangle r, move the node down so it doesn't belong
-     * to this rectangle and call the same function with the new bounding box of this node
-     * recursively on its outputs.
+     * to this rectangle and do the same with the new bounding box of this node
+     * on its outputs, and so on downstream (without a recursion).
      **/
     void moveBelowPositionRecursively(const QRectF & r);
 
     /**
      * @brief Given the rectangle r, move the node up so it doesn't belong
-     * to this rectangle and call the same function with the new bounding box of this node
-     * recursively on its inputs.
+     * to this rectangle and do the same with the new bounding box of this node
+     * on its inputs, and so on upstream (without a recursion).
      **/
     void moveAbovePositionRecursively(const QRectF & r);
 
@@ -576,7 +583,7 @@ private:
 
     void refreshEdgesVisibilityInternal(bool hovered);
 
-    void refreshPositionEnd(double x, double y);
+    void refreshPositionEnd(double x, double y, bool restack);
 
     void setNameItemHtml(const QString & name, const QString & label);
 

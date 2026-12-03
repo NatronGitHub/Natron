@@ -197,8 +197,7 @@ old ones as they are fixed:
   guard has tripped is cached: the ``ActionsCache`` setters and ``renderRoI``
   check it.
 
-The table lists the graph traversals, including the last ones that are still
-recursive and unguarded, with what bounds their depth. "Iterative" means
+The table lists the graph traversals, with what bounds their depth. "Iterative" means
 ``visitNodesDepthFirst`` or an explicit stack.
 
 .. list-table:: The graph traversals and how each one stays within the stack
@@ -280,14 +279,14 @@ recursive and unguarded, with what bounds their depth. "Iterative" means
      - iterative (a loop along the followed inputs)
    * - the dope sheet's walks (``Gui/DopeSheet.cpp``, main thread):
 
-       | ``getNearestTimeFromOutputs_recursive``
-       | ``getNearestReaderFromInputs_recursive``
-       | ``getInputsConnected_recursive``
+       | ``DopeSheet::getNearestTimeNodeFromOutputs``
+       | ``DopeSheet::getNearestReader``
+       | ``DopeSheetPrivate::getInputsConnected``
      - downstream, upstream
-     - **recursive, not guarded**: as deep as the graph; ``getInputsConnected_recursive`` has no visited set, so it visits a node once per path
+     - iterative, each node once
    * - making room around a new node (``NodeGui::moveBelowPositionRecursively``, ``moveAbovePositionRecursively``, main thread)
      - downstream, upstream
-     - **recursive, not guarded**: only through the nodes that overlap the moved one
+     - iterative, only through the nodes that overlap the moved one
 
 Notes:
 
