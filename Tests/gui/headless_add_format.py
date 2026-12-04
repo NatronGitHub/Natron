@@ -5,7 +5,8 @@ that contains spaces, kept exactly, as the Python project exporter writes the fo
 Format dialog) adds the format to the outputFormat menu, with its whole name; each invalid one prints a
 message that names the spec, what is wrong, and the expected form. The messages go to the standard
 output in background mode (the Script Editor in the GUI), so the test reads them from file
-descriptor 1.
+descriptor 1. The last check (the size of a node's region of definition) needs the Constant plug-in of
+openfx-misc: without it, the test skips after the checks of the formats.
 """
 
 import os
@@ -71,6 +72,7 @@ def main(app):
     # the format has the size and pixel aspect ratio of the spec
     fmt = app.getProjectParam("outputFormat")
     fmt.set("Wide")
+    natronheadless.require_plugins("net.sf.openfx.ConstantPlugin")
     constant = app.createNode("net.sf.openfx.ConstantPlugin")
     rod = constant.getRegionOfDefinition(1, 0)
     # the region of definition is in canonical coordinates: the width times the pixel aspect ratio
