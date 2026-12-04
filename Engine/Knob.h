@@ -421,6 +421,15 @@ public:
     static bool areTypesCompatibleForSlave(KnobI* lhs, KnobI* rhs);
 
     /**
+     * @brief The expression that Ctrl+Shift+drag of source onto target writes on target: the value of the dimension
+     * sourceDimension of source (-1: the same dimension) times the animation of the dimension targetDimension of
+     * target (-1: all dimensions). The node of source gets the shortest name that the scope of the expression
+     * resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst), else thisApp and its
+     * path from the project. Empty if source is not a parameter of a node.
+     **/
+    static std::string getLinkExpression(const KnobIPtr& source, int sourceDimension, const KnobIPtr& target, int targetDimension);
+
+    /**
      * @brief Returns the knob was created by a plugin or added automatically by Natron (e.g like mask knobs)
      **/
     virtual bool isDeclaredByPlugin() const = 0;

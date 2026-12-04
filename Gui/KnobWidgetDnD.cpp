@@ -25,7 +25,6 @@
 
 #include "KnobWidgetDnD.h"
 
-#include <sstream> // stringstream
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -391,43 +390,6 @@ KnobWidgetDnDPrivate::canDrop(bool warn,
     return ret;
 } // KnobWidgetDnDPrivate::canDrop
 
-// How an expression of a parameter of target names the node source, with the shortest name that its scope
-// resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst): thisNode for
-// target itself, thisGroup for the group that contains target, the path from the group of target for a node
-// in that group or in a group inside it (Blur1, Group1.Blur1), else (or without a target node) its path from
-// the project (app1.Group1.Blur1), the only way to reach a node outside the scope of target.
-static std::string
-expressionNodePrefix(const NodePtr& source,
-                     const NodePtr& target)
-{
-    const std::string fromProject = source->getApp()->getAppIDString() + "." + source->getFullyQualifiedName();
-    if (!target) { // e.g. a parameter of the project settings
-        return fromProject;
-    }
-    if (source == target) {
-        return "thisNode";
-    }
-    const NodeCollectionPtr targetGroup = target->getGroup();
-    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( targetGroup.get() );
-    if ( isGroup && (isGroup->getNode() == source) ) {
-        return "thisGroup";
-    }
-    // the nodes of the group of target are in its scope by their names, and a Group node has its nodes as attributes
-    std::string path = source->getScriptName_mt_safe();
-    NodeCollectionPtr group = source->getGroup();
-    while (group && group != targetGroup) {
-        NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( group.get() );
-        if (!isParentGroup) {
-            return fromProject; // the project is reached: source is not inside the group of target
-        }
-        const NodePtr groupNode = isParentGroup->getNode();
-        path = groupNode->getScriptName_mt_safe() + "." + path;
-        group = groupNode->getGroup();
-    }
-
-    return group ? path : fromProject;
-}
-
 bool
 KnobWidgetDnD::drop(QDropEvent* e)
 {
@@ -455,34 +417,10 @@ KnobWidgetDnD::drop(QDropEvent* e)
             Qt::KeyboardModifiers mods = e->keyboardModifiers();
 #endif
             if ( ( mods & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) ) == (Qt::ControlModifier | Qt::ShiftModifier) ) {
-                EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
-                if (!effect) {
+                const std::string expr = KnobI::getLinkExpression(source, srcDim, thisKnob, targetDim);
+                if ( expr.empty() ) {
                     return false;
                 }
-                EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( thisKnob->getHolder() );
-                const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
-                std::string expr;
-                std::stringstream ss;
-                ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
-                ss << ".getValue(";
-                if (source->getDimension() > 1) {
-                    if (srcDim == -1) {
-                        ss << "dimension";
-                    } else {
-                        ss << srcDim;
-                    }
-                }
-                ss << ")";
-                ss << " * curve(frame,";
-                if (targetDim == -1) {
-                    ss << "dimension";
-                } else {
-                    ss << targetDim;
-                }
-                ss << ")";
-
-
-                expr = ss.str();
                 guiKnob->pushUndoCommand( new SetExpressionCommand(guiKnob->getKnob(), false, targetDim, expr) );
             } else if ( ( mods & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) ) == (Qt::ControlModifier) ) {
                 guiKnob->pushUndoCommand( new PasteUndoCommand(guiKnob, eKnobClipBoardTypeCopyLink, srcDim, targetDim, source) );

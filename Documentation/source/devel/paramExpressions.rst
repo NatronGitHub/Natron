@@ -245,9 +245,8 @@ Natron can also link parameters without an expression:
   name that the scope of the target resolves: ``thisNode`` when both parameters are of the same node,
   ``thisGroup`` when the source is the group that contains the target (``thisGroup.param``), its path
   from the group of the target when the source is in that group or in a group inside it
-  (``Node1.param``, ``Group1.Node1.param``), and its path with the *app1* prefix only for a node outside
-  the scope, e.g. a top-level node from a parameter inside a group (``app1.Node1.param``), which breaks
-  when the project is opened as another instance (see the warning above).
+  (``Node1.param``, ``Group1.Node1.param``), and its path with the ``thisApp.`` prefix only for a node
+  outside the scope, e.g. a top-level node from a parameter inside a group (``thisApp.Node1.param``).
 - Right-click a parameter, choose :menuselection:`Copy --> Copy Link`, then right-click the target and choose
   :guilabel:`Paste Link`.
 - From Python, use :func:`slaveTo(otherParam,thisDimension,otherDimension)<NatronEngine.Param.slaveTo>`

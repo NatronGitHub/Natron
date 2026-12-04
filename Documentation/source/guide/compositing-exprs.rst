@@ -242,10 +242,10 @@ Play the animation of this parameter twice as fast::
     curve(frame * 2, dimension)
 
 Multiply the value of another parameter by the animation of this one (this is
-what **Ctrl+Shift** drag-and-drop writes, with ``thisGroup.`` instead of
-``app1.`` inside a group)::
+what **Ctrl+Shift** drag-and-drop writes onto a parameter of a node inside a
+group, with ``Blur1.`` instead of ``thisApp.Blur1.`` for a top-level node)::
 
-    app1.Blur1.size.getValue(dimension) * curve(frame,dimension)
+    thisApp.Blur1.size.getValue(dimension) * curve(frame,dimension)
 
 As explained above, use ``getValueAtTime(frame, dimension)`` instead of
 ``getValue(dimension)`` when the other parameter is animated and time may be

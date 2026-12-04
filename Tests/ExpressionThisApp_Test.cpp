@@ -19,6 +19,7 @@
 // The thisApp variable of the parameter expressions: the application instance that evaluates the expression, so that
 // an expression that reaches a node outside its scope (thisApp.Blur1.size) does not depend on the instance name, as
 // app1.Blur1.size does (#2332). The second instance of these tests is the one a Precomp node loads its project in.
+// Also: the expression that Ctrl+Shift+drag writes (KnobI::getLinkExpression()).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -236,4 +237,64 @@ TEST_F(ExpressionThisAppTest, IsTheInstanceOfTheExpression)
     EXPECT_FALSE( dependsOn(b2To, _aFrom) );
     a2From->setValue(6.);
     EXPECT_EQ( 12., b2To->getValueAtTime(1.) );
+}
+
+// What Ctrl+Shift+drag writes on the target: the shortest name of the source node that the scope of the target
+// resolves, else thisApp and its path from the project. Each expression on a parameter of a node is valid on it.
+TEST_F(ExpressionThisAppTest, LinkExpression)
+{
+    if ( skipped() ) {
+        return;
+    }
+    NodeGroupPtr group = asGroup(_group);
+    NodePtr sibling = NatronTest::createNode(kNatronTestPluginParams, group);
+    NodePtr subGroup = NatronTest::createNode(PLUGINID_NATRON_GROUP, group, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( sibling && asGroup(subGroup) );
+    NodePtr inSubGroup = NatronTest::createNode( kNatronTestPluginParams, asGroup(subGroup) );
+    ASSERT_TRUE( bool(inSubGroup) );
+    KnobDoublePtr groupParam = AppManager::createKnob<KnobDouble>(_group->getEffectInstance().get(), std::string("gain"), 1);
+    groupParam->setName("gain");
+    _group->declarePythonFields();
+    KnobDoublePtr bFrom = doubleKnob(_b, "doubleFrom");
+    KnobDoublePtr bD2 = doubleKnob(_b, "double2DTo");
+    ASSERT_TRUE(bFrom && bD2);
+    const std::string a = _a->getScriptName_mt_safe();
+    const std::string s = sibling->getScriptName_mt_safe();
+    const std::string g = subGroup->getScriptName_mt_safe();
+    const std::string n = inSubGroup->getScriptName_mt_safe();
+
+    struct Case
+    {
+        KnobIPtr source;
+        int sourceDimension;
+        KnobIPtr target;
+        int targetDimension;
+        std::string expression;
+        bool ofANode; // the target is a parameter of a node
+    };
+    const Case cases[] = {
+        // a node outside the scope of the target: the only one that names the instance
+        { _aFrom, 0, _bTo, 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)", true },
+        { bFrom, 0, _bTo, 0, "thisNode.doubleFrom.getValue() * curve(frame,0)", true },
+        { groupParam, 0, _bTo, 0, "thisGroup.gain.getValue() * curve(frame,0)", true },
+        { doubleKnob(sibling, "doubleFrom"), 0, _bTo, 0, s + ".doubleFrom.getValue() * curve(frame,0)", true },
+        { doubleKnob(inSubGroup, "doubleFrom"), 0, _bTo, 0, g + "." + n + ".doubleFrom.getValue() * curve(frame,0)", true },
+        // all the dimensions, and one dimension of a 2D source
+        { doubleKnob(_a, "double2DFrom"), -1, bD2, -1, "thisApp." + a + ".double2DFrom.getValue(dimension) * curve(frame,dimension)", true },
+        { doubleKnob(_a, "double2DFrom"), 1, _bTo, 0, "thisApp." + a + ".double2DFrom.getValue(1) * curve(frame,0)", true },
+        // a parameter of the project settings: no node, no scope
+        { _aFrom, 0, _app->getProject()->getKnobByName("frameRate"), 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)", false },
+    };
+    for (const Case& c : cases) {
+        ASSERT_TRUE(c.source && c.target);
+        EXPECT_EQ( c.expression, KnobI::getLinkExpression(c.source, c.sourceDimension, c.target, c.targetDimension) );
+        if (!c.ofANode) {
+            continue; // the expressions of the project settings have no curve()
+        }
+        const int dim = c.targetDimension == -1 ? 0 : c.targetDimension;
+        std::string error;
+        c.target->setExpression(dim, c.expression, false /*hasRetVariable*/, false /*failIfInvalid*/);
+        EXPECT_TRUE( c.target->isExpressionValid(dim, &error) ) << c.expression << ": " << error;
+        c.target->clearExpression(dim, true);
+    }
 }
