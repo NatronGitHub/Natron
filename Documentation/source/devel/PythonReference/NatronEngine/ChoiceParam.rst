@@ -27,7 +27,7 @@ Functions
 - def :meth:`restoreDefaultValue<NatronEngine.ChoiceParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x, frame)
-- def :meth:`set<NatronEngine.ChoiceParam.set>` (label)
+- def :meth:`set<NatronEngine.ChoiceParam.set>` (label[, dimension=0])
 - def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (value[, dimension=0])
 - def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (label)
 - def :meth:`setOptions<NatronEngine.ChoiceParam.setOptions>` (options)
@@ -60,6 +60,11 @@ replaced by the main view (the first one). A dimension that is animated, driven 
 parameter keeps its indices when the views change. :func:`getValue()<NatronEngine.ChoiceParam.getValue>` returns the
 saved index, also when it is not a view of the project (e.g. a default of 1 in a single-view project): the plug-in
 reads it, and the menu shows it, as the main view, and it is a view again when the project has that many views.
+A project saves the name and the index of the chosen view in each dimension, and loads them back as it loads an
+ordinary menu: the view of that name, wherever it is in the project's views, and the saved index if the project has
+no view of that name. This also applies when a node is pasted into a project with other views, and to a view
+parameter exposed on a group or a PyPlug. A project saved before the names were saved gets the saved index, with one
+exception: in an *.ntp* project, a view parameter exposed on a group finds the views that it was saved with by name.
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -187,11 +192,12 @@ Set a new keyframe on the parameter with the value *x* at the given *frame*.
 
 
 
-.. method:: ChoiceParam.set(label)
+.. method:: ChoiceParam.set(label[, dimension=0])
     :noindex:
 
 
     :param label: :class:`str`
+    :param dimension: :class:`int`
 
 Set the value of this parameter given a *label*. The *label* must match an existing option.
 Strings will be compared without case sensitivity. If not found, nothing happens, except while a
@@ -202,9 +208,13 @@ For the StrChoice parameters of OpenFX plug-ins (OFX 1.5), whose options are ide
 (:func:`getOption()<NatronEngine.ChoiceParam.getOption>`), *label* must be that string exactly,
 case included; a label or a string that is not an option leaves the value unchanged.
 
+For the :ref:`view parameters<choice.views>`, *label* is the name of a view, and *dimension* chooses the menu (1
+for the second menu of a view pair).
+
 .. versionchanged:: 2.6
    An option that doesn't exist yet is kept while a PyPlug or a Python project creates its nodes.
    StrChoice parameters match their option strings exactly.
+   The *dimension* argument.
 
 
 .. method:: ChoiceParam.setDefaultValue(value[, dimension=0])

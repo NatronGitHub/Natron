@@ -2074,10 +2074,11 @@ labelHasOnlyNodeText(const std::string& label)
 }
 
 
-// A choice param written to Python by its index, in each dimension (param.setValue(v, dim)...), as the .ntp file
-// saves it: a view param of an OpenFX plug-in (KnobChoice::eOptionRestorationIndex), and a choice of two dimensions
-// (a copy of a view pair on a group, which a loaded project doesn't create in that mode): param.set(option) would set
-// the first dimension only.
+// A choice param written to Python by its index and its option, in each dimension (param.setValue(v, dim), then
+// param.set(option, dim)), as the .ntp file saves it: a view param of an OpenFX plug-in
+// (KnobChoice::eOptionRestorationIndex), and a choice of two dimensions (a copy of a view pair on a group, which a
+// loaded project doesn't create in that mode). param.set() chooses the option that matches the saved one, as the .ntp
+// loader does (KnobChoice::restoreIndices()), and leaves the index if none does.
 static bool
 exportedByIndex(const KnobChoice* isChoice)
 {
@@ -2309,8 +2310,14 @@ exportKnobValues(int indentLevel,
                     double v = isDouble->getValue(i, ViewIdx(0), true);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_VALUE(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
                 } else if ( exportedByIndex(isChoice) ) {
-                    // a view param: the view index (KnobChoice::eOptionRestorationIndex), in each dimension of a view pair
-                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                    // a view param: the view index (KnobChoice::eOptionRestorationIndex) and the view name, in each
+                    // dimension of a view pair
+                    const int v = isChoice->getValue(i, ViewIdx(0), true);
+                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
+                    const std::string option = isChoice->getEntryID_mt_safe(v);
+                    if ( !option.empty() ) {
+                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC(option) + ( (i == 0) ? QString() : QString::fromUtf8(", ") + NUM_INT(i) ) + QLatin1Char(')') );
+                    }
                 } else if (isChoice) {
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC( isChoice->getActiveEntry().id ) + QString::fromUtf8(")") );
                 } else if (isInt) {
@@ -2523,7 +2530,10 @@ exportUserKnob(int indentLevel,
 
         KnobChoice* aliasedIsChoice = dynamic_cast<KnobChoice*>( aliasedParam.get() );
 
-        if (!aliasedIsChoice) {
+        // The options of an alias come from the param it is an alias of (setAsAlias()), except for the copy of a view
+        // param: its options are the views that its values (setValue(), then set(view)) are an index of, so that
+        // setAsAlias() finds each view by name among the views of the project (KnobChoice::onKnobAboutToAlias()).
+        if ( !aliasedIsChoice || exportedByIndex(isChoice) ) {
             std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
 
             if (entries.size() > 0) {

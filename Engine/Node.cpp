@@ -1350,7 +1350,7 @@ Node::loadKnob(const KnobIPtr & knob,
                         filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
-                    isChoice->choiceRestoration(choiceSerialized, optionID, id);
+                    isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
                     //if (id >= 0) {
                     //    choiceData->_choiceString = isChoice->getEntry(id).id;
                     //}

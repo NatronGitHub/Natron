@@ -1907,7 +1907,8 @@ ChoiceParam::set(int x,
 }
 
 void
-ChoiceParam::set(const QString& label)
+ChoiceParam::set(const QString& label,
+                 int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
@@ -1924,10 +1925,11 @@ ChoiceParam::set(const QString& label)
         filterKnobChoiceOptionCompat(std::string(), -1, -1, -1, -1, -1, knob->getName(), &choiceID);
     }
     recordForUndoGroup(knob);
-    KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, 0);
+    KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
-    if ( app && app->isCreatingPythonGroup() &&
+    // (the active entry is the one of the first dimension)
+    if ( app && app->isCreatingPythonGroup() && (dimension == 0) &&
          (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
