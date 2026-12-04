@@ -324,7 +324,8 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     # An osmesa-install archive (on Windows, Natron's osmesa package, which has it in
     # ${MINGW_PREFIX}/osmesa) lists all the libraries to link, in order, in link-flags.txt: OSMesa,
     # GLU, its LLVM (in ../llvm/lib), and the system and C++ runtime libraries (on Windows,
-    # synchronization and ws2_32 for Mesa, #1858, and libstdc++ or libc++, #2141).
+    # synchronization and ws2_32 for Mesa, #1858, and libstdc++ or libc++, #2141; on macOS and
+    # Linux, zlib for Mesa's shader cache, also linked below without link-flags.txt).
     misc_link_flags=""
     if [ -s "$OSMESA_PATH/link-flags.txt" ]; then
         misc_link_flags="$(tr '\r\n' '  ' < "$OSMESA_PATH/link-flags.txt")"

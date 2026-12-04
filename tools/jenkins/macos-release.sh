@@ -32,4 +32,4 @@ NATRON_MACOS_BASE_IMAGE=ghcr.io/cirruslabs/macos-sonoma-base@sha256:e2ebdfc4d354
 # master; the tart VMs use the host's osmesa-install checkout (tools/tart/tart-common.sh). An SDK
 # update rebuilds OSMesa and LLVM when they are not the Mesa/LLVM versions of provision.sh
 # (osmesa_version, osmesa_llvm_version) or were not built by this commit (osmesa_ok, #2050).
-NATRON_OSMESA_INSTALL_COMMIT=563edb8bd98b244122f0473fe901a64878ad5100
+NATRON_OSMESA_INSTALL_COMMIT=0d71274b26e4834226decd532fa7b3e0fef2f206
