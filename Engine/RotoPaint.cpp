@@ -209,6 +209,8 @@ RotoPaint::initializeKnobs()
         enabled->setAddNewLine(i == 3);
         enabled->setDefaultValue(defaultValues[i]);
         enabled->setHintToolTip( tr("Enable drawing onto this channel") );
+        // with only A checked and no colour input, the output is alpha-only (getPreferredMetadata())
+        enabled->setIsMetadataSlave(true);
         generalPage->addKnob(enabled);
         _imp->enabledKnobs[i] = enabled;
     }
@@ -1355,7 +1357,16 @@ RotoPaint::refreshExtraStateAfterTimeChanged(bool isPlayback,
 StatusEnum
 RotoPaint::getPreferredMetadata(NodeMetadata& metadata)
 {
-    metadata.setNComps( -1, 4 );
+    // Only A drawn, and no colour input (no Bg, or an alpha-only Bg): the output is alpha-only, as in the
+    // reference host. Merged over a plate, it gives a black matte (an alpha-only image has no colour, see
+    // Image::convertToFormat()).
+    bool drawsColour = false;
+    for (int i = 0; i < 3; ++i) {
+        drawsColour |= _imp->enabledKnobs[i].lock()->getValue();
+    }
+    const EffectInstancePtr bg = getInput(0);
+    const bool alphaOnly = !drawsColour && ( !bg || (bg->getMetadataNComps(-1) == 1) );
+    metadata.setNComps( -1, alphaOnly ? 1 : 4 );
     metadata.setComponentsType(-1, kNatronColorPlaneID);
     /*KnobBoolPtr premultKnob = _imp->premultKnob.lock();
        assert(premultKnob);
