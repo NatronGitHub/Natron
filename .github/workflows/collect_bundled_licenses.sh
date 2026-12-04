@@ -40,9 +40,15 @@
 # - else "natron-components", or "none" if Natron's lists don't have it either (a warning).
 # A library whose package has no licence file gets, with a notice, the licence texts that
 # Natron's tools/license/bundled-libraries.txt gives its component (the files of
-# tools/license/components, and its README.md, which names each component and its licence), or
-# else the SPDX texts of the licences that its package lists (spdx/<id>.txt), or a warning when
-# neither has a text; a failed SPDX download is a warning (an id that SPDX doesn't have isn't).
+# tools/license/components, and its README.md, which names each component and its licence), and
+# the SPDX texts of the licences that its package lists (spdx/<id>.txt), or a warning when neither
+# has a text; a failed SPDX download is a warning (an id that SPDX doesn't have isn't). The SPDX
+# texts of an MSYS2 package's spdx: licences, which are exact and can differ from its component's
+# (MSYS2's ffmpeg is GPL-3.0-or-later), are always added; those of pacman's legacy names and of
+# MacPorts' licence names, which are only categories ("GPL", "BSD" for any BSD licence), only
+# when Natron's lists don't have the package's component.
+# A licence text of Natron's lists that can't be copied is an error (exit status 2, as the other
+# errors in the inputs).
 # The natron-sdk libraries always get their component's texts. A library that
 # bundled-libraries.txt doesn't list gets a notice: Natron's check-bundled-licenses.sh would
 # fail on a Natron package that bundles it.
@@ -91,9 +97,10 @@ rules_file=$NATRON_LICENSE_DIR/bundled-libraries.txt
 for f in "$rules_file" "$components/README.md"; do
     [ -f "$f" ] || { echo "Error: $f not found (NATRON_LICENSE_DIR: Natron's tools/license)" >&2; exit 2; }
 done
-# the lines of bundled-libraries.txt, without comments and blank lines (keep in step with
-# tools/license/check-bundled-licenses.sh, which reads them the same way)
-rules=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$rules_file")
+# the lines of bundled-libraries.txt, without comments, blank lines and CRs (a checkout with
+# core.autocrlf=true has CRLF lines); keep in step with tools/license/check-bundled-licenses.sh,
+# which reads them the same way
+rules=$(tr -d '\r' < "$rules_file" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')
 # Natron's Linux SDK: its natron-sdk.txt (its hash is the version)
 sdk_version=-
 if [ "$platform" = linux ] && [ -n "$sdk" ]; then
@@ -123,15 +130,18 @@ component() {
 
 # component_texts DIR LIB: copy the licence files of LIB's component, and components/README.md,
 # into DIR; print "<component>: <files>" ("<component>: README.md" when the README's line says
-# where the licence is), nothing if bundled-libraries.txt doesn't list LIB
+# where the licence is), nothing if bundled-libraries.txt doesn't list LIB; status 1, with an
+# error, if a file can't be copied (its callers then exit with status 2: a $(...) doesn't inherit
+# set -e)
 component_texts() {
     local c name files f
     c=$(component "$2")
     [ -n "$c" ] || return 0
     name=${c%%;*} files=${c#*;}
     mkdir -p "$1"
-    cp "$components/README.md" "$1/"
-    for f in $files; do cp "$components/$f" "$1/"; done
+    for f in README.md $files; do
+        cp "$components/$f" "$1/" || { echo "Error: can't copy $components/$f (of $name, in $rules_file)" >&2; return 1; }
+    done
     echo "$name: ${files:-README.md}"
 }
 
@@ -147,13 +157,15 @@ legacy_spdx() {
     GPL2) echo GPL-2.0-only ;;
     esac
 }
-# the SPDX ids of the licences in pacman -Qi's output $1 (pacman separates them with two spaces)
+# pacman_spdx_ids INFO [exact]: the SPDX ids of the licences in pacman -Qi's output INFO (pacman
+# separates them with two spaces); with "exact", only those of its spdx: licences
 pacman_spdx_ids() {
+    local exact=${2:-}
     sed -n 's/^Licenses *: //p' <<< "$1" | awk -F'  ' '{for (i = 1; i <= NF; i++) print $i}' |
         while IFS= read -r entry; do
             case $entry in
             spdx:*) grep -oE '[A-Za-z0-9.+-]+' <<< "${entry#spdx:}" | grep -vxE 'AND|OR|WITH' || true ;;
-            *) legacy_spdx "$entry" ;;
+            *) [ -n "$exact" ] || legacy_spdx "$entry" ;;
             esac
         done | sort -u
 }
@@ -195,32 +207,32 @@ spdx_text() {
     [ "$code" != 404 ] || return 1
     return 2
 }
-# fallback KIND PKG LIB INFO SPDX_IDS: the licence texts of a package without licence files, in
-# $licdir/PKG: its component's (Natron's lists), else the SPDX texts of SPDX_IDS; a line
-# "Licence texts (...): ..." appended to INFO (the package information file in $licdir/PKG)
+# fallback KIND PKG LIB INFO SPDX_IDS: the licence texts of a package without licence files: its
+# component's (Natron's lists), in $licdir/PKG, and the SPDX texts of SPDX_IDS (the licences that
+# the package declares, which can differ from its component's); lines "Licence texts (...): ..."
+# appended to INFO (the package information file in $licdir/PKG)
 fallback() {
-    local kind=$1 pkg=$2 lib=$3 info=$4 texts='' id rc
-    texts=$(component_texts "$licdir/$pkg" "$lib")
-    if [ -n "$texts" ]; then
-        notice "$kind $pkg ($lib) has no licence file: Natron's licence texts of $texts"
-        echo "Licence texts (Natron's tools/license/components): $texts" >> "$licdir/$pkg/$info"
-        return
-    fi
+    local kind=$1 pkg=$2 lib=$3 info=$4 ctexts stexts='' msg id rc
+    ctexts=$(component_texts "$licdir/$pkg" "$lib") || exit 2
     for id in $5; do
         rc=0
         spdx_text "$id" || rc=$?
         case $rc in
-        0) texts="${texts:+$texts }spdx/$id.txt" ;;
+        0) stexts="${stexts:+$stexts }spdx/$id.txt" ;;
         2) warn "$kind $pkg ($lib): could not download the SPDX text of $id ($spdx_url/$id.txt)" ;;
         esac
     done
-    if [ -n "$texts" ]; then
-        notice "$kind $pkg ($lib) has no licence file: the SPDX texts $texts"
+    if [ -n "$ctexts$stexts" ]; then
+        msg=''
+        [ -z "$ctexts" ] || msg="Natron's licence texts of $ctexts"
+        [ -z "$stexts" ] || msg="${msg:+$msg; }the SPDX texts $stexts"
+        notice "$kind $pkg ($lib) has no licence file: $msg"
     else
         warn "$kind $pkg ($lib) has no licence file, and neither Natron's lists nor SPDX have its licence text"
     fi
+    [ -z "$ctexts" ] || echo "Licence texts (Natron's tools/license/components): $ctexts" >> "$licdir/$pkg/$info"
     # (read by openfx-io's check_bundled_licenses.sh)
-    echo "Licence texts (SPDX): ${texts:-none}" >> "$licdir/$pkg/$info"
+    echo "Licence texts (SPDX): ${stexts:-none}" >> "$licdir/$pkg/$info"
 }
 # copy_files PKG FILES ROOT: copy the files FILES (one per line; those not on disk are skipped)
 # into $licdir/PKG, with their paths below ROOT, or only their names if they are not below it
@@ -359,7 +371,11 @@ for dir in "${libdirs[@]}"; do
                 if [ -n "$files" ]; then
                     copy_files "$pkg" "$files" "$(sed -n '1s|\(.*/share/licenses\)/.*|\1|p' <<< "$files")"
                 else
-                    fallback "MSYS2 package" "$pkg" "$lib" PACKAGE-INFO.txt "$(pacman_spdx_ids "$info")"
+                    # (the legacy names are categories: their SPDX texts only for a package whose
+                    # component Natron's lists don't have)
+                    exact=''
+                    [ -z "$(component "$lib")" ] || exact=exact
+                    fallback "MSYS2 package" "$pkg" "$lib" PACKAGE-INFO.txt "$(pacman_spdx_ids "$info" "$exact")"
                 fi
             fi
         # (the port of the file, not of a symlink to it: /opt/local/lib/libcrypto.3.dylib belongs
@@ -367,7 +383,9 @@ for dir in "${libdirs[@]}"; do
         elif [ "$platform" = macos ] && command -v port > /dev/null &&
             pkg=$(port provides "$real" 2> /dev/null | sed -n 's/.* is provided by: *//p') &&
             [ -n "$pkg" ]; then
+            # ("  <port> @<version>_<revision>[+<variant>...] (active)": without the @)
             version=$(port -q installed "$pkg" | awk '/(active)/ {print $2}' | head -1)
+            version=${version#@}
             version=${version:--}
             if [ ! -d "$licdir/$pkg" ]; then
                 files=$(port -q contents "$pkg" | sed 's/^ *//' | grep -iE '/(COPYING|LICEN[CS]E)[^/]*$' || true)
@@ -376,16 +394,20 @@ for dir in "${libdirs[@]}"; do
                 else
                     mkdir -p "$licdir/$pkg"
                     port info "$pkg" > "$licdir/$pkg/PORT-INFO.txt"
-                    fallback "MacPorts port" "$pkg" "$lib" PORT-INFO.txt \
-                        "$(port_spdx_ids "$(port -q info --line --license "$pkg")")"
+                    # (MacPorts' licence names are categories: their SPDX texts only for a port
+                    # whose component Natron's lists don't have)
+                    ids=''
+                    [ -n "$(component "$lib")" ] || ids=$(port_spdx_ids "$(port -q info --line --license "$pkg")")
+                    fallback "MacPorts port" "$pkg" "$lib" PORT-INFO.txt "$ids"
                 fi
             fi
             # (the files above can be third-party ones: qt6-qtbase's are only CMake scripts')
-            component_texts "$licdir/$pkg" "$lib" > /dev/null
+            component_texts "$licdir/$pkg" "$lib" > /dev/null || exit 2
         elif [ "$platform" = linux ] && [ -n "$sdk" ] && [[ $src == "$sdk"/* ]]; then
             pkg=natron-sdk version=$sdk_version
             [ -f "$licdir/$pkg/natron-sdk.txt" ] || { mkdir -p "$licdir/$pkg"; cp "$sdk/natron-sdk.txt" "$licdir/$pkg/"; }
-            [ -n "$(component_texts "$licdir/$pkg" "$lib")" ] ||
+            texts=$(component_texts "$licdir/$pkg" "$lib") || exit 2
+            [ -n "$texts" ] ||
                 warn "$lib (Natron's SDK) is not in Natron's bundled-libraries.txt: no licence text"
         else
             # a library that the caller's CI built into <prefix>/lib or bin, which has the licence
@@ -398,12 +420,15 @@ for dir in "${libdirs[@]}"; do
             if [ "$count" = 1 ]; then
                 pkg=$(basename "$only")
                 [ -d "$licdir/$pkg" ] || { mkdir -p "$licdir/$pkg"; cp -R "$only." "$licdir/$pkg/"; }
-            elif texts=$(component_texts "$licdir/natron-components" "$lib") && [ -n "$texts" ]; then
-                pkg=natron-components
-                notice "$lib ($src) is in no package: Natron's licence texts of $texts"
             else
-                pkg=none
-                missing="$missing $lib"
+                texts=$(component_texts "$licdir/natron-components" "$lib") || exit 2
+                if [ -n "$texts" ]; then
+                    pkg=natron-components
+                    notice "$lib ($src) is in no package: Natron's licence texts of $texts"
+                else
+                    pkg=none
+                    missing="$missing $lib"
+                fi
             fi
         fi
         echo "$lib $pkg $version" >> "$index"

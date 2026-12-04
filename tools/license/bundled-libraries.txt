@@ -19,7 +19,7 @@
 ^libOpenImageIO                                                    ; OpenImageIO ; LICENSE-OpenImageIO.txt
 ^libOpenColorIO|^libyaml-cpp|^libpystring|^libminizip-ng           ; OpenColorIO ; LICENSE-OpenColorIO.txt
 ^(lib)?(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale|postproc)[.-] ; FFmpeg ; LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt
-^libSeExpr                                                         ; SeExpr ; LICENSE-SeExpr.txt
+^libSeExpr                                                         ; SeExpr ; LICENSE-SeExpr.txt LICENSE-Apache-2.0.txt
 ^libx264                                                           ; x264 ; LICENSE-GPL-2.0.txt
 ^libx265                                                           ; x265 ; LICENSE-GPL-2.0.txt
 ^libogg                                                            ; libogg ; LICENSE-libogg.txt
