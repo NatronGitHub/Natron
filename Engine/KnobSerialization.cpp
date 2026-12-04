@@ -983,6 +983,55 @@ filterKnobChoiceOptionCompat(const std::string& pluginID, int pluginVersionMajor
     return false;
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The Choice parameters that replaced a Boolean (filterKnobChoiceReplacedBooleanCompat())
+const struct
+{
+    const char* choice;
+    const char* boolean;
+} choicesReplacingBooleans[] = {
+    { "downscaleFiltering", "prefilter" }, // the Transform plug-ins (SupportExt's ofxsFilter.h) and the Tracker (#2315)
+    { "cloneDownscaleFiltering", "clonePrefilter" }, // RotoPaint and its Clone and Reveal strokes
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+const char*
+filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName)
+{
+    for (const auto& r : choicesReplacingBooleans) {
+        if (choiceName == r.choice) {
+            return r.boolean;
+        }
+    }
+
+    return nullptr;
+}
+
+const char*
+filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName)
+{
+    for (const auto& r : choicesReplacingBooleans) {
+        if (booleanName == r.boolean) {
+            return r.choice;
+        }
+    }
+
+    return nullptr;
+}
+
+void
+loadChoiceFromReplacedBoolean(KnobChoice& choice,
+                              KnobI& savedBoolean)
+{
+    assert( dynamic_cast<KnobBool*>(&savedBoolean) );
+    choice.clone(&savedBoolean); // false and true are the options 0 and 1
+    const int index = choice.getValue();
+    if ( (index >= 0) && ( index < choice.getNumEntries() ) ) {
+        choice.setActiveEntry( choice.getEntry(index) );
+    }
+}
 
 // declared in KnobSerialization.h
 std::list<KnobSerializationPtr>

@@ -652,12 +652,18 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         KnobBoolPtr blackOutsideKnob = createDuplicateKnob<KnobBool>(kTransformParamBlackOutside, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         blackOutsideKnob->setSecret(true);
         blackOutside = blackOutsideKnob;
-        // Prefilter Downscaling (Transform 1.1 and CornerPin 2.1; older plug-ins don't have it), with the default of
-        // the plug-in (on): the internal nodes are not saved, so without it they would prefilter with no control (#2211)
-        if ( tNode->getKnobByName(kTransformParamPrefilter) && cNode && cNode->getKnobByName(kTransformParamPrefilter) ) {
-            KnobBoolPtr prefilterKnob = createDuplicateKnob<KnobBool>(kTransformParamPrefilter, tNode, effect, transformPage, KnobGroupPtr(), cNode);
-            prefilterKnob->setSecret(true);
-            prefilter = prefilterKnob;
+        // Downscale Filtering, with the default of the plug-ins (Exact): the internal nodes are not saved, so without
+        // it they would filter with no control (#2211). The plug-ins have the Choice, or the Prefilter Downscaling
+        // Boolean in the versions before it (#2315), or neither before Transform 1.1 and CornerPin 2.1.
+        for (const char* name : { kTransformParamDownscaleFiltering, kTransformParamPrefilter }) {
+            KnobIPtr transformKnob = tNode->getKnobByName(name);
+            KnobIPtr cornerPinKnob = cNode ? cNode->getKnobByName(name) : KnobIPtr();
+            if ( transformKnob && cornerPinKnob && (transformKnob->typeName() == cornerPinKnob->typeName()) ) {
+                KnobIPtr downscaleKnob = createDuplicateKnob<KnobI>(name, tNode, effect, transformPage, KnobGroupPtr(), cNode);
+                downscaleKnob->setSecret(true);
+                downscaleFiltering = downscaleKnob;
+                break;
+            }
         }
         KnobDoublePtr motionBlurKnob = createDuplicateKnob<KnobDouble>(kTransformParamMotionBlur, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         motionBlurKnob->setSecret(true);
@@ -1456,9 +1462,9 @@ TrackerContextPrivate::refreshVisibilityFromTransformTypeInternal(TrackerTransfo
     filter.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     clamp.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     blackOutside.lock()->setSecret(motionType == eTrackerMotionTypeNone);
-    KnobBoolPtr prefilterKnob = prefilter.lock();
-    if (prefilterKnob) {
-        prefilterKnob->setSecret(motionType == eTrackerMotionTypeNone);
+    KnobIPtr downscaleKnob = downscaleFiltering.lock();
+    if (downscaleKnob) {
+        downscaleKnob->setSecret(motionType == eTrackerMotionTypeNone);
     }
 
     invertTransform.lock()->setSecret(motionType == eTrackerMotionTypeNone);

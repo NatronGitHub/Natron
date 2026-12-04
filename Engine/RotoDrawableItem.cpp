@@ -81,7 +81,8 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
-#define kTransformParamPrefilter "prefilter" // Transform 1.1
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline
+#define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 
@@ -169,15 +170,19 @@ setRotoPluginNoClip(Node& rotoNode)
     }
 }
 
-// Copies the Prefilter Downscaling of a Clone or Reveal stroke to its Transform node (Transform 1.0 doesn't have it)
+// Copies the Downscale Filtering of a Clone or Reveal stroke to its Transform node: to its Downscale Filtering, or to
+// the Prefilter Downscaling Boolean of the older versions, which is on unless Off (Transform 1.0 has neither)
 static void
-copyClonePrefilter(KnobBool& clonePrefilter,
-                   Node& transformNode)
+copyCloneDownscaleFiltering(KnobChoice& cloneDownscaleFiltering,
+                            Node& transformNode)
 {
-    KnobBoolPtr prefilter = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamPrefilter) );
+    KnobIPtr downscaleFiltering = transformNode.getKnobByName(kTransformParamDownscaleFiltering);
 
-    if (prefilter) {
-        prefilter->clone(&clonePrefilter);
+    if ( !std::dynamic_pointer_cast<KnobChoice>(downscaleFiltering) ) {
+        downscaleFiltering = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamPrefilter) );
+    }
+    if (downscaleFiltering) {
+        downscaleFiltering->clone(&cloneDownscaleFiltering);
     }
 }
 
@@ -258,7 +263,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
         if (type == eRotoStrokeTypeSolid) {
             setRotoPluginNoClip(*_imp->effectNode);
         } else if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
-            copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
+            copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
         }
 
         if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
@@ -678,8 +683,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             if (bo) {
                 bo->clone( _imp->cloneBlackOutside.get() );
             }
-        } else if (knob == _imp->clonePrefilter) {
-            copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
+        } else if (knob == _imp->cloneDownscaleFiltering) {
+            copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
         }
     }
 
@@ -960,10 +965,19 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
 
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
-            if ( (*it2)->getName() == (*it)->getName() ) {
+            // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
+            KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
+            const char* replacedBoolean = isChoice ? filterKnobChoiceReplacedBooleanCompat( isChoice->getName() ) : nullptr;
+            const bool isReplacedBoolean = replacedBoolean && ( (*it)->getName() == replacedBoolean ) &&
+                                           ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() );
+            if ( ( (*it2)->getName() == (*it)->getName() ) || isReplacedBoolean ) {
                 KnobSignalSlotHandlerPtr s = (*it2)->getSignalSlotHandler();
                 s->blockSignals(true);
-                (*it2)->clone( (*it)->getKnob().get() );
+                if (isReplacedBoolean) {
+                    loadChoiceFromReplacedBoolean( *isChoice, *(*it)->getKnob() );
+                } else {
+                    (*it2)->clone( (*it)->getKnob().get() );
+                }
                 s->blockSignals(false);
                 break;
             }
@@ -1040,7 +1054,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         if (bo) {
             bo->clone( _imp->cloneBlackOutside.get() );
         }
-        copyClonePrefilter(*_imp->clonePrefilter, *_imp->effectNode);
+        copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
 
         int offsetMode_i = _imp->timeOffsetMode->getValue();
         KnobIPtr offsetKnob;

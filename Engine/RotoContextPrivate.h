@@ -223,9 +223,22 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushBlackOutsideParamLabel "Black Outside"
 #define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black"
 
-#define kRotoBrushPrefilterParam "clonePrefilter"
-#define kRotoBrushPrefilterParamLabel "Prefilter Downscaling"
-#define kRotoBrushPrefilterParamHint "When the clone transform scales the image down, filter it so that it doesn't alias."
+#define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
+#define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"
+#define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down, so that the details too small " \
+    "for the output blur instead of aliasing. Impulse and Box are not affected. Off in draft renders."
+
+// The options of Downscale Filtering, those of the Transform plug-in (kParamFilterDownscale in SupportExt's ofxsFilter.h)
+#define kDownscaleFilteringOff "Off"
+#define kDownscaleFilteringOffHint "Supersample with the bilinear filter."
+#define kDownscaleFilteringExact "Exact"
+#define kDownscaleFilteringExactHint "Widen the filter by the inverse of the scale (up to 1/16) in each direction of the source image. " \
+    "Slow when the scale is small, and with motion blur, whose cost is multiplied by the number of samples."
+#define kDownscaleFilteringFeline "Feline"
+#define kDownscaleFilteringFelineHint "Filter the footprint of each output pixel in the source, an ellipse, with an elliptical Gaussian " \
+    "(EWA), approximated by Gaussian samples along its long axis (Feline, McCormack et al. 1999): skews, rotations and " \
+    "perspectives are filtered along the directions they stretch and shrink the image. Where the image is not scaled down, " \
+    "the filter interpolates it."
 
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
@@ -740,6 +753,24 @@ public:
         return choices;
     }
 
+    // The option of the Clone Downscale Filtering that a new stroke gets, the default of the Transform plug-in
+    static constexpr const char* kCloneDownscaleFilteringDefault = "exact";
+
+    // The options of the Clone Downscale Filtering of a stroke, which its Transform node gets by index: those of the
+    // Transform plug-in's Downscale Filtering (a Transform that has the Prefilter Downscaling Boolean instead gets
+    // on unless Off). The RotoPaint node's Downscale Filtering, which is linked to the selected strokes' by index, has
+    // the same ones.
+    static std::vector<ChoiceOption> cloneDownscaleFilteringOptions()
+    {
+        std::vector<ChoiceOption> choices;
+
+        choices.push_back(ChoiceOption("off", kDownscaleFilteringOff, tr(kDownscaleFilteringOffHint).toStdString()));
+        choices.push_back(ChoiceOption("exact", kDownscaleFilteringExact, tr(kDownscaleFilteringExactHint).toStdString()));
+        choices.push_back(ChoiceOption("feline", kDownscaleFilteringFeline, tr(kDownscaleFilteringFelineHint).toStdString()));
+
+        return choices;
+    }
+
 public:
     /*
      * The effect node corresponds to the following given the selected tool:
@@ -795,7 +826,7 @@ public:
     KnobDoublePtr cloneCenter;
     KnobChoicePtr cloneFilter;
     KnobBoolPtr cloneBlackOutside;
-    KnobBoolPtr clonePrefilter;
+    KnobChoicePtr cloneDownscaleFiltering;
     KnobChoicePtr sourceColor;
     KnobIntPtr timeOffset;
     KnobChoicePtr timeOffsetMode;
@@ -854,7 +885,7 @@ public:
         , cloneCenter()
         , cloneFilter()
         , cloneBlackOutside()
-        , clonePrefilter()
+        , cloneDownscaleFiltering()
         , sourceColor()
         , timeOffset()
         , timeOffsetMode()
@@ -1178,13 +1209,14 @@ public:
         cloneBlackOutside->setDefaultValue(true);
         knobs.push_back(cloneBlackOutside);
 
-        // On, as in the Transform plug-in (#2211)
-        clonePrefilter = std::make_shared<KnobBool>((KnobHolder*)NULL, tr(kRotoBrushPrefilterParamLabel), 1, true);
-        clonePrefilter->setName(kRotoBrushPrefilterParam);
-        clonePrefilter->setHintToolTip( tr(kRotoBrushPrefilterParamHint) );
-        clonePrefilter->populate();
-        clonePrefilter->setDefaultValue(true);
-        knobs.push_back(clonePrefilter);
+        // Exact, as in the Transform plug-in (#2211, #2315)
+        cloneDownscaleFiltering = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
+        cloneDownscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
+        cloneDownscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
+        cloneDownscaleFiltering->populate();
+        cloneDownscaleFiltering->populateChoices( cloneDownscaleFilteringOptions() );
+        cloneDownscaleFiltering->setDefaultValueFromID(kCloneDownscaleFilteringDefault);
+        knobs.push_back(cloneDownscaleFiltering);
 
         sourceColor = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushSourceColorLabel), 1, true);
         sourceColor->setName(kRotoBrushSourceColor);
@@ -1737,14 +1769,16 @@ public:
             cloneKnobs.push_back(blackOutside);
             cloneBlackOutsideKnob = blackOutside;
 
-            KnobBoolPtr prefilter = AppManager::createKnob<KnobBool>(effect.get(), tr(kRotoBrushPrefilterParamLabel), 1, true);
-            prefilter->setName(kRotoBrushPrefilterParam);
-            prefilter->setHintToolTip( tr(kRotoBrushPrefilterParamHint) );
-            prefilter->setDefaultValue(true);
-            prefilter->setDefaultAllDimensionsEnabled(false);
-            clonePage->addKnob(prefilter);
-            knobs.push_back(prefilter);
-            cloneKnobs.push_back(prefilter);
+            KnobChoicePtr downscaleFiltering = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
+            downscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
+            downscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
+            // the same options as the strokes' Downscale Filtering: they are linked by index
+            downscaleFiltering->populateChoices( RotoDrawableItemPrivate::cloneDownscaleFilteringOptions() );
+            downscaleFiltering->setDefaultValueFromID(RotoDrawableItemPrivate::kCloneDownscaleFilteringDefault);
+            downscaleFiltering->setDefaultAllDimensionsEnabled(false);
+            clonePage->addKnob(downscaleFiltering);
+            knobs.push_back(downscaleFiltering);
+            cloneKnobs.push_back(downscaleFiltering);
 
             KnobIntPtr timeOffset = AppManager::createKnob<KnobInt>(effect.get(), tr(kRotoBrushTimeOffsetParamLabel), 1, true);
             timeOffset->setName(kRotoBrushTimeOffsetParam);
