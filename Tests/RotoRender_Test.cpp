@@ -23,7 +23,8 @@
 //   and disabled (#2194);
 // - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073);
 // - the RoD of a stroke without points, which is empty, is not merged (#2144);
-// - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199).
+// - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199);
+// - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is
 // (1 - d / w)^2 (the feather patches interpolate 1 - d / w, and paintFeather() in Engine/RotoContext.cpp squares it).
@@ -53,10 +54,12 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoItem.h"
+#include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
 #include "Engine/TimeLine.h"
 
@@ -90,6 +93,14 @@ public:
                           int y) const
     {
         return channel(x, y, 0);
+    }
+
+    // the channel c (0 to 3 for RGBA), 0 outside the bounds
+    double channelAt(int x,
+                     int y,
+                     int c) const
+    {
+        return channel(x, y, c);
     }
 
 private:
@@ -696,4 +707,169 @@ TEST_F(RotoRenderTest, FullScaleThenDownscaleBgStartsOnOddPixel)
         }
     }
     EXPECT_GT(alpha.at(window.x1, window.y1), 0.); // the window was rendered
+}
+
+namespace {
+// A Roto node over a Constant of background, drawing R, G, B and A, destroyed with the scope
+NodePtr
+makeRotoOverBackground(NatronTest::NodeScope& nodes,
+                       const char* pluginID,
+                       const double background[4])
+{
+    NodePtr bg = nodes.create(PLUGINID_OFX_CONSTANT);
+    KnobColorPtr bgColor = bg ? std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") ) : KnobColorPtr();
+    NodePtr roto = nodes.create(pluginID);
+    if (!bgColor || !roto) {
+        ADD_FAILURE() << "cannot make the nodes";
+
+        return NodePtr();
+    }
+    bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+        if (knob) {
+            knob->setValue(true);
+        }
+    }
+    if ( !roto->connectInput(bg, 0) ) {
+        ADD_FAILURE() << "cannot connect the background";
+    }
+
+    return roto;
+}
+} // anonymous namespace
+
+// #2393: the color of a selected blending-mode shape, set from the panel of the node (to which the parameters of the
+// selected shapes are slaved), is the color that the shape blends; the item's own values were copied, which still
+// held the color it had when it was selected. After the shape is deselected, the shape's own color.
+TEST_F(RotoRenderTest, BlendingModeColorOfASelectedShape)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    roto->getRotoContext()->select(shape, RotoItem::eSelectionReasonOther);
+    KnobColorPtr panelColor = std::dynamic_pointer_cast<KnobColor>( roto->getKnobByName("color") );
+    ASSERT_TRUE( bool(panelColor) );
+    const RectI window(0, 0, 500, 500);
+    const double colors[2][3] = { { 1., 0.5, 0.25 }, { 0.5, 0.5, 0.5 } };
+    for (const double* color : colors) {
+        panelColor->setValues(color[0], color[1], color[2], ViewSpec::all(), eValueChangedReasonUserEdited);
+        const Alpha image( renderFrame(roto, 0, window) );
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c;
+        }
+    }
+    // deselected: the color that the shape has then (RotoContext::deselectInternal() decides whether it keeps the
+    // panel's), whatever it is
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    double color[3];
+    shape->getColor(kTime, color);
+    const Alpha image( renderFrame(roto, 0, window) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << ", deselected";
+    }
+}
+
+// #2393: a solid paint stroke with a blending mode changes the image under the stroke only, as a shape does.
+TEST_F(RotoRenderTest, BlendingModeSolidStroke)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr rotoPaint = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTOPAINT, background);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Multiply", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(40.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    stroke->setColor(kTime, 1., 0.5, 0.25);
+    stroke->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_EQ( (int)eMergeMultiply, stroke->getCompositingOperator() );
+    EXPECT_TRUE( bool( stroke->getBlendNode() ) );
+
+    const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
+    const double color[3] = { 1., 0.5, 0.25 };
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " under the stroke";
+        EXPECT_NEAR(background[c], image.channelAt(250, 350, c), 1e-6) << "channel " << c << " away from it";
+    }
+}
+
+// #2393: a blending mode applies inside the shape only, as in the reference host: (1 - a) B + a op(B, colour) on the
+// four channels (the colour is opaque), where a is the alpha of the shape with its opacity, B the image below as the A
+// input of the operator and the colour as its B input; B is unchanged outside the shape. The Merge of the shape used
+// to apply op(colour a, B) over the whole image: a multiply shape turned everything outside it black. The expected
+// values are the renders of the reference host (#2330, cases roto_bg_<mode>: colour (1, 0.5, 0.25), opacity 0.8, over
+// (0.1, 0.2, 0.3), at the centre of the shape). Over and screen are not blending modes (Merge::isMaskable()); plus
+// and exclusion merge the premultiplied shape, which gives the same values.
+// soft-light is left out: its formula is that of openfx-misc's Merge plug-in.
+TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
+{
+    struct Mode
+    {
+        MergingFunctionEnum op;
+        double rgba[4]; // at the centre of the shape
+    };
+    const Mode modes[] = {
+        { eMergeColorBurn, { 0.82, 0.04, 0.06, 1. } },
+        { eMergeColorDodge, { 0.82, 0.54, 0.345714, 1. } },
+        { eMergeDifference, { 0.74, 0.28, 0.1, 0.2 } },
+        { eMergeExclusion, { 0.74, 0.44, 0.38, 0.2 } },
+        { eMergeFrom, { 0.74, 0.28, 0.02, 0.2 } },
+        { eMergeHardLight, { 0.18, 0.2, 0.18, 1. } },
+        { eMergeMax, { 0.82, 0.44, 0.3, 1. } },
+        { eMergeMin, { 0.1, 0.2, 0.26, 1. } },
+        { eMergeMinus, { -0.7, -0.2, 0.1, 0.2 } },
+        { eMergeMultiply, { 0.1, 0.12, 0.12, 1. } },
+        { eMergeOver, { 0.82, 0.44, 0.26, 1. } },
+        { eMergeOverlay, { 0.82, 0.2, 0.18, 1. } },
+        { eMergePlus, { 0.9, 0.6, 0.5, 1.8 } },
+        { eMergeScreen, { 0.82, 0.52, 0.44, 1. } },
+    };
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    const double opacity = 0.8;
+    const RectI window(0, 0, 500, 500);
+
+    for (const Mode& mode : modes) {
+        const std::string name = Merge::getOperatorString(mode.op);
+        NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+        shape->setOpacity(opacity, kTime);
+        // as from the panel, which also rebuilds the tree of the RotoPaint node
+        shape->getOperatorKnob()->setValue( (int)mode.op, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        ASSERT_EQ( (int)mode.op, shape->getCompositingOperator() ) << name;
+        // plus and exclusion, linear in A, need no blending nodes
+        EXPECT_EQ( Merge::isMaskable(mode.op) && (mode.op != eMergePlus) && (mode.op != eMergeExclusion), bool( shape->getBlendNode() ) ) << name;
+
+        const Alpha image( renderFrame(roto, 0, window) );
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(mode.rgba[c], image.channelAt(250, 250, c), 1e-5) << name << ", channel " << c << " inside";
+            EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << name << ", channel " << c << " outside";
+        }
+    }
 }

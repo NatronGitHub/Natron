@@ -233,7 +233,7 @@ Node::createRotoContextConditionnally()
         // RotoDrawableItem::createNodes()): without them, no shape can be created. Fail here, as the Tracker
         // node does without its internal nodes, so that createNode() returns null (#1828). After the context
         // is created: the destruction of a Roto or RotoPaint node needs it.
-        const char* const requiredIDs[] = { PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE };
+        const char* const requiredIDs[] = { PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT };
         for (const char* id : requiredIDs) {
             try {
                 Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id), -1, -1, false);
