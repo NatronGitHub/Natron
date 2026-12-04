@@ -23,6 +23,9 @@
 #ifndef PYSIDE_ENGINE_PYTHON_H
 #define PYSIDE_ENGINE_PYTHON_H
 
+// Before any standard header: lets shiboken's libclang parse a newer libc++ (it includes nothing).
+#include "Global/ShibokenClangCompat.h"
+
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
 // "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."

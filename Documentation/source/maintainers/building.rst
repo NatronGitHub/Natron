@@ -119,12 +119,19 @@ For example, with MacPorts::
     cmake -S . -B build -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
         -DPython3_EXECUTABLE=/opt/local/bin/python3.11
 
-If shiboken2 fails to parse the libc++ headers of a recent Xcode SDK
-(``use of undeclared identifier '__builtin_clzg'``), use an older SDK with
-``export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk``, exported
-for both the configure and ``cmake --build``: shiboken runs during the build.
-The Xcode generator (``-G Xcode``) can't use that workaround: with a Command
-Line Tools SDK it finds no compiler.
+shiboken2 parses the headers with its own libclang (LLVM 18 in MacPorts), which
+lacks some builtins and macros that the libc++ of recent SDKs uses (macOS SDK 27).
+``Global/ShibokenClangCompat.h``, included first by the shiboken global headers,
+provides parse-only stand-ins for them, so the macOS 27 SDK works, Xcode's
+included. If a newer SDK needs another builtin or macro (``use of undeclared
+identifier`` with a ``__builtin_...`` or a predefined macro such as
+``__GCC_...``, while generating the bindings), add it to that header. For an
+error that a macro can't fix (for example a type trait such as
+``__is_nothrow_convertible``), use an older SDK: export
+``SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`` for both the
+configure and ``cmake --build``, since shiboken runs during the build. This
+doesn't work with the Xcode generator (``-G Xcode``): with a Command Line Tools
+SDK it finds no compiler.
 
 Two compile definitions set in the CMake build are worth knowing about because
 they affect how you must write code:
