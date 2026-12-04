@@ -105,6 +105,7 @@ jobs:
         shell: bash
         run: |
           tools/license/check-bundled-licenses_test.sh
+          .github/workflows/collect_bundled_licenses_test.sh
           tools/jenkins/check-plugin-bundles_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
@@ -469,6 +470,11 @@ jobs:
             echo "$v=" >> "$GITHUB_ENV"
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
+
+      # unix_test runs it on Linux; here it runs under macOS's bash 3.2 and BSD tools
+      - name: Unit test of the licence collection script (bash 3.2)
+        shell: bash
+        run: BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
 
       - name: Install MacPorts
         run: |
