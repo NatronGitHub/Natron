@@ -4,7 +4,8 @@ OFX host conformance: interacts, GPU, colour and packaging
 ==========================================================
 
 This page is part of the :ref:`OpenFX 1.5.1 host conformance <ofx-host-conformance>` pages. It describes
-Natron RB-2.6 at 01c7767d1, with HostSupport (libs/OpenFX) at c7ffe369.
+Natron RB-2.6 at 01c7767d1, with HostSupport (libs/OpenFX) at c7ffe369; its HostSupport line numbers are
+those of 2bddf052.
 
 **Spec scope.** The headers ``ofxInteract.h``, ``ofxKeySyms.h``, ``ofxDrawSuite.h``,
 ``ofxGPURender.h`` and ``ofxColour.h``; the Reference pages ``ofxInteracts.rst``,
@@ -84,7 +85,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - I10
      - `ofxInteracts.rst:184 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L184>`__ "The host must first call the effect's Describe action before calling its interact Describe action"
      - MUST
-     - Overlay descriptor is described lazily from the described effect descriptor (ofxhIE:561-569); param interacts described in tryInitializeOverlayInteracts after instance creation (OfxEffectInstance.cpp:1213-1218).
+     - Overlay descriptor is described lazily from the described effect descriptor (ofxhIE:580-588); param interacts described in tryInitializeOverlayInteracts after instance creation (OfxEffectInstance.cpp:1213-1218).
      - OK
    * - I11
      - `ofxInteract.h:172-195 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L172-L195>`__ CreateInstance: NULL args, "kOfxStatFailed in which case the host should ignore this interact"
@@ -260,22 +261,22 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G2
      - `ofxGPURender.h:63-87 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L63-L87>`__ kOfxOpenGLPropPixelDepth: "the host will try to provide buffers/textures in one of the supported formats"
      - SHOULD
-     - Declared (ofxhIE:105). HostSupport's OpenGL render (``textureDepth()`` in opengl/ofxhOpenGLRender.cpp) gives the output texture and the input textures loaded without a ``format`` the image's depth if the plug-in lists it (or lists none), else the first of Float, Half, Short and Byte that it lists (``Base::isOpenGLPixelDepthSupported``, ofxhIE:319-323); a requested ``format`` is honoured.
+     - Declared (ofxhIE:124). HostSupport's OpenGL render (``textureDepth()`` in opengl/ofxhOpenGLRender.cpp) gives the output texture and the input textures loaded without a ``format`` the image's depth if the plug-in lists it (or lists none), else the first of Float, Half, Short and Byte that it lists (``Base::isOpenGLPixelDepthSupported``, ofxhIE:338-342); a requested ``format`` is honoured.
      - OK
    * - G3
      - `ofxGPURender.h:90-114 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L90-L114>`__ kOfxImageEffectPropOpenGLEnabled in Render/BeginSequence/EndSequence inArgs
      - MUST
-     - ofxhIE:1618,1657,1725,1764,1849,1882; Natron passes args.useOpenGL / isOpenGLRender.
+     - ofxhIE:1684,1723,1794,1833,1921,1954; Natron passes args.useOpenGL / isOpenGLRender.
      - OK
    * - G4
      - `ofxGPURender.h:118-150 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L118-L150>`__ texture handle props TextureIndex/Target (RO) and the clipGetImage set
      - MUST
-     - HS ``ImageEffect::Texture`` (ofxhClip.cpp:896-932) declares TextureIndex/Target RO; ``RenderSession::loadTexture()`` (opengl/ofxhOpenGLRender.cpp) returns a ``RenderSession::Handle`` with the texture's index and target and the image properties.
+     - HS ``ImageEffect::Texture`` (ofxhClip.cpp:899-935) declares TextureIndex/Target RO; ``RenderSession::loadTexture()`` (opengl/ofxhOpenGLRender.cpp) returns a ``RenderSession::Handle`` with the texture's index and target and the image properties.
      - OK
    * - G5
      - `ofxGPURender.h:153-167 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L153-L167>`__ kOfxImageEffectPropCPURenderSupported (1.5.1), host RO, default "true"
      - DEFAULT
-     - Host "true", plug-in default "true" (ofxhIE:156,5093). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``, OfxHost.cpp:423-436). With CPU "false" and OpenGL "false" (CUDA/Metal/OpenCL-only plug-in), Natron still renders it on the CPU.
+     - Host "true", plug-in default "true" (ofxhIE:175,5536). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``, OfxHost.cpp:423-436). With CPU "false" and OpenGL "false" (CUDA/Metal/OpenCL-only plug-in), Natron still renders it on the CPU.
      - PARTIAL
    * - G6
      - `ofxGPURender.h:171-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L171-L191>`__ "If a plug-in returns kOfxStatGLRenderFailed, the host should retry the render with OpenGL rendering disabled"; GLOutOfMemory: "may ... free resources on the GPU and retry"
@@ -290,7 +291,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G8
      - `ofxGPURender.h:284-305 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L284-L305>`__ clipFreeTexture
      - MUST
-     - ``clipFreeTexture`` (ofxhIE:4489-4510) releases the handle: a ``RenderSession::Handle`` deletes the texture of an input clip, and leaves the output texture to the host.
+     - ``clipFreeTexture`` (ofxhIE:4593-4614) releases the handle: a ``RenderSession::Handle`` deletes the texture of an input clip, and leaves the output texture to the host.
      - OK
    * - G9
      - `ofxGPURender.h:308-324 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L308-L324>`__ flushResources: kOfxStatOK "the host has actually released some resources", kOfxStatReplyDefault "nothing the host could do"
@@ -315,22 +316,22 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G13
      - `ofxGPURender.h:546-617 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L546-L617>`__ CUDA: host descriptor kOfxImageEffectPropCudaRenderSupported / CudaStreamSupported RO, "false" when unsupported; CudaEnabled MAY; CudaStream "will only be set if the host and plug-in both support CUDA streams"
      - DEFAULT / MUST
-     - Host "false" for both (ofxhIE:5064-5065; Natron never sets them). CudaEnabled = 0 in render args. HostSupport adds kOfxImageEffectPropCudaStream to the inArgs only in a CUDA ``GPURenderScope`` with a stream, when the host and the plug-in both support streams (``cudaStreamsSupported()``); Natron has no CUDA renders, so it is never set.
+     - Host "false" for both (ofxhIE:5507-5508; Natron never sets them). CudaEnabled = 0 in render args. HostSupport adds kOfxImageEffectPropCudaStream to the inArgs only in a CUDA ``GPURenderScope`` with a stream, when the host and the plug-in both support streams (``cudaStreamsSupported()``); Natron has no CUDA renders, so it is never set.
      - OK
    * - G14
      - `ofxGPURender.h:626-676 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L626-L676>`__ Metal: host kOfxImageEffectPropMetalRenderSupported "false"; MetalEnabled MAY
      - DEFAULT
-     - Host "false" (ofxhIE:5066); MetalEnabled 0, MetalCommandQueue NULL declared in inArgs (ofxhIE:1626,1628). kOfxImageEffectPropMetalTextureSupported (ofxhIE:157,5094) is NEXT.
+     - Host "false" (ofxhIE:5509); MetalEnabled 0, MetalCommandQueue NULL declared in inArgs (ofxhIE:1692,1694). kOfxImageEffectPropMetalTextureSupported (ofxhIE:176,5537) is NEXT.
      - OK
    * - G15
      - `ofxGPURender.h:684-766 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L684-L766>`__ OpenCL: host kOfxImageEffectPropOpenCLRenderSupported (Buffers) / kOfxImageEffectPropOpenCLSupported (Images) "false"; OpenCLEnabled; OpenCLImage
      - DEFAULT
-     - Host "false" for both (ofxhIE:5063,5095); OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows).
+     - Host "false" for both (ofxhIE:5506,5538); OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows).
      - OK
    * - G16
      - `ofxGPURender.h:769-784 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L769-L784>`__ OfxOpenCLProgramSuiteV1 "optional suite the host can provide"
      - MAY
-     - fetchSuite returns NULL unless ``supportsOpenCLProgramSuite()`` (ofxhIE:5234-5239); Natron doesn't override.
+     - fetchSuite returns NULL unless ``supportsOpenCLProgramSuite()`` (ofxhIE:5689-5694); Natron doesn't override.
      - OK (N/A)
 
 5. ofxColour.h (Natron advertises no colour management)
@@ -349,22 +350,22 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C1
      - `ofxColour.h:23-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L23-L57>`__ kOfxImageEffectPropColourManagementStyle: host descriptor RO, plug-in RW, instance RO, default None; "The chosen style must be set by the host ... on an image effect instance"
      - DEFAULT / MUST
-     - Host None (ofxhIE:5096), plug-in default None (ofxhIE:160); instance gets its own RO property = None (ofxhIE:875-881), not the plug-in's capability. Natron never calls ``setColourManagementStyle``/``negotiateColourManagementStyle``.
+     - Host None (ofxhIE:5539), plug-in default None (ofxhIE:179); instance gets its own RO property = None (ofxhIE:935-941), not the plug-in's capability. Natron never calls ``setColourManagementStyle``/``negotiateColourManagementStyle``.
      - OK
    * - C2
      - `ofxColour.h:71-83 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L71-L83>`__ kOfxImageEffectPropColourManagementAvailableConfigs "must be set by both plug-ins and hosts"
      - MUST
-     - Host: dim 0 (ofxhIE:5097). With style None there is no native config to list.
+     - Host: dim 0 (ofxhIE:5540). With style None there is no native config to list.
      - OK (N/A with None)
    * - C3
      - `ofxColour.h:85-108 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L85-L108>`__ ColourManagementConfig / OCIOConfig "host must set" when negotiated
      - MUST if negotiated
-     - Declared empty RO on the instance (ofxhIE:3471-3482); never negotiated.
+     - Declared empty RO on the instance (ofxhIE:3575-3586); never negotiated.
      - N/A
    * - C4
      - `ofxColour.h:110-199 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L110-L199>`__ clip Colourspace / PreferredColourspaces, cross-references
      - MUST if negotiated
-     - Declared (ofxhClip.cpp:262-275; Colourspace RO, though the spec says clip instance read/write) and HS has cross-reference helpers; unused with None. PreferredColourspaces is "clip instance (read only) and ::kOfxImageEffectActionGetClipPreferences action out args property (read/write)" (`ofxColour.h:145 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L145>`__): HS declares it read-only for the plug-in on the clip instance, where only the host writes it (``ClipInstance::setPreferredColourspaces()``, from the out args); with colour management None it stays empty. Under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write to the clip instance is accepted with a one-time warning (core R2).
+     - Declared (ofxhClip.cpp:262-275; Colourspace RO, though the spec says clip instance read/write) and HS has cross-reference helpers; unused with None. PreferredColourspaces is "clip instance (read only) and ::kOfxImageEffectActionGetClipPreferences action out args property (read/write)" (`ofxColour.h:145 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L145>`__): HS declares it read-only for the plug-in on the clip instance, where only the host writes it (HS ``Instance::getClipPreferences()``, from the out args; Natron's ``getClipPreferences_safe()`` does not read them, so it stays empty). Under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write to the clip instance is accepted with a one-time warning (core R2).
      - N/A
    * - C5
      - `ofxColour.h:201-239 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L201-L239>`__ Display/OCIODisplay/OCIOView
@@ -398,7 +399,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K2
      - `ofxPackaging.rst:78-92 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L78-L92>`__, 97-100 architectures: MacOS (universal), MacOS-x86-64 deprecated, Win32, Win64, Linux-x86, Linux-x86-64; "There will not be a specific arm64 folder"
      - MUST (per OS)
-     - ``archDirsFor`` (HostSupport/include/ofxhArchDirs.h): MacOS, then MacOS-x86-64 only on x86-64 hosts; Win32/Win64 (+ lowercase); Linux-x86/Linux-x86-64. First folder whose binary matches the host word size/CPU (ELF/Mach-O/PE header check, ``binaryMatchesHost``, ofxhPC:200-290, 721-741).
+     - ``archDirsFor`` (HostSupport/include/ofxhArchDirs.h): MacOS, then MacOS-x86-64 only on x86-64 hosts; Win32/Win64 (+ lowercase); Linux-x86/Linux-x86-64. First folder whose binary matches the host word size/CPU (ELF/Mach-O/PE header check, ``binaryMatchesHost``, ofxhPC:200-290, 722-742).
      - OK
    * - K3
      - `ofxPackaging.rst:110-126 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L110-L126>`__ (informative) Win-arm64, Linux-${uname -m} (Linux-aarch64)
@@ -408,7 +409,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K4
      - `ofxPackaging.rst:150-159 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L150-L159>`__ "All such directories are examined for plug-in bundles and sub directories are also recursively examined"; OFX_PLUGIN_PATH "examined, first to last, ... then the default location"
      - SHOULD
-     - ``PluginCache()`` (ofxhPC:600-645): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:824-828). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins", Engine/OfxHost.cpp:1034-1061); "use standard OFX location" can be turned off (OfxHost.cpp:1015-1020). Host choices the spec leaves open ("entirely up to it").
+     - ``PluginCache()`` (ofxhPC:601-646): OFX_PLUGIN_PATH entries in order, then the default location; scanPluginFiles walks ``_pluginPath`` in order, recursively (ofxhPC:825-829). Natron then adds /…/OFX/Natron and /…/OFX/Nuke, the preference paths, and the bundled Plugins/OFX/Natron (appended, or prepended if "prefer bundled plug-ins", Engine/OfxHost.cpp:1034-1061); "use standard OFX location" can be turned off (OfxHost.cpp:1015-1020). Host choices the spec leaves open ("entirely up to it").
      - OK
    * - K5
      - `ofxPackaging.rst:161-187 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPackaging.rst?plain=1#L161-L187>`__ Windows: ';' list, ``getStdOFXPluginPath`` (CSIDL_PROGRAM_FILES_COMMON\\OFX\\Plugins), and the deprecated ``C:\Program Files\Common Files\OFX\Plugins`` "should still be examined"
@@ -463,12 +464,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K15
      - `ofxCore.h:683-695 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L683-L695>`__ kOfxPropVersion / VersionLabel on the plug-in descriptor; `ofxImageEffect.h:785-793 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L785-L793>`__ kOfxImageEffectPluginPropGrouping ("purely a user interface hint ... group related effects on any menus")
      - DEFAULT
-     - Declared (ofxhIE:82-86); Natron uses the OfxPlugin struct versions and splits the grouping on '/' (``ofxExtractAllPartsOfGrouping``, OfxEffectInstance.cpp:1338-1480), with group icons from Resources/<group>.png.
+     - Declared (ofxhIE:101-105); Natron uses the OfxPlugin struct versions and splits the grouping on '/' (``ofxExtractAllPartsOfGrouping``, OfxEffectInstance.cpp:1338-1480), with group icons from Resources/<group>.png.
      - OK
    * - K16
      - `ofxCore.h:706-751 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L706-L751>`__ kOfxPropLabel default kOfxPropName; Short/LongLabel "initially kOfxPropName, but will be reset if kOfxPropLabel is changed"
      - DEFAULT
-     - The ``ImageEffect::Descriptor`` constructors give kOfxPropLabel, kOfxPropShortLabel and kOfxPropLongLabel the plug-in identifier as their default (``Property::addLabelProperties``, ofxhPropertySuite.cpp; an effect descriptor has no kOfxPropName, and the identifier is what it was created with), and a plug-in write of kOfxPropLabel also sets the short and long labels (``LinkedPropertiesHook``). ``Base::getShortLabel``/``getLongLabel`` (ofxhIE:197-222) fall back to the label, and ``Base::getLabel`` to the name. Natron's menu label is the first of label, short and long label that is set and differs from the identifier, else the identifier (``AbstractOfxEffectInstance::makePluginLabel``, OfxEffectInstance.cpp:1494-1509).
+     - The ``ImageEffect::Descriptor`` constructors give kOfxPropLabel, kOfxPropShortLabel and kOfxPropLongLabel the plug-in identifier as their default (``Property::addLabelProperties``, ofxhPropertySuite.cpp; an effect descriptor has no kOfxPropName, and the identifier is what it was created with), and a plug-in write of kOfxPropLabel also sets the short and long labels (``LinkedPropertiesHook``). ``Base::getShortLabel``/``getLongLabel`` (ofxhIE:216-241) fall back to the label, and ``Base::getLabel`` to the name. Natron's menu label is the first of label, short and long label that is set and differs from the identifier, else the identifier (``AbstractOfxEffectInstance::makePluginLabel``, OfxEffectInstance.cpp:1494-1509).
      - OK
    * - K17
      - Plug-in cache (host-specific, not in the spec)
