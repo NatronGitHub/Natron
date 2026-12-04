@@ -64,6 +64,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/workflows/natron_key_inputs.sh
+            Global/Macros.h
             Global/plugin-branches.sh
             tools/jenkins/release-ref.sh
           sparse-checkout-cone-mode: false

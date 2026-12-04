@@ -106,6 +106,7 @@ jobs:
         run: |
           tools/license/check-bundled-licenses_test.sh
           .github/workflows/collect_bundled_licenses_test.sh
+          tools/jenkins/release-ref_test.sh
           tools/jenkins/check-plugin-bundles_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
