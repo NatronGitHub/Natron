@@ -29,6 +29,7 @@
 
 #include "Global/Macros.h"
 
+#include <iterator>
 #include <string>
 
 #include <QtCore/QTemporaryDir>
@@ -40,6 +41,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
@@ -392,6 +394,70 @@ TEST(ProjectPythonRoundTrip, RotoNodeKeepsItsParametersWhenItsShapesAreCreated)
         roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
         ASSERT_TRUE( roto && roto->getRotoContext() );
         EXPECT_EQ( 1u, roto->getRotoContext()->getCurvesByRenderOrder().size() );
+        roto.reset();
+    }
+}
+
+// The tangents of a control point, as the point keeps them: a point whose tangents are not broken has them realigned
+// with the point when they are read (BezierCP::getLeftBezierPointAtTime()), but keeps them as they were set, and so
+// does the .ntp. A Python project wrote the realigned ones, which changed the curves of the point in their last
+// digits, and their derivatives (#2015).
+TEST(ProjectPythonRoundTrip, RotoControlPointsKeepTheirTangents)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // left, right: not aligned with the point (50, 10)
+    const double tangents[2][2] = { { 40.1, 0.3 }, { 60.2, 19.9 } };
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(roto);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 10., 0.);
+        shape->addControlPoint(50., 50., 0.);
+        shape->setCurveFinished(true);
+        shape->setPointAtIndex(false, 1, 0., 50., 10., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        {
+            const BezierCPPtr point = *std::next( shape->getControlPoints().begin() );
+            ASSERT_FALSE( point->getBroken() );
+            double lx, ly;
+            point->getLeftBezierPointAtTime(false, 0., ViewIdx(0), &lx, &ly, true);
+            ASSERT_NE(tangents[0][1], ly); // realigned when read
+        }
+        shape.reset();
+        context.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+        ASSERT_EQ( 1u, items.size() );
+        shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+        ASSERT_TRUE(shape);
+        ASSERT_EQ( 3u, shape->getControlPoints().size() );
+        const BezierCPPtr point = *std::next( shape->getControlPoints().begin() );
+        EXPECT_FALSE( point->getBroken() );
+        double lx, ly, rx, ry;
+        point->getLeftBezierPointAtTime(false, 0., ViewIdx(0), &lx, &ly, false);
+        point->getRightBezierPointAtTime(false, 0., ViewIdx(0), &rx, &ry, false);
+        EXPECT_EQ(tangents[0][0], lx);
+        EXPECT_EQ(tangents[0][1], ly);
+        EXPECT_EQ(tangents[1][0], rx);
+        EXPECT_EQ(tangents[1][1], ry);
+        shape.reset();
         roto.reset();
     }
 }
