@@ -132,7 +132,8 @@ Then::
 renders frames 1 to 10 to *graded/* (create that folder first), next to *grade.py*. ``[Project]`` is the folder of the project
 file, so the project can be moved with its images. Open *grade.py* in Natron to see the node graph,
 and *File > Save* it: Natron writes it again in its own, longer form, with the parameters that a
-*.ntp* file saves, their visible and enabled state, and the defaults that the plug-ins set.
+*.ntp* file saves, their visible and enabled state, the defaults that the plug-ins set, and the
+clones (:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`).
 
 Writing a project by hand:
 
@@ -155,6 +156,7 @@ Limitations
 
 - The expressions and links of the parameters of Roto shapes, paint strokes and tracks (those of the
   node parameters are saved).
+- A clone of a node in another group: it is saved with the links of its parameters, not as a clone.
 - The GUI data: the window layout, the viewer settings and the node graph zoom
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
   by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
@@ -181,7 +183,6 @@ Limitations
 
 These losses are known:
 
-- Clones: a clone is saved as a copy, which no longer follows its original.
 - The visibility and enabled state that some plug-ins give their parameters again when the project
   loads, e.g. a Read's decoder, which reads its file again once the script has run.
 - The parameters that a Read node's decoder sets from its file when it reads it again once the script

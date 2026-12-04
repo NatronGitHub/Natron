@@ -38,6 +38,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/Project.h"
 #include "Engine/PyAppInstance.h"
 #include "Engine/PyRoto.h"
 #include "Engine/PyTracker.h"
@@ -495,6 +496,67 @@ Effect::getContainerGroup() const
     }
 
     return NULL;
+}
+
+bool
+Effect::setCloneOf(const Effect* original)
+{
+    NodePtr node = getInternalNode();
+
+    if (!node) {
+        return false;
+    }
+    EffectInstancePtr effect = node->getEffectInstance();
+    if (!original) {
+        effect->unslaveAllKnobs();
+
+        return true;
+    }
+    NodePtr originalNode = original->getInternalNode();
+    // as NodeGraph::cloneSelectedNodes(): a clone has the parameters of its original, which is not a clone, and
+    // neither is a Viewer nor a node with children (a Tracker of Natron 1)
+    if ( !originalNode || (originalNode == node) || ( originalNode->getPluginID() != node->getPluginID() ) ||
+         originalNode->getMasterNode() || originalNode->isEffectViewer() || originalNode->isMultiInstance() ||
+         node->getParentMultiInstance() || originalNode->getParentMultiInstance() ) {
+        return false;
+    }
+    // a node that has clones can't become one (a clone of a clone)
+    NodesList nodes;
+    node->getApp()->getProject()->getNodes_recursive(nodes, false);
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        if ( (*it)->getMasterNode() == node ) {
+            return false;
+        }
+    }
+    if ( node->getMasterNode() == originalNode ) {
+        return true;
+    }
+    // every parameter of the original that a clone follows (KnobHolder::slaveAllKnobs()), e.g. its user parameters,
+    // is one of this node's, of a compatible type and with the same dimensions, as Param.slaveTo() requires
+    const KnobsVec& originalKnobs = originalNode->getKnobs();
+    for (KnobsVec::const_iterator it = originalKnobs.begin(); it != originalKnobs.end(); ++it) {
+        if ( !(*it)->isDeclaredByPlugin() && !(*it)->isUserKnob() ) {
+            continue;
+        }
+        const KnobIPtr knob = node->getKnobByName( (*it)->getName() );
+        if ( !knob || ( knob->getDimension() != (*it)->getDimension() ) ||
+             !KnobI::areTypesCompatibleForSlave( knob.get(), it->get() ) ) {
+            return false;
+        }
+    }
+    effect->unslaveAllKnobs();
+    effect->slaveAllKnobs(originalNode->getEffectInstance().get(), false);
+
+    return true;
+}
+
+Effect*
+Effect::getCloneOf() const
+{
+    NodePtr node = getInternalNode();
+    NodePtr original = node ? node->getMasterNode() : NodePtr();
+
+    return original ? new Effect(original) : NULL;
 }
 
 QString

@@ -65,9 +65,6 @@
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
 #2014 /Project/NodesCollection/{PIKColor}/* TestPIK*
 
-# Clones
-#2016 */MasterNode
-
 # Values that the plug-in set, not the user: the size of a Reformat node, which Natron sets again from its
 # format; parametric curves at their default, which only the .ntp saves (the curves are the same)
 #2017 */{NatronParamFormatSize}*

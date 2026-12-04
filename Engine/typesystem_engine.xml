@@ -1148,6 +1148,11 @@
                 <insert-template name="ownedResultOrRaise"/>
             </inject-code>
         </modify-function>
+        <modify-function signature="getCloneOf()const">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+        </modify-function>
         <modify-function signature="getOutputs()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Effect*&gt; effects = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
