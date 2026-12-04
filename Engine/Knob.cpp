@@ -6937,6 +6937,17 @@ template class Knob<double>;
 template class Knob<bool>;
 template class Knob<std::string>;
 
+void
+KnobI::restoreSecretAndEnabled(const KnobI& saved)
+{
+    setSecret( saved.getIsSecret() );
+    if ( getDimension() == saved.getDimension() ) {
+        for (int i = 0; i < getDimension(); ++i) {
+            setEnabled( i, saved.isEnabled(i) );
+        }
+    }
+}
+
 NATRON_NAMESPACE_EXIT
 
 NATRON_NAMESPACE_USING

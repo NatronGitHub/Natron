@@ -131,17 +131,23 @@ public:
 
 
     ///called by load() and OfxEffectInstance, do not call this!
-    void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false);
+    // Of the knobs of loadedEmbeddedNode, if any, only the hidden and enabled states are loaded, not the values: it is
+    // the decoder (encoder) that a Read (Write) node created from the same serialization, which loaded them before its
+    // create instance action (#2407).
+    void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
+                   const NodePtr& loadedEmbeddedNode = NodePtr());
 
 
     void loadKnob(const KnobIPtr & knob,
                   const NodeSerialization & serialization,
                   bool updateKnobGui = false);
-    // the same, from the knobs of a serialization of a node of the given plug-in version
+    // the same, from the knobs of a serialization of a node of the given plug-in version; with stateOnly, only the
+    // hidden and enabled states, not the values
     void loadKnob(const KnobIPtr & knob,
                   const std::list<KnobSerializationPtr>& knobsValues,
                   int pluginMajorVersion,
-                  int pluginMinorVersion);
+                  int pluginMinorVersion,
+                  bool stateOnly = false);
 
     ///Set values for Knobs given their serialization
     void setValuesFromSerialization(const CreateNodeArgs& args);

@@ -145,7 +145,15 @@ Node::load(const CreateNodeArgs& args)
         if (serialization) {
 
             _imp->effect->onKnobsAboutToBeLoaded(serialization);
-            loadKnobs(*serialization);
+            // A Read (Write) node has just created its decoder (encoder) from the serialization there, if it could:
+            // the decoder loaded its knobs, and its create instance action may have changed them (#2407)
+            NodePtr loadedEmbeddedNode;
+            if ( ReadNode* isReader = dynamic_cast<ReadNode*>( _imp->effect.get() ) ) {
+                loadedEmbeddedNode = isReader->getEmbeddedReader();
+            } else if ( WriteNode* isWriter = dynamic_cast<WriteNode*>( _imp->effect.get() ) ) {
+                loadedEmbeddedNode = isWriter->getEmbeddedWriter();
+            }
+            loadKnobs(*serialization, false, loadedEmbeddedNode);
             // a PyPlug converted to a Group: Export as PyPlug proposes the ID, version, label... of the PyPlug (#1754)
             if ( !serialization->getConvertedPyPlugID().empty() ) {
                 QMutexLocker k(&_imp->pyPluginInfoMutex);
