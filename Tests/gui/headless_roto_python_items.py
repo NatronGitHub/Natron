@@ -3,6 +3,8 @@
 - Roto.createBezier() and the other create*() functions don't select the new item: the parameters of a selected item
   follow the panel of the node, so what the script set (a stroke's colour and lifetime, a shape's operator) was not
   rendered while the item stayed selected: a stroke made by a script was not drawn at all (issue #2389).
+- A compositing operator set from Python is the one the node uses, also when all the items share one Merge node
+  (RotoContext::refreshRotoPaintTree(), issue #2390).
 
 Skipped when openfx-misc's Roto, Merge and Constant, or openfx-io's WriteOIIO, are not installed, or without OCIO.
 """
@@ -79,11 +81,24 @@ def check_stroke_parameters(app, outdir):
     check(not roto.getSelectedItems(), "createRectangle() selected the shape")
 
 
+def check_operator(app, outdir):
+    """A shape whose operator is set to plus from Python is added to the background."""
+    node = rotopaint(app, "fr.inria.built-in.Roto")
+    rect = node.getRotoContext().createRectangle(100., 300., 200., FRAME)  # top-left corner and size
+    rect.setFeatherDistance(0., FRAME)
+    rect.setColor(FRAME, 0.5, 0.25, 0.125)
+    set_option(rect.getCompositingOperatorParam(), "plus")
+    got = pixel(app, node, outdir, "plus", (200, 200))
+    want = (BG[0] + 0.5, BG[1] + 0.25, BG[2] + 0.125)
+    check(near(got, want), "plus gave %r, expected %r" % (got, want))
+
+
 def main(app):
     """Checks each behaviour of the module docstring."""
     natronheadless.require_plugins(*PLUGINS)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as outdir:
         check_stroke_parameters(app, outdir)
+        check_operator(app, outdir)
 
 
 natronheadless.run(main)

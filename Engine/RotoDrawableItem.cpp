@@ -564,8 +564,10 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             mergeOp->setValueFromID(compKnob->getEntry( compKnob->getValue() ).id, 0);
         }
 
-        ///Since the compositing operator might have changed, we may have to change the rotopaint tree layout
-        if (reason == eValueChangedReasonUserEdited) {
+        // The compositing operator decides whether the items share one Merge node (RotoContext::refreshRotoPaintTree()),
+        // and which operator it uses: rebuild the tree, also when the operator is set from Python or by a plug-in, not
+        // only from the panel (the tree is not rebuilt while a project loads, it is once it is loaded).
+        if (reason != eValueChangedReasonTimeChanged) {
             getContext()->refreshRotoPaintTree();
         }
     }
@@ -577,8 +579,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             mergeMaskInv->setValue( invertKnob->getValue() );
         }
 
-        ///Since the invert state might have changed, we may have to change the rotopaint tree layout
-        if (reason == eValueChangedReasonUserEdited) {
+        ///Since the invert state might have changed, we may have to change the rotopaint tree layout (as for the
+        ///operator, also when it is set from Python, #2390)
+        if (reason != eValueChangedReasonTimeChanged) {
             getContext()->refreshRotoPaintTree();
         }
     }
