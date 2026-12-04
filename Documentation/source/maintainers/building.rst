@@ -321,7 +321,18 @@ Code style and the pre-commit hook
 Natron enforces a consistent C++ style with **astyle**. The exact invocation is
 pinned in ``.git-hooks/pre-commit``::
 
-    astyle -p -H -f -j -z2 -c -k3 -U -A8
+    astyle -p -H -j -z2 -c -m0 -M120 -o -O
+
+The flags were tuned with astyle 3.6.13 (the MacPorts ``astyle`` port) to
+change as little of the existing code as possible; another astyle version may
+format some constructs differently. They pad operators and commas (``-p``) and
+the parenthesis after ``if``/``for``/``while`` (``-H``), add braces to
+one-line conditionals (``-j``), convert tabs to spaces (``-c``), use LF line
+endings (``-z2``), align continuation lines with the opening parenthesis
+(``-m0 -M120``) and keep one-line blocks and statements (``-o -O``). They
+leave alone what the code does not do consistently: the padding inside
+parentheses, the pointer and reference alignment, the blank lines around
+blocks and the brace placement.
 
 The hook runs on every staged ``.c``/``.cpp``/``.h`` file under ``Global/``,
 ``Engine/``, ``Gui/``, ``App/``, ``Renderer/``, ``PythonBin/`` and ``Tests/``
@@ -335,7 +346,7 @@ per clone::
 
 If the hook complains, re-format and re-stage the offending file::
 
-    astyle -p -H -f -j -z2 -c -k3 -U -A8 -n path/to/File.cpp
+    astyle -p -H -j -z2 -c -m0 -M120 -o -O -n path/to/File.cpp
     git add path/to/File.cpp
 
 A ``.clang-format`` file is also provided for editor integration, but astyle is

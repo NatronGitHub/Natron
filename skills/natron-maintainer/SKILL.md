@@ -101,7 +101,7 @@ Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake (se
 
 Code style (enforced by ``.git-hooks/pre-commit``):
 ```bash
-astyle -p -H -f -j -z2 -c -k3 -U -A8 -n path/to/File.cpp && git add path/to/File.cpp
+astyle -p -H -j -z2 -c -m0 -M120 -o -O -n path/to/File.cpp && git add path/to/File.cpp
 ```
 
 Docs (Sphinx; sources in ``Documentation/source``):
