@@ -242,21 +242,22 @@ protected:
     }
 };
 
-// Render the output of node at time, view 0 and scale 1, as an interactive render (like the preview
-// render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI(). abortInfo, if not
-// null, is the abort info of the render, which a test may abort; otherwise the render can't be aborted.
-// window, if not null, is the region to render (pixels), instead of the whole region of definition.
-// Returns the rendered image, or a null image if the render failed.
+// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render
+// (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
+// abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
+// can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
+// definition. Returns the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
             bool allowGPURendering = true,
             NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr(),
-            const NATRON_NAMESPACE::RectI* window = nullptr)
+            const NATRON_NAMESPACE::RectI* window = nullptr,
+            int viewIndex = 0)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
+    const ViewIdx view(viewIndex);
     const unsigned int mipmapLevel = 0;
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
     RectD rod;

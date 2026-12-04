@@ -75,6 +75,7 @@ set(Tests_SOURCES
     OfxClipComponentsView_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
+    OfxClipRoDView_Test.cpp
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
     OfxHostOverlayHandle_Test.cpp

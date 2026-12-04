@@ -135,6 +135,9 @@ private:
                             double* inputTime,
                             ViewIdx* inputView,
                             int* inputNb) OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    // the region of definition of the input at the chosen view (see isIdentity()), not at the view asked
+    virtual StatusEnum getRegionOfDefinition(U64 hash, double time, const RenderScale & scale, ViewIdx view, RectD* rod) OVERRIDE FINAL WARN_UNUSED_RETURN;
     std::unique_ptr<OneViewNodePrivate> _imp;
 };
 
