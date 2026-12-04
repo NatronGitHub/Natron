@@ -700,7 +700,8 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **Every CI configuration that runs tests runs the full set,** the weekly-only
   ones (Debug, Qt 6, other compilers) included. Only tests that need what the
   runner lacks are left out (the GUI tests where there is no display), and the
-  configuration says which and why.
+  configuration says which and why. The exception: an opt-in test that needs a
+  download runs in the weekly and manual runs only (decided 2026-12-04).
 - **Contracts are never "trivial":** every public call of Natron's Python API
   stays tested, old ``.ntp`` and ``.py`` projects keep loading (including each
   ``BOOST_CLASS_VERSION`` path), and NatronRenderer's options and exit statuses

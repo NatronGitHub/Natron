@@ -134,6 +134,14 @@ Build configurations
   weekly run, tags and manual runs (unless ``build=fast`` is chosen), without
   a compiler cache.
 
+The weekly and manual runs also run the gtest ``ProjectFileFormat.LargeProject``
+on Linux and Windows: they download the Spaceship project from Natron-Tests
+(pinned commit, SHA-256 checked) and set ``NATRON_TEST_LARGE_PROJECT`` to it.
+It takes a few seconds. Pull requests, pushes to ``master`` and ``RB-*``, and
+tags don't run it (an opt-in test that needs a download runs in the weekly and
+manual runs only). The macOS job doesn't either: it has no OFX plug-ins, which
+the project needs.
+
 GUI tests
 ~~~~~~~~~
 

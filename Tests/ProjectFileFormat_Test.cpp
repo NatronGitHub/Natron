@@ -82,6 +82,7 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
 
 #include "TestUtils.h"
 
@@ -1764,7 +1765,12 @@ TEST(ProjectSave, KeepsPermissions)
 
 // Sizes and times of a large project in both formats, and the same text -> binary -> text check
 // with a real project, which may be saved by an old version and use OpenFX plug-ins. Runs only if
-// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp.
+// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp,
+// whose plug-ins are installed (openfx-io and openfx-misc for Spaceship): CI sets it in the weekly and
+// manual runs of ci.yml on Linux and Windows, not on pull requests, branch pushes or tags.
+// It puts the timeline back where it found it: resetProject() doesn't reset it, and the project's frame
+// (51 in Spaceship) made MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail when it ran later
+// in the same process (ctest TestsLargeProjectIsolation runs MissingPlugins after it, whatever the link order).
 TEST(ProjectFileFormat, LargeProject)
 {
     const char* largeProject = std::getenv("NATRON_TEST_LARGE_PROJECT");
@@ -1773,6 +1779,26 @@ TEST(ProjectFileFormat, LargeProject)
 
         return;
     }
+    // restores the timeline on every exit, a failed ASSERT included; a destructor must not throw (C.36, C.37)
+    struct TimelineRestore
+    {
+        TimeLinePtr timeline;
+        SequenceTime frame;
+        ~TimelineRestore()
+        {
+            try {
+                timeline->seekFrame(frame, false, NULL, eTimelineChangeReasonOtherSeek);
+            } catch (const std::exception& e) {
+                ADD_FAILURE() << "restoring the timeline: " << e.what();
+            } catch (...) {
+                ADD_FAILURE() << "restoring the timeline: unknown exception";
+            }
+        }
+    };
+    const TimeLinePtr timeline = appPTR->getTopLevelInstance()->getTimeLine();
+    const TimelineRestore restore = { timeline, timeline->currentFrame() };
+    // after the guard, so that the project (Spaceship, once loaded) is reset first, also when an ASSERT fails
+    NatronTest::ProjectResetScope resetProject;
     QFileInfo info( QString::fromUtf8(largeProject) );
     ASSERT_TRUE( info.exists() );
     ASSERT_EQ( eProjectFileFormatText, Project::detectFileFormat( info.absoluteFilePath() ) );
@@ -1864,7 +1890,6 @@ TEST(ProjectFileFormat, LargeProject)
               << "save (best of " << n << "): text " << saveText / 1000. << " ms, binary " << saveBinary / 1000. << " ms\n"
               << "parse (best of " << n << "): text " << parseText / 1000. << " ms, binary " << parseBinary / 1000. << " ms\n"
               << "load (parse and create the nodes): text " << loadText / 1000. << " ms, binary " << loadBinary / 1000. << " ms" << std::endl;
-    project->resetProject();
 }
 
 // The end of a project load (Project::finishLoad()) processes the events, at the level of the main event loop
