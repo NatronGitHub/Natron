@@ -4,7 +4,7 @@
 # see https://github.com/openexr/openexr/releases/
 if [ -z ${EXR_VERSION+x} ]; then
 #EXR_VERSION=2.5.7
-EXR_VERSION=3.5.4
+EXR_VERSION=3.5.5
 EXR_CXX11_CONFIGURE_FLAGS=
 if version_gt "2.4.0" "${EXR_VERSION}"; then
     EXR_CXX11_CONFIGURE_FLAGS=--enable-cxxstd=11
@@ -14,7 +14,7 @@ fi
 fi
 
 EXR_TAR="openexr-${EXR_VERSION}.tar.gz"
-EXR_SHA256=cedafe3171176d20baea4e887ceacc74cbe3a5a06fbb30d9f0a394a4416e5f7b
+EXR_SHA256=c31d62f76cec06f738d4521f4062b51977e3cf6fb2644a1d505de3d291d78e2d
 
 if download_step; then
     if version_gt "2.4.0" "${EXR_VERSION}"; then
