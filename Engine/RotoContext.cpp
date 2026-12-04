@@ -3438,11 +3438,11 @@ sampleFeather(const Bezier& bezier,
     const std::vector<Point> feather = toPoints(featherPolygon);
     const std::size_t n = feather.size();
 
-    // move each feather point by the feather distance, along the normal of the feather polygon, outward
+    // move each feather point by the feather distance, along the normal of the feather polygon, outward (inward if
+    // the distance is negative, #2397)
     const bool clockWise = bezier.isFeatherPolygonClockwiseOriented(false, time);
-    const double absFeatherDist = std::abs(featherDist);
     sampled.featherPolygon = feather;
-    sampled.featherOffset = clockWise ? absFeatherDist : -absFeatherDist;
+    sampled.featherOffset = clockWise ? featherDist : -featherDist;
     sampled.feather.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Point& prev = feather[(i + n - 1) % n];
@@ -3452,11 +3452,11 @@ sampleFeather(const Bezier& bezier,
         const double dy = (norm != 0) ? ( (next.x - prev.x) / norm ) : 0.;
         Point p = feather[i];
         if (!clockWise) {
-            p.x -= dx * absFeatherDist;
-            p.y -= dy * absFeatherDist;
+            p.x -= dx * featherDist;
+            p.y -= dy * featherDist;
         } else {
-            p.x += dx * absFeatherDist;
-            p.y += dy * absFeatherDist;
+            p.x += dx * featherDist;
+            p.y += dy * featherDist;
         }
         sampled.feather.push_back(p);
     }

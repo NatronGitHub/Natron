@@ -2996,7 +2996,8 @@ Bezier::getBoundingBox(double time) const
             bezierSegmentListBboxUpdate(false, _imp->featherPoints, _imp->finished, _imp->isOpenBezier, t, ViewIdx(0), 0, transform, &subBbox);
             // EDIT: Partial fix, just pad the BBOX by the feather distance. This might not be accurate but gives at least something
             // enclosing the real bbox and close enough
-            double featherDistance = getFeatherDistance(t);
+            // (a negative distance is an inward feather, #2397)
+            double featherDistance = std::abs( getFeatherDistance(t) );
             subBbox.x1 -= featherDistance;
             subBbox.x2 += featherDistance;
             subBbox.y1 -= featherDistance;
