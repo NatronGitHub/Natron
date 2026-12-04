@@ -1328,8 +1328,27 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         getProject()->getFrameRange(&savedFirst, &savedLast);
         NodesList nodes;
         getProject()->getNodes_recursive(nodes, true);
+        // A Read whose script set its file after creating it (app.createNode(), then its filename) still has the
+        // placeholder decoder of a Read without a file, since the Read handled no change while the script ran: give
+        // it the decoder of its file, as when the user sets the file (ReadNode::knobChanged()), which reads the file as
+        // a user edit
+        std::set<const Node*> readsGivenTheirDecoder;
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            ReadNode* isRead = dynamic_cast<ReadNode*>( (*it)->getEffectInstance().get() );
+            const KnobIPtr fileKnob = isRead ? (*it)->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();
+            KnobStringBase* file = dynamic_cast<KnobStringBase*>( fileKnob.get() );
+            if ( file && isRead->hasPlaceholderReader() && !file->getValue().empty() ) {
+                isRead->beginChanges();
+                isRead->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonUserEdited, getTimeLine()->currentFrame(), ViewSpec(0), true);
+                isRead->endChanges();
+                readsGivenTheirDecoder.insert( it->get() );
+            }
+        }
         const SavedKnobs readKnobsSetByScript = saveReadKnobsSetByScript(nodes, knobsSetByScript);
         for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            if ( readsGivenTheirDecoder.count( it->get() ) ) {
+                continue; // read above
+            }
             ReadNode* isRead = dynamic_cast<ReadNode*>( (*it)->getEffectInstance().get() );
             NodePtr decoder = isRead ? isRead->getEmbeddedReader() : NodePtr();
             KnobIPtr fileKnob = decoder ? decoder->getKnobByName(kOfxImageEffectFileParamName) : KnobIPtr();

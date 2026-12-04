@@ -788,3 +788,49 @@ TEST(ReadWriteDecoderChoice, SavedReadThatNeverGuessedDoesNotGuess)
         EXPECT_EQ( savedPremult, premult->getActiveEntry().id );
     }
 }
+
+// A Python project written by hand that creates a Read with App.createNode(), then sets its file: the Read handles no
+// change while the script runs, so it had only the placeholder decoder of a Read without a file once the script had
+// run, which read nothing (frames 0 to 0, no decoder ID). It gets the decoder of its file, as when the user sets it.
+TEST(ReadWriteDecoderChoice, HandWrittenReadWhoseFileIsSetLaterGetsItsDecoder)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    for (int frame = 5; frame <= 7; ++frame) {
+        ASSERT_TRUE( writePNG( dir + QString::fromUtf8("seq.%1.png").arg(frame, 4, 10, QLatin1Char('0')) ) );
+    }
+    const QString name = QString::fromUtf8("FileSetLater.py");
+    const std::string script =
+        "# -*- coding: utf-8 -*-\n"
+        "# Natron Project\n"
+        "\n"
+        "def createProject(app):\n"
+        "    read = app.createNode(\"" + std::string(PLUGINID_NATRON_READ) + "\")\n"
+        "    read.setScriptName(\"Sequence\")\n"
+        "    read.getParam(\"filename\").setValue(\"" + dir.toStdString() + "seq.####.png\")\n"
+        "\n"
+        "if __name__ == \"__main__\":\n"
+        "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + name, QByteArray::fromStdString(script) ) );
+
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr sequence = project->getNodeByName("Sequence");
+    ASSERT_TRUE(sequence);
+    ReadNode* isRead = dynamic_cast<ReadNode*>( sequence->getEffectInstance().get() );
+    ASSERT_TRUE(isRead);
+    EXPECT_FALSE( isRead->hasPlaceholderReader() );
+    EXPECT_NE( std::string(), pluginIDKnobValue(sequence, kNatronReadNodeParamDecodingPluginID) );
+    KnobIntPtr first = std::dynamic_pointer_cast<KnobInt>( sequence->getKnobByName("firstFrame") );
+    KnobIntPtr last = std::dynamic_pointer_cast<KnobInt>( sequence->getKnobByName("lastFrame") );
+    ASSERT_TRUE(first && last);
+    EXPECT_EQ( 5, first->getValue() );
+    EXPECT_EQ( 7, last->getValue() );
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(sequence, 6.) );
+}

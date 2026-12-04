@@ -74,6 +74,9 @@ public:
 
     NodePtr getEmbeddedReader() const;
 
+    // Whether the decoder is the placeholder that a Read without a file has (ReadNodePrivate::createDefaultReadNode())
+    bool hasPlaceholderReader() const;
+
     void setEmbeddedReader(const NodePtr& node);
     static bool isVideoReader(const std::string& pluginID);
 
