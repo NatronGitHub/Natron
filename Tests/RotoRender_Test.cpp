@@ -26,7 +26,8 @@
 // - the RoD of a stroke without points, which is empty, is not merged (#2144);
 // - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199);
 // - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393);
-// - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394).
+// - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
+// - a negative feather distance, an inward feather (#2397).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -1121,4 +1122,69 @@ TEST_F(RotoRenderTest, SavedFallOffCurveIsKept)
         EXPECT_EQ( profile.curve, loadedShape(project)->getFeatherFallOffCurve(kTime) );
         project->resetProject();
     }
+}
+
+// #2397: a negative feather distance puts the feather inside the shape, as in the reference host (case
+// roto_feather_neg, and the same scene with other curves and fall-offs): transparent at the shape, opaque at that
+// distance inside, with the lines of equal alpha meeting at the corners: min(dx, dy) / 10 at the distances dx, dy
+// inside from the sides. The Feather parameter used to have a minimum of 0.
+TEST_F(RotoRenderTest, NegativeFeatherDistanceIsInward)
+{
+    struct Case
+    {
+        RotoFeatherFallOffCurveEnum curve;
+        double fallOff;
+        double alpha[10]; // row 50, x = 20 to 29
+    };
+    const Case cases[] = {
+        { eRotoFeatherFallOffCurveLinear, 1., { 0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95 } },
+        { eRotoFeatherFallOffCurveLinear, 2., { 0.0025, 0.0225, 0.0625, 0.1225, 0.2025, 0.3025, 0.4225, 0.5625, 0.7225, 0.9025 } },
+        { eRotoFeatherFallOffCurveSmooth, 2., { 0.000053, 0.003691, 0.024414, 0.079383, 0.180838, 0.330338, 0.515883, 0.711914, 0.882191, 0.985553 } },
+    };
+
+    for (const Case& c : cases) {
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeReferenceSquare(roto, c.curve, c.fallOff);
+        ASSERT_TRUE( bool(shape) );
+        // (makeReferenceSquare() deselected the shape)
+        shape->getFeatherKnob()->setValueAtTime(kTime, -10., ViewSpec::all(), 0);
+        ASSERT_EQ( -10., shape->getFeatherDistance(kTime) );
+        // the panel of the node takes it too
+        KnobDoublePtr panelFeather = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("feather") );
+        ASSERT_TRUE( bool(panelFeather) );
+        panelFeather->setValue(-10.);
+        EXPECT_EQ( -10., panelFeather->getValue() );
+        const RectD rod = regionOfDefinition(roto);
+        EXPECT_LE(rod.x1, 20.);
+        EXPECT_GE(rod.x2, 80.);
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 20; x < 30; ++x) {
+            EXPECT_NEAR(c.alpha[x - 20], alpha.at(x, 50), 2e-6) << "curve " << c.curve << ", fall-off " << c.fallOff << ", x=" << x;
+        }
+        EXPECT_EQ( 0., alpha.at(19, 50) );
+        EXPECT_EQ( 1., alpha.at(30, 50) );
+        if ( (c.curve == eRotoFeatherFallOffCurveLinear) && (c.fallOff == 1.) ) {
+            for (int y = 15; y < 45; ++y) {
+                for (int x = 15; x < 45; ++x) {
+                    const double dx = x + 0.5 - 20.;
+                    const double dy = y + 0.5 - 20.;
+                    const double expected = (dx < 0. || dy < 0.) ? 0. : std::min(std::min(dx, dy) / 10., 1.);
+                    EXPECT_NEAR(expected, alpha.at(x, y), 2e-6) << "x=" << x << " y=" << y;
+                }
+            }
+        }
+    }
+
+    // and with the Natron 2.5 curve, the feather of that version, inward
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeReferenceSquare(roto, eRotoFeatherFallOffCurveNatron25, 1.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getFeatherKnob()->setValueAtTime(kTime, -10., ViewSpec::all(), 0);
+    const Alpha alpha( renderFrame(roto) );
+    EXPECT_EQ( 0., alpha.at(19, 50) );
+    EXPECT_LT( alpha.at(21, 50), 0.1 );
+    EXPECT_GT( alpha.at(28, 50), alpha.at(23, 50) );
+    EXPECT_EQ( 1., alpha.at(35, 50) );
 }

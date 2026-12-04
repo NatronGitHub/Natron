@@ -89,7 +89,8 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoFeatherParam "feather"
 #define kRotoFeatherParamLabel "Feather"
 #define kRotoFeatherHint \
-    "Controls the distance of feather (in pixels) to add around the selected shape(s)"
+    "Controls the distance of feather (in pixels) to add around the selected shape(s). A negative distance puts " \
+    "the feather inside the shape: it is transparent at the shape, and opaque at that distance inside."
 
 #define kRotoFeatherFallOffParam "featherFallOff"
 #define kRotoFeatherFallOffParamLabel "Feather fall-off"
@@ -963,8 +964,7 @@ public:
         feather->setHintToolTip( tr(kRotoFeatherHint) );
         feather->setName(kRotoFeatherParam);
         feather->populate();
-        feather->setMinimum(0);
-        feather->setDisplayMinimum(0);
+        feather->setDisplayMinimum(-100);
         feather->setDisplayMaximum(500);
         feather->setDefaultValue(ROTO_DEFAULT_FEATHER);
         knobs.push_back(feather);
@@ -1639,8 +1639,7 @@ public:
         KnobDoublePtr featherKnob = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoFeatherParamLabel), 1, true);
         featherKnob->setHintToolTip( tr(kRotoFeatherHint) );
         featherKnob->setName(kRotoFeatherParam);
-        featherKnob->setMinimum(0);
-        featherKnob->setDisplayMinimum(0);
+        featherKnob->setDisplayMinimum(-100);
         featherKnob->setDisplayMaximum(500);
         featherKnob->setDefaultValue(ROTO_DEFAULT_FEATHER);
         featherKnob->setDefaultAllDimensionsEnabled(false);

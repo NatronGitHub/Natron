@@ -308,8 +308,9 @@ to transparent. It can be set in two ways:
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape.
 
-A feather point can also be pulled **inside** the shape: the shape then fades
-out from the feather to its edge, instead of staying opaque up to the edge.
+A feather point can also be pulled **inside** the shape, or the **Feather**
+parameter set to a negative distance: the shape then fades out from the
+feather to its edge, instead of staying opaque up to the edge.
 Where the feathers of two parts of a shape overlap (a narrow gap, a concave
 corner, crossing feather points), they blend smoothly, without a hard edge.
 
