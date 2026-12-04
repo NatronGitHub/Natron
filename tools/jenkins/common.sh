@@ -20,6 +20,18 @@
 # see https://stackoverflow.com/a/24067243
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
+# The Tests that the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh) don't run
+# under valgrind, which must fit the whole suite in 30 minutes; all of them run without valgrind in CI
+# (ci.yml) and in the package runs on the other platforms:
+# - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
+#   the whole limit with it; VeryDeepMaskChainLayers and VeryDeepChainOfDisabledNodes (long chains too)
+#   take 20 s without valgrind and 440 s and 400 s with it;
+# - NodeGroup.DeactivateGroupInputDoesNotDeadlockWithRenderThread (2000 deactivate/activate cycles
+#   against a render thread) took from 48 to 743 s with it, depending on how valgrind schedules the threads;
+# - OperationCost.* load and save projects and create nodes several times each, on two sizes: under
+#   valgrind, one load of its 50-filter project takes 10 s.
+NATRON_VALGRIND_GTEST_FILTER="-DeepGraphRender.VeryDeepChain:DeepGraphRender.VeryDeepMaskChainLayers:DeepGraphRender.VeryDeepChainOfDisabledNodes:NodeGroup.DeactivateGroupInputDoesNotDeadlockWithRenderThread:OperationCost.*"
+
 # run_with_backtrace LIMIT COMMAND [ARGS...] (Linux): runs the command with a time limit of LIMIT
 # seconds. If it is still running at the limit, the backtraces of all its threads are printed
 # first, so that a hang can be diagnosed from the log (#2137): with vgdb ("v.info scheduler", the
