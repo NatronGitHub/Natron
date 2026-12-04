@@ -33,9 +33,11 @@ is ignored (see IGNORED_TAGS, IGNORED_PATHS and _normalize_value()). Every
 other difference fails, unless the allowlist has it: each entry names the
 issue that tracks the loss (see ntp_python_roundtrip_allowlist.txt).
 
-A project that doesn't load, or loads with errors (a missing plug-in, for
-example), is skipped, with the reason. A Python project that doesn't load is
-the difference "/(PythonProjectLoad)".
+A .ntp whose nodes need a missing plug-in is skipped: they are deleted
+(App.loadProject() with eMissingPluginsActionDelete), so it loads with
+errors. A project that doesn't load fails, a Python project with a missing
+plug-in included. A Python project P.py that doesn't load (step 3) is the
+difference "/(PythonProjectLoad)".
 
 Without a project (or with --builtin): the built-in corpus, which needs no
 OpenFX plug-in: the project of run_project_python_test.py, built by
@@ -95,7 +97,9 @@ from NatronEngine import natron
 
 status = 1
 try:
-    project = natron.getInstance(0).loadProject(os.environ["RT_INPUT"])
+    # without the plug-in of a node, the load would fail: delete the node, which is a load error
+    project = natron.getInstance(0).loadProject(
+        os.environ["RT_INPUT"], NatronEngine.Natron.MissingPluginsActionEnum.eMissingPluginsActionDelete)
     if project is None:
         raise RuntimeError("app.loadProject() failed")
     if project.projectLoadedWithErrors():
