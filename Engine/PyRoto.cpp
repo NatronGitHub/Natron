@@ -985,62 +985,18 @@ makeShape(const RotoContextPtr& context,
     return decltype( make() )();
 }
 
-namespace {
-// The value and the visible and enabled state of a parameter of a Roto node, kept while it creates a shape
-struct NodeKnobState
-{
-    KnobIPtr knob;
-    KnobIPtr copy; // its values (null for a parameter without one, e.g. a button)
-    bool secret;
-    std::vector<bool> enabled; // of each dimension
-};
-} // anonymous namespace
-
-// A new shape or stroke is selected, and the parameters of a selected item follow the ones of the Roto node
-// (RotoContext::select()): setting its own parameters has no effect. While a PyPlug or a Python project
-// file creates its nodes (see Project::exportToPython()), which then sets them, it is deselected. Its selection
-// and deselection also gave the parameters of the Roto node the values of the shape's (e.g. its center, 0, the
-// center of the node, which the script had set) and enabled or disabled them: the node keeps the ones that it had
-// before, as when an .ntp file is loaded, which doesn't select the items (#2015). All the parameters of the node are
-// kept, not only those that the selection changes (RotoContext's knobs and its buttons), which are private to the
-// RotoContext: the others don't change. A script run from the Script Editor still changes them (#2158).
+// The create*() functions don't select the new shape or stroke (they call the make*() functions of RotoContext with
+// selectItem false): the parameters of a selected item follow the ones of the Roto node (RotoContext::selectInternal()),
+// so the values a script then gave the item were not rendered while it stayed selected, and selecting it gave the
+// node the item's parameters (e.g. its center, which a PyPlug or a Python project had set on the node, #2015, #2158).
 template <typename Wrapper, typename MakeShape>
 static Wrapper*
 newShape(const RotoContextPtr& ctx,
          MakeShape make)
 {
-    NodePtr node = ctx->getNode();
-    const bool creatingPythonGroup = node && node->getApp() && node->getApp()->isCreatingPythonGroup();
-    std::vector<NodeKnobState> nodeKnobs;
-    if (creatingPythonGroup) {
-        const KnobsVec& knobs = node->getKnobs();
-        nodeKnobs.reserve( knobs.size() );
-        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
-            NodeKnobState state;
-            state.knob = *it;
-            state.copy = createKnobCopy(*it);
-            state.secret = (*it)->getIsSecret();
-            for (int i = 0; i < (*it)->getDimension(); ++i) {
-                state.enabled.push_back( (*it)->isEnabled(i) );
-            }
-            nodeKnobs.push_back(state);
-        }
-    }
     const auto shape = makeShape(ctx, make);
     if (!shape) {
         return 0;
-    }
-    if (creatingPythonGroup) {
-        ctx->deselect(shape, RotoItem::eSelectionReasonOther);
-        for (std::vector<NodeKnobState>::const_iterator it = nodeKnobs.begin(); it != nodeKnobs.end(); ++it) {
-            if (it->copy) {
-                it->knob->cloneAndUpdateGui( it->copy.get() );
-            }
-            it->knob->setSecret(it->secret);
-            for (std::size_t i = 0; i < it->enabled.size(); ++i) {
-                it->knob->setEnabled( static_cast<int>(i), it->enabled[i] );
-            }
-        }
     }
 
     return new Wrapper(shape);
@@ -1054,7 +1010,7 @@ Roto::createBezier(double x,
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeBezier(x, y, kRotoBezierBaseName, time, false); } );
+    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeBezier(x, y, kRotoBezierBaseName, time, false, false); } );
 }
 
 BezierCurve*
@@ -1067,7 +1023,7 @@ Roto::createEllipse(double x,
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeEllipse(x, y, diameter, fromCenter, time); } );
+    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeEllipse(x, y, diameter, fromCenter, time, false); } );
 }
 
 BezierCurve*
@@ -1079,7 +1035,7 @@ Roto::createRectangle(double x,
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeSquare(x, y, size, time); } );
+    return newShape<BezierCurve>( _ctx, [&] { return _ctx->makeSquare(x, y, size, time, false); } );
 }
 
 // The base of the script name of a new stroke of type, as in the viewer (RotoPaintInteract::makeStroke())
@@ -1116,7 +1072,7 @@ Roto::createStroke(RotoStrokeType type)
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
-    return newShape<StrokeItem>( _ctx, [&] { return _ctx->makeStroke(type, strokeBaseName(type), true); } );
+    return newShape<StrokeItem>( _ctx, [&] { return _ctx->makeStroke(type, strokeBaseName(type), false); } );
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

@@ -163,9 +163,11 @@ public:
      * @brief Make a new bezier curve and append it into the currently selected layer.
      * @param baseName A hint to name the item. It can be something like "Bezier", "Ellipse", "Rectangle" , etc...
      **/
-    BezierPtr makeBezier(double x, double y, const std::string & baseName, double time, bool isOpenBezier);
-    BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time);
-    BezierPtr makeSquare(double x, double y, double initialSize, double time);
+    // selectItem: the new shape becomes the selection, as when it is drawn in the viewer. A selected item's parameters
+    // follow the panel of the node (RotoContext::selectInternal()), so a script that sets them doesn't select it.
+    BezierPtr makeBezier(double x, double y, const std::string & baseName, double time, bool isOpenBezier, bool selectItem = true);
+    BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time, bool selectItem = true);
+    BezierPtr makeSquare(double x, double y, double initialSize, double time, bool selectItem = true);
     RotoStrokeItemPtr makeStroke(RotoStrokeType type,
                                                  const std::string& baseName,
                                                  bool clearSel);
