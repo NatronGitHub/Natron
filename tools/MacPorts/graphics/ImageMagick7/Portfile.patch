@@ -1,5 +1,5 @@
---- Portfile.orig	2026-11-17 22:49:35
-+++ Portfile	2026-11-17 23:12:28
+--- Portfile.orig	2026-12-04 16:16:19
++++ Portfile	2026-12-04 16:23:04
 @@ -156,6 +156,63 @@
  # ImageMagick uses .la files at runtime to find its coder modules.
  destroot.delete_la_files    no
