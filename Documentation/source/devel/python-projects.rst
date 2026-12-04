@@ -195,8 +195,6 @@ Limitations
 
 These losses are known:
 
-- The visibility and enabled state that some plug-ins give their parameters again when the project
-  loads, e.g. a Read's decoder, which reads its file again once the script has run.
 - A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
   Reformat node, which follows its format.
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are

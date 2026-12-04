@@ -2339,7 +2339,13 @@ exportKnobValues(int indentLevel,
     const WriteNode* isWriteNode = dynamic_cast<const WriteNode*>( knob->getHolder() );
     const bool isEncoderKnob = isWriteNode && isWriteNode->isEncoderKnob( knob.get() );
     const bool hasState = knob->isUserKnob() || !isProjectKnob;
-    const bool writeAllState = !knob->isUserKnob() && !isProjectKnob && ( knob->hasModificationsForSerialization() || isEncoderKnob );
+    // Also the state that the plug-in set (KnobHelper::isStateSetByPlugin()), the default one too: a plug-in may set
+    // it from the values of its parameters when its instance is created (from an .ntp file: with the saved values),
+    // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
+    // hasBackgroundInteract)
+    const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
+                               ( knob->hasModificationsForSerialization() || isEncoderKnob ||
+                                 ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );
     }

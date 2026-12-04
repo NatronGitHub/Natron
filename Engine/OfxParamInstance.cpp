@@ -776,6 +776,7 @@ OfxPushButtonInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -800,6 +801,7 @@ OfxPushButtonInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -929,6 +931,7 @@ OfxIntegerInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -941,6 +944,7 @@ OfxIntegerInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1228,6 +1232,7 @@ OfxDoubleInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -1262,6 +1267,7 @@ OfxDoubleInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1466,6 +1472,7 @@ OfxBooleanInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -1478,6 +1485,7 @@ OfxBooleanInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1782,6 +1790,7 @@ OfxChoiceInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -1794,6 +1803,7 @@ OfxChoiceInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -2110,6 +2120,7 @@ OfxStrChoiceInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -2132,6 +2143,7 @@ OfxStrChoiceInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -2397,6 +2409,7 @@ OfxRGBAInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -2409,6 +2422,7 @@ OfxRGBAInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -2727,6 +2741,7 @@ OfxRGBInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -2739,6 +2754,7 @@ OfxRGBInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3097,6 +3113,7 @@ OfxDouble2DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3109,6 +3126,7 @@ OfxDouble2DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3365,6 +3383,7 @@ OfxInteger2DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3377,6 +3396,7 @@ OfxInteger2DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3729,6 +3749,7 @@ OfxDouble3DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3741,6 +3762,7 @@ OfxDouble3DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -4010,6 +4032,7 @@ OfxInteger3DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -4022,6 +4045,7 @@ OfxInteger3DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -4593,6 +4617,7 @@ OfxGroupInstance::setEnabled()
 {
     DYNAMIC_PROPERTY_CHECK();
     _groupKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+    _groupKnob.lock()->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -4601,6 +4626,7 @@ OfxGroupInstance::setSecret()
 {
     DYNAMIC_PROPERTY_CHECK();
     _groupKnob.lock()->setSecret( getSecret() );
+    _groupKnob.lock()->setStateSetByPlugin();
 }
 
 
@@ -5001,15 +5027,19 @@ OfxStringInstance::setEnabled()
     DYNAMIC_PROPERTY_CHECK();
     if ( _imp->fileKnob.lock() ) {
         _imp->fileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->fileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->outputFileKnob.lock() ) {
         _imp->outputFileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->outputFileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->stringKnob.lock() ) {
         _imp->stringKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->stringKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->pathKnob.lock() ) {
         _imp->pathKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->pathKnob.lock()->setStateSetByPlugin();
     }
 }
 
@@ -5075,15 +5105,19 @@ OfxStringInstance::setSecret()
     DYNAMIC_PROPERTY_CHECK();
     if ( _imp->fileKnob.lock() ) {
         _imp->fileKnob.lock()->setSecret( getSecret() );
+        _imp->fileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->outputFileKnob.lock() ) {
         _imp->outputFileKnob.lock()->setSecret( getSecret() );
+        _imp->outputFileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->stringKnob.lock() ) {
         _imp->stringKnob.lock()->setSecret( getSecret() );
+        _imp->stringKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->pathKnob.lock() ) {
         _imp->pathKnob.lock()->setSecret( getSecret() );
+        _imp->pathKnob.lock()->setStateSetByPlugin();
     }
 }
 
@@ -5742,6 +5776,7 @@ OfxParametricInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -5754,6 +5789,7 @@ OfxParametricInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 

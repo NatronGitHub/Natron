@@ -487,9 +487,10 @@ struct KnobHelperPrivate
     std::string inViewerContextLabel;
     bool inViewerContextHasShortcut;
     KnobIWPtr parentKnob;
-    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled
+    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin
     bool IsSecret, defaultIsSecret, inViewerContextSecret;
     std::vector<bool> enabled, defaultEnabled;
+    bool stateSetByPlugin; // see setStateSetByPlugin()
     bool CanUndo;
     bool canUndoSet; // setCanUndo() was called
     QMutex evaluateOnChangeMutex;
@@ -588,6 +589,7 @@ struct KnobHelperPrivate
         , inViewerContextSecret(false)
         , enabled(dimension_)
         , defaultEnabled(dimension_)
+        , stateSetByPlugin(false)
         , CanUndo(true)
         , canUndoSet(false)
         , evaluateOnChangeMutex()
@@ -3442,6 +3444,22 @@ KnobHelper::getDefaultIsSecret() const
     QMutexLocker k(&_imp->stateMutex);
 
     return _imp->defaultIsSecret;
+}
+
+void
+KnobHelper::setStateSetByPlugin()
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    _imp->stateSetByPlugin = true;
+}
+
+bool
+KnobHelper::isStateSetByPlugin() const
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    return _imp->stateSetByPlugin;
 }
 
 void

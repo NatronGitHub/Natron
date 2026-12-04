@@ -5645,9 +5645,14 @@ Node::Implementation::onMaskSelectorChanged(int inputNb,
     int index = channel->getValue();
     KnobBoolPtr enabled = selector.enabled.lock();
 
-    if ( (index == 0) && enabled->isEnabled(0) ) {
-        enabled->setValue(false);
-        enabled->setEnabled(0, false);
+    // "None" disables the mask; another channel enables it, if it was disabled. A disabled mask set to "None" stays
+    // disabled: it was enabled again, e.g. by a Python project, which sets the enabled state of the mask, then its
+    // channel (#2006).
+    if (index == 0) {
+        if ( enabled->isEnabled(0) ) {
+            enabled->setValue(false);
+            enabled->setEnabled(0, false);
+        }
     } else if ( !enabled->isEnabled(0) ) {
         enabled->setEnabled(0, true);
         if ( _publicInterface->getInput(inputNb) ) {
