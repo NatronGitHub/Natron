@@ -254,6 +254,19 @@ set_tests_properties(TestsUninitializedUpscale PROPERTIES TIMEOUT 600
     SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
     ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-uninitialized-upscale")
 
+# ProjectFileFormat.LargeProject loads a real project, whose state must not leak into the tests that run after it in
+# the same process: its timeline frame made MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail. Which
+# runs first in Tests depends on the link order, so this runs both twice in one process (--gtest_repeat=2): X Y X Y,
+# so MissingPlugins runs after LargeProject whatever the order.
+# Like LargeProject, it runs only if NATRON_TEST_LARGE_PROJECT is set (the weekly and manual CI runs), and shows as not
+# run otherwise. Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsLargeProjectIsolation COMMAND Tests "--gtest_filter=ProjectFileFormat.LargeProject:MissingPlugins.*"
+    --gtest_repeat=2)
+set_tests_properties(TestsLargeProjectIsolation PROPERTIES TIMEOUT 600
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\] ProjectFileFormat.LargeProject"
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-large-project-isolation")
+
 # The tests of operations that must stay fast (#2215), on graphs of two sizes (NatronTest::growsLinearly() in
 # TestUtils.h): most of them count (calls, render args set up, RoD requests, names read), which a slow runner can't
 # make fail; the time of the parameter reads (OperationCost.ReadingAParameterIsLinear) is a ratio, which a loaded one
