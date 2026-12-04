@@ -252,6 +252,13 @@ Natron can also link parameters without an expression:
 - From Python, use :func:`slaveTo(otherParam,thisDimension,otherDimension)<NatronEngine.Param.slaveTo>`
   and :func:`unslave(dimension)<NatronEngine.Param.unslave>`.
 
+A link (Ctrl+drag, Paste Link, :func:`slaveTo()<NatronEngine.Param.slaveTo>` or
+:func:`setAsAlias()<NatronEngine.Param.setAsAlias>`) only joins parameters of the same project: Natron
+refuses to link a parameter to one of a project opened in another instance (another window, or the
+project of a Precomp node), or to a preference, and ``slaveTo()`` and ``setAsAlias()`` then raise
+``ValueError``. An expression can still name another instance (``app2.Blur1.size``), but ``thisApp.``
+is the portable form.
+
 
 Using random in expressions:
 -----------------------------

@@ -19,7 +19,8 @@
 // The thisApp variable of the parameter expressions: the application instance that evaluates the expression, so that
 // an expression that reaches a node outside its scope (thisApp.Blur1.size) does not depend on the instance name, as
 // app1.Blur1.size does (#2332). The second instance of these tests is the one a Precomp node loads its project in.
-// Also: the expression that Ctrl+Shift+drag writes (KnobI::getLinkExpression()).
+// Also: the expression that Ctrl+Shift+drag writes (KnobI::getLinkExpression()), and the links between the
+// parameters of two instances, which are refused.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -48,6 +49,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -84,6 +86,29 @@ dependsOn(const KnobIPtr& knob,
     }
 
     return false;
+}
+
+// Runs script in __main__, and returns the value of its natronTestResult variable, which it removes
+std::string
+pythonResult(const std::string& script)
+{
+    std::string err;
+
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, 0) ) << err;
+    std::string result;
+    {
+        PythonGILLocker pgl;
+        PyObject* ret = PyObject_GetAttrString(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::getMainModule(), "natronTestResult"); // new ref
+        const char* str = ( ret && PyUnicode_Check(ret) ) ? PyUnicode_AsUTF8(ret) : 0;
+        if (str) {
+            result = str;
+        }
+        Py_XDECREF(ret);
+        PyErr_Clear();
+    }
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestResult\n", &err, 0) ) << err;
+
+    return result;
 }
 
 // The project of app1: a top-level node A, and a node B in a Group, outside the scope of A
@@ -297,4 +322,73 @@ TEST_F(ExpressionThisAppTest, LinkExpression)
         EXPECT_TRUE( c.target->isExpressionValid(dim, &error) ) << c.expression << ": " << error;
         c.target->clearExpression(dim, true);
     }
+}
+
+// A link between the parameters of two instances is refused: Param.slaveTo() and Param.setAsAlias() raise, the
+// C++ links (Paste Link) fail, and Ctrl+Shift+drag gets no expression.
+TEST_F(ExpressionThisAppTest, NoLinkBetweenInstances)
+{
+    if ( skipped() ) {
+        return;
+    }
+    const std::string aName = _a->getScriptName_mt_safe();
+    PrecompNodePtr precomp;
+    loadInSecondInstance(&precomp);
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    AppInstancePtr app2 = precomp->getPrecompApp();
+    NodePtr a2 = app2->getProject()->getNodeByFullySpecifiedName(aName);
+    ASSERT_TRUE( bool(a2) );
+    KnobDoublePtr a2From = doubleKnob(a2, "doubleFrom");
+    KnobDoublePtr a2To = doubleKnob(a2, "doubleTo");
+    ASSERT_TRUE(a2From && a2To);
+
+    EXPECT_FALSE( a2To->slaveTo(0, _aFrom, 0) );
+    EXPECT_FALSE( a2To->isSlave(0) );
+    EXPECT_FALSE( _aFrom->setKnobAsAliasOfThis(a2From, true) );
+    EXPECT_FALSE( _aFrom->isSlave(0) );
+    EXPECT_EQ( std::string(), KnobI::getLinkExpression(_aFrom, 0, a2To, 0) );
+
+    const std::string p1 = _app->getAppIDString() + "." + aName;
+    const std::string p2 = app2->getAppIDString() + "." + aName;
+    const std::string calls[] = { p2 + ".doubleTo.slaveTo(" + p1 + ".doubleFrom, 0, 0)", p1 + ".doubleFrom.setAsAlias(" + p2 + ".doubleFrom)" };
+    for (const std::string& call : calls) {
+        const std::string script = "try:\n"
+                                   "    natronTestResult = 'returned %r' % (" + call + ",)\n"
+                                   "except ValueError:\n"
+                                   "    natronTestResult = 'ValueError'\n";
+        EXPECT_EQ( std::string("ValueError"), pythonResult(script) ) << call;
+    }
+    EXPECT_FALSE( a2To->isSlave(0) );
+    EXPECT_FALSE( _aFrom->isSlave(0) );
+
+    // nor a clone of a node of another instance (Effect.setCloneOf()), whose parameters could not follow the original's
+    EXPECT_EQ( std::string("returned False"), pythonResult("natronTestResult = 'returned %r' % (" + p2 + ".setCloneOf(" + p1 + "),)\n") );
+    EXPECT_FALSE( bool( a2->getMasterNode() ) );
+    EXPECT_FALSE( a2To->isSlave(0) );
+
+    // nor between a preference (an application-global parameter, of a holder without an application instance) and a
+    // parameter of a project
+    KnobIPtr preference = appPTR->getCurrentSettings()->getKnobByName("autoSaveDelay");
+    KnobIPtr frameRange = _app->getProject()->getKnobByName("frameRange");
+    ASSERT_TRUE(preference && frameRange);
+    EXPECT_TRUE( KnobI::areOfDifferentApps( preference.get(), frameRange.get() ) );
+    EXPECT_FALSE( KnobI::areOfDifferentApps( preference.get(), preference.get() ) );
+    EXPECT_FALSE( preference->slaveTo(0, frameRange, 0) );
+    EXPECT_FALSE( preference->isSlave(0) );
+    const std::string toPreference = "import NatronEngine\n"
+                                     "try:\n"
+                                     "    natronTestResult = 'returned %r' % (NatronEngine.natron.getSettings().getParam('autoSaveDelay')"
+                                     ".slaveTo(" + _app->getAppIDString() + ".getProjectParam('frameRange'), 0, 0),)\n"
+                                     "except ValueError as e:\n"
+                                     "    natronTestResult = str(e)\n";
+    EXPECT_EQ( std::string("Cannot link parameters of different projects: this parameter is in the preferences, the other one in app1"),
+               pythonResult(toPreference) );
+    EXPECT_FALSE( preference->isSlave(0) );
+
+    // within an instance, links still work
+    EXPECT_EQ( std::string("returned True"), pythonResult("natronTestResult = 'returned %r' % (" + p2 + ".doubleTo.slaveTo(" + p2 + ".doubleFrom, 0, 0),)\n") );
+    EXPECT_TRUE( a2To->isSlave(0) );
+    a2To->unSlave(0, false);
 }

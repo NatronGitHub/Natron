@@ -364,6 +364,13 @@ KnobWidgetDnDPrivate::canDrop(bool warn,
             ret = false;
         }
 
+        if ( ret && KnobI::areOfDifferentApps( source.get(), thisKnob.get() ) ) { // e.g. a preference and a node's parameter
+            if (warn) {
+                Dialogs::errorDialog( tr("Link").toStdString(), tr("You can only link parameters of the same project. To overcome this, copy the value or the animation instead.").toStdString() );
+            }
+            ret = false;
+        }
+
         if ( ret && (srcDim != -1) && (targetDim == -1) ) {
             if (warn) {
                 Dialogs::errorDialog( tr("Link").toStdString(), tr("When linking on all dimensions, original and target parameters must have the same dimension.").toStdString() );
