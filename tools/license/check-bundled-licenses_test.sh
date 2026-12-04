@@ -111,6 +111,13 @@ lists
 echo '^libz[.-]' >> "$tmp/lists/libraries.txt"
 check "a line without a component" 1 "no component for '\^libz\[\.-\]"
 
+# CRLF lists (a Windows checkout with core.autocrlf=true)
+lists
+for f in libraries.txt components/README.md; do
+    sed -e $'s/$/\r/' "$tmp/lists/$f" > "$tmp/lists/$f.crlf" && mv "$tmp/lists/$f.crlf" "$tmp/lists/$f"
+done
+check "CRLF lists" 0 "" "$tmp/pkg/win"
+
 # the real lists
 s=0
 out=$(run 2>&1) || s=$?

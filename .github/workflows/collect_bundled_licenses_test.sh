@@ -22,7 +22,8 @@ run() { "${BASH_UNDER_TEST:-bash}" "$script" "$@"; }
 # the stand-ins, which read $db: dpkg "<file> <package> <version>", rpm "<file> <package>
 # <version>" and "L <package> <licence file>", pacman "<file> <package> <version>", "L <package>
 # <file>" and "I <package> <licences>", port "<file> <port> <version>", "C <port> <file>" and
-# "I <port> <licences>". Stand-ins for curl (the SPDX texts of MIT, Zlib and LGPL-2.1-or-later,
+# "I <port> <licences>". Stand-ins for curl (the SPDX texts of MIT, Zlib, LGPL-2.1-or-later,
+# GPL-3.0-or-later, Apache-2.0 and BSD-3-Clause,
 # a failed download of LGPL-2.0-or-later, a transfer of MPL-1.1 that breaks after the HTTP 200,
 # HTTP 404 for the others) and cygpath.
 cat > "$tmp/bin/dpkg" <<EOF
@@ -70,7 +71,7 @@ cat > "$tmp/bin/curl" <<'EOF'
 out='' url='' w=''
 while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; -w) w=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done
 case ${url##*/} in
-MIT.txt | Zlib.txt | LGPL-2.1-or-later.txt) echo "SPDX ${url##*/}" > "$out"; code=200 ;;
+MIT.txt | Zlib.txt | LGPL-2.1-or-later.txt | GPL-3.0-or-later.txt | Apache-2.0.txt | BSD-3-Clause.txt) echo "SPDX ${url##*/}" > "$out"; code=200 ;;
 LGPL-2.0-or-later.txt) [ -z "$w" ] || printf 000; exit 7 ;;
 MPL-1.1.txt) echo "Mozilla Public Lic" > "$out"; [ -z "$w" ] || printf 200; exit 18 ;;
 *) echo "404: Not Found" > "$out"; code=404 ;;
@@ -219,8 +220,10 @@ check "dpkg: several versions, a warning" 1 \
 : > "$db/dpkg"
 
 # 3. Windows (MSYS2): a package with licence files (their paths below share/licenses kept), one
-# with none but an SPDX licence, one with a "custom" licence that Natron's lists have, one with
-# a "custom" licence that nobody has; a Windows path in the sources file
+# with none whose component Natron's lists have, which also gets the SPDX texts of its spdx:
+# licences (libpng's "spdx:MIT  LGPL": MIT, not the legacy LGPL's), one with a
+# "custom" licence that Natron's lists have, one with a "custom" licence that nobody has; a
+# Windows path in the sources file
 u=$tmp/ucrt64
 for l in zlib1.dll libpng16-16.dll libvorbis-0.dll libodd-1.dll; do mklib "$u/bin/$l"; done
 mklib "$u/share/licenses/zlib/LICENSE"
@@ -259,12 +262,29 @@ mingw-w64-ucrt-x86_64-libvorbis/README.md
 mingw-w64-ucrt-x86_64-odd/PACKAGE-INFO.txt
 mingw-w64-ucrt-x86_64-zlib/PACKAGE-INFO.txt
 mingw-w64-ucrt-x86_64-zlib/zlib/LICENSE
-mingw-w64-ucrt-x86_64-zlib/zlib/copyright" "$(files "$lic")"
+mingw-w64-ucrt-x86_64-zlib/zlib/copyright
+spdx/MIT.txt" "$(files "$lic")"
 check "windows: an MSYS2 copyright file: no common-licenses warning" 0 "$(grep -c 'common-licenses' "$tmp/win.out")"
 check "windows: the custom licence that nobody has: a warning" 1 \
     "$(grep -c '^::warning::MSYS2 package mingw-w64-ucrt-x86_64-odd (libodd-1.dll) has no licence file, and neither' "$tmp/win.out")"
 check "windows: its PACKAGE-INFO.txt says so" "Licence texts (SPDX): none" \
     "$(tail -1 "$lic/mingw-w64-ucrt-x86_64-odd/PACKAGE-INFO.txt")"
+# Natron's lists with CRLF lines (a Windows checkout with core.autocrlf=true): the same texts
+crlf=$tmp/natron-crlf
+mkdir -p "$crlf/components"
+for f in bundled-libraries.txt components/README.md components/LICENSE-libvorbis.txt components/LICENSE-libpng.txt; do
+    sed -e $'s/$/\r/' "$here/../../tools/license/$f" > "$crlf/$f"
+done
+NATRON_LICENSE_DIR=$crlf collect win-crlf -o "$tmp/win/crlf" windows "$b" "$u"
+check "windows, CRLF lists: status, the same licence files" "0
+$(files "$lic")" "$status
+$(files "$tmp/win/crlf")"
+# a licence text of Natron's lists that can't be copied: an error
+sed 's/; LICENSE-libvorbis.txt/; LICENSE-libvorbis.txt LICENSE-nonexistent.txt/' \
+    "$here/../../tools/license/bundled-libraries.txt" > "$crlf/bundled-libraries.txt"
+NATRON_LICENSE_DIR=$crlf collect win-nocopy -o "$tmp/win/nocopy" windows "$b" "$u"
+check "windows, a licence text that can't be copied: status 2, an error" "2 1" \
+    "$status $(grep -c "^Error: can't copy $crlf/components/LICENSE-nonexistent.txt (of libvorbis, " "$tmp/win-nocopy.out")"
 # the SPDX texts, for a package that Natron's lists don't have
 rm -f "$b/Contents/Win64/libvorbis-0.dll" "$b/Contents/Win64/libodd-1.dll"
 mv "$b/Contents/Win64/libpng16-16.dll" "$b/Contents/Win64/libpong-16.dll"
@@ -289,11 +309,49 @@ check "windows: the failed SPDX download is a warning" 1 \
     "$(grep -c '^::warning::MSYS2 package mingw-w64-ucrt-x86_64-libpng (libpong-16.dll): could not download the SPDX text of LGPL-2.0-or-later ' "$tmp/win3.out")"
 check "windows: PACKAGE-INFO.txt lists the SPDX texts" \
     "Licence texts (SPDX): spdx/MIT.txt" "$(tail -1 "$tmp/win/lic3/mingw-w64-ucrt-x86_64-libpng/PACKAGE-INFO.txt")"
+# packages that Natron's lists have, whose declared licences differ from their component's:
+# MSYS2's ffmpeg is spdx:GPL-3.0-or-later, FFmpeg's texts GPL-2.0 and LGPL-2.1 (both texts);
+# natron_seexpr-git's legacy "Apache2" is only a category (SeExpr's texts alone, Disney's
+# LICENSE-SeExpr.txt and LICENSE-Apache-2.0.txt)
+mklib "$u/bin/avcodec-62.dll"
+mklib "$u/bin/libSeExpr2.dll"
+cat >> "$db/pacman" <<EOF
+$u/bin/avcodec-62.dll mingw-w64-ucrt-x86_64-ffmpeg 9.1-2
+I mingw-w64-ucrt-x86_64-ffmpeg spdx:GPL-3.0-or-later
+$u/bin/libSeExpr2.dll mingw-w64-ucrt-x86_64-natron_seexpr-git 2.11-1
+I mingw-w64-ucrt-x86_64-natron_seexpr-git Apache2
+EOF
+b=$tmp/win/Declared.ofx.bundle
+mklib "$b/Contents/Win64/Declared.ofx"
+cp "$u/bin/avcodec-62.dll" "$u/bin/libSeExpr2.dll" "$b/Contents/Win64/"
+collect win4 -s windows "$b" "$u"
+lic=$b/Contents/Resources/Licenses
+check "windows, declared licences: status, licence files" "0
+LIBRARIES.txt
+mingw-w64-ucrt-x86_64-ffmpeg/LICENSE-GPL-2.0.txt
+mingw-w64-ucrt-x86_64-ffmpeg/LICENSE-LGPL-2.1.txt
+mingw-w64-ucrt-x86_64-ffmpeg/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-ffmpeg/README.md
+mingw-w64-ucrt-x86_64-natron_seexpr-git/LICENSE-Apache-2.0.txt
+mingw-w64-ucrt-x86_64-natron_seexpr-git/LICENSE-SeExpr.txt
+mingw-w64-ucrt-x86_64-natron_seexpr-git/PACKAGE-INFO.txt
+mingw-w64-ucrt-x86_64-natron_seexpr-git/README.md
+spdx/GPL-3.0-or-later.txt" "$status
+$(files "$lic")"
+check "windows, declared licences: PACKAGE-INFO.txt lists both" \
+    "Licence texts (Natron's tools/license/components): FFmpeg: LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt
+Licence texts (SPDX): spdx/GPL-3.0-or-later.txt" "$(tail -2 "$lic/mingw-w64-ucrt-x86_64-ffmpeg/PACKAGE-INFO.txt")"
+check "windows, a legacy licence name: no SPDX text" "Licence texts (SPDX): none" \
+    "$(tail -1 "$lic/mingw-w64-ucrt-x86_64-natron_seexpr-git/PACKAGE-INFO.txt")"
+check "windows, declared licences: the notice names both" 1 \
+    "$(grep -c '^::notice::MSYS2 package mingw-w64-ucrt-x86_64-ffmpeg (avcodec-62.dll) has no licence file: Natron.s licence texts of FFmpeg: LICENSE-GPL-2.0.txt LICENSE-LGPL-2.1.txt; the SPDX texts spdx/GPL-3.0-or-later.txt$' "$tmp/win4.out")"
 
 # 4. macOS (MacPorts): a symlink whose target belongs to another port (openssl's stub, openssl3),
 # a framework (its binary), a port without licence file (SPDX texts from its licence names; one
 # that SPDX doesn't have), a port whose only "licence" files are third-party ones, with the same
-# name (qt6-qtbase: both kept, by path, and Natron's Qt texts)
+# name (qt6-qtbase: both kept, by path, and Natron's Qt texts), a port without licence file that
+# Natron's lists have, whose licence category isn't an SPDX id (bzip2 "BSD": Natron's texts
+# only, not BSD-3-Clause's)
 m=$tmp/opt/local
 mklib "$m/libexec/openssl3/lib/libcrypto.3.dylib"
 mkdir -p "$m/lib"
@@ -303,6 +361,7 @@ mklib "$m/Library/Frameworks/Python.framework/Versions/3.13/Python"
 ln -s Versions/3.13/Python "$m/Library/Frameworks/Python.framework/Python"
 mklib "$m/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/LICENSE.txt"
 mklib "$m/lib/libmyth.0.dylib"
+mklib "$m/lib/libbz2.1.0.dylib"
 q=$m/libexec/qt6/lib/QtCore.framework
 mklib "$q/Versions/A/QtCore"
 ln -s Versions/A/QtCore "$q/QtCore"
@@ -315,6 +374,8 @@ $m/Library/Frameworks/Python.framework/Versions/3.13/Python python313 @3.13.9_0
 C python313 $m/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/LICENSE.txt
 $m/lib/libmyth.0.dylib myth @1.0_0
 I myth {LGPL-2.1+ Bogus-1}
+$m/lib/libbz2.1.0.dylib bzip2 @1.0.8_0
+I bzip2 BSD
 $q/Versions/A/QtCore qt6-qtbase @6.9.3_0
 C qt6-qtbase $m/libexec/qt6/lib/cmake/Qt6/3rdparty/extra-cmake-modules/COPYING-CMAKE-SCRIPTS
 C qt6-qtbase $m/libexec/qt6/lib/cmake/Qt6/3rdparty/kwin/COPYING-CMAKE-SCRIPTS
@@ -323,17 +384,22 @@ b=$tmp/mac/Plugin.ofx.bundle
 mklib "$b/Contents/MacOS/Plugin.ofx"
 mklib "$b/Contents/Libraries/libcrypto.3.dylib"
 mklib "$b/Contents/Libraries/libmyth.0.dylib"
+mklib "$b/Contents/Libraries/libbz2.1.0.dylib"
 mklib "$b/Contents/Libraries/README.txt"
 mkdir -p "$b/Contents/Frameworks"
 cp -R "$m/Library/Frameworks/Python.framework" "$q" "$b/Contents/Frameworks/"
 collect mac -s macos "$b" "$m"
 lic=$b/Contents/Resources/Licenses
 check "macos: status" 0 "$status"
-check "macos: LIBRARIES.txt (not README.txt)" "Python.framework python313 @3.13.9_0
-QtCore.framework qt6-qtbase @6.9.3_0
-libcrypto.3.dylib openssl3 @3.6.0_0
-libmyth.0.dylib myth @1.0_0" "$(LC_ALL=C sort "$lic/LIBRARIES.txt")"
+check "macos: LIBRARIES.txt (not README.txt; the versions without port's @)" "Python.framework python313 3.13.9_0
+QtCore.framework qt6-qtbase 6.9.3_0
+libbz2.1.0.dylib bzip2 1.0.8_0
+libcrypto.3.dylib openssl3 3.6.0_0
+libmyth.0.dylib myth 1.0_0" "$(LC_ALL=C sort "$lic/LIBRARIES.txt")"
 check "macos: licence files" "LIBRARIES.txt
+bzip2/LICENSE-bzip2.txt
+bzip2/PORT-INFO.txt
+bzip2/README.md
 myth/PORT-INFO.txt
 openssl3/LICENSE-OpenSSL.txt
 openssl3/README.md
@@ -349,6 +415,8 @@ qt6-qtbase/README.md
 qt6-qtbase/libexec/qt6/lib/cmake/Qt6/3rdparty/extra-cmake-modules/COPYING-CMAKE-SCRIPTS
 qt6-qtbase/libexec/qt6/lib/cmake/Qt6/3rdparty/kwin/COPYING-CMAKE-SCRIPTS
 spdx/LGPL-2.1-or-later.txt" "$(files "$lic")"
+check "macos: a listed port's licence category: no SPDX text" "Licence texts (SPDX): none" \
+    "$(tail -1 "$lic/bzip2/PORT-INFO.txt")"
 
 # a second copy of a framework below the SDK (MacPorts' qt5 and qt6), without -f: a warning, the
 # first copy kept; a transfer that breaks after the HTTP 200: a warning, no truncated text

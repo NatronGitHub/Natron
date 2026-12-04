@@ -67,9 +67,10 @@ for f in "$COMPONENTS_DIR"/LICENSE-*.txt; do
     fi
 done
 
-# the lines of bundled-libraries.txt, without comments and blank lines (keep in step with
-# .github/workflows/collect_bundled_licenses.sh, which reads them the same way)
-rules="$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$LIBRARIES_LIST")"
+# the lines of bundled-libraries.txt, without comments, blank lines and CRs (a checkout with
+# core.autocrlf=true has CRLF lines); keep in step with
+# .github/workflows/collect_bundled_licenses.sh, which reads them the same way
+rules="$(tr -d '\r' < "$LIBRARIES_LIST" | sed -e 's/#.*//' -e '/^[[:space:]]*$/d')"
 
 # each rule names a README component and existing licence files
 while IFS=';' read -r re component files; do
