@@ -2989,6 +2989,28 @@ exportRotoLayer(int indentLevel,
     }
 } // exportRotoLayer
 
+// The order of the pages, which the .ntp saves for every node (NodeSerialization): also without user pages, since
+// a node's pages may be in another order than a new node's, e.g. reordered, or saved by an older version of the
+// plug-in, or a PyPlug instance, whose installed PyPlug creates its pages in its own order (#2018)
+static void
+exportPagesOrder(int indentLevel,
+                 const NodePtr& node,
+                 QTextStream& ts)
+{
+    const std::list<std::string> pagesOrdering = node->getPagesOrder();
+    if (pagesOrdering.size() > 1) {
+        QString line = QString::fromUtf8("lastNode.setPagesOrder([");
+        for (std::list<std::string>::const_iterator it = pagesOrdering.begin(); it != pagesOrdering.end(); ++it) {
+            if ( it != pagesOrdering.begin() ) {
+                line += QString::fromUtf8(", ");
+            }
+            line += ESC(*it);
+        }
+        line += QString::fromUtf8("])");
+        WRITE_INDENT(indentLevel); WRITE_STRING(line);
+    }
+}
+
 static void
 exportAllNodeKnobs(int indentLevel,
                    const NodePtr& node,
@@ -3032,21 +3054,7 @@ exportAllNodeKnobs(int indentLevel,
         }
     }
 
-    // The order of the pages, which the .ntp saves for every node (NodeSerialization): also without user pages, since
-    // a node's pages may be in another order than a new node's, e.g. reordered, or saved by an older version of the
-    // plug-in (#2018)
-    const std::list<std::string> pagesOrdering = node->getPagesOrder();
-    if ( !userPages.empty() || (pagesOrdering.size() > 1) ) {
-        QString line = QString::fromUtf8("lastNode.setPagesOrder([");
-        for (std::list<std::string>::const_iterator it = pagesOrdering.begin(); it != pagesOrdering.end(); ++it) {
-            if ( it != pagesOrdering.begin() ) {
-                line += QString::fromUtf8(", ");
-            }
-            line += ESC(*it);
-        }
-        line += QString::fromUtf8("])");
-        WRITE_INDENT(indentLevel); WRITE_STRING(line);
-    }
+    exportPagesOrder(indentLevel, node, ts);
     if ( !userPages.empty() ) {
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("# Refresh the GUI with the newly created parameters");
         WRITE_INDENT(indentLevel); WRITE_STATIC_LINE("lastNode.refreshUserParamsGUI()");
@@ -3129,6 +3137,7 @@ exportPyPlugKnobValues(int indentLevel,
             WRITE_STATIC_LINE("");
         }
     }
+    exportPagesOrder(indentLevel, node, ts);
 }
 
 // The parameters of the nodes inside a PyPlug instance, which the PyPlug creates: the .ntp loader restores the saved
