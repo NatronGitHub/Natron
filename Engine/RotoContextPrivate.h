@@ -122,10 +122,12 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoCompOperatorParam "operator"
 #define kRotoCompOperatorParamLabel "Operator"
 #define kRotoCompOperatorHint \
-    "The compositing operator controls how this shape is merged with the shapes that have already been rendered.\n" \
-    "The roto mask is initialised as black and transparent, then each shape is drawn in the selected order, with the selected color and operator.\n" \
-    "Finally, the mask is composed with the source image, if connected, using the 'over' operator.\n" \
-    "See http://cairographics.org/operators/ for a full description of available operators."
+    "The operator that merges this shape (A) with what is under it (B): the Bg input and the shapes drawn before it.\n" \
+    "A blending mode (e.g. multiply, plus, min, overlay) blends B with the color of the shape inside the shape only, " \
+    "mixed by the alpha of the shape (with its opacity and feather): (1 - a) B + a op(B, color), with B as the A " \
+    "input of the operator (minus subtracts the color from B, overlay overlays the color on B). Outside the shape, B " \
+    "is unchanged. The other operators (e.g. over, screen, in, mask) merge the shape, premultiplied by its alpha, with " \
+    "B as the Merge node does."
 
 #define kRotoBrushSourceColor "sourceType"
 #define kRotoBrushSourceColorLabel "Source"
@@ -387,6 +389,15 @@ enum RotoPaintItemLifeTimeTypeEnum
 
 
 NATRON_NAMESPACE_ENTER
+
+// Whether a shape or solid stroke with the operator op blends its colour with the tree upstream through its own nodes
+// (RotoDrawableItem::refreshNodesConnections()): the blending modes (Merge::isMaskable()), but plus and exclusion,
+// linear in A, for which merging the premultiplied item gives the same result, also when the items share one Merge
+inline bool
+rotoBlendsColor(MergingFunctionEnum op)
+{
+    return Merge::isMaskable(op) && (op != eMergePlus) && (op != eMergeExclusion);
+}
 
 struct RotoFeatherVertex
 {
@@ -784,8 +795,14 @@ public:
      *
      * Each effect is followed by a merge (except for the ones that use a merge) with the user given operator
      * onto the previous tree upstream of the effectNode.
+     *
+     * When the operator of a shape or solid stroke is a blending mode (rotoBlendsColor()), blendNode, a Merge with
+     * that operator, blends the tree upstream (A) with colorNode, a Constant of the colour of the item (B, opaque),
+     * and the merge copies the result where the item is (it is masked by the item): see
+     * RotoDrawableItem::refreshNodesConnections(). They are created when the item first gets a blending mode.
      */
     NodePtr effectNode;
+    NodePtr colorNode, blendNode;
     NodePtr mergeNode;
     NodePtr timeOffsetNode, frameHoldNode;
     double overlayColor[4]; //< the color the shape overlay should be drawn with, defaults to smooth red
@@ -844,6 +861,8 @@ public:
 
     RotoDrawableItemPrivate(bool isPaintingNode)
         : effectNode()
+        , colorNode()
+        , blendNode()
         , mergeNode()
         , timeOffsetNode()
         , frameHoldNode()

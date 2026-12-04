@@ -186,6 +186,10 @@ public:
     void setExtraMatrix(bool setKeyframe, double time, const Transform::Matrix3x3& mat);
 
     NodePtr getEffectNode() const;
+    // the Constant of the colour of a shape or solid stroke, and the Merge that blends it with the tree upstream, for
+    // a blending mode: null until the item has one (see refreshNodesConnections())
+    NodePtr getColorNode() const;
+    NodePtr getBlendNode() const;
     NodePtr getMergeNode() const;
     NodePtr getTimeOffsetNode() const;
     NodePtr getFrameHoldNode() const;
@@ -247,6 +251,10 @@ private:
 
 
     RotoDrawableItem* findPreviousInHierarchy();
+    // creates colorNode and blendNode, for a blending mode of a shape or solid stroke
+    void createBlendNodes();
+    // the start of the names of the internal nodes of the item
+    QString internalNodeNamePrefix() const;
     std::unique_ptr<RotoDrawableItemPrivate> _imp;
 };
 

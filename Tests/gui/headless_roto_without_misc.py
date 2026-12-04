@@ -1,4 +1,4 @@
-"""A Roto or RotoPaint node needs openfx-misc's Roto and Merge plug-ins (#1828).
+"""A Roto or RotoPaint node needs openfx-misc's Roto, Merge and Constant plug-ins (#1828).
 
 They render the shapes of the node. Without them, app.createNode() of these nodes returns None. Before, the
 Roto node was created, and its first shape (Roto.createBezier()) threw a C++ exception through Python:
