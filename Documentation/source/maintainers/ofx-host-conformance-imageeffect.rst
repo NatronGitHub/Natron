@@ -61,12 +61,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 4
      - Reader/Writer contexts (task list)
      - n/a
-     - These are TuttleOFX extensions (``kOfxImageEffectContextReader/Writer``) and are not in 1.5.1. Natron uses them without advertising them (OfxHost.cpp:601-614). Default RoD: HS ofxhImageEffect.cpp:1919-1932.
+     - These are TuttleOFX extensions (``kOfxImageEffectContextReader/Writer``) and are not in 1.5.1. Natron uses them without advertising them (OfxHost.cpp:601-614). Default RoD: HS ofxhImageEffect.cpp:2147-2160.
      - N/A (extension)
    * - 5
      - `ofxImageEffectContexts.rst:93-97 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageEffectContexts.rst?plain=1#L93-L97>`__ the instance context never changes and is readable from kOfxImageEffectPropContext
      - MUST
-     - HS ofxhImageEffect.cpp:697 (read-only) and :757.
+     - HS ofxhImageEffect.cpp:885 (read-only) and :951.
      - OK
    * - 6
      - `ofxImageEffect.h:74-87 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L74-L87>`__ kOfxPropType values: "kOfxTypeImageEffectInstance ... on image effect instance handles"
@@ -150,17 +150,17 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 2
      - `ofxImageEffect.h:619-636 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L619-L636>`__ kOfxImageEffectPluginRenderThreadSafety, default InstanceSafe
      - DEFAULT/MUST
-     - HS default InstanceSafe (:96). Honouring: see section 6.
+     - HS default InstanceSafe (:107). Honouring: see section 6.
      - OK (default)
    * - 3
      - `ofxImageEffect.h:638-647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L638-L647>`__ HostFrameThreading, default 1
      - DEFAULT
-     - HS default 1 (:97). See 6.4.
+     - HS default 1 (:108). See 6.4.
      - OK
    * - 4
      - `ofxImageEffect.h:649-675 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L649-L675>`__ plug-in MultipleClipDepths / MultipleClipPARs, default 0
      - DEFAULT
-     - HS :104-105.
+     - HS :115-116.
      - OK
    * - 5
      - `ofxImageEffect.h:678-689 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L678-L689>`__ ClipPreferencesSlaveParam: "A value change in any one of these will trigger a call to the clip preferences action"
@@ -175,32 +175,32 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 7
      - `ofxImageEffect.h:829-842 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L829-L842>`__ SupportsMultiResolution, default 1 for plugins
      - DEFAULT
-     - HS :98. N OfxEffectInstance.cpp:2857-2865 (descriptor AND instance).
+     - HS :110. N OfxEffectInstance.cpp:2857-2865 (descriptor AND instance).
      - OK
    * - 8
      - `ofxImageEffect.h:844-857 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L844-L857>`__ SupportsTiles, default 1 for plugin and clip; "V1.4: possible to change in Instance Changed"
      - DEFAULT/MUST
-     - HS :99 and ofxhClip.cpp:77. The instance inherits the descriptor value through ``Base(other)``, so the upstream HostSupport bug (the instance not inheriting the descriptor's SupportsTiles, a NEXT item) is not present here. N OfxEffectInstance.cpp:2821-2837 reads the instance and the output clip. EffectInstance.cpp:4844 calls ``refreshDynamicProperties()`` after every instanceChanged (Node.cpp:407-427).
+     - HS :111 and ofxhClip.cpp:52. The instance inherits the descriptor value through ``Base(other)``, so the upstream HostSupport bug (the instance not inheriting the descriptor's SupportsTiles, a NEXT item) is not present here. N OfxEffectInstance.cpp:2821-2837 reads the instance and the output clip. EffectInstance.cpp:4844 calls ``refreshDynamicProperties()`` after every instanceChanged (Node.cpp:407-427).
      - OK
    * - 9
      - `ofxImageEffect.h:860-873 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L860-L873>`__ TemporalClipAccess, default 0 for plugin and clip
      - DEFAULT
-     - HS :101 and ofxhClip.cpp:73.
+     - HS :112 and ofxhClip.cpp:48.
      - OK
    * - 10
      - `ofxImageEffect.h:1181-1195 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1181-L1195>`__ kOfxImageEffectPropNoSpatialAwareness (1.5.1), plug-in default "false"
      - DEFAULT
-     - HS :168 default "false".
+     - HS :178 default "false".
      - OK
    * - 11
      - `ofxImageEffect.h:1369-1378 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1369-L1378>`__ FieldRenderTwiceAlways (default 1); `ofxImageEffect.h:1380-1394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1380-L1394>`__ clip FieldExtraction (default Doubled)
      - DEFAULT
-     - HS :103 and ofxhClip.cpp:76 set the defaults. Natron never renders fields (see 4.10).
+     - HS :114 and ofxhClip.cpp:51 set the defaults. Natron never renders fields (see 4.10).
      - N/A (no fielded footage)
    * - 12
      - `ofxImageEffect.h:1027-1048 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1027-L1048>`__ clip Optional (default 0), IsMask (default 0)
      - DEFAULT
-     - HS ofxhClip.cpp:74-75.
+     - HS ofxhClip.cpp:49-50.
      - OK
 
 3. Clip preferences (`ofxImageEffect.h:286-345 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L286-L345>`__, ofxClipPreferences.rst)
@@ -226,7 +226,7 @@ Natron does not use HS ``Instance::getClipPreferences()``. It has its own path: 
    * - 2
      - `ofxClipPreferences.rst:42-43 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L42-L43>`__ "The clip preferences action is never called until all non-optional clips have been attached"
      - MUST
-     - N ``Node::refreshAllInputRelatedData()``: ``canCallRefreshMetadata = true; // = !hasMandatoryInputDisconnected();``, on purpose, "so that layer menus get properly created" (comment there; commit 90d644baa). ``areAllNonOptionalClipsConnected()`` (OfxImageEffectInstance.cpp:1189) and HS ``checkClipConnectionStatus()`` (ofxhImageEffect.cpp:1064) have no callers.
+     - N ``Node::refreshAllInputRelatedData()``: ``canCallRefreshMetadata = true; // = !hasMandatoryInputDisconnected();``, on purpose, "so that layer menus get properly created" (comment there; commit 90d644baa). ``areAllNonOptionalClipsConnected()`` (OfxImageEffectInstance.cpp:1189) and HS ``checkClipConnectionStatus()`` (ofxhImageEffect.cpp:1263) have no callers.
      - WRONG (deliberate, won't fix)
    * - 3
      - `ofxImageEffect.h:298-299 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L298-L299>`__ inArgs is NULL
@@ -413,7 +413,7 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 17
      - `ofxImageEffect.h:1142-1165 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1142-L1165>`__ kOfxImageEffectPropRenderScale on images
      - MUST
-     - :1374-1375; HS ofxhClip.cpp:766.
+     - :1374-1375; HS ofxhClip.cpp:739.
      - OK
    * - 18
      - `ofxImageClip.rst:41-49 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageClip.rst?plain=1#L41-L49>`__ bottom-to-top, packed pixels; ofxPixels.h structs
@@ -452,7 +452,7 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.1
      - `ofxImageEffect.h:100-148 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L100-L148>`__ GetRegionOfDefinition: inArgs Time, RenderScale, ThumbnailRender (opt.); outArgs "initially set by the host to the default RoD"; ReplyDefault → default RoD per context
      - MUST
-     - HS ofxhImageEffect.cpp:2030-2117 pre-fills the outArgs with ``calcDefaultRegionOfDefinition`` (:1904-2025). That function covers every context, including General ("non optional + connected Source", :1961-1993) and Retimer (floor/ceil of SourceTime, :1995-2017). N OfxEffectInstance.cpp:1411-1546 calls it, with the RS probe.
+     - HS ofxhImageEffect.cpp:2258-2350 pre-fills the outArgs with ``calcDefaultRegionOfDefinition`` (:2132-2253). That function covers every context, including General ("non optional + connected Source", :2189-2221) and Retimer (floor/ceil of SourceTime, :2223-2245). N OfxEffectInstance.cpp:1411-1546 calls it, with the RS probe.
      - OK
    * - 5.2
      - `ofxImageEffect.h:108-109 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L108-L109>`__ constant-size hosts need not call it
@@ -467,17 +467,17 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.4
      - `ofxImageEffect.h:151-186 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L151-L186>`__ GetRegionsOfInterest: "The host must initialize all the RoIs in the outArgs ... to [the inArgs RoI]"
      - MUST
-     - HS ofxhImageEffect.cpp:2186-2208 does that, except for plug-ins or clips without tile support, where the default is the input clip's RoD (deliberate, comment :2135-2145). N OfxEffectInstance.cpp:1609-1677 uses the results and skips empty RoIs.
+     - HS ofxhImageEffect.cpp:2424-2446 does that, except for plug-ins or clips without tile support, where the default is the input clip's RoD (deliberate, comment :2370-2380). N OfxEffectInstance.cpp:1609-1677 uses the results and skips empty RoIs.
      - PARTIAL (deliberate, won't fix)
    * - 5.5
      - `ofxRendering.rst:39-51 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxRendering.rst?plain=1#L39-L51>`__ order RoD → clip → RoI → clip → render inputs → render
      - SHOULD
-     - Natron renderRoI follows it. HS does not clamp the RoI to the input RoD (:2253-2258); Natron clamps when it renders the inputs.
+     - Natron renderRoI follows it. HS does not clamp the RoI to the input RoD (:2501-2506); Natron clamps when it renders the inputs.
      - OK
    * - 5.6
      - `ofxImageEffect.h:223-284 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L223-L284>`__ GetFramesNeeded: "need only ever be called if ... TemporalClipAccess"; every range initialised to time..time; ranges in pairs
      - MUST
-     - HS :2546-2669 calls it only when ``temporalAccess()``, initialises each input to (t,t), and fails on an odd dimension (:2645-2646). N OfxEffectInstance.cpp:1680-1757.
+     - HS :2819-2942 calls it only when ``temporalAccess()``, initialises each input to (t,t), and fails on an odd dimension (:2918-2919). N OfxEffectInstance.cpp:1680-1757.
      - OK
    * - 5.7
      - `ofxImageEffect.h:189-220 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L189-L220>`__ GetTimeDomain: "Only effects instantiated in the General Context can have this called on them"; default "the union of all the frame ranges of the non optional input clips", infinite if none
@@ -494,12 +494,12 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.9
      - `ofxImageEffect.h:347-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L347-L394>`__ IsIdentity: inArgs Time, FieldToRender, RenderWindow (pixels), RenderScale, ThumbnailRender (opt.); outArgs Name default "", Time default = inArgs time; OK → use that clip/time instead of rendering
      - MUST
-     - HS :2675-2763 (outArgs time pre-set at :2739). N OfxEffectInstance.cpp:1830-1925 maps the clip to an input, with "Output" → -2 (time shift), and ignores unknown clip names.
+     - HS :2948-3036 (outArgs time pre-set at :3008). N OfxEffectInstance.cpp:1830-1925 maps the clip to an input, with "Output" → -2 (time shift), and ignores unknown clip names.
      - OK
    * - 5.10
      - `ofxImageEffect.h:397-437 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L397-L437>`__ Render: inArgs Time, FieldToRender, RenderWindow, RenderScale, SequentialRenderStatus, InteractiveRenderStatus, RenderQualityDraft, NoSpatialAwareness, ThumbnailRender (opt.); pre: BeginSequenceRender called; post: EndSequenceRender called; must not return ReplyDefault
      - MUST
-     - HS :1538-1664 sets all of them. N OfxEffectInstance.cpp:2041-2150 treats anything but OK as a failure. Begin/End bracket every renderRoI (EffectInstanceRenderRoI.cpp:1980-1993 and 2073-2083), or the whole sequence for sequential writers (OutputSchedulerThread.cpp:1086-1105 and 1171-1185).
+     - HS :1756-1886 sets all of them. N OfxEffectInstance.cpp:2041-2150 treats anything but OK as a failure. Begin/End bracket every renderRoI (EffectInstanceRenderRoI.cpp:1980-1993 and 2073-2083), or the whole sequence for sequential writers (OutputSchedulerThread.cpp:1086-1105 and 1171-1185).
      - OK (values: see 5.12-5.15)
    * - 5.11
      - `ofxImageEffect.h:440-517 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L440-L517>`__ Begin/EndSequenceRender inArgs: FrameRange, FrameStep, IsInteractive, RenderScale, SequentialRenderStatus, InteractiveRenderStatus, ThumbnailRender (opt.); Begin also NoSpatialAwareness (`ofxImageEffect.h:1184 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1184>`__)
@@ -534,12 +534,12 @@ N: Engine/OfxClipInstance.cpp. HS: ofxhClip.cpp.
    * - 5.17
      - `ofxImageEffect.h:1167-1179 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1167-L1179>`__ RenderQualityDraft in render calls
      - MAY
-     - Passed in Begin, Render and End (HS :1478, :1600, :1726; N ``frameArgs->draftMode``).
+     - Passed in Begin, Render and End (HS :1728, :1838, :1959; N ``frameArgs->draftMode``).
      - OK
    * - 5.18
      - `ofxImageEffect.h:1181-1195 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1181-L1195>`__ NoSpatialAwareness in Begin/Render, "true" only for plug-ins that declared it
      - MAY
-     - HS :653-666 and 1492-1493 / 1604-1605. ``isNoSpatialAwarenessRender()`` is always false: Natron never does such renders.
+     - HS :821-834 and 1706-1707 / 1822-1823. ``isNoSpatialAwarenessRender()`` is always false: Natron never does such renders.
      - OK
    * - 5.19
      - `ofxImageEffect.h:1197-1222 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1197-L1222>`__ ThumbnailRender, optional, in RoD/RoI/FramesNeeded/ClipPrefs/IsIdentity/Begin/Render/End
@@ -613,7 +613,7 @@ Mapping: N OfxEffectInstance.cpp:2164-2199 maps the property to ``eRenderSafetyU
 7. OfxImageEffectSuiteV1 (`ofxImageEffect.h:1486-1749 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L1486-L1749>`__)
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-HS ofxhImageEffect.cpp:3540-4006. Natron overrides ``getImage`` / ``getRegionOfDefinition`` (OfxClipInstance), ``abort`` and ``newMemoryInstance`` (OfxImageEffectInstance).
+HS ofxhImageEffect.cpp:3838-4358. Natron overrides ``getImage`` / ``getRegionOfDefinition`` (OfxClipInstance), ``abort`` and ``newMemoryInstance`` (OfxImageEffectInstance).
 
 .. list-table::
    :header-rows: 1
@@ -638,7 +638,7 @@ HS ofxhImageEffect.cpp:3540-4006. Natron overrides ``getImage`` / ``getRegionOfD
    * - 7.3
      - clipGetHandle: "Not a valid call in any of the describe actions"; the handle is valid for the instance's lifetime
      - MUST
-     - HS ``clipGetHandle()`` (ofxhImageEffect.cpp:4034-4071) sets ``*clip`` (and ``*propertySet``) to NULL first, checks the magic number, then uses ``dynamic_cast<ImageEffect::Instance*>``: a descriptor handle from a describe action, an unknown clip name or a NULL argument give kOfxStatErrBadHandle, and so does any exception. The clip handle belongs to the instance and lives as long as it.
+     - HS ``clipGetHandle()`` (ofxhImageEffect.cpp:4138-4176) sets ``*clip`` (and ``*propertySet``) to NULL first, checks the magic number, then uses ``dynamic_cast<ImageEffect::Instance*>``: a descriptor handle from a describe action, an unknown clip name or a NULL argument give kOfxStatErrBadHandle, and so does any exception. The clip handle belongs to the instance and lives as long as it.
      - OK
    * - 7.4
      - clipGetImage: region NULL → "at least the Region of Interest ... clipped to the clip's RoD"; region set → clipped to the RoD, "returned image will be at least as big as this region"
@@ -653,7 +653,7 @@ HS ofxhImageEffect.cpp:3540-4006. Natron overrides ``getImage`` / ``getRegionOfD
    * - 7.6
      - clipGetImage returns: Failed when the image does not exist (plug-in assumes black), ErrMemory on OOM, ErrBadHandle on a bad clip
      - MUST
-     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp:3921-3963), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock.
+     - A NULL image gives kOfxStatFailed, a bad clip kOfxStatErrBadHandle, and a ``std::bad_alloc`` kOfxStatErrMemory, with NULL outputs, in clipGetImage (HS/ofxhImageEffect.cpp:4025-4067), clipGetImagePlane, clipGetStereoscopicImage, clipGetRegionOfDefinition and imageMemoryLock.
      - OK
    * - 7.7
      - clipReleaseImage: OK / BadHandle
@@ -717,7 +717,7 @@ HS ofxhImageEffect.cpp:3540-4006. Natron overrides ``getImage`` / ``getRegionOfD
    * - 8.3
      - `ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__ kOfxImageEffectPropPluginHandle "The plugin handle passed to the initial 'describe' action"
      - DEFAULT
-     - HS :759 sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour. The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in; under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
+     - HS ofxhImageEffect.cpp:949 sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour. The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in (ofxhImageEffect.cpp:888); under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
      - PARTIAL (ambiguous)
    * - 8.4
      - `ofxCoordSystem.rst:282-285 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L282-L285>`__ a single temporal coordinate system
