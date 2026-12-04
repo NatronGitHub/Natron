@@ -725,6 +725,13 @@ RotoDrawableItem::incrementNodesAge()
     if (_imp->frameHoldNode) {
         _imp->frameHoldNode->incrementKnobsAge();
     }
+    // The hash of the Roto node does not depend on these nodes (they are not its inputs): without a new age, the node
+    // rendered by a script after a change of its shapes (made outside the viewer and the properties panel, which call
+    // RotoContext::evaluateChange()) was the cached image of the previous render.
+    NodePtr rotoNode = getContext()->getNode();
+    if (rotoNode) {
+        rotoNode->incrementKnobsAge();
+    }
 }
 
 NodePtr
