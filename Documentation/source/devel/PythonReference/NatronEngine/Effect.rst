@@ -25,6 +25,7 @@ Functions
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb)
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb, time[, view=0])
 - def :meth:`getBitDepth<NatronEngine.Effect.getBitDepth>` ()
+- def :meth:`getCloneOf<NatronEngine.Effect.getCloneOf>` ()
 - def :meth:`getColor<NatronEngine.Effect.getColor>` ()
 - def :meth:`getContainerGroup<NatronEngine.Effect.getContainerGroup>` ()
 - def :meth:`getCurrentTime<NatronEngine.Effect.getCurrentTime>` ()
@@ -53,6 +54,7 @@ Functions
 - def :meth:`isReaderNode<NatronEngine.Effect.isReaderNode>` ()
 - def :meth:`isWriterNode<NatronEngine.Effect.isWriterNode>` ()
 - def :meth:`isOutputNode<NatronEngine.Effect.isOutputNode>` ()
+- def :meth:`setCloneOf<NatronEngine.Effect.setCloneOf>` (original)
 - def :meth:`setColor<NatronEngine.Effect.setColor>` (r, g, b)
 - def :meth:`setLabel<NatronEngine.Effect.setLabel>` (name)
 - def :meth:`setPosition<NatronEngine.Effect.setPosition>` (x, y)
@@ -287,6 +289,13 @@ Removes any input Effect connected to the given *inputNumber* of this node.
     :rtype: :class:`ImageBitDepthEnum<NatronEngine.Natron.ImageBitDepthEnum>`
 
     Returns the bit-depth of the image in output of this node.
+
+.. method:: Effect.getCloneOf()
+
+    :rtype: :class:`Effect<NatronEngine.Effect>`
+
+    Returns the node of which this node is a clone (see :func:`setCloneOf()<NatronEngine.Effect.setCloneOf>`),
+    or None if it is not a clone.
 
 .. method:: Effect.getColor()
 
@@ -558,6 +567,26 @@ Convenience function to return the user page parameter if this Effect has one.
 
 
     Returns True if this node is an output node (which also means that it has no output)
+
+.. method:: Effect.setCloneOf(original)
+
+    :param original: :class:`Effect<NatronEngine.Effect>`
+    :rtype: :class:`bool`
+
+    Makes this node a clone of *original*, as *Clone Nodes* in the Node Graph: each parameter of
+    this node is linked to the parameter of *original* with the same name, and follows it. A node
+    that is already a clone is decloned first, which also removes the links of its parameters to
+    other nodes, as *Declone* does.
+
+    *original* must be a node of the same plug-in, which is not a clone, nor a Viewer, and whose
+    user parameters this node has too, with the same types and dimensions; this node must have no
+    clones of its own. With None, this node is no longer a clone (as *Declone*), and its parameters
+    keep their values. Returns False, and changes nothing, if this node can't be a clone of
+    *original*. An undo group (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`) does
+    not undo it.
+
+    A project saved as Python keeps the clones of the nodes of the same group; a clone of a node in
+    another group is saved with the links of its parameters only.
 
 .. method:: Effect.setColor(r, g, b)
 

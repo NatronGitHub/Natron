@@ -3154,13 +3154,17 @@ exportPyPlugNodesKnobValues(int indentLevel,
     }
 }
 
+// The links of the parameters of node. cloneOriginal: the node of which the script makes node a clone
+// (Effect.setCloneOf(), written before), which links each parameter to the original's with the same name, as
+// KnobHolder::slaveAllKnobs(): only the links that differ from those are written.
 static bool
 exportKnobLinks(int indentLevel,
                 const NodePtr& groupNode,
                 const NodePtr& node,
                 const QString& groupName,
                 const QString& nodeName,
-                QTextStream& ts)
+                QTextStream& ts,
+                const NodePtr& cloneOriginal = NodePtr())
 {
     bool hasExportedLink = false;
     const KnobsVec& knobs = node->getKnobs();
@@ -3168,6 +3172,29 @@ exportKnobLinks(int indentLevel,
     for (KnobsVec::const_iterator it2 = knobs.begin(); it2 != knobs.end(); ++it2) {
         QString paramName = nodeName + QString::fromUtf8(".getParam(\"") + QString::fromUtf8( (*it2)->getName().c_str() ) + QString::fromUtf8("\")");
         bool hasDefined = false;
+
+        // the parameter of the original that setCloneOf() linked this one to: a parameter with values (not a page, a
+        // group, a separator or a button, which have no links)
+        KnobIPtr cloneLink = cloneOriginal ? cloneOriginal->getKnobByName( (*it2)->getName() ) : KnobIPtr();
+        if ( cloneLink && ( ( !cloneLink->isDeclaredByPlugin() && !cloneLink->isUserKnob() ) || !(*it2)->getIsPersistent() ||
+                            dynamic_cast<KnobPage*>( it2->get() ) || dynamic_cast<KnobGroup*>( it2->get() ) ||
+                            dynamic_cast<KnobSeparator*>( it2->get() ) || dynamic_cast<KnobButton*>( it2->get() ) ) ) {
+            cloneLink.reset();
+        }
+        // a dimension that the user unlinked from the original: unlinked again, with its own values, which the link
+        // replaced with the original's
+        bool unlinked = false;
+        for (int i = 0; cloneLink && i < (*it2)->getDimension(); ++i) {
+            const std::pair<int, KnobIPtr> master = (*it2)->getMaster(i);
+            if ( (master.second != cloneLink) || (master.first != i) ) {
+                WRITE_INDENT(indentLevel); WRITE_STRING( paramName + QString::fromUtf8(".unslave(") + NUM_INT(i) + QString::fromUtf8(")") );
+                unlinked = true;
+            }
+        }
+        if (unlinked) {
+            hasExportedLink = true;
+            exportKnobValues(indentLevel, *it2, paramName, true, ts, eExportedValuesAll);
+        }
 
         //Check for alias link
         KnobIPtr alias = (*it2)->getAliasMaster();
@@ -3209,7 +3236,7 @@ exportKnobLinks(int indentLevel,
                 }
 
                 std::pair<int, KnobIPtr> master = (*it2)->getMaster(i);
-                if (master.second) {
+                if ( master.second && ( (master.second != cloneLink) || (master.first != i) ) ) {
                     if (!hasDefined) {
                         WRITE_INDENT(indentLevel); WRITE_STRING(QString::fromUtf8("param = ") + paramName);
                         hasDefined = true;
@@ -3592,7 +3619,20 @@ exportGroupInternal(int indentLevel,
             continue; // no settings (see above)
         }
         QString nodeQualifiedName( groupName + QString::fromUtf8( (*it)->getScriptName_mt_safe().c_str() ) );
-        if ( exportKnobLinks(indentLevel, groupNode, *it, groupName, nodeQualifiedName, ts) ) {
+        // A clone (MasterNode in the .ntp), of a node of the same group, which the script names: a clone of a node
+        // elsewhere keeps the links of its parameters only (#2016)
+        NodePtr cloneOriginal = (*it)->getMasterNode();
+        if ( cloneOriginal &&
+             ( ( cloneOriginal->getGroup() != (*it)->getGroup() ) ||
+               ( std::find( exportedNodes.begin(), exportedNodes.end(), cloneOriginal ) == exportedNodes.end() ) ) ) {
+            cloneOriginal.reset();
+        }
+        if (cloneOriginal) {
+            WRITE_INDENT(indentLevel); WRITE_STRING( nodeQualifiedName + QString::fromUtf8(".setCloneOf(") + groupName +
+                                                     QString::fromUtf8( cloneOriginal->getScriptName_mt_safe().c_str() ) + QLatin1Char(')') );
+            hasExported = true;
+        }
+        if ( exportKnobLinks(indentLevel, groupNode, *it, groupName, nodeQualifiedName, ts, cloneOriginal) ) {
             hasExported = true;
         }
     }

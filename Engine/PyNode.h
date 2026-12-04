@@ -298,6 +298,18 @@ public:
     Group* getContainerGroup() const;
 
     /**
+     * @brief Makes this node a clone of original, as Clone Nodes in the Node Graph (None: Declone). See
+     * Effect.rst (Effect.setCloneOf()) for the conditions.
+     * @returns False if this node can't be a clone of original, True otherwise.
+     **/
+    bool setCloneOf(const Effect* original);
+
+    /**
+     * @brief Returns the node of which this node is a clone, or None. The caller is responsible for freeing it.
+     **/
+    Effect* getCloneOf() const;
+
+    /**
      * @brief Returns the name of the Effect as used internally
      **/
     QString getScriptName() const;

@@ -47,6 +47,8 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/PyNode.h"
+#include "Engine/PyParameter.h"
 #include "Engine/RotoContext.h"
 #include "Engine/WriteNode.h"
 
@@ -460,4 +462,118 @@ TEST(ProjectPythonRoundTrip, RotoControlPointsKeepTheirTangents)
         shape.reset();
         roto.reset();
     }
+}
+
+// A clone (Clone Nodes, MasterNode in the .ntp) stays a clone, whose parameters follow its original's, also a
+// parameter that the user unlinked from the original stays unlinked, with its own value. A Python project wrote
+// the links of the parameters only: the clone was a copy, shown as such, which Declone didn't apply to (#2016).
+TEST(ProjectPythonRoundTrip, ClonesAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr original = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr clone = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        ASSERT_TRUE(original && clone);
+        // as Clone Nodes
+        clone->getEffectInstance()->slaveAllKnobs(original->getEffectInstance().get(), false);
+        ASSERT_EQ( original, clone->getMasterNode() );
+        KnobDoublePtr cloneMix = std::dynamic_pointer_cast<KnobDouble>( clone->getKnobByName("mix") );
+        ASSERT_TRUE(cloneMix);
+        ASSERT_EQ( original->getKnobByName("mix"), cloneMix->getMaster(0).second );
+        // unlinked by the user, with its own value
+        cloneMix->unSlave(0, false);
+        cloneMix->setValue(0.25);
+        cloneMix.reset();
+        const std::string originalName = original->getScriptName();
+        const std::string cloneName = clone->getScriptName();
+        original.reset();
+        clone.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        original = project->getNodeByName(originalName);
+        clone = project->getNodeByName(cloneName);
+        ASSERT_TRUE(original && clone);
+        EXPECT_EQ( original, clone->getMasterNode() );
+        cloneMix = std::dynamic_pointer_cast<KnobDouble>( clone->getKnobByName("mix") );
+        ASSERT_TRUE(cloneMix);
+        EXPECT_FALSE( cloneMix->getMaster(0).second );
+        EXPECT_EQ( 0.25, cloneMix->getValue(0) );
+        KnobIPtr originalOperation = original->getKnobByName("operation");
+        KnobIPtr cloneOperation = clone->getKnobByName("operation");
+        ASSERT_TRUE(originalOperation && cloneOperation);
+        EXPECT_EQ( originalOperation, cloneOperation->getMaster(0).second );
+        cloneMix.reset();
+        originalOperation.reset();
+        cloneOperation.reset();
+        original.reset();
+        clone.reset();
+    }
+}
+
+// Effect.setCloneOf() makes a clone as Clone Nodes, or an ordinary node again as Declone, and getCloneOf() returns
+// the original (#2016: a Python project writes clones with it)
+TEST(ProjectPythonRoundTrip, SetCloneOf)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    typedef NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::Effect PyEffect;
+    const NatronTest::ProjectResetScope resetProject;
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    NodePtr original = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr clone = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr third = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr other = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE(original && clone && third && other);
+    PyEffect originalEffect(original), cloneEffect(clone), thirdEffect(third), otherEffect(other);
+
+    EXPECT_FALSE( cloneEffect.setCloneOf(&otherEffect) ); // another plug-in
+    EXPECT_FALSE( cloneEffect.setCloneOf(&cloneEffect) );
+    EXPECT_FALSE( clone->getMasterNode() );
+    ASSERT_TRUE( cloneEffect.setCloneOf(&originalEffect) );
+    EXPECT_EQ( original, clone->getMasterNode() );
+    KnobIPtr cloneOperation = clone->getKnobByName("operation");
+    ASSERT_TRUE(cloneOperation);
+    EXPECT_EQ( original->getKnobByName("operation"), cloneOperation->getMaster(0).second );
+    EXPECT_FALSE( originalEffect.setCloneOf(&thirdEffect) ); // a node that has clones
+    EXPECT_FALSE( thirdEffect.setCloneOf(&cloneEffect) ); // a clone of a clone
+    EXPECT_FALSE( original->getMasterNode() );
+    EXPECT_FALSE( third->getMasterNode() );
+    PyEffect* cloneOf = cloneEffect.getCloneOf();
+    ASSERT_TRUE(cloneOf);
+    EXPECT_TRUE(*cloneOf == originalEffect);
+    delete cloneOf;
+    EXPECT_EQ( nullptr, originalEffect.getCloneOf() );
+
+    EXPECT_TRUE( cloneEffect.setCloneOf(NULL) ); // Declone
+    EXPECT_FALSE( clone->getMasterNode() );
+    EXPECT_FALSE( cloneOperation->getMaster(0).second );
+    EXPECT_EQ( nullptr, cloneEffect.getCloneOf() );
+
+    // a user parameter of the original that this node has with other dimensions, or of another type: the links would
+    // read dimensions that one of them doesn't have, or values of another type, as Param.slaveTo() refuses
+    NodePtr withDouble = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr withDouble2D = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    NodePtr withString = NatronTest::createNode(PLUGINID_OFX_MERGE);
+    ASSERT_TRUE(withDouble && withDouble2D && withString);
+    PyEffect withDoubleEffect(withDouble), withDouble2DEffect(withDouble2D), withStringEffect(withString);
+    delete withDoubleEffect.createDoubleParam( QString::fromUtf8("foo"), QString::fromUtf8("Foo") );
+    delete withDouble2DEffect.createDouble2DParam( QString::fromUtf8("foo"), QString::fromUtf8("Foo") );
+    delete withStringEffect.createStringParam( QString::fromUtf8("foo"), QString::fromUtf8("Foo") );
+    EXPECT_FALSE( withDouble2DEffect.setCloneOf(&withDoubleEffect) );
+    EXPECT_FALSE( withDoubleEffect.setCloneOf(&withDouble2DEffect) );
+    EXPECT_FALSE( withStringEffect.setCloneOf(&withDoubleEffect) );
+    EXPECT_FALSE( withDouble2D->getMasterNode() );
+    EXPECT_FALSE( withDouble->getMasterNode() );
+    EXPECT_FALSE( withString->getMasterNode() );
 }
