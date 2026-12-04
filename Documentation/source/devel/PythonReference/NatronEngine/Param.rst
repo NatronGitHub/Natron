@@ -579,6 +579,9 @@ drop-down menu will be updated whenever the *otherParam* menu is updated.
 This is used generally to make user parameters on groups with the "Pick" option of the
 "Manage User Parameters" dialog.
 
+Raises ``ValueError`` if *otherParam* is in the project of another application instance, or
+if one of the two parameters is a preference and the other one is not.
+
 
 .. method:: Param.slaveTo(otherParam, thisDimension, otherDimension)
 
@@ -594,6 +597,10 @@ They need to be both of the same *type* but may vary in dimension, as long as
 
 This parameter *thisDimension* will be controlled entirely by the *otherDimension* of
 *otherParam* until a call to :func:`unslave(thisDimension)<NatronEngine.Param.unslave>` is made
+
+Raises ``ValueError`` if *otherParam* is in the project of another application instance, or
+if one of the two parameters is a preference and the other one is not: a link only joins
+parameters of the same project.
 
 .. method:: Param.unslave(dimension)
 

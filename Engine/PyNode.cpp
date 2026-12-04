@@ -514,10 +514,11 @@ Effect::setCloneOf(const Effect* original)
     }
     NodePtr originalNode = original->getInternalNode();
     // as NodeGraph::cloneSelectedNodes(): a clone has the parameters of its original, which is not a clone, and
-    // neither is a Viewer nor a node with children (a Tracker of Natron 1)
+    // neither is a Viewer nor a node with children (a Tracker of Natron 1). Its parameters follow those of the original,
+    // which must be in the same project (see KnobI::areOfDifferentApps()).
     if ( !originalNode || (originalNode == node) || ( originalNode->getPluginID() != node->getPluginID() ) ||
          originalNode->getMasterNode() || originalNode->isEffectViewer() || originalNode->isMultiInstance() ||
-         node->getParentMultiInstance() || originalNode->getParentMultiInstance() ) {
+         node->getParentMultiInstance() || originalNode->getParentMultiInstance() || (originalNode->getApp() != node->getApp()) ) {
         return false;
     }
     // a node that has clones can't become one (a clone of a clone)

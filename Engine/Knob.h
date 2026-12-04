@@ -421,11 +421,19 @@ public:
     static bool areTypesCompatibleForSlave(KnobI* lhs, KnobI* rhs);
 
     /**
+     * @brief Whether the two parameters belong to the projects of two different application instances (app1, app2...),
+     * or one to a project and the other to an application-global holder (a holder without an application instance:
+     * the preferences, Settings). Such parameters cannot be linked: slaveTo() and setKnobAsAliasOfThis() refuse it,
+     * and getLinkExpression() is empty. False if a parameter has no holder, and for two application-global parameters.
+     **/
+    static bool areOfDifferentApps(const KnobI* lhs, const KnobI* rhs);
+
+    /**
      * @brief The expression that Ctrl+Shift+drag of source onto target writes on target: the value of the dimension
      * sourceDimension of source (-1: the same dimension) times the animation of the dimension targetDimension of
      * target (-1: all dimensions). The node of source gets the shortest name that the scope of the expression
      * resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst), else thisApp and its
-     * path from the project. Empty if source is not a parameter of a node.
+     * path from the project. Empty if source is not a parameter of a node, or is in another instance (areOfDifferentApps()).
      **/
     static std::string getLinkExpression(const KnobIPtr& source, int sourceDimension, const KnobIPtr& target, int targetDimension);
 

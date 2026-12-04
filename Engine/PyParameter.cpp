@@ -28,6 +28,7 @@
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
@@ -111,6 +112,33 @@ hasDimension(const std::shared_ptr<K>& knob,
              int dimension)
 {
     return knob && (dimension >= 0) && ( dimension < knob->getDimension() );
+}
+
+// Where the parameter is, for the messages: "app2", or "the preferences" for an application-global parameter. Its
+// holder is not null (see KnobI::areOfDifferentApps()).
+static std::string
+appOfKnob(const KnobI* knob)
+{
+    const AppInstancePtr app = knob->getHolder()->getApp();
+
+    return app ? "app" + std::to_string(app->getAppID() + 1) : std::string("the preferences");
+}
+
+// Whether the two parameters are in the projects of two different application instances, or in a project and in the
+// preferences, which cannot be linked (see KnobI::areOfDifferentApps()): then this sets a ValueError, which the binding
+// raises.
+static bool
+raiseIfOfDifferentApps(const KnobI* thisKnob,
+                       const KnobI* otherKnob)
+{
+    if ( !KnobI::areOfDifferentApps(thisKnob, otherKnob) ) {
+        return false;
+    }
+    const std::string message = "Cannot link parameters of different projects: this parameter is in "
+                                + appOfKnob(thisKnob) + ", the other one in " + appOfKnob(otherKnob);
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+    return true;
 }
 
 Param::Param(const KnobIPtr& knob)
@@ -429,6 +457,9 @@ Param::slaveTo(Param* other,
     if ( (thisDimension < 0) || ( thisDimension >= thisKnob->getDimension() ) || (otherDimension < 0) || ( otherDimension >= otherKnob->getDimension() ) ) {
         return false;
     }
+    if ( raiseIfOfDifferentApps( thisKnob.get(), otherKnob.get() ) ) {
+        return false;
+    }
 
     recordForUndoGroup(thisKnob);
     return thisKnob->slaveTo(thisDimension, otherKnob, otherDimension);
@@ -520,6 +551,9 @@ Param::setAsAlias(Param* other)
     KnobIPtr thisKnob = knobOrRaise( getInternalKnob() );
     if ( !otherKnob || !thisKnob || ( otherKnob->typeName() != thisKnob->typeName() ) ||
          ( otherKnob->getDimension() != thisKnob->getDimension() ) ) {
+        return false;
+    }
+    if ( raiseIfOfDifferentApps( thisKnob.get(), otherKnob.get() ) ) {
         return false;
     }
     // the alias is a link of each dimension (getMaster()), which an undo group restores

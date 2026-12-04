@@ -3853,6 +3853,10 @@ KnobHelper::slaveToInternal(int dimension,
         //avoid recursion
         return false;
     }
+    if ( areOfDifferentApps( this, other.get() ) ) {
+        // a parameter only follows parameters of its own project
+        return false;
+    }
     {
         QWriteLocker l(&_imp->mastersMutex);
         if ( _imp->masters[dimension].second.lock() ) {
@@ -5031,7 +5035,7 @@ KnobI::getLinkExpression(const KnobIPtr& source,
                          int targetDimension)
 {
     EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
-    if (!effect) {
+    if ( !effect || areOfDifferentApps( source.get(), target.get() ) ) {
         return std::string();
     }
     EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
@@ -5056,6 +5060,23 @@ KnobI::getLinkExpression(const KnobIPtr& source,
     ss << ")";
 
     return ss.str();
+}
+
+// static
+bool
+KnobI::areOfDifferentApps(const KnobI* lhs,
+                          const KnobI* rhs)
+{
+    const KnobHolder* lhsHolder = lhs->getHolder();
+    const KnobHolder* rhsHolder = rhs->getHolder();
+
+    if (!lhsHolder || !rhsHolder) {
+        return false; // a parameter without a holder belongs to no project
+    }
+
+    // a holder without an application instance is application-global (the preferences, Settings): it only links to
+    // another application-global parameter
+    return lhsHolder->getApp() != rhsHolder->getApp();
 }
 
 bool
@@ -5094,7 +5115,7 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
 {
     //Sanity check
     if ( !master || ( master->getDimension() != getDimension() ) ||
-         ( master->typeName() != typeName() ) ) {
+         ( master->typeName() != typeName() ) || ( doAlias && areOfDifferentApps( this, master.get() ) ) ) {
         return false;
     }
 
