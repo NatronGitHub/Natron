@@ -1802,6 +1802,8 @@ AddKnobDialog::onOkClicked()
 
         if (_imp->originalKnobSerialization) {
             _imp->knob->clone( _imp->originalKnobSerialization->getKnob().get() );
+            // "Animates" unchecked: the keyframes of the parameter are not kept (#2341)
+            _imp->knob->dropKeyFramesIfNotAnimating();
         }
 
         KnobString* isLabelKnob = dynamic_cast<KnobString*>( _imp->knob.get() );

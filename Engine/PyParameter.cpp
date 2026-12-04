@@ -377,6 +377,8 @@ Param::setAnimationEnabled(bool e)
         return;
     }
     knob->setAnimationEnabled(e);
+    // a parameter that doesn't animate has no keyframes (#2341)
+    knob->dropKeyFramesIfNotAnimating();
 }
 
 bool
@@ -436,6 +438,8 @@ Param::copy(Param* other,
     }
     recordForUndoGroup(thisKnob);
     thisKnob->cloneAndUpdateGui(otherKnob.get(), dimension);
+    // the keyframes of other are not copied into a parameter that doesn't animate (#2341)
+    thisKnob->dropKeyFramesIfNotAnimating();
 
     return true;
 }

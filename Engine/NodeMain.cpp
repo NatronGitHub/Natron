@@ -674,6 +674,7 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
 
             knob->setIsPersistent( isRegular->isPersistent() );
             knob->setAnimationEnabled( isRegular->isAnimationEnabled() );
+            knob->dropKeyFramesIfNotAnimating();
             knob->setEvaluateOnChange( isRegular->getEvaluatesOnChange() );
             knob->setName( isRegular->getName() );
             knob->setHintToolTip( isRegular->getHintToolTip() );

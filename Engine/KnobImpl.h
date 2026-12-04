@@ -1562,9 +1562,21 @@ Knob<T>::setValueAtTime(double time,
     }
     assert(newKey);
 
-    if ( !canAnimate() || !isAnimationEnabled() ) {
-        qDebug() << "WARNING: Attempting to call setValueAtTime on " << getName().c_str() << " which does not have animation enabled.";
-        setValue(v, view, dimension, reason, newKey);
+    // A param that doesn't animate (e.g. kOfxParamPropAnimates 0) has one value at all times: it gets no keyframe,
+    // setValueAtTime() sets that value (#2341)
+    // While the script of a Python project or a PyPlug, saved when the param had keyframes, replays them, they are
+    // kept: the loader then drops them and keeps the first one by time, as an .ntp load does
+    // (Project::keepsKeysOfNonAnimatingKnobs(), AppInstance::runPythonProjectScript()). Until the script ends, the
+    // scripts and the plug-ins that it runs see these keyframes, and a plug-in's repeated paramSetValueAtTime gets the
+    // first value by time.
+    if ( !isAnimationEnabled() ) {
+        // a knob without a holder (a Roto item's) can't find its project: any project's window
+        KnobHolder* h = getHolder();
+        const bool keepKeys = h ? ( h->getApp() && h->getApp()->getProject()->keepsKeysOfNonAnimatingKnobs() ) :
+                              Project::anyProjectKeepsKeysOfNonAnimatingKnobs();
+        if (!keepKeys) {
+            return setValue(v, view, dimension, reason, newKey, hasChanged);
+        }
     }
 
     KnobHelper::ValueChangedReturnCodeEnum ret = eValueChangedReturnCodeNoKeyframeAdded;
@@ -1915,6 +1927,9 @@ Knob<T>::unSlaveInternal(int dimension,
     if (copyState) {
         ///clone the master
         hasChanged |= cloneAndCheckIfChanged( master.second.get(), dimension, master.first );
+        // without the master's keyframes if this knob doesn't animate, e.g. after Unlink, Declone, or the deletion of
+        // the master's node (#2341)
+        dropKeyFramesIfNotAnimating();
     }
 
     if (_signalSlotHandler) {
@@ -3199,6 +3214,43 @@ Knob<T>::computeHasModifications()
     }
     if (oneChanged && _signalSlotHandler) {
         _signalSlotHandler->s_hasModificationsChanged();
+    }
+}
+
+template <typename T>
+void
+Knob<T>::dropKeyFramesIfNotAnimating()
+{
+    // A knob that can't animate at all (a button, a page) has no keyframes to follow
+    if ( !canAnimate() || isAnimationEnabled() ) {
+        return;
+    }
+    for (int i = 0; i < getDimension(); ++i) {
+        // The value of the first keyframe, which is also the value before it, as openfx-io's plug-ins keep when they
+        // find saved keyframes (#2341). From the knob's own curve, not from an expression or a master.
+        const CurvePtr curve = getCurve(ViewIdx(0), i, true /*byPassMaster*/);
+        KeyFrame firstKey;
+        T v;
+        if ( !curve || !curve->getKeyFrameWithIndex(0, &firstKey) ||
+             !getValueFromCurve(firstKey.getTime(), ViewIdx(0), i, false /*useGuiCurve*/, true /*byPassMaster*/, false /*clamp*/, &v) ) {
+            continue;
+        }
+        if ( isSlave(i) ) {
+            // A linked dimension shows its master's keyframes, which stay: its own ones (e.g. those that a Python
+            // project replayed before it restored the link) are dropped, as an .ntp load drops them before the links,
+            // and its own value, which an Unlink without copy gives back, is the first one's
+            curve->clearKeyFrames();
+            {
+                std::lock_guard<std::recursive_mutex> l(_valueMutex);
+                _guiValues[i] = _values[i] = v;
+            }
+            guiCurveCloneInternalCurve(eCurveChangeReasonInternal, ViewIdx(0), i, eValueChangedReasonNatronInternalEdited);
+            // the value changed without setValue(): a save must see it as modified
+            computeHasModifications();
+            continue;
+        }
+        removeAnimation(ViewSpec::all(), i);
+        ignore_result( setValue(v, ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL) );
     }
 }
 

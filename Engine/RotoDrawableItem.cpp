@@ -918,6 +918,8 @@ RotoDrawableItem::clone(const RotoItem* other)
     std::list<KnobIPtr>::const_iterator otherIt = otherKnobs.begin();
     for (; it != _imp->knobs.end(); ++it, ++otherIt) {
         (*it)->clone(*otherIt);
+        // a brush option of the copy (paste, duplicate) doesn't get the keyframes of the original's (#2341)
+        (*it)->dropKeyFramesIfNotAnimating();
     }
     {
         QMutexLocker l(&itemMutex);
@@ -981,6 +983,8 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
                 } else {
                     (*it2)->clone( (*it)->getKnob().get() );
                 }
+                // the brush options don't animate: no keyframes saved when a script set them (#2341)
+                (*it2)->dropKeyFramesIfNotAnimating();
                 s->blockSignals(false);
                 break;
             }

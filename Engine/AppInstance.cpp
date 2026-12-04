@@ -1302,7 +1302,15 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         InputsConnectedInNodeTree_RAII inputsConnected(this);
         CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
         const KnobsSetByScriptScope recordKnobsSetByScript(&_imp->knobsSetByProjectScript, &knobsSetByScript);
-        ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, &output);
+        {
+            // A project saved when a param that doesn't animate had keyframes (e.g. by Natron 2.5) replays them:
+            // keep them while the script runs, then keep the first one by time, as an .ntp load does
+            // (Node::loadKnob()), whatever the order of the calls
+            Project::KeepKeysOfNonAnimatingKnobs_RAII keepKeys( getProject() );
+            ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, &output);
+        }
+        // also when the script failed: the nodes that it created stay in the project (Project::loadProject())
+        getProject()->dropKeyFramesOfNonAnimatingKnobs();
         if (ok) {
             inputsConnected.keep(); // told by forceComputeInputDependentDataOnAllTrees() below
         }
@@ -1505,7 +1513,31 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
         ss << ")\n";
         std::string err;
         std::string output;
-        if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output) ) {
+        bool ok;
+        {
+            // A PyPlug saved when a param that doesn't animate had keyframes replays them: they are dropped below,
+            // keeping the first one by time, as for a Python project (runPythonProjectScript())
+            Project::KeepKeysOfNonAnimatingKnobs_RAII keepKeys( getProject() );
+            ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(ss.str(), &err, &output);
+        }
+        const ProjectPtr project = getProject();
+        if ( !project->keepsKeysOfNonAnimatingKnobs() && !project->isLoadingProjectInternal() ) {
+            // outside the script of a .py project and the restoration of the nodes of an .ntp, which drop them all when
+            // they end (also, e.g., in the afterProjectLoad callback of an .ntp load), and also if createInstance()
+            // failed: the keyframes that createInstance() set on other nodes or on the project too
+            project->dropKeyFramesOfNonAnimatingKnobs();
+        } else if (ok && containerNode) {
+            // in the load of a project: those of the PyPlug now, so that the project's keyframes, which the load
+            // sets next, win over the PyPlug's, as in an .ntp load
+            NodesList nodes;
+            NodeGroup* isGroup = dynamic_cast<NodeGroup*>( containerNode->getEffectInstance().get() );
+            if (isGroup) {
+                isGroup->getNodes_recursive(nodes, false);
+            }
+            nodes.push_front(containerNode);
+            Project::dropKeyFramesOfNonAnimatingKnobs(nodes);
+        }
+        if (!ok) {
             Dialogs::errorDialog(tr("Group plugin creation error").toStdString(), err);
             if (containerNode) {
                 containerNode->destroyNode(false, false);
