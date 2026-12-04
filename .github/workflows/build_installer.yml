@@ -621,7 +621,7 @@ jobs:
         if: matrix.msystem == 'UCRT64'
         continue-on-error: true
         run: |
-          curl -fsSL -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
           if diff Natron-2.5.0-Windows-x86_64-tests.txt "results/${NAME}-tests.txt"; then
             echo "Test results match the 2.5.0 release"
           else

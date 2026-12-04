@@ -188,8 +188,9 @@ spdx_text() {
     [ ! -f "$f" ] || return 0
     mkdir -p "$licdir/spdx"
     # (no -f: the HTTP status tells a missing text from a failed download; any failure of curl,
-    # also after a 200, i.e. a truncated text, counts as no response)
-    code=$(curl -sSL --retry 3 -o "$f" -w '%{http_code}' "$spdx_url/$1.txt") || code=000
+    # also after a 200, i.e. a truncated text, counts as no response; without -f, an HTTP 404 is
+    # not an error, so --retry-all-errors retries only the network errors; -w writes once)
+    code=$(curl -sSL --retry 5 --retry-delay 10 --retry-all-errors -o "$f" -w '%{http_code}' "$spdx_url/$1.txt") || code=000
     [ "$code" != 200 ] || return 0
     rm -f "$f"
     [ "$code" != 404 ] || return 1

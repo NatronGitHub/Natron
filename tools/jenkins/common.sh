@@ -115,8 +115,10 @@ GSORT="sort"
 TIMEOUT="timeout"
 #WGET="wget --referer https://natron.fr/"
 
-# tell curl to continue downloads and follow redirects
-curlopts="--location --continue-at -"
+# tell curl to continue downloads, follow redirects and retry transient network errors (a DNS
+# failure, a reset connection, an HTTP 5xx; --retry-all-errors needs curl 7.71: macOS 12, Rocky
+# Linux 9 and MSYS2 have it)
+curlopts="--location --continue-at - --retry 5 --retry-delay 10 --retry-all-errors"
 CURL="curl $curlopts"
 
 # Get OS
