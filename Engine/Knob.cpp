@@ -4985,6 +4985,79 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
     return output;
 } // KnobHelper::createDuplicateOnNode
 
+// How an expression of a parameter of target names the node source, with the shortest name that its scope
+// resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst): thisNode for
+// target itself, thisGroup for the group that contains target, the path from the group of target for a node
+// in that group or in a group inside it (Blur1, Group1.Blur1), else (or without a target node) its path from
+// the project of the instance that evaluates the expression (thisApp.Group1.Blur1), the only way to reach a node
+// outside the scope of target. Not app1.Group1.Blur1, which reads app1 when the project is in another instance.
+static std::string
+expressionNodePrefix(const NodePtr& source,
+                     const NodePtr& target)
+{
+    const std::string fromProject = "thisApp." + source->getFullyQualifiedName();
+    if (!target) { // e.g. a parameter of the project settings
+        return fromProject;
+    }
+    if (source == target) {
+        return "thisNode";
+    }
+    const NodeCollectionPtr targetGroup = target->getGroup();
+    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( targetGroup.get() );
+    if ( isGroup && (isGroup->getNode() == source) ) {
+        return "thisGroup";
+    }
+    // the nodes of the group of target are in its scope by their names, and a Group node has its nodes as attributes
+    std::string path = source->getScriptName_mt_safe();
+    NodeCollectionPtr group = source->getGroup();
+    while (group && group != targetGroup) {
+        NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( group.get() );
+        if (!isParentGroup) {
+            return fromProject; // the project is reached: source is not inside the group of target
+        }
+        const NodePtr groupNode = isParentGroup->getNode();
+        path = groupNode->getScriptName_mt_safe() + "." + path;
+        group = groupNode->getGroup();
+    }
+
+    return group ? path : fromProject;
+}
+
+// static
+std::string
+KnobI::getLinkExpression(const KnobIPtr& source,
+                         int sourceDimension,
+                         const KnobIPtr& target,
+                         int targetDimension)
+{
+    EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
+    if (!effect) {
+        return std::string();
+    }
+    EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
+    const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
+    std::stringstream ss;
+    ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
+    ss << ".getValue(";
+    if (source->getDimension() > 1) {
+        if (sourceDimension == -1) {
+            ss << "dimension";
+        } else {
+            ss << sourceDimension;
+        }
+    }
+    ss << ")";
+    ss << " * curve(frame,";
+    if (targetDimension == -1) {
+        ss << "dimension";
+    } else {
+        ss << targetDimension;
+    }
+    ss << ")";
+
+    return ss.str();
+}
+
 bool
 KnobI::areTypesCompatibleForSlave(KnobI* lhs,
                                   KnobI* rhs)

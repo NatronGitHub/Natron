@@ -2,8 +2,8 @@
 # onto another links it, and Ctrl+Shift+drag sets an expression on the target that reads the source. The
 # expression names the source node with the shortest name in the target's scope (see the scope of an expression
 # in Documentation/source/devel/paramExpressions.rst): thisGroup for the group of the target, its path from the
-# target's group for a node in it or in a group inside it (Node, Group1.Node), and its path from the project
-# (app1.Group1.Node) otherwise. It used to take the prefix from the source's group: from a group to the main
+# target's group for a node in it or in a group inside it (Node, Group1.Node), and its path from the project of the
+# instance that evaluates the expression (thisApp.Group1.Node) otherwise. It used to take the prefix from the source's group: from a group to the main
 # graph the expression ("thisGroup.Node...") was invalid.
 import NatronGuiTest
 from natrontest import *
@@ -108,8 +108,9 @@ cases = [
     ("srcTop", "dstTopTop", "TopSrc.srcTop.getValue() * curve(frame,dimension)", 3.0 * 2.0),  # both in the project
     ("srcIn", "dstInIn", "InSrc.srcIn.getValue() * curve(frame,dimension)", 5.0 * 2.0),  # both in the group
     ("srcIn", "dstInTop", "Group1.InSrc.srcIn.getValue() * curve(frame,dimension)", 5.0 * 2.0),  # group -> project
-    # project -> group: out of the target's scope, only the path from the project reaches it
-    ("srcTop", "dstTopIn", "app1.TopSrc.srcTop.getValue() * curve(frame,dimension)", 3.0 * 2.0),
+    # project -> group: out of the target's scope, only the path from the project reaches it (thisApp, not app1,
+    # which would read app1 when the project is in another instance)
+    ("srcTop", "dstTopIn", "thisApp.TopSrc.srcTop.getValue() * curve(frame,dimension)", 3.0 * 2.0),
     # the group -> a node in it
     ("srcGroup", "dstGroupIn", "thisGroup.srcGroup.getValue() * curve(frame,dimension)", 7.0 * 2.0),
 ]
