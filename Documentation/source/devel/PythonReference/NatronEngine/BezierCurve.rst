@@ -237,7 +237,8 @@ Returns the :doc:`Param` controlling the feather distance of the Bezier.
     :rtype: :class:`float`
 
 
-Returns the feather fall-off of this shape at the given *time*.
+Returns the feather fall-off of this shape at the given *time*: the exponent of its fall-off curve, the choice
+parameter ``featherFallOffCurve`` (``getParam("featherFallOffCurve")``), Linear by default.
 
 
 
@@ -247,7 +248,7 @@ Returns the feather fall-off of this shape at the given *time*.
     :rtype: :class:`DoubleParam<NatronEngine.DoubleParam>`
 
 
-Returns the :doc:`Param` controlling the color of the Bezier.
+Returns the :doc:`Param` controlling the feather fall-off of the Bezier.
 
 
 .. method:: BezierCurve.getFeatherPointPosition(index, time)
