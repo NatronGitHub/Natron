@@ -785,6 +785,7 @@ public:
      * 2) RGBA to alpha
      * 3) RGB to RGBA
      * 4) RGB to alpha
+     * 5) alpha to RGB or RGBA: an alpha-only image has no colour channel, so R, G and B are 0 (RGBA gets the alpha)
      *
      * Also this function converts to the output bit depth.
      *
