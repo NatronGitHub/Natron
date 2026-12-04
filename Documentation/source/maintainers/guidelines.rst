@@ -19,6 +19,12 @@ repositories`_ lists the exceptions. Other chapters have the details:
 The project has a single maintainer, so most of these rules exist to save
 review time and CI runs, and to keep the release branches mergeable.
 
+**The rules live here.** Read the section that a task touches before acting.
+A maintainer decision that changes a rule is recorded here, in a
+documentation pull request, with its date in `History of the rule
+decisions`_; any other copy of the rule (a checklist, a script's comment) is
+updated with it.
+
 .. contents::
    :local:
    :depth: 1
@@ -229,7 +235,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
-  a macOS job that was cancelled or got no runner.
+  a macOS job that was cancelled or got no runner (the package runs'
+  exception: `Runner shortages`_ below).
 - **Green CI means Linux and Windows passed**, judged by the latest run of each
   job. A Windows job that didn't run for lack of a runner counts as green if
   Linux passed: still queued after 3 hours, or cancelled or timed out before
@@ -254,6 +261,10 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **Dispatch the weekly-only jobs when they matter:** when a pull request
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
+- **Watching a run:** one watcher per run, polling at most every 5 minutes,
+  and every wait has a deadline (``timeout``). Wait on a process id or a file,
+  never on ``pgrep -f`` with a pattern that also matches the waiting shell
+  itself.
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
   dependency cache per OS. Workflow artifacts (not published on a release)
@@ -292,6 +303,24 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **No crash reporter in 2.6 releases** (no Breakpad); one comes back only with
   Sentry.
 
+Runner shortages
+~~~~~~~~~~~~~~~~
+
+GitHub publishes no availability signal for its hosted runners: its status
+page stayed "operational" during a shortage of macOS arm64 runners.
+
+- **Package, weekly and release jobs that never got a runner are retried on a
+  bounded schedule.** Such a job has the annotation "The job was not acquired
+  by Runner of type hosted even after multiple attempts" and ran no step.
+  Re-run it with ``gh run rerun <run> --failed`` at 02:00 and 14:00 UTC, at
+  most 6 times (3 days), and stop as soon as the job runs or its output is
+  published. One scheduler per run, never a tight loop.
+- **After the sixth failure,** tell the maintainer, who chooses between a
+  local build and waiting.
+- This is the only exception to "never re-run a macOS job". Pull-request runs
+  are not retried: there, a job that got no runner counts as green when
+  Linux passed (see "Green CI" above).
+
 .. _maint-weekly-runs:
 
 Weekly runs, build keys and retention
@@ -327,8 +356,9 @@ were agreed on 2026-11-30.
   and test. File (or update) an issue in the repository where the cause is,
   with ``type:bug`` and the run's link, and link it from the repository whose
   weekly broke. Known failures go into Natron-Tests' known-failure lists
-  (`Natron-Tests known failures`_). Never re-run a macOS job; green is judged
-  as for pull requests (see above).
+  (`Natron-Tests known failures`_). Never re-run a macOS job (except a job
+  that got no runner, see `Runner shortages`_); green is judged as for pull
+  requests (see above).
 
 **The build key.** Every weekly run computes a build key: a SHA-256 over a
 sorted list of ``name=value`` lines, one per input. Its inputs:
@@ -398,10 +428,12 @@ publish weekly packages or SDKs.
   release assets with their ``.sha256``, under the same retention.
 - A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
   SDK archive.
-- The plug-in repositories reuse Natron's macOS, Linux and Windows SDKs (on
-  Linux, the SDK archive or the matching GHCR image). A
-  plug-in repository publishes its own SDK only for libraries that Natron's
-  SDK doesn't have, as an archive of just those prefixes.
+- The plug-in repositories with external dynamic dependencies (openfx-io,
+  openfx-arena) build against Natron's macOS, Linux and Windows SDKs (on
+  Linux, the SDK archive or the matching GHCR image). openfx, openfx-misc and
+  openfx-gmic need no SDK, and build Windows with MSVC. A plug-in repository
+  publishes its own SDK only for libraries that Natron's SDK doesn't have, as
+  an archive of just those prefixes.
 - osmesa-install's archives are pinned releases: they follow osmesa-install's
   own release policy and are never pruned.
 
@@ -439,18 +471,25 @@ The process, for every pull request, code or documentation:
    the final reconciled review, which names the pushed sha (see `Reviews`_).
    If the push started a workflow run on the draft (skipped), wait until it
    has finished, then mark the pull request ready, which runs CI on the
-   rebased head. Check that a real (not skipped) CI run started; if not, undo
-   "ready" and mark it ready once more.
+   rebased head; don't start a CI run by hand before that. Check that a real
+   (not skipped) CI run started; if not, undo "ready" and mark it ready once
+   more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
    draft (step 5).
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes:** the maintainer reviews it. **Only after the maintainer's
-   approval** is it merged, and only when the reviewers say "merge" on the
-   final head, every finding they raised is fixed or answered, CI passes on
-   that head, and it is rebased on the latest base branch. A pull request that
-   changes after the approval needs the reviewers' re-check, not a new
-   approval. Never enable auto-merge.
+   approval** is it merged: an approval that names the pull request (or a
+   listed set of them), given by the maintainer directly; an approval relayed
+   by someone else doesn't count. A condition ("merge when CI passes") is
+   fine, for the pull requests it names. It is merged only when the reviewers
+   say "merge" on the final head, every finding they raised is fixed or
+   answered, CI passes on that head, and it is rebased on the latest base
+   branch. A pull request that changes after the approval needs the
+   reviewers' re-check, not a new approval. Only the person coordinating the
+   reviews merges. Never enable auto-merge; the administrator override is
+   used only for the approving review that the maintainer's own account can't
+   give (GitHub doesn't let an author approve their own pull request).
 5. **CI fails:** put it back to draft, fix it, and go back to step 2.
 
 Merge methods (Natron): squash a pull request that fixes one issue; rebase (one
@@ -497,8 +536,19 @@ Commits
 - **A short comment in the code** for anything non-obvious: why, not what.
 - **Tool-assisted work is declared.** A commit or pull request written with the
   help of a code-generation tool carries an ``Assisted-by: TOOL/MODEL``
-  trailer (in the pull request, a line at the end of the description), in
-  every repository.
+  trailer, in every repository; in a pull request, the same line ends the
+  description, after the ``### CHANGELOG`` section. Apart from that line,
+  commits, descriptions, comments and the documentation say nothing about
+  the tools or the private exchanges behind them.
+- **One identity:** commit, push and post under the same GitHub account, with
+  its ``users.noreply.github.com`` address as the commit e-mail. Check
+  ``git config user.email`` in the repository and in each submodule you
+  commit in.
+- **Stage files by name,** never with ``git add -A``, ``git commit -a`` or
+  ``git add -f``. Personal files (local notes, editor settings) are listed in
+  ``.git/info/exclude``, never in a committed ``.gitignore``, and never
+  committed. Before a push, ``git diff --name-only <base>..HEAD`` lists only
+  the files the change meant to touch.
 
 Descriptions and the CHANGELOG
 ------------------------------
@@ -507,9 +557,9 @@ Descriptions and the CHANGELOG
   (and an issue body, and a review comment) is short and self-contained: the
   problem in terms of what users see, what changes, what was tested, and what
   the maintainer must decide or check. Link issues instead of restating them;
-  no outside context ("as discussed"). Everything else (file:line details,
-  alternatives, full test matrices, guideline citations) goes
-  in a collapsed ``<details>`` block.
+  no outside context ("as discussed"), no review history and no finding ids.
+  Everything else (file:line details, alternatives, full test matrices,
+  guideline citations) goes in a collapsed ``<details>`` block.
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
@@ -534,24 +584,26 @@ Reviews
 -------
 
 - **The review cycle runs locally.** Reviewers review the branch
-  independently, and write their findings (a verdict line "Reviewer A, round
-  N, at <sha>: merge / merge after fixes / changes needed", then each finding
-  with file:line and the guideline links) in local review files, one per
-  reviewer and round, not on GitHub. The author fixes locally and answers
-  each finding with the commit that fixes it, or the reason it stays as is.
+  independently, read-only in a separate worktree, and write their findings
+  (a verdict line "Reviewer A, round N, at <sha>: merge / merge after fixes /
+  changes needed", then each finding with file:line and the guideline links)
+  in local review files, one per reviewer and round, not on GitHub. The
+  author fixes locally and answers each finding with the commit that fixes
+  it, or the reason it stays as is.
   *Why: posting every round on GitHub hits GitHub's limits on new comments and
   buries the maintainer in notifications.*
 - **Reconcile after each round.** Each reviewer then reads the other
-  reviewers' findings and the author's answers, says briefly whether it
-  agrees, disagrees (with a reason) or has something to add, and may change
-  its verdict. The cycle ends when every reviewer, Reviewer C included, says
+  reviewers' findings and the author's answers, says briefly whether they
+  agree, disagree (with a reason) or have something to add, and may change
+  their verdict. The cycle ends when every reviewer, Reviewer C included, says
   "merge" on the same head.
 - **Every fix is reviewed.** Every fix commit, including small follow-ups made
   after the reviewers' last verdict, is reviewed by Reviewers A and B, and a
   third reviewer, Reviewer C, then reconciles: reads the other reviewers'
   findings and the author's answers, checks each fix and gives the final
   verdict. A pull request is never marked ready on a head that its reviewers
-  have not reviewed (a rebase without conflicts excepted).
+  have not reviewed (a rebase without conflicts excepted). A re-review reads
+  the new commits and the answers; the reviewers don't rebuild for it.
 - **One push, one comment per cycle.** All the changes of a cycle go up in one
   push, and the cycle ends with one pull-request comment titled **"Final
   reconciled review at <sha>"** (the pushed sha): one line per reviewer with
@@ -580,6 +632,22 @@ Reviews
   ``type:bug`` for a bug, ``decision-needed`` for anything that needs the
   maintainer's input (a question or a decision); the final reconciled review
   links it.
+- **Weekly code review, after the weekly runs,** in every repository. It
+  starts on Sundays at 07:43 (Paris time) and waits until the repository's
+  weekly runs have finished, polling at most every 15 minutes, until 15:00 at
+  the latest; past that, it reviews without the late run and says so. It
+  covers every commit on the default branch since the last weekly review
+  (whose last reviewed commit is in the latest comment of the repository's
+  open ``week-review`` issue) up to the commit that the weekly built, and the
+  weekly's results as well as the code: failures, skips and expected
+  failures with their reasons, warnings, runtimes that look wrong, and
+  golden and benchmark changes, each traced to its commit. It looks for
+  duplication, documentation, clarity, over-engineering and organization,
+  and for the bugs found on the way. The result is week-review draft pull
+  requests, reviewed by Reviewers A, B and C; an issue for each weekly
+  failure, in the repository where its cause is; and a comment on the
+  ``week-review`` issue with the range, the weekly runs, the pull requests
+  and the last reviewed commit. It doesn't disturb the weekly runs.
 - **On week-review pull requests, Reviewer C also reviews correctness.** A
   week-review pull request is a cleanup from reviewing a past period's code
   (duplication, over-engineering, clarity, readability), with the bugs found
@@ -628,10 +696,12 @@ Issues
 - **Work by descending priority.** Triage all open issues again (both labels)
   whenever ``prio:high`` (the important ones) or ``difficulty:easy`` (the
   low-hanging fruit) becomes empty. Triage changes labels only.
-- **Upstream bugs** are filed upstream only with the maintainer's agreement,
-  with a minimal reproduction (openfx-gmic: a ``gmic`` command line).
-  openfx-io drafts them first in an issue labelled ``upstream`` and
-  ``prio:low``, and files nothing upstream before the 2.6 release.
+- **Upstream bugs** are drafted first in an issue labelled ``upstream`` and
+  ``prio:low``, with a minimal reproduction (openfx-gmic: a ``gmic`` command
+  line), and filed upstream only with the maintainer's agreement. openfx-io
+  files nothing upstream before the 2.6 release.
+- **Deferred and queued work goes into an issue,** as a checklist, never only
+  into a local file. *Why: others see it, and it outlives the machine.*
 - **The labels are the triage:** Natron's open issues by priority are the
   `prio:high <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Ahigh>`__,
   `prio:normal <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Anormal>`__
@@ -723,7 +793,13 @@ macOS: MacPorts and INSTALL_MACOS.md
 ------------------------------------
 
 - **MacPorts, never Homebrew**, for every macOS build: a Homebrew tool on the
-  ``PATH`` silently pulls in Homebrew headers and libraries.
+  ``PATH`` silently pulls in Homebrew headers and libraries. On a Mac that
+  also has Homebrew, run every build, configure or ``port`` command in a shell
+  set up for MacPorts: ``export
+  PATH=/opt/local/bin:/opt/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin; unset
+  HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY``, after which ``which
+  pkg-config`` prints ``/opt/local/bin/pkg-config``. Run ``gh`` and ``git
+  push`` from another shell.
 - **Keep the overlay's three files consistent on every Portfile change**
   (``tools/MacPorts``): ``Portfile`` (what MacPorts uses), ``Portfile.orig``
   (the upstream Portfile it is based on) and ``Portfile.patch`` (Natron's
@@ -737,6 +813,60 @@ macOS: MacPorts and INSTALL_MACOS.md
   variants, pins, compiler, OSMesa/LLVM, Python/Qt, build commands), or when
   running the steps shows a missing, wrong or out-of-order step, and keep
   ``tools/tart/provision.sh`` consistent with it.
+
+Shared build machine
+--------------------
+
+These rules hold on any machine that several people or jobs build on at the
+same time, such as the maintainer's macOS build Mac.
+
+- **Heavy jobs take a build slot.** Every configure, build, long test run or
+  SDK build takes one of the two slots of the machine's build-slot script,
+  and releases it when it ends; each builds with ``-j4`` at most. A job takes
+  a slot only while the load average is below 30, at least 20% of the memory
+  is free and the disk has at least 30 GB free (50 GB for the second slot);
+  otherwise it waits. The container SDK image build may run beside the two
+  slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **Installs are the owner's.** Only the machine's owner uses ``sudo`` and
+  installs or upgrades the ports (see ``INSTALL_MACOS.md``); a job that needs
+  a missing port stops and asks.
+- **Build and run under** ``/tmp``: build trees and test binaries go into the
+  shared scratch directory under ``/tmp``, one ``mktemp -d`` directory per
+  job, never into ``~/Documents`` or a worktree there. *Why: macOS asks for
+  the privacy (TCC) permission of every new binary that touches*
+  ``~/Documents``.
+- **Clean only your own scratch entries,** and only those untouched for 12
+  hours, not open by any process, and holding no uncommitted or unpushed git
+  work. Never delete the whole scratch directory, and never touch the
+  uncommitted files of a main checkout. Scratch work is lost on reboot, and
+  macOS deletes the ``/tmp`` files unused for about three days: push
+  work-in-progress branches early.
+- **Shared tools live outside** ``/tmp``: the shared scripts (the build slot,
+  the GUI idle check, the reference-host wrapper) and the long-lived inputs
+  that many builds use (GoogleTest, OCIO configs) are in one tools directory
+  outside every repository, linked from the scratch directory, so that they
+  survive reboots and the ``/tmp`` cleanup.
+- **Run Natron binaries under the lldb wrapper** (``Tests/gui/natron-lldb.sh``,
+  see :doc:`contributing`): Natron, ``NatronRenderer``, ``Tests``, the OpenFX
+  hosts and test programs, each under ``timeout -s TERM`` (never ``SIGKILL``),
+  and check their exit statuses. *Why: a crash then prints the backtraces of
+  all threads, instead of opening the macOS crash dialog.*
+- **GUI applications** (Natron, other hosts) are launched only with the
+  agreement of the person at the machine, or after 5 minutes without
+  keyboard or mouse input (the idle-check script). Headless runs
+  (``NatronRenderer`` with its input from ``/dev/null``, ``Tests``,
+  ``hostDemo``) are always fine. *Why: a GUI window takes the focus from
+  whoever is typing.*
+- **Reference-host checks:** when a decision depends on what the reference
+  host does, run it through the fixed wrapper script: headless by default,
+  in the host's safe mode (no third-party plug-ins), with an empty home
+  directory and a timeout. A GUI run (for screenshots) needs the
+  maintainer's agreement, like any GUI launch above. It takes no build slot,
+  but waits while the load average is above 30. The non-commercial reference
+  host refuses third-party OpenFX plug-ins, so only its built-in nodes can be
+  compared. Public text about these checks, their results or a decision
+  based on them (issues, pull requests, comments, the documentation) says
+  "the reference host", never its name.
 
 Differences between the repositories
 ------------------------------------
@@ -864,8 +994,9 @@ and the rule each one replaced, so that the rules themselves need no dates:
    * - 2026-11-26
      - Week-review pull requests get Reviewer C. The author resolves the
        threads it answered. No duplicate line comments. Once the maintainer
-       has approved a pull request, the coordinating session merges it when
-       the reviewers say "merge", CI passes and it is rebased.
+       has approved a pull request, the person coordinating the reviews
+       merges it when the reviewers say "merge", CI passes and it is
+       rebased.
    * - 2026-11-27
      - A reconcile pass ends each review round.
    * - 2026-11-28
@@ -875,6 +1006,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
        head. The ``Assisted-by`` trailer. openfx moves its tests under ctest.
        A plug-in's new default needs a new major. openfx-arena keeps its
        ReadCDR test sample in git, an exception to the test-assets rule.
+       The weekly code review of each repository's default branch.
    * - 2026-11-29
      - The review cycle runs locally, in review files, and ends with one push
        and one "Final reconciled review" comment (it replaced posting each
@@ -889,14 +1021,26 @@ and the rule each one replaced, so that the rules themselves need no dates:
        every week (it replaced "skip only if the head is the one last
        tested"). Weekly assets and SDKs are kept 30 days, the two latest per
        platform and architecture always (it replaced "kept at least 14
-       days"). The plug-in repositories reuse Natron's SDKs. One shared
-       script in Natron, called through a pinned reusable workflow.
+       days"). openfx-io and openfx-arena build against Natron's SDKs;
+       openfx, openfx-misc and openfx-gmic need none. One shared script in
+       Natron, called through a pinned reusable workflow. Two heavy jobs at
+       a time on the shared build machine (it replaced one).
    * - 2026-12-01
      - The macOS DMGs are also tested on macOS 15, in every run that builds
        them: blocking when that test runs and fails, not when it gets no
        runner. Natron is built with CMake only, on RB-2.6 too (it replaced
        "on RB-2.6, qmake stays, and the source lists of the ``*.pro`` files
        and ``CMakeLists.txt`` are kept in sync").
+   * - 2026-12-02
+     - Package, weekly and release jobs that got no runner are re-run on a
+       bounded schedule, the only exception to never re-running a macOS job.
    * - 2026-12-03
      - The documentation never cites issues or pull requests, and never
        says that a statement is waiting for a re-check.
+   * - 2026-12-04
+     - An opt-in test that needs a download runs only in the weekly and
+       manual runs. Reference-host checks run headless through a wrapper, in
+       the host's safe mode, and public text never names the host. Scratch
+       entries are cleaned only when stale, by their owner. The shared tools
+       live outside ``/tmp``. The weekly code review runs after the weekly
+       runs, up to the commit they built, and reviews their results too.
