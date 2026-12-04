@@ -224,7 +224,7 @@ jobs:
           INSTALLER_DIR=$(cygpath -u '${{ steps.build.outputs.INSTALLER_DIR }}')/${{ steps.build.outputs.INSTALLER_NAME }}
           OUT=${GITHUB_WORKSPACE}/compare
           mkdir -p ${OUT} baseline
-          wget -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O baseline.zip "${BASELINE_INSTALLER_URL}"
           unzip -q baseline.zip -d baseline
           BASELINE_DIR=$(ls -d baseline/*/ | head -1)
           cp '${{ steps.build.outputs.DLL_LIST }}' ${OUT}/dlls-new.txt
@@ -625,7 +625,7 @@ jobs:
         if: matrix.msystem == 'UCRT64'
         continue-on-error: true
         run: |
-          curl -fsSL -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -O https://github.com/NatronGitHub/Natron/releases/download/v2.5.0/Natron-2.5.0-Windows-x86_64-tests.txt
           if diff Natron-2.5.0-Windows-x86_64-tests.txt "results/${NAME}-tests.txt"; then
             echo "Test results match the 2.5.0 release"
           else

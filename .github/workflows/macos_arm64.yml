@@ -187,7 +187,7 @@ jobs:
           https://*)
             url=${DMG_SOURCE%%\?*}
             case $url in *.dmg) ;; *) echo "::error::$DMG_SOURCE: not the URL of a .dmg file"; exit 1 ;; esac
-            curl -fL --retry 5 -o "$dir/$(basename "$url")" "$DMG_SOURCE" ;;
+            curl -fL --retry 5 --retry-delay 10 --retry-all-errors -o "$dir/$(basename "$url")" "$DMG_SOURCE" ;;
           [0-9]*/?*)
             gh run download "${DMG_SOURCE%%/*}" -n "${DMG_SOURCE#*/}" -D "$dir" ;;
           ?*/?*)
