@@ -111,6 +111,19 @@ pythonResult(const std::string& script)
     return result;
 }
 
+// A holder of parameters with an application instance that is neither a node nor the project, as a Python panel
+class PanelHolder
+    : public KnobHolder
+{
+public:
+    explicit PanelHolder(const AppInstancePtr& app)
+        : KnobHolder(app)
+    {
+    }
+
+    virtual void initializeKnobs() OVERRIDE FINAL {}
+};
+
 // The project of app1: a top-level node A, and a node B in a Group, outside the scope of A
 class ExpressionThisAppTest
     : public ::testing::Test
@@ -351,6 +364,33 @@ TEST_F(ExpressionThisAppTest, ProjectSettingsExpression)
 
     frameRate->clearExpression(0, true);
     EXPECT_EQ( rate, frameRate->getValue() );
+}
+
+// A preference (a parameter of a holder without an application instance) cannot have an expression: setting one used to
+// crash, on the null instance. Ctrl+Shift+drag writes no expression on it, nor on a parameter of another holder than a
+// node or the project settings, whose expressions have no curve().
+TEST_F(ExpressionThisAppTest, NoExpressionOnAPreference)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobIPtr preference = appPTR->getCurrentSettings()->getKnobByName("autoSaveDelay");
+    ASSERT_TRUE( bool(preference) );
+    std::string error;
+
+    EXPECT_THROW( preference->setExpression(0, "1", false /*hasRetVariable*/, true /*failIfInvalid*/), std::exception );
+    EXPECT_TRUE( preference->getExpression(0).empty() );
+    preference->setExpression(0, "1", false /*hasRetVariable*/, false /*failIfInvalid*/);
+    EXPECT_FALSE( preference->isExpressionValid(0, &error) );
+    EXPECT_EQ( std::string("This parameter cannot have an expression"), error );
+    preference->clearExpression(0, true);
+    EXPECT_TRUE( preference->getExpression(0).empty() );
+
+    EXPECT_EQ( std::string(), KnobI::getLinkExpression(_aFrom, 0, preference, 0) );
+    // a holder with an application instance, but neither a node nor the project, as a Python panel
+    PanelHolder panel(_app);
+    KnobDoublePtr panelParam = AppManager::createKnob<KnobDouble>(&panel, std::string("value"), 1);
+    EXPECT_EQ( std::string(), KnobI::getLinkExpression(_aFrom, 0, panelParam, 0) );
 }
 
 // A link between the parameters of two instances is refused: Param.slaveTo() and Param.setAsAlias() raise, the

@@ -2513,7 +2513,8 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
                                           int dim,
                                           const std::string& expression)
 {
-    if (!holder) {
+    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
+    if ( !holder || !holder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
@@ -2781,11 +2782,12 @@ KnobHelper::validateExpression(const std::string& expression,
     }
 
     KnobHolder* holder = getHolder();
-    if (!holder) {
+    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
+    if ( !holder || !holder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
-    std::string appID = getHolder()->getApp()->getAppIDString();
+    std::string appID = holder->getApp()->getAppIDString();
     std::string exprFuncPrefix;
     EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
     if (effect) {
@@ -5045,6 +5047,11 @@ KnobI::getLinkExpression(const KnobIPtr& source,
         return std::string();
     }
     EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
+    if ( !targetEffect && !dynamic_cast<Project*>( target->getHolder() ) ) {
+        // e.g. a parameter of a Python panel, or a preference: its expressions have no curve() (see
+        // KnobHelperPrivate::declarePythonVariables()), or it cannot have one
+        return std::string();
+    }
     const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
     std::stringstream ss;
     ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
