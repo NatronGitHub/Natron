@@ -952,6 +952,12 @@ public:
     virtual bool getDefaultIsSecret() const = 0;
 
     /**
+     * @brief Restores the hidden state of the saved knob (of a project), and its enabled states if it has the same
+     * dimension, as a project load does.
+     **/
+    void restoreSecretAndEnabled(const KnobI& saved);
+
+    /**
      * @brief Returns true if a knob is secret because it is either itself secret or one of its parent, recursively
      **/
     virtual bool getIsSecretRecursive() const = 0;

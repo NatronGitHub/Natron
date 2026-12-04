@@ -1295,12 +1295,7 @@ KnobChoice::restoreIndices(KnobI* knob,
 {
     assert(knob);
     clone(knob);
-    setSecret( knob->getIsSecret() );
-    if ( getDimension() == knob->getDimension() ) {
-        for (int i = 0; i < knob->getDimension(); ++i) {
-            setEnabled( i, knob->isEnabled(i) );
-        }
-    }
+    restoreSecretAndEnabled(*knob);
     restoreOptions(optionIDs);
     // the active entry follows the value
     findAndSetOldChoice();
@@ -1349,13 +1344,8 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
 
     ///Clone first and then handle restoration of the static value
     clone(knob);
-    setSecret( knob->getIsSecret() );
-    if ( getDimension() == knob->getDimension() ) {
-        for (int i = 0; i < knob->getDimension(); ++i) {
-            setEnabled( i, knob->isEnabled(i) );
-        }
-    }
-    
+    restoreSecretAndEnabled(*knob);
+
 
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);

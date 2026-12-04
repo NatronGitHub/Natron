@@ -20,6 +20,7 @@
 // that it was saved with, not the newest one (#1681). The test plug-ins of
 // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp are a reader and a writer in versions 90.0 and 91.0.
 // A project saved without the versions (by a Natron older than 2.6) loads the lowest major.
+// A value that the decoder or encoder sets in its create instance action, on a project load, stays (#2407).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -353,4 +354,58 @@ TEST(ReadWriteVersion, MissingPluginKeepsVersion)
     ASSERT_TRUE( project->loadProject(dir, projectName) );
     EXPECT_EQ( kNewestMajor, embeddedMajor( project->getNodeByName(readName) ) );
     EXPECT_EQ( kNewestMajor, embeddedMajor( project->getNodeByName(writeName) ) );
+}
+
+// On a project load, the decoder of a Read node (the encoder of a Write node) gets the saved values, then its create
+// instance action may change them, which OpenFX allows ("Setting Parameters", ofxParameter.rst), e.g. to update a value
+// that an older version saved: ReadOIIO turns an old Output Components Alpha into RGB. The Read (Write) node, which
+// holds the decoder's parameters, loaded the saved values a second time, over the plug-in's ones (#2407). The test
+// plug-ins turn 1 into 2 in their create instance action; a value they don't change (5) is loaded as saved.
+TEST(ReadWriteVersion, ProjectLoadKeepsCreateInstanceValues)
+{
+    if ( !versionsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string filename = dir.toStdString() + "image.natrontestversion";
+    const char* const kParamUpdated = "natronTestUpdatedOnCreate"; // Tests/OfxTestPlugin/NatronTestPluginVersions.cpp
+
+    struct Case
+    {
+        const char* pluginID;
+        int saved;
+        int loaded;
+        std::string name;
+    };
+    Case cases[] = {
+        { PLUGINID_OFX_READCDR, 1, 2, std::string() }, // updated by the decoder
+        { PLUGINID_OFX_READCDR, 5, 5, std::string() }, // as saved
+        { PLUGINID_OFX_WRITEPFM, 1, 2, std::string() }, // updated by the encoder
+        { PLUGINID_OFX_WRITEPFM, 5, 5, std::string() }, // as saved
+    };
+    for (Case& c : cases) {
+        NodePtr node = createIONode(c.pluginID, -1, filename);
+        ASSERT_TRUE(node);
+        KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamUpdated) );
+        ASSERT_TRUE(knob) << c.pluginID;
+        knob->setValue(c.saved);
+        // set after the create instance action: kept until the project is loaded again
+        EXPECT_EQ( c.saved, knob->getValue() );
+        c.name = node->getScriptName();
+    }
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("ReadWriteCreateInstance.ntp"), &savedPath ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ReadWriteCreateInstance.ntp") ) );
+    for (const Case& c : cases) {
+        NodePtr node = project->getNodeByName(c.name);
+        ASSERT_TRUE(node) << c.name;
+        KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( node->getKnobByName(kParamUpdated) );
+        ASSERT_TRUE(knob) << c.name;
+        EXPECT_EQ( c.loaded, knob->getValue() ) << c.name << " (" << c.pluginID << "), saved " << c.saved;
+    }
 }
