@@ -32,7 +32,10 @@ The pieces
   the matching typesystem file.
 - **The global headers** — the header that Shiboken parses.
   ``Engine/Pyside_Engine_Python.h`` and ``Gui/Pyside_Gui_Python.h`` include
-  ``Python.h``, the PySide global header and the ``Py*`` headers. CMake passes
+  ``Python.h``, the PySide global header and the ``Py*`` headers. They include
+  ``Global/ShibokenClangCompat.h`` first: it gives parse-only stand-ins for the
+  builtins and macros that Shiboken's libclang lacks and the SDK's libc++ uses
+  (see :doc:`building`). CMake passes
   ``PySide2_Engine_Python.h`` or ``PySide6_Engine_Python.h`` (and the ``Gui``
   equivalents), chosen from the PySide major version: they define
   ``SBK2_RUN`` or ``SBK6_RUN`` for version-specific tweaks (the PySide6 one

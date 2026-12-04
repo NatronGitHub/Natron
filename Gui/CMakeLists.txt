@@ -49,7 +49,7 @@ set_property(SOURCE ${PyGui_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${NATRON_BI
 add_custom_command(OUTPUT ${PyGui_SOURCES}
     COMMAND $<TARGET_FILE:${SHIBOKEN_EXE}> ${shiboken_args}
     COMMAND ${Python3_EXECUTABLE} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml ${PYGUI_OUT}
-    DEPENDS ${SHIBOKEN_EXE} ${PYGUI_HEADER} NatronEngine ${NatronGui_HEADERS} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml
+    DEPENDS ${SHIBOKEN_EXE} ${PYGUI_HEADER} ../Global/ShibokenClangCompat.h NatronEngine ${NatronGui_HEADERS} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(APPLE)

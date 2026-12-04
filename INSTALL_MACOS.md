@@ -733,7 +733,7 @@ cmake --build build -j$(sysctl -n hw.ncpu)
 
 These are the macOS CI job's commands (`.github/workflows/ci.yml`), except that CI has no OFX plug-ins: it leaves `OFX_PLUGIN_PATH` unset and skips the tests that need them with `GTEST_FILTER='-BaseTest.*'` in the `ctest` environment.
 
-The shiboken2 generator parses the headers with its own libclang (LLVM 18 for PySide2 5.15), which can't parse the libc++ headers of newer SDKs (`use of undeclared identifier '__builtin_clzg'`, seen with the macOS 27 SDK of Xcode 27). If that happens, point `SDKROOT` at an older SDK, e.g. `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`. It must be exported in the environment of `cmake --build` too, not only at configure time: shiboken runs during the build, and without `SDKROOT` it picks the Xcode SDK headers again. The same applies to `launchBuildMain.sh`.
+The shiboken2 generator parses the headers with its own libclang (LLVM 18 for PySide2 5.15), which lacks some builtins and macros that the libc++ headers of newer SDKs use (`__builtin_clzg`, `__GCC_DESTRUCTIVE_SIZE`, in the macOS 27 SDK of Xcode 27). `Global/ShibokenClangCompat.h` provides parse-only stand-ins for them, so the macOS 27 SDK works with no workaround. If a newer SDK makes the bindings fail with `use of undeclared identifier` (a `__builtin_...` or a predefined macro such as `__GCC_...`), add the builtin or macro to that header. For an error that a macro can't fix (for example a type trait such as `__is_nothrow_convertible`), use an older SDK: export `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` for both the configure and `cmake --build`, not only at configure time, since shiboken runs during the build. The same applies to `launchBuildMain.sh`. This doesn't work with the Xcode generator (see below).
 
 ### Xcode
 
@@ -748,7 +748,7 @@ open build-xcode/Natron.xcodeproj
 
 The compiler options are not needed: the project uses Xcode's clang. Natron's debug definitions (`DEBUG`, `qDebug()` output) follow the Debug or Release configuration chosen in Xcode.
 
-The Xcode generator needs a full Xcode and uses its SDK. With `SDKROOT` or `CMAKE_OSX_SYSROOT` set to a Command Line Tools SDK, CMake finds no compiler. So the `SDKROOT` workaround above for shiboken2 doesn't work here: if the Python bindings fail to generate, use the Makefile or Ninja build.
+The Xcode generator needs a full Xcode and uses its SDK. With `SDKROOT` or `CMAKE_OSX_SYSROOT` set to a Command Line Tools SDK, CMake finds no compiler, so the `SDKROOT` fallback above for shiboken2 doesn't work here: use the Makefile or Ninja build.
 
 To build the plug-ins in Xcode, generate a project with their CMake build in the same way (`cmake -S . -B build-xcode -G Xcode`). Older plug-in sources ship hand-made Xcode projects, which need "Source Trees" variables set in Xcode's preferences: use CMake instead.
 
