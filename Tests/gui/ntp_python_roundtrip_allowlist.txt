@@ -42,13 +42,6 @@
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
 #2014 /Project/NodesCollection/{PIKColor}/* TestPIK*
 
-# Values that the plug-in set, not the user: the size of a Reformat node, which Natron sets again from its
-# format; parametric curves at their default, which only the .ntp saves (the curves are the same)
-#2017 */{NatronParamFormatSize}*
-#2017 */{toneRanges}*
-#2017 */{dissolveCurve}*
-#2017 */{warp}*
-
 # A choice that an old Natron saved with its label (TestCMD), which ChoiceParam.set() doesn't match, and a choice
 # whose saved label is not an option (Spaceship's WriteOIIO3 bit depth: the .ntp uses its index)
 #2159 */{formatType}/#*/Value *TestCMD/*

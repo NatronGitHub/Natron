@@ -2828,6 +2828,10 @@ Node::handleFormatKnob(KnobI* knob)
     par->blockValueChanges();
     par->setValue( f.getPixelAspectRatio() );
     par->unblockValueChanges();
+    // a blocked change doesn't update whether the values differ from the defaults, which tells whether a project
+    // saves them: the size set from the format was not saved, in an .ntp nor in a Python project (#2017)
+    size->computeHasModifications();
+    par->computeHasModifications();
 
     _imp->effect->endChanges();
 
@@ -7853,8 +7857,10 @@ Node::refreshChannelSelectors()
         // selected nothing (#1685). The modification flag is computed again first: when the user or
         // a script chooses an entry, this runs in the handler of that value change, before the knob's
         // holder computes the flag (KnobHolder::endChanges()), so that the choice was replaced by Color.A.
+        // A channel that a Python project or a PyPlug chose before the mask was connected is kept as the active
+        // entry (ChoiceParam.set()), with the default value: it is selected below, as for an .ntp (#2017).
         channelKnob->computeHasModifications();
-        if ( !channelKnob->hasModifications() ) {
+        if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
             const ChoiceOption alpha = ImagePlaneDesc::getRGBAComponents().getChannelOption(3);
             for (std::size_t c = 0; c < choices.size(); ++c) {
                 if (choices[c].id == alpha.id) {
