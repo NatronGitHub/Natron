@@ -2558,6 +2558,9 @@ KnobParametric::setDefaultCurvesFromCurves()
     for (std::size_t i = 0; i < _curves.size(); ++i) {
         _defaultCurves[i]->clone(*_curves[i]);
     }
+    // the curves were counted as changes from the (empty) defaults when they were added: a new node saved its
+    // default curves, which a Python project, which sets them again, didn't (#2017)
+    computeHasModifications();
 }
 
 bool

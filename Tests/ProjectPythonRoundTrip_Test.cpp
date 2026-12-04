@@ -37,12 +37,14 @@
 #include <gtest/gtest.h>
 
 #include <ofxImageEffect.h>
+#include <ofxNatron.h>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
@@ -639,6 +641,128 @@ TEST(ProjectPythonRoundTrip, StateThatPlugInsSetIsKept)
         EXPECT_FALSE( display->getIsSecret() );
         EXPECT_TRUE( display->isEnabled(0) );
         display.reset();
+    }
+}
+
+// The size of a node whose format is chosen in a menu (Reformat), which Natron sets from the format: it was not
+// counted as a change from its default, so that neither an .ntp nor a Python project saved it, and a Python project,
+// which sets the format, then the same size, lost it in the project saved again from it (#2017)
+TEST(ProjectPythonRoundTrip, FormatSizeIsSaved)
+{
+    if ( !NatronTest::requirePlugins({ "net.sf.openfx.Reformat" }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr reformat = NatronTest::createNode("net.sf.openfx.Reformat");
+        ASSERT_TRUE(reformat);
+        KnobChoicePtr format = std::dynamic_pointer_cast<KnobChoice>( reformat->getKnobByName(kNatronParamFormatChoice) );
+        KnobIntPtr size = std::dynamic_pointer_cast<KnobInt>( reformat->getKnobByName(kNatronParamFormatSize) );
+        ASSERT_TRUE(format && size);
+        ASSERT_GT(format->getNumEntries(), 1);
+        format->setValue( (format->getValue() == 0) ? 1 : 0 );
+        const int width = size->getValue(0);
+        const int height = size->getValue(1);
+        ASSERT_TRUE( width != size->getDefaultValue(0) || height != size->getDefaultValue(1) );
+        ASSERT_TRUE( size->hasModificationsForSerialization() );
+        format.reset();
+        size.reset();
+        const std::string name = reformat->getScriptName();
+        reformat.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        size = std::dynamic_pointer_cast<KnobInt>( knobOf(name, kNatronParamFormatSize) );
+        ASSERT_TRUE(size);
+        EXPECT_EQ( width, size->getValue(0) );
+        EXPECT_EQ( height, size->getValue(1) );
+        EXPECT_TRUE( size->hasModificationsForSerialization() ); // saved by the .ntp
+        size.reset();
+    }
+}
+
+// The curves of a parametric parameter at their default (ColorCorrect's Tone Ranges) are not a change: a new node
+// counted them as one, so that an .ntp saved them, but not a Python project, which set them again (#2017)
+TEST(ProjectPythonRoundTrip, DefaultCurvesAreNotChanges)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_COLORCORRECT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr colorCorrect = NatronTest::createNode(PLUGINID_OFX_COLORCORRECT);
+        ASSERT_TRUE(colorCorrect);
+        KnobParametricPtr toneRanges = std::dynamic_pointer_cast<KnobParametric>( colorCorrect->getKnobByName("toneRanges") );
+        ASSERT_TRUE(toneRanges);
+        ASSERT_GT(toneRanges->getParametricCurve(0)->getKeyFramesCount(), 0);
+        EXPECT_FALSE( toneRanges->hasModificationsForSerialization() );
+        const KeyFrameSet keys = toneRanges->getParametricCurve(0)->getKeyFrames_mt_safe();
+        toneRanges.reset();
+        const std::string name = colorCorrect->getScriptName();
+        colorCorrect.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        toneRanges = std::dynamic_pointer_cast<KnobParametric>( knobOf(name, "toneRanges") );
+        ASSERT_TRUE(toneRanges);
+        EXPECT_FALSE( toneRanges->hasModificationsForSerialization() );
+        EXPECT_TRUE( keys == toneRanges->getParametricCurve(0)->getKeyFrames_mt_safe() );
+        toneRanges.reset();
+    }
+}
+
+// The channel of a connected mask: a Python project chooses it before it connects the mask, when the menu has no
+// channel yet, and the channel was replaced with the alpha when the mask was connected (#2017)
+TEST(ProjectPythonRoundTrip, MaskChannelIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string red = ImagePlaneDesc::getRGBAComponents().getChannelOption(0).id;
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr merge = NatronTest::createNode(PLUGINID_OFX_MERGE);
+        NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE(merge && constant);
+        int maskInput = -1;
+        for (int i = 0; i < merge->getNInputs(); ++i) {
+            if (merge->getInputLabel(i) == "Mask") {
+                maskInput = i;
+            }
+        }
+        ASSERT_GE(maskInput, 0);
+        ASSERT_TRUE( merge->connectInput(constant, maskInput) );
+        KnobChoicePtr channel = std::dynamic_pointer_cast<KnobChoice>( merge->getKnobByName("maskChannel_Mask") );
+        ASSERT_TRUE(channel);
+        channel->setValueFromID(red, 0);
+        ASSERT_EQ( red, channel->getActiveEntry().id );
+        channel.reset();
+        const std::string name = merge->getScriptName();
+        merge.reset();
+        constant.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        channel = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "maskChannel_Mask") );
+        ASSERT_TRUE(channel);
+        EXPECT_EQ( red, channel->getActiveEntry().id );
+        EXPECT_TRUE( channel->hasModificationsForSerialization() );
+        channel.reset();
     }
 }
 
