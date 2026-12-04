@@ -457,6 +457,11 @@ TEST_F(RotoRenderTest, MaskInput)
     NodePtr mask = makeRoto();
     ASSERT_TRUE( bool(mask) );
     ASSERT_TRUE( bool( makePolygon(mask->getRotoContext(), { {250., 550.}, {550., 550.}, {550., 250.}, {250., 250.} }, 0.) ) );
+    // over an RGBA Bg (transparent black), the mask is RGBA too: drawing only alpha with no colour input, a Roto node
+    // outputs alpha only
+    NodePtr maskBg = _nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE( bool(maskBg) );
+    ASSERT_TRUE( mask->connectInput(maskBg, 0) );
     {
         // the mask is in the alpha channel of its RGBA output, not in the red one (a Roto node draws only alpha by
         // default): the Roto node must extract the selected mask channel (Color.A)
@@ -646,16 +651,28 @@ TEST_F(RotoRenderTest, EmptyStrokeAfterCard3D)
 // #2199: an effect that does not support render scale renders at full scale, then the result is downscaled. Its mix
 // with its Bg input uses Bg rendered at the requested scale, upscaled first. When the RoD of Bg starts on an odd pixel,
 // the upscaled Bg doesn't cover the first full-scale column of the render window, which was then read uninitialized.
-// Here Bg (a Roto node: its red channel is 0) starts at x = 251; at mipmap level 1, the render window starts at
-// x = 125, i.e. 250 at full scale. (The test covers the read by the mix, applyMaskMix(), not the copy of the channels
+// Here Bg (an opaque black Constant: its red channel is 0) starts at x = 251; at mipmap level 1, the render window
+// starts at x = 125, i.e. 250 at full scale. (The test covers the read by the mix, applyMaskMix(), not the copy of the channels
 // that the effect does not process: Roto processes all four.) The uninitialized memory may happen to be zero, so the
 // test may pass without the fix; the ctest test TestsUninitializedUpscale runs it with the allocator filling new
 // memory (MallocScribble on macOS, MALLOC_PERTURB_ on Linux), which makes it fail without the fix.
 TEST_F(RotoRenderTest, FullScaleThenDownscaleBgStartsOnOddPixel)
 {
-    NodePtr bg = makeRoto();
+    // an RGBA Bg, so that the Roto node is RGBA too (a Roto node drawing only alpha over an alpha-only Bg outputs alpha
+    // only)
+    NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
     ASSERT_TRUE( bool(bg) );
-    ASSERT_TRUE( bool( makePolygon(bg->getRotoContext(), { {251., 450.}, {451., 450.}, {451., 50.}, {251., 50.} }, 0.) ) );
+    {
+        KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+        KnobColorPtr color = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE(extent && bottomLeft && size && color);
+        extent->setValueFromID("size", 0);
+        bottomLeft->setValues(251., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(200., 400., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        color->setValues(0., 0., 0., 1., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    }
     const RectD bgRoD = regionOfDefinition(bg);
     ASSERT_EQ(251., bgRoD.x1);
 
