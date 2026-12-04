@@ -265,7 +265,7 @@ Table 3: ofxParam.h, parameter properties
    * - P8
      - `ofxParam.h:334-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L334-L343>`__ EvaluateOnChange default 1, inst rw
      - DEFAULT
-     - hP.cpp:552; notify hook hP.cpp:913/843 → ``setEvaluateOnChange`` in each OPI class; OIEI.cpp:712
+     - hP.cpp:552; notify hook hP.cpp:913/1041 → ``setEvaluateOnChange`` in each OPI class; OIEI.cpp:712
      - OK (EvaluateOnChange doesn't affect undo: P3)
    * - P9
      - `ofxParam.h:345-356 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L345-L356>`__ Secret default 0, inst rw; hidden "but should otherwise behave as a normal parameter"
