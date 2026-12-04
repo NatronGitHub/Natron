@@ -65,10 +65,6 @@
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
 #2014 /Project/NodesCollection/{PIKColor}/* TestPIK*
 
-# Roto: the control-point curves (the tangents, which Natron stores relative to their point), in their last digits
-#2015 */RotoContext/*_[XY]_animation/KeyFrameSet/#*/Value
-#2015 */RotoContext/*_[XY]_animation/KeyFrameSet/#*/*Derivative
-
 # Clones
 #2016 */MasterNode
 

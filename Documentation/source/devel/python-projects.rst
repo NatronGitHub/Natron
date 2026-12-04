@@ -177,8 +177,7 @@ Limitations
   gets them explicitly, and reloads as a free keyframe: Natron no longer recomputes them when its
   neighbours change.
 - A missing plug-in or PyPlug stops the load, where a *.ntp* file would load the rest of the project.
-- Saving a reloaded project again writes the same file, except that the tangents of animated Roto shapes
-  may change in their last digit (Natron stores them relative to their point).
+- Saving a reloaded project again writes the same file.
 
 These losses are known:
 
@@ -191,7 +190,6 @@ These losses are known:
   decoders and encoders set from the file (e.g. the first and last frame) too.
 - A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
   Reformat node, which follows its format.
-- Roto: the control-point curves of the shapes, in their last digits.
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are
   missing.
 
