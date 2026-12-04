@@ -1072,6 +1072,11 @@ Roto::createStroke(RotoStrokeType type)
     if ( raiseIfContextDeleted(_ctx) ) {
         return {};
     }
+    if (type == eRotoStrokeTypeSharpen) {
+        // RotoPaint has no Sharpen effect yet (#1909): such a stroke has no node to render it
+        PyErr_SetString(PyExc_NotImplementedError, "Roto.createStroke(): Sharpen strokes are not implemented");
+        return {};
+    }
     return newShape<StrokeItem>( _ctx, [&] { return _ctx->makeStroke(type, strokeBaseName(type), false); } );
 }
 
