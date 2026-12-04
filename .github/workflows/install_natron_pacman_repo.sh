@@ -50,7 +50,7 @@ for repo_url in "${REPO_URLS[@]}"; do
     # -O always writes to ${ZIP_FILENAME} (never ${ZIP_FILENAME}.1). wget leaves
     # an empty or truncated file behind on failure, and a truncated zip can also
     # come from an interrupted transfer, so remove it unless it is a valid zip.
-    if wget --no-verbose -O "${ZIP_FILENAME}" "${repo_url}/${REPO_RELEASE_PATH}" && unzip -tq "${ZIP_FILENAME}" > /dev/null; then
+    if wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused --no-verbose -O "${ZIP_FILENAME}" "${repo_url}/${REPO_RELEASE_PATH}" && unzip -tq "${ZIP_FILENAME}" > /dev/null; then
         echo "Fetched ${ZIP_FILENAME} from ${repo_url}"
         break
     fi

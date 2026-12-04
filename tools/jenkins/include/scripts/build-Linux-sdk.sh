@@ -371,8 +371,11 @@ function fetch_checked() {
     # wget is the system one: don't let it load the SDK's libraries (on Rocky Linux 9, the
     # system gnutls failed with the older nettle the SDK used to build)
     # --timeout/--tries: a hanging site must not stall the build (wget's defaults are a 900 s
-    # read timeout and 20 tries) before the next source is tried
-    if $setcertdir env -u LD_LIBRARY_PATH wget -q --timeout=60 --tries=3 "$url" -O "$dest" && [ -s "$dest" ] && sha256_ok "$dest" "$sha256"; then
+    # read timeout and 20 tries) before the next source is tried. --retry-on-host-error and
+    # --retry-connrefused (wget 1.20+; Rocky Linux 9 has 1.21) also retry a failed DNS lookup
+    # or a refused connection, which wget otherwise treats as fatal. --waitretry=10 caps a
+    # linear back-off (1 s, 2 s, ...), so 10 tries wait about 45 s in total, like the curls.
+    if $setcertdir env -u LD_LIBRARY_PATH wget -q --timeout=60 --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused "$url" -O "$dest" && [ -s "$dest" ] && sha256_ok "$dest" "$sha256"; then
         return 0
     fi
     echo "*** downloading $url failed!"

@@ -55,6 +55,11 @@ elif [ "$os_major" -ge 24 ]; then clang_version=18
 elif [ "$os_major" -gt 10 ]; then clang_version=17
 else                              clang_version=11; fi
 
+# Downloads retry transient network errors (a DNS failure, a reset connection, an HTTP 5xx).
+# --retry-all-errors needs curl 7.71 (macOS 12 and later); output goes to files (-o), which curl
+# truncates before a retry, never to a pipe, where a retry would append a second copy.
+CURL_RETRY=(--retry 5 --retry-delay 10 --retry-all-errors)
+
 # Internet access through the SOCKS proxy provided by the host's SSH connection, if any
 # (curl, git, MacPorts and osmesa-install all honor ALL_PROXY; sudo needs it passed explicitly).
 PROXY=${PROXY:-}
@@ -300,8 +305,8 @@ step_macports() {
     esac
     pkg=MacPorts-${MACPORTS_VERSION}-${mac_major}-${name}.pkg
     dl=$(mktemp -d /tmp/macports-dl.XXXX)
-    curl -fsSL -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
-    curl -fsSL -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
+    curl -fsSL "${CURL_RETRY[@]}" -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
+    curl -fsSL "${CURL_RETRY[@]}" -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
     # (chk.txt has whole "SHA2-256(<file>)= <sum>" lines; an empty sum would match a line's prefix)
     sum=$(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)
     [ -n "$sum" ] && grep -qxF "SHA2-256($pkg)= $sum" "$dl/chk.txt" ||
@@ -501,14 +506,14 @@ step_libs() {
 # pip can't use a SOCKS proxy (vendored urllib3 bug), so fetch the wheel with curl,
 # check it against the expected sha256, and install it offline.
 pip_install_wheel() { # project version sha256
-    local json url file sha d
+    local url file sha d
     d=$(mktemp -d /tmp/wheel.XXXX)
-    json=$(curl -fsSL "https://pypi.org/pypi/$1/$2/json")
-    read -r url sha < <(printf '%s' "$json" | python$pyver -c 'import json,sys
+    curl -fsSL "${CURL_RETRY[@]}" -o "$d/release.json" "https://pypi.org/pypi/$1/$2/json"
+    read -r url sha < <(python$pyver -c 'import json,sys
 u=[u for u in json.load(sys.stdin)["urls"] if u["packagetype"]=="bdist_wheel"][0]
-print(u["url"], u["digests"]["sha256"])')
+print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
     file=$d/$(basename "$url")
-    curl -fsSL -o "$file" "$url"
+    curl -fsSL "${CURL_RETRY[@]}" -o "$file" "$url"
     [ "$sha" = "$3" ] || { echo "PyPI lists sha256 $sha for $1 $2, expected $3"; return 1; }
     [ "$(shasum -a 256 "$file" | cut -d" " -f1)" = "$3" ] || { echo "sha256 mismatch for $file"; return 1; }
     sudo pip-$pyver install --no-index --no-deps "$file"

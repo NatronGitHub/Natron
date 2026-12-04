@@ -206,8 +206,8 @@ $TIMEOUT 1 true && echo "$TIMEOUT works"
 #check that SED works
 echo "Testing $GSED"
 echo "$GSED does not work" | $GSED -e "s/does not work/works/"
-# check that curl works
-$CURL --silent --head http://www.google.com > /dev/null && echo "$CURL works"
+# check that curl works (no retries: this only prints a message, it should not wait)
+curl --silent --head --max-time 20 http://www.google.com > /dev/null && echo "curl works"
 
 if [ -n "${GIT_BRANCH:+x}" ]; then
     GIT_BRANCH=$(echo "$GIT_BRANCH" | sed 's#origin/##')
