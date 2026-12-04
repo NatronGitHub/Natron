@@ -17,7 +17,9 @@ newer OFX API version. Natron advertises OFX API 1.5
    after the audit were checked again at 01c7767d1. The Natron line numbers of
    the interacts, GPU and packaging page are those of 01c7767d1; on the other
    pages, those of the rows not checked again are the audit's. On every page,
-   the HostSupport line numbers are those of HostSupport 2bddf052.
+   the HostSupport line numbers are those of HostSupport 2bddf052, and image
+   effects rows 6 and 8.3 and colour management row C4 describe HostSupport
+   2bddf052.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
