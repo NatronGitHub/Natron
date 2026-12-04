@@ -54,6 +54,11 @@ CLANG_DIAG_ON(deprecated-declarations)
 
 NATRON_NAMESPACE_ENTER
 
+// The length of the tangents of a circle (or an ellipse) drawn with 4 cubic Bezier segments, the ellipse tools', as a
+// fraction of its radius: 4/3 (sqrt(2) - 1), which puts the middle of each segment on the circle, as the reference
+// host's ellipse has it
+constexpr double kRotoEllipseTangentRatio = 0.55228474983079340;
+
 //Small RAII class that properly destroys the cairo image upon destruction
 class CairoImageWrapper
 {
@@ -166,6 +171,10 @@ public:
     // selectItem: the new shape becomes the selection, as when it is drawn in the viewer. A selected item's parameters
     // follow the panel of the node (RotoContext::selectInternal()), so a script that sets them doesn't select it.
     BezierPtr makeBezier(double x, double y, const std::string & baseName, double time, bool isOpenBezier, bool selectItem = true);
+    /**
+     * @brief Make a circle of the given diameter: (x, y) is its centre if fromCenter, else the top-left corner of the
+     * square that encloses it. Its 4 points have their tangents at kRotoEllipseTangentRatio of the radius.
+     **/
     BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time, bool selectItem = true);
     BezierPtr makeSquare(double x, double y, double initialSize, double time, bool selectItem = true);
     RotoStrokeItemPtr makeStroke(RotoStrokeType type,
