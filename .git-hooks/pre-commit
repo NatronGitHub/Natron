@@ -13,7 +13,7 @@ if [ ! -x "$(which astyle)" ]; then
 	exit 1
 fi
 
-ASTYLE_PARAMETERS="-p -H -f -j -z2 -c -k3 -U -A8"
+ASTYLE_PARAMETERS="-p -H -j -z2 -c -m0 -M120 -o -O"
 # Natron's own C++ (libs/ is bundled code); the glad OpenGL loaders in Global/ are generated.
 FILE_PATTERN="^(Global|Engine|Gui|App|Renderer|PythonBin|Tests)/.*\.(c|cpp|h)$"
 EXCLUDE_PATTERN="^Global/glad(Deb|Rel)/"
@@ -38,10 +38,11 @@ for file in `git diff-index --cached --name-only $against --diff-filter=ACMR | g
 	diff -u -p "${temp_checkout}" "${formatted}" > ${diff}
 	different=$?
 	if [ $failed != 0 ]; then
-		echo "       `astyle` failed on: $file"
+		echo "       astyle failed on: $file"
 		echo "       Please investigate this situation. You'll want:"
 		echo
 		echo "       astyle ${ASTYLE_PARAMETERS} $file"
+		rm "${temp_checkout}" "${formatted}" "${diff}"
 		exit 1
 	elif [ $different != 0 ]; then
 		echo "       Code style error in: $file"
