@@ -1169,7 +1169,9 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     RotoItem::load(obj);
     const RotoDrawableItemSerialization & s = dynamic_cast<const RotoDrawableItemSerialization &>(obj);
 
+    bool hasFeatherFallOffCurve = false;
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
+        hasFeatherFallOffCurve = hasFeatherFallOffCurve || ( (*it)->getName() == kRotoFeatherFallOffCurveParam );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
             KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
@@ -1194,6 +1196,17 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     {
         QMutexLocker l(&itemMutex);
         std::memcpy(_imp->overlayColor, s._overlayColor, sizeof(double) * 4);
+    }
+    if (!hasFeatherFallOffCurve) {
+        // Saved before the fall-off curve existed: by Natron 2.5 or earlier, whose feather (#2394) it keeps, or by a
+        // development version of 2.6, which gets the default (Linear). A saved curve, default or not, is kept.
+        const ProjectBeingLoadedInfo& project = getContext()->getNode()->getApp()->getProjectBeingLoadedInfo();
+        if ( NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0) ) {
+            KnobSignalSlotHandlerPtr handler = _imp->featherFallOffCurve->getSignalSlotHandler();
+            handler->blockSignals(true);
+            _imp->featherFallOffCurve->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
+            handler->blockSignals(false);
+        }
     }
 
     RotoStrokeType type;
@@ -1375,6 +1388,18 @@ RotoDrawableItem::getFeatherFallOff(double time) const
     return _imp->featherFallOff->getValueAtTime(time);
 }
 
+RotoFeatherFallOffCurveEnum
+RotoDrawableItem::getFeatherFallOffCurve(double time) const
+{
+    const int curve = _imp->featherFallOffCurve->getValueAtTime(time);
+
+    if ( (curve < 0) || (curve > (int)eRotoFeatherFallOffCurveNatron25) ) {
+        return eRotoFeatherFallOffCurveLinear;
+    }
+
+    return (RotoFeatherFallOffCurveEnum)curve;
+}
+
 bool
 RotoDrawableItem::getInverted(double time) const
 {
@@ -1460,6 +1485,11 @@ KnobDoublePtr RotoDrawableItem::getFeatherKnob() const
 KnobDoublePtr RotoDrawableItem::getFeatherFallOffKnob() const
 {
     return _imp->featherFallOff;
+}
+
+KnobChoicePtr RotoDrawableItem::getFeatherFallOffCurveKnob() const
+{
+    return _imp->featherFallOffCurve;
 }
 
 KnobDoublePtr RotoDrawableItem::getOpacityKnob() const

@@ -294,8 +294,14 @@ The **feather** of a shape is a soft edge, which fades from the shape color
 to transparent. It can be set in two ways:
 
 - The **Feather** parameter adds the same distance (in pixels, 1.5 by
-  default) all around the selected shapes. **Feather fall-off** controls how
-  fast the edge fades.
+  default) all around the selected shapes. **Fall-off curve** sets the profile
+  of the edge, from its outer edge to the shape: **Linear** (the default),
+  **Ease in**, **Ease out** or **Smooth**; the corners of the feather are
+  bevelled. **Feather fall-off** is the exponent of that curve: above 1, the
+  edge fades out faster from the shape. Projects saved by Natron 2.5 and
+  earlier open with the **Natron 2.5** curve, the feather they were made with
+  (about the square of Linear, with rounded corners); it can also be chosen in
+  the menu, to give a shape that look.
 - Each point of a Bezier also has a feather point. With **Display Feather**
   on, drag the feather points, or the feather bars that connect them to the
   shape, to make the feather wider in some places. **Remove Feather** (in the
