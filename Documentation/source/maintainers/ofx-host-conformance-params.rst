@@ -5,7 +5,7 @@ OFX host conformance: parameters
 
 This page is part of the :ref:`OpenFX 1.5.1 host conformance <ofx-host-conformance>` pages.
 It covers parameters and the parameter suites, in Natron RB-2.6 at commit 01c7767d1 with
-HostSupport at commit c7ffe369.
+HostSupport at commit c7ffe369; its HostSupport line numbers are those of 2bddf052.
 
 **Spec scope.** The headers ``ofxParam.h`` and ``ofxParametricParam.h``, and the Reference page
 ``ofxParameter.rst`` (the suite reference pages ``ofxParametersSuiteReference.rst`` and
@@ -111,7 +111,7 @@ Table 2: ofxParam.h, parameter types
    * - T1
      - `ofxParam.h:41-74 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L41-L74>`__ the 17 types + Parametric; `ofxParameter.rst:79-97 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L79-L97>`__
      - MUST (paramDefine)
-     - hP.cpp:218-237 type map; OIEI.cpp ``newParam`` builds a knob for every type (StrChoice and Bytes included)
+     - hP.cpp:205-233 type map; OIEI.cpp ``newParam`` builds a knob for every type (StrChoice and Bytes included)
      - OK
    * - T2
      - `ofxParam.h:49 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L49>`__ StrChoice (1.5)
@@ -131,12 +131,12 @@ Table 2: ofxParam.h, parameter types
    * - T5
      - `ofxParameter.rst:133 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L133>`__ Integer between INT_MIN and INT_MAX
      - DEFAULT
-     - hP.cpp:533-545
+     - hP.cpp:655-668
      - OK
    * - T6
      - `ofxParameter.rst:151-154 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L151-L154>`__ colour values normalised 0..1
      - DEFAULT
-     - Display range 0..1 by default (hP.cpp:541-542); values are not clamped (allowed)
+     - Display range 0..1 by default (hP.cpp:663-664); values are not clamped (allowed)
      - OK
    * - T7
      - `ofxParameter.rst:162 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L162>`__ Boolean 0/1
@@ -146,12 +146,12 @@ Table 2: ofxParam.h, parameter types
    * - T8
      - `ofxParameter.rst:171-195 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L171-L195>`__ Choice 0..N-1; "if no default... host should use index 0"; host stores the index
      - SHOULD
-     - Default "0" (hP.cpp:510); set() rejects out-of-range with kOfxStatErrBadIndex (OPI.cpp:1497-1531). Natron stores the option *string* plus index and restores by string (Node.cpp:1176-1192), which is more robust than the spec requires
+     - Default "0" (hP.cpp:580); set() rejects out-of-range with kOfxStatErrBadIndex (OPI.cpp:1497-1531). Natron stores the option *string* plus index and restores by string (Node.cpp:1176-1192), which is more robust than the spec requires
      - OK
    * - T9
      - `ofxParameter.rst:197-261 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L197-L261>`__, `ofxParam.h:630-666 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L630-L666>`__ ChoiceOrder (1.5): "If the host supports this property, it should sort the options... display in increasing order"; "To query whether a host supports this, a plugin should attempt to set the property and check the return status"
      - SHOULD
-     - HostSupport declares the property on Choice and StrChoice descriptors (hP.cpp:334,342), so setting it **succeeds**. Natron sorts the options by it (stable sort; no order, or not one value per option: the natural order) into ``KnobChoice``'s display order (``OfxChoiceInstance``, ``KnobChoice::getDisplayOrder_mt_safe()``), which the menus (cascading ones included: they show their items in the order they are added), the tooltip and the generated documentation use (Gui/KnobGuiChoice.cpp); changes on an instance are followed (notify hook). Options with negative values are shown ("some hosts may choose to hide" them). The value stays the option index, and projects restore by option string (T8)
+     - HostSupport declares the property on Choice and StrChoice descriptors (hP.cpp:397,405), so setting it **succeeds**. Natron sorts the options by it (stable sort; no order, or not one value per option: the natural order) into ``KnobChoice``'s display order (``OfxChoiceInstance``, ``KnobChoice::getDisplayOrder_mt_safe()``), which the menus (cascading ones included: they show their items in the order they are added), the tooltip and the generated documentation use (Gui/KnobGuiChoice.cpp); changes on an instance are followed (notify hook). Options with negative values are shown ("some hosts may choose to hide" them). The value stays the option index, and projects restore by option string (T8)
      - OK
    * - T10
      - `ofxParameter.rst:264-309 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L264-L309>`__ StrChoice behaviour (store the enum, restore by enum, unknown enum → default)
@@ -166,12 +166,12 @@ Table 2: ofxParam.h, parameter types
    * - T12
      - `ofxParam.h:814-823 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L814-L823>`__ StringFilePathExists default 1; 0 lets the user name a new file
      - DEFAULT
-     - hP.cpp:315; OPI.cpp:3797 picks an output-file knob when 0
+     - hP.cpp:382; OPI.cpp:3797 picks an output-file knob when 0
      - OK
    * - T13
      - `ofxParameter.rst:336-353 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L336-L353>`__ Group: tree hierarchy, Parent "" = root, ordering by addition
      - SHOULD
-     - Group knobs (OIEI.cpp:623-642); Parent default "" (hP.cpp:278)
+     - Group knobs (OIEI.cpp:623-642); Parent default "" (hP.cpp:338)
      - OK
    * - T14
      - `ofxParameter.rst:363-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L363-L394>`__ Custom: no interface by default; "if they animate, the host's animation sheet should present a keyframe/curve representation"; "if the custom param sets kOfxParamPropInteractV1, this should be used by the host in any normal interface"
@@ -191,7 +191,7 @@ Table 2: ofxParam.h, parameter types
    * - T17
      - `ofxParameter.rst:413-438 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L413-L438>`__ animation defaults: Int/Double/Colour animate; Group/Page/PushButton cannot; Custom/String/Bool/Choice/StrChoice "do not animate by default"
      - DEFAULT
-     - hP.cpp:497-517: Animates=1 for numeric/colour, 0 for Custom/String/Boolean/Choice/StrChoice/Bytes. Group/Page/PushButton have no value properties (eNone in type map)
+     - hP.cpp:560-585: Animates=1 for numeric/colour, 0 for Custom/String/Boolean/Choice/StrChoice/Bytes. Group/Page/PushButton have no value properties (eNone in type map)
      - OK
    * - T18
      - `ofxParameter.rst:529-547 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L529-L547>`__ PageOrder, PageChild, SkipRow/SkipColumn
@@ -215,7 +215,7 @@ Table 3: ofxParam.h, parameter properties
    * - P-Int1
      - `ofxParam.h:186-198 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L186-L198>`__ InteractV1, desc rw / inst ro, default NULL
      - DEFAULT
-     - hP.cpp:461; used by OEI.cpp:764-777
+     - hP.cpp:529; used by OEI.cpp:764-777
      - OK
    * - P-Int2
      - `ofxParam.h:200-207 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L200-L207>`__ InteractSize double x2 "set by a host to indicate the current size of a custom interface" on the param **instance**
@@ -225,17 +225,17 @@ Table 3: ofxParam.h, parameter properties
    * - P-Int3
      - `ofxParam.h:209-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L240>`__ InteractSizeAspect (default 1), MinimumSize (10,10), PreferedSize (10,10) on the **param descriptor**; "A host should attempt to set ... to be this size"
      - SHOULD
-     - Defaults OK (hP.cpp:463-465). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget takes the minimum and preferred sizes (Gui/CustomParamInteract.cpp); the aspect is read as a double but not applied to the widget
+     - Defaults OK (hP.cpp:531-533). Natron also declares them on the interact descriptor, where the Support library sets them (OIEI.cpp ``getOfxParamOverlayInteractDescProps``). A value the plug-in set on the param wins over the interact descriptor's (``OfxParamOverlayInteract::getMinimumSize``, ``getPreferredSize`` and ``getPixelAspectRatio`` in OfxOverlayInteract.cpp); a param value equal to the default (10x10, aspect 1) counts as unset. The widget takes the minimum and preferred sizes (Gui/CustomParamInteract.cpp); the aspect is read as a double but not applied to the widget
      - PARTIAL (problem 6)
    * - P1
      - `ofxParam.h:242-249 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L242-L249>`__ ParamPropType, ro, "set to the type the parameter was created with"
      - MUST
-     - hP.cpp:281 (read-only)
+     - hP.cpp:341 (read-only)
      - OK
    * - P2
      - `ofxParam.h:251-260 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L251-L260>`__ Animates default 1 (see T17), desc rw / inst ro
      - DEFAULT
-     - hP.cpp:509; OIEI.cpp:735 ``setAnimationEnabled``
+     - hP.cpp:577; OIEI.cpp:735 ``setAnimationEnabled``
      - OK
    * - P3
      - `ofxParam.h:262-269 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L262-L269>`__ CanUndo default 1: "whether changes to a parameter should be put on the undo/redo stack"
@@ -255,62 +255,62 @@ Table 3: ofxParam.h, parameter properties
    * - P6
      - `ofxParam.h:309-321 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L309-L321>`__ PluginMayWrite (deprecated in 1.4) default 0
      - DEFAULT
-     - hP.cpp:485 declared, unused
+     - hP.cpp:554 declared, unused
      - OK
    * - P7
      - `ofxParam.h:323-332 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L323-L332>`__ Persistant default 1: "should be saved"
      - MUST
-     - hP.cpp:484 (the fork names it kOfxParamPropPersistent, same string); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
+     - hP.cpp:551 (the fork names it kOfxParamPropPersistent, same string); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
      - OK
    * - P8
      - `ofxParam.h:334-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L334-L343>`__ EvaluateOnChange default 1, inst rw
      - DEFAULT
-     - hP.cpp:486; notify hook hP.cpp:720/843 → ``setEvaluateOnChange`` in each OPI class; OIEI.cpp:712
+     - hP.cpp:552; notify hook hP.cpp:913/843 → ``setEvaluateOnChange`` in each OPI class; OIEI.cpp:712
      - OK (EvaluateOnChange doesn't affect undo: P3)
    * - P9
      - `ofxParam.h:345-356 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L345-L356>`__ Secret default 0, inst rw; hidden "but should otherwise behave as a normal parameter"
      - MUST
-     - hP.cpp:274; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
+     - hP.cpp:335; notify hook → setSecret (e.g. OPI.cpp:762). Custom params ignore it (T14). On project load Natron also restores Secret/Enabled from the project (Node.cpp:1216-1222): not a spec requirement, but it keeps plug-in logic that toggles visibility consistent; after the load, the plug-in also gets an instanceChanged with kOfxChangePluginEdited for each input clip with an input node
      - OK
    * - P10
      - `ofxParam.h:358-367 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L358-L367>`__ ScriptName default = name: "the name of a parameter in [host] scripts"
      - MAY
-     - hP.cpp:277 default; Natron's Python API uses the param name, and ScriptName is never read (``git grep kOfxParamPropScriptName`` in Engine/Gui finds nothing)
+     - hP.cpp:337 default; Natron's Python API uses the param name, and ScriptName is never read (``git grep kOfxParamPropScriptName`` in Engine/Gui finds nothing)
      - PARTIAL (low)
    * - P11
      - `ofxParam.h:369-394 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L369-L394>`__ CacheInvalidation default ValueChange
      - MAY
-     - hP.cpp:488 declared; Natron ignores it, but its node hash covers the whole curve, so any key change invalidates every frame of the node (as with kOfxParamInvalidateAll): conservative
+     - hP.cpp:557 declared; Natron ignores it, but its node hash covers the whole curve, so any key change invalidates every frame of the node (as with kOfxParamInvalidateAll): conservative
      - OK
    * - P12
      - `ofxParam.h:396-402 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L396-L402>`__ Hint default "", inst rw
      - DEFAULT
-     - hP.cpp:275; notify → setHint
+     - hP.cpp:336; notify → setHint
      - OK
    * - P13
      - `ofxParam.h:404-429 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L404-L429>`__ Default per type (0 / "" / nullptr for Bytes; none for Group/Page/PushButton), inst rw
      - DEFAULT
-     - hP.cpp:218-237, 507-512; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults)
+     - hP.cpp:205-233, 576-582; notify → setDefault (e.g. OPI.cpp:808). On project load, ``cloneDefaultValues`` replaces the plug-in default with the default saved in the project (Node.cpp:1174) for every knob in the project: "reset to default" then gives the old plug-in default (spec `ofxParameter.rst:629-632 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L629-L632>`__ step 4 says the plug-in defaults)
      - PARTIAL (low)
    * - P14
      - `ofxParam.h:431-487 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L431-L487>`__ DoubleType default Plain; Angle in degrees, Scale, Time/AbsoluteTime in frames, X/Y/XY(Absolute) canonical
      - DEFAULT
-     - hP.cpp:571-575. Values are passed through unchanged (no unit conversion: OK). Normalised types are de/normalised (OPI.cpp:935-972). XYAbsolute 2D get a host overlay handle (OIEI.cpp:1531-1541)
+     - hP.cpp:698-702. Values are passed through unchanged (no unit conversion: OK). Normalised types are de/normalised (OPI.cpp:935-972). XYAbsolute 2D get a host overlay handle (OIEI.cpp:1531-1541)
      - OK
    * - P15
      - `ofxParam.h:489-512 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L489-L512>`__ DefaultCoordinateSystem default Canonical; Normalised default means a fraction of the project size
      - MUST
-     - hP.cpp:574; OPI.cpp:963-969 ``setDefaultValuesAreNormalized``; denormalised at reset/apply (KnobImpl.h:2450-2456, 2537-2543)
+     - hP.cpp:701; OPI.cpp:963-969 ``setDefaultValuesAreNormalized``; denormalised at reset/apply (KnobImpl.h:2450-2456, 2537-2543)
      - OK
    * - P16
      - `ofxParam.h:514-533 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L514-L533>`__ HasHostOverlayHandle (desc ro, host sets) / UseHostOverlayHandle default 0
      - MAY
-     - hP.cpp:466-467 (HasHost read-only); set to 1 for 2D XYAbsolute/NormalisedXYAbsolute (OIEI.cpp:1524-1543); UseHost honoured in OPI.cpp
+     - hP.cpp:534-535 (HasHost read-only); set to 1 for 2D XYAbsolute/NormalisedXYAbsolute (OIEI.cpp:1524-1543); UseHost honoured in OPI.cpp
      - OK
    * - P17
      - `ofxParam.h:536-547 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L536-L547>`__ ShowTimeMarker default 0, for AbsoluteTime doubles
      - MAY
-     - hP.cpp:579-583 declared; Natron never reads it
+     - hP.cpp:706-710 declared; Natron never reads it
      - PARTIAL (low)
    * - P18
      - `ofxParam.h:549-558 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L549-L558>`__ PluginPropParamPageOrder, default declaration order
@@ -325,22 +325,22 @@ Table 3: ofxParam.h, parameter properties
    * - P20
      - `ofxParam.h:573-584 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L573-L584>`__ Parent, default "" = root
      - SHOULD
-     - hP.cpp:278
+     - hP.cpp:338
      - OK
    * - P21
      - `ofxParam.h:586-596 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L586-L596>`__ GroupOpen default 1
      - DEFAULT
-     - hP.cpp:360; read in OPI.cpp (OfxGroupInstance)
+     - hP.cpp:423; read in OPI.cpp (OfxGroupInstance)
      - OK
    * - P22
      - `ofxParam.h:598-607 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L598-L607>`__ Enabled default 1, inst rw; "the plug-in itself can still change the value of a disabled parameter"
      - MUST
-     - hP.cpp:279; notify → setAllDimensionsEnabled; plug-in setValue is not blocked by Enabled
+     - hP.cpp:339; notify → setAllDimensionsEnabled; plug-in setValue is not blocked by Enabled
      - OK
    * - P23
      - `ofxParam.h:609-617 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L609-L617>`__ DataPtr, inst rw, default NULL, unique per instance
      - MUST
-     - hP.cpp:280. Instances copy the descriptor's properties (hP.cpp:706-708), so the default is NULL and each instance has its own storage
+     - hP.cpp:340. Instances copy the descriptor's properties (hP.cpp:886-888), so the default is NULL and each instance has its own storage
      - OK
    * - P24
      - `ofxParam.h:619-628 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L619-L628>`__ ChoiceOption, desc/inst rw
@@ -355,27 +355,27 @@ Table 3: ofxParam.h, parameter properties
    * - P26
      - `ofxParam.h:668-682 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L668-L682>`__ ChoiceEnum (StrChoice)
      - MAY
-     - Declared for StrChoice (hP.cpp:339): the IDs of the ``KnobChoice`` entries (T2). Natron also accepts it on plain Choice as a Natron extension (hP.cpp:328, ``choiceOptionFromProperties`` in OPI.cpp)
+     - Declared for StrChoice (hP.cpp:402): the IDs of the ``KnobChoice`` entries (T2). Natron also accepts it on plain Choice as a Natron extension (hP.cpp:392, ``choiceOptionFromProperties`` in OPI.cpp)
      - OK
    * - P27
      - `ofxParam.h:704-742 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L704-L742>`__ Min/Max/DisplayMin/DisplayMax defaults INT_MIN/MAX, ±DBL_MAX; inst rw; "Setting [Min] will also reset kOfxParamPropDisplayMin" (same for Max)
      - DEFAULT/MUST
-     - Defaults OK (hP.cpp:533-545; colour display range 0..1). Notify hooks → setRange/setDisplayRange in each OPI class. The plug-in's setting of Min/Max sets DisplayMin/Max to the new value, per dimension, on descriptors and instances (a linked-property hook in hP.cpp; instances: setRange(), then setDisplayRange()); Natron's own updates of the OFX range from a knob (``OfxParamToKnob::onMinMaxChanged()``) don't (tests ``OfxParamRange.RangeResetsDisplayRange``, ``OfxParamLinkedProperties``)
+     - Defaults OK (hP.cpp:655-668; colour display range 0..1). Notify hooks → setRange/setDisplayRange in each OPI class. The plug-in's setting of Min/Max sets DisplayMin/Max to the new value, per dimension, on descriptors and instances (a linked-property hook in hP.cpp; instances: setRange(), then setDisplayRange()); Natron's own updates of the OFX range from a knob (``OfxParamToKnob::onMinMaxChanged()``) don't (tests ``OfxParamRange.RangeResetsDisplayRange``, ``OfxParamLinkedProperties``)
      - OK
    * - P28
      - `ofxParam.h:744-753 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L744-L753>`__ Increment default 1, >0
      - DEFAULT
-     - hP.cpp:563; OPI.cpp:946-950 (applied only if >0). Not re-read after creation (no notify hook)
+     - hP.cpp:690; OPI.cpp:946-950 (applied only if >0). Not re-read after creation (no notify hook)
      - OK
    * - P29
      - `ofxParam.h:755-764 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L755-L764>`__ Digits default 2
      - DEFAULT
-     - hP.cpp:564; OPI.cpp:951-953
+     - hP.cpp:691; OPI.cpp:951-953
      - OK
    * - P30
      - `ofxParam.h:766-775 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L766-L775>`__ DimensionLabel default "x","y","z"
      - DEFAULT
-     - hP.cpp:614-619 (colour: r,g,b,a); OPI.cpp sets dimension names
+     - hP.cpp:747-752 (colour: r,g,b,a); OPI.cpp sets dimension names
      - OK
    * - P31
      - `ofxParam.h:777-785 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L777-L785>`__ IsAutoKeying, inst ro: "set by the host simply to indicate the state"
@@ -393,7 +393,7 @@ Table 3: ofxParam.h, parameter properties
      - The instance copies of these properties (and kOfxParamInterpType) are plug-in read-only (``gInstanceReadOnlyProps`` in hP.cpp); kOfxParamPropGroupOpen stays writable (a Natron extension, ofxNatron.h). With Natron's ``ePluginReadOnlyWarn`` policy (Engine/OfxHost.cpp, core R2, deliberate), a write succeeds, with one warning per property name
      - OK (warns, deliberate: core R2)
    * - P34
-     - kOfxParamInterpType (HostSupport hP.cpp:629-635)
+     - kOfxParamInterpType (HostSupport hP.cpp:676-685)
      -
      - NEXT, out of scope
      - NEXT
@@ -424,32 +424,32 @@ Table 4: OfxParameterSuiteV1 (`ofxParam.h:905-1278 <https://github.com/AcademySo
    * - S3
      - paramGetHandle `ofxParam.h:934-951 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L934-L951>`__: OK / ErrBadHandle / ErrUnknown; "you cannot call this in a plugin's describe function"
      - MUST
-     - hP.cpp:2306-2400: unknown name → ErrUnknown, bad set → ErrBadHandle. Also works on descriptors, which the parametric example in `ofxParameter.rst:1074-1087 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L1074-L1087>`__ relies on
+     - hP.cpp:2666-2783: unknown name → ErrUnknown, bad set → ErrBadHandle. Also works on descriptors, which the parametric example in `ofxParameter.rst:1074-1087 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L1074-L1087>`__ relies on
      - OK
    * - S4
      - paramSetGetPropertySet `ofxParam.h:953-966 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L953-L966>`__: same handle as the plug-in instance's
      - MUST
-     - hP.cpp:2415-2440 → ``getParamSetProps()``, which is the image effect's properties (hIE.cpp:801)
+     - hP.cpp:2798-2823 → ``getParamSetProps()``, which is the image effect's properties (hIE.cpp:1000)
      - OK
    * - S5
      - paramGetPropertySet `ofxParam.h:968-981 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L968-L981>`__
      - MUST
-     - hP.cpp:2455-2483 (magic check)
+     - hP.cpp:2853-2882 (magic check)
      - OK
    * - S6
      - paramGetValue / AtTime `ofxParam.h:983-1028 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L983-L1028>`__: OK / ErrBadHandle
      - MUST
-     - hP.cpp:2499-2565; NaN time → ErrValue (extra); types without getV (Group/Page/PushButton/Parametric) → ErrUnsupported, which matches `ofxParameter.rst:971-982 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L971-L982>`__ for Parametric
+     - hP.cpp:2898-2964; NaN time → ErrValue (extra); types without getV (Group/Page/PushButton/Parametric) → ErrUnsupported, which matches `ofxParameter.rst:971-982 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L971-L982>`__ for Parametric
      - OK
    * - S7
      - paramGetDerivative `ofxParam.h:1030-1050 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1030-L1050>`__, paramGetIntegral `ofxParam.h:1052-1073 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1052-L1073>`__: "Only double and colour params"
      - MUST
-     - Double 1/2/3D and RGB/RGBA implemented (OPI.cpp:1025-1047, 1823-1857, 2133-2162, 2508-2533, 3130-3159) via the curve derivative and integral (KnobImpl.h:2353-2420, Simpson's rule for expressions). Integer → ErrUnsupported (hP.cpp:1133-1139)
+     - Double 1/2/3D and RGB/RGBA implemented (OPI.cpp:1025-1047, 1823-1857, 2133-2162, 2508-2533, 3130-3159) via the curve derivative and integral (KnobImpl.h:2353-2420, Simpson's rule for expressions). Integer → ErrUnsupported (hP.cpp:1378-1384)
      - OK
    * - S8
      - paramSetValue / AtTime `ofxParam.h:1075-1117 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1075-L1117>`__; only in InstanceChanged / interact actions
      - MUST
-     - hP.cpp:2639-2711 → ``setValueFromPlugin`` / ``setValueAtTimeFromPlugin``. Natron doesn't reject calls from other actions: writes made where a set isn't possible are queued (KnobImpl.h:1112-1120), and there is a DEBUG-only warning (KnobImpl.h:1037-1044). ``paramChangedByPlugin`` is a no-op, instanceChanged is sent by ``OfxEffectInstance::knobChanged`` (OIEI.cpp:1548-1556). Choice out of range → ErrBadIndex
+     - hP.cpp:3038-3110 → ``setValueFromPlugin`` / ``setValueAtTimeFromPlugin``. Natron doesn't reject calls from other actions: writes made where a set isn't possible are queued (KnobImpl.h:1112-1120), and there is a DEBUG-only warning (KnobImpl.h:1037-1044). ``paramChangedByPlugin`` is a no-op, instanceChanged is sent by ``OfxEffectInstance::knobChanged`` (OIEI.cpp:1548-1556). Choice out of range → ErrBadIndex
      - OK
    * - S9
      - Keyframe ordering `ofxParam.h:1120-1131 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L1120-L1131>`__: "time(kf[i]) < time(kf[i+1])", indices stable within an action
@@ -576,12 +576,12 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R1
      - `ofxParametricParam.h:47-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L47-L56>`__ ParametricDimension default 1, >0
      - DEFAULT
-     - hP.cpp:367
+     - hP.cpp:430
      - OK
    * - R2
      - `ofxParametricParam.h:58-71 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L58-L71>`__ ParametricUIColour, default unset, 3 doubles per dimension; "**If not set, the host should generally draw these in white**"
      - SHOULD
-     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:653-661), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698)
+     - OPI.cpp:4557-4566 reads 3\*dim values into a zero-filled vector (``Set::getPropertyN`` swallows the BadIndex, hPS.cpp:745-753), so unset colours give **black** (0,0,0) curves, and partly set colours fill the rest with 0. Worse, oPP.cpp:177-187 (the "default colour" code, run for each curve after the constructor) writes its default colour vector **into kOfxParamPropDisplayMax** instead of UIColour, with dim\*3 values (``getDoublePropertyN(kOfxParamPropDisplayMax...)`` / ``setDoublePropertyN(kOfxParamPropDisplayMax, &v[0], dim*3)``). With UIColour unset, DisplayMax becomes [1,0,0,0,1,0,...]: DisplayMax 0 for curves 1 and 2 of a 3D parametric, and the DisplayMax notify hook passes it to the knob (OPI.cpp:4683-4698)
      - WRONG (problem 3)
    * - R3
      - `ofxParametricParam.h:73-86 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L73-L86>`__ ParametricInteractBackground default NULL; host draws the default background; ortho transform in parametric space; no pen/key actions
@@ -591,7 +591,7 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R4
      - `ofxParametricParam.h:98-107 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L98-L107>`__ ParametricRange default (0,1), first < second
      - DEFAULT
-     - hP.cpp:432-435; OPI.cpp:4567-4571 applied only if max>min
+     - hP.cpp:500-503; OPI.cpp:4567-4571 applied only if max>min
      - OK
    * - R5
      - `ofxParametricParam.h:136-139 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParametricParam.h#L136-L139>`__, `ofxParameter.rst:1027-1031 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L1027-L1031>`__ defaults: identity curve unless the plug-in sets control points on the **descriptor**; instances get that curve
@@ -631,7 +631,7 @@ Table 6: ofxParametricParam.h (+ `ofxParameter.rst:929-1117 <https://github.com/
    * - R12
      - `ofxParameter.rst:971-982 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L971-L982>`__: paramGetValue/AtTime/Derivative/Integral/SetValue/AtTime are invalid on parametric params
      - MUST
-     - ParametricInstance has no getV/setV → kOfxStatErrUnsupported (hP.cpp:784-816)
+     - ParametricInstance has no getV/setV → kOfxStatErrUnsupported (hP.cpp:982-1014)
      - OK
    * - R13
      - `ofxParameter.rst:973-975 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L973-L975>`__ "All [other] functions in the standard parameter suite are valid" (keys: none without animation; paramCopy)
@@ -673,7 +673,7 @@ Spec-only / UI / return codes
 
 **Problem 8. Small ones (PARTIAL, low):** ScriptName is ignored (Python uses the param name, P10); ShowTimeMarker is ignored (P17).
 
-NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:629-635). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
+NEXT items seen (out of scope): kOfxParamInterpType (HostSupport hP.cpp:676-685). InstanceChanged after project load is sent for clips only: params whose value changes after createInstance (links and expressions restored later) are not notified.
 
 Counts
 ------
