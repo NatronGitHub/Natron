@@ -351,6 +351,15 @@ ReadNode::getEmbeddedReader() const
     return _imp->embeddedPlugin;
 }
 
+bool
+ReadNode::hasPlaceholderReader() const
+{
+    // the decoder of a file sets the Decoder ID (setDefaultPluginIDForFile(), createReadNode())
+    const KnobStringPtr pluginID = _imp->pluginIDStringKnob.lock();
+
+    return pluginID && pluginID->getValue().empty();
+}
+
 void
 ReadNode::setEmbeddedReader(const NodePtr& node)
 {
