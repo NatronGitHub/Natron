@@ -132,8 +132,11 @@ Then::
 renders frames 1 to 10 to *graded/* (create that folder first), next to *grade.py*. ``[Project]`` is the folder of the project
 file, so the project can be moved with its images. Open *grade.py* in Natron to see the node graph,
 and *File > Save* it: Natron writes it again in its own, longer form, with the parameters that a
-*.ntp* file saves, their visible and enabled state, the defaults that the plug-ins set, and the
-clones (:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`).
+*.ntp* file saves, their visible and enabled state, the defaults that the plug-ins set, the
+clones (:meth:`Effect.setCloneOf()<NatronEngine.Effect.setCloneOf>`), and, for each Read, whether its
+decoder already took its parameters from its file (its ``ParamExistingInstance`` parameter): when the
+project loads, that Read keeps the values of the project and doesn't take them from the file again, as
+with a *.ntp* file.
 
 Writing a project by hand:
 
@@ -141,7 +144,13 @@ Writing a project by hand:
   nodes with :meth:`App.createReader()<NatronEngine.App.createReader>` and
   :meth:`App.createWriter()<NatronEngine.App.createWriter>`, which give them their file when they are
   created. While the script runs, the nodes don't react to parameter changes, as when a PyPlug creates
-  its nodes: a Read whose file is set later reads it once the script has run.
+  its nodes: each Read reads its file once the script has run, as when the user gives it a file (it
+  takes its frame range, frame rate... from the file), and keeps the values and the state that the
+  script gave its parameters, as a Read of a *.ntp* file keeps the saved ones. The Read doesn't
+  update the parameters that depend on the ones that the script sets, as it does when the user sets
+  them (setting ``firstFrame`` doesn't move ``startingTime``): set them too, as a saved project does.
+  Don't set ``ParamExistingInstance``: a Read whose script sets it is the Read of a saved project, which
+  doesn't take its parameters from its file.
 - Set the project frame range (the ``frameRange`` project parameter) at the end of the script: the
   project keeps the frame range that the script leaves, as a *.ntp* file keeps the saved one, and the
   Reads don't extend it after the script.
@@ -157,6 +166,9 @@ Limitations
 - The expressions and links of the parameters of Roto shapes, paint strokes and tracks (those of the
   node parameters are saved).
 - A clone of a node in another group: it is saved with the links of its parameters, not as a clone.
+- A Read whose decoder has no ``ParamExistingInstance`` parameter (a reader plug-in that is not from
+  openfx-io or openfx-arena), or a Read of a Python project saved without it, loads as in a project
+  written by hand: the parameters left at their defaults are taken from its file.
 - The GUI data: the window layout, the viewer settings and the node graph zoom
   (see :meth:`App.projectFileHasGuiData()<NatronEngine.App.projectFileHasGuiData>`). A project saved
   by NatronRenderer keeps the positions, sizes and colours of the nodes that it loaded, and the
@@ -185,10 +197,6 @@ These losses are known:
 
 - The visibility and enabled state that some plug-ins give their parameters again when the project
   loads, e.g. a Read's decoder, which reads its file again once the script has run.
-- The parameters that a Read node's decoder sets from its file when it reads it again once the script
-  has run, e.g. the frame rate of a movie whose saved frame rate is no longer the one of the file.
-  The decoder chosen in the *Decoder* menu is kept since Natron 2.6, and the defaults that the
-  decoders and encoders set from the file (e.g. the first and last frame) too.
 - A few parameter values that a plug-in or Natron sets again when the project loads, e.g. the size of a
   Reformat node, which follows its format.
 - The layer choices (e.g. *A Channels*) of older projects, when the images of their inputs are

@@ -14,12 +14,8 @@
 #2004 */CacheID
 #2004 */KnobsAge
 
-# The visibility and enabled state that plug-ins give their parameters when the project loads: a Read's
-# decoder reads its file again once the script has run (for its layers, #2099) and sets the state of its
-# hidden parameters, a Merge enables its mask when its input is connected, and the buttons of a Roto node
+# The visibility and enabled state that plug-ins give their parameters when the project loads: a Merge enables its mask when its input is connected, and the buttons of a Roto node
 # follow the selection of its shapes. BayMax was not checked locally (its images were missing).
-#2006 */{timeOffset}/#0/Enabled
-#2006 */{customProxyScale}/#0/Enabled
 #2006 */{backgroundDisplay}/Secret
 #2006 */{backgroundDisplay}/#*/Enabled
 #2006 */{enableMask_*}/#*/Enabled
@@ -41,15 +37,6 @@
 #2009 */Curve/KeyFrameSet/#*/InterpolationMethod
 #2009 */Curve/KeyFrameSet/#*/*Derivative
 #2009 */ParametricCurves/#*/KeyFrameSet/#*/*
-
-# Read nodes (named Read*): what the decoder sets from its file when it reads it again once the script has
-# run (ReadSVG centres its transform, ReadFFmpeg and ReadMisc take the frame rate of their file), and the frame
-# range of the Reads of TestCMD
-#2010 */{Read*}/{transformCenter}*
-#2010 */{Read*}/{frameRate}*
-#2010 */{firstFrame}* *TestCMD/*
-#2010 */{lastFrame}* *TestCMD/*
-#2010 */{startingTime}* *TestCMD/*
 
 # Layer choices of older projects, when their inputs' images are missing (BayMax, when its images
 # could not be downloaded)

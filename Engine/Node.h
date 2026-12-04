@@ -137,6 +137,11 @@ public:
     void loadKnob(const KnobIPtr & knob,
                   const NodeSerialization & serialization,
                   bool updateKnobGui = false);
+    // the same, from the knobs of a serialization of a node of the given plug-in version
+    void loadKnob(const KnobIPtr & knob,
+                  const std::list<KnobSerializationPtr>& knobsValues,
+                  int pluginMajorVersion,
+                  int pluginMinorVersion);
 
     ///Set values for Knobs given their serialization
     void setValuesFromSerialization(const CreateNodeArgs& args);
@@ -1106,11 +1111,9 @@ public:
      **/
     void replaceCustomDataInlabel(const QString & data);
 
-private:
-
+    // Writes the text of the node (its sublabel, e.g. the file of a Read) in a label that doesn't have it, as when
+    // the node is loaded
     void restoreSublabel();
-
-public:
 
     /**
      * @brief The nodes on the paths from this node up to target through the inputs (getInput(), with the group
