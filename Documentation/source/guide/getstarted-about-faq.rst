@@ -45,7 +45,7 @@ All the nodes bundled with Natron, except a few built-in ones such as Roto, Trac
 Can I use commercial and proprietary plug-ins within Natron?
 ************************************************************
 
-Yes. Natron can load any OpenFX plug-in, open-source or not. Commercial plug-ins are mostly tested by their vendors in other hosts, so some of them may not work fully in Natron: try the demo version first.
+Yes. Natron can load any OpenFX plug-in, open-source or not. Commercial plug-ins are mostly tested by their vendors in other hosts, so some of them may not work fully in Natron: try the demo version first. :ref:`openfx-software` lists some of them.
 
 
 Is my graphics card supported?
