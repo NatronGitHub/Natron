@@ -115,7 +115,8 @@ Code (Natron)
   :doc:`building`).
 - **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
   ``index.rst`` (except to add a guide to its table of contents), and don't
-  cite issues or pull requests (see `Descriptions and the CHANGELOG`_).
+  cite issues or pull requests, here or in the user-facing files at each
+  repository's root (see `Descriptions and the CHANGELOG`_).
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 Code (plug-ins)
@@ -564,12 +565,18 @@ Descriptions and the CHANGELOG
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
 - **The documentation never cites issues or pull requests** (decided
-  2026-12-03): no ``#NNNN`` and no issue or pull-request link, of any
-  repository, in ``Documentation/``. It says what is true now, re-checked
-  against the code, and what is known not to work; never "not re-audited" or
-  "to be re-checked": re-check instead. Issue numbers go in commits, pull
-  request descriptions and issues. *Why: the linked issues close and the text
-  goes stale.*
+  2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
+  or pull-request link, of any repository, in ``Documentation/`` or in the
+  user-facing files at the root of each repository that this guide covers
+  (README, ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
+  ``OpenColorIO-Configs-README.md``). Links to the issue tracker itself,
+  releases, documentation pages and external projects stay. The changelog,
+  the code of conduct and the maintainer notes under ``tools/`` are not
+  covered. The documentation says what is true now, re-checked against the
+  code, and what is known not to work; never "not re-audited" or "to be
+  re-checked": re-check instead. Issue numbers go in commits, pull request
+  descriptions and issues. *Why: the linked issues close and the text goes
+  stale.*
 - **Pull requests don't edit the changelog file** (``CHANGELOG.md``, or
   openfx-arena's ``ChangeLog.md``). The description ends with a
   ``### CHANGELOG`` section: its lines, each under its target heading (``New
@@ -1044,3 +1051,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
        entries are cleaned only when stale, by their owner. The shared tools
        live outside ``/tmp``. The weekly code review runs after the weekly
        runs, up to the commit they built, and reviews their results too.
+       The rule that the documentation cites no issues also covers the
+       user-facing files at each repository's root (README, ``INSTALL*``,
+       CONTRIBUTING, BUGS); not the changelog, the code of conduct or the
+       maintainer notes under ``tools/``.
