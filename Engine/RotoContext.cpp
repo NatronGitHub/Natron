@@ -1278,6 +1278,8 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
                             (*it)->slaveTo(i, thisKnob, i);
                         }
                     }
+                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
+                                      this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
                     QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
                                       this, SLOT(onSelectedKnobCurveChanged()) );
                     QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
@@ -1383,6 +1385,83 @@ RotoContext::onSelectedKnobCurveChanged()
     }
 }
 
+namespace {
+// Whether the own (static) value of dimension of the slave knob differs from the value of its master's dimension.
+template <typename T>
+bool
+ownValueDiffers(const KnobI& slave,
+                int dimension,
+                const KnobI& master,
+                int masterDimension,
+                bool* sameType)
+{
+    const Knob<T>* s = dynamic_cast<const Knob<T>*>(&slave);
+    const Knob<T>* m = dynamic_cast<const Knob<T>*>(&master);
+    *sameType = s && m;
+
+    return *sameType && ( s->getRawValue(dimension) != m->getRawValue(masterDimension) );
+}
+
+bool
+ownValueDiffersFromMaster(const KnobI& slave,
+                          int dimension)
+{
+    const std::pair<int, KnobIPtr> master = slave.getMaster(dimension);
+    if (!master.second) {
+        return false;
+    }
+    bool sameType = false;
+    bool differs = ownValueDiffers<double>(slave, dimension, *master.second, master.first, &sameType);
+    if (!sameType) {
+        differs = ownValueDiffers<int>(slave, dimension, *master.second, master.first, &sameType);
+    }
+    if (!sameType) {
+        differs = ownValueDiffers<bool>(slave, dimension, *master.second, master.first, &sameType);
+    }
+
+    return differs;
+}
+} // anonymous namespace
+
+// A parameter of a selected item is slaved to the parameter of the node of the same name, whose value it then reads
+// (see selectInternal()). A value set on the item's parameter itself (by a script: the GUI sets the node's) was
+// stored in it but hidden by the node's: the shape kept its old colour, opacity... It is now copied to the node's
+// parameter, as the keyframes are (onSelectedKnobCurveChanged()). When the node's parameter changes, the item's
+// parameter gets its value (KnobHelper::refreshListenersAfterValueChange()): the values are then the same, and
+// nothing is copied back.
+void
+RotoContext::onSelectedKnobValueChanged(ViewSpec /*view*/,
+                                        int dimension,
+                                        int reason)
+{
+    if (reason == eValueChangedReasonSlaveRefresh) {
+        return;
+    }
+    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+    KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
+    if (!knob) {
+        return;
+    }
+    // the dimensions set on the item's parameter: a keyframe is copied by onSelectedKnobCurveChanged()
+    bool changed = false;
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        if ( ( (dimension < 0) || (dimension == i) ) && knob->isSlave(i) && !knob->isAnimated(i) &&
+             ownValueDiffersFromMaster(*knob, i) ) {
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return;
+    }
+    for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+        KnobIPtr k = it->lock();
+        if ( k && ( k->getName() == knob->getName() ) ) {
+            k->clone(knob.get(), dimension, dimension);
+            break;
+        }
+    }
+}
+
 void
 RotoContext::deselectInternal(RotoItemPtr b)
 {
@@ -1434,6 +1513,8 @@ RotoContext::deselectInternal(RotoItemPtr b)
                         (*it)->unSlave(i, isBezier ? !bezierDirty : !strokeDirty);
                     }
 
+                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
+                                         this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
                     QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
                                          this, SLOT(onSelectedKnobCurveChanged()) );
                     QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
