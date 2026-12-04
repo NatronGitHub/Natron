@@ -12,8 +12,9 @@
 #   from $TMP_BINARIES_PATH (built by build-natron.sh and build-plugins.sh);
 # - the command-line tools that the installer ships (NATRON_TOOLS below: OIIO, OpenEXR, libtiff
 #   and FFmpeg tools);
-# - the modules that are loaded at run time, so not in any import table: the Qt plug-ins, the Qt
-#   DLLs (all of them are shipped, for PySide), the Python extension modules and PySide/Shiboken.
+# - the modules that are loaded at run time, so not in any import table: the Qt DLLs of the Qt
+#   modules that Natron ships (qt-modules.sh, #2311), the Qt plug-ins and the PySide modules that
+#   link only these (the others are left out: QT_LEFT_OUT), the Python extension modules and Shiboken.
 # A DLL is bundled when a directory of DLL_SEARCH_DIRS has it: anything else (Windows' own DLLs) is
 # left to the system. All bundled DLLs end up in one directory (bin/), so there is one DLL per
 # name: the one of the first directory of DLL_SEARCH_DIRS that has it, which is also the one that
@@ -419,40 +420,62 @@ done
 # Modules loaded at run time (LoadLibrary, Python imports): missing dependencies only warn, since
 # a module that can't load (e.g. the PySide module of a Qt module that MSYS2 doesn't install) is
 # no worse than before.
-# COMMERCIAL builds leave out the Qt modules that are GPL-3 only, and the Qt plug-ins that link
-# them (build-Windows-installer.sh removes these plug-ins and the PySide modules). GPL builds keep
-# them all.
-qt_gpl_root() {
-    [ "$NATRON_LICENSE" = "COMMERCIAL" ] || return 1
-    local mod
-    case "${1#"$QT_PLUGINS_DIR"/}" in
-        designer/*|virtualkeyboard/*|assetimporters/*|platforminputcontexts/*virtualkeyboard*) return 0 ;;
-    esac
-    for mod in charts datavisualization networkauth designer virtualkeyboard quick3d bodymovin; do
-        case "$(basename "${1,,}")" in
-            qt"${QT_VERSION_MAJOR}${mod}"*.dll|qt"${mod}".*pyd) return 0 ;; # (Qt5Charts.dll, QtCharts.pyd)
-        esac
-    done
-    return 1
-}
+# Only the Qt modules of qt-modules.sh are shipped (#2311), with the Qt plug-ins and the PySide
+# modules whose direct imports are all among them and present: not, e.g., the Qt SQL drivers (no MySQL,
+# PostgreSQL or Firebird client libraries, #2228), nor the GPL-3.0-only Qt modules and the plug-ins
+# and PySide modules that link them. build-Windows-installer.sh removes the plug-ins and PySide
+# modules that are left out (QT_LEFT_OUT: <plug-in directory>/<file> and PySide<N>/<module>).
+# shellcheck source=qt-modules.sh
+source "$(dirname "$0")/qt-modules.sh"
 RUNTIME_ROOTS=()
+QT_LEFT_OUT=()
+runtime_qt_root() { # runtime_qt_root <file> <its QT_LEFT_OUT entry>
+    local d names=()
+    scan_deps "$1"
+    # (the bundled imports)
+    while IFS= read -r d; do
+        if [ -n "$d" ]; then
+            names+=("$d")
+        fi
+    done <<< "${DEPS[$1]}"
+    # A missing Qt import, even of a listed module (e.g. Qt5Svg.dll: MSYS2's qt5-svg is not
+    # installed), leaves the module out: it could not load.
+    while IFS= read -r d; do
+        natron_qt_module_of "$d"
+        if [ -n "$d" ] && [ -n "$REPLY" ]; then
+            QT_LEFT_OUT+=("$2")
+            return 0
+        fi
+    done <<< "${MISSING[$1]}"
+    if natron_qt_shipped "${names[@]+"${names[@]}"}"; then
+        RUNTIME_ROOTS+=("$1")
+    else
+        QT_LEFT_OUT+=("$2")
+    fi
+}
 for m in "$SDK_HOME"/bin/Qt"${QT_VERSION_MAJOR}"*.dll; do
-    qt_gpl_root "$m" || RUNTIME_ROOTS+=("$m")
+    if natron_qt_shipped "$m"; then
+        RUNTIME_ROOTS+=("$m")
+    fi
 done
 for m in "$QT_PLUGINS_DIR"/*/*.dll; do
-    case "${m,,}" in
-        *mysql*|*psql*|*ibase*) ;; # removed by build-Windows-installer.sh
-        *) qt_gpl_root "$m" || RUNTIME_ROOTS+=("$m") ;;
-    esac
+    if natron_qt_plugin_dir_shipped "$(dirname "$m")"; then
+        runtime_qt_root "$m" "${m#"$QT_PLUGINS_DIR"/}"
+    else
+        QT_LEFT_OUT+=("${m#"$QT_PLUGINS_DIR"/}") # (e.g. qmltooling)
+    fi
 done
-for m in "$PY_LIBDIR"/lib-dynload/*.pyd \
-         "$PY_LIBDIR"/site-packages/PySide"${PYSIDE_MAJOR}"/*.pyd \
-         "$PY_LIBDIR"/site-packages/shiboken"${PYSIDE_MAJOR}"/*.pyd; do
+for m in "$PY_LIBDIR"/lib-dynload/*.pyd "$PY_LIBDIR"/site-packages/shiboken"${PYSIDE_MAJOR}"/*.pyd; do
     case "$(basename "${m,,}")" in
         _tkinter.*) ;; # Tcl/Tk are not shipped
-        *) qt_gpl_root "$m" || RUNTIME_ROOTS+=("$m") ;;
+        *) RUNTIME_ROOTS+=("$m") ;;
     esac
 done
+for m in "$PY_LIBDIR"/site-packages/PySide"${PYSIDE_MAJOR}"/*.pyd; do
+    name="$(basename "$m")"
+    runtime_qt_root "$m" "PySide${PYSIDE_MAJOR}/${name%%.*}"
+done
+unset m name
 
 shopt -u nullglob nocaseglob
 
@@ -464,7 +487,7 @@ check_missing Error
 echo "*** Scanning the DLL dependencies of ${#RUNTIME_ROOTS[@]} modules loaded at run time..."
 closure "${RUNTIME_ROOTS[@]}"
 check_missing Warning
-# the Qt DLLs themselves (all of them, for PySide)
+# the Qt DLLs themselves (the shipped ones, for PySide)
 for m in "${RUNTIME_ROOTS[@]}"; do
     case "$m" in
         "$SDK_HOME"/bin/*) CLOSURE[$m]=1 ;;
@@ -537,6 +560,21 @@ VISITED=("${!NATRON_SET[@]}")
 check_missing Warning
 
 ### Checks
+
+# Only the Qt modules of qt-modules.sh: a bundled Qt DLL that is not among them is linked by
+# something that ships (a Natron program, a plug-in, a DLL): add the module to qt-modules.sh, or
+# find what links it.
+for d in "${!NATRON_SET[@]}" "${!ARENA_SET[@]}" "${!GMIC_SET[@]}"; do
+    if ! natron_qt_shipped "$d"; then
+        echo "Error: $(basename "$d") would be bundled, but its Qt module is not in qt-modules.sh. It is needed by:"
+        for f in "${!DEPS[@]}"; do
+            case $'\n'"${DEPS[$f]}" in
+                *$'\n'"$d"$'\n'*) echo "    $f" ;;
+            esac
+        done
+        exit 1
+    fi
+done
 
 # The C++ and OpenMP runtimes of the toolchain must be there (they come from the import tables).
 has_dll() {
@@ -621,12 +659,18 @@ emit_array() { # emit_array <variable name> <name of the associative array>
 {
     echo "#!/bin/bash"
     echo "# Generated by genDllVersions.sh: the DLLs bundled in bin/ (NATRON_DLL) and in the Arena"
-    echo "# and G'MIC plug-in bundles (ARENA_DLL, GMIC_DLL), and the tools copied to bin/ (NATRON_TOOLS)."
+    echo "# and G'MIC plug-in bundles (ARENA_DLL, GMIC_DLL), the tools copied to bin/ (NATRON_TOOLS),"
+    echo "# and the Qt plug-ins and PySide modules that are left out (QT_LEFT_OUT)."
     emit_array NATRON_DLL NATRON_SET
     emit_array ARENA_DLL ARENA_SET
     emit_array GMIC_DLL GMIC_SET
     printf 'NATRON_TOOLS=(\n'
     printf '    %q\n' "${NATRON_TOOLS[@]}"
+    printf ')\n'
+    printf 'QT_LEFT_OUT=(\n'
+    if [ "${#QT_LEFT_OUT[@]}" -gt 0 ]; then
+        printf '    %q\n' "${QT_LEFT_OUT[@]}" | sort -f
+    fi
     printf ')\n'
 } > "$OUTPUT_FILE_NAME"
 

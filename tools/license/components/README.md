@@ -6,7 +6,6 @@ Natron binaries include components from the following libraries:
 * PySide (LGPL 3.0, or GPL 2.0 or 3.0) https://wiki.qt.io/Qt_for_Python
 * libshiboken (LGPL 3.0, or GPL 2.0 or 3.0) https://wiki.qt.io/Qt_for_Python
 * Qt (LGPL 3.0, or GPL 2.0 or 3.0) https://doc.qt.io/qt-5/licensing.html
-* Qt modules under the GPL 3.0 only (GPL 3.0) https://doc.qt.io/qt-5/licensing.html (Qt Charts, Qt Data Visualization, Qt Network Authorization and Qt Designer, macOS binaries; Qt Virtual Keyboard, Qt Quick 3D and Qt Designer, Linux binaries; GPL builds only, Natron uses none of them)
 * Boost (Boost Software License) http://www.boost.org/users/license.html
 * Cairo (LGPL 2.1) http://cairographics.org/
 * GLAD (MIT) http://glad.dav1d.de/
@@ -168,6 +167,7 @@ Natron binaries include components from the following libraries:
 * ncurses (MIT-style X11 license) https://invisible-island.net/ncurses/ (used by Python via the readline and curses modules)
 * GNU Readline (GPL 3.0 or later) https://tiswww.case.edu/php/chet/readline/rltop.html (used by Python via the readline module, Linux binaries)
 * double-conversion (3-clause BSD) https://github.com/google/double-conversion (used by Qt)
+* JavaScriptCore Macro Assembler and YARR (2-clause BSD) https://trac.webkit.org/wiki/JavaScriptCore (compiled into Qt QML, macOS and Windows binaries)
 * PCRE2 (3-clause BSD, with the PCRE2 exception) https://github.com/PCRE2Project/pcre2 (used by Qt and openfx-arena via GLib)
 * D-Bus (Academic Free License 2.1, or GPL 2.0 or later) https://www.freedesktop.org/wiki/Software/dbus/ (used by Qt)
 * Zstandard (3-clause BSD, or GPL 2.0) https://github.com/facebook/zstd (used by openfx-io and openfx-arena via OpenEXR, libtiff, minizip-ng, libzip and curl)

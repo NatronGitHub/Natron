@@ -5,7 +5,8 @@
 # first line whose ERE matches is used.
 
 # Main components
-^(lib)?Qt5?(Charts|DataVisualization|NetworkAuth|Designer|VirtualKeyboard|Quick3D)  ; Qt modules under the GPL 3.0 only ; LICENSE-GPL-3.0.txt
+# Qt QML has WebKit's JavaScriptCore Macro Assembler and YARR compiled in (src/3rdparty/masm)
+^(lib)?Qt[56]?Qml\.                                               ; Qt ; LICENSE-Qt-LGPL.txt LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt LICENSE-GPL-2.0.txt LICENSE-JavaScriptCore.txt
 ^(lib)?Qt[0-9A-Z]                                                  ; Qt ; LICENSE-Qt-LGPL.txt LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt LICENSE-GPL-2.0.txt
 ^Python\.framework$|^(lib)?python3                                 ; Python ; LICENSE-Python.txt
 ^libpyside2                                                        ; PySide ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt

@@ -283,28 +283,19 @@ else
 fi
 QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 
-## all Qt frameworks:
+## the Qt frameworks that the DMG ships (#2311)
+source qt-modules.sh
 case "${QT_VERSION_MAJOR}" in
 5)
-    qt_libs=( Qt3DAnimation Qt3DCore Qt3DExtras Qt3DInput Qt3DLogic Qt3DQuick Qt3DQuickAnimation Qt3DQuickExtras Qt3DQuickInput Qt3DQuickRender Qt3DQuickScene2D Qt3DRender QtBluetooth QtCharts QtConcurrent QtCore QtDBus QtDataVisualization QtDesigner QtDesignerComponents QtGamepad QtGui QtHelp QtLocation QtMacExtras QtMultimedia QtMultimediaQuick QtMultimediaWidgets QtNetwork QtNetworkAuth QtNfc QtOpenGL QtPdf QtPdfWidgets QtPositioning QtPositioningQuick QtPrintSupport QtQml QtQmlModels QtQmlWorkerScript QtQuick QtQuickControls2 QtQuickParticles QtQuickShapes QtQuickTemplates2 QtQuickTest QtQuickWidgets QtRemoteObjects QtRepParser QtScript QtScriptTools QtScxml QtSensors QtSerialBus QtSerialPort QtSql QtSvg QtTest QtTextToSpeech QtUiPlugin QtWebChannel QtWebEngine QtWebEngineCore QtWebEngineWidgets QtWebSockets QtWidgets QtXml QtXmlPatterns )
+    qt_libs=()
+    for m in "${NATRON_QT_MODULES[@]}"; do
+        qt_libs+=( "Qt${m}" )
+    done
+    unset m
     qt_frameworks_dir="${QTDIR}/lib"
     SBKVER="${QT_VERSION_MAJOR}.${QT_VERSION_MINOR}"
     ;;
 esac
-# Qt modules that are GPL-3 only (no LGPL): a COMMERCIAL build must not ship them, nor their PySide
-# modules. Natron doesn't use them. check-commercial-bundle.sh (is_gpl_lib) also rejects them.
-qt_gpl_libs=( QtCharts QtDataVisualization QtNetworkAuth QtDesigner QtDesignerComponents )
-if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
-    qt_lgpl_libs=()
-    for qtlib in "${qt_libs[@]}"; do
-        case " ${qt_gpl_libs[*]} " in
-            *" ${qtlib} "*) ;;
-            *) qt_lgpl_libs+=( "${qtlib}" );;
-        esac
-    done
-    qt_libs=( "${qt_lgpl_libs[@]}" )
-    unset qt_lgpl_libs
-fi
 STRIP=1
 
 # macdeployqt only works if the package name has the same name as the executable inside:
@@ -346,6 +337,49 @@ echo Executing: "${QTDIR}"/bin/macdeployqt "${app_for_macdeployqt}" "${MACDEPLOY
 "${QTDIR}"/bin/macdeployqt "${app_for_macdeployqt}" "${MACDEPLOYQT_OPTS[@]}"
 # remove temp link
 rm  "${app_for_macdeployqt}"
+
+# check_qt_refs DIR...: fail if a Mach-O file in the directories DIR... (recursively) loads a Qt
+# framework that is not shipped (qt-modules.sh), e.g. a framework that was left out below while
+# Natron, a kept plug-in or libpyside2 still links it: the app would not launch.
+check_qt_refs() {
+    local f fw bad=0
+    while IFS= read -r f; do
+        for fw in $(otool -L "${f}" 2>/dev/null | tail -n +2 | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d / | sort -u); do
+            if ! natron_qt_shipped "${fw}"; then
+                echo "Error: ${f#"${package}/"} loads ${fw}, which is not one of the Qt modules that Natron ships: add it to tools/jenkins/qt-modules.sh"
+                bad=1
+            fi
+        done
+    done < <(find "$@" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -print0 | xargs -0 file -N -F $'\t' | awk -F '\t' '$2 ~ /Mach-O/ {sub(/ \(for architecture [^)]*\):?$/, "", $1); print $1}' | sort -u)
+    return "${bad}"
+}
+
+# macdeployqt deploys every plug-in of the directories that the binaries need (all of
+# imageformats/, with qt5-qtwebengine's libqpdf.dylib, which links QtPdf and embeds PDFium), and the
+# frameworks that these plug-ins link: leave out the plug-ins that link a Qt framework that is not
+# shipped (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
+# frameworks. Nothing that stays may load them (check_qt_refs).
+echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
+for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
+    [ -f "${plugin}" ] || continue
+    # (the Qt frameworks that the plug-in links)
+    # shellcheck disable=SC2046 # (one framework name per word)
+    if ! natron_qt_plugin_dir_shipped "$(dirname "${plugin}")" ||
+       ! natron_qt_shipped $(otool -L "${plugin}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
+        echo "* Leaving out the Qt plug-in ${plugin#"${package}/Contents/PlugIns/"}"
+        rm -f "${plugin}"
+        rmdir "$(dirname "${plugin}")" 2>/dev/null || true # (if it is empty now)
+    fi
+done
+for fw in "${package}/Contents/Frameworks"/Qt*.framework; do
+    [ -d "${fw}" ] || continue
+    if ! natron_qt_shipped "${fw}"; then
+        echo "* Leaving out $(basename "${fw}")"
+        rm -rf "${fw}"
+    fi
+done
+unset plugin fw
+check_qt_refs "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns"
 
 natron_binary="${package}/Contents/MacOS/Natron"
 libdir="Frameworks"
@@ -565,12 +599,20 @@ PYLIB="Python.framework/Versions/${PYVER}/lib/python${PYVER}"
 PYSIDE="${PYLIB}/site-packages/${PYSIDE_PKG}"
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}"
 cp -a "${SDK_HOME}/Library/Frameworks/${PYSIDE}" "${package}/Contents/Frameworks/${PYSIDE}"
-if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
-    # the PySide modules of the GPL-3 Qt modules (e.g. QtCharts.cpython-311-darwin.so, QtCharts.pyi)
-    for qtlib in "${qt_gpl_libs[@]}"; do
-        rm -f "${package}/Contents/Frameworks/${PYSIDE}/${qtlib}".*
-    done
-fi
+# Only the PySide modules whose Qt frameworks are all shipped (qt-modules.sh), with their .pyi:
+# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide2's Designer.app, which
+# links QtDesigner.
+rm -rf "${package}/Contents/Frameworks/${PYSIDE}/Designer.app"
+for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
+    # (the Qt frameworks that the module links)
+    # shellcheck disable=SC2046 # (one framework name per word)
+    if ! natron_qt_shipped $(otool -L "${pymod}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
+        pyname="$(basename "${pymod}")"
+        echo "* Leaving out ${PYSIDE_PKG}.${pyname%%.*}"
+        rm -f "${package}/Contents/Frameworks/${PYSIDE}/${pyname%%.*}".*
+    fi
+done
+unset pymod pyname
 if [ "${QT_VERSION_MAJOR}" = 5 ]; then
     PYSHIBOKEN="${PYLIB}/site-packages/shiboken2"
     cp -a "${SDK_HOME}/Library/Frameworks/${PYSHIBOKEN}" "${package}/Contents/Frameworks/${PYSHIBOKEN}"
@@ -1092,6 +1134,12 @@ if [ -x "${NATRON_PYTHON}" ]; then
     # "${PY_EXE}" -m compileall -f "${PYDIR}/site-packages"
     "${PY_EXE}" -m compileall -f -q "${PYDIR}"
 fi
+
+# Before signing: only the Qt frameworks of qt-modules.sh, and nothing in the app (PySide2 included)
+# loads another one
+echo "*** Checking that the app has and loads only the Qt frameworks of qt-modules.sh"
+natron_qt_check_libs "${pkglib}"
+check_qt_refs "${package}/Contents"
 
 # Must be done before signing frameworks, because these are sealed resources
 if [ -x "${NATRON_PYTHON}" ]; then

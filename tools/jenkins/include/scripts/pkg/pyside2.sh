@@ -58,11 +58,12 @@ if build_step && { force_build || [ ! -x "$PYSIDE2_SHIBOKEN2" ] || [ "$("$PYSIDE
         pushd _build
         # It's OK to install in $SDK_HOME and not $QT5PREFIX, even if it's qt5-specific,
         # because PySide2 only works with Qt5 anyway.
-        # Modules that are not in the SDK's Qt5 are skipped.
+        # Only the PySide modules that the packages ship (the ones that link only the Qt modules
+        # of tools/jenkins/qt-modules.sh, #2311). Modules that are not in the SDK's Qt5 are skipped.
         cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF" \
             -DCMAKE_PREFIX_PATH="$QT5PREFIX;$SDK_HOME" \
             -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DPYTHON_EXECUTABLE="$PY3_EXE" -DBUILD_TESTS=OFF \
-            -DMODULES="Core;Gui;Widgets;PrintSupport;Sql;Network;Test;Concurrent;X11Extras;Xml;XmlPatterns;Help;Multimedia;MultimediaWidgets;OpenGL;OpenGLFunctions;Svg;UiTools;Qml;Quick;QuickWidgets" \
+            -DMODULES="Core;Gui;Widgets;PrintSupport;Network;Concurrent;OpenGLFunctions;Svg;Xml;UiTools" \
             -GNinja
         ninja -j"${MKJOBS}"
         ninja install
