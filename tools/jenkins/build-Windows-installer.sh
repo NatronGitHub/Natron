@@ -53,10 +53,6 @@ if [ -z "${NATRON_BUILD_CONFIG:-}" ]; then
     exit 1
 fi
 
-# Qt modules that are GPL-3 only (no LGPL), left out of COMMERCIAL builds with their PySide modules
-# (QtCharts.pyd, ...) and the Qt plug-ins that link them; genDllVersions.sh doesn't bundle their
-# DLLs. check-commercial-bundle.sh (is_gpl_lib) rejects the same modules. GPL builds keep them.
-QT_GPL_LIBS=( Charts DataVisualization NetworkAuth Designer VirtualKeyboard Quick3D Bodymovin )
 
 
 
@@ -224,16 +220,21 @@ if [ "$NATRON_LICENSE" = "GPL" ]; then
     cp -a "$SDK_HOME/share/poppler" "$location/Resources/"
 fi
 
-# Qt plug-ins, and the DLLs of genDllVersions.sh (all the Qt DLLs among them, for PySide)
+# Qt plug-ins, and the DLLs of genDllVersions.sh (the Qt DLLs of qt-modules.sh among them, for
+# PySide). Only the plug-ins that link no other Qt module (genDllVersions.sh lists the others in
+# QT_LEFT_OUT, e.g. the SQL drivers, #2228, and the plug-ins of the GPL-3.0-only Qt modules).
 cp -a "$SDK_HOME/share/qt${QT_VERSION_MAJOR}/plugins"/* "$location/bin/"
-# Natron uses none of these SQL drivers: no MySQL, PostgreSQL or Firebird client libraries (and
-# licences) in the package (#2228)
-rm "$location/bin/sqldrivers"/{*mysql*,*psql*,*ibase*} || true
-if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
-    # the Qt plug-ins that link the GPL-3-only Qt modules
-    rm -rf "$location/bin/designer" "$location/bin/virtualkeyboard" "$location/bin/assetimporters"
-    rm -f "$location/bin/platforminputcontexts"/*virtualkeyboard*.dll
-fi
+for p in "${QT_LEFT_OUT[@]}"; do
+    case "$p" in
+        PySide*/*) ;; # (removed below)
+        *) rm -f "$location/bin/$p" ;;
+    esac
+done
+# the plug-in directories that are now empty (e.g. sqldrivers, qmltooling)
+for d in "$SDK_HOME/share/qt${QT_VERSION_MAJOR}/plugins"/*/; do
+    rmdir "$location/bin/$(basename "$d")" 2> /dev/null || true
+done
+unset p d
 cp "${NATRON_DLL[@]}" "$location/bin/"
 
 strip_binaries "$location/bin"
@@ -251,12 +252,14 @@ else
 fi
 PYSIDE_PLUGIN_PATH="${TMP_PORTABLE_DIR}/Plugins/PySide${PYSIDE_MAJOR}"
 mv "${TMP_PORTABLE_DIR}/lib/python${PYVER}/site-packages/PySide${PYSIDE_MAJOR}" "${TMP_PORTABLE_DIR}/lib/python${PYVER}/site-packages/shiboken${PYSIDE_MAJOR}" "${TMP_PORTABLE_DIR}/Plugins"
-if [ "$NATRON_LICENSE" = "COMMERCIAL" ]; then
-    # the PySide modules of the GPL-3 Qt modules (QtCharts.pyd, QtCharts.pyi, ...)
-    for qtlib in "${QT_GPL_LIBS[@]}"; do
-        rm -f "${PYSIDE_PLUGIN_PATH}/Qt${qtlib}".*
-    done
-fi
+# Only the PySide modules that link no other Qt module than those of qt-modules.sh: not, e.g., the
+# GPL-3.0-only QtCharts (QT_LEFT_OUT of genDllVersions.sh, with their .pyi)
+for p in "${QT_LEFT_OUT[@]}"; do
+    case "$p" in
+        PySide"${PYSIDE_MAJOR}"/*) rm -f "${PYSIDE_PLUGIN_PATH}/${p#*/}".* ;;
+    esac
+done
+unset p
 
 rm -rf "${TMP_PORTABLE_DIR}/lib/python${PYVER}"/{test,config,config-"${PYVER}"m}
 

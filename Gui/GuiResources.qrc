@@ -26,6 +26,7 @@
         <file alias="LICENSE-ImageMagick.txt">../tools/license/components/LICENSE-ImageMagick.txt</file>
         <file alias="LICENSE-Imath.txt">../tools/license/components/LICENSE-Imath.txt</file>
         <file alias="LICENSE-JasPer.txt">../tools/license/components/LICENSE-JasPer.txt</file>
+        <file alias="LICENSE-JavaScriptCore.txt">../tools/license/components/LICENSE-JavaScriptCore.txt</file>
         <file alias="LICENSE-LERC.txt">../tools/license/components/LICENSE-LERC.txt</file>
         <file alias="LICENSE-LGPL-2.1.txt">../tools/license/components/LICENSE-LGPL-2.1.txt</file>
         <file alias="LICENSE-LGPL-3.0.txt">../tools/license/components/LICENSE-LGPL-3.0.txt</file>

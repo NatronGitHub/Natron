@@ -30,6 +30,8 @@ echo "*** Linux installer..."
 source common.sh
 source manageBuildOptions.sh
 source manageLog.sh
+# shellcheck source=qt-modules.sh
+source qt-modules.sh
 updateBuildOptions
 
 pushd () {
@@ -265,6 +267,13 @@ function checkBundle() {
     echo "* $dir: $elfs ELF files; no system library bundled, every needed library is bundled or a system library, no symbol version newer than $SYSTEM_SYMVER_MAX"
 }
 
+# qtLinkedOK FILE: succeed if the ELF file FILE links only the Qt modules that Natron ships
+# (qt-modules.sh, #2311)
+function qtLinkedOK() {
+    # shellcheck disable=SC2046 # (one library name per word)
+    natron_qt_shipped $(objdump -p "$1" 2>/dev/null | awk '$1 == "NEEDED" {print $2}')
+}
+
 # Print the system libraries (SYSTEM_LIBS_RE) needed by the ELF files in a directory.
 function systemLibsNeeded() {
     local f lib
@@ -393,9 +402,20 @@ cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronIcon256_linux.png" "${TMP_PORTA
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronProjectIcon_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
 cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
 cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
-# Natron uses none of these SQL drivers: no MySQL or PostgreSQL client libraries (and licences)
-# in the package, as on Windows (#2228)
-rm -f "${TMP_PORTABLE_DIR}/bin/sqldrivers"/{*mysql*,*psql*}
+# Only the Qt plug-ins that link no other Qt module than those of qt-modules.sh (#2311): not, e.g.,
+# the SQL drivers (no MySQL or PostgreSQL client libraries and licences in the package, as on
+# Windows, #2228), the EGLFS platform plug-ins or Qt 3D's scene parsers
+for d in "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/*/; do
+    d="${TMP_PORTABLE_DIR}/bin/$(basename "$d")"
+    for p in "$d"/*.so; do
+        if [ -f "$p" ] && { ! natron_qt_plugin_dir_shipped "$d" || ! qtLinkedOK "$p"; }; then
+            echo "* Leaving out the Qt plug-in ${p#"${TMP_PORTABLE_DIR}/bin/"}"
+            rm -f "$p"
+        fi
+    done
+    rmdir "$d" 2>/dev/null || true # (if it is empty now)
+done
+unset d p
 
 # Copy dependencies
 for i in $CORE_DEPENDS; do
@@ -477,6 +497,16 @@ done
 # The PySide2 wheel's own Qt (PySide2/Qt) is not used: the SDK replaced its
 # libraries with links to the SDK's Qt, which is bundled in lib/.
 rm -rf "${TMP_PORTABLE_DIR}/Plugins/PySide2/Qt"
+# Only the PySide modules that link no other Qt module than those of qt-modules.sh (#2311), with
+# their .pyi
+for p in "${TMP_PORTABLE_DIR}/Plugins/PySide2"/Qt*.so; do
+    if [ -f "$p" ] && ! qtLinkedOK "$p"; then
+        m="$(basename "$p")"
+        echo "* Leaving out PySide2.${m%%.*}"
+        rm -f "${TMP_PORTABLE_DIR}/Plugins/PySide2/${m%%.*}".*
+    fi
+done
+unset p m
 
 # Remove unused stuff
 rm -rf "${TMP_PORTABLE_DIR}/lib/python${PYVER}"/{test,config,config-"${PYVER}${PYTHON_ABIFLAGS}"}
@@ -494,8 +524,8 @@ for y in $PYDYNLOAD_DEPENDS; do
     fi
 done
 
-# Copy PySide dependencies
-PYSIDE_DEPENDS=$(sdkDepends $(for p in "${pyside_packages[@]}"; do find "${SDK_HOME}/lib/python${PYVER}/site-packages/$p" -maxdepth 1 -type f -name '*.so*'; done))
+# Copy PySide dependencies (of the shipped PySide modules)
+PYSIDE_DEPENDS=$(sdkDepends $(for p in "${pyside_packages[@]}"; do find "${TMP_PORTABLE_DIR}/Plugins/$p" -maxdepth 1 -type f -name '*.so*'; done))
 for y in $PYSIDE_DEPENDS; do
     dep=$(basename "$y")
     if [ ! -f "${TMP_PORTABLE_DIR}/lib/$dep" ]; then
@@ -662,6 +692,8 @@ bash "$CWD"/gen-natron-doc.sh
 # No system runtime may be bundled, and the binaries must run with the system libraries of
 # the oldest supported distribution (Rocky Linux 9)
 checkBundle "${TMP_PORTABLE_DIR}"
+# only the Qt libraries of qt-modules.sh (#2311)
+natron_qt_check_libs "${TMP_PORTABLE_DIR}/lib"
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
 
