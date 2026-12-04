@@ -40,12 +40,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C2
      - ofxLoadingSequence.rst 3-4.1: call OfxGetNumberOfPlugins, then OfxGetPlugin(i)
      - MUST
-     - HS/ofxhPluginCache.cpp:345-366. A negative count is clamped to 0; NULL or incomplete structs are skipped.
+     - HS/ofxhPluginCache.cpp:362-375. A negative count is clamped to 0; NULL or incomplete structs are skipped.
      - OK
    * - C3
      - ofxLoadingSequence.rst 4.2-4.3, ofxPluginStruct.rst "If a host does not support the given plug-in type, or … version it should simply ignore that plug-in"
      - SHOULD
-     - ``findApiHandler(pluginApi, apiVersion)`` (HS/ofxhPluginCache.cpp:373). Only ``OfxImageEffectPluginAPI`` v1 is accepted (HS/ofxhImageEffectAPI.cpp:317).
+     - ``findApiHandler(pluginApi, apiVersion)`` (HS/ofxhPluginCache.cpp:379). Only ``OfxImageEffectPluginAPI`` v1 is accepted (HS/ofxhImageEffectAPI.cpp:447).
      - OK
    * - C4
      - ofxLoadingSequence.rst 4.5, `ofxCore.h:118-137 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L118-L137>`__ ``setHost``: "The very first function called… \\pre nothing else has been called"
@@ -60,7 +60,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C6
      - `ofxCore.h:60-63 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L60-L63>`__, ofxCoreAPI.rst "If the host does not implement a requested suite, or version… return NULL"
      - SHOULD
-     - Engine/OfxHost.cpp:1193-1201 → HS/ofxhImageEffect.cpp:4798-4912 → HS/ofxhHost.cpp:126-137, which return NULL.
+     - Engine/OfxHost.cpp:1193-1201 → HS/ofxhImageEffect.cpp:5611-5717 → HS/ofxhHost.cpp:126-137, which return NULL.
      - OK
    * - C7
      - ofxHostStruct.rst "host… a property set handle that holds a set of properties which describe the host" (read only, see §8)
@@ -70,7 +70,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C8
      - ofxPluginStruct.rst plug-in versioning: new instances use the greatest major.minor; loading a setup uses the same major with the greatest minor
      - SHOULD
-     - ``confirmPlugin`` keeps one plug-in per (id, major) with the highest minor (HS/ofxhImageEffectAPI.cpp:589-640). New nodes use the highest version; projects use the same major, else the closest higher major (Engine/AppManager.cpp:2315-2400).
+     - ``confirmPlugin`` keeps one plug-in per (id, major) with the highest minor (HS/ofxhImageEffectAPI.cpp:660-711). New nodes use the highest version; projects use the same major, else the closest higher major (Engine/AppManager.cpp:2315-2400).
      - OK
    * - C9
      - `ofxCore.h:174 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L174>`__ kOfxActionLoad \\post "This action will not be called again while the binary containing the plug-in remains loaded"; `ofxCore.h:251 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L251>`__ Unload \\post "No other actions will be called"; `ofxCore.h:212 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L212>`__ Describe "will not be called again, unless it fails"
@@ -80,7 +80,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C10
      - `ofxCore.h:179-183 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L179-L183>`__ Load kOfxStatFailed: "no further actions… Do not create an entry in the host's UI"
      - MUST / SHOULD
-     - On failure, no further actions are sent (HS/ofxhImageEffectAPI.cpp:183-186, 439-442). Describe never runs, so there are no contexts and the plug-in is not registered (Engine/OfxHost.cpp:990).
+     - On failure, no further actions are sent (HS/ofxhImageEffectAPI.cpp:275-278). Describe never runs, so there are no contexts and the plug-in is not registered (Engine/OfxHost.cpp:990).
      - OK
    * - C11
      - `ofxCore.h:183 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L183>`__ the plug-in may return 0 from OfxGetNumberOfPlugins, or kOfxStatFailed from OfxSetHost
@@ -90,22 +90,22 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C12
      - `ofxCore.h:157-160 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L157-L160>`__ Load: handle, inArgs and outArgs "should be set to NULL"; same for Unload (`ofxCore.h:241-242 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L241-L242>`__)
      - MUST
-     - ``mainEntry(kOfxActionLoad, 0, 0, 0)`` and Unload likewise (HS/ofxhImageEffectAPI.cpp:181, 307, 434, 480).
+     - ``mainEntry(kOfxActionLoad, 0, 0, 0)`` and Unload likewise (HS/ofxhImageEffectAPI.cpp:269, 319, 428).
      - OK
    * - C13
      - `ofxCore.h:203-205 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L203-L205>`__ Describe: inArgs and outArgs NULL; handle is the descriptor
      - MUST
-     - HS/ofxhImageEffectAPI.cpp:196, 449.
+     - HS/ofxhImageEffectAPI.cpp:298.
      - OK
    * - C14
      - `ofxCore.h:212-216 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L212-L216>`__ Describe \\post: the descriptor handle is valid until the end of Unload
      - MUST
-     - ``_baseDescriptor`` is deleted after ``unload()`` (HS/ofxhImageEffectAPI.cpp:99-107).
+     - ``_baseDescriptor`` is deleted after ``unload()`` (HS/ofxhImageEffectAPI.cpp:77-86).
      - OK
    * - C15
      - `ofxCore.h:226 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L226>`__ Describe kOfxStatErrMissingHostFeature: "the plugin will be unloaded and ignored"
      - MUST
-     - Unload is sent and the handle dropped (HS/ofxhImageEffectAPI.cpp:200-213, 455-463). The plug-in is not registered (no contexts).
+     - Unload is sent and the handle dropped (HS/ofxhImageEffectAPI.cpp:304-324). The plug-in is not registered (no contexts).
      - OK
    * - C16
      - `ofxCore.h:228 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L228>`__ Describe kOfxStatErrMemory: "may be called again after a memory purge"
@@ -140,7 +140,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C22
      - ofxCoreAPI.rst / ofxStatusCodes.rst: actions return kOfxStatReplyDefault if not trapped
      - (host must accept it)
-     - ReplyDefault is accepted as success for Load, Describe, DescribeInContext and CreateInstance (HS/ofxhImageEffectAPI.cpp:183, 198, 259; HS/ofxhImageEffect.cpp:1173-1176; Engine/OfxImageEffectInstance.cpp:214-232).
+     - ReplyDefault is accepted as success for Load, Describe, DescribeInContext and CreateInstance (HS/ofxhImageEffectAPI.cpp:275, 304, 379; HS/ofxhImageEffect.cpp:1382-1385; Engine/OfxImageEffectInstance.cpp:214-232).
      - OK
 
 2. ofxCore.h: instance actions, ordering and pre/post conditions
@@ -179,12 +179,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A5
      - `ofxCore.h:369-372 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L369-L372>`__ DestroyInstance \\pre "CreateInstance has been called… the instance has not had any of its members destroyed yet"
      - MUST
-     - ``~OfxEffectInstance`` → ``destroyInstanceAction()`` (Engine/OfxEffectInstance.cpp:632-638). This runs before the KnobHolder base destructor (knobs alive) and before HS deletes the clips (HS/ofxhImageEffect.cpp:1029-1045). It is sent only if ``_created`` (HS/ofxhImageEffect.cpp:1181-1199).
+     - ``~OfxEffectInstance`` → ``destroyInstanceAction()`` (Engine/OfxEffectInstance.cpp:632-638). This runs before the KnobHolder base destructor (knobs alive) and before HS deletes the clips (HS/ofxhImageEffect.cpp:1228-1244). It is sent only if ``_created`` (HS/ofxhImageEffect.cpp:1390-1408).
      - OK
    * - A6
      - `ofxCore.h:378-381 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L378-L381>`__ "the host should continue destruction of the instance regardless"
      - SHOULD
-     - ``_created=false`` whatever the status (HS/ofxhImageEffect.cpp:1193-1196).
+     - ``_created=false`` whatever the status (HS/ofxhImageEffect.cpp:1402-1405).
      - OK
    * - A7
      - `ofxCore.h:396-398 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L396-L398>`__ InstanceChanged "All change actions are bracketed by a pair of BeginInstanceChanged and EndInstanceChanged"; `ofxCore.h:429-432 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L429-L432>`__ \\pre Begin called, \\post End will be called; `ofxCore.h:475-481 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L475-L481>`__
@@ -194,7 +194,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A8
      - `ofxCore.h:405-424 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L405-L424>`__ InstanceChanged inArgs: kOfxPropType, kOfxPropName, kOfxPropChangeReason, kOfxPropTime, kOfxImageEffectPropRenderScale
      - MUST
-     - Params: HS/ofxhImageEffect.cpp:1238-1258. Clips: HS/ofxhClip.cpp:669-685 (scale 1,1).
+     - Params: HS/ofxhImageEffect.cpp:1447-1469. Clips: HS/ofxhClip.cpp:636-652 (scale 1,1).
      - OK
    * - A9
      - `ofxCore.h:409-419 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L409-L419>`__ / `ofxCore.h:753-762 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L753-L762>`__ kOfxPropChangeReason values: UserEdited "includes undo/redos, resets and loading values from files or presets"; PluginEdited; Time
@@ -204,12 +204,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A10
      - `ofxCore.h:428-429 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L428-L429>`__ InstanceChanged \\pre CreateInstance has been called
      - MUST
-     - ``!_imp->initialized → return`` (Engine/OfxEffectInstance.cpp:2680). HS skips plug-in edits made during CreateInstance (HS/ofxhImageEffect.cpp:3499-3504).
+     - ``!_imp->initialized → return`` (Engine/OfxEffectInstance.cpp:2680). HS skips plug-in edits made during CreateInstance (HS/ofxhImageEffect.cpp:3824-3829).
      - OK
    * - A11
      - `ofxCore.h:451-481 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L451-L481>`__ Begin/EndInstanceChanged inArgs: kOfxPropChangeReason; \\post "For BeginInstanceChanged, InstanceChanged will be called at least once"
      - MUST
-     - The bracket has the reason of its InstanceChanged actions (``Instance::beginInstanceChangedAction``/``endInstanceChangedAction``, HS/ofxhImageEffect.cpp:1346, 1431). A bracket is only sent around at least one InstanceChanged: a parameter bracket is not opened when ``paramInstanceChangedAction`` would fail without calling the plug-in (unknown parameter, NaN time; Engine/OfxEffectInstance.cpp:3269-3271), and a group's Begin waits for its first InstanceChanged (see A7).
+     - The bracket has the reason of its InstanceChanged actions (``Instance::beginInstanceChangedAction``/``endInstanceChangedAction``, HS/ofxhImageEffect.cpp:1412, 1497). A bracket is only sent around at least one InstanceChanged: a parameter bracket is not opened when ``paramInstanceChangedAction`` would fail without calling the plug-in (unknown parameter, NaN time; Engine/OfxEffectInstance.cpp:3269-3271), and a group's Begin waits for its first InstanceChanged (see A7).
      - OK
    * - A12
      - ofxThreadSafety.rst "Recursive Actions": the host may issue InstanceChanged recursively for a param set inside InstanceChanged
@@ -229,7 +229,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A15
      - `ofxCore.h:297-301 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L297-L301>`__ SyncPrivateData "generally occurs when an effect is about to be saved or copied"; \\post private state can be reconstructed from the params
      - SHOULD
-     - The ``NodeSerialization`` ctor calls ``OfxEffectInstance::syncPrivateDataForSerialization()`` (Engine/NodeSerialization.cpp:66-73; Engine/OfxEffectInstance.cpp:3500-3517), which sends SyncPrivateData directly when it runs on the main thread, so a save or a copy syncs before the node is serialized. In another thread it does nothing: the **autosave** timer (main thread) calls ``Project::syncOpenFXPrivateData()`` on every active OpenFX node before it starts the autosave thread (``Project::onAutoSaveTimerTriggered``, Engine/Project.cpp:1676-1720). The sync is skipped while a dialog is shown (Sapphire plug-ins deadlock otherwise), but the autosave also waits until no dialog is shown. ``kOfxPropParamSetNeedsSyncing`` is honoured (HS/ofxhImageEffect.cpp:1467-1480). Tests ``OfxSyncPrivateDataTest.*``.
+     - The ``NodeSerialization`` ctor calls ``OfxEffectInstance::syncPrivateDataForSerialization()`` (Engine/NodeSerialization.cpp:66-73; Engine/OfxEffectInstance.cpp:3500-3517), which sends SyncPrivateData directly when it runs on the main thread, so a save or a copy syncs before the node is serialized. In another thread it does nothing: the **autosave** timer (main thread) calls ``Project::syncOpenFXPrivateData()`` on every active OpenFX node before it starts the autosave thread (``Project::onAutoSaveTimerTriggered``, Engine/Project.cpp:1676-1720). The sync is skipped while a dialog is shown (Sapphire plug-ins deadlock otherwise), but the autosave also waits until no dialog is shown. ``kOfxPropParamSetNeedsSyncing`` is honoured (HS/ofxhImageEffect.cpp:1533-1546). Tests ``OfxSyncPrivateDataTest.*``.
      - OK
    * - A16
      - `ofxCore.h:496-519 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L496-L519>`__ BeginInstanceEdit "called when an instance is *first* actively edited by a user, ie: an interface is open"; \\post "EndInstanceEdit will be called when the last editor is closed"
@@ -268,17 +268,17 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - P2
      - `ofxCore.h:648-661 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L648-L661>`__ kOfxPropType valid values incl. kOfxTypeImageEffectHost, kOfxTypeImageEffectInstance, kOfxTypeParameterInstance (`ofxImageEffect.h:80-81 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L80-L81>`__, `ofxParam.h:20-21 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L20-L21>`__)
      - DEFAULT
-     - Host: kOfxTypeImageEffectHost (HS/ofxhHost.cpp:101). Effect **instances** copy the descriptor set, then set kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:873). Param **instances** copy the descriptor set (HS/ofxhParam.cpp:865-867) and keep kOfxTypeParameter (HS/ofxhParam.cpp:313): nothing sets kOfxTypeParameterInstance (grep in HS and Engine).
+     - Host: kOfxTypeImageEffectHost (HS/ofxhHost.cpp:101). Effect **instances** copy the descriptor set, then set kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:933). Param **instances** copy the descriptor set (HS/ofxhParam.cpp:886-888) and keep kOfxTypeParameter (HS/ofxhParam.cpp:334): nothing sets kOfxTypeParameterInstance (grep in HS and Engine).
      - PARTIAL (parameter instances)
    * - P3
      - `ofxCore.h:625-636 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L625-L636>`__ kOfxPluginPropFilePath, effect descriptor (read only): bundle path
      - MUST
-     - ``getBundlePath()`` (HS/ofxhImageEffect.cpp:525, 533, 541), read only (HS/ofxhImageEffect.cpp:109).
+     - ``getBundlePath()`` (HS/ofxhImageEffect.cpp:527, 537, 547), read only (HS/ofxhImageEffect.cpp:120).
      - OK
    * - P4
      - `ofxCore.h:638-646 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L638-L646>`__ kOfxPropInstanceData, Default NULL, "unique to each plug-in instance, so two instances … do not share the same data pointer"
      - DEFAULT / MUST
-     - Main instances start at NULL. A :term:`render clone` is copy-constructed, and HostSupport's ``Instance(const Instance&)`` sets the pointer to NULL (HS/ofxhImageEffect.cpp:933-936), so the clone's CreateInstance sees NULL (test ``OfxRenderClone.DestroyedBeforeMainInstance``).
+     - Main instances start at NULL. A :term:`render clone` is copy-constructed, and HostSupport's ``Instance(const Instance&)`` sets the pointer to NULL (HS/ofxhImageEffect.cpp:993-996), so the clone's CreateInstance sees NULL (test ``OfxRenderClone.DestroyedBeforeMainInstance``).
      - OK
    * - P5
      - `ofxCore.h:663-670 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L663-L670>`__ kOfxPropName (host): "globally unique name of the application" (`ofxPropertiesByObject.rst:19-20 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPropertiesByObject.rst?plain=1#L19-L20>`__)
@@ -303,7 +303,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - P9
      - `ofxCore.h:766-774 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L766-L774>`__ kOfxPropEffectInstance on interacts
      - MUST
-     - HS/ofxhInteract.cpp:117, 181 (interact area).
+     - HS/ofxhInteract.cpp:101, 166 (interact area).
      - OK
    * - P10
      - ofxStatusCodes.rst / `ofxCore.h:880-946 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L880-L946>`__ status code values
@@ -327,17 +327,17 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - R1
      - `ofxProperty.h:31-36 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProperty.h#L31-L36>`__ (all setters) returns OK / ErrBadHandle / ErrUnknown / ErrBadIndex / ErrValue
      - MUST
-     - ``propSet``/``propSetN`` (HS/ofxhPropertySuite.cpp:844-940): NULL or bad magic → BadHandle; unknown name or **type mismatch** → ErrUnknown; index < 0 or past a fixed dimension → BadIndex; read-only → ErrValue (when enforced).
+     - ``propSet``/``propSetN`` (HS/ofxhPropertySuite.cpp:948-1058): NULL or bad magic → BadHandle; unknown name or **type mismatch** → ErrUnknown; index < 0 or past a fixed dimension → BadIndex; read-only → ErrValue (when enforced).
      - OK
    * - R2
      - (setters) a property marked "read only" (for plug-ins) cannot be set
      - MUST
-     - ``refusePluginWrite`` (HS/ofxhPropertySuite.cpp:231-252). Natron selects ``ePluginReadOnlyWarn`` (Engine/OfxHost.cpp:235): every plug-in write to a read-only property **succeeds**, with a one-time warning. This is deliberate, for old third-party plug-ins that wrote read-only properties when HostSupport did not refuse it.
+     - ``refusePluginWrite`` (HS/ofxhPropertySuite.cpp:213-244). Natron selects ``ePluginReadOnlyWarn`` (Engine/OfxHost.cpp:235): every plug-in write to a read-only property **succeeds**, with a one-time warning. This is deliberate, for old third-party plug-ins that wrote read-only properties when HostSupport did not refuse it.
      - PARTIAL (deliberate, won't fix)
    * - R3
      - propSetN: "count number of values we are setting (ie: indices 0..count-1)"
      - MUST
-     - A fixed dimension rejects count > dim. A variable dimension is resized to exactly ``count`` (HS/ofxhPropertySuite.cpp:430-451).
+     - A fixed dimension rejects count > dim. A variable dimension is resized to exactly ``count`` (HS/ofxhPropertySuite.cpp:370-390).
      - OK
    * - R4
      - `ofxProperty.h:154-276 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProperty.h#L154-L276>`__ getters: OK / BadHandle / Unknown / BadIndex
@@ -347,7 +347,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - R5
      - `ofxProperty.h:278-288 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProperty.h#L278-L288>`__ propReset "Resets all dimensions of a property to its default value"; returns OK / BadHandle / Unknown
      - MUST
-     - HS/ofxhPropertySuite.cpp:1033-1074, 474-498: a fixed dimension goes back to the default and a variable one to empty (its default), or the reset goes through the get-hook. It also returns ErrValue for read-only properties (not in the listed codes, but consistent with the setters).
+     - HS/ofxhPropertySuite.cpp:1151-1195, 408-433: a fixed dimension goes back to the default and a variable one to empty (its default), or the reset goes through the get-hook. It also returns ErrValue for read-only properties (not in the listed codes, but consistent with the setters).
      - OK
    * - R6
      - `ofxProperty.h:290-301 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProperty.h#L290-L301>`__ propGetDimension: OK / BadHandle / Unknown
@@ -474,12 +474,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G1
      - `ofxMessage.h:93-95 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L93-L95>`__ "a host can return this struct for both V1 and V2"
      - MAY
-     - One V2 struct for both (HS/ofxhImageEffect.cpp:4809-4815, 4365-4369).
+     - One V2 struct for both (HS/ofxhImageEffect.cpp:5622-5628, 4746-4750).
      - OK
    * - G2
      - `ofxMessage.h:68 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L68>`__, `ofxMessage.h:100 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L100>`__ message handle "effect handle (descriptor or instance)… may be NULL"
      - MUST
-     - ``messageHandleToInstance`` checks the magic and falls back to the host for NULL or a descriptor (HS/ofxhImageEffect.cpp:4289-4325).
+     - ``messageHandleToInstance`` checks the magic and falls back to the host for NULL or a descriptor (HS/ofxhImageEffect.cpp:4670-4706).
      - OK
    * - G3
      - `ofxMessage.h:74-78 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L74-L78>`__, `ofxMessage.h:106-110 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L106-L110>`__ message returns "kOfxStatOK - if the message was successfully posted"
@@ -499,7 +499,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G6
      - `ofxMessage.h:118-137 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L118-L137>`__ setPersistentMessage: handle "may NOT be null"; ErrBadHandle "the handle was rubbish"; error/warning "associated error states should be flagged"
      - MUST / SHOULD
-     - A NULL or bad handle gives BadHandle (HS/ofxhImageEffect.cpp:4327-4347). Error, Warning and Message are set on the node and shown on it (Engine/OfxImageEffectInstance.cpp:256-278). Other types are silently ignored but return OK.
+     - A NULL or bad handle gives BadHandle (HS/ofxhImageEffect.cpp:4708-4728). Error, Warning and Message are set on the node and shown on it (Engine/OfxImageEffectInstance.cpp:256-278). Other types are silently ignored but return OK.
      - OK
    * - G7
      - `ofxMessage.h:134 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L134>`__ "Persistent messages are associated with an effect handle until explicitly cleared by an effect"
@@ -509,7 +509,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G8
      - `ofxMessage.h:145-157 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMessage.h#L145-L157>`__ clearPersistentMessage: OK / ErrBadHandle; "Clearing a message will clear any associated error state"
      - MUST
-     - HS/ofxhImageEffect.cpp:4349-4362 → Engine/OfxImageEffectInstance.cpp:280-290.
+     - HS/ofxhImageEffect.cpp:4730-4743 → Engine/OfxImageEffectInstance.cpp:280-290.
      - OK
 
 8. ofxPropertiesByObject.rst: host descriptor (core items; image-effect host properties belong to the image-effect area)
@@ -528,7 +528,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - H1
      - `ofxPropertiesByObject.rst:15-26 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxPropertiesByObject.rst?plain=1#L15-L26>`__ and `ofxCore.h:675 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L675>`__, 688: kOfxPropAPIVersion, kOfxPropType, kOfxPropName, kOfxPropLabel, kOfxPropVersion and kOfxPropVersionLabel are **(read only)** on the host
      - MUST
-     - The base ``hostStuffs`` declares all six read-only for plug-ins (HS/ofxhHost.cpp:99-108), and so are the image-effect host properties. The private ``sf.openfx.net.OfxHostSupportHostPointer``, which ``fetchSuite`` dereferences, can never be written or reset by a plug-in, whatever the policy (``refusePluginWrite``, HS/ofxhPropertySuite.cpp:213-245). But Natron selects ``ePluginReadOnlyWarn`` (Engine/OfxHost.cpp:235, see R2): a plug-in write to one of the six succeeds, with a one-time warning, so one plug-in can rename the host for the others. Test ``OfxHostProperties.HostPropertiesReadOnly``.
+     - The base ``hostStuffs`` declares all six read-only for plug-ins (HS/ofxhHost.cpp:99-108), and so are the image-effect host properties. The private ``sf.openfx.net.OfxHostSupportHostPointer``, which ``fetchSuite`` dereferences, can never be written or reset by a plug-in, whatever the policy (``refusePluginWrite``, HS/ofxhPropertySuite.cpp:213-244). But Natron selects ``ePluginReadOnlyWarn`` (Engine/OfxHost.cpp:235, see R2): a plug-in write to one of the six succeeds, with a one-time warning, so one plug-in can rename the host for the others. Test ``OfxHostProperties.HostPropertiesReadOnly``.
      - PARTIAL (deliberate, see R2: read-only is only warned about)
    * - H2
      - kOfxPropType = kOfxTypeImageEffectHost
@@ -562,12 +562,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - S1
      - V1 and V2 both provided (best practice: plug-in tries 2 then 1)
      - MAY
-     - HS/ofxhImageEffect.cpp:4837-4844.
+     - HS/ofxhImageEffect.cpp:5650-5657.
      - OK
    * - S2
      - `ofxProgress.h:46-57 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L46-L57>`__ progressStart: effectInstance "cannot be NULL"; ErrBadHandle "effectInstance was invalid"; OK or Failed
      - MUST
-     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp:4722-4757) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp:4713-4720): a NULL or descriptor handle gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. ``ImageEffect::Base`` has no magic number, so another non-NULL pointer is undefined behaviour. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h:326-335).
+     - ``ProgressStartV1`` and ``ProgressStart`` (HS/ofxhImageEffect.cpp:4826-4861) map the handle with ``effectHandleToInstance()`` (HS/ofxhImageEffect.cpp:4817-4824): a NULL or descriptor handle gives kOfxStatErrBadHandle, and an exception kOfxStatFailed. ``ImageEffect::Base`` has no magic number, so another non-NULL pointer is undefined behaviour. In background mode the start is a no-op, and the suite returns OK (Engine/AppInstance.h:326-335).
      - OK (other pointers: see the Problems list)
    * - S3
      - `ofxProgress.h:17-27 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L17-L27>`__ (API 1.4) "expected that it can be raised in a modal manner and have a 'cancel' button when invoked in instanceChanged… kOfxStatReplyNo should be returned… when the user presses cancel"
@@ -577,7 +577,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - S4
      - `ofxProgress.h:65-70 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L65-L70>`__ progressUpdate: OK, ReplyNo (abort), or ErrBadHandle "the progress handle was invalid"
      - MUST
-     - Without a started progress, ``OfxImageEffectInstance::progressUpdate()`` (Engine/OfxImageEffectInstance.cpp:1319-1332) throws kOfxStatErrBadHandle, which the HostSupport ``ProgressUpdate`` (HS/ofxhImageEffect.cpp:4784-4801) returns, as it does for a NULL or descriptor handle. With a started progress, a cancelled task gives kOfxStatReplyNo (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584), and background mode always gives OK. ``progressEnd`` without ``progressStart`` returns kOfxStatOK, where the spec allows kOfxStatErrBadHandle.
+     - Without a started progress, ``OfxImageEffectInstance::progressUpdate()`` (Engine/OfxImageEffectInstance.cpp:1319-1332) throws kOfxStatErrBadHandle, which the HostSupport ``ProgressUpdate`` (HS/ofxhImageEffect.cpp:4888-4905) returns, as it does for a NULL or descriptor handle. With a started progress, a cancelled task gives kOfxStatReplyNo (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584), and background mode always gives OK. ``progressEnd`` without ``progressStart`` returns kOfxStatOK, where the spec allows kOfxStatErrBadHandle.
      - OK
    * - S5
      - `ofxProgress.h:51 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L51>`__ / `ofxProgress.h:110 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxProgress.h#L110>`__ progressStart \\pre "no currently ongoing progress display for this instance"
@@ -621,7 +621,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - L4
      - ErrBadHandle "the effect handle was invalid"
      - MUST
-     - ``TimeLineGetTime``, ``TimeLineGotoTime`` and ``TimeLineGetBounds`` (HS/ofxhImageEffect.cpp:4822-4875) map the handle with ``effectHandleToInstance()``: a NULL or descriptor handle, or a NULL return pointer, gives kOfxStatErrBadHandle. Another non-NULL pointer is undefined behaviour (no magic number, see S2).
+     - ``TimeLineGetTime``, ``TimeLineGotoTime`` and ``TimeLineGetBounds`` (HS/ofxhImageEffect.cpp:4926-4979) map the handle with ``effectHandleToInstance()``: a NULL or descriptor handle, or a NULL return pointer, gives kOfxStatErrBadHandle. Another non-NULL pointer is undefined behaviour (no magic number, see S2).
      - OK (other pointers: see S2)
 
 11. ofxDialog.h: OfxDialogSuiteV1
@@ -640,7 +640,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - D1
      - `ofxDialog.h:45-66 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L45-L66>`__ OfxDialogSuiteV1 {RequestDialog(user_data), NotifyRedrawPending()}, an optional suite
      - MAY
-     - ``OFX_SUPPORTS_DIALOG`` is on, but ``OFX_SUPPORTS_DIALOG_V1`` is not (CMakeLists.txt:537), so ``fetchSuite(kOfxDialogSuite,1)`` returns NULL (HS/ofxhImageEffect.cpp:4816-4828). Only a fork-specific **V2** (instance and inArgs arguments, NatronGitHub/openfx include/ofxDialog.h) is returned, under the unprefixed standard suite name. Returning NULL is allowed.
+     - ``OFX_SUPPORTS_DIALOG`` is on, but ``OFX_SUPPORTS_DIALOG_V1`` is not (CMakeLists.txt:537), so ``fetchSuite(kOfxDialogSuite,1)`` returns NULL (HS/ofxhImageEffect.cpp:5629-5641). Only a fork-specific **V2** (instance and inArgs arguments, NatronGitHub/openfx include/ofxDialog.h) is returned, under the unprefixed standard suite name. Returning NULL is allowed.
      - N/A (not provided). The V2 name could collide with a future standard V2.
    * - D2
      - `ofxDialog.h:33-42 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDialog.h#L33-L42>`__ kOfxActionDialog "runs in the host's UI thread… host will not send any other messages asynchronous to this one"
@@ -690,7 +690,7 @@ Wrong results or behaviour visible to plug-ins
 
 1. **C17: DescribeInContext is not called for each mutually supported context.** A Natron node has one context: ``OfxHost::getPluginContextAndDescribe`` (Engine/OfxHost.cpp:792-825) describes the supported contexts by order of preference until one succeeds, and never describes the contexts after it (after a failed Reader or Writer context, no other context is tried). A plug-in with no context that Natron supports is not loaded (Engine/OfxHost.cpp:1115-1129). Natron uses the Reader, Writer, Paint and Tracker contexts without advertising them; Reader and Writer are not advertised because of Furnace (Engine/OfxHost.cpp:342-344).
 
-2. **P2: kOfxPropType is wrong on parameter instances.** They report kOfxTypeParameter, copied from the descriptor (HS/ofxhParam.cpp:313, 865-867), instead of kOfxTypeParameterInstance. Effect instances report kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:873). (Also relevant to the params area.)
+2. **P2: kOfxPropType is wrong on parameter instances.** They report kOfxTypeParameter, copied from the descriptor (HS/ofxhParam.cpp:334, 886-888), instead of kOfxTypeParameterInstance. Effect instances report kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:933). (Also relevant to the params area.)
 
 3. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
 
@@ -703,7 +703,7 @@ Spec-only
 
 6. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
 
-7. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4713-4720): such a pointer is undefined behaviour (see S2).
+7. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
 
 8. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
 
