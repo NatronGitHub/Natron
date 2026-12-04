@@ -186,6 +186,9 @@ For convenience the following variables have been declared to Python when execut
 
     * The **app** variable will be set so it points to the correct :ref:`application instance<App>`.
 
+The expressions of the parameters of the project settings have the same variables, except **thisNode**:
+**thisParam** is the project parameter, and **thisGroup** and **thisApp** are the application instance.
+
 To reference the value of another parameter use the :func:`get()<>` function which retrieves the value
 of the parameter at the frame of the render during a render, and at the current frame of the timeline
 otherwise. If the parameter is multi-dimensional, you need to use

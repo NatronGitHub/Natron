@@ -2622,11 +2622,20 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
     } else {
         ss << tabStr << "thisGroup = " << appID << "\n";
     }
+    bool hasThisParam = false;
     if (effect) {
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
         ss << tabStr << "thisParam = thisNode." << name << "\n";
+        hasThisParam = true;
+    } else if ( dynamic_cast<Project*>(holder) ) {
+        // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
+        // e.g. for curve(frame, 0) in what Ctrl+Shift+drag writes (KnobI::getLinkExpression())
+        ss << tabStr << "thisParam = " << appID << ".getProjectParam(\"" << name << "\")\n";
+        hasThisParam = true;
+    }
+    if (hasThisParam) {
         ///Now define the variables in the scope
         ss << tabStr << "random = thisParam.random\n";
         ss << tabStr << "randomInt = thisParam.randomInt\n";
@@ -3057,16 +3066,13 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     if (!holder) {
         return;
     }
-    EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
-    if (!isEffect) {
-        return;
-    }
-
-    isEffect->beginChanges();
+    // any holder: also a parameter of the project settings, whose expression may name a node (thisApp.Blur1)
     std::string hasExpr = getExpression(dimension);
     if ( hasExpr.empty() ) {
         return;
     }
+
+    holder->beginChanges();
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
@@ -3077,7 +3083,7 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     } catch (...) {
     }
 
-    isEffect->endChanges(true);
+    holder->endChanges(true);
 }
 
 bool
