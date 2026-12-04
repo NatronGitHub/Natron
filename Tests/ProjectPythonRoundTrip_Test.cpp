@@ -48,6 +48,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/PyNode.h"
 #include "Engine/PyParameter.h"
@@ -763,6 +764,47 @@ TEST(ProjectPythonRoundTrip, MaskChannelIsKept)
         EXPECT_EQ( red, channel->getActiveEntry().id );
         EXPECT_TRUE( channel->hasModificationsForSerialization() );
         channel.reset();
+    }
+}
+
+// The order of the pages of a PyPlug instance, which its PyPlug creates in its own order: the .ntp restores the saved
+// order, and a Python project wrote it for every node but PyPlug instances (#2018)
+TEST(ProjectPythonRoundTrip, PyPlugPageOrderIsKept)
+{
+    const char* const pyPlugID = "net.natron.test.BundlePyPlug"; // Tests/data/ofx-bundle-pyplugs
+    Plugin* plugin = 0;
+    try {
+        plugin = appPTR->getPluginBinary(QString::fromUtf8(pyPlugID), -1, -1, false);
+    } catch (...) {
+    }
+    if (!plugin) {
+        NatronTest::skip("the PyPlug of the test plug-in bundle (NatronTestPlugin.ofx.bundle) was not loaded");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr pyPlug = NatronTest::createNode(pyPlugID);
+        ASSERT_TRUE(pyPlug);
+        std::list<std::string> pages = pyPlug->getPagesOrder();
+        ASSERT_GT(pages.size(), 1u);
+        pages.reverse();
+        pyPlug->setPagesOrder(pages);
+        ASSERT_EQ( pages, pyPlug->getPagesOrder() );
+        const std::string name = pyPlug->getScriptName();
+        pyPlug.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        pyPlug = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE(pyPlug);
+        EXPECT_EQ( pages, pyPlug->getPagesOrder() );
+        pyPlug.reset();
     }
 }
 
