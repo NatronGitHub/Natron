@@ -7,6 +7,8 @@
   (RotoContext::refreshRotoPaintTree(), issue #2390).
 - "Pressure alters opacity" makes a hard brush (hardness 1) lighter where the pressure is low, as it does a soft
   one (issue #2391).
+- Roto.createStroke() of a Sharpen stroke, which RotoPaint can't render yet (#1909), raises NotImplementedError
+  instead of aborting (issue #2392).
 
 Skipped when openfx-misc's Roto, Merge and Constant, or openfx-io's WriteOIIO, are not installed, or without OCIO.
 """
@@ -112,6 +114,16 @@ def check_pressure_opacity(app, outdir):
     check(near(got, want, 2. / 255), "pressure 0.25 gave %r, expected %r" % (got, want))
 
 
+def check_sharpen(app):
+    """createStroke(Sharpen) raises NotImplementedError."""
+    roto = app.createNode("fr.inria.built-in.RotoPaint").getRotoContext()
+    try:
+        roto.createStroke(STROKE.eRotoStrokeTypeSharpen)
+    except NotImplementedError:
+        return
+    raise AssertionError("createStroke(Sharpen) did not raise NotImplementedError")
+
+
 def main(app):
     """Checks each behaviour of the module docstring."""
     natronheadless.require_plugins(*PLUGINS)
@@ -119,6 +131,7 @@ def main(app):
         check_stroke_parameters(app, outdir)
         check_operator(app, outdir)
         check_pressure_opacity(app, outdir)
+    check_sharpen(app)
 
 
 natronheadless.run(main)

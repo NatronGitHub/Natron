@@ -130,7 +130,8 @@ Creates a new paint stroke of a RotoPaint node, with the brush *type* (e.g.
 of the base layer). It has no line yet: add them with
 :meth:`StrokeItem.addStroke()<NatronEngine.StrokeItem.addStroke>`. As for
 :meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is not selected, and it returns
-None, and prints why, if a plug-in that renders the stroke is not installed. E.g.::
+None, and prints why, if a plug-in that renders the stroke is not installed. It raises
+:class:`NotImplementedError` for ``eRotoStrokeTypeSharpen``, which RotoPaint does not render yet. E.g.::
 
     stroke = app1.RotoPaint1.getRotoContext().createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)
     stroke.addStroke([(100, 100, 1, 0), (150, 120, 0.8, 0.05), (200, 160, 0.5, 0.1)])
