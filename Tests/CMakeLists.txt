@@ -98,6 +98,7 @@ set(Tests_SOURCES
     OfxPluginScan_Test.cpp
     OfxProjectLoad_Test.cpp
     OfxQuestion_Test.cpp
+    OfxRegionsOfInterest_Test.cpp
     OfxRenderClone_Test.cpp
     OfxRenderLock_Test.cpp
     OfxSequenceRenderArgs_Test.cpp

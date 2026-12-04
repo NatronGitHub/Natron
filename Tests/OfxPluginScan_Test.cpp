@@ -44,6 +44,11 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 
+#if defined(Q_OS_WIN)
+#include <stdlib.h> // _wputenv_s
+#include <windows.h> // GetEnvironmentVariableW
+#endif
+
 #include <ofxhPluginCache.h>
 
 #include "OfxTestPlugin.h"
@@ -93,7 +98,8 @@ TEST(OfxPluginScan, IgnoresTheStandardLocations)
 #else
     const QRegularExpression separators( QString::fromUtf8("[:;]") );
 #endif
-    const QStringList envPaths = QString::fromLocal8Bit( qgetenv("OFX_PLUGIN_PATH") ).split(separators);
+    // qEnvironmentVariable() reads it in UTF-16 on Windows, as HostSupport does
+    const QStringList envPaths = qEnvironmentVariable("OFX_PLUGIN_PATH").split(separators);
     const std::list<std::string>& paths = OFX::Host::PluginCache::getPluginCache()->getPluginPath();
 
     EXPECT_FALSE( paths.empty() );
@@ -115,3 +121,30 @@ TEST(OfxPluginScan, IgnoresTheStandardLocations)
         }
     }
 }
+
+#if defined(Q_OS_WIN)
+// On Windows, HostSupport reads OFX_PLUGIN_PATH in UTF-16 and gives its directories in UTF-8, like the
+// other plug-in paths: the narrow getenv() gave them in the ANSI code page, so a directory with a non-ASCII
+// name was not found (https://github.com/NatronGitHub/openfx/pull/484). The name has characters inside and
+// outside the usual ANSI code pages.
+TEST(OfxPluginScan, NonAsciiPluginPathIsUtf8)
+{
+    const wchar_t* const name = L"OFX_PLUGIN_PATH";
+    std::wstring saved;
+    const DWORD size = GetEnvironmentVariableW(name, NULL, 0);
+    if (size > 0) {
+        saved.resize(size);
+        saved.resize( GetEnvironmentVariableW(name, &saved[0], size) );
+    }
+    // C:\Natron\é日本 (_wputenv_s also sets the process environment that GetEnvironmentVariableW reads)
+    ASSERT_EQ( 0, _wputenv_s(name, L"C:\\Natron\\\u00e9\u65e5\u672c") );
+    std::list<std::string> paths;
+    {
+        OFX::Host::PluginCache cache; // reads OFX_PLUGIN_PATH (the standard locations are off in the Tests)
+        paths = cache.getPluginPath();
+    }
+    EXPECT_EQ( 0, _wputenv_s( name, saved.c_str() ) ); // an empty value removes the variable
+    ASSERT_FALSE( paths.empty() );
+    EXPECT_EQ( std::string("C:\\Natron\\\xc3\xa9\xe6\x97\xa5\xe6\x9c\xac"), paths.front() );
+}
+#endif
