@@ -1495,7 +1495,7 @@ Knob<T>::setValues(const T& value0,
     ret = setValue(value2, view, 2, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     unblockValueChanges();
-    setValue(value3, view, 3, reason, &newKey, hasChanged);
+    ret = setValue(value3, view, 3, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
     endChanges();
