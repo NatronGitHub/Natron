@@ -1634,12 +1634,9 @@ MakeEllipseUndoCommand::redo()
         bottom->getPositionAtTime(true, _time, ViewIdx(0), &btmX, &btmY);
         left->getPositionAtTime(true, _time, ViewIdx(0), &leftX, &leftY);
 
-        // The bezier control points should be:
-        // P_0 = (0,1), P_1 = (c,1), P_2 = (1,c), P_3 = (1,0)
-        // with c = 0.551915024494
-        // See http://spencermortensen.com/articles/bezier-circle/
-
-        const double c = 0.551915024494;
+        // The bezier control points of a quarter of the unit circle: P_0 = (0,1), P_1 = (c,1), P_2 = (1,c), P_3 = (1,0)
+        // (the same as RotoContext::makeEllipse())
+        const double c = kRotoEllipseTangentRatio;
         // top
         _curve->setLeftBezierPoint(0, _time,  topX + (leftX  - topX) * c, topY);
         _curve->setRightBezierPoint(0, _time, topX + (rightX - topX) * c, topY);
