@@ -98,6 +98,8 @@ typedef OfxRangeD RangeD;
 // 6: viewer tiles that the image only partly covered kept stale pixels before #2143
 #define NATRON_CACHE_VERSION 6
 #define kNatronCacheVersionSettingsKey "NatronCacheVersionSettingsKey"
+// The cache version of a disk cache folder that is not the default one (see AppManager::exchangeCacheVersionInFolder())
+#define kNatronCacheVersionFileName "NatronCacheVersion.txt"
 
 
 #define kNodeGraphObjectName "nodeGraph"

@@ -1412,7 +1412,8 @@ Settings::initializeKnobsCaching()
     QString diskCacheTt( tr("WARNING: Changing this parameter requires a restart of the application. \n"
                             "This points to the location where %1 on-disk caches will be. "
                             "This variable should point to your fastest disk. This parameter can be "
-                            "overridden by the value of the environment variable %2.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) ) );
+                            "overridden by the value of the environment variable %2, and by the --cache-dir "
+                            "command-line option.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) ) );
 
     QString diskCacheTt2( tr("If the parameter is left empty or the location set is invalid, "
                              "the default location will be used. The default location is: %1").arg(defaultLocation) );
@@ -2390,7 +2391,8 @@ Settings::onKnobValueChanged(KnobI* k,
         }
         setCachingLabels();
     } else if ( k == _diskCachePath.get() ) {
-        // The environment variable, if set, takes precedence over the preference (#1265): don't overwrite it
+        // --cache-dir, then the environment variable, take precedence over the preference (#1265, #2276, see
+        // AppManager::chooseDiskCacheLocation()): don't overwrite them
         appPTR->refreshDiskCacheLocation();
     } else if ( k == _wipeDiskCache.get() ) {
         if ( !appPTR->wipeAndCreateDiskCacheStructure() ) {

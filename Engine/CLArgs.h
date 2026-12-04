@@ -121,6 +121,9 @@ public:
 
     bool isOpenFXCacheClearRequestedOnLaunch() const;
 
+    /// --cache-dir: the folder of the disk caches (absolute), or empty (#2276)
+    const QString& getCacheDir() const;
+
     /*
      * @brief Has a Natron project or Python script been passed to the command line ?
      */

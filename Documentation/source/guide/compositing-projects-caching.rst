@@ -141,9 +141,10 @@ The cache settings are in **Edit > Preferences > Caching**:
    The folder where the playback cache and the DiskCache nodes store their
    files. Choose your fastest disk. The ``NATRON_DISK_CACHE_PATH``
    environment variable, if it is set, takes precedence over this field (see
-   :doc:`../_environment`). When neither is set, a default folder is used
-   (its path is shown in the tooltip of the parameter). Changing this setting
-   requires restarting Natron.
+   :doc:`../_environment`), and the ``--cache-dir`` command-line option over
+   both (see :doc:`../devel/commandline`). When none of them is set, a
+   default folder is used (its path is shown in the tooltip of the
+   parameter). Changing this setting requires restarting Natron.
 
    All the Natron processes that use the same folder (for example Natron and
    a background render) share the caches. A Natron that starts while another

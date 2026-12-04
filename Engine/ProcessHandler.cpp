@@ -49,6 +49,26 @@
 
 NATRON_NAMESPACE_ENTER
 
+QStringList
+ProcessHandler::processArguments(const std::string& writerScriptName,
+                                 const QString& ipcPipe,
+                                 const QString& projectPath)
+{
+    QStringList args;
+
+    args << QString::fromUtf8("-b") << QString::fromUtf8("-w") << QString::fromUtf8( writerScriptName.c_str() );
+    args << QString::fromUtf8("--IPCpipe") << ipcPipe;
+    // the render uses the disk caches of this process, wherever they come from (--cache-dir, NATRON_DISK_CACHE_PATH,
+    // the "Disk cache path" preference, which the render may read with another value, or the default folder) (#2276)
+    args << QString::fromUtf8("--cache-dir") << appPTR->getDiskCacheLocation();
+    // the project saved for this render has the nodes that this session loaded as placeholders (#2134): load them as
+    // placeholders too, so that the nodes that don't need them still render
+    args << QString::fromUtf8("--missing-plugins") << QString::fromUtf8("placeholder");
+    args << projectPath;
+
+    return args;
+}
+
 ProcessHandler::ProcessHandler(const QString & projectPath,
                                OutputEffectInstance* writer)
     : _process(new QProcess)
@@ -96,12 +116,7 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
     _ipcServer->listen(tmpFileName);
 
 
-    _processArgs << QString::fromUtf8("-b") << QString::fromUtf8("-w") << QString::fromUtf8( _writerScriptName.c_str() );
-    _processArgs << QString::fromUtf8("--IPCpipe") <<  tmpFileName;
-    // the project saved for this render has the nodes that this session loaded as placeholders (#2134): load them as
-    // placeholders too, so that the nodes that don't need them still render
-    _processArgs << QString::fromUtf8("--missing-plugins") << QString::fromUtf8("placeholder");
-    _processArgs << projectPath;
+    _processArgs = processArguments(_writerScriptName, tmpFileName, projectPath);
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );

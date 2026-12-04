@@ -166,6 +166,21 @@ General options
 
    Clear the OpenFX plug-ins cache on startup, so that all OpenFX plug-ins are loaded again.
 
+.. option:: --cache-dir <folder>
+
+   Put the disk caches (the cached images and the OpenFX plug-ins cache) in *folder*, which is
+   created if needed. This is the command-line form of the ``NATRON_DISK_CACHE_PATH`` environment
+   variable, and it takes precedence over it, which takes precedence over the *Disk cache path*
+   preference. The cache version of the default folder is in the preferences, which the installed
+   Natron versions share; the cache version of any other folder is kept in a file of that folder
+   (``NatronCacheVersion.txt``), so that the caches of a folder are cleared only when the version
+   that last used *that folder* was different. The file is written at the first start that uses the
+   folder; a folder without it (e.g. used by an earlier version) keeps its caches, whose files are
+   checked against their own version when they are restored. Natron does not start if the folder of
+   ``--cache-dir`` can't be created. Tests and scripts give a folder of their own with
+   :option:`--no-settings` and ``--cache-dir``, so that they never make an installed Natron clear
+   its disk caches.
+
 .. option:: --export-docs <directory>
 
    Write the reStructuredText documentation of the loaded nodes and of the preferences to

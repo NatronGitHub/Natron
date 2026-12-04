@@ -190,6 +190,10 @@ version: two test runs at the same time would rewrite each other's.
 - The GUI tests (``gui.*``) and the headless tests (``headless.*``) use a cache directory of the build tree,
   and the driver scripts of ``Tests/gui`` (``run_*.py``) a temporary one, removed at the end,
   unless ``NATRON_DISK_CACHE_PATH`` is set.
+- Every test gives its cache directory with ``--cache-dir`` (``Tests`` in ``wmain.cpp``, the drivers through
+  ``natronrunner.with_cache_dir()``). Outside of the default folder, Natron keeps the cache version in the
+  folder: a test run never writes it to the user's preferences, where it would make an installed Natron of
+  another cache version clear its disk caches.
 
 So ``ctest -j`` can run them in parallel, next to other test runs or a running Natron: the
 Linux CI job does. Only two ``ctest`` runs in the same build tree at the same time

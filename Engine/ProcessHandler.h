@@ -114,6 +114,10 @@ public:
 
     virtual ~ProcessHandler();
 
+    /// The arguments of the background render process
+    static QStringList processArguments(const std::string& writerScriptName, const QString& ipcPipe,
+                                        const QString& projectPath);
+
     const QString & getProcessLog() const;
     OutputEffectInstance* getWriter() const
     {
