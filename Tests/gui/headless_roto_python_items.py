@@ -5,6 +5,8 @@
   rendered while the item stayed selected: a stroke made by a script was not drawn at all (issue #2389).
 - A compositing operator set from Python is the one the node uses, also when all the items share one Merge node
   (RotoContext::refreshRotoPaintTree(), issue #2390).
+- "Pressure alters opacity" makes a hard brush (hardness 1) lighter where the pressure is low, as it does a soft
+  one (issue #2391).
 
 Skipped when openfx-misc's Roto, Merge and Constant, or openfx-io's WriteOIIO, are not installed, or without OCIO.
 """
@@ -93,12 +95,30 @@ def check_operator(app, outdir):
     check(near(got, want), "plus gave %r, expected %r" % (got, want))
 
 
+def check_pressure_opacity(app, outdir):
+    """A hard brush at pressure 0.25, with pressure altering the opacity and no build-up, has opacity 0.25."""
+    node = rotopaint(app, "fr.inria.built-in.RotoPaint")
+    stroke = node.getRotoContext().createStroke(STROKE.eRotoStrokeTypeSolid)
+    check(stroke.addStroke([(100. + 10 * i, 100., 0.25, 0.01 * i) for i in range(11)]), "addStroke failed")
+    set_option(stroke.getParam("lifeTime"), "All")
+    stroke.getParam("color").set(1., 1., 1., 1.)
+    stroke.getParam("brushSize").set(20.)
+    stroke.getParam("brushHardness").set(1.)
+    stroke.getParam("pressureOpacity").set(True)
+    stroke.getParam("buildUp").set(False)  # the dabs don't add up: the stroke has the opacity of one dab
+    got = pixel(app, node, outdir, "pressure", (150, 100))
+    want = tuple(0.25 + 0.75 * b for b in BG)
+    # the brush is drawn in 8 bits
+    check(near(got, want, 2. / 255), "pressure 0.25 gave %r, expected %r" % (got, want))
+
+
 def main(app):
     """Checks each behaviour of the module docstring."""
     natronheadless.require_plugins(*PLUGINS)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as outdir:
         check_stroke_parameters(app, outdir)
         check_operator(app, outdir)
+        check_pressure_opacity(app, outdir)
 
 
 natronheadless.run(main)

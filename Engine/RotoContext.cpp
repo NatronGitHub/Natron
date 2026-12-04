@@ -2986,6 +2986,7 @@ getRenderDotParams(double alpha,
                    double* internalDotRadius,
                    double* externalDotRadius,
                    double * spacing,
+                   double* dotOpacity,
                    std::vector<std::pair<double, double> >* opacityStops)
 {
     if (pressureAffectsSize) {
@@ -2997,6 +2998,8 @@ getRenderDotParams(double alpha,
     if (pressureAffectsOpacity) {
         alpha *= pressure;
     }
+    // the opacity of a hard dot (no opacity stops), as the stops of a soft one
+    *dotOpacity = alpha;
 
     *internalDotRadius = std::max(brushSizePixel * brushHardness, 1.) / 2.;
     *externalDotRadius = std::max(brushSizePixel, 1.) / 2.;
@@ -3093,10 +3096,10 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
         std::list<std::pair<Point, double> >::iterator it = visiblePortion.begin();
 
         if (visiblePortion.size() == 1) {
-            double internalDotRadius, externalDotRadius, spacing;
+            double internalDotRadius, externalDotRadius, spacing, dotOpacity;
             std::vector<std::pair<double, double> > opacityStops;
-            getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, it->second, pressureAffectsOpacity, pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &opacityStops);
-            renderDot(cr, &dotPatterns, it->first, internalDotRadius, externalDotRadius, it->second, doBuildup, opacityStops, alpha);
+            getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, it->second, pressureAffectsOpacity, pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &dotOpacity, &opacityStops);
+            renderDot(cr, &dotPatterns, it->first, internalDotRadius, externalDotRadius, it->second, doBuildup, opacityStops, dotOpacity);
             continue;
         }
 
@@ -3120,10 +3123,10 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
                 double pressure = it->second * (1 - a) + next->second * a;
 
                 // draw the dot
-                double internalDotRadius, externalDotRadius, spacing;
+                double internalDotRadius, externalDotRadius, spacing, dotOpacity;
                 std::vector<std::pair<double, double> > opacityStops;
-                getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, pressure, pressureAffectsOpacity, pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &opacityStops);
-                renderDot(cr, &dotPatterns, center, internalDotRadius, externalDotRadius, pressure, doBuildup, opacityStops, alpha);
+                getRenderDotParams(alpha, brushSizePixel, brushHardness, brushSpacing, pressure, pressureAffectsOpacity, pressureAffectsSize, pressureAffectsHardness, &internalDotRadius, &externalDotRadius, &spacing, &dotOpacity, &opacityStops);
+                renderDot(cr, &dotPatterns, center, internalDotRadius, externalDotRadius, pressure, doBuildup, opacityStops, dotOpacity);
 
                 distToNext += spacing;
             }
@@ -3164,7 +3167,7 @@ RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,
 
     cairo_set_operator(wrapper.ctx, CAIRO_OPERATOR_OVER);
 
-    double internalDotRadius, externalDotRadius, spacing;
+    double internalDotRadius, externalDotRadius, spacing, dotOpacity;
     std::vector<std::pair<double, double> > opacityStops;
     Point p;
     p.x = brushSizePixel / 2.;
@@ -3173,8 +3176,8 @@ RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,
     const double pressure = 1.;
     const double brushspacing = 0.;
 
-    getRenderDotParams(alpha, brushSizePixel, brushHardness, brushspacing, pressure, false, false, false, &internalDotRadius, &externalDotRadius, &spacing, &opacityStops);
-    RotoContextPrivate::renderDot(wrapper.ctx, 0, p, internalDotRadius, externalDotRadius, pressure, true, opacityStops, alpha);
+    getRenderDotParams(alpha, brushSizePixel, brushHardness, brushspacing, pressure, false, false, false, &internalDotRadius, &externalDotRadius, &spacing, &dotOpacity, &opacityStops);
+    RotoContextPrivate::renderDot(wrapper.ctx, 0, p, internalDotRadius, externalDotRadius, pressure, true, opacityStops, dotOpacity);
 
     return true;
 }
