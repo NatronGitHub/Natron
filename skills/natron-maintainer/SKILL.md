@@ -101,7 +101,7 @@ Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake (se
 
 Code style (enforced by ``.git-hooks/pre-commit``):
 ```bash
-astyle -p -H -f -j -z2 -c -k3 -U -A8 -n path/to/File.cpp && git add path/to/File.cpp
+.git-hooks/pre-commit --fix path/to/File.cpp && git add path/to/File.cpp   # astyle, keeps the *_DIAG_* warning names
 ```
 
 Docs (Sphinx; sources in ``Documentation/source``):

@@ -104,12 +104,12 @@ Code style
 
 Style is enforced automatically by **astyle** through the pre-commit hook, as
 described in :ref:`maint-building`. Install the hook, and if it rejects a
-commit, run astyle with the pinned flags and re-stage. Pull requests that do not
-match the style can still be merged after a maintainer reformats them, but you
-save everyone time by formatting first. Beyond formatting, match the
-surrounding code: the idioms in :ref:`maint-design` (namespace macros,
-``Fwd`` typedefs, PIMPL, the ``…I`` interfaces, ``shared_ptr`` ownership rules)
-are conventions, not suggestions.
+commit, re-format the file with ``.git-hooks/pre-commit --fix`` and re-stage.
+Pull requests that do not match the style can still be merged after a
+maintainer reformats them, but you save everyone time by formatting first.
+Beyond formatting, match the surrounding code: the idioms in
+:ref:`maint-design` (namespace macros, ``Fwd`` typedefs, PIMPL, the ``…I``
+interfaces, ``shared_ptr`` ownership rules) are conventions, not suggestions.
 
 .. _maint-tests:
 
