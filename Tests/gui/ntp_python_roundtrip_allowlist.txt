@@ -46,3 +46,15 @@
 # whose saved label is not an option (Spaceship's WriteOIIO3 bit depth: the .ntp uses its index)
 #2159 */{formatType}/#*/Value *TestCMD/*
 #2159 */{WriteOIIO3}/{bitDepth}/#*/Value *Spaceship/*
+
+# The selection of a Roto node's shapes (a .py keeps none, and Python has no function to select a shape); with it,
+# what a .ntp saves for a selected shape: its parameters are slaved to the Roto panel's, whose enabled, visible and
+# default states it saves instead of the shape's own (serializeRotoKnob()). The values are compared.
+#2455 */RotoContext/Selection/*
+#2455 */RotoDrawableItemSerialization/Item*/Secret
+#2455 */RotoDrawableItemSerialization/Item*/#*/Enabled
+#2455 */RotoDrawableItemSerialization/Item*/#*/Default
+
+# Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
+# getParam() returns None, so the exported lines do nothing
+#2456 */{extraMatrix}*
