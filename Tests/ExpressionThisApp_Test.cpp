@@ -265,7 +265,7 @@ TEST_F(ExpressionThisAppTest, IsTheInstanceOfTheExpression)
 }
 
 // What Ctrl+Shift+drag writes on the target: the shortest name of the source node that the scope of the target
-// resolves, else thisApp and its path from the project. Each expression on a parameter of a node is valid on it.
+// resolves, else thisApp and its path from the project. Each expression is valid on its target.
 TEST_F(ExpressionThisAppTest, LinkExpression)
 {
     if ( skipped() ) {
@@ -295,33 +295,62 @@ TEST_F(ExpressionThisAppTest, LinkExpression)
         KnobIPtr target;
         int targetDimension;
         std::string expression;
-        bool ofANode; // the target is a parameter of a node
     };
     const Case cases[] = {
         // a node outside the scope of the target: the only one that names the instance
-        { _aFrom, 0, _bTo, 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)", true },
-        { bFrom, 0, _bTo, 0, "thisNode.doubleFrom.getValue() * curve(frame,0)", true },
-        { groupParam, 0, _bTo, 0, "thisGroup.gain.getValue() * curve(frame,0)", true },
-        { doubleKnob(sibling, "doubleFrom"), 0, _bTo, 0, s + ".doubleFrom.getValue() * curve(frame,0)", true },
-        { doubleKnob(inSubGroup, "doubleFrom"), 0, _bTo, 0, g + "." + n + ".doubleFrom.getValue() * curve(frame,0)", true },
+        { _aFrom, 0, _bTo, 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)" },
+        { bFrom, 0, _bTo, 0, "thisNode.doubleFrom.getValue() * curve(frame,0)" },
+        { groupParam, 0, _bTo, 0, "thisGroup.gain.getValue() * curve(frame,0)" },
+        { doubleKnob(sibling, "doubleFrom"), 0, _bTo, 0, s + ".doubleFrom.getValue() * curve(frame,0)" },
+        { doubleKnob(inSubGroup, "doubleFrom"), 0, _bTo, 0, g + "." + n + ".doubleFrom.getValue() * curve(frame,0)" },
         // all the dimensions, and one dimension of a 2D source
-        { doubleKnob(_a, "double2DFrom"), -1, bD2, -1, "thisApp." + a + ".double2DFrom.getValue(dimension) * curve(frame,dimension)", true },
-        { doubleKnob(_a, "double2DFrom"), 1, _bTo, 0, "thisApp." + a + ".double2DFrom.getValue(1) * curve(frame,0)", true },
+        { doubleKnob(_a, "double2DFrom"), -1, bD2, -1, "thisApp." + a + ".double2DFrom.getValue(dimension) * curve(frame,dimension)" },
+        { doubleKnob(_a, "double2DFrom"), 1, _bTo, 0, "thisApp." + a + ".double2DFrom.getValue(1) * curve(frame,0)" },
         // a parameter of the project settings: no node, no scope
-        { _aFrom, 0, _app->getProject()->getKnobByName("frameRate"), 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)", false },
+        { _aFrom, 0, _app->getProject()->getKnobByName("frameRate"), 0, "thisApp." + a + ".doubleFrom.getValue() * curve(frame,0)" },
     };
     for (const Case& c : cases) {
         ASSERT_TRUE(c.source && c.target);
         EXPECT_EQ( c.expression, KnobI::getLinkExpression(c.source, c.sourceDimension, c.target, c.targetDimension) );
-        if (!c.ofANode) {
-            continue; // the expressions of the project settings have no curve()
-        }
         const int dim = c.targetDimension == -1 ? 0 : c.targetDimension;
         std::string error;
         c.target->setExpression(dim, c.expression, false /*hasRetVariable*/, false /*failIfInvalid*/);
         EXPECT_TRUE( c.target->isExpressionValid(dim, &error) ) << c.expression << ": " << error;
         c.target->clearExpression(dim, true);
     }
+}
+
+// An expression on a parameter of the project settings has the same variables as those on the parameters of the nodes,
+// but thisNode: thisParam, curve(), random()... It used to have none of them, so that the expression that Ctrl+Shift+drag
+// writes there ("... * curve(frame,0)") was invalid. Renaming the node that it names updates it.
+TEST_F(ExpressionThisAppTest, ProjectSettingsExpression)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( _app->getProject()->getKnobByName("frameRate") );
+    ASSERT_TRUE( bool(frameRate) );
+    const double rate = frameRate->getValue();
+    _aFrom->setValue(2.);
+    std::string error;
+
+    frameRate->setExpression(0, KnobI::getLinkExpression(_aFrom, 0, frameRate, 0), false /*hasRetVariable*/, false /*failIfInvalid*/);
+    EXPECT_TRUE( frameRate->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 2. * rate, frameRate->getValueAtTime(1.) );
+
+    // renaming the node updates the expression, as on the parameters of the nodes
+    ASSERT_NO_THROW( _a->setScriptName("RenamedSource") );
+    EXPECT_EQ( std::string("thisApp.RenamedSource.doubleFrom.getValue() * curve(frame,0)"), frameRate->getExpression(0) );
+    EXPECT_TRUE( frameRate->isExpressionValid(0, &error) ) << error;
+    _aFrom->setValue(3.);
+    EXPECT_EQ( 3. * rate, frameRate->getValueAtTime(1.) );
+
+    frameRate->setExpression(0, "ret = 1 if thisParam.getScriptName() == 'frameRate' and 0 <= random() < 1 else 0", true /*hasRetVariable*/, false /*failIfInvalid*/);
+    EXPECT_TRUE( frameRate->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 1., frameRate->getValueAtTime(1.) );
+
+    frameRate->clearExpression(0, true);
+    EXPECT_EQ( rate, frameRate->getValue() );
 }
 
 // A link between the parameters of two instances is refused: Param.slaveTo() and Param.setAsAlias() raise, the
