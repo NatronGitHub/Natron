@@ -140,4 +140,4 @@ mkdir .git/hooks
 ln -s ../../.git-hooks/pre-commit .git/hooks/pre-commit
 ```
 
-Pull requests that don't match the project code style are still likely to be accepted after manually formatting and amending your changeset. The formatting tool (`astyle`) is completely automated; please try to use it.
+Pull requests that don't match the project code style are still likely to be accepted after manually formatting and amending your changeset. The formatting tool (`astyle`) is completely automated; please try to use it: `.git-hooks/pre-commit --fix path/to/File.cpp` formats a file the way the hook checks it.

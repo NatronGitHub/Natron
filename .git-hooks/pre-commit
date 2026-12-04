@@ -1,6 +1,12 @@
 #!/bin/bash
+# Natron's astyle pre-commit hook: rejects a commit whose staged C++ files are
+# not formatted. Install it with:
+#     ln -s ../../.git-hooks/pre-commit .git/hooks/pre-commit
+# Run it by hand as `.git-hooks/pre-commit --fix FILE...` to format files in
+# place the way the hook checks them.
 
 export LANG=C
+set -o pipefail
 
 indent() {
 	sed 's/^/       /'
@@ -13,10 +19,47 @@ if [ ! -x "$(which astyle)" ]; then
 	exit 1
 fi
 
-ASTYLE_PARAMETERS="-p -H -f -j -z2 -c -k3 -U -A8"
+# --options=none --project=none: ignore the user's and the environment's
+# astyle option files.
+ASTYLE_PARAMETERS="--options=none --project=none -p -H -j -z2 -c -m0 -M120 -o -O"
 # Natron's own C++ (libs/ is bundled code); the glad OpenGL loaders in Global/ are generated.
 FILE_PATTERN="^(Global|Engine|Gui|App|Renderer|PythonBin|Tests)/.*\.(c|cpp|h)$"
 EXCLUDE_PATTERN="^Global/glad(Deb|Rel)/"
+
+# Format stdin to stdout. -p pads the hyphens of the warning names in the
+# *_DIAG_ON/*_DIAG_OFF macros (unused-parameter becomes "unused - parameter",
+# which turns the pragma they expand to into an unknown warning); put them back.
+natron_astyle() {
+	# shellcheck disable=SC2086 # ASTYLE_PARAMETERS is a list of flags
+	astyle ${ASTYLE_PARAMETERS} |
+		sed -E -e ':a' -e 's/(_DIAG_(ON|OFF)\([a-z0-9+-]*[a-z0-9]) - ([a-z])/\1-\3/' -e 'ta'
+}
+
+temp_checkout=
+formatted=
+diff=
+errors=
+cleanup() {
+	for f in "${temp_checkout}" "${formatted}" "${diff}" "${errors}"; do
+		if [ -n "$f" ]; then rm -f "$f"; fi
+	done
+	temp_checkout='' formatted='' diff='' errors=''
+}
+trap cleanup EXIT
+
+if [ "$1" = "--fix" ]; then
+	shift
+	for file in "$@"; do
+		formatted=$(mktemp "${TMPDIR:-/tmp}/astyle-formatted.XXXXXX") || exit 1
+		if ! natron_astyle < "$file" > "$formatted"; then
+			echo "astyle failed on: $file"
+			exit 1
+		fi
+		cat "$formatted" > "$file"
+		cleanup
+	done
+	exit 0
+fi
 
 if git rev-parse --verify HEAD >/dev/null 2>&1
 then
@@ -27,34 +70,31 @@ else
 fi
 
 echo "-----> Checking code with astyle"
-for file in `git diff-index --cached --name-only $against --diff-filter=ACMR | grep -E "$FILE_PATTERN" | grep -Ev "$EXCLUDE_PATTERN"`; do
-	# nf is the temporary checkout. This makes sure we check against the
+for file in $(git diff-index --cached --name-only $against --diff-filter=ACMR | grep -E "$FILE_PATTERN" | grep -Ev "$EXCLUDE_PATTERN"); do
+	# temp_checkout is the temporary checkout. This makes sure we check against the
 	# revision in the index (and not the checked out version).
-	temp_checkout=`git checkout-index --temp ${file} | cut -f 1`
-	formatted=`mktemp /tmp/${temp_checkout}.formatted` || exit 1
-	diff=`mktemp /tmp/${temp_checkout}.diff` || exit 1
-	astyle ${ASTYLE_PARAMETERS} < $temp_checkout > $formatted 2>/dev/null
+	temp_checkout=$(git checkout-index --temp "${file}" | cut -f 1)
+	formatted=$(mktemp "${TMPDIR:-/tmp}/astyle-formatted.XXXXXX") || exit 1
+	diff=$(mktemp "${TMPDIR:-/tmp}/astyle-diff.XXXXXX") || exit 1
+	errors=$(mktemp "${TMPDIR:-/tmp}/astyle-errors.XXXXXX") || exit 1
+	natron_astyle < "${temp_checkout}" > "${formatted}" 2> "${errors}"
 	failed=$?
-	diff -u -p "${temp_checkout}" "${formatted}" > ${diff}
+	diff -u -p "${temp_checkout}" "${formatted}" > "${diff}"
 	different=$?
 	if [ $failed != 0 ]; then
-		echo "       `astyle` failed on: $file"
-		echo "       Please investigate this situation. You'll want:"
-		echo
-		echo "       astyle ${ASTYLE_PARAMETERS} $file"
+		echo "       astyle failed on: $file"
+		indent < "${errors}"
+		echo "       Please investigate this situation."
 		exit 1
 	elif [ $different != 0 ]; then
 		echo "       Code style error in: $file"
-		cat "${diff}" | indent | indent
+		indent < "${diff}" | indent
 		echo
 		echo "       If the whole file is to be committed, you can format and re-stage it with:"
 		echo
-		echo "       astyle ${ASTYLE_PARAMETERS} -n $file; git add $file"
-		rm "${temp_checkout}" "${formatted}" "${diff}"
+		echo "       .git-hooks/pre-commit --fix $file; git add $file"
 		exit 1
-	else
-		rm "${temp_checkout}" "${formatted}" "${diff}"
 	fi
+	cleanup
 done
 echo "       astyle passed"
-
