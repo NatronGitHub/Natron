@@ -42,6 +42,22 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
+// While a Python project's script runs, records that the Python API changes a knob (what: its value, default or
+// state, AppInstance::KnobSetByScriptEnum): the decoder of a Read node keeps what the script set when it reads its
+// file (AppInstance::runPythonProjectScript())
+template <typename K>
+static void
+recordSetByProjectScript(const std::shared_ptr<K>& knob,
+                         AppInstance::KnobSetByScriptEnum what)
+{
+    KnobHolder* holder = knob ? knob->getHolder() : 0;
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+
+    if (app) {
+        app->recordKnobSetByProjectScript(knob, what);
+    }
+}
+
 // While an undo group is open (App.beginUndoGroup()), records the state of a knob before the Python API
 // changes it, so that the group can undo the change (see PythonUndoGroupCommand).
 template <typename K>
@@ -51,6 +67,7 @@ recordForUndoGroup(const std::shared_ptr<K>& knob)
     if (!knob) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptValue);
     KnobHolder* holder = knob->getHolder();
     AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
     // (recordKnobForUndoGroup() does nothing off the main thread, e.g. in a render callback)
@@ -207,6 +224,7 @@ Param::setVisible(bool visible)
     if (!knob) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptState);
     knob->setSecret(!visible);
 }
 
@@ -241,6 +259,7 @@ Param::setEnabled(bool enabled,
     if (!knob) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptState);
     knob->setEnabled(dimension, enabled);
 }
 
@@ -1031,6 +1050,7 @@ IntParam::setDefaultValue(int value,
     if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1412,6 +1432,7 @@ DoubleParam::setDefaultValue(double value,
     if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1678,6 +1699,7 @@ ColorParam::setDefaultValue(double value,
     if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1950,6 +1972,7 @@ ChoiceParam::setDefaultValue(int value,
     if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1964,6 +1987,7 @@ ChoiceParam::setDefaultValue(const QString& value)
     // default is unchanged, as ChoiceParam.set() keeps the value. The C++ exception must not go through the Python
     // interpreter, which would stop the script (the whole project, while a Python project loads).
     try {
+        recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
         knob->setDefaultValueFromIDWithoutApplying( value.toStdString() );
     } catch (const std::runtime_error&) {
         KnobHolder* holder = knob->getHolder();
@@ -2202,6 +2226,7 @@ BooleanParam::setDefaultValue(bool value)
         return;
     }
 
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, 0);
 }
 
@@ -2395,6 +2420,7 @@ StringParamBase::setDefaultValue(const QString& value)
         return;
     }
 
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value.toStdString(), 0);
 }
 

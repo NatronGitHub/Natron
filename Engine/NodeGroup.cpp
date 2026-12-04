@@ -2135,7 +2135,14 @@ exportKnobValues(int indentLevel,
             projectKnobChanged |= knob->hasModifications(i) || ( helper && helper->hasDefaultValueChanged(i) );
         }
     }
-    const bool savedInNtp = (exportedValues == eExportedValuesAll) ||
+    // GenericReader's ParamExistingInstance (openfx-io), whether the decoder of a Read made its guesses from its file:
+    // always written, which tells the Python project loader that the project is a saved one, whose decoders don't
+    // guess again from their files (AppInstance::runPythonProjectScript())
+    const ReadNode* isReadNode = dynamic_cast<const ReadNode*>( knob->getHolder() );
+    const NodePtr decoder = isReadNode ? isReadNode->getEmbeddedReader() : NodePtr();
+    const bool isDecoderGuessMarker = decoder && (knob->getName() == kOfxIOParamExistingInstance) &&
+                                      (decoder->getKnobByName( knob->getName() ) == knob);
+    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isDecoderGuessMarker ||
                             ( isProjectKnob ? projectKnobChanged : knob->hasModificationsForSerialization() );
     // Before the first line of the parameter: defines param
     auto defineParam = [&]() {

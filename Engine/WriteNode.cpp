@@ -89,7 +89,6 @@ NATRON_NAMESPACE_ENTER
 #define kNatronOfxParamProcessB      "NatronOfxParamProcessB"
 #define kNatronOfxParamProcessA      "NatronOfxParamProcessA"
 #define kParamOutputSpaceSet "ocioOutputSpaceSet"
-#define kParamExistingInstance "ParamExistingInstance"
 
 //Generic OCIO
 #define kOCIOParamConfigFile "ocioConfigFile"
@@ -131,7 +130,7 @@ static GenericKnob genericWriterKnobNames[] =
     {kNatronOfxParamProcessB, true},
     {kNatronOfxParamProcessA, true},
     {kParamOutputSpaceSet, true}, // keep: don't change useful params behind the user's back
-    {kParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
+    {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
 
 
     {kOCIOParamConfigFile, true},

@@ -295,6 +295,17 @@ public:
      * the node and returns true when a group records it; the caller destroys the node otherwise.
      **/
     void recordKnobForUndoGroup(const KnobIPtr& knob);
+    // What the Python API changed in a knob (recordKnobSetByProjectScript()), as bits
+    enum KnobSetByScriptEnum
+    {
+        eKnobSetByScriptValue = 1, // its values, animation, expressions or links
+        eKnobSetByScriptDefault = 2,
+        eKnobSetByScriptState = 4, // visible or enabled
+    };
+
+    // Called by the Python API when it changes a knob: while a Python project's script runs, the knob keeps what
+    // the script set (what: KnobSetByScriptEnum bits) when the decoder of its Read reads its file
+    void recordKnobSetByProjectScript(const KnobIPtr& knob, int what);
     void recordInputsForUndoGroup(const NodePtr& node);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);

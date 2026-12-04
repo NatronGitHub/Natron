@@ -92,7 +92,6 @@ NATRON_NAMESPACE_ENTER
 #define kParamFrameRate "frameRate"
 #define kParamCustomFps "customFps"
 #define kParamInputSpaceSet "ocioInputSpaceSet"
-#define kParamExistingInstance "ParamExistingInstance"
 
 //Generic OCIO
 #define kOCIOParamConfigFile "ocioConfigFile"
@@ -142,7 +141,7 @@ static GenericKnob genericReaderKnobNames[] =
     {kParamFrameRate, true}, // keep: don't change useful params behind the user's back
     {kParamCustomFps, true}, // if custom fps was checked, don't uncheck it
     {kParamInputSpaceSet, true},
-    {kParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
+    {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
 
     {kOCIOParamConfigFile, true},
     {kNatronReadNodeOCIOParamInputSpace, false},
@@ -473,7 +472,7 @@ ReadNodePrivate::modifiedGenericKnobs() const
         // not ParamExistingInstance, which createDefaultReadNode() sets on the placeholder decoder: the first decoder
         // must guess its parameters (components, premultiplication, colorspace) from its file, also from a file that
         // doesn't exist yet, the next time the file changes (see GenericReaderPlugin::changedFilename() in openfx-io)
-        if ( (*it)->isDeclaredByPlugin() && ( (*it)->getName() != kParamExistingInstance ) &&
+        if ( (*it)->isDeclaredByPlugin() && ( (*it)->getName() != kOfxIOParamExistingInstance ) &&
              isGenericKnob( (*it)->getName(), &mustSerializeKnob ) && mustSerializeKnob && (*it)->hasModifications() ) {
             serialized.push_back( std::make_shared<KnobSerialization>(*it) );
         }
@@ -570,7 +569,7 @@ ReadNodePrivate::createDefaultReadNode()
     args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
 
     // This will avoid throwing errors when creating the reader
-    args.addParamDefaultValue<bool>("ParamExistingInstance", true);
+    args.addParamDefaultValue<bool>(kOfxIOParamExistingInstance, true);
 
 
     NodePtr node  = _publicInterface->getApp()->createNode(args);

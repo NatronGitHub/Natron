@@ -70,6 +70,11 @@
 #define PLUGINID_OFX_FRAMERANGE   "net.sf.openfx.FrameRange"
 #define PLUGINID_OFX_RUNSCRIPT    "fr.inria.openfx.RunScript"
 #define PLUGINID_OFX_READFFMPEG   "fr.inria.openfx.ReadFFmpeg"
+
+// The persistent parameter of openfx-io's GenericReader and GenericWriter that says whether the plug-in already set its
+// parameters from its file: a Python project uses it to tell a saved Read from one written by hand
+// (AppInstance::runPythonProjectScript(), exportKnobValues())
+#define kOfxIOParamExistingInstance "ParamExistingInstance"
 #define PLUGINID_OFX_SHUFFLE      "net.sf.openfx.ShufflePlugin"
 #define PLUGINID_OFX_TIMEDISSOLVE "net.sf.openfx.TimeDissolvePlugin"
 #define PLUGINID_OFX_WRITEFFMPEG  "fr.inria.openfx.WriteFFmpeg"

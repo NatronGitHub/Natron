@@ -32,6 +32,7 @@
 #include <limits>
 #include <list>
 #include <map>
+#include <memory> // owner_less
 #include <set>
 #include <cassert>
 #include <stdexcept>
@@ -156,6 +157,9 @@ struct RenderQueueItem
     ProcessHandlerPtr process;
 };
 
+// The knobs that a Python project's script set, with what it set (AppInstance::KnobSetByScriptEnum bits)
+typedef std::map<KnobIWPtr, int, std::owner_less<KnobIWPtr> > KnobsSetByScript;
+
 struct AppInstancePrivate
 {
     Q_DECLARE_TR_FUNCTIONS(AppInstance)
@@ -184,6 +188,9 @@ public:
     // The same nodes, once the outermost tree creation ended, until their effects are told that their inputs are
     // connected (see notifyInputsConnectedInNodeTree()). Protected by creatingGroupMutex.
     std::vector<NodeWPtr> nodesToNotifyAfterTreeCreation;
+    // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
+    // with what it set in each (KnobSetByScriptEnum bits)
+    KnobsSetByScript* knobsSetByProjectScript;
     mutable QMutex renderQueueMutex;
     std::list<RenderQueueItem> renderQueue, activeRenders;
     mutable QMutex invalidExprKnobsMutex;
@@ -210,6 +217,7 @@ public:
         , _creatingTree(0)
         , nodesToHashAfterTreeCreation()
         , nodesToNotifyAfterTreeCreation()
+        , knobsSetByProjectScript(0)
         , renderQueueMutex()
         , renderQueue()
         , activeRenders()
@@ -1128,6 +1136,140 @@ AppInstance::loadPythonScript(const QFileInfo& file)
     return true;
 } // AppInstance::loadPythonScript
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Installs the record of the knobs that a Python project's script sets (AppInstance::recordKnobSetByProjectScript())
+// while it exists
+class KnobsSetByScriptScope
+{
+    KnobsSetByScript** _installed;
+    KnobsSetByScript* const _outer;
+
+public:
+
+    KnobsSetByScriptScope(KnobsSetByScript** installed,
+                          KnobsSetByScript* knobs)
+        : _installed(installed)
+        , _outer(*installed)
+    {
+        *_installed = knobs;
+    }
+
+    ~KnobsSetByScriptScope()
+    {
+        *_installed = _outer;
+    }
+
+    KnobsSetByScriptScope(const KnobsSetByScriptScope&) = delete;
+    KnobsSetByScriptScope& operator=(const KnobsSetByScriptScope&) = delete;
+};
+
+// A knob that a Python project's script set: a copy of it as the script left it (its serialization refers to the
+// knob), and what the script set in it (AppInstance::KnobSetByScriptEnum bits)
+struct SavedKnob
+{
+    KnobIPtr knob;
+    KnobSerializationPtr saved;
+    int setByScript;
+};
+
+typedef std::list<std::pair<NodePtr, std::list<SavedKnob> > > SavedKnobs;
+
+// A copy of knob, which doesn't follow it
+KnobSerializationPtr
+copyOfKnob(const KnobIPtr& knob)
+{
+    return copyKnobSerializations( std::list<KnobSerializationPtr>( 1, std::make_shared<KnobSerialization>(knob) ) ).front();
+}
+
+// Whether the decoder of a Read node is one of a saved project (a Python project that Natron wrote,
+// exportKnobValues()): it sets GenericReader's ParamExistingInstance, which says whether the decoder already made its
+// guesses from the file, as an .ntp saves it. A project written by hand doesn't set it.
+bool
+isDecoderOfSavedProject(const NodePtr& decoder,
+                        const KnobsSetByScript& knobsSetByScript)
+{
+    const KnobIPtr guessed = decoder->getKnobByName(kOfxIOParamExistingInstance);
+
+    return guessed && knobsSetByScript.count(guessed);
+}
+
+// The parameters of the decoders of the Read nodes, and the labels of the Read nodes, that a Python project's
+// script set (see runPythonProjectScript()): all the parameters of a decoder of a saved project, as the script left
+// them, as an .ntp loader keeps the values of a decoder that the file doesn't set
+SavedKnobs
+saveReadKnobsSetByScript(const NodesList& nodes,
+                         const KnobsSetByScript& knobsSetByScript)
+{
+    SavedKnobs saved;
+
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        const ReadNode* isRead = dynamic_cast<const ReadNode*>( (*it)->getEffectInstance().get() );
+        const NodePtr decoder = isRead ? isRead->getEmbeddedReader() : NodePtr();
+        if (!decoder) {
+            continue;
+        }
+        // the decoder's parameters (the Decoder menu of the Read node would replace the decoder), and the label of
+        // the Read node, which shows the file at the current frame
+        const KnobIPtr label = (*it)->getKnobByName(kUserLabelKnobName);
+        const bool savedProject = isDecoderOfSavedProject(decoder, knobsSetByScript);
+        for (const NodePtr& node : { decoder, *it }) {
+            std::list<SavedKnob> knobs;
+            const KnobsVec& nodeKnobs = node->getKnobs();
+            for (KnobsVec::const_iterator k = nodeKnobs.begin(); k != nodeKnobs.end(); ++k) {
+                const bool isSaved = (node == decoder) ? (*k)->isDeclaredByPlugin() : (*k == label);
+                const KnobsSetByScript::const_iterator found = knobsSetByScript.find(*k);
+                const bool setByScript = found != knobsSetByScript.end();
+                if ( isSaved && (*k)->getIsPersistent() && !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) &&
+                     ( setByScript || (savedProject && (node == decoder) ) ) ) {
+                    const int all = AppInstance::eKnobSetByScriptValue | AppInstance::eKnobSetByScriptDefault | AppInstance::eKnobSetByScriptState;
+                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), (savedProject && (node == decoder) ) ? all : found->second } );
+                }
+            }
+            if ( !knobs.empty() ) {
+                saved.push_back( std::make_pair( node, knobs ) );
+            }
+        }
+    }
+
+    return saved;
+}
+
+// Gives the saved knobs back what the script set in them (their values, defaults or state), as the .ntp loader
+// restores the saved knobs (Node::loadKnob()), and keeps what the decoder set in the rest (e.g. the default First
+// Frame of the file, when the script only set its value), without telling the plug-in, which would set other
+// parameters from them (e.g. the output premultiplication from the file's)
+void
+restoreSavedKnobs(const SavedKnobs& saved)
+{
+    for (SavedKnobs::const_iterator it = saved.begin(); it != saved.end(); ++it) {
+        for (std::list<SavedKnob>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
+            const KnobIPtr& knob = k->knob;
+            const KnobSerializationPtr read = copyOfKnob(knob); // as the decoder set it
+            const KnobIPtr readKnob = read->getKnob();
+            knob->blockValueChanges();
+            it->first->loadKnob( knob, std::list<KnobSerializationPtr>( 1, k->saved ), it->first->getMajorVersion(), it->first->getMinorVersion() );
+            if ( !(k->setByScript & AppInstance::eKnobSetByScriptValue) ) {
+                knob->cloneAndUpdateGui( readKnob.get() );
+            }
+            if ( !(k->setByScript & AppInstance::eKnobSetByScriptDefault) ) {
+                knob->cloneDefaultValues( readKnob.get() );
+            }
+            if ( !(k->setByScript & AppInstance::eKnobSetByScriptState) ) {
+                knob->setSecret( readKnob->getIsSecret() );
+                for (int i = 0; i < knob->getDimension(); ++i) {
+                    knob->setEnabled( i, readKnob->isEnabled(i) );
+                }
+            }
+            knob->unblockValueChanges();
+        }
+        // a label without the text of the node (the file): the node writes it, as when it is loaded (Node::load())
+        it->first->restoreSublabel();
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 bool
 AppInstance::runPythonProjectScript(const QString& filePath,
                                     std::string* error)
@@ -1151,6 +1293,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
 
     std::string output;
     bool ok;
+    KnobsSetByScript knobsSetByScript; // see recordKnobSetByProjectScript()
     {
         // As for a PyPlug in loadPythonScript().
         // Declared before createNodeTree, so that the previews are refreshed once the tree is created.
@@ -1158,6 +1301,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         FlagIncrementer flag(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
         InputsConnectedInNodeTree_RAII inputsConnected(this);
         CreatingNodeTreeFlag_RAII createNodeTree( shared_from_this() );
+        const KnobsSetByScriptScope recordKnobsSetByScript(&_imp->knobsSetByProjectScript, &knobsSetByScript);
         ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, &output);
         if (ok) {
             inputsConnected.keep(); // told by forceComputeInputDependentDataOnAllTrees() below
@@ -1167,11 +1311,14 @@ AppInstance::runPythonProjectScript(const QString& filePath,
     NATRON_PYTHON_NAMESPACE::interpretPythonScript("app = " + savedApp + "\ndel " + savedApp + "\n", &restoreError, 0);
     if (ok) {
         // While the script ran, the plug-ins handled no parameter change, as for a PyPlug (see
-        // EffectInstance::onKnobValueChanged()): the decoder of a Read didn't read its file (its layers...),
-        // which it does when it is created from an .ntp file. Let it read it, as a change made by the plug-in
-        // (kOfxChangePluginEdited, as after loading an .ntp file, see OfxEffectInstance.cpp): not a user edit,
-        // after which the plug-in would set the parameters (colorspace...) from the file. Reading it extends the project frame range
-        // (Node::onFileNameParameterChanged()), which the .ntp loader doesn't: keep the one the script set.
+        // EffectInstance::onKnobValueChanged()): the decoder of a Read didn't read its file (its layers, its frame
+        // range, its frame rate...), which it does when the user gives it a file. Let it read it, as a user edit,
+        // after which it sets its parameters from the file, then give the parameters that the script set the values,
+        // defaults and state that it gave them, as the .ntp loader restores the saved ones after the decoder is created
+        // (#2006, #2010). A project written by hand (createReader()) gets the frame range of its files, and a saved
+        // one, whose decoders made their guesses already (below), its saved values. Reading the file
+        // extends the project frame range (Node::onFileNameParameterChanged()), which the .ntp loader doesn't: keep
+        // the one the script set.
         // Call the action of the decoder itself, as ReadNodePrivate::createReadNode() does for a kept decoder: the file
         // knob belongs to the Read node (see OfxParamToKnob::getKnobHolder()), whose knobChanged() takes a change of
         // the file for a new file, and replaced a decoder that isn't the default one of the extension with the
@@ -1181,6 +1328,7 @@ AppInstance::runPythonProjectScript(const QString& filePath,
         getProject()->getFrameRange(&savedFirst, &savedLast);
         NodesList nodes;
         getProject()->getNodes_recursive(nodes, true);
+        const SavedKnobs readKnobsSetByScript = saveReadKnobsSetByScript(nodes, knobsSetByScript);
         for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             ReadNode* isRead = dynamic_cast<ReadNode*>( (*it)->getEffectInstance().get() );
             NodePtr decoder = isRead ? isRead->getEmbeddedReader() : NodePtr();
@@ -1190,15 +1338,23 @@ AppInstance::runPythonProjectScript(const QString& filePath,
                 // that KnobHolder::endChanges() calls: the parameters that the plug-in sets in the action are
                 // evaluated (getClipPreferences, getClipComponents...) once it has returned. ReadOIIO sets its
                 // layer under a lock that its getClipComponents takes: evaluated at once, it deadlocked (#2099).
+                // The decoder of a saved project (isDecoderOfSavedProject()) reads its file as after an .ntp load, not
+                // as a user edit, which would set from the file the parameters that the project leaves at their
+                // defaults.
+                const bool savedProject = isDecoderOfSavedProject(decoder, knobsSetByScript);
                 isRead->beginChanges();
-                decoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), eValueChangedReasonPluginEdited, getTimeLine()->currentFrame(), ViewSpec(0), true);
+                decoder->getEffectInstance()->onKnobValueChanged_public(fileKnob.get(), savedProject ? eValueChangedReasonPluginEdited : eValueChangedReasonUserEdited,
+                                                                        getTimeLine()->currentFrame(), ViewSpec(0), true);
                 isRead->endChanges();
             }
         }
+        restoreSavedKnobs(readKnobsSetByScript);
         // The OCIO plug-ins (openfx-io) show their colorspace parameters, strings, as menus that are not saved, which
         // they set from the strings when they are created (from an .ntp file: with the saved strings) or when a
         // string changes: let them set the menus from the strings that the script set (not as a user edit, after
-        // which a Read would no longer take its colorspace from its file name, see ocioInputSpaceSet).
+        // which a Read would no longer take its colorspace from its file name, see ocioInputSpaceSet), after the
+        // decoders have read their files, which set the menu of a Read to the colorspace of the file, and their
+        // parameters got back what the script set.
         for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             const EffectInstancePtr effect = (*it)->getEffectInstance();
             ReadNode* isRead = dynamic_cast<ReadNode*>( effect.get() );
@@ -2702,6 +2858,16 @@ AppInstance::recordKnobForUndoGroup(const KnobIPtr& knob)
 {
     if ( _imp->undoGroup && isMainThread() ) {
         _imp->undoGroup->recordKnob(knob);
+    }
+}
+
+void
+AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
+                                          int what)
+{
+    // (only the main thread sets the pointer, and reads it)
+    if ( isMainThread() && _imp->knobsSetByProjectScript && knob ) {
+        (*_imp->knobsSetByProjectScript)[knob] |= what;
     }
 }
 

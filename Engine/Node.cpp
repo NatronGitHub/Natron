@@ -1228,8 +1228,15 @@ Node::loadKnob(const KnobIPtr & knob,
                const NodeSerialization & serialization,
                bool /*updateKnobGui*/)
 {
+    loadKnob( knob, serialization.getKnobsValues(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() );
+}
 
-    const NodeSerialization::KnobValues& knobsValues = serialization.getKnobsValues();
+void
+Node::loadKnob(const KnobIPtr & knob,
+               const std::list<KnobSerializationPtr>& knobsValues,
+               int pluginMajorVersion,
+               int pluginMinorVersion)
+{
 
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
@@ -1340,7 +1347,7 @@ Node::loadKnob(const KnobIPtr & knob,
                     int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     if (id < 0) {
                         // no luck, try the filters
-                        filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
+                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
                     isChoice->choiceRestoration(choiceSerialized, optionID, id);
