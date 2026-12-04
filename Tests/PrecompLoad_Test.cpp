@@ -54,6 +54,7 @@
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
+#include "Engine/TimeLine.h"
 #include "Engine/WriteNode.h"
 
 #include "TestUtils.h"
@@ -287,4 +288,34 @@ TEST_F(PrecompLoadTest, MissingPluginIsAPlaceholder)
     ASSERT_TRUE(kept && missing);
     EXPECT_EQ( std::string(PLUGINID_NATRON_PLACEHOLDER), missing->getPluginID() );
     EXPECT_EQ( missing, kept->getInput(0) );
+}
+
+// Loading another project in a Precomp resets the Precomp's project, whose timeline, once a project was loaded, is the
+// one of the app the user works in: the reset, which puts the timeline back at the first frame (#2355), moved it.
+TEST_F(PrecompLoadTest, ReloadKeepsTheFrameOfTheApp)
+{
+    NodePtr dot = createNode( PLUGINID_NATRON_DOT, _app->getProject() );
+    ASSERT_TRUE(dot);
+    saveProject( QString::fromUtf8("sub.ntp") );
+    // another project, to tell that it was loaded
+    dot->setScriptName("Sub2Dot");
+    saveProject( QString::fromUtf8("sub2.ntp") );
+    dot.reset();
+
+    PrecompNodePtr precomp;
+    createPrecomp(&precomp);
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    ASSERT_TRUE( bool( precompProjectNode(precomp, "Dot1") ) );
+    const TimeLinePtr timeline = _app->getTimeLine();
+    timeline->seekFrame(42, false, NULL, eTimelineChangeReasonOtherSeek);
+    NodePtr precompNode = _app->getProject()->getNodeByName(_precompName);
+    ASSERT_TRUE(precompNode);
+    KnobFilePtr file = std::dynamic_pointer_cast<KnobFile>( precompNode->getKnobByName("projectFilename") );
+    ASSERT_TRUE(file);
+    file->setValue( (_dir + QString::fromUtf8("sub2.ntp")).toStdString() );
+    EXPECT_TRUE( bool( precompProjectNode(precomp, "Sub2Dot") ) ) << "sub2.ntp was not loaded";
+    EXPECT_FALSE( bool( precompProjectNode(precomp, "Dot1") ) );
+    EXPECT_EQ( 42, timeline->currentFrame() );
 }

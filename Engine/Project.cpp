@@ -3381,6 +3381,11 @@ Project::doResetEnd(bool aboutToQuit)
         onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), true);
 
         endChanges(true);
+
+        // A new project starts at its first frame, not at the frame where the closed project left the timeline
+        // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
+        // app.timelineSetTime() line of a Python project).
+        _imp->timeline->seekFrame(_imp->frameRange->getValue(0), false, nullptr, eTimelineChangeReasonOtherSeek);
     }
 
     {

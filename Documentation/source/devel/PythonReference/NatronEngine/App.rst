@@ -740,10 +740,14 @@ inform the user of various information, warnings or errors.
     :rtype: :class:`bool`
 
     Attempts to close the current project, without wiping the window.
-    In GUI mode, the user is first prompted to saved his/her changes and can abort the
+    In GUI mode, the user is first prompted to save their changes and can abort the
     reset, in which case this function will return *False*.
     In background mode this function always succeeds, hence always returns *True*.
-    this always succeed.
+    The timeline goes back to the first frame of the new project. A project loaded afterwards
+    starts at the frame it was saved at.
+
+    .. versionchanged:: 2.6
+       The timeline goes back to the first frame. Before, it stayed at the frame of the closed project.
 
 .. method:: App.closeProject()
 

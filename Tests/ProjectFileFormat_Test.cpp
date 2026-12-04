@@ -435,6 +435,77 @@ TEST(ProjectFileFormat, RoundTrip)
     EXPECT_EQ( eProjectFileFormatNone, project->getFileFormat() );
 }
 
+// A reset (App.resetProject(), and the reset at the start of every load) puts the timeline back at the first frame of
+// the new project: it stayed where the closed project left it, and a later project, or test, started there (#2355).
+TEST(ProjectFileFormat, ResetMovesTheTimelineToTheFirstFrame)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const TimeLinePtr timeline = app->getTimeLine();
+    project->resetProject();
+    double first = 0., last = 0.;
+    project->getFrameRange(&first, &last);
+    ASSERT_EQ(1., first) << "the first frame of a new project";
+
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_EQ( 51, timeline->currentFrame() );
+    project->resetProject();
+    EXPECT_EQ( 1, timeline->currentFrame() );
+
+    // also when the closed project had another frame range
+    project->setFrameRange(100, 200);
+    timeline->seekFrame(151, false, NULL, eTimelineChangeReasonOtherSeek);
+    project->resetProject();
+    EXPECT_EQ( 1, timeline->currentFrame() );
+}
+
+// A loaded project starts at the frame saved with it, in every format, whatever the frame of the project it replaces;
+// a Python project that sets no frame starts at the first frame.
+TEST(ProjectFileFormat, LoadStartsAtTheSavedFrame)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const TimeLinePtr timeline = app->getTimeLine();
+    project->resetProject();
+
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    struct SavedProject
+    {
+        const char* name;
+        ProjectFileFormatEnum format;
+    };
+    const SavedProject saved[] = {
+        { "text.ntp", eProjectFileFormatText }, { "binary.ntp", eProjectFileFormatBinary }, { "python.py", eProjectFileFormatPython }
+    };
+    for (const SavedProject& s : saved) {
+        ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8(s.name), s.format) ) << s.name;
+    }
+    for (const SavedProject& s : saved) {
+        const char* name = s.name;
+        timeline->seekFrame(7, false, NULL, eTimelineChangeReasonOtherSeek);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) ) << name;
+        EXPECT_EQ( 51, timeline->currentFrame() ) << name;
+        project->resetProject();
+        EXPECT_EQ( 1, timeline->currentFrame() ) << name << ", reset";
+    }
+
+    // a Python project without app.timelineSetTime(), e.g. written by hand
+    writeFileOrFail( dir + QString::fromUtf8("noframe.py"),
+                     "# -*- coding: utf-8 -*-\n" NATRON_PROJECT_PYTHON_MAGIC "\n"
+                     "def createProject(app):\n"
+                     "    pass\n"
+                     "if __name__ == \"__main__\":\n"
+                     "    createProject(app)\n" );
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("noframe.py") ) );
+    EXPECT_EQ( 1, timeline->currentFrame() );
+}
+
 // Auto-saves are always binary, and record the format of the project: a text project restored
 // from its auto-save is saved as text.
 TEST(ProjectFileFormat, AutoSaveKeepsTheFormatOfTheProject)
@@ -1768,9 +1839,9 @@ TEST(ProjectSave, KeepsPermissions)
 // NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp,
 // whose plug-ins are installed (openfx-io and openfx-misc for Spaceship): CI sets it in the weekly and
 // manual runs of ci.yml on Linux and Windows, not on pull requests, branch pushes or tags.
-// It puts the timeline back where it found it: resetProject() doesn't reset it, and the project's frame
-// (51 in Spaceship) made MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail when it ran later
-// in the same process (ctest TestsLargeProjectIsolation runs MissingPlugins after it, whatever the link order).
+// Its reset puts the timeline back at the first frame: the project's frame (51 in Spaceship) made
+// MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail when it ran later in the same process (ctest
+// TestsLargeProjectIsolation runs MissingPlugins after it, whatever the link order).
 TEST(ProjectFileFormat, LargeProject)
 {
     const char* largeProject = std::getenv("NATRON_TEST_LARGE_PROJECT");
@@ -1779,25 +1850,7 @@ TEST(ProjectFileFormat, LargeProject)
 
         return;
     }
-    // restores the timeline on every exit, a failed ASSERT included; a destructor must not throw (C.36, C.37)
-    struct TimelineRestore
-    {
-        TimeLinePtr timeline;
-        SequenceTime frame;
-        ~TimelineRestore()
-        {
-            try {
-                timeline->seekFrame(frame, false, NULL, eTimelineChangeReasonOtherSeek);
-            } catch (const std::exception& e) {
-                ADD_FAILURE() << "restoring the timeline: " << e.what();
-            } catch (...) {
-                ADD_FAILURE() << "restoring the timeline: unknown exception";
-            }
-        }
-    };
-    const TimeLinePtr timeline = appPTR->getTopLevelInstance()->getTimeLine();
-    const TimelineRestore restore = { timeline, timeline->currentFrame() };
-    // after the guard, so that the project (Spaceship, once loaded) is reset first, also when an ASSERT fails
+    // resets the project, and the timeline, on every exit, a failed ASSERT included
     NatronTest::ProjectResetScope resetProject;
     QFileInfo info( QString::fromUtf8(largeProject) );
     ASSERT_TRUE( info.exists() );
