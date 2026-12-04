@@ -490,7 +490,6 @@ step_libs() {
     $PORT install librsvg -quartz
     $PORT install poppler librevenge libcdr-0.1 sox libzip
     sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
-    $PORT install ImageMagick +natron -x11
     $PORT install ImageMagick7 +natron -x11 -openexr
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
@@ -557,7 +556,7 @@ step_dmgtools() {
     [ -e /opt/local/bin/dmgbuild ] || sudo ln -s dmgbuild-$pyver /opt/local/bin/dmgbuild
     command -v dmgbuild || { echo "dmgbuild not in PATH"; ls /opt/local/bin | grep -i dmgbuild || true; exit 1; }
     dmgbuild --help > /dev/null
-    command -v oiiotool && command -v identify
+    command -v oiiotool && command -v sips
 }
 
 
@@ -648,7 +647,7 @@ step_python_migrate() {
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
-        libcdr-0.1 sox libzip ImageMagick ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
+        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
     port -q installed active | awk '$1 ~ /^qt5-/ {print $1}'
 }
 macho_files() { # NUL-separated paths on stdin: print the Mach-O files
@@ -822,6 +821,16 @@ step_update() {
     overlay_check "; reintegrate it on the host first"
     # pinned ports first, so that their dependents are upgraded against the right versions
     step_pins
+    # ImageMagick 6: no longer used (the DMG reads the background size with sips), for the images
+    # created before step_libs dropped it; kept if another installed port still depends on it.
+    # Before the outdated ports, so that it isn't upgraded first; every installed version, since
+    # with several installed "port uninstall ImageMagick" refuses to choose.
+    if port -q installed ImageMagick 2>/dev/null | grep -q . && [ -z "$(port -q dependents ImageMagick 2>/dev/null)" ]; then
+        echo "===== uninstalling ImageMagick (6)"
+        for v in $(port -q installed ImageMagick | awk '{print $2}'); do
+            $PORT uninstall ImageMagick "$v"
+        done
+    fi
     local outdated
     outdated=$(port -q echo outdated | awk '{print $1}')
     for p in $outdated; do

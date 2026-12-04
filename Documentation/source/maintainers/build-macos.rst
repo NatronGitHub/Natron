@@ -52,7 +52,7 @@ Prerequisites
     ``python3 -m pip install dmgbuild``); writes the DMG ``.DS_Store`` layout
     without Finder/TCC.
   - ``oiiotool`` — from the ``openimageio`` port (DMG background processing).
-  - ``identify`` — from the ``ImageMagick`` port (DMG background dimensions).
+  - ``sips`` — part of macOS (DMG background dimensions).
 
 .. note::
 
