@@ -264,6 +264,14 @@ EditScriptDialog::getHelpThisParamVariable()
 }
 
 QString
+EditScriptDialog::getHelpThisAppVariable()
+{
+    return tr("<p>The <i>thisApp</i> variable is the application instance of the project. It reaches any node of the project by its path, "
+              "e.g. <i>thisApp.Group1.Blur1</i>, also a node outside the scope, and it stays right when the project is opened in "
+              "another instance, unlike <i>app1.Group1.Blur1</i>.</p>");
+}
+
+QString
 EditScriptDialog::getHelpDimensionVariable()
 {
     return tr("<p>In the same way the <i>dimension</i> variable has been defined and references the current dimension of the parameter which expression is being set"

@@ -443,7 +443,8 @@ To place an element at the center of a node's frame, use
 ``thisNode.getInput(0).getOutputFormat()`` and take half its width and height.
 
 The name of the project format can be read with
-``app1.getProjectParam("outputFormat")``, which is a choice parameter: use
+``app1.getProjectParam("outputFormat")`` (``thisApp.getProjectParam("outputFormat")``
+in an expression), which is a choice parameter: use
 ``get()`` to get the index of the selected entry, and ``getOption(index)``
 to get its name. Remember that this is only the default format, not
 necessarily the format of the image you are working on.

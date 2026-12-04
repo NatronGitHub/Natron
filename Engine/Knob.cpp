@@ -2614,6 +2614,9 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         }
     }
 
+    // the instance that evaluates the expression, which reaches any node of its project as thisApp.Group1.Blur1,
+    // whatever the name of the instance (app1, app2...)
+    ss << tabStr << "thisApp = " << appID << "\n";
     if (isParentGrp) {
         ss << tabStr << "thisGroup = " << appID << "." << collectionScriptName << "\n";
     } else {

@@ -29,6 +29,7 @@ set(Tests_SOURCES
     DocumentationServer_Test.cpp
     ExpressionDepsRenderArgs_Test.cpp
     ExpressionSetError_Test.cpp
+    ExpressionThisApp_Test.cpp
     ExprUtils_Test.cpp
     FailedRoDRender_Test.cpp
     FileSystemModel_Test.cpp
