@@ -47,8 +47,9 @@ if [ "${GITHUB_REF_TYPE:-}" = tag ] && release=$(natron_release_tag "$ref"); the
     IO_BRANCH=$release MISC_BRANCH=$release ARENA_BRANCH=$release GMIC_BRANCH=$release
 fi
 # the OpenColorIO-Configs version of build-natron.sh: of the tag (v2.6.0-rc1: 2.6), of the
-# branch (RB-2.6: 2.6), else 3.0
-ocio=$(natron_ocio_configs_version "$ref")
+# release branch (RB-2.6: 2.6), else of this checkout's Global/Macros.h (a pull request branch:
+# that of its base branch, #2345)
+ocio=$(natron_ocio_configs_version "$ref" .)
 
 # the commit of a plug-in repository's branch, or of its tag for a release (an error if missing)
 plugin() {

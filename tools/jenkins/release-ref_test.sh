@@ -1,7 +1,7 @@
 #!/bin/bash
-# Unit test of release-ref.sh (the OpenColorIO-Configs version and the release tag of a ref): run
-# it after changing release-ref.sh (BASH_UNDER_TEST=/bin/bash runs it with another bash, e.g.
-# macOS' bash 3.2).
+# Unit test of release-ref.sh (the version of a source tree, and the OpenColorIO-Configs version
+# and the release tag of a ref): run it after changing release-ref.sh (BASH_UNDER_TEST=/bin/bash
+# runs it with another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
 
 if [ -z "${RELEASE_REF_TEST_INNER:-}" ] && [ -n "${BASH_UNDER_TEST:-}" ]; then
@@ -22,12 +22,56 @@ check() {
 }
 
 # the OpenColorIO-Configs version, as launchBuildMain.sh (NATRON_GIT_BRANCH) and
-# natron_key_inputs.sh name the refs
+# natron_key_inputs.sh name the refs, without a source tree
 for t in "tags/v2.6.0-rc1 2.6" "v2.6.0-rc1 2.6" "refs/tags/v2.6.0-beta2 2.6" "v2.6.0 2.6" \
     "v2.10.1-alpha.1 2.10" "RB-2.6 2.6" "origin/RB-2.6 2.6" "refs/heads/RB-2.7 2.7" \
     "RB-2.6-fix 2.6" "master 3.0" "release-packaging 3.0" "v-test 3.0" " 3.0"; do
     ref=${t% *}
     check "ocio $ref" "${t##* }" "$(natron_ocio_configs_version "$ref")"
+done
+
+# the version of a source tree (Global/Macros.h, as CMakeLists.txt reads it), or "none"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-ref_test.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+# make_tree DIR MAJOR MINOR: a Global/Macros.h of version MAJOR.MINOR (the RB-2.6 layout: one set of
+# macros per maintained version, then those of the branch)
+make_tree() {
+    mkdir -p "$1/Global"
+    printf '%s\n' '#define NATRON_VERSION_MAJOR_30 3' '#define NATRON_VERSION_MINOR_30 0' \
+        "#define NATRON_VERSION_MAJOR_$2$3 $2" "#define NATRON_VERSION_MINOR_$2$3 $3" \
+        "#define NATRON_VERSION_MAJOR NATRON_VERSION_MAJOR_$2$3" \
+        "#define NATRON_VERSION_MINOR NATRON_VERSION_MINOR_$2$3" > "$1/Global/Macros.h"
+}
+make_tree "$tmp/t26" 2 6
+make_tree "$tmp/t210" 2 10
+mkdir -p "$tmp/broken/Global"
+echo '#define NATRON_VERSION_MAJOR 2' > "$tmp/broken/Global/Macros.h"
+treev() { natron_tree_version "$1" || echo none; }
+check "tree 2.6" 2.6 "$(treev "$tmp/t26")"
+check "tree 2.10" 2.10 "$(treev "$tmp/t210")"
+check "tree without Macros.h" none "$(treev "$tmp/none")"
+check "tree with a broken Macros.h" none "$(treev "$tmp/broken")"
+# this checkout's own tree, as natron_key_inputs.sh and build-natron.sh read it
+top=$(cd "$(dirname "$0")/../.." && pwd)
+v=$(treev "$top")
+[[ ! $v =~ ^[0-9]+\.[0-9]+$ ]] || v=ok
+check "tree of this checkout" ok "$v"
+
+# a branch that is neither a release branch nor a version tag (a pull request branch): the
+# version of its tree, the one of the branch it was made from; 3.0 only when the tree has none
+for t in "feature-x t26 2.6" "master t210 2.10" "origin/fix-1 t26 2.6" "feature-x none 3.0" \
+    "feature-x broken 3.0"; do
+    read -r ref dir want <<< "$t"
+    check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir" 2> /dev/null)"
+done
+# a tree without a version says so on stderr (stdout is only the version)
+err=$(natron_ocio_configs_version feature-x "$tmp/broken" 2>&1 > /dev/null)
+check "ocio feature-x (tree broken) warns" "release-ref.sh: no version in $tmp/broken/Global/Macros.h: OpenColorIO-Configs 3.0" "$err"
+check "ocio feature-x (tree t26) is silent" "" "$(natron_ocio_configs_version feature-x "$tmp/t26" 2>&1 > /dev/null)"
+# tags and release branches: the version of the ref, whatever the tree says
+for t in "v2.6.0-rc1 t210 2.6" "tags/v2.6.0 t210 2.6" "RB-2.7 t26 2.7" "origin/RB-2.6 t210 2.6"; do
+    read -r ref dir want <<< "$t"
+    check "ocio $ref (tree $dir)" "$want" "$(natron_ocio_configs_version "$ref" "$tmp/$dir")"
 done
 
 # the release tags: "VERSION STATUS NUMBER", or "none" (not a release tag)

@@ -205,7 +205,9 @@ is how Natron's workflows apply them:
   checkout; ``workflow``; ``plugin.openfx-io`` and the other plug-in branches'
   commits, or on a release tag those of their ``Natron-<version>`` tags;
   ``natron_tests``; ``ocio_configs``, the OpenColorIO-Configs tag of
-  the branch or tag; plus ``sdk.linux`` and ``osmesa``) and the key
+  the tag or release branch, or, for any other branch, of the version in its
+  ``Global/Macros.h`` (that of the branch it was made from); plus
+  ``sdk.linux`` and ``osmesa``) and the key
   (``sdk_release.sh key``). The package and the tests build and test exactly
   those commits (``IO_COMMIT``, ``MISC_COMMIT``, ``ARENA_COMMIT`` and
   ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled run whose key is the

@@ -49,10 +49,11 @@ fi
 cd "$TMP_PATH"
 
 # OpenColorIO-Configs setup
-# OCIO_CONFIGS_VERSION, else the version of the tag or branch being built, also when a tag is
-# built as a snapshot (release-ref.sh, #2180)
+# OCIO_CONFIGS_VERSION, else the version of the tag or release branch being built, also when a
+# tag is built as a snapshot (#2180), else that of the Natron tree checked out (a pull request
+# branch: the version of its base branch, #2345) (release-ref.sh)
 source "$CWD/release-ref.sh"
-OCIO_CONFIGS_VERSION=${OCIO_CONFIGS_VERSION:-$(natron_ocio_configs_version "${NATRON_GIT_BRANCH:-}")}
+OCIO_CONFIGS_VERSION=${OCIO_CONFIGS_VERSION:-$(natron_ocio_configs_version "${NATRON_GIT_BRANCH:-}" "$TMP_PATH/Natron")}
 echo "OpenColorIO-Configs: Natron-v$OCIO_CONFIGS_VERSION (NATRON_GIT_BRANCH=${NATRON_GIT_BRANCH:-})"
 
 OCIO_CONFIGS_URL=https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIGS_VERSION}.tar.gz
