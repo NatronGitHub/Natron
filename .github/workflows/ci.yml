@@ -63,7 +63,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -250,7 +250,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -426,7 +426,7 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MACPORTS_VERSION: 2.12.7
       # sha256 of MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg (its SHA2-256 in MacPorts-${MACPORTS_VERSION}.chk.txt)
       MACPORTS_PKG_SHA256: 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63

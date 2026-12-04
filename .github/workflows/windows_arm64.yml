@@ -40,7 +40,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  OCIO_CONFIG_VERSION: 2.5
+  OCIO_CONFIG_VERSION: 2.6
 
 jobs:
   windows_arm64:
