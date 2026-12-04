@@ -343,8 +343,8 @@ TEST(ProjectPythonRoundTrip, StateExpressionsAndLinksAreKept)
 }
 
 // The parameters of a Roto node, which also show the ones of its selected shape: a Python project creates the
-// shapes after it has set them, and the creation of a shape (selected, then deselected) gave the node the
-// shape's centers, 0, and enabled or disabled its parameters (#2015).
+// shapes after it has set them, and the selection of a new shape gave the node the shape's centers, 0, and enabled
+// or disabled its parameters (#2015). The shapes are now created unselected (#2389), so the node keeps them.
 TEST(ProjectPythonRoundTrip, RotoNodeKeepsItsParametersWhenItsShapesAreCreated)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
