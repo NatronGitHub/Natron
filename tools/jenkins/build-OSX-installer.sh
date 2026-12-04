@@ -859,42 +859,6 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
             done
         fi
 
-        LIBADD=( )
-
-        #############################
-        # test if ImageMagick is used
-        if otool -L "${binary}"  | grep -F libMagick > /dev/null; then
-            # Check that ImageMagick is properly installed
-            if ! pkg-config --modversion ImageMagick >/dev/null 2>&1; then
-                echo "Missing ImageMagick -- please install ImageMagick ('sudo port install ImageMagick +no_x11 +universal') and try again." >&2
-                exit 1
-            fi
-
-            # Update the ImageMagick path in startup script.
-            IMAGEMAGICKVER="$(pkg-config --modversion ImageMagick)"
-            IMAGEMAGICKMAJ=${IMAGEMAGICKVER%.*.*}
-            IMAGEMAGICKLIB="$(pkg-config --variable=libdir ImageMagick)"
-            IMAGEMAGICKSHARE="$(pkg-config --variable=prefix ImageMagick)/share"
-            # if I get this right, ${GSED} substitutes in the exe the occurrences of IMAGEMAGICKVER
-            # into the actual value retrieved from the package.
-            # We don't need this because we use MAGICKCORE_PACKAGE_VERSION declared in the <magick/magick-config.h>
-            # ${GSED} -e "s,IMAGEMAGICKVER,$IMAGEMAGICKVER,g" --in-place $pkgbin/DisparityKillerM
-
-            # copy the ImageMagick libraries (.la and .so)
-            cp -r "$IMAGEMAGICKLIB/ImageMagick-$IMAGEMAGICKVER" "${pkglib}/"
-            if [ ! -d "${pkglib}/share" ]; then
-                mkdir "${pkglib}/share"
-            fi
-            cp -r "$IMAGEMAGICKSHARE/ImageMagick-$IMAGEMAGICKMAJ" "${pkglib}/share/"
-
-            # see http://stackoverflow.com/questions/7577052/bash-empty-array-expansion-with-set-u
-            LIBADD=(${LIBADD[@]+"${LIBADD[@]}"} "${pkglib}/ImageMagick-$IMAGEMAGICKVER"/modules-*/*/*.so)
-            #WITH_IMAGEMAGICK=yes
-        fi
-
-        # expand glob patterns in LIBADD (do not double-quote ${LIBADD})
-        #LIBADD="$(echo ${LIBADD})"
-
         # Find out the library dependencies
         # (i.e. ${LOCAL} or ${MACPORTS}), then loop until no changes.
         nfiles=0
@@ -903,7 +867,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
         while $endl; do
             #echo -e "\033[1mLooking for dependencies.\033[0m Round" $a
             # see http://stackoverflow.com/questions/7577052/bash-empty-array-expansion-with-set-u
-            libs=( $(otool -L "${pkglib}"/*.dylib "${LIBADD[@]+${LIBADD[@]}}" "${binary}" 2>/dev/null | grep -F compatibility | cut -d\( -f1 | grep -e "${LOCAL}"'\|'"${HOMEBREW}"'\|'"${MACPORTS}"'\|'"${SDK_HOME}" | sort | uniq) )
+            libs=( $(otool -L "${pkglib}"/*.dylib "${binary}" 2>/dev/null | grep -F compatibility | cut -d\( -f1 | grep -e "${LOCAL}"'\|'"${HOMEBREW}"'\|'"${MACPORTS}"'\|'"${SDK_HOME}" | sort | uniq) )
             if [ -n "${libs[*]-}" ]; then
                 # cp option '-n': do not overwrite any existing file (mainly for pyside and shiboken, which were copied before)
                 cp -n "${libs[@]}" "${pkglib}" || true
@@ -932,7 +896,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
                 changes=( ${changes[@]+"${changes[@]}"} -change "$l" "@rpath/$(basename "$l")" )
             done
             if [ -n "${changes[*]-}" ]; then
-                for f in  "${pkglib}"/* "${LIBADD[@]+${LIBADD[@]}}" "${binary}"; do
+                for f in  "${pkglib}"/* "${binary}"; do
                     # avoid directories
                     if [ -f "$f" ]; then
                         chmod +w "$f"
@@ -1069,7 +1033,6 @@ if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
 fi
 
 # and now, obfuscate all the default paths in dynamic libraries
-# and ImageMagick modules and config files
 
 find "${pkglib}" -type f -exec ${GSED} -e "s@${MACPORTS}@${MACPORTSRAND}@g" -e "s@$HOMEBREW@${HOMEBREWRAND}@g" -e "s@${LOCAL}@${LOCALRAND}@g" -e "s@${SDK_HOME}@${SDKRAND}@g" --in-place {} \;
 
@@ -1305,8 +1268,13 @@ oiiotool -i "${DMG_BACK}" --powc 0.3 -o "${DMG_BACK_TMP}"
 
 # window size follows the background image; icon layout unchanged
 # (104px icons, app at (120,180), Applications alias at (400,180))
-dmg_width=$(identify -format '%w' "${DMG_BACK}")
-dmg_height=$(identify -format '%h' "${DMG_BACK}")
+# (sips is part of macOS)
+dmg_width=$(sips -g pixelWidth "${DMG_BACK}" | awk '/pixelWidth:/ {print $2}')
+dmg_height=$(sips -g pixelHeight "${DMG_BACK}" | awk '/pixelHeight:/ {print $2}')
+if [ -z "${dmg_width}" ] || [ -z "${dmg_height}" ]; then
+    echo "Error: cannot read the size of the DMG background ${DMG_BACK}" >&2
+    exit 1
+fi
 
 cat > dmgbuild_settings.py <<EOT
 import os.path
