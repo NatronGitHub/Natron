@@ -5,6 +5,9 @@
 // ***** END PYTHON BLOCK *****
 
 #include <stdio.h>
+#ifdef _WIN32
+#include <stdlib.h> // _wputenv_s
+#endif
 
 #include "gtest/gtest.h"
 
@@ -13,6 +16,7 @@
 #include <QtCore/QByteArray>
 #include <QtCore/QDir>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 #include <QtCore/QtGlobal>
 
@@ -35,17 +39,24 @@ GTEST_API_ int main(int argc, char **argv)
     // OFX_PLUGIN_PATH.
     {
 #ifdef _WIN32
-        const char sep = ';';
+        // in UTF-16: qgetenv() and qputenv() use the ANSI code page on Windows, which would lose a
+        // directory with other characters (HostSupport reads OFX_PLUGIN_PATH in UTF-16)
+        QString path = QString::fromUtf8(NATRON_TESTS_OFX_PLUGIN_DIR);
+        const QString userPath = qEnvironmentVariable("OFX_PLUGIN_PATH");
+        if ( !userPath.isEmpty() ) {
+            path += QLatin1Char(';');
+            path += userPath;
+        }
+        _wputenv_s( L"OFX_PLUGIN_PATH", path.toStdWString().c_str() );
 #else
-        const char sep = ':';
-#endif
         QByteArray path(NATRON_TESTS_OFX_PLUGIN_DIR);
         const QByteArray userPath = qgetenv("OFX_PLUGIN_PATH");
         if ( !userPath.isEmpty() ) {
-            path += sep;
+            path += ':';
             path += userPath;
         }
         qputenv("OFX_PLUGIN_PATH", path);
+#endif
     }
 #endif
     // The tests never use the user's caches (#1569): the OFX plug-in cache file
