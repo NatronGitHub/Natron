@@ -50,7 +50,7 @@ NATRON_NAMESPACE_USING
 namespace {
 // the variables of __main__ that the expressions used to overwrite
 const char* const kUserVariables[] = {
-    "ret", "frame", "view", "thisNode", "thisParam", "thisGroup", "random", "randomInt", "curve", "dimension", "s", "expression0",
+    "ret", "frame", "view", "thisNode", "thisParam", "thisGroup", "thisApp", "random", "randomInt", "curve", "dimension", "s", "expression0",
 };
 
 class PythonExpressionScopeTest

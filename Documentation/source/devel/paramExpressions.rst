@@ -84,13 +84,18 @@ The *scope* was introduced to deal with problems where the user would write expr
 referencing parameters that would probably no longer be referable when loading the script
 again in another project.
 
+Outside the scope, an expression reaches any node of its project through ``thisApp``, the
+application instance that evaluates the expression, and the path of the node from the project, as in
+``thisApp.Blur1.size`` or ``thisApp.Group1.Blur1.size``.
+
 .. warning::
 
-    You can reach any node or parameter in the project with the *app1* prefix (or *app*
+    You can also reach any node or parameter in the project with the *app1* prefix (or *app*
     in command-line mode), as in ``app1.Blur1.size``, but avoid it: such expressions
-    are not portable, because they break when the project is opened as another instance
-    (``app2``...) or when the nodes are copied into a group. Use plain node names (``Blur1.size``)
-    or the ``thisGroup.`` prefix (``thisGroup.Blur1.size``) instead.
+    are not portable, because they read the project of *app1* when the project is opened as another
+    instance (``app2``...), and they break when the nodes are copied into a group. Use plain node names
+    (``Blur1.size``) or the ``thisGroup.`` prefix (``thisGroup.Blur1.size``) inside the scope, and
+    ``thisApp.`` (``thisApp.Blur1.size``) outside it.
 
 
 The Python API is available to expressions through the ``NatronEngine`` module, e.g.
@@ -168,6 +173,9 @@ For convenience the following variables have been declared to Python when execut
     * **thisGroup**: It references the group containing *thisNode*
 
     * **thisParam**: It references the param being edited
+
+    * **thisApp**: It references the :ref:`application instance<App>` that evaluates the expression,
+      which reaches any node of its project by its path, e.g. ``thisApp.Group1.Blur1``
 
     * **dimension**: The dimension (0-based index) of the parameter on which the expression has effect.
       It is defined in all expressions, and it is 0 for 1-dimensional parameters.

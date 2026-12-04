@@ -131,7 +131,10 @@ An expression can use the parameters of:
   example ``thisGroup.mySize.get(frame)``;
 - the nodes inside the node, if the node is itself a group, for example
   ``Group1.Blur1.size.get(frame)[0]`` in an expression of a parameter of
-  ``Group1``.
+  ``Group1``;
+- any node of the project, with the ``thisApp`` variable and the path of
+  the node from the project, for example ``thisApp.Blur1.size.get(frame)[0]``
+  in an expression of a node inside a group.
 
 When you rename a node, Natron updates the expressions that refer to it.
 
@@ -163,6 +166,13 @@ These variables are defined in every expression:
     The group that contains the node. For top-level nodes, it is the
     application object (``app1``), which gives access to the top-level
     nodes.
+
+``thisApp``
+    The application object of the project (``app1`` in the first window),
+    which gives access to every node of the project by its path, for example
+    ``thisApp.Group1.Blur1``. Prefer it to ``app1.``: an expression that says
+    ``app1.`` reads the project of the first window, even when the project is
+    opened in another window.
 
 ``dimension``
     The index of the dimension being computed: 0 for x or r, 1 for y or g,
