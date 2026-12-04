@@ -57,6 +57,7 @@
 #include "Engine/MemoryInfo.h" // printAsRAM
 #include "Engine/NodeSerialization.h"
 #include "Engine/Interpolation.h"
+#include "Engine/Project.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContextSerialization.h"
 #include "Engine/RotoDrawableItem.h"
@@ -4896,6 +4897,12 @@ RotoContext::refreshRotoPaintTree()
                 globalMerge = nextMerge;
             }
         }
+    }
+    // the shapes and strokes that the node renders changed (one was added or removed...): the hash of the node does
+    // not depend on its tree, so that the next render is not the cached image of the previous one
+    NodePtr node = getNode();
+    if ( node && !node->getApp()->getProject()->isLoadingProject() ) {
+        node->incrementKnobsAge();
     }
 } // RotoContext::refreshRotoPaintTree
 
