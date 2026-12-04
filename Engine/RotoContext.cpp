@@ -425,7 +425,8 @@ RotoContext::makeBezier(double x,
                         double y,
                         const std::string & baseName,
                         double time,
-                        bool isOpenBezier)
+                        bool isOpenBezier,
+                        bool selectItem)
 {
     ///MT-safe: only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -465,8 +466,10 @@ RotoContext::makeBezier(double x,
     Q_EMIT itemInserted(indexInLayer, RotoItem::eSelectionReasonOther);
 
 
-    clearSelection(RotoItem::eSelectionReasonOther);
-    select(curve, RotoItem::eSelectionReasonOther);
+    if (selectItem) {
+        clearSelection(RotoItem::eSelectionReasonOther);
+        select(curve, RotoItem::eSelectionReasonOther);
+    }
 
     if ( isAutoKeyingEnabled() ) {
         curve->setKeyframe( getTimelineCurrentTime() );
@@ -479,7 +482,7 @@ RotoContext::makeBezier(double x,
 RotoStrokeItemPtr
 RotoContext::makeStroke(RotoStrokeType type,
                         const std::string& baseName,
-                        bool clearSel)
+                        bool selectItem)
 {
     ///MT-safe: only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -523,7 +526,7 @@ RotoContext::makeStroke(RotoStrokeType type,
 
     Q_EMIT itemInserted(indexInLayer, RotoItem::eSelectionReasonOther);
 
-    if (clearSel) {
+    if (selectItem) {
         clearSelection(RotoItem::eSelectionReasonOther);
         select(curve, RotoItem::eSelectionReasonOther);
     }
@@ -536,10 +539,11 @@ RotoContext::makeEllipse(double x,
                          double y,
                          double diameter,
                          bool fromCenter,
-                         double time)
+                         double time,
+                         bool selectItem)
 {
     double half = diameter / 2.;
-    BezierPtr curve = makeBezier(x, fromCenter ? y - half : y, kRotoEllipseBaseName, time, false);
+    BezierPtr curve = makeBezier(x, fromCenter ? y - half : y, kRotoEllipseBaseName, time, false, selectItem);
 
     if (fromCenter) {
         curve->addControlPoint(x + half, y, time);
@@ -581,9 +585,10 @@ BezierPtr
 RotoContext::makeSquare(double x,
                         double y,
                         double initialSize,
-                        double time)
+                        double time,
+                        bool selectItem)
 {
-    BezierPtr curve = makeBezier(x, y, kRotoRectangleBaseName, time, false);
+    BezierPtr curve = makeBezier(x, y, kRotoRectangleBaseName, time, false, selectItem);
 
     curve->addControlPoint(x + initialSize, y, time);
     curve->addControlPoint(x + initialSize, y - initialSize, time);

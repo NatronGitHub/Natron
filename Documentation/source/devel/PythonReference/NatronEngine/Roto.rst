@@ -61,13 +61,14 @@ Member functions description
     :rtype: :class:`BezierCurve<NatronEngine.BezierCurve>`
 
 Creates a new :doc:`BezierCurve` with one control point at position (x,y) and a keyframe
-at the given *time*. The new shape is selected, so that its parameters follow the ones of the Roto
-node, except while a PyPlug or a Python project file creates its nodes: then it is not selected, and
-its own parameters can be set (as for :meth:`createEllipse<NatronEngine.Roto.createEllipse>` and
-:meth:`createRectangle<NatronEngine.Roto.createRectangle>`).
+at the given *time*. The new shape is not selected (the parameters of a selected item follow the
+ones of the Roto node), so its own parameters can be set, and the selection doesn't change (as for
+:meth:`createEllipse<NatronEngine.Roto.createEllipse>`,
+:meth:`createRectangle<NatronEngine.Roto.createRectangle>` and
+:meth:`createStroke<NatronEngine.Roto.createStroke>`).
 
 .. versionchanged:: 2.6
-   The shape is not selected while a PyPlug or a Python project creates its nodes.
+   The new shape is not selected.
 
 
 
@@ -97,7 +98,7 @@ rectangle of the ellipse.
 
     :rtype: :class:`Layer<NatronEngine.Layer>`
 
-Creates a new layer.
+Creates a new layer, and selects it: the next shapes and strokes are created at its top.
 
 
 
@@ -128,9 +129,8 @@ Creates a new paint stroke of a RotoPaint node, with the brush *type* (e.g.
 ``NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid``), at the top of the selected layer (or
 of the base layer). It has no line yet: add them with
 :meth:`StrokeItem.addStroke()<NatronEngine.StrokeItem.addStroke>`. As for
-:meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is selected, except while a
-PyPlug or a Python project file creates its nodes, and it returns None, and prints why, if a plug-in
-that renders the stroke is not installed. E.g.::
+:meth:`createBezier<NatronEngine.Roto.createBezier>`, the new stroke is not selected, and it returns
+None, and prints why, if a plug-in that renders the stroke is not installed. E.g.::
 
     stroke = app1.RotoPaint1.getRotoContext().createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)
     stroke.addStroke([(100, 100, 1, 0), (150, 120, 0.8, 0.05), (200, 160, 0.5, 0.1)])
