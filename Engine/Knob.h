@@ -433,7 +433,8 @@ public:
      * sourceDimension of source (-1: the same dimension) times the animation of the dimension targetDimension of
      * target (-1: all dimensions). The node of source gets the shortest name that the scope of the expression
      * resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst), else thisApp and its
-     * path from the project. Empty if source is not a parameter of a node, or is in another instance (areOfDifferentApps()).
+     * path from the project. Empty if source is not a parameter of a node, or is in another instance (areOfDifferentApps()),
+     * or if target is neither a parameter of a node nor of the project settings (e.g. of a Python panel, or a preference).
      **/
     static std::string getLinkExpression(const KnobIPtr& source, int sourceDimension, const KnobIPtr& target, int targetDimension);
 
