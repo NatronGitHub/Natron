@@ -71,7 +71,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - 6
      - `ofxImageEffect.h:74-87 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L74-L87>`__ kOfxPropType values: "kOfxTypeImageEffectInstance ... on image effect instance handles"
      - DEFAULT
-     - HS: an instance copies the descriptor property set (``Base(other)``), whose kOfxPropType is kOfxTypeImageEffect, then the ``ImageEffect::Instance`` constructor sets kOfxPropType to kOfxTypeImageEffectInstance. The host has kOfxTypeImageEffectHost (HS ofxhHost.cpp), clips have kOfxTypeClip and images have kOfxTypeImage (ofxhClip.cpp).
+     - HS: an instance copies the descriptor property set (``Base(other)``), whose kOfxPropType is kOfxTypeImageEffect, then the ``ImageEffect::Instance`` constructor sets kOfxPropType to kOfxTypeImageEffectInstance. The host has kOfxTypeImageEffectHost (HS ofxhHost.cpp), clips have kOfxTypeClip and images have kOfxTypeImage (ofxhClip.cpp). kOfxPropType is "any object handle (read only)" (`ofxCore.h:651 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L651>`__): HS declares it read-only for the plug-in on every set, images included. Under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
      - OK
    * - 7
      - `ofxImageEffectContexts.rst:182-187 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxImageEffectContexts.rst?plain=1#L182-L187>`__ and 287-317: Transition/SourceTime are host-driven pseudo-parameters, "not meant to be treated as normal parameters"
@@ -717,7 +717,7 @@ HS ofxhImageEffect.cpp:3540-4006. Natron overrides ``getImage`` / ``getRegionOfD
    * - 8.3
      - `ofxImageEffect.h:587-594 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L587-L594>`__ kOfxImageEffectPropPluginHandle "The plugin handle passed to the initial 'describe' action"
      - DEFAULT
-     - HS :759 sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour.
+     - HS :759 sets it to the ``OfxPlugin*`` struct, not to the descriptor handle passed to kOfxActionDescribe. The spec wording is ambiguous; long-standing HS behaviour. The property is "plugin instance, (read only)" (`ofxImageEffect.h:590 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L590>`__), and HS declares it read-only for the plug-in; under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write is accepted with a one-time warning (core R2).
      - PARTIAL (ambiguous)
    * - 8.4
      - `ofxCoordSystem.rst:282-285 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxCoordSystem.rst?plain=1#L282-L285>`__ a single temporal coordinate system
