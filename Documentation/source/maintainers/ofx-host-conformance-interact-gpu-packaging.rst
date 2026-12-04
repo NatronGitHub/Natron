@@ -364,7 +364,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - C4
      - `ofxColour.h:110-199 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L110-L199>`__ clip Colourspace / PreferredColourspaces, cross-references
      - MUST if negotiated
-     - Declared (ofxhClip.cpp:263-271; Colourspace RO, though the spec says clip instance read/write) and HS has cross-reference helpers; unused with None.
+     - Declared (ofxhClip.cpp:262-275; Colourspace RO, though the spec says clip instance read/write) and HS has cross-reference helpers; unused with None. PreferredColourspaces is "clip instance (read only) and ::kOfxImageEffectActionGetClipPreferences action out args property (read/write)" (`ofxColour.h:145 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L145>`__): HS declares it read-only for the plug-in on the clip instance, where only the host writes it (``ClipInstance::setPreferredColourspaces()``, from the out args); with colour management None it stays empty. Under Natron's ``ePluginReadOnlyWarn`` policy a plug-in write to the clip instance is accepted with a one-time warning (core R2).
      - N/A
    * - C5
      - `ofxColour.h:201-239 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxColour.h#L201-L239>`__ Display/OCIODisplay/OCIOView
