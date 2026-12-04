@@ -345,6 +345,9 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
             to->clone(source, dstOffset, frameRange, toStartDim + i, fromStartDim + i);
         }
     }
+    // "This copies the value of paramFrom to paramTo, including any animation it may have" (paramCopy, ofxParam.h): a
+    // paramTo that doesn't animate gets the value without the keyframes (#2341)
+    to->dropKeyFramesIfNotAnimating();
     double curTime = to->getCurrentTime();
     for (int i = 0; i < nDims; ++i) {
         to->evaluateValueChange(toStartDim + i, curTime, ViewIdx(0),  eValueChangedReasonPluginEdited);

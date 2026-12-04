@@ -94,6 +94,10 @@
 #include "Engine/ProjectGuiSerialization.h"
 #include "Engine/ProjectPrivate.h"
 #include "Engine/ProjectSerialization.h"
+#include "Engine/ReadNode.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
+#include "Engine/WriteNode.h"
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/RotoLayer.h"
@@ -746,6 +750,8 @@ Project::loadProjectInternal(const QString & path,
             // an untitled project has no folder yet: [Project] keeps its saved value instead of becoming the
             // auto-saves folder (#1900)
             ret = load(projectSerializationObj, name, isUntitledAutosave ? QString() : path, mustSave);
+            // the keyframes that the PyPlugs created by the load set on other nodes (AppInstance::createNodeFromPythonModule())
+            dropKeyFramesOfNonAnimatingKnobs();
         } // __raii_loadingProjectInternal__
 
         hasGuiData = !bgProject;
@@ -2902,6 +2908,120 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+// The knobs of the Roto items of a node, which have no holder: they are not the node's. RotoContext::getLayers() lists
+// every layer, sub-layers included, whatever its activation (getCurvesByRenderOrder() skips the deactivated layers):
+// the drawable items of each layer are its direct children.
+static void
+dropKeyFramesOfNonAnimatingRotoItemKnobs(const NodePtr& node)
+{
+    const RotoContextPtr roto = node->getRotoContext();
+    if (!roto) {
+        return;
+    }
+    const std::list<RotoLayerPtr> layers = roto->getLayers();
+    for (std::list<RotoLayerPtr>::const_iterator layer = layers.begin(); layer != layers.end(); ++layer) {
+        const std::list<RotoItemPtr> items = (*layer)->getItems_mt_safe();
+        for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+            const RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(*it);
+            if (isDrawable) {
+                const std::list<KnobIPtr>& knobs = isDrawable->getKnobs();
+                for (std::list<KnobIPtr>::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                    (*k)->dropKeyFramesIfNotAnimating();
+                }
+            }
+        }
+    }
+}
+
+// the windows of all the projects (Project::anyProjectKeepsKeysOfNonAnimatingKnobs())
+static std::atomic<int> gKeepingKeysOfNonAnimatingKnobs{0};
+
+bool
+Project::keepsKeysOfNonAnimatingKnobs() const
+{
+    return _imp->keepingKeysOfNonAnimatingKnobs > 0;
+}
+
+bool
+Project::anyProjectKeepsKeysOfNonAnimatingKnobs()
+{
+    return gKeepingKeysOfNonAnimatingKnobs > 0;
+}
+
+Project::KeepKeysOfNonAnimatingKnobs_RAII::KeepKeysOfNonAnimatingKnobs_RAII(const ProjectPtr& project)
+    : _project(project)
+{
+    if (_project) {
+        ++_project->_imp->keepingKeysOfNonAnimatingKnobs;
+        ++gKeepingKeysOfNonAnimatingKnobs;
+    }
+}
+
+Project::KeepKeysOfNonAnimatingKnobs_RAII::~KeepKeysOfNonAnimatingKnobs_RAII()
+{
+    if (!_project) {
+        return;
+    }
+    --_project->_imp->keepingKeysOfNonAnimatingKnobs;
+    if (--gKeepingKeysOfNonAnimatingKnobs > 0) {
+        return;
+    }
+    // The last window closed. The knobs without a holder (the Roto items') used any project's window: a script that
+    // set those of another app's project kept their keyframes, which that project's loader doesn't drop, also on the
+    // Roto node's knobs to which a selected item's knobs are linked: drop every project, except one whose .ntp nodes
+    // are being restored (isLoadingProjectInternal()), which loadProjectInternal() drops right after load() returns (a
+    // PyPlug created by that restoration drops only its own nodes, see AppInstance::createNodeFromPythonModule()). The
+    // rest of an .ntp load, e.g. its afterProjectLoad callback, is not covered by that drop. A copy of the list of
+    // apps, which keeps them alive and stays valid if one is created or removed meanwhile. A destructor must not throw
+    // (C.36, C.37).
+    try {
+        const AppInstanceVec apps = appPTR->getAppInstances();
+        for (AppInstanceVec::const_iterator app = apps.begin(); app != apps.end(); ++app) {
+            const ProjectPtr project = (*app)->getProject();
+            if ( !project->isLoadingProjectInternal() ) {
+                project->dropKeyFramesOfNonAnimatingKnobs();
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Dropping the keyframes of the Roto items that don't animate: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << "Dropping the keyframes of the Roto items that don't animate: unknown error" << std::endl;
+    }
+}
+
+static void
+dropKeyFramesOfNonAnimatingKnobs(const KnobsVec& knobs)
+{
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        (*it)->dropKeyFramesIfNotAnimating();
+    }
+}
+
+void
+Project::dropKeyFramesOfNonAnimatingKnobs(const NodesList& nodes)
+{
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( (*it)->getKnobs() );
+        const EffectInstancePtr effect = (*it)->getEffectInstance();
+        ReadNode* isRead = dynamic_cast<ReadNode*>( effect.get() );
+        WriteNode* isWrite = dynamic_cast<WriteNode*>( effect.get() );
+        const NodePtr embedded = isRead ? isRead->getEmbeddedReader() : ( isWrite ? isWrite->getEmbeddedWriter() : NodePtr() );
+        if (embedded) {
+            NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( embedded->getKnobs() );
+        }
+        dropKeyFramesOfNonAnimatingRotoItemKnobs(*it);
+    }
+}
+
+void
+Project::dropKeyFramesOfNonAnimatingKnobs()
+{
+    NodesList nodes;
+    getNodes_recursive(nodes, false);
+    dropKeyFramesOfNonAnimatingKnobs(nodes);
+    NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( getKnobs() );
 }
 
 bool

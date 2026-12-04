@@ -1381,6 +1381,8 @@ Node::loadKnob(const KnobIPtr & knob,
                 }
             }
         }
+        // after choiceRestoration() too, which also clones the curves
+        knob->dropKeyFramesIfNotAnimating();
 
         if (keepSecret) {
             knob->setSecret(wasSecret);

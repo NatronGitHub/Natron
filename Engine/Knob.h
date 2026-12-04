@@ -639,6 +639,13 @@ public:
     void removeAnimation(ViewSpec view, int dimension);
 
     /**
+     * @brief If the knob doesn't animate (isAnimationEnabled() is false) but has keyframes, e.g. those of a project
+     * saved when it animated, or copied from an animated knob, removes them: the value of each dimension becomes the
+     * value of its first keyframe.
+     **/
+    virtual void dropKeyFramesIfNotAnimating() = 0;
+
+    /**
      * @brief Calls deleteValueAtTime with a reason of eValueChangedReasonUserEdited
      **/
     virtual void onKeyFrameRemoved(double time, ViewSpec view, int dimension, bool copyCurveValueAtTimeToInternalValue) = 0;
@@ -2213,6 +2220,11 @@ protected:
 private:
 
     virtual void copyValuesFromCurve(int dim) OVERRIDE FINAL;
+
+public:
+    virtual void dropKeyFramesIfNotAnimating() OVERRIDE FINAL;
+
+private:
 
     virtual bool hasDefaultValueChanged(int dimension) const OVERRIDE FINAL;
 

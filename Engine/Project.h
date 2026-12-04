@@ -184,6 +184,43 @@ public:
 
     bool isLoadingProjectInternal() const;
 
+    /**
+     * @brief True while the script of a Python project or of a PyPlug runs (KeepKeysOfNonAnimatingKnobs_RAII): the
+     * knobs that don't animate keep the keyframes that it sets (Knob<T>::setValueAtTime()), which the caller then drops
+     * with KnobI::dropKeyFramesIfNotAnimating(), keeping the first one by time, as an .ntp load does. The scripts and
+     * the plug-ins see these keyframes until the script ends.
+     **/
+    bool keepsKeysOfNonAnimatingKnobs() const;
+
+    /**
+     * @brief The same for the knobs that have no holder (e.g. the brush options of the Roto items), which can't find
+     * their project: true while any project's window is open.
+     **/
+    static bool anyProjectKeepsKeysOfNonAnimatingKnobs();
+
+    /**
+     * @brief KnobI::dropKeyFramesIfNotAnimating() on every knob of the nodes: their own and user knobs, those of the
+     * decoder or encoder of a Read or a Write, and those of their Roto items.
+     **/
+    static void dropKeyFramesOfNonAnimatingKnobs(const NodesList& nodes);
+
+    /**
+     * @brief The same for all the nodes of the project, in groups and PyPlugs too, and for the project's knobs.
+     **/
+    void dropKeyFramesOfNonAnimatingKnobs();
+
+    class KeepKeysOfNonAnimatingKnobs_RAII
+    {
+    public:
+        explicit KeepKeysOfNonAnimatingKnobs_RAII(const ProjectPtr& project);
+        ~KeepKeysOfNonAnimatingKnobs_RAII();
+        KeepKeysOfNonAnimatingKnobs_RAII(const KeepKeysOfNonAnimatingKnobs_RAII&) = delete;
+        KeepKeysOfNonAnimatingKnobs_RAII& operator=(const KeepKeysOfNonAnimatingKnobs_RAII&) = delete;
+
+    private:
+        ProjectPtr _project;
+    };
+
     QString getProjectFilename() const WARN_UNUSED_RETURN;
 
     QString getLastAutoSaveFilePath() const;

@@ -44,6 +44,7 @@
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
 //     and sets "preset" back to 0;
 //   - "uiOnly" has kOfxParamPropEvaluateOnChange=0, "noUndo" has kOfxParamPropCanUndo=0;
+//   - "doubleStatic", "double2DStatic" and "stringStatic" have kOfxParamPropAnimates=0 (Tests/KnobNonAnimatingKeys_Test.cpp);
 //   - "double2DRanged" sets a range (kOfxParamPropMin/Max 0 to 1) but no display range, which the range resets
 //     (Tests/OfxParamRange_Test.cpp);
 //   - "intRect", "intRect2", "doubleRect" and "doubleRect2" are Natron rectangles (kNatronOfxParamPropTypeRectangle):
@@ -725,6 +726,18 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetInt(props, kOfxParamPropCanUndo, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeDouble, "doubleStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeDouble2D, "double2DStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeString, "stringStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     // a range without a display range: setting the range resets the display range to it (ofxParam.h)
     if (paramsDefine(paramSet, kOfxParamTypeDouble2D, "double2DRanged", &props) != kOfxStatOK) {
         return kOfxStatFailed;

@@ -3897,6 +3897,9 @@ KnobHelper::slaveToInternal(int dimension,
     }
 
     bool hasChanged = cloneAndCheckIfChanged(other.get(), dimension, otherDimension);
+    // a knob that doesn't animate keeps no copy of the master's keyframes under the link, which an Unlink without copy
+    // would give back (#2341): its own value becomes the first one's
+    dropKeyFramesIfNotAnimating();
 
     //Do not disable buttons when they are slaved
     KnobButton* isBtn = dynamic_cast<KnobButton*>(this);
