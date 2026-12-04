@@ -175,11 +175,19 @@ RotoContext::getRotoPaintTreeNodes(NodesList* nodes) const
 
     for (std::list<RotoDrawableItemPtr>::iterator it = items.begin(); it != items.end(); ++it) {
         NodePtr effectNode = (*it)->getEffectNode();
+        NodePtr colorNode = (*it)->getColorNode();
+        NodePtr blendNode = (*it)->getBlendNode();
         NodePtr mergeNode = (*it)->getMergeNode();
         NodePtr timeOffsetNode = (*it)->getTimeOffsetNode();
         NodePtr frameHoldNode = (*it)->getFrameHoldNode();
         if (effectNode) {
             nodes->push_back(effectNode);
+        }
+        if (colorNode) {
+            nodes->push_back(colorNode);
+        }
+        if (blendNode) {
+            nodes->push_back(blendNode);
         }
         if (mergeNode) {
             nodes->push_back(mergeNode);
@@ -944,6 +952,10 @@ RotoContext::isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableI
 
     for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
         int op = (*it)->getCompositingOperator();
+        if ( rotoBlendsColor( (MergingFunctionEnum)op ) ) {
+            // a blending mode is masked by each item (RotoDrawableItem::refreshNodesConnections())
+            return false;
+        }
         if (!operatorSet) {
             operatorSet = true;
             comp_i = op;

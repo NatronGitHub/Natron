@@ -270,7 +270,11 @@ tabs) apply to the selected items.
   visibility toggle, a lock (a locked item cannot be edited in the Viewer), the
   compositing **Operator** (how the item is merged with the items below it,
   e.g. *over*), the overlay color (the color of the curve in the Viewer, which
-  does not change the output) and the shape **Color**.
+  does not change the output) and the shape **Color**. A blending mode
+  (*multiply*, *plus*, *min*, *overlay*...) changes the image inside the item
+  only: it blends the image below with the item's color (*minus* subtracts the
+  color from the image), mixed by the item's alpha (with its opacity and
+  feather), and leaves the image unchanged outside it.
 - The **+** and **-** buttons under the list add a layer and remove the
   selected items. Right-click an item to add a layer, delete, cut, copy, paste
   or duplicate items.
