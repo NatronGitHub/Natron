@@ -27,7 +27,8 @@
 // - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199);
 // - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393);
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
-// - a negative feather distance, an inward feather (#2397).
+// - a negative feather distance, an inward feather (#2397);
+// - the circle of the ellipse tool of Python (#2415).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -58,6 +59,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/BezierCP.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
@@ -1187,4 +1189,48 @@ TEST_F(RotoRenderTest, NegativeFeatherDistanceIsInward)
     EXPECT_LT( alpha.at(21, 50), 0.1 );
     EXPECT_GT( alpha.at(28, 50), alpha.at(23, 50) );
     EXPECT_EQ( 1., alpha.at(35, 50) );
+}
+
+// #2415: RotoContext::makeEllipse() (Python's Roto.createEllipse()) makes a circle: its tangents are at
+// 4/3 (sqrt(2) - 1) of the radius, as those of the viewer's ellipse tool, and as the reference host's circle (case
+// tool_ellipse); they were at half the radius, 2.8 % inside the circle at 45 degrees. Not from its centre, (x, y) is
+// the top-left corner of the square that encloses it: the shape was not an ellipse.
+TEST_F(RotoRenderTest, EllipseIsACircle)
+{
+    // x, y, left tangent, right tangent of the 4 points of the circle of centre (50, 50) and radius 30
+    const double expected[4][6] = {
+        { 50., 20., 33.431, 20., 66.569, 20. },
+        { 80., 50., 80., 33.431, 80., 66.569 },
+        { 50., 80., 66.569, 80., 33.431, 80. },
+        { 20., 50., 20., 66.569, 20., 33.431 },
+    };
+
+    for (bool fromCenter : { true, false }) {
+        SCOPED_TRACE(fromCenter ? "from the centre" : "from the corner");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        const BezierPtr circle = fromCenter ? roto->getRotoContext()->makeEllipse(50., 50., 60., true, kTime) :
+                                 roto->getRotoContext()->makeEllipse(20., 80., 60., false, kTime);
+        ASSERT_TRUE( bool(circle) );
+        ASSERT_EQ( 4, circle->getControlPointsCount() );
+        for (int i = 0; i < 4; ++i) {
+            const BezierCPPtr cp = circle->getControlPointAtIndex(i);
+            ASSERT_TRUE( bool(cp) );
+            double values[6];
+            cp->getPositionAtTime(false, kTime, ViewIdx(0), &values[0], &values[1]);
+            cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &values[2], &values[3]);
+            cp->getRightBezierPointAtTime(false, kTime, ViewIdx(0), &values[4], &values[5]);
+            for (int k = 0; k < 6; ++k) {
+                EXPECT_NEAR(expected[i][k], values[k], 1e-3) << "point " << i << ", value " << k;
+            }
+        }
+        // the centre of pixel (71, 70) is 29.7 px from the centre of the circle, at about 45 degrees: in the circle,
+        // which half-radius tangents left out; the centre of (71, 71) is 30.4 px from it
+        circle->getFeatherKnob()->setValueAtTime(kTime, 0., ViewSpec::all(), 0);
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ( 1., alpha.at(71, 70) );
+        EXPECT_EQ( 1., alpha.at(28, 29) );
+        EXPECT_EQ( 0., alpha.at(71, 71) );
+        EXPECT_EQ( 1., alpha.at(50, 50) );
+    }
 }

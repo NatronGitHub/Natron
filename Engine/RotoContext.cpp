@@ -551,18 +551,15 @@ RotoContext::makeEllipse(double x,
                          double time,
                          bool selectItem)
 {
-    double half = diameter / 2.;
-    BezierPtr curve = makeBezier(x, fromCenter ? y - half : y, kRotoEllipseBaseName, time, false, selectItem);
+    const double half = diameter / 2.;
+    // the centre (otherwise, (x, y) is the top-left corner of the enclosing square, y up)
+    const double centerX = fromCenter ? x : x + half;
+    const double centerY = fromCenter ? y : y - half;
+    BezierPtr curve = makeBezier(centerX, centerY - half, kRotoEllipseBaseName, time, false, selectItem);
 
-    if (fromCenter) {
-        curve->addControlPoint(x + half, y, time);
-        curve->addControlPoint(x, y + half, time);
-        curve->addControlPoint(x - half, y, time);
-    } else {
-        curve->addControlPoint(x + diameter, y - diameter, time);
-        curve->addControlPoint(x, y - diameter, time);
-        curve->addControlPoint(x - diameter, y - diameter, time);
-    }
+    curve->addControlPoint(centerX + half, centerY, time);
+    curve->addControlPoint(centerX, centerY + half, time);
+    curve->addControlPoint(centerX - half, centerY, time);
 
     BezierCPPtr top = curve->getControlPointAtIndex(0);
     BezierCPPtr right = curve->getControlPointAtIndex(1);
@@ -574,17 +571,20 @@ RotoContext::makeEllipse(double x,
     bottom->getPositionAtTime(false, time, ViewIdx(0), &btmX, &btmY);
     left->getPositionAtTime(false, time, ViewIdx(0), &leftX, &leftY);
 
-    curve->setLeftBezierPoint(0, time,  (leftX + topX) / 2., topY);
-    curve->setRightBezierPoint(0, time, (rightX + topX) / 2., topY);
+    // the tangents of a circle, as the ellipse tool of the viewer sets them (MakeEllipseUndoCommand::redo()); they
+    // were at half the radius, up to 2.8 % inside the circle (#2415)
+    const double c = kRotoEllipseTangentRatio;
+    curve->setLeftBezierPoint(0, time,  topX + (leftX  - topX) * c, topY);
+    curve->setRightBezierPoint(0, time, topX + (rightX - topX) * c, topY);
 
-    curve->setLeftBezierPoint(1, time,  rightX, (rightY + topY) / 2.);
-    curve->setRightBezierPoint(1, time, rightX, (rightY + btmY) / 2.);
+    curve->setLeftBezierPoint(1, time,  rightX, rightY + (topY - rightY) * c);
+    curve->setRightBezierPoint(1, time, rightX, rightY + (btmY - rightY) * c);
 
-    curve->setLeftBezierPoint(2, time,  (rightX + btmX) / 2., btmY);
-    curve->setRightBezierPoint(2, time, (leftX + btmX) / 2., btmY);
+    curve->setLeftBezierPoint(2, time,  btmX + (rightX - btmX) * c, btmY);
+    curve->setRightBezierPoint(2, time, btmX + (leftX  - btmX) * c, btmY);
 
-    curve->setLeftBezierPoint(3, time,   leftX, (btmY + leftY) / 2.);
-    curve->setRightBezierPoint(3, time, leftX, (topY + leftY) / 2.);
+    curve->setLeftBezierPoint(3, time,  leftX, leftY + (btmY - leftY) * c);
+    curve->setRightBezierPoint(3, time, leftX, leftY + (topY - leftY) * c);
     curve->setCurveFinished(true);
 
     return curve;
