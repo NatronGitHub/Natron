@@ -577,3 +577,106 @@ TEST(ProjectPythonRoundTrip, SetCloneOf)
     EXPECT_FALSE( withDouble->getMasterNode() );
     EXPECT_FALSE( withString->getMasterNode() );
 }
+
+// The state that a plug-in or Natron gives the parameters of a new node, which differs from the one of a node loaded
+// from an .ntp (#2006):
+// - the parameters of the selected shapes of a Roto node are disabled without a selection, and the .ntp loader
+//   makes it their default (RotoContext::load()): a new node had them enabled by default, so that a Python
+//   project's node was saved with their state;
+// - ColorLookup shows its Display when its instance is created with hasBackgroundInteract (set by the GUI, saved
+//   in the project): a Python project sets it after creating the node, and wrote the Display's state only if it
+//   differed from the default, so the Display stayed hidden.
+TEST(ProjectPythonRoundTrip, StateThatPlugInsSetIsKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, "net.sf.openfx.ColorLookupPlugin" }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        NodePtr lookup = NatronTest::createNode("net.sf.openfx.ColorLookupPlugin");
+        ASSERT_TRUE(roto && lookup);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 10., 0.);
+        shape->setCurveFinished(true);
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        shape.reset();
+        context.reset();
+        // as loaded from a project saved with a GUI
+        KnobBoolPtr hasBackground = std::dynamic_pointer_cast<KnobBool>( lookup->getKnobByName("hasBackgroundInteract") );
+        KnobIPtr display = lookup->getKnobByName("backgroundDisplay");
+        ASSERT_TRUE(hasBackground && display);
+        ASSERT_TRUE( display->getIsSecret() ); // no GUI
+        hasBackground->setValue(true);
+        display->setSecret(false);
+        display->setEnabled(0, true);
+        hasBackground.reset();
+        display.reset();
+        const std::string rotoName = roto->getScriptName();
+        const std::string lookupName = lookup->getScriptName();
+        roto.reset();
+        lookup.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        for (const char* name : { "resetTransform", "resetTransformCenter", "RotoTransformInteractive" }) {
+            KnobIPtr knob = knobOf(rotoName, name);
+            ASSERT_TRUE(knob) << name;
+            EXPECT_FALSE( knob->isEnabled(0) ) << name;
+            EXPECT_FALSE( knob->isDefaultEnabled(0) ) << name;
+            EXPECT_FALSE( knob->hasModificationsForSerialization() ) << name;
+        }
+        display = knobOf(lookupName, "backgroundDisplay");
+        ASSERT_TRUE(display);
+        EXPECT_FALSE( display->getIsSecret() );
+        EXPECT_TRUE( display->isEnabled(0) );
+        display.reset();
+    }
+}
+
+// A mask set to None is disabled: a Python project sets the enabled state of the mask, then its channel, and the
+// channel set to None enabled the disabled mask again, e.g. on a Radial whose size the project changes (Spaceship's
+// Radial1.1), which refreshes the menu of the channel before the script sets it (#2006)
+TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_RADIAL }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr radial = NatronTest::createNode(PLUGINID_OFX_RADIAL);
+        ASSERT_TRUE(radial);
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( radial->getKnobByName("size") );
+        KnobChoicePtr channel = std::dynamic_pointer_cast<KnobChoice>( radial->getKnobByName("maskChannel_Mask") );
+        KnobIPtr enabled = radial->getKnobByName("enableMask_Mask");
+        ASSERT_TRUE(size && channel && enabled);
+        size->setValues(1360., 940., ViewSpec::all(), eValueChangedReasonUserEdited);
+        channel->setValue(0); // None
+        ASSERT_FALSE( enabled->isEnabled(0) );
+        size.reset();
+        channel.reset();
+        enabled.reset();
+        const std::string name = radial->getScriptName();
+        radial.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        enabled = knobOf(name, "enableMask_Mask");
+        ASSERT_TRUE(enabled);
+        EXPECT_FALSE( enabled->isEnabled(0) );
+        enabled.reset();
+    }
+}

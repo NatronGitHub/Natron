@@ -1726,7 +1726,10 @@ public:
             KnobButtonPtr resetCloneCenter = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCloneCenterParamLabel), 1, true);
             resetCloneCenter->setName(kRotoResetCloneCenterParam);
             resetCloneCenter->setHintToolTip( tr(kRotoResetCloneCenterParamHint) );
-            resetCloneCenter->setAllDimensionsEnabled(false);
+            // disabled without a selected shape (deselectInternal()), also by default, as for the other parameters of the
+            // shapes and as RotoContext::load() does: a new node (e.g. created by a Python project) is saved as a
+            // loaded one, without their state (#2006)
+            resetCloneCenter->setDefaultAllDimensionsEnabled(false);
             clonePage->addKnob(resetCloneCenter);
             cloneKnobs.push_back(resetCloneCenter);
             knobs.push_back(resetCloneCenter);
@@ -1736,7 +1739,7 @@ public:
             KnobButtonPtr resetCloneTransform = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCloneTransformParamLabel), 1, true);
             resetCloneTransform->setName(kRotoResetCloneTransformParam);
             resetCloneTransform->setHintToolTip( tr(kRotoResetCloneTransformParamHint) );
-            resetCloneTransform->setAllDimensionsEnabled(false);
+            resetCloneTransform->setDefaultAllDimensionsEnabled(false);
             clonePage->addKnob(resetCloneTransform);
             cloneKnobs.push_back(resetCloneTransform);
             knobs.push_back(resetCloneTransform);
@@ -2037,7 +2040,7 @@ public:
         KnobButtonPtr resetCenter = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCenterParamLabel), 1, true);
         resetCenter->setName(kRotoResetCenterParam);
         resetCenter->setHintToolTip( tr(kRotoResetCenterParamHint) );
-        resetCenter->setAllDimensionsEnabled(false);
+        resetCenter->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(resetCenter);
         knobs.push_back(resetCenter);
         resetCenterKnob = resetCenter;
@@ -2046,7 +2049,7 @@ public:
         transformInteractive->setName(kRotoTransformInteractive);
         transformInteractive->setHintToolTip(tr(kRotoTransformInteractiveHint));
         transformInteractive->setDefaultValue(true);
-        transformInteractive->setAllDimensionsEnabled(false);
+        transformInteractive->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(transformInteractive);
         knobs.push_back(transformInteractive);
         transformInteractiveKnob = transformInteractive;
@@ -2068,7 +2071,7 @@ public:
         KnobButtonPtr resetTransform = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetTransformParamLabel), 1, true);
         resetTransform->setName(kRotoResetTransformParam);
         resetTransform->setHintToolTip( tr(kRotoResetTransformParamHint) );
-        resetTransform->setAllDimensionsEnabled(false);
+        resetTransform->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(resetTransform);
         knobs.push_back(resetTransform);
         resetTransformKnob = resetTransform;

@@ -1554,6 +1554,12 @@ public:
     virtual bool getIsSecret() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool getIsSecretRecursive() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool getDefaultIsSecret() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    // The plug-in has set the visible or enabled state of the parameter (an OpenFX plug-in, through its properties),
+    // e.g. from the values of its parameters when its instance is created, which it doesn't do for the values that
+    // a Python project sets: the project writes the state of such a parameter, also the default one
+    // (exportKnobValues())
+    void setStateSetByPlugin();
+    bool isStateSetByPlugin() const WARN_UNUSED_RETURN;
     virtual void setIsFrozen(bool frozen) OVERRIDE FINAL;
     virtual void setDirty(bool d) OVERRIDE FINAL;
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;
