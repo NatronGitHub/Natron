@@ -55,7 +55,7 @@ permissions:
   actions: read
 
 env:
-  OCIO_CONFIG_VERSION: 2.5
+  OCIO_CONFIG_VERSION: 2.6
   NATRON_BUILD: ${{ inputs.natron_build || 'package' }}
   NATRON_REF: ${{ inputs.natron_ref || github.sha }}
   PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
