@@ -5257,6 +5257,11 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
 
         return;
     }
+    // error may be null, as above
+    std::string ownError;
+    if (!error) {
+        error = &ownError;
+    }
     std::stringstream ss;
     ss << "import inspect\n";
     ss << "args_spec = inspect.getfullargspec(" << pyFunc << ")\n";
@@ -5264,7 +5269,14 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     // no output: what the script writes is forwarded rather than dropped
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, 0);
     if (!ok) {
-        throw std::runtime_error("NATRON_PYTHON_NAMESPACE::getFunctionArguments(): interpretPythonScript(" + script + " failed!");
+        // what is wrong: the last line of the traceback, e.g. "NameError: name 'f' is not defined", which says that
+        // the session doesn't define the function (a project's callback, defined by another script)
+        const QString lines = QString::fromUtf8( error->c_str() ).trimmed();
+        const QString what = lines.mid( lines.lastIndexOf( QLatin1Char('\n') ) + 1 ).trimmed();
+        if ( what.startsWith( QString::fromUtf8("NameError") ) ) {
+            throw std::runtime_error("the " + pyFunc + " callback is not defined");
+        }
+        throw std::runtime_error( "the " + pyFunc + " callback: " + ( what.isEmpty() ? std::string("not a function") : what.toStdString() ) );
     }
     PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
     PyObject* args_specObj = 0;
