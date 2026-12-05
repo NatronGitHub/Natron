@@ -32,6 +32,7 @@
 #include "Global/Macros.h"
 
 #include <string>
+#include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
@@ -642,6 +643,36 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
         ASSERT_TRUE( writePNG( dir + QString::fromUtf8("seq.%1.png").arg(frame, 4, 10, QLatin1Char('0')) ) );
     }
     ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
+    // The colorspace that the script sets: one of the OCIO config's that is neither the movie's nor the Read's default,
+    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427).
+    std::string colorspaceName, colorspaceEntry;
+    {
+        project->resetProject();
+        NodePtr probe = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + kMovie );
+        ASSERT_TRUE(probe);
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( probe->getKnobByName("ocioInputSpaceIndex") );
+        KnobStringPtr movieColorspace = std::dynamic_pointer_cast<KnobString>( probe->getKnobByName("ocioInputSpace") );
+        ASSERT_TRUE(menu && movieColorspace);
+        const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
+        const int movieIndex = menu->getValue();
+        const int defaultIndex = menu->getDefaultValue(0);
+        for (int i = 0; i < static_cast<int>( entries.size() ); ++i) {
+            // the id is "family/name" if the colorspace has a family: skip the ids where the name can't be told
+            // from the family (more than one '/')
+            const std::string& id = entries[i].id;
+            const std::size_t slash = id.find('/');
+            if ( (i == movieIndex) || (i == defaultIndex) || ( (slash != std::string::npos) && (id.find('/', slash + 1) != std::string::npos) ) ) {
+                continue;
+            }
+            const std::string csname = (slash == std::string::npos) ? id : id.substr(slash + 1);
+            if ( colorspaceEntry.empty() || (csname == "XYZ") ) {
+                colorspaceName = csname;
+                colorspaceEntry = id;
+            }
+        }
+        ASSERT_FALSE( colorspaceEntry.empty() ) << "the OCIO config has no colorspace that the test can set";
+        ASSERT_NE( movieColorspace->getValue(), colorspaceName );
+    }
     const QString name = QString::fromUtf8("HandWritten.py");
     const std::string script =
         "# -*- coding: utf-8 -*-\n"
@@ -655,7 +686,7 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
         "    later.getParam(\"firstFrame\").setValue(6)\n"
         "    movie = app.createReader(\"" + dir.toStdString() + kMovie + "\")\n"
         "    movie.setScriptName(\"Movie\")\n"
-        "    movie.getParam(\"ocioInputSpace\").setValue(\"XYZ\")\n"
+        "    movie.getParam(\"ocioInputSpace\").setValue(\"" + colorspaceName + "\")\n"
         "\n"
         "if __name__ == \"__main__\":\n"
         "    createProject(app)\n";
@@ -690,9 +721,8 @@ TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
     KnobChoicePtr colorspaceMenu = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("ocioInputSpaceIndex") );
     KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( movie->getKnobByName("ocioInputSpace") );
     ASSERT_TRUE(colorspaceMenu && colorspace);
-    EXPECT_EQ( "XYZ", colorspace->getValue() );
-    const std::string menuEntry = colorspaceMenu->getActiveEntry().id; // e.g. "linear/XYZ"
-    EXPECT_TRUE( (menuEntry == "XYZ") || ( (menuEntry.size() > 4) && (menuEntry.compare(menuEntry.size() - 4, 4, "/XYZ") == 0) ) ) << menuEntry;
+    EXPECT_EQ( colorspaceName, colorspace->getValue() );
+    EXPECT_EQ( colorspaceEntry, colorspaceMenu->getActiveEntry().id );
     KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( movie->getKnobByName("frameRate") );
     KnobChoicePtr premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("outputPremult") );
     ASSERT_TRUE(frameRate && premult);
@@ -722,7 +752,7 @@ TEST(ReadWriteDecoderChoice, DecodersHaveTheGuessMarker)
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
     ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
-    for (const std::string file : { std::string("input.png"), std::string(kMovie) }) {
+    for (const std::string& file : { std::string("input.png"), std::string(kMovie) }) {
         SCOPED_TRACE(file);
         NodePtr read = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + file );
         ASSERT_TRUE(read);
