@@ -1780,7 +1780,8 @@ isBetweenNeighbours(const KeySlice& s,
 }
 
 // The interpolation of keyframe j for the automatic derivatives of its neighbours: the first and the last keyframes of
-// a curve that is not periodic are linear, unless they are free or broken.
+// a curve that is not periodic have no curvature (Interpolation::autoComputeDerivatives() computes them as linear),
+// unless they are free or broken, or horizontal (their derivatives are 0, as in the reference host).
 KeyframeTypeEnum
 typeForNeighbours(const KeySlice& s,
                   std::size_t j)
@@ -1788,7 +1789,7 @@ typeForNeighbours(const KeySlice& s,
     const KeyframeTypeEnum type = s.keys[j].getInterpolation();
     const bool isEnd = ( (j == 0) && s.startsCurve ) || ( (j + 1 == s.keys.size()) && s.endsCurve );
 
-    if ( (s.period <= 0.) && isEnd && (type != eKeyframeTypeFree) && (type != eKeyframeTypeBroken) ) {
+    if ( (s.period <= 0.) && isEnd && (type != eKeyframeTypeFree) && (type != eKeyframeTypeBroken) && (type != eKeyframeTypeHorizontal) ) {
         return eKeyframeTypeLinear;
     }
 

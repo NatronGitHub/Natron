@@ -528,6 +528,32 @@ TEST(Curve, CubicIsNaturalSpline)
     }
 }
 
+// A Horizontal keyframe at an end of a curve has a zero derivative (#1050), and its neighbours use it: next to Cubic
+// keyframes, the curve is the cubic spline with that derivative (a continuous second derivative at the second
+// keyframe), as in the reference host, which gives these derivatives. It was seen as a keyframe without curvature,
+// as the other end keyframes are (review of #2462).
+TEST(Curve, HorizontalEndIsClamped)
+{
+    const double times[] = { 0., 4., 10., 15. };
+    const double values[] = { 0., 5., 3., 8. };
+    const double derivatives[] = { 0., 0.93194444, -0.03472222, 1.51736111 };
+    const int n = 4;
+    Curve c;
+
+    for (int i = 0; i < n; ++i) {
+        c.addKeyFrame( KeyFrame(times[i], values[i], 0., 0., i == 0 ? eKeyframeTypeHorizontal : eKeyframeTypeCubic) );
+    }
+    std::vector<KeyFrame> k(n);
+    for (int i = 0; i < n; ++i) {
+        ASSERT_TRUE( c.getKeyFrameWithIndex(i, &k[i]) );
+        EXPECT_NEAR(derivatives[i], k[i].getLeftDerivative(), 1e-7) << "t=" << times[i];
+        EXPECT_NEAR(derivatives[i], k[i].getRightDerivative(), 1e-7) << "t=" << times[i];
+    }
+    const double before = segmentCurvature(times[0], values[0], k[0].getRightDerivative(), times[1], values[1], k[1].getLeftDerivative(), true);
+    const double after = segmentCurvature(times[1], values[1], k[1].getRightDerivative(), times[2], values[2], k[2].getLeftDerivative(), false);
+    EXPECT_NEAR(before, after, 1e-12);
+}
+
 // #2009: an edit recomputes only the derivatives that it can change (Curve::refreshAutomaticDerivatives_internal(tmin,
 // tmax): the keyframes around it, and the whole Cubic runs among them), which must give exactly the derivatives that
 // recomputing all of them gives. Random edits (add, remove, move, change the value, the interpolation or the
