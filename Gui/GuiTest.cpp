@@ -1694,7 +1694,8 @@ py_getOverlayInfo(PyObject* /*self*/,
         } else {
             param = PyUnicode_FromString( it->param.c_str() );
         }
-        PyObject* d = param ? Py_BuildValue( "{s:s,s:s,s:N}", "node", it->node.c_str(), "kind", it->kind.c_str(), "param", param ) : 0;
+        PyObject* d = param ? Py_BuildValue( "{s:s,s:s,s:N,s:d}", "node", it->node.c_str(), "kind", it->kind.c_str(), "param", param,
+                                             "time", it->time ) : 0;
         if ( !d || (PyList_Append(list, d) < 0) ) {
             Py_XDECREF(d);
             Py_DECREF(list);
@@ -1803,7 +1804,8 @@ PyMethodDef guiTestMethods[] = {
       "The overlays that the viewer drew at its last redraw, in drawing order: dicts with the keys node (its fully "
       "qualified name), kind ('ofx' for the interact of a node that is an OpenFX effect, 'node' for the overlay of a "
       "built-in node such as Roto, Tracker, or the OpenFX reader or writer inside a Read or Write node, 'host' for a "
-      "handle that Natron draws for a parameter) and param (the parameter of a 'host' handle, else None)." },
+      "handle that Natron draws for a parameter), param (the parameter of a 'host' handle, else None) and time (the time "
+      "at which it was drawn)." },
     { "wheelEvent", (PyCFunction)(void (*)(void))py_wheelEvent, METH_VARARGS | METH_KEYWORDS,
       "wheelEvent(target, x, y, delta, modifiers='')\n"
       "Turn the mouse wheel by delta (120 is one notch, positive away from the user) at (x, y) in target (as for "

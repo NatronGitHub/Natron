@@ -20,9 +20,10 @@
 // every drag and, at each pen motion, sets its double parameters "y" then "x" in one edit block, as the Transform
 // overlay sets all its parameters: y is the number of pen motions of the drag divided by 2, so that it changes only
 // at every other motion, and x is the pen x. The keys E and T add 1 to x and to y, each in its own edit block, outside
-// any drag (Tests/gui/test_overlay_key_undo.py). It is an identity, unless its parameter "delay" is set: then its
-// render takes that many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the
-// overlay sets the parameters, which queues them (#1955).
+// any drag (Tests/gui/test_overlay_key_undo.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
+// Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
+// many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
+// parameters, which queues them (#1955).
 
 #include <chrono>
 #include <cstring>
@@ -120,6 +121,9 @@ overlayMain(const char* action,
         return setParams(inArgs);
     }
     if (std::strcmp(action, kOfxInteractActionPenUp) == 0) {
+        if (gDragging) {
+            natronTestIncrementCounter("OverlayDrag.penUp"); // the pen up of a drag (Tests/gui/test_overlay_time.py)
+        }
         gDragging = false;
 
         return kOfxStatOK;

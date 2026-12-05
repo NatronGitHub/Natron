@@ -216,6 +216,8 @@ struct ViewerTabPrivate
                              EffectInstance* currentNode,
                              Transform::Matrix3x3* transform) const;
 
+    // The time of target's overlay, upstream of currentNode at time (the time offsets of the nodes in between
+    // applied), in *newTime. If target is not upstream, returns false, and *newTime is time.
     bool getTimeTransform(double time,
                           ViewIdx view,
                           const NodePtr& target,

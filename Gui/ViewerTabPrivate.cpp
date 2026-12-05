@@ -414,7 +414,14 @@ ViewerTabPrivate::getTimeTransform(double time,
 {
     std::set<EffectInstance*> visited;
 
-    return getTimeTransformRecursive(time, view, target, currentNode, newTime, &visited);
+    if ( !getTimeTransformRecursive(time, view, target, currentNode, newTime, &visited) ) {
+        // the search wrote the times of the paths it tried (#2299)
+        *newTime = time;
+
+        return false;
+    }
+
+    return true;
 }
 
 #endif // ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
