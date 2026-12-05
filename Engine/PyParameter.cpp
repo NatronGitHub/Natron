@@ -272,7 +272,7 @@ Param::getIsEnabled(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     return knob->isEnabled(dimension);
@@ -284,7 +284,7 @@ Param::setEnabled(bool enabled,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptState);
@@ -436,6 +436,10 @@ Param::copy(Param* other,
     if ( !thisKnob || !otherKnob || !thisKnob->isTypeCompatible(otherKnob) ) {
         return false;
     }
+    // -1: all the dimensions that both have
+    if ( (dimension != -1) && ( !hasDimension(thisKnob, dimension) || !hasDimension(otherKnob, dimension) ) ) {
+        return false;
+    }
     recordForUndoGroup(thisKnob);
     thisKnob->cloneAndUpdateGui(otherKnob.get(), dimension);
     // the keyframes of other are not copied into a parameter that doesn't animate (#2341)
@@ -474,7 +478,7 @@ Param::unslave(int dimension)
 {
     KnobIPtr thisKnob = knobOrRaise( _knob.lock() );
 
-    if (!thisKnob) {
+    if ( !hasDimension(thisKnob, dimension) ) {
         return;
     }
     recordForUndoGroup(thisKnob);
@@ -539,7 +543,7 @@ Param::curve(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getRawCurveValueAt(time, ViewSpec::current(), dimension);
@@ -841,8 +845,9 @@ QString
 AnimatedParam::getExpression(int dimension,
                              bool* hasRetVariable) const
 {
+    *hasRetVariable = false;
     KnobIPtr thisKnob = knobOrRaise( _knob.lock() );
-    if (!thisKnob) {
+    if ( !hasDimension(thisKnob, dimension) ) {
         return QString();
     }
     QString ret = QString::fromUtf8( thisKnob->getExpression(dimension).c_str() );
@@ -1128,7 +1133,7 @@ IntParam::setMinimum(int minimum,
                      int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1138,7 +1143,7 @@ int
 IntParam::getMinimum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getMinimum(dimension);
@@ -1149,7 +1154,7 @@ IntParam::setMaximum(int maximum,
                      int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1159,7 +1164,7 @@ int
 IntParam::getMaximum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getMaximum(dimension);
@@ -1170,7 +1175,7 @@ IntParam::setDisplayMinimum(int minimum,
                             int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1180,7 +1185,7 @@ int
 IntParam::getDisplayMinimum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1191,7 +1196,7 @@ IntParam::setDisplayMaximum(int maximum,
                             int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDisplayMaximum(maximum, dimension);
@@ -1201,7 +1206,7 @@ int
 IntParam::getDisplayMaximum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getDisplayMaximum(dimension);
@@ -1496,7 +1501,7 @@ DoubleParam::setMinimum(double minimum,
                         int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1506,7 +1511,7 @@ double
 DoubleParam::getMinimum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMinimum(dimension);
@@ -1517,7 +1522,7 @@ DoubleParam::setMaximum(double maximum,
                         int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1527,7 +1532,7 @@ double
 DoubleParam::getMaximum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMaximum(dimension);
@@ -1538,7 +1543,7 @@ DoubleParam::setDisplayMinimum(double minimum,
                                int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1548,7 +1553,7 @@ double
 DoubleParam::getDisplayMinimum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1559,7 +1564,7 @@ DoubleParam::setDisplayMaximum(double maximum,
                                int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     return knob->setDisplayMaximum(maximum, dimension);
@@ -1569,7 +1574,7 @@ double
 DoubleParam::getDisplayMaximum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
@@ -1763,7 +1768,7 @@ ColorParam::setMinimum(double minimum,
                        int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1773,7 +1778,7 @@ double
 ColorParam::getMinimum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMinimum(dimension);
@@ -1784,7 +1789,7 @@ ColorParam::setMaximum(double maximum,
                        int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1794,7 +1799,7 @@ double
 ColorParam::getMaximum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMaximum(dimension);
@@ -1805,7 +1810,7 @@ ColorParam::setDisplayMinimum(double minimum,
                               int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1815,7 +1820,7 @@ double
 ColorParam::getDisplayMinimum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1826,7 +1831,7 @@ ColorParam::setDisplayMaximum(double maximum,
                               int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDisplayMaximum(maximum, dimension);
@@ -1836,7 +1841,7 @@ double
 ColorParam::getDisplayMaximum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
@@ -2892,7 +2897,7 @@ ParametricParam::setCurveColor(int dimension,
                                double b)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return;
     }
     param->setCurveColor(dimension, r, g, b);
@@ -2902,12 +2907,13 @@ void
 ParametricParam::getCurveColor(int dimension,
                                ColorTuple& ret) const
 {
+    ret.r = ret.g = ret.b = 0.;
+    ret.a = 1.;
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return;
     }
     param->getCurveColor(dimension, &ret.r, &ret.g, &ret.b);
-    ret.a = 1.;
 }
 
 StatusEnum
@@ -2917,7 +2923,7 @@ ParametricParam::addControlPoint(int dimension,
                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2933,7 +2939,7 @@ ParametricParam::addControlPoint(int dimension,
                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2945,7 +2951,7 @@ ParametricParam::getValue(int dimension,
                           double parametricPosition) const
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return 0.;
     }
     double ret;
@@ -2962,7 +2968,7 @@ int
 ParametricParam::getNControlPoints(int dimension) const
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return 0;
     }
     int ret;
@@ -2983,8 +2989,10 @@ ParametricParam::getNthControlPoint(int dimension,
                                     double *leftDerivative,
                                     double *rightDerivative) const
 {
+    // 0 if it fails (the binding returns them)
+    *key = *value = *leftDerivative = *rightDerivative = 0.;
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     return param->getNthControlPoint(dimension, nthCtl, key, value, leftDerivative, rightDerivative);
@@ -2999,7 +3007,7 @@ ParametricParam::setNthControlPoint(int dimension,
                                     double rightDerivative)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -3012,7 +3020,7 @@ ParametricParam::setNthControlPointInterpolation(int dimension,
                                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     return param->setNthControlPointInterpolation(eValueChangedReasonNatronInternalEdited, dimension, nThCtl, interpolation);
@@ -3023,7 +3031,7 @@ ParametricParam::deleteControlPoint(int dimension,
                                     int nthCtl)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -3034,7 +3042,7 @@ StatusEnum
 ParametricParam::deleteAllControlPoints(int dimension)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
