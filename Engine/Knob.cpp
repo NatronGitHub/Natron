@@ -6638,7 +6638,9 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
 
     // Then call the knob changed handlers, in one group of value changes: an OpenFX effect gets a single
     // kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged pair around the kOfxActionInstanceChanged actions of
-    // its parameters.
+    // its parameters. In a block, declared first and ended last: what the plug-in sets in its
+    // kOfxActionEndInstanceChanged is evaluated once the action has returned (#2102).
+    KnobChanges_RAII changes(this);
     KnobsValuesChangedGroup_RAII group(this);
     group.setReason(eValueChangedReasonRestoreDefault);
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
