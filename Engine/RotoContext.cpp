@@ -175,11 +175,19 @@ RotoContext::getRotoPaintTreeNodes(NodesList* nodes) const
 
     for (std::list<RotoDrawableItemPtr>::iterator it = items.begin(); it != items.end(); ++it) {
         NodePtr effectNode = (*it)->getEffectNode();
+        NodePtr colorNode = (*it)->getColorNode();
+        NodePtr blendNode = (*it)->getBlendNode();
         NodePtr mergeNode = (*it)->getMergeNode();
         NodePtr timeOffsetNode = (*it)->getTimeOffsetNode();
         NodePtr frameHoldNode = (*it)->getFrameHoldNode();
         if (effectNode) {
             nodes->push_back(effectNode);
+        }
+        if (colorNode) {
+            nodes->push_back(colorNode);
+        }
+        if (blendNode) {
+            nodes->push_back(blendNode);
         }
         if (mergeNode) {
             nodes->push_back(mergeNode);
@@ -543,18 +551,15 @@ RotoContext::makeEllipse(double x,
                          double time,
                          bool selectItem)
 {
-    double half = diameter / 2.;
-    BezierPtr curve = makeBezier(x, fromCenter ? y - half : y, kRotoEllipseBaseName, time, false, selectItem);
+    const double half = diameter / 2.;
+    // the centre (otherwise, (x, y) is the top-left corner of the enclosing square, y up)
+    const double centerX = fromCenter ? x : x + half;
+    const double centerY = fromCenter ? y : y - half;
+    BezierPtr curve = makeBezier(centerX, centerY - half, kRotoEllipseBaseName, time, false, selectItem);
 
-    if (fromCenter) {
-        curve->addControlPoint(x + half, y, time);
-        curve->addControlPoint(x, y + half, time);
-        curve->addControlPoint(x - half, y, time);
-    } else {
-        curve->addControlPoint(x + diameter, y - diameter, time);
-        curve->addControlPoint(x, y - diameter, time);
-        curve->addControlPoint(x - diameter, y - diameter, time);
-    }
+    curve->addControlPoint(centerX + half, centerY, time);
+    curve->addControlPoint(centerX, centerY + half, time);
+    curve->addControlPoint(centerX - half, centerY, time);
 
     BezierCPPtr top = curve->getControlPointAtIndex(0);
     BezierCPPtr right = curve->getControlPointAtIndex(1);
@@ -566,17 +571,20 @@ RotoContext::makeEllipse(double x,
     bottom->getPositionAtTime(false, time, ViewIdx(0), &btmX, &btmY);
     left->getPositionAtTime(false, time, ViewIdx(0), &leftX, &leftY);
 
-    curve->setLeftBezierPoint(0, time,  (leftX + topX) / 2., topY);
-    curve->setRightBezierPoint(0, time, (rightX + topX) / 2., topY);
+    // the tangents of a circle, as the ellipse tool of the viewer sets them (MakeEllipseUndoCommand::redo()); they
+    // were at half the radius, up to 2.8 % inside the circle (#2415)
+    const double c = kRotoEllipseTangentRatio;
+    curve->setLeftBezierPoint(0, time,  topX + (leftX  - topX) * c, topY);
+    curve->setRightBezierPoint(0, time, topX + (rightX - topX) * c, topY);
 
-    curve->setLeftBezierPoint(1, time,  rightX, (rightY + topY) / 2.);
-    curve->setRightBezierPoint(1, time, rightX, (rightY + btmY) / 2.);
+    curve->setLeftBezierPoint(1, time,  rightX, rightY + (topY - rightY) * c);
+    curve->setRightBezierPoint(1, time, rightX, rightY + (btmY - rightY) * c);
 
-    curve->setLeftBezierPoint(2, time,  (rightX + btmX) / 2., btmY);
-    curve->setRightBezierPoint(2, time, (leftX + btmX) / 2., btmY);
+    curve->setLeftBezierPoint(2, time,  btmX + (rightX - btmX) * c, btmY);
+    curve->setRightBezierPoint(2, time, btmX + (leftX  - btmX) * c, btmY);
 
-    curve->setLeftBezierPoint(3, time,   leftX, (btmY + leftY) / 2.);
-    curve->setRightBezierPoint(3, time, leftX, (topY + leftY) / 2.);
+    curve->setLeftBezierPoint(3, time,  leftX, leftY + (btmY - leftY) * c);
+    curve->setRightBezierPoint(3, time, leftX, leftY + (topY - leftY) * c);
     curve->setCurveFinished(true);
 
     return curve;
@@ -944,6 +952,10 @@ RotoContext::isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableI
 
     for (std::list<RotoDrawableItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
         int op = (*it)->getCompositingOperator();
+        if ( rotoBlendsColor( (MergingFunctionEnum)op ) ) {
+            // a blending mode is masked by each item (RotoDrawableItem::refreshNodesConnections())
+            return false;
+        }
         if (!operatorSet) {
             operatorSet = true;
             comp_i = op;
@@ -2420,6 +2432,40 @@ convertCairoImageToNatronImageForSrcComponents_noColor(cairo_surface_t* cairoImg
     }
 }
 
+// The same as convertCairoImageToNatronImage_noColor() with useOpacity, from the alpha of a shape computed in floating
+// point (RotoContextPrivate::renderBezierCoverage())
+template <typename PIX, int maxValue>
+static void
+convertCoverageToNatronImage(const std::vector<float>& coverage,
+                             Image* image,
+                             const RectI & pixelRod,
+                             const double shapeColor[3],
+                             double opacity,
+                             bool inverted)
+{
+    const int nComps = (int)image->getComponentsCount();
+    const int width = pixelRod.width();
+    const double color[3] = { shapeColor[0] * opacity, shapeColor[1] * opacity, shapeColor[2] * opacity };
+    Image::WriteAccess acc = image->getWriteRights();
+
+    for (int y = 0; y < pixelRod.height(); ++y) {
+        PIX* dstPix = (PIX*)acc.pixelAt(pixelRod.x1, pixelRod.y1 + y);
+        assert(dstPix);
+        const float* src = &coverage[(std::size_t)y * width];
+        for (int x = 0; x < width; ++x, dstPix += nComps) {
+            const double value = ( inverted ? 1. - src[x] : src[x] ) * maxValue;
+            if (nComps == 1) {
+                dstPix[0] = PIX(value * opacity);
+            } else {
+                // R, G, B (premultiplied) and A, as many as the image has
+                for (int c = 0; c < nComps; ++c) {
+                    dstPix[c] = PIX( value * ( (c < 3) ? color[c] : opacity ) );
+                }
+            }
+        }
+    }
+} // convertCoverageToNatronImage
+
 template <typename PIX, int maxValue>
 static void
 convertCairoImageToNatronImage_noColor(cairo_surface_t* cairoImg,
@@ -2951,6 +2997,27 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
                 dotPatterns[i] = 0;
             }
         }
+    } else if (isBezier->getFeatherFallOffCurve(time) != eRotoFeatherFallOffCurveNatron25) {
+        // the feather in floating point (#2394)
+        std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
+        RotoContextPrivate::renderBezierCoverage(imgWrapper.ctx, isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
+        switch (depth) {
+        case eImageBitDepthFloat:
+            convertCoverageToNatronImage<float, 1>(coverage, image.get(), roi, shapeColor, opacity, inverted);
+            break;
+        case eImageBitDepthByte:
+            convertCoverageToNatronImage<unsigned char, 255>(coverage, image.get(), roi, shapeColor, opacity, inverted);
+            break;
+        case eImageBitDepthShort:
+            convertCoverageToNatronImage<unsigned short, 65535>(coverage, image.get(), roi, shapeColor, opacity, inverted);
+            break;
+        case eImageBitDepthHalf:
+        case eImageBitDepthNone:
+            assert(false);
+            break;
+        }
+
+        return image;
     } else {
         RotoContextPrivate::renderBezier(imgWrapper.ctx, isBezier, opacity, time, startTime, endTime, timeStep, mipmapLevel);
     }
@@ -3274,6 +3341,11 @@ struct SampledFeather
     std::vector<Point> feather;
     std::vector<bool> inward;
     bool hasInwardPoint = false;
+    // the feather polygon before the feather distance, and the distance to move it along the left normal of its
+    // segments (the outward normal for its orientation): the feather computed in floating point (#2394) moves each
+    // segment, feather moves each point
+    std::vector<Point> featherPolygon;
+    double featherOffset = 0.;
 };
 
 std::vector<Point>
@@ -3366,9 +3438,11 @@ sampleFeather(const Bezier& bezier,
     const std::vector<Point> feather = toPoints(featherPolygon);
     const std::size_t n = feather.size();
 
-    // move each feather point by the feather distance, along the normal of the feather polygon, outward
+    // move each feather point by the feather distance, along the normal of the feather polygon, outward (inward if
+    // the distance is negative, #2397)
     const bool clockWise = bezier.isFeatherPolygonClockwiseOriented(false, time);
-    const double absFeatherDist = std::abs(featherDist);
+    sampled.featherPolygon = feather;
+    sampled.featherOffset = clockWise ? featherDist : -featherDist;
     sampled.feather.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Point& prev = feather[(i + n - 1) % n];
@@ -3378,11 +3452,11 @@ sampleFeather(const Bezier& bezier,
         const double dy = (norm != 0) ? ( (next.x - prev.x) / norm ) : 0.;
         Point p = feather[i];
         if (!clockWise) {
-            p.x -= dx * absFeatherDist;
-            p.y -= dy * absFeatherDist;
+            p.x -= dx * featherDist;
+            p.y -= dy * featherDist;
         } else {
-            p.x += dx * absFeatherDist;
-            p.y += dy * absFeatherDist;
+            p.x += dx * featherDist;
+            p.y += dy * featherDist;
         }
         sampled.feather.push_back(p);
     }
@@ -3553,6 +3627,162 @@ paintFeather(cairo_t* cr,
     cairo_surface_destroy(gray);
 } // paintFeather
 
+// The alpha at the fraction t of the feather (0 at its outer edge, 1 at the opaque edge) with a fall-off curve other
+// than Natron 2.5, and the fall-off as its exponent, as the reference host computes it (#2394)
+double
+featherFallOffValue(RotoFeatherFallOffCurveEnum curve,
+                    double t,
+                    double fallOff)
+{
+    t = std::min(std::max(t, 0.), 1.);
+    double value = t;
+    switch (curve) {
+    case eRotoFeatherFallOffCurveEaseIn:
+        value = t * t;
+        break;
+    case eRotoFeatherFallOffCurveEaseOut:
+        value = 1. - (1. - t) * (1. - t);
+        break;
+    case eRotoFeatherFallOffCurveSmooth:
+        value = t * t * (3. - 2. * t);
+        break;
+    case eRotoFeatherFallOffCurveLinear:
+    case eRotoFeatherFallOffCurveNatron25:
+        break;
+    }
+
+    return std::pow(value, fallOff);
+}
+
+// The ramp of a feather, sampled at the pixel centres of bounds: 1 at the shape, 0 at the feather distance (the
+// largest value where pieces of the feather overlap, #147). inside says which pixels the shape fills: a piece of an
+// outward feather sets the pixels outside the shape, a piece of an inward one (#157) the pixels inside.
+struct FeatherRamp
+{
+    RectI bounds;
+    std::vector<float> values; // by rows, from the bottom one
+    std::vector<unsigned char> inside;
+};
+
+// Draws the triangle p0 p1 p2 into ramp, with the values v0 v1 v2 at its corners interpolated linearly, in the pixels
+// whose centre is in the triangle and which are inside the shape or not, as inward says.
+void
+drawRampTriangle(const Point& p0,
+                 const Point& p1,
+                 const Point& p2,
+                 double v0,
+                 double v1,
+                 double v2,
+                 bool inward,
+                 FeatherRamp* ramp)
+{
+    const double area = (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
+
+    if ( !(std::abs(area) > 1e-12) ) { // also NaN
+        return;
+    }
+    const RectI& bounds = ramp->bounds;
+    // the pixels whose centre (x + 0.5, y + 0.5) may be in the triangle
+    const double xMin = std::max( std::floor(std::min( p0.x, std::min(p1.x, p2.x) ) - 0.5), (double)bounds.x1 );
+    const double xMax = std::min( std::ceil(std::max( p0.x, std::max(p1.x, p2.x) ) - 0.5), (double)bounds.x2 - 1. );
+    const double yMin = std::max( std::floor(std::min( p0.y, std::min(p1.y, p2.y) ) - 0.5), (double)bounds.y1 );
+    const double yMax = std::min( std::ceil(std::max( p0.y, std::max(p1.y, p2.y) ) - 0.5), (double)bounds.y2 - 1. );
+    const unsigned char side = inward ? 1 : 0;
+    // a pixel centre on a side of the triangle is in it: neighbouring triangles may both draw it
+    const double epsilon = -1e-9;
+    for (int y = (int)yMin; y <= (int)yMax; ++y) {
+        const double cy = y + 0.5;
+        const std::size_t row = (std::size_t)(y - bounds.y1) * (std::size_t)bounds.width();
+        for (int x = (int)xMin; x <= (int)xMax; ++x) {
+            const double cx = x + 0.5;
+            // barycentric coordinates of the centre
+            const double b1 = ( (cx - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (cy - p0.y) ) / area;
+            const double b2 = ( (p1.x - p0.x) * (cy - p0.y) - (cx - p0.x) * (p1.y - p0.y) ) / area;
+            const double b0 = 1. - b1 - b2;
+            if ( (b0 < epsilon) || (b1 < epsilon) || (b2 < epsilon) ) {
+                continue;
+            }
+            const std::size_t i = row + (std::size_t)(x - bounds.x1);
+            if (ramp->inside[i] != side) {
+                continue;
+            }
+            const float value = (float)std::min( std::max(b0 * v0 + b1 * v1 + b2 * v2, 0.), 1. );
+            ramp->values[i] = std::max(ramp->values[i], value);
+        }
+    }
+} // drawRampTriangle
+
+// Draws the feather of sampled into ramp, as the reference host has it (#2394): a linear ramp along each segment of
+// the shape, from the shape (1) to the matching segment of the feather polygon moved by the feather distance along its
+// normal (0); and at each point, a triangle from the shape point (1) to the ends of the two moved feather segments
+// there (0), which bevels the corner where they diverge, and is below them where they overlap. A segment is inward
+// (#157) if its moved feather segment is on the inner side of the shape segment, and inside the shape.
+void
+drawFeatherRamp(const SampledFeather& sampled,
+                FeatherRamp* ramp)
+{
+    struct Segment
+    {
+        std::size_t a, b; // the points
+        Point featherA, featherB; // the moved feather segment
+        bool inward;
+    };
+
+    const std::vector<Point>& shape = sampled.shape;
+    const std::vector<Point>& feather = sampled.featherPolygon;
+    const std::size_t n = shape.size();
+    if ( (n < 2) || (feather.size() != n) ) {
+        return;
+    }
+    const double orientation = signedDoubleArea(shape);
+    std::vector<Segment> segments;
+    segments.reserve(n);
+    for (std::size_t a = 0; a < n; ++a) {
+        const std::size_t b = (a + 1) % n;
+        // the direction of the feather segment, or of the shape segment if the feather one has no length
+        double dx = feather[b].x - feather[a].x;
+        double dy = feather[b].y - feather[a].y;
+        double length = std::sqrt(dx * dx + dy * dy);
+        if ( !(length > 1e-9) ) {
+            dx = shape[b].x - shape[a].x;
+            dy = shape[b].y - shape[a].y;
+            length = std::sqrt(dx * dx + dy * dy);
+        }
+        if ( !(length > 1e-9) ) {
+            continue; // the points are the same as the previous ones
+        }
+        // the left normal (the same as sampleFeather() uses for the points), moved by the feather distance
+        const double ox = -dy / length * sampled.featherOffset;
+        const double oy = dx / length * sampled.featherOffset;
+        Segment s;
+        s.a = a;
+        s.b = b;
+        s.featherA.x = feather[a].x + ox;
+        s.featherA.y = feather[a].y + oy;
+        s.featherB.x = feather[b].x + ox;
+        s.featherB.y = feather[b].y + oy;
+        // inward, as the points are in sampleFeather()
+        Point middle;
+        middle.x = (s.featherA.x + s.featherB.x) / 2.;
+        middle.y = (s.featherA.y + s.featherB.y) / 2.;
+        const double normalX = shape[b].y - shape[a].y;
+        const double normalY = -(shape[b].x - shape[a].x);
+        const double offset = ( middle.x - (shape[a].x + shape[b].x) / 2. ) * normalX + ( middle.y - (shape[a].y + shape[b].y) / 2. ) * normalY;
+        s.inward = (orientation * offset < 0.) && isInsidePolygon(middle, shape);
+        segments.push_back(s);
+    }
+    for (std::size_t k = 0; k < segments.size(); ++k) {
+        const Segment& s = segments[k];
+        drawRampTriangle(shape[s.a], shape[s.b], s.featherB, 1., 1., 0., s.inward, ramp);
+        drawRampTriangle(shape[s.a], s.featherB, s.featherA, 1., 0., 0., s.inward, ramp);
+        // the corner at the start of the next segment
+        const Segment& next = segments[(k + 1) % segments.size()];
+        if ( (segments.size() > 1) && (next.inward == s.inward) ) {
+            drawRampTriangle(shape[next.a], s.featherB, next.featherA, 1., 0., 0., s.inward, ramp);
+        }
+    }
+} // drawFeatherRamp
+
 // Replaces the current path of cr by the closed polygon
 void
 setPolygonPath(cairo_t* cr,
@@ -3669,6 +3899,78 @@ RotoContextPrivate::renderBezier(cairo_t* cr,
 #endif
     }
 } // RotoContextPrivate::renderBezier
+
+void
+RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
+                                         const Bezier* bezier,
+                                         double time,
+                                         double startTime,
+                                         double endTime,
+                                         double mbFrameStep,
+                                         unsigned int mipmapLevel,
+                                         const RectI& roi,
+                                         std::vector<float>* coverage)
+{
+    if ( !bezier->isCurveFinished() || !bezier->isActivated(time) || ( bezier->getControlPointsCount() <= 1 ) ) {
+        return;
+    }
+    cairo_surface_t* surface = cairo_get_target(cr);
+    const int width = roi.width();
+    const int height = roi.height();
+    assert( (cairo_image_surface_get_format(surface) == CAIRO_FORMAT_A8) && (cairo_image_surface_get_width(surface) == width) &&
+            (cairo_image_surface_get_height(surface) == height) && (coverage->size() == (std::size_t)width * height) );
+    FeatherRamp ramp;
+    ramp.bounds = roi;
+    for (double t = startTime; t <= endTime; t += mbFrameStep) {
+        if ( !bezier->hasFiniteImageAtTime(false, t) ) {
+            // the shape crosses the line at infinity (e.g. with a perspective extra matrix): nothing to render
+            continue;
+        }
+        const RotoFeatherFallOffCurveEnum curve = bezier->getFeatherFallOffCurve(t);
+        const double fallOff = bezier->getFeatherFallOff(t);
+        double featherDist = bezier->getFeatherDistance(t);
+        if (mipmapLevel != 0) {
+            featherDist /= (1 << mipmapLevel);
+        }
+        double shapeColor[3];
+        bezier->getColor(t, shapeColor);
+        Transform::Matrix3x3 transform;
+        bezier->getTransformAtTime(t, &transform);
+
+        // the fill of the shape (no antialiasing: a pixel is in it if its centre is)
+        cairo_save(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+        cairo_restore(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        cairo_new_path(cr);
+        BezierCPs cps = bezier->getControlPoints_mt_safe();
+        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        cairo_surface_flush(surface);
+        const unsigned char* fill = cairo_image_surface_get_data(surface);
+        const int stride = cairo_image_surface_get_stride(surface);
+        ramp.inside.assign( (std::size_t)width * height, 0 );
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                ramp.inside[(std::size_t)y * width + x] = (fill[y * stride + x] >= 128) ? 1 : 0;
+            }
+        }
+
+        // the feather ramp, outward and inward
+        ramp.values.assign( (std::size_t)width * height, 0.f );
+        const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist);
+        drawFeatherRamp(feather, &ramp);
+
+        // the alpha of this time, over that of the previous ones (motion blur)
+        for (std::size_t i = 0; i < coverage->size(); ++i) {
+            const double r = ramp.values[i];
+            const double alpha = (r == 0.) ? (double)ramp.inside[i] : // the fill, or nothing: most of the pixels
+                                 ramp.inside[i] ? featherFallOffValue(curve, 1. - r, fallOff) : featherFallOffValue(curve, r, fallOff);
+            float& c = (*coverage)[i];
+            c = (float)( c + alpha * (1. - c) );
+        }
+    }
+} // RotoContextPrivate::renderBezierCoverage
 
 
 void

@@ -270,7 +270,11 @@ tabs) apply to the selected items.
   visibility toggle, a lock (a locked item cannot be edited in the Viewer), the
   compositing **Operator** (how the item is merged with the items below it,
   e.g. *over*), the overlay color (the color of the curve in the Viewer, which
-  does not change the output) and the shape **Color**.
+  does not change the output) and the shape **Color**. A blending mode
+  (*multiply*, *plus*, *min*, *overlay*...) changes the image inside the item
+  only: it blends the image below with the item's color (*minus* subtracts the
+  color from the image), mixed by the item's alpha (with its opacity and
+  feather), and leaves the image unchanged outside it.
 - The **+** and **-** buttons under the list add a layer and remove the
   selected items. Right-click an item to add a layer, delete, cut, copy, paste
   or duplicate items.
@@ -290,16 +294,23 @@ The **feather** of a shape is a soft edge, which fades from the shape color
 to transparent. It can be set in two ways:
 
 - The **Feather** parameter adds the same distance (in pixels, 1.5 by
-  default) all around the selected shapes. **Feather fall-off** controls how
-  fast the edge fades.
+  default) all around the selected shapes. **Fall-off curve** sets the profile
+  of the edge, from its outer edge to the shape: **Linear** (the default),
+  **Ease in**, **Ease out** or **Smooth**; the corners of the feather are
+  bevelled. **Feather fall-off** is the exponent of that curve: above 1, the
+  edge fades out faster from the shape. Projects saved by Natron 2.5 and
+  earlier open with the **Natron 2.5** curve, the feather they were made with
+  (about the square of Linear, with rounded corners); it can also be chosen in
+  the menu, to give a shape that look.
 - Each point of a Bezier also has a feather point. With **Display Feather**
   on, drag the feather points, or the feather bars that connect them to the
   shape, to make the feather wider in some places. **Remove Feather** (in the
   points edition tools, or :kbd:`Shift+E`) puts the feather points back on the
   shape.
 
-A feather point can also be pulled **inside** the shape: the shape then fades
-out from the feather to its edge, instead of staying opaque up to the edge.
+A feather point can also be pulled **inside** the shape, or the **Feather**
+parameter set to a negative distance: the shape then fades out from the
+feather to its edge, instead of staying opaque up to the edge.
 Where the feathers of two parts of a shape overlap (a narrow gap, a concave
 corner, crossing feather points), they blend smoothly, without a hard edge.
 

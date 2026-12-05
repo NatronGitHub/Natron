@@ -60,6 +60,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoPaint.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
@@ -88,12 +89,28 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoFeatherParam "feather"
 #define kRotoFeatherParamLabel "Feather"
 #define kRotoFeatherHint \
-    "Controls the distance of feather (in pixels) to add around the selected shape(s)"
+    "Controls the distance of feather (in pixels) to add around the selected shape(s). A negative distance puts " \
+    "the feather inside the shape: it is transparent at the shape, and opaque at that distance inside."
 
 #define kRotoFeatherFallOffParam "featherFallOff"
 #define kRotoFeatherFallOffParamLabel "Feather fall-off"
 #define kRotoFeatherFallOffHint \
-    "Controls the rate at which the feather is applied on the selected shape(s)."
+    "Controls the rate at which the feather is applied on the selected shape(s): the exponent of the fall-off " \
+    "curve. Above 1, the feather fades out faster from the shape; below 1, slower."
+
+#define kRotoFeatherFallOffCurveParam "featherFallOffCurve"
+#define kRotoFeatherFallOffCurveParamLabel "Fall-off curve"
+#define kRotoFeatherFallOffCurveHint \
+    "The profile of the feather of the selected shape(s). At the fraction t of the feather (0 at its outer edge, 1 " \
+    "at the shape), the alpha is curve(t) to the power of the feather fall-off.\n" \
+    "Projects saved by Natron 2.5 and earlier open with Natron 2.5, the feather they were made with; new shapes " \
+    "(also those made by Python scripts) use Linear."
+#define kRotoFeatherFallOffCurveLinear "linear", "Linear", "t."
+#define kRotoFeatherFallOffCurveEaseIn "easeIn", "Ease in", "t squared: slow near the outer edge."
+#define kRotoFeatherFallOffCurveEaseOut "easeOut", "Ease out", "1 - (1 - t) squared: slow near the shape."
+#define kRotoFeatherFallOffCurveSmooth "smooth", "Smooth", "3 t^2 - 2 t^3: slow at both ends."
+#define kRotoFeatherFallOffCurveNatron25 "natron25", "Natron 2.5", \
+    "The feather of Natron 2.5 and earlier: about t^2, computed in 8 bits, with rounded corners."
 
 #define kRotoActivatedParam "activated"
 #define kRotoActivatedParamLabel "Activated"
@@ -122,10 +139,12 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoCompOperatorParam "operator"
 #define kRotoCompOperatorParamLabel "Operator"
 #define kRotoCompOperatorHint \
-    "The compositing operator controls how this shape is merged with the shapes that have already been rendered.\n" \
-    "The roto mask is initialised as black and transparent, then each shape is drawn in the selected order, with the selected color and operator.\n" \
-    "Finally, the mask is composed with the source image, if connected, using the 'over' operator.\n" \
-    "See http://cairographics.org/operators/ for a full description of available operators."
+    "The operator that merges this shape (A) with what is under it (B): the Bg input and the shapes drawn before it.\n" \
+    "A blending mode (e.g. multiply, plus, min, overlay) blends B with the color of the shape inside the shape only, " \
+    "mixed by the alpha of the shape (with its opacity and feather): (1 - a) B + a op(B, color), with B as the A " \
+    "input of the operator (minus subtracts the color from B, overlay overlays the color on B). Outside the shape, B " \
+    "is unchanged. The other operators (e.g. over, screen, in, mask) merge the shape, premultiplied by its alpha, with " \
+    "B as the Merge node does."
 
 #define kRotoBrushSourceColor "sourceType"
 #define kRotoBrushSourceColorLabel "Source"
@@ -387,6 +406,34 @@ enum RotoPaintItemLifeTimeTypeEnum
 
 
 NATRON_NAMESPACE_ENTER
+
+// Whether a shape or solid stroke with the operator op blends its colour with the tree upstream through its own nodes
+// (RotoDrawableItem::refreshNodesConnections()): the blending modes (Merge::isMaskable()), but plus and exclusion,
+// linear in A, for which merging the premultiplied item gives the same result, also when the items share one Merge
+inline bool
+rotoBlendsColor(MergingFunctionEnum op)
+{
+    return Merge::isMaskable(op) && (op != eMergePlus) && (op != eMergeExclusion);
+}
+
+// The options of the Fall-off curve parameter, in the order of RotoFeatherFallOffCurveEnum
+inline void
+populateFeatherFallOffCurveChoices(KnobChoice* knob)
+{
+    std::vector<ChoiceOption> choices;
+    assert(choices.size() == eRotoFeatherFallOffCurveLinear);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveLinear) );
+    assert(choices.size() == eRotoFeatherFallOffCurveEaseIn);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveEaseIn) );
+    assert(choices.size() == eRotoFeatherFallOffCurveEaseOut);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveEaseOut) );
+    assert(choices.size() == eRotoFeatherFallOffCurveSmooth);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveSmooth) );
+    assert(choices.size() == eRotoFeatherFallOffCurveNatron25);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveNatron25) );
+    knob->populateChoices(choices);
+    knob->setDefaultValue( (int)eRotoFeatherFallOffCurveLinear );
+}
 
 struct RotoFeatherVertex
 {
@@ -784,8 +831,14 @@ public:
      *
      * Each effect is followed by a merge (except for the ones that use a merge) with the user given operator
      * onto the previous tree upstream of the effectNode.
+     *
+     * When the operator of a shape or solid stroke is a blending mode (rotoBlendsColor()), blendNode, a Merge with
+     * that operator, blends the tree upstream (A) with colorNode, a Constant of the colour of the item (B, opaque),
+     * and the merge copies the result where the item is (it is masked by the item): see
+     * RotoDrawableItem::refreshNodesConnections(). They are created when the item first gets a blending mode.
      */
     NodePtr effectNode;
+    NodePtr colorNode, blendNode;
     NodePtr mergeNode;
     NodePtr timeOffsetNode, frameHoldNode;
     double overlayColor[4]; //< the color the shape overlay should be drawn with, defaults to smooth red
@@ -793,6 +846,7 @@ public:
     KnobDoublePtr feather; //< number of pixels to add to the feather distance (from the feather point), between -100 and 100
     KnobDoublePtr featherFallOff; //< the rate of fall-off for the feather, between 0 and 1,  0.5 meaning the
                                                   //alpha value is half the original value when at half distance from the feather distance
+    KnobChoicePtr featherFallOffCurve; //< the profile of the feather (RotoFeatherFallOffCurveEnum)
     KnobChoicePtr lifeTime;
     KnobBoolPtr activated; //< should the curve be visible/rendered ? (animable)
     KnobIntPtr lifeTimeFrame;
@@ -844,12 +898,15 @@ public:
 
     RotoDrawableItemPrivate(bool isPaintingNode)
         : effectNode()
+        , colorNode()
+        , blendNode()
         , mergeNode()
         , timeOffsetNode()
         , frameHoldNode()
         , opacity()
         , feather()
         , featherFallOff()
+        , featherFallOffCurve()
         , lifeTime()
         , activated()
         , lifeTimeFrame()
@@ -907,8 +964,7 @@ public:
         feather->setHintToolTip( tr(kRotoFeatherHint) );
         feather->setName(kRotoFeatherParam);
         feather->populate();
-        feather->setMinimum(0);
-        feather->setDisplayMinimum(0);
+        feather->setDisplayMinimum(-100);
         feather->setDisplayMaximum(500);
         feather->setDefaultValue(ROTO_DEFAULT_FEATHER);
         knobs.push_back(feather);
@@ -923,6 +979,13 @@ public:
         featherFallOff->setDisplayMaximum(5.);
         featherFallOff->setDefaultValue(ROTO_DEFAULT_FEATHERFALLOFF);
         knobs.push_back(featherFallOff);
+
+        featherFallOffCurve = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoFeatherFallOffCurveParamLabel), 1, true);
+        featherFallOffCurve->setHintToolTip( tr(kRotoFeatherFallOffCurveHint) );
+        featherFallOffCurve->setName(kRotoFeatherFallOffCurveParam);
+        featherFallOffCurve->populate();
+        populateFeatherFallOffCurveChoices( featherFallOffCurve.get() );
+        knobs.push_back(featherFallOffCurve);
 
 
         lifeTime = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoDrawableItemLifeTimeParamLabel), 1, true);
@@ -1378,6 +1441,7 @@ public:
     KnobDoubleWPtr opacity;
     KnobDoubleWPtr feather;
     KnobDoubleWPtr featherFallOff;
+    KnobChoiceWPtr featherFallOffCurve;
     KnobChoiceWPtr lifeTime;
     KnobBoolWPtr activated; //<allows one to disable a shape on a specific frame range
     KnobIntWPtr lifeTimeFrame;
@@ -1575,8 +1639,7 @@ public:
         KnobDoublePtr featherKnob = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoFeatherParamLabel), 1, true);
         featherKnob->setHintToolTip( tr(kRotoFeatherHint) );
         featherKnob->setName(kRotoFeatherParam);
-        featherKnob->setMinimum(0);
-        featherKnob->setDisplayMinimum(0);
+        featherKnob->setDisplayMinimum(-100);
         featherKnob->setDisplayMaximum(500);
         featherKnob->setDefaultValue(ROTO_DEFAULT_FEATHER);
         featherKnob->setDefaultAllDimensionsEnabled(false);
@@ -1600,6 +1663,17 @@ public:
         knobs.push_back(featherFallOffKnob);
         shapeKnobs.push_back(featherFallOffKnob);
         featherFallOff = featherFallOffKnob;
+
+        KnobChoicePtr featherFallOffCurveKnob = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoFeatherFallOffCurveParamLabel), 1, true);
+        featherFallOffCurveKnob->setHintToolTip( tr(kRotoFeatherFallOffCurveHint) );
+        featherFallOffCurveKnob->setName(kRotoFeatherFallOffCurveParam);
+        populateFeatherFallOffCurveChoices( featherFallOffCurveKnob.get() );
+        featherFallOffCurveKnob->setDefaultAllDimensionsEnabled(false);
+        featherFallOffCurveKnob->setIsPersistent(false);
+        shapePage->addKnob(featherFallOffCurveKnob);
+        knobs.push_back(featherFallOffCurveKnob);
+        shapeKnobs.push_back(featherFallOffCurveKnob);
+        featherFallOffCurve = featherFallOffCurveKnob;
 
         {
             KnobChoicePtr sourceType = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushSourceColorLabel), 1, true);
@@ -2278,6 +2352,10 @@ public:
                                double time,
                                unsigned int mipmapLevel);
     static void renderBezier(cairo_t* cr, const Bezier* bezier, double opacity, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel);
+    // Renders the closed shape bezier with a feather computed in floating point (the fall-off curves other than Natron
+    // 2.5, #2394) into coverage: its alpha before the opacity, roi.width() x roi.height() values from the bottom row.
+    // cr is a context on a CAIRO_FORMAT_A8 image of roi, in which the shape is filled.
+    static void renderBezierCoverage(cairo_t* cr, const Bezier* bezier, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel, const RectI& roi, std::vector<float>* coverage);
     static void renderFeather_cairo(const std::list<RotoFeatherVertex>& vertices, double shapeColor[3],  double fallOff, cairo_pattern_t * mesh);
     static void renderInternalShape_cairo(const std::list<RotoTriangles>& triangles,
                                           const std::list<RotoTriangleFans>& fans,

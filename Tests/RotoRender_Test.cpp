@@ -17,15 +17,21 @@
  * ***** END LICENSE BLOCK ***** */
 
 // What the Roto node renders, compared with the expected alpha:
-// - the feather ramp of a shape, outward and inward (#157);
+// - the feather ramp of a shape, outward and inward (#157), with the linear fall-off curve of new shapes and with the
+//   Natron 2.5 one, which projects saved by Natron 2.5 keep (#2394);
 // - overlapping feathers (#147);
 // - the Mask input, with and without Bg input (#367), also when the node renders at full scale then downscales (#2038),
 //   and disabled (#2194);
 // - a RotoPaint node without shapes, after an input whose RoD does not contain the origin (#2073);
 // - the RoD of a stroke without points, which is empty, is not merged (#2144);
-// - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199).
+// - the mix with a Bg input whose RoD starts on an odd pixel, when the node renders at full scale then downscales (#2199);
+// - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393);
+// - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
+// - a negative feather distance, an inward feather (#2397);
+// - the circle of the ellipse tool of Python (#2415).
 //
-// With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is
+// With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
+// with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
 // (1 - d / w)^2 (the feather patches interpolate 1 - d / w, and paintFeather() in Engine/RotoContext.cpp squares it).
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -46,17 +52,25 @@
 
 #include <gtest/gtest.h>
 
+#include <QFile>
+#include <QTemporaryDir>
+
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/BezierCP.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
+#include "Engine/Project.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoItem.h"
+#include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
 #include "Engine/TimeLine.h"
 
@@ -67,8 +81,20 @@ NATRON_NAMESPACE_USING
 namespace {
 const double kTime = 1.;
 const int kMaskInput = 10; // the Mask input of Roto and RotoPaint (ROTOPAINT_MASK_INPUT_INDEX)
-// The rasterization of the feather patches (8 bits, sampled at pixel centers or close)
-const double kRampTolerance = 0.02;
+
+// A feather fall-off curve, and the tolerance of its ramp
+struct FeatherProfile
+{
+    RotoFeatherFallOffCurveEnum curve;
+    const char* name;
+    double tolerance;
+};
+// Linear is computed in floating point at the pixel centres; Natron 2.5 rasterizes the feather patches in 8 bits,
+// sampled at pixel centres or close
+const FeatherProfile kFeatherProfiles[] = {
+    { eRotoFeatherFallOffCurveLinear, "Linear", 1e-5 },
+    { eRotoFeatherFallOffCurveNatron25, "Natron 2.5", 0.02 },
+};
 
 // The alpha channel of a rendered image (0 outside its bounds, and everywhere if there is no image)
 class Alpha
@@ -90,6 +116,14 @@ public:
                           int y) const
     {
         return channel(x, y, 0);
+    }
+
+    // the channel c (0 to 3 for RGBA), 0 outside the bounds
+    double channelAt(int x,
+                     int y,
+                     int c) const
+    {
+        return channel(x, y, c);
     }
 
 private:
@@ -220,12 +254,24 @@ makePolygon(const RotoContextPtr& context,
 
 // The alpha of a feather of the given width at the distance d from its opaque edge (see the top of this file)
 double
-featherRamp(double d,
+featherRamp(const FeatherProfile& profile,
+            double d,
             double width)
 {
     const double v = std::min( std::max(1. - d / width, 0.), 1. );
 
-    return v * v;
+    return (profile.curve == eRotoFeatherFallOffCurveNatron25) ? v * v : v;
+}
+
+// Sets the fall-off curve of shape. A new shape is selected, and the parameters of the selected shapes follow the
+// panel of the node (RotoContext::selectInternal()): deselect it first, as a script does.
+void
+setFallOffCurve(const BezierPtr& shape,
+                RotoFeatherFallOffCurveEnum curve)
+{
+    shape->getContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    shape->getFeatherFallOffCurveKnob()->setValue( (int)curve );
+    EXPECT_EQ( curve, shape->getFeatherFallOffCurve(kTime) );
 }
 
 class RotoRenderTest
@@ -290,21 +336,26 @@ const std::vector<XY> kSquare = { {100., 400.}, {400., 400.}, {400., 100.}, {100
 // inward feather below).
 TEST_F(RotoRenderTest, OutwardFeatherRamp)
 {
-    NodePtr roto = makeRoto();
-    ASSERT_TRUE( bool(roto) );
-    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} }) ) );
-    const Alpha alpha( renderFrame(roto) );
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0., { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} });
+        ASSERT_TRUE( bool(shape) );
+        setFallOffCurve(shape, profile.curve);
+        const Alpha alpha( renderFrame(roto) );
 
-    const int y = 250;
-    EXPECT_EQ(1., alpha.at(250, y));
-    EXPECT_EQ(1., alpha.at(101, y));
-    EXPECT_EQ(0., alpha.at(45, y));
-    double previous = 0.;
-    for (int x = 50; x < 100; ++x) {
-        const double a = alpha.at(x, y);
-        EXPECT_NEAR(featherRamp(100. - (x + 0.5), 50.), a, kRampTolerance) << "x=" << x;
-        EXPECT_GE(a, previous) << "x=" << x;
-        previous = a;
+        const int y = 250;
+        EXPECT_EQ(1., alpha.at(250, y));
+        EXPECT_EQ(1., alpha.at(101, y));
+        EXPECT_EQ(0., alpha.at(45, y));
+        double previous = 0.;
+        for (int x = 50; x < 100; ++x) {
+            const double a = alpha.at(x, y);
+            EXPECT_NEAR(featherRamp(profile, 100. - (x + 0.5), 50.), a, profile.tolerance) << "x=" << x;
+            EXPECT_GE(a, previous) << "x=" << x;
+            previous = a;
+        }
     }
 }
 
@@ -312,47 +363,57 @@ TEST_F(RotoRenderTest, OutwardFeatherRamp)
 // there to the shape, which is transparent; it was opaque up to the shape.
 TEST_F(RotoRenderTest, InwardFeatherRamp)
 {
-    NodePtr roto = makeRoto();
-    ASSERT_TRUE( bool(roto) );
-    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {150., 350.}, {350., 350.}, {350., 150.}, {150., 150.} }) ) );
-    const Alpha alpha( renderFrame(roto) );
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0., { {150., 350.}, {350., 350.}, {350., 150.}, {150., 150.} });
+        ASSERT_TRUE( bool(shape) );
+        setFallOffCurve(shape, profile.curve);
+        const Alpha alpha( renderFrame(roto) );
 
-    const int y = 250;
-    EXPECT_EQ(1., alpha.at(250, y));
-    EXPECT_EQ(1., alpha.at(151, y));
-    EXPECT_EQ(0., alpha.at(95, y));
-    double previous = 0.;
-    for (int x = 100; x < 150; ++x) {
-        const double a = alpha.at(x, y);
-        EXPECT_NEAR(featherRamp(150. - (x + 0.5), 50.), a, kRampTolerance) << "x=" << x;
-        EXPECT_GE(a, previous) << "x=" << x;
-        previous = a;
+        const int y = 250;
+        EXPECT_EQ(1., alpha.at(250, y));
+        EXPECT_EQ(1., alpha.at(151, y));
+        EXPECT_EQ(0., alpha.at(95, y));
+        double previous = 0.;
+        for (int x = 100; x < 150; ++x) {
+            const double a = alpha.at(x, y);
+            EXPECT_NEAR(featherRamp(profile, 150. - (x + 0.5), 50.), a, profile.tolerance) << "x=" << x;
+            EXPECT_GE(a, previous) << "x=" << x;
+            previous = a;
+        }
+        // the same on the other sides (the centres of these pixels are 25.5, 24.5 and 25.5 px from the opaque edge)
+        EXPECT_NEAR( featherRamp(profile, 25.5, 50.), alpha.at(375, y), profile.tolerance );
+        EXPECT_NEAR( featherRamp(profile, 24.5, 50.), alpha.at(250, 125), profile.tolerance );
+        EXPECT_NEAR( featherRamp(profile, 25.5, 50.), alpha.at(250, 375), profile.tolerance );
     }
-    // the same on the other sides
-    EXPECT_NEAR( featherRamp(25., 50.), alpha.at(375, y), kRampTolerance );
-    EXPECT_NEAR( featherRamp(25., 50.), alpha.at(250, 125), kRampTolerance );
-    EXPECT_NEAR( featherRamp(25., 50.), alpha.at(250, 375), kRampTolerance );
 }
 
 // #157: a feather pulled inward on one side of the square and outward on the other (25 px): each side fades as above.
 TEST_F(RotoRenderTest, MixedInwardOutwardFeather)
 {
-    NodePtr roto = makeRoto();
-    ASSERT_TRUE( bool(roto) );
-    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), kSquare, 0., { {125., 400.}, {425., 400.}, {425., 100.}, {125., 100.} }) ) );
-    const Alpha alpha( renderFrame(roto) );
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0., { {125., 400.}, {425., 400.}, {425., 100.}, {125., 100.} });
+        ASSERT_TRUE( bool(shape) );
+        setFallOffCurve(shape, profile.curve);
+        const Alpha alpha( renderFrame(roto) );
 
-    const int y = 250;
-    // a 25 px ramp is twice as steep as a 50 px one
-    const double tolerance = 2. * kRampTolerance;
-    EXPECT_EQ(1., alpha.at(250, y));
-    EXPECT_EQ(0., alpha.at(95, y));
-    EXPECT_EQ(0., alpha.at(430, y));
-    for (int x = 100; x < 125; ++x) {
-        EXPECT_NEAR(featherRamp(125. - (x + 0.5), 25.), alpha.at(x, y), tolerance) << "x=" << x;
-    }
-    for (int x = 400; x < 425; ++x) {
-        EXPECT_NEAR(featherRamp( (x + 0.5) - 400., 25. ), alpha.at(x, y), tolerance) << "x=" << x;
+        const int y = 250;
+        // a 25 px ramp is twice as steep as a 50 px one
+        const double tolerance = 2. * profile.tolerance;
+        EXPECT_EQ(1., alpha.at(250, y));
+        EXPECT_EQ(0., alpha.at(95, y));
+        EXPECT_EQ(0., alpha.at(430, y));
+        for (int x = 100; x < 125; ++x) {
+            EXPECT_NEAR(featherRamp(profile, 125. - (x + 0.5), 25.), alpha.at(x, y), tolerance) << "x=" << x;
+        }
+        for (int x = 400; x < 425; ++x) {
+            EXPECT_NEAR(featherRamp( profile, (x + 0.5) - 400., 25. ), alpha.at(x, y), tolerance) << "x=" << x;
+        }
     }
 }
 
@@ -360,30 +421,39 @@ TEST_F(RotoRenderTest, MixedInwardOutwardFeather)
 TEST_F(RotoRenderTest, InwardFeatherFallOffMirrorsOutward)
 {
     const double fallOff = 2.;
-    NodePtr outward = makeRoto();
-    ASSERT_TRUE( bool(outward) );
-    BezierPtr outwardShape = makePolygon(outward->getRotoContext(), kSquare, 0., { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} });
-    ASSERT_TRUE( bool(outwardShape) );
-    outwardShape->getFeatherFallOffKnob()->setValueAtTime(kTime, fallOff, ViewSpec::all(), 0);
-    NodePtr inward = makeRoto();
-    ASSERT_TRUE( bool(inward) );
-    BezierPtr inwardShape = makePolygon(inward->getRotoContext(), kSquare, 0., { {150., 350.}, {350., 350.}, {350., 150.}, {150., 150.} });
-    ASSERT_TRUE( bool(inwardShape) );
-    inwardShape->getFeatherFallOffKnob()->setValueAtTime(kTime, fallOff, ViewSpec::all(), 0);
-    const Alpha outwardAlpha( renderFrame(outward) );
-    const Alpha inwardAlpha( renderFrame(inward) );
 
-    // at the same distance from the opaque edge (100 outward, 150 inward), the same alpha, up to one pixel (the
-    // mirror also mirrors where cairo samples the patches in a pixel)
-    const int y = 250;
-    for (int x = 100; x < 150; ++x) {
-        const double a = outwardAlpha.at(x - 51, y);
-        const double b = outwardAlpha.at(x - 49, y);
-        EXPECT_GE( inwardAlpha.at(x, y), std::min(a, b) - kRampTolerance ) << "x=" << x;
-        EXPECT_LE( inwardAlpha.at(x, y), std::max(a, b) + kRampTolerance ) << "x=" << x;
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr outward = makeRoto();
+        ASSERT_TRUE( bool(outward) );
+        BezierPtr outwardShape = makePolygon(outward->getRotoContext(), kSquare, 0., { {50., 450.}, {450., 450.}, {450., 50.}, {50., 50.} });
+        ASSERT_TRUE( bool(outwardShape) );
+        setFallOffCurve(outwardShape, profile.curve);
+        outwardShape->getFeatherFallOffKnob()->setValueAtTime(kTime, fallOff, ViewSpec::all(), 0);
+        NodePtr inward = makeRoto();
+        ASSERT_TRUE( bool(inward) );
+        BezierPtr inwardShape = makePolygon(inward->getRotoContext(), kSquare, 0., { {150., 350.}, {350., 350.}, {350., 150.}, {150., 150.} });
+        ASSERT_TRUE( bool(inwardShape) );
+        setFallOffCurve(inwardShape, profile.curve);
+        inwardShape->getFeatherFallOffKnob()->setValueAtTime(kTime, fallOff, ViewSpec::all(), 0);
+        const Alpha outwardAlpha( renderFrame(outward) );
+        const Alpha inwardAlpha( renderFrame(inward) );
+
+        // at the same distance from the opaque edge (100 outward, 150 inward), the same alpha, up to one pixel (the
+        // mirror also mirrors where cairo samples the patches in a pixel, with the Natron 2.5 curve)
+        const int y = 250;
+        for (int x = 100; x < 150; ++x) {
+            const double a = outwardAlpha.at(x - 51, y);
+            const double b = outwardAlpha.at(x - 49, y);
+            EXPECT_GE( inwardAlpha.at(x, y), std::min(a, b) - profile.tolerance ) << "x=" << x;
+            EXPECT_LE( inwardAlpha.at(x, y), std::max(a, b) + profile.tolerance ) << "x=" << x;
+            if (profile.curve != eRotoFeatherFallOffCurveNatron25) {
+                EXPECT_NEAR( outwardAlpha.at(x - 50, y), inwardAlpha.at(x, y), profile.tolerance ) << "x=" << x;
+            }
+        }
+        // and the fall-off changes the ramp
+        EXPECT_GT( std::abs( inwardAlpha.at(125, y) - featherRamp(profile, 25., 50.) ), 0.05 );
     }
-    // and the fall-off changes the ramp
-    EXPECT_GT( std::abs( inwardAlpha.at(125, y) - featherRamp(25., 50.) ), 0.05 );
 }
 
 // #157: on a self-intersecting shape, a bow tie whose two lobes turn opposite ways (and have different areas, so that
@@ -391,25 +461,30 @@ TEST_F(RotoRenderTest, InwardFeatherFallOffMirrorsOutward)
 // both lobes.
 TEST_F(RotoRenderTest, BowTieOutwardFeather)
 {
-    NodePtr roto = makeRoto();
-    ASSERT_TRUE( bool(roto) );
-    // the sides cross at (200, 200): a small lobe on the left, a large one on the right
-    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), { {100., 100.}, {400., 400.}, {400., 0.}, {100., 300.} }, 0.,
-                                   { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} }) ) );
-    const Alpha alpha( renderFrame(roto) );
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        // the sides cross at (200, 200): a small lobe on the left, a large one on the right
+        BezierPtr shape = makePolygon(roto->getRotoContext(), { {100., 100.}, {400., 400.}, {400., 0.}, {100., 300.} }, 0.,
+                                      { {80., 100.}, {420., 400.}, {420., 0.}, {80., 300.} });
+        ASSERT_TRUE( bool(shape) );
+        setFallOffCurve(shape, profile.curve);
+        const Alpha alpha( renderFrame(roto) );
 
-    const int y = 150;
-    EXPECT_EQ(1., alpha.at(110, y));
-    // near the diagonal side, where the feather is inside the small lobe but outward
-    EXPECT_EQ(1., alpha.at(140, y));
-    EXPECT_EQ(1., alpha.at(389, y));
-    // a 20 px ramp is 2.5 times as steep as a 50 px one
-    const double tolerance = 2.5 * kRampTolerance;
-    for (int x = 80; x < 100; ++x) {
-        EXPECT_NEAR(featherRamp(100. - (x + 0.5), 20.), alpha.at(x, y), tolerance) << "x=" << x;
-    }
-    for (int x = 400; x < 420; ++x) {
-        EXPECT_NEAR(featherRamp( (x + 0.5) - 400., 20. ), alpha.at(x, y), tolerance) << "x=" << x;
+        const int y = 150;
+        EXPECT_EQ(1., alpha.at(110, y));
+        // near the diagonal side, where the feather is inside the small lobe but outward
+        EXPECT_EQ(1., alpha.at(140, y));
+        EXPECT_EQ(1., alpha.at(389, y));
+        // a 20 px ramp is 2.5 times as steep as a 50 px one
+        const double tolerance = 2.5 * profile.tolerance;
+        for (int x = 80; x < 100; ++x) {
+            EXPECT_NEAR(featherRamp(profile, 100. - (x + 0.5), 20.), alpha.at(x, y), tolerance) << "x=" << x;
+        }
+        for (int x = 400; x < 420; ++x) {
+            EXPECT_NEAR(featherRamp( profile, (x + 0.5) - 400., 20. ), alpha.at(x, y), tolerance) << "x=" << x;
+        }
     }
 }
 
@@ -418,24 +493,29 @@ TEST_F(RotoRenderTest, BowTieOutwardFeather)
 // cover the other, with a jump from 0 to 0.66 where it ended.
 TEST_F(RotoRenderTest, OverlappingFeathers)
 {
-    NodePtr roto = makeRoto();
-    ASSERT_TRUE( bool(roto) );
-    const std::vector<XY> u = { {100., 100.}, {400., 100.}, {400., 400.}, {300., 400.}, {300., 200.}, {200., 200.}, {200., 400.}, {100., 400.} };
-    const double width = 80.;
-    ASSERT_TRUE( bool( makePolygon(roto->getRotoContext(), u, width) ) );
-    const Alpha alpha( renderFrame(roto) );
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        const std::vector<XY> u = { {100., 100.}, {400., 100.}, {400., 400.}, {300., 400.}, {300., 200.}, {200., 200.}, {200., 400.}, {100., 400.} };
+        const double width = 80.;
+        BezierPtr shape = makePolygon(roto->getRotoContext(), u, width);
+        ASSERT_TRUE( bool(shape) );
+        setFallOffCurve(shape, profile.curve);
+        const Alpha alpha( renderFrame(roto) );
 
-    // away from the corners
-    const int y = 350;
-    for (int x = 200; x < 300; ++x) {
-        const double center = x + 0.5;
-        const double expected = std::max( featherRamp(center - 200., width), featherRamp(300. - center, width) );
-        EXPECT_NEAR(expected, alpha.at(x, y), 0.02) << "x=" << x;
-        EXPECT_NEAR(alpha.at(x, y), alpha.at(499 - x, y), 0.02) << "x=" << x;
-    }
-    // the outer side is not changed
-    for (int x = 20; x < 100; ++x) {
-        EXPECT_NEAR(featherRamp(100. - (x + 0.5), width), alpha.at(x, 250), 0.02) << "x=" << x;
+        // away from the corners
+        const int y = 350;
+        for (int x = 200; x < 300; ++x) {
+            const double center = x + 0.5;
+            const double expected = std::max( featherRamp(profile, center - 200., width), featherRamp(profile, 300. - center, width) );
+            EXPECT_NEAR(expected, alpha.at(x, y), profile.tolerance) << "x=" << x;
+            EXPECT_NEAR(alpha.at(x, y), alpha.at(499 - x, y), profile.tolerance) << "x=" << x;
+        }
+        // the outer side is not changed
+        for (int x = 20; x < 100; ++x) {
+            EXPECT_NEAR(featherRamp(profile, 100. - (x + 0.5), width), alpha.at(x, 250), profile.tolerance) << "x=" << x;
+        }
     }
 }
 
@@ -696,4 +776,555 @@ TEST_F(RotoRenderTest, FullScaleThenDownscaleBgStartsOnOddPixel)
         }
     }
     EXPECT_GT(alpha.at(window.x1, window.y1), 0.); // the window was rendered
+}
+
+namespace {
+// A Roto node over a Constant of background, drawing R, G, B and A, destroyed with the scope
+NodePtr
+makeRotoOverBackground(NatronTest::NodeScope& nodes,
+                       const char* pluginID,
+                       const double background[4])
+{
+    NodePtr bg = nodes.create(PLUGINID_OFX_CONSTANT);
+    KnobColorPtr bgColor = bg ? std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") ) : KnobColorPtr();
+    NodePtr roto = nodes.create(pluginID);
+    if (!bgColor || !roto) {
+        ADD_FAILURE() << "cannot make the nodes";
+
+        return NodePtr();
+    }
+    bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+        KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+        if (knob) {
+            knob->setValue(true);
+        }
+    }
+    if ( !roto->connectInput(bg, 0) ) {
+        ADD_FAILURE() << "cannot connect the background";
+    }
+
+    return roto;
+}
+} // anonymous namespace
+
+// #2393: the color of a selected blending-mode shape, set from the panel of the node (to which the parameters of the
+// selected shapes are slaved), is the color that the shape blends; the item's own values were copied, which still
+// held the color it had when it was selected. After the shape is deselected, the shape's own color.
+TEST_F(RotoRenderTest, BlendingModeColorOfASelectedShape)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    roto->getRotoContext()->select(shape, RotoItem::eSelectionReasonOther);
+    KnobColorPtr panelColor = std::dynamic_pointer_cast<KnobColor>( roto->getKnobByName("color") );
+    ASSERT_TRUE( bool(panelColor) );
+    const RectI window(0, 0, 500, 500);
+    const double colors[2][3] = { { 1., 0.5, 0.25 }, { 0.5, 0.5, 0.5 } };
+    for (const double* color : colors) {
+        panelColor->setValues(color[0], color[1], color[2], ViewSpec::all(), eValueChangedReasonUserEdited);
+        const Alpha image( renderFrame(roto, 0, window) );
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c;
+        }
+    }
+    // deselected: the color that the shape has then (RotoContext::deselectInternal() decides whether it keeps the
+    // panel's), whatever it is
+    roto->getRotoContext()->clearSelection(RotoItem::eSelectionReasonOther);
+    double color[3];
+    shape->getColor(kTime, color);
+    const Alpha image( renderFrame(roto, 0, window) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << ", deselected";
+    }
+}
+
+// #2393: a solid paint stroke with a blending mode changes the image under the stroke only, as a shape does.
+TEST_F(RotoRenderTest, BlendingModeSolidStroke)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr rotoPaint = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTOPAINT, background);
+    ASSERT_TRUE( bool(rotoPaint) );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Multiply", false);
+    ASSERT_TRUE( bool(stroke) );
+    for (int i = 0; i <= 20; ++i) {
+        Point p;
+        p.x = 100. + 15. * i;
+        p.y = 250.;
+        ASSERT_TRUE( stroke->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+    }
+    stroke->setStrokeFinished();
+    stroke->getLifeTimeFrameKnob()->setValue( (int)kTime );
+    stroke->getBrushSizeKnob()->setValue(40.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    stroke->setColor(kTime, 1., 0.5, 0.25);
+    stroke->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_EQ( (int)eMergeMultiply, stroke->getCompositingOperator() );
+    EXPECT_TRUE( bool( stroke->getBlendNode() ) );
+
+    const Alpha image( renderFrame(rotoPaint, 0, RectI(0, 0, 500, 500)) );
+    const double color[3] = { 1., 0.5, 0.25 };
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * color[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " under the stroke";
+        EXPECT_NEAR(background[c], image.channelAt(250, 350, c), 1e-6) << "channel " << c << " away from it";
+    }
+}
+
+// #2393: a blending mode applies inside the shape only, as in the reference host: (1 - a) B + a op(B, colour) on the
+// four channels (the colour is opaque), where a is the alpha of the shape with its opacity, B the image below as the A
+// input of the operator and the colour as its B input; B is unchanged outside the shape. The Merge of the shape used
+// to apply op(colour a, B) over the whole image: a multiply shape turned everything outside it black. The expected
+// values are the renders of the reference host (#2330, cases roto_bg_<mode>: colour (1, 0.5, 0.25), opacity 0.8, over
+// (0.1, 0.2, 0.3), at the centre of the shape). Over and screen are not blending modes (Merge::isMaskable()); plus
+// and exclusion merge the premultiplied shape, which gives the same values.
+// soft-light is left out: its formula is that of openfx-misc's Merge plug-in.
+TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
+{
+    struct Mode
+    {
+        MergingFunctionEnum op;
+        double rgba[4]; // at the centre of the shape
+    };
+    const Mode modes[] = {
+        { eMergeColorBurn, { 0.82, 0.04, 0.06, 1. } },
+        { eMergeColorDodge, { 0.82, 0.54, 0.345714, 1. } },
+        { eMergeDifference, { 0.74, 0.28, 0.1, 0.2 } },
+        { eMergeExclusion, { 0.74, 0.44, 0.38, 0.2 } },
+        { eMergeFrom, { 0.74, 0.28, 0.02, 0.2 } },
+        { eMergeHardLight, { 0.18, 0.2, 0.18, 1. } },
+        { eMergeMax, { 0.82, 0.44, 0.3, 1. } },
+        { eMergeMin, { 0.1, 0.2, 0.26, 1. } },
+        { eMergeMinus, { -0.7, -0.2, 0.1, 0.2 } },
+        { eMergeMultiply, { 0.1, 0.12, 0.12, 1. } },
+        { eMergeOver, { 0.82, 0.44, 0.26, 1. } },
+        { eMergeOverlay, { 0.82, 0.2, 0.18, 1. } },
+        { eMergePlus, { 0.9, 0.6, 0.5, 1.8 } },
+        { eMergeScreen, { 0.82, 0.52, 0.44, 1. } },
+    };
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    const double opacity = 0.8;
+    const RectI window(0, 0, 500, 500);
+
+    for (const Mode& mode : modes) {
+        const std::string name = Merge::getOperatorString(mode.op);
+        NodePtr bg = _nodes.create(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+        shape->setOpacity(opacity, kTime);
+        // as from the panel, which also rebuilds the tree of the RotoPaint node
+        shape->getOperatorKnob()->setValue( (int)mode.op, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        ASSERT_EQ( (int)mode.op, shape->getCompositingOperator() ) << name;
+        // plus and exclusion, linear in A, need no blending nodes
+        EXPECT_EQ( Merge::isMaskable(mode.op) && (mode.op != eMergePlus) && (mode.op != eMergeExclusion), bool( shape->getBlendNode() ) ) << name;
+
+        const Alpha image( renderFrame(roto, 0, window) );
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(mode.rgba[c], image.channelAt(250, 250, c), 1e-5) << name << ", channel " << c << " inside";
+            EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << name << ", channel " << c << " outside";
+        }
+    }
+}
+
+namespace {
+// The 60 px square from (20, 20) to (80, 80), a 10 px feather and the given fall-off curve and fall-off: the shapes of
+// the reference-host comparison (#2330, cases roto_feather_10, roto_falloff_*)
+BezierPtr
+makeReferenceSquare(const NodePtr& roto,
+                    RotoFeatherFallOffCurveEnum curve,
+                    double fallOff)
+{
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {20., 20.}, {80., 20.}, {80., 80.}, {20., 80.} }, 10.);
+
+    if (shape) {
+        setFallOffCurve(shape, curve);
+        shape->getFeatherFallOffKnob()->setValueAtTime(kTime, fallOff, ViewSpec::all(), 0);
+    }
+
+    return shape;
+}
+
+// The Bezier1 shape of the Roto1 node of the loaded project
+BezierPtr
+loadedShape(const ProjectPtr& project)
+{
+    NodePtr roto = project->getNodeByName("Roto1");
+
+    return roto ? std::dynamic_pointer_cast<Bezier>( roto->getRotoContext()->getItemByName("Bezier1") ) : BezierPtr();
+}
+
+// Copies Tests/data/RotoFeather-2.5.ntp to dir/name, with the version of Natron that saved it set to 2.minor
+bool
+copyFeatherProject(const QString& dir,
+                   const QString& name,
+                   int minor)
+{
+    QFile in( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/RotoFeather-2.5.ntp") );
+    QFile out(dir + name);
+    if ( !in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly) ) {
+        return false;
+    }
+    QByteArray text = in.readAll();
+    text.replace( "<VersionMinor>5</VersionMinor>", QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(minor).toUtf8() );
+
+    return out.write(text) == text.size();
+}
+} // anonymous namespace
+
+// #2394: the feather ramp, its fall-off curves and the fall-off as their exponent, as the reference host renders
+// them: the alpha across the left side of the square (row 50, x = 10 to 19: from 0.5 to 9.5 px from the outer edge
+// of the feather), in the renders of that host (#2330, and the same scene with each curve and fall-off).
+TEST_F(RotoRenderTest, FeatherFallOffCurvesMatchReferenceHost)
+{
+    struct Case
+    {
+        RotoFeatherFallOffCurveEnum curve;
+        double fallOff;
+        double alpha[10];
+    };
+    const Case cases[] = {
+        { eRotoFeatherFallOffCurveLinear, 1., { 0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95 } },
+        { eRotoFeatherFallOffCurveLinear, 2., { 0.0025, 0.0225, 0.0625, 0.1225, 0.2025, 0.3025, 0.4225, 0.5625, 0.7225, 0.9025 } },
+        { eRotoFeatherFallOffCurveLinear, 0.5, { 0.223607, 0.387298, 0.5, 0.591608, 0.670820, 0.741620, 0.806226, 0.866025, 0.921955, 0.974679 } },
+        { eRotoFeatherFallOffCurveEaseIn, 1., { 0.0025, 0.0225, 0.0625, 0.1225, 0.2025, 0.3025, 0.4225, 0.5625, 0.7225, 0.9025 } },
+        { eRotoFeatherFallOffCurveEaseIn, 2., { 0.000006, 0.000506, 0.003906, 0.015006, 0.041006, 0.091506, 0.178506, 0.316406, 0.522006, 0.814507 } },
+        { eRotoFeatherFallOffCurveEaseOut, 1., { 0.0975, 0.2775, 0.4375, 0.5775, 0.6975, 0.7975, 0.8775, 0.9375, 0.9775, 0.9975 } },
+        { eRotoFeatherFallOffCurveEaseOut, 2., { 0.009506, 0.077006, 0.191406, 0.333506, 0.486506, 0.636006, 0.770006, 0.878906, 0.955506, 0.995006 } },
+        { eRotoFeatherFallOffCurveSmooth, 1., { 0.00725, 0.06075, 0.15625, 0.28175, 0.42525, 0.57475, 0.71825, 0.84375, 0.93925, 0.99275 } },
+        { eRotoFeatherFallOffCurveSmooth, 2., { 0.000053, 0.003691, 0.024414, 0.079383, 0.180838, 0.330338, 0.515883, 0.711914, 0.882191, 0.985553 } },
+    };
+
+    for (const Case& c : cases) {
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        ASSERT_TRUE( bool( makeReferenceSquare(roto, c.curve, c.fallOff) ) );
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 10; x < 20; ++x) {
+            EXPECT_NEAR(c.alpha[x - 10], alpha.at(x, 50), 2e-6) << "curve " << c.curve << ", fall-off " << c.fallOff << ", x=" << x;
+        }
+        EXPECT_EQ( 0., alpha.at(9, 50) );
+        EXPECT_EQ( 1., alpha.at(20, 50) );
+    }
+}
+
+// #2394: at a convex corner, the feather is bevelled, as in the reference host: the lines of equal alpha join the two
+// sides with a straight line, instead of a rounded arc (Natron 2.5). The renders of that host (case roto_feather_10)
+// are, to 1e-6, 1 - (dx + dy) / 10 at the distances dx, dy from the sides near the corner (20, 20).
+TEST_F(RotoRenderTest, FeatherCornerIsBevelled)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    ASSERT_TRUE( bool( makeReferenceSquare(roto, eRotoFeatherFallOffCurveLinear, 1.) ) );
+    const Alpha alpha( renderFrame(roto) );
+
+    for (int y = 5; y < 25; ++y) {
+        for (int x = 5; x < 25; ++x) {
+            const double dx = std::max(20. - (x + 0.5), 0.);
+            const double dy = std::max(20. - (y + 0.5), 0.);
+            EXPECT_NEAR(std::max(1. - (dx + dy) / 10., 0.), alpha.at(x, y), 2e-6) << "x=" << x << " y=" << y;
+        }
+    }
+}
+
+// #2394: a new shape, also one made by a Python script, has the Linear fall-off curve.
+TEST_F(RotoRenderTest, NewShapeHasLinearFallOffCurve)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 10.);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( eRotoFeatherFallOffCurveLinear, shape->getFeatherFallOffCurve(kTime) );
+    EXPECT_EQ( (int)eRotoFeatherFallOffCurveLinear, shape->getFeatherFallOffCurveKnob()->getDefaultValue(0) );
+    EXPECT_EQ( std::string("linear"), shape->getFeatherFallOffCurveKnob()->getActiveEntry().id );
+}
+
+// #2394: a project saved by Natron 2.5 (Tests/data/RotoFeather-2.5.ntp: the square with its feather points 50 px
+// outward) opens with the Natron 2.5 fall-off curve, and renders the ramp it was made with; the same project saved by
+// a development version of 2.6, before the fall-off curve existed, gets the default, Linear.
+TEST_F(RotoRenderTest, ProjectWithoutFallOffCurve)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+
+    for (int minor : { 5, 6 }) {
+        SCOPED_TRACE(minor);
+        const FeatherProfile& profile = kFeatherProfiles[(minor == 5) ? 1 : 0];
+        const QString name = QString::fromUtf8("RotoFeather-2.%1.ntp").arg(minor);
+        ASSERT_TRUE( copyFeatherProject(dir, name, minor) );
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        BezierPtr shape = loadedShape(project);
+        ASSERT_TRUE( bool(shape) );
+        EXPECT_EQ( profile.curve, shape->getFeatherFallOffCurve(kTime) );
+        EXPECT_EQ( 0., shape->getFeatherDistance(kTime) );
+
+        const Alpha alpha( renderFrame( project->getNodeByName("Roto1") ) );
+        for (int x = 50; x < 100; ++x) {
+            EXPECT_NEAR(featherRamp(profile, 100. - (x + 0.5), 50.), alpha.at(x, 250), profile.tolerance) << "x=" << x;
+        }
+    }
+}
+
+// #2394: the fall-off curve that a project saved is kept, whichever version of Natron saved the project: here a Linear
+// shape and a Natron 2.5 shape saved by 2.6, also with the version of the project set to 2.5.
+TEST_F(RotoRenderTest, SavedFallOffCurveIsKept)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    for (const FeatherProfile& profile : kFeatherProfiles) {
+        SCOPED_TRACE(profile.name);
+        // not in _nodes: loading the project below destroys it
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 10.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Bezier1");
+        setFallOffCurve(shape, profile.curve);
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("saved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+
+        // as saved by 2.6, then by 2.5
+        QFile file( dir + QString::fromUtf8("saved.ntp") );
+        ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+        QByteArray text = file.readAll();
+        file.close();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved.ntp") ) );
+        ASSERT_TRUE( bool( loadedShape(project) ) );
+        EXPECT_EQ( profile.curve, loadedShape(project)->getFeatherFallOffCurve(kTime) );
+
+        const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+        ASSERT_TRUE( text.contains(minor) );
+        text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+        QFile saved25( dir + QString::fromUtf8("saved-2.5.ntp") );
+        ASSERT_TRUE( saved25.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( text.size(), saved25.write(text) );
+        saved25.close();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("saved-2.5.ntp") ) );
+        ASSERT_TRUE( bool( loadedShape(project) ) );
+        EXPECT_EQ( profile.curve, loadedShape(project)->getFeatherFallOffCurve(kTime) );
+        project->resetProject();
+    }
+}
+
+// #2397: a negative feather distance puts the feather inside the shape, as in the reference host (case
+// roto_feather_neg, and the same scene with other curves and fall-offs): transparent at the shape, opaque at that
+// distance inside, with the lines of equal alpha meeting at the corners: min(dx, dy) / 10 at the distances dx, dy
+// inside from the sides. The Feather parameter used to have a minimum of 0.
+TEST_F(RotoRenderTest, NegativeFeatherDistanceIsInward)
+{
+    struct Case
+    {
+        RotoFeatherFallOffCurveEnum curve;
+        double fallOff;
+        double alpha[10]; // row 50, x = 20 to 29
+    };
+    const Case cases[] = {
+        { eRotoFeatherFallOffCurveLinear, 1., { 0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95 } },
+        { eRotoFeatherFallOffCurveLinear, 2., { 0.0025, 0.0225, 0.0625, 0.1225, 0.2025, 0.3025, 0.4225, 0.5625, 0.7225, 0.9025 } },
+        { eRotoFeatherFallOffCurveSmooth, 2., { 0.000053, 0.003691, 0.024414, 0.079383, 0.180838, 0.330338, 0.515883, 0.711914, 0.882191, 0.985553 } },
+    };
+
+    for (const Case& c : cases) {
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        BezierPtr shape = makeReferenceSquare(roto, c.curve, c.fallOff);
+        ASSERT_TRUE( bool(shape) );
+        // (makeReferenceSquare() deselected the shape)
+        shape->getFeatherKnob()->setValueAtTime(kTime, -10., ViewSpec::all(), 0);
+        ASSERT_EQ( -10., shape->getFeatherDistance(kTime) );
+        // the panel of the node takes it too
+        KnobDoublePtr panelFeather = std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName("feather") );
+        ASSERT_TRUE( bool(panelFeather) );
+        panelFeather->setValue(-10.);
+        EXPECT_EQ( -10., panelFeather->getValue() );
+        const RectD rod = regionOfDefinition(roto);
+        EXPECT_LE(rod.x1, 20.);
+        EXPECT_GE(rod.x2, 80.);
+        const Alpha alpha( renderFrame(roto) );
+        for (int x = 20; x < 30; ++x) {
+            EXPECT_NEAR(c.alpha[x - 20], alpha.at(x, 50), 2e-6) << "curve " << c.curve << ", fall-off " << c.fallOff << ", x=" << x;
+        }
+        EXPECT_EQ( 0., alpha.at(19, 50) );
+        EXPECT_EQ( 1., alpha.at(30, 50) );
+        if ( (c.curve == eRotoFeatherFallOffCurveLinear) && (c.fallOff == 1.) ) {
+            for (int y = 15; y < 45; ++y) {
+                for (int x = 15; x < 45; ++x) {
+                    const double dx = x + 0.5 - 20.;
+                    const double dy = y + 0.5 - 20.;
+                    const double expected = (dx < 0. || dy < 0.) ? 0. : std::min(std::min(dx, dy) / 10., 1.);
+                    EXPECT_NEAR(expected, alpha.at(x, y), 2e-6) << "x=" << x << " y=" << y;
+                }
+            }
+        }
+    }
+
+    // and with the Natron 2.5 curve, the feather of that version, inward
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makeReferenceSquare(roto, eRotoFeatherFallOffCurveNatron25, 1.);
+    ASSERT_TRUE( bool(shape) );
+    shape->getFeatherKnob()->setValueAtTime(kTime, -10., ViewSpec::all(), 0);
+    const Alpha alpha( renderFrame(roto) );
+    EXPECT_EQ( 0., alpha.at(19, 50) );
+    EXPECT_LT( alpha.at(21, 50), 0.1 );
+    EXPECT_GT( alpha.at(28, 50), alpha.at(23, 50) );
+    EXPECT_EQ( 1., alpha.at(35, 50) );
+}
+
+// #2415: RotoContext::makeEllipse() (Python's Roto.createEllipse()) makes a circle: its tangents are at
+// 4/3 (sqrt(2) - 1) of the radius, as those of the viewer's ellipse tool, and as the reference host's circle (case
+// tool_ellipse); they were at half the radius, 2.8 % inside the circle at 45 degrees. Not from its centre, (x, y) is
+// the top-left corner of the square that encloses it: the shape was not an ellipse.
+TEST_F(RotoRenderTest, EllipseIsACircle)
+{
+    // x, y, left tangent, right tangent of the 4 points of the circle of centre (50, 50) and radius 30
+    const double expected[4][6] = {
+        { 50., 20., 33.431, 20., 66.569, 20. },
+        { 80., 50., 80., 33.431, 80., 66.569 },
+        { 50., 80., 66.569, 80., 33.431, 80. },
+        { 20., 50., 20., 66.569, 20., 33.431 },
+    };
+
+    for (bool fromCenter : { true, false }) {
+        SCOPED_TRACE(fromCenter ? "from the centre" : "from the corner");
+        NodePtr roto = makeRoto();
+        ASSERT_TRUE( bool(roto) );
+        const BezierPtr circle = fromCenter ? roto->getRotoContext()->makeEllipse(50., 50., 60., true, kTime) :
+                                 roto->getRotoContext()->makeEllipse(20., 80., 60., false, kTime);
+        ASSERT_TRUE( bool(circle) );
+        ASSERT_EQ( 4, circle->getControlPointsCount() );
+        for (int i = 0; i < 4; ++i) {
+            const BezierCPPtr cp = circle->getControlPointAtIndex(i);
+            ASSERT_TRUE( bool(cp) );
+            double values[6];
+            cp->getPositionAtTime(false, kTime, ViewIdx(0), &values[0], &values[1]);
+            cp->getLeftBezierPointAtTime(false, kTime, ViewIdx(0), &values[2], &values[3]);
+            cp->getRightBezierPointAtTime(false, kTime, ViewIdx(0), &values[4], &values[5]);
+            for (int k = 0; k < 6; ++k) {
+                EXPECT_NEAR(expected[i][k], values[k], 1e-3) << "point " << i << ", value " << k;
+            }
+        }
+        // the centre of pixel (71, 70) is 29.7 px from the centre of the circle, at about 45 degrees: in the circle,
+        // which half-radius tangents left out; the centre of (71, 71) is 30.4 px from it
+        circle->getFeatherKnob()->setValueAtTime(kTime, 0., ViewSpec::all(), 0);
+        const Alpha alpha( renderFrame(roto) );
+        EXPECT_EQ( 1., alpha.at(71, 70) );
+        EXPECT_EQ( 1., alpha.at(28, 29) );
+        EXPECT_EQ( 0., alpha.at(71, 71) );
+        EXPECT_EQ( 1., alpha.at(50, 50) );
+    }
+}
+
+// #2393: in a project saved by Natron 2.5, "from" (B - A, with A the premultiplied shape) was B - a colour everywhere,
+// which is now "minus": loading the project makes it "minus", so that it renders as before. In a project saved by
+// 2.6 it stays "from". The rules of 2.5 projects apply only while such a project loads: a shape made after the load
+// gets the 2.6 defaults.
+TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    const double opacity = 0.8;
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Bezier1");
+        shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+        shape->setOpacity(opacity, kTime);
+        shape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        // strokes that merge an effect: their operator means what it meant in 2.5, from stays from
+        for (RotoStrokeType type : { eRotoStrokeTypeBlur, eRotoStrokeTypeClone }) {
+            RotoStrokeItemPtr stroke = roto->getRotoContext()->makeStroke(type, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            stroke->setScriptName( (type == eRotoStrokeTypeBlur) ? "Blur1" : "Clone1" );
+            Point p;
+            // away from the pixels that the test reads
+            p.x = 470.;
+            p.y = 470.;
+            ASSERT_TRUE( stroke->appendPoint( true, RotoPoint(p, 1., 0.) ) );
+            stroke->setStrokeFinished();
+            stroke->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+            ASSERT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() );
+        }
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("from.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("from.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    QFile file25( dir + QString::fromUtf8("from-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    // saved by 2.6: from
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("from.ntp") ) );
+    ASSERT_TRUE( bool( loadedShape(project) ) );
+    EXPECT_EQ( (int)eMergeFrom, loadedShape(project)->getCompositingOperator() );
+
+    // saved by 2.5: minus, B - a colour inside the shape (2.5's from), B outside; the strokes keep from
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("from-2.5.ntp") ) );
+    BezierPtr shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( (int)eMergeMinus, shape->getCompositingOperator() );
+    for (const char* name : { "Blur1", "Clone1" }) {
+        RotoDrawableItemPtr stroke = std::dynamic_pointer_cast<RotoDrawableItem>( project->getNodeByName("Roto1")->getRotoContext()->getItemByName(name) );
+        ASSERT_TRUE( bool(stroke) ) << name;
+        EXPECT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() ) << name;
+    }
+    const Alpha image( renderFrame( project->getNodeByName("Roto1"), 0, RectI(0, 0, 500, 500) ) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] - opacity * shapeColor[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside";
+        EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << "channel " << c << " outside";
+    }
+    EXPECT_NEAR(background[3] - opacity, image.at(250, 250), 1e-5);
+
+    // after the load: a new shape gets the defaults of 2.6, and keeps from
+    BezierPtr newShape = makePolygon(project->getNodeByName("Roto1")->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(newShape) );
+    EXPECT_EQ( eRotoFeatherFallOffCurveLinear, newShape->getFeatherFallOffCurve(kTime) );
+    newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
+    project->resetProject();
 }
