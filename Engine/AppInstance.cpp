@@ -1223,7 +1223,13 @@ saveReadKnobsSetByScript(const NodesList& nodes,
                 if ( isSaved && (*k)->getIsPersistent() && !dynamic_cast<KnobPage*>( k->get() ) && !dynamic_cast<KnobGroup*>( k->get() ) &&
                      ( setByScript || (savedProject && (node == decoder) ) ) ) {
                     const int all = AppInstance::eKnobSetByScriptValue | AppInstance::eKnobSetByScriptDefault | AppInstance::eKnobSetByScriptState;
-                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), (savedProject && (node == decoder) ) ? all : found->second } );
+                    int setBy = (savedProject && (node == decoder) ) ? all : found->second;
+                    if (node == decoder) {
+                        // the hidden and enabled states of the decoder's parameters are the ones it set when it read
+                        // its file, as after an .ntp load (#2408)
+                        setBy &= ~AppInstance::eKnobSetByScriptState;
+                    }
+                    knobs.push_back( SavedKnob { *k, copyOfKnob(*k), setBy } );
                 }
             }
             if ( !knobs.empty() ) {
@@ -1235,10 +1241,10 @@ saveReadKnobsSetByScript(const NodesList& nodes,
     return saved;
 }
 
-// Gives the saved knobs back what the script set in them (their values, defaults or state), as the .ntp loader
-// restores the saved knobs (Node::loadKnob()), and keeps what the decoder set in the rest (e.g. the default First
-// Frame of the file, when the script only set its value), without telling the plug-in, which would set other
-// parameters from them (e.g. the output premultiplication from the file's)
+// Gives the saved knobs back what the script set in them (their values, defaults or state; not the state of the
+// decoder's parameters), as the .ntp loader restores the saved knobs (Node::loadKnob()), and keeps what the decoder set
+// in the rest (e.g. the default First Frame of the file, when the script only set its value), without telling the
+// plug-in, which would set other parameters from them (e.g. the output premultiplication from the file's)
 void
 restoreSavedKnobs(const SavedKnobs& saved)
 {
