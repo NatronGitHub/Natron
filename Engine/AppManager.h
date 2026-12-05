@@ -590,7 +590,9 @@ public:
 
     PyObject* getMainModule();
 
-    QStringList getAllNonOFXPluginsPaths() const;
+    // The PyPlugs search path; without withPathsAddedAfterStartup, that of the next start: without the directories
+    // that natron.appendToNatronPath() added after startup (see appendToNatronPath())
+    QStringList getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup = true) const;
 
     QString getPyPlugsGlobalPath() const;
 

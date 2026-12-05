@@ -396,8 +396,10 @@ ExportGroupTemplateDialog::onOkClicked()
         }
     }
 
+    // the search path of the next start: a directory that natron.appendToNatronPath() added after startup is only in
+    // the search path of this session
     bool foundInPath = false;
-    QStringList groupSearchPath = appPTR->getAllNonOFXPluginsPaths();
+    QStringList groupSearchPath = appPTR->getAllNonOFXPluginsPaths(false);
     for (QStringList::iterator it = groupSearchPath.begin(); it != groupSearchPath.end(); ++it) {
         if ( !it->isEmpty() && ( it->at(it->size() - 1) == QLatin1Char('/') ) ) {
             it->remove(it->size() - 1, 1);
