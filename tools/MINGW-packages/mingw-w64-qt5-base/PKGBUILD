@@ -1,14 +1,14 @@
 # Contributor: Mehdi Chinoune <mehdi.chinoune@hotmail.com>
 
 # Natron: MSYS2's mingw-w64-qt5-base (PKGBUILD.orig, msys2/MINGW-packages
-# 7b1033939d, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
+# 7269c9f66a, KDE kde/5.15 fbed962c31) with 1001-natron-qmutex-fix-lost-wakeup-arm64.patch,
 # the QMutex lost wake-up fix of NatronGitHub/Natron#1453 (#1451): Qt 5's non-futex
 # QMutex, which Windows always uses, can leave a thread asleep on an unlocked mutex
 # on weakly ordered CPUs. Only built for CLANGARM64 (Windows on ARM64, #1494): on
 # x86-64 every CAS is a full barrier, so UCRT64 is not affected in practice. No Qt 6
 # counterpart: MSYS2's qt6-base (6.12) uses WaitOnAddress futexes on Windows (#1453).
-# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 2.1: above
-# MSYS2's 5.15.19+kde+r96-2, below any MSYS2 rebuild (-3) or update. Then
+# Same pkgname as MSYS2's, so it replaces the system package. pkgrel is 3.1: above
+# MSYS2's 5.15.19+kde+r96-3, below any MSYS2 rebuild (-4) or update. Then
 # natron_repo_install_overrides fails (NATRON_REPO_OVERRIDES_REQUIRED), rather than
 # bring back the hang: check that MSYS2's has the fix (a KDE kde/5.15 backport, see
 # #1546), or rebase this package on MSYS2's new PKGBUILD. Delete this
@@ -28,7 +28,7 @@ pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}"
          "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
 _qtver=5.15.19
 pkgver=5.15.19+kde+r96
-pkgrel=2.1
+pkgrel=3.1
 pkgdesc="A cross-platform application and UI framework (mingw-w64, Natron: QMutex lost wake-up fix)"
 arch=('any')
 mingw_arch=('clangarm64')
@@ -62,9 +62,10 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-vulkan-headers"
              "${MINGW_PACKAGE_PREFIX}-zlib"
              "${MINGW_PACKAGE_PREFIX}-zstd"
-             "${MINGW_PACKAGE_PREFIX}-firebird"
-             "${MINGW_PACKAGE_PREFIX}-libmariadbclient"
-             "${MINGW_PACKAGE_PREFIX}-postgresql"
+             $([[ ${MSYSTEM} == MINGW64 ]] || echo \
+             "${MINGW_PACKAGE_PREFIX}-firebird" \
+             "${MINGW_PACKAGE_PREFIX}-libmariadbclient" \
+             "${MINGW_PACKAGE_PREFIX}-postgresql")
              "git"
              "rsync")
 _pkgfn="${_realname/5-/}"
@@ -215,6 +216,8 @@ prepare() {
   local _ARCH_TUNE=
   if [[ ${CARCH} == x86_64 ]]; then
     _ARCH_TUNE="-march=nocona -msahf -mtune=generic"
+  elif [[ ${CARCH} == aarch64 ]]; then
+    _ARCH_TUNE="-march=armv8.1-a"
   fi
 
   BIGOBJ_FLAGS="-Wa,-mbig-obj"
@@ -252,6 +255,10 @@ build() {
     _extra_config+=("-debug")
   fi
 
+  if [[ ${MSYSTEM} != MINGW64 ]]; then
+    _extra_config+=("-plugin-sql-ibase" "-plugin-sql-mysql" "-plugin-sql-psql")
+  fi
+
   ../${_pkgfn}/configure.bat \
     -prefix ${MINGW_PREFIX} \
     -datadir ${MINGW_PREFIX}/share/qt5 \
@@ -278,10 +285,7 @@ build() {
     -system-sqlite \
     -system-zlib \
     -no-iconv \
-    -plugin-sql-odbc \
-    -plugin-sql-ibase \
-    -plugin-sql-psql \
-    -plugin-sql-mysql \
+    -plugin-sql-odbc  \
     "${_extra_config[@]}"
 
   make
@@ -308,10 +312,12 @@ package_qt5-base() {
            "${MINGW_PACKAGE_PREFIX}-vulkan"
            "${MINGW_PACKAGE_PREFIX}-zlib"
            "${MINGW_PACKAGE_PREFIX}-zstd")
+  if [[ ${MSYSTEM} != MINGW64 ]]; then
   optdepends=("${MINGW_PACKAGE_PREFIX}-firebird: Firebird/iBase driver"
               "${MINGW_PACKAGE_PREFIX}-libmariadbclient: MySQL/MariaDB driver"
               "${MINGW_PACKAGE_PREFIX}-postgresql: PostgreSQL driver"
               "${MINGW_PACKAGE_PREFIX}-angleproject: ANGLE OpenGL ES API translation layer")
+  fi
   groups=("${MINGW_PACKAGE_PREFIX}-qt5")
 
   cd build-${MSYSTEM}
