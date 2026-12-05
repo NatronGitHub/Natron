@@ -1416,8 +1416,13 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     } else if (type == eRotoStrokeTypeBlur) {
         KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
         KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
-        if (isDbl) {
+        if ( isDbl && _imp->natron25Brush->getValue() ) {
+            // as Natron 2.5 loaded it: the effect in the horizontal size only, the vertical one left at its default
             isDbl->clone( _imp->effectStrength.get() );
+        } else if (isDbl) {
+            // the effect in both sizes of the blur, as when the stroke is made or its effect changes
+            isDbl->clone(_imp->effectStrength.get(), 0, 0);
+            isDbl->clone(_imp->effectStrength.get(), 1, 0);
         }
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     }

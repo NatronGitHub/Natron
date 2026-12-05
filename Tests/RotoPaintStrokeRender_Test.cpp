@@ -23,7 +23,8 @@
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
 //   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
 //   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
-//   strokes of Natron 2.5 projects keep the Natron 2.5 brush.
+//   strokes of Natron 2.5 projects keep the Natron 2.5 brush;
+// - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -667,4 +668,53 @@ TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainte
     stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
     EXPECT_NEAR(1., greenAt(22), 1e-6) << "after the second part";
     EXPECT_NEAR(1., greenAt(38), 1e-6) << "the second part";
+}
+
+// A Blur stroke saved in a project and loaded again renders as it did: the project restored the effect into the
+// horizontal size of its Blur node only, the vertical one keeping its default, so the loaded stroke blurred
+// differently from the one made in the session (or loaded from a Python project). Strokes with the Natron 2.5 brush
+// (the projects of Natron 2.5 and earlier) keep the former loading.
+TEST_F(RotoPaintStrokeRenderTest, BlurStrokeLoadedFromAProject)
+{
+    if ( !_hasPlugins || !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        GTEST_SKIP() << "the openfx-misc plug-ins (CImg included) are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground({ { 1., 0., 50., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeBlur, 20., line(30., 50., 70., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushEffectKnob()->setValue(10.);
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    // the horizontal edge (bright above y = 50), blurred across: rows 46 to 54 of column 50
+    std::vector<double> session;
+    {
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        for (int y = 46; y <= 54; ++y) {
+            session.push_back( redAt(image, 50, y) );
+        }
+    }
+    ASSERT_GT(session.front(), kDark + 0.01) << "blurred across the edge";
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("blur.ntp"), 0, eProjectFileFormatText) );
+    stroke.reset();
+    background.reset();
+    _rotoPaint.reset();
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("blur.ntp") ) );
+    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    ASSERT_TRUE( bool(loaded) );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( loaded->getEffectNode()->getKnobByName("size") );
+    ASSERT_TRUE( bool(size) );
+    EXPECT_EQ( 10., size->getValue(0) );
+    EXPECT_EQ( 10., size->getValue(1) );
+    const ImagePtr image = renderAt(rotoPaint, 1.);
+    for (int y = 46; y <= 54; ++y) {
+        EXPECT_NEAR(session[y - 46], redAt(image, 50, y), 1e-6) << "y = " << y;
+    }
 }
