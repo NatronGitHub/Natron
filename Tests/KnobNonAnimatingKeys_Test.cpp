@@ -61,6 +61,7 @@
 #include "Engine/RotoContext.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/Project.h"
+#include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -84,6 +85,66 @@ keyCounts(const KnobIPtr& knob)
     }
 
     return ret;
+}
+
+// A PyPlug of the tests: label, version 1, its module (moduleName.py in dir, on the Python path) has createInstance()
+// with the given body. Registered plug-ins can't be removed: the destructor deactivates it and forgets its module.
+struct TestPyPlug
+{
+    Plugin* plugin = nullptr;
+    std::string pathDir, moduleName;
+
+    TestPyPlug() = default;
+    TestPyPlug(const TestPyPlug&) = delete;
+    TestPyPlug& operator=(const TestPyPlug&) = delete;
+
+    // a destructor must not throw (C.36, C.37)
+    ~TestPyPlug()
+    {
+        if (plugin) {
+            plugin->setActivated(false);
+        }
+        if ( pathDir.empty() ) {
+            return;
+        }
+        std::string err, output;
+        if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
+                                                                              "sys.path.remove(r'" + pathDir + "')\n"
+                                                                              "sys.modules.pop('" + moduleName + "', None)\n", &err, &output) ) {
+            ADD_FAILURE() << err;
+        }
+    }
+};
+
+// Writes and registers the PyPlug pyPlugID; check HasFatalFailure() after it
+void
+registerTestPyPlug(const QTemporaryDir& tmpDir,
+                   const char* pyPlugID,
+                   const char* label,
+                   const std::string& createInstanceBody,
+                   TestPyPlug* pyPlug)
+{
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString moduleName = QString::fromUtf8("NatronTest") + QString::fromUtf8(label);
+    const std::string script = std::string("from NatronEngine import *\n"
+                                           "def getPluginID():\n"
+                                           "    return '") + pyPlugID + "'\n"
+                               "def getLabel():\n"
+                               "    return '" + label + "'\n"
+                               "def getVersion():\n"
+                               "    return 1\n"
+                               "def createInstance(app, group):\n" + createInstanceBody;
+    ASSERT_TRUE(NatronTest::writeFile(dir + moduleName + QString::fromUtf8(".py"), QByteArray(script.c_str())));
+    const std::string pathDir = tmpDir.path().toStdString();
+    std::string err, output;
+    ASSERT_TRUE(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + pathDir + "')\n", &err, &output)) << err;
+    pyPlug->pathDir = pathDir;
+    pyPlug->moduleName = moduleName.toStdString();
+    pyPlug->plugin = appPTR->registerPlugin(dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                            QString::fromUtf8(pyPlugID), QString::fromUtf8(label), QString(), QStringList(),
+                                            false, false, 0, false, 1, 0, false);
+    ASSERT_TRUE(pyPlug->plugin);
+    pyPlug->plugin->setPythonModule(dir + moduleName);
 }
 } // anonymous namespace
 
@@ -432,55 +493,24 @@ TEST(KnobNonAnimating, PyPlugKeepsFirstKey)
     }
     QTemporaryDir tmpDir;
     ASSERT_TRUE(tmpDir.isValid());
-    const QString dir = tmpDir.path() + QLatin1Char('/');
     const char* const pyPlugID = "net.natron.test.NonAnimatingKeysPyPlug";
-    const QString moduleName = QString::fromUtf8("NatronTestNonAnimatingKeysPyPlug");
-    const std::string script = std::string("from NatronEngine import *\n"
-                                           "def getPluginID():\n"
-                                           "    return '") + pyPlugID + "'\n"
-                               "def getLabel():\n"
-                               "    return 'NonAnimatingKeysPyPlug'\n"
-                               "def getVersion():\n"
-                               "    return 1\n"
-                               "def createInstance(app, group):\n"
-                               "    n = app.createNode('" kNatronTestPluginParams "', -1, group)\n"
-                               "    n.setScriptName('params')\n"
-                               "    p = n.getParam('doubleStatic')\n"
-                               "    p.setValueAtTime(42., 1)\n"
-                               "    p.setValueAtTime(43., 10)\n"
-                               "    u = group.createDoubleParam('natronTestPyPlugStatic', 'Static')\n"
-                               "    u.setAnimationEnabled(False)\n"
-                               "    u.setValueAtTime(7., 1)\n"
-                               "    u.setValueAtTime(8., 10)\n"
-                               "    o = app.getNode('natronTestOutside')\n"
-                               "    if o is not None:\n"
-                               "        o.getParam('doubleStatic').setValueAtTime(11., 1)\n"
-                               "        o.getParam('doubleStatic').setValueAtTime(12., 10)\n";
-    ASSERT_TRUE(NatronTest::writeFile(dir + moduleName + QString::fromUtf8(".py"), QByteArray(script.c_str())));
-    const std::string pathDir = tmpDir.path().toStdString();
+    TestPyPlug testPyPlug;
+    registerTestPyPlug(tmpDir, pyPlugID, "NonAnimatingKeysPyPlug",
+                       "    n = app.createNode('" kNatronTestPluginParams "', -1, group)\n"
+                       "    n.setScriptName('params')\n"
+                       "    p = n.getParam('doubleStatic')\n"
+                       "    p.setValueAtTime(42., 1)\n"
+                       "    p.setValueAtTime(43., 10)\n"
+                       "    u = group.createDoubleParam('natronTestPyPlugStatic', 'Static')\n"
+                       "    u.setAnimationEnabled(False)\n"
+                       "    u.setValueAtTime(7., 1)\n"
+                       "    u.setValueAtTime(8., 10)\n"
+                       "    o = app.getNode('natronTestOutside')\n"
+                       "    if o is not None:\n"
+                       "        o.getParam('doubleStatic').setValueAtTime(11., 1)\n"
+                       "        o.getParam('doubleStatic').setValueAtTime(12., 10)\n", &testPyPlug);
+    ASSERT_FALSE( HasFatalFailure() );
     std::string err, output;
-    ASSERT_TRUE(NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, r'" + pathDir + "')\n", &err, &output)) << err;
-    Plugin* plugin = appPTR->registerPlugin(dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
-                                            QString::fromUtf8(pyPlugID), QString::fromUtf8("NonAnimatingKeysPyPlug"), QString(), QStringList(),
-                                            false, false, 0, false, 1, 0, false);
-    ASSERT_TRUE(plugin);
-    plugin->setPythonModule(dir + moduleName);
-    // Registered plug-ins can't be removed: the PyPlug is deactivated, and its module forgotten, when the test ends
-    struct Cleanup
-    {
-        Plugin* plugin;
-        std::string pathDir, moduleName;
-        ~Cleanup()
-        {
-            plugin->setActivated(false);
-            std::string err, output;
-            if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
-                                                                                  "sys.path.remove(r'" + pathDir + "')\n"
-                                                                                  "sys.modules.pop('" + moduleName + "', None)\n", &err, &output) ) {
-                ADD_FAILURE() << err;
-            }
-        }
-    } cleanup{ plugin, pathDir, moduleName.toStdString() };
     {
         NatronTest::NodeScope scope;
         const NodePtr outside = scope.add(NatronTest::createNode(kNatronTestPluginParams));
@@ -575,6 +605,76 @@ TEST(KnobNonAnimating, FailedPythonLoadDropsKeys)
     ASSERT_TRUE(loaded);
     EXPECT_EQ("0", keyCounts(loaded));
     EXPECT_EQ(5., loaded->getValueAtTime(10., 0, ViewIdx(0)));
+}
+
+// An .ntp load that fails after a PyPlug of the file set keyframes on a param that doesn't animate of another node (here,
+// a link to a node that the file doesn't have, which fails at the end of the load): the nodes loaded so far stay, as
+// after FailedPythonLoadDropsKeys, without the keyframes, with the first one's value (#2379).
+TEST(KnobNonAnimating, FailedNtpLoadDropsKeys)
+{
+    if (!NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams })) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE(tmpDir.isValid());
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const char* const pyPlugID = "net.natron.test.NonAnimatingKeysLoadPyPlug";
+    TestPyPlug testPyPlug;
+    registerTestPyPlug(tmpDir, pyPlugID, "NonAnimatingKeysLoadPyPlug",
+                       "    o = app.getNode('natronTestOutside')\n"
+                       "    if o is not None:\n"
+                       "        o.getParam('doubleStatic').setValueAtTime(11., 1)\n"
+                       "        o.getParam('doubleStatic').setValueAtTime(12., 10)\n", &testPyPlug);
+    ASSERT_FALSE( HasFatalFailure() );
+    // a project load creates the PyPlug from its script (running createInstance()) only with this preference,
+    // restored when the test ends
+    KnobBoolPtr loadFromPyFile = std::dynamic_pointer_cast<KnobBool>(appPTR->getCurrentSettings()->getKnobByName("loadFromPyFile"));
+    ASSERT_TRUE(loadFromPyFile);
+    struct RestorePreference
+    {
+        KnobBoolPtr knob;
+        bool value;
+        ~RestorePreference() { knob->setValue(value); }
+    } restorePreference{ loadFromPyFile, loadFromPyFile->getValue() };
+    loadFromPyFile->setValue(true);
+
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    // the outside node first: the load creates the nodes in this order
+    NodePtr outside = NatronTest::createNode(kNatronTestPluginParams);
+    ASSERT_TRUE(outside);
+    outside->setScriptName("natronTestOutside");
+    NodePtr master = NatronTest::createNode(kNatronTestPluginParams);
+    ASSERT_TRUE(master);
+    master->setScriptName("natronTestMaster");
+    NodePtr linked = NatronTest::createNode(kNatronTestPluginParams);
+    ASSERT_TRUE(linked);
+    ASSERT_TRUE( linked->getKnobByName("boolFrom")->slaveTo( 0, master->getKnobByName("boolFrom"), 0 ) );
+    ASSERT_TRUE(NatronTest::createNode(pyPlugID));
+    // createInstance() set the keyframes, which were dropped
+    ASSERT_EQ("0", keyCounts(outside->getKnobByName("doubleStatic")));
+    outside.reset();
+    master.reset();
+    linked.reset();
+    QString savedPath;
+    ASSERT_TRUE(project->saveProject(dir, QString::fromUtf8("FailsAtTheEnd.ntp"), &savedPath, eProjectFileFormatText));
+    {
+        // the link names a node that the file doesn't have
+        const QString path = dir + QString::fromUtf8("FailsAtTheEnd.ntp");
+        QByteArray contents = NatronTest::readFile(path);
+        ASSERT_EQ(1, contents.count("<MasterNodeName>natronTestMaster</MasterNodeName>")) << contents.constData();
+        contents.replace("<MasterNodeName>natronTestMaster</MasterNodeName>", "<MasterNodeName>natronTestGone</MasterNodeName>");
+        contents.replace("<MasterNodeNameFull>natronTestMaster</MasterNodeNameFull>", "<MasterNodeNameFull>natronTestGone</MasterNodeNameFull>");
+        ASSERT_TRUE(NatronTest::writeFile(path, contents));
+    }
+    EXPECT_FALSE(project->loadProject(dir, QString::fromUtf8("FailsAtTheEnd.ntp")));
+    outside = project->getNodeByName("natronTestOutside");
+    ASSERT_TRUE(outside);
+    KnobDoublePtr loaded = std::dynamic_pointer_cast<KnobDouble>(outside->getKnobByName("doubleStatic"));
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ("0", keyCounts(loaded));
+    EXPECT_EQ(11., loaded->getValueAtTime(10., 0, ViewIdx(0)));
 }
 
 // Unlinking a param that doesn't animate from an animated master with a copy of its state (the GUI's Unlink, Declone,
