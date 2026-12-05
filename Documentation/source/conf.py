@@ -43,7 +43,6 @@ extensions = [
 mermaid_params = [
     '--puppeteerConfigFile', os.path.join(os.path.dirname(os.path.abspath(__file__)), '_ext', 'puppeteer-config.json'),
     '--backgroundColor', 'white',
-    '--pdfFit',
     '--scale', '2',
 ]
 
