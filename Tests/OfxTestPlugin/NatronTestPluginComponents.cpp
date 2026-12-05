@@ -25,7 +25,13 @@
 // - net.natron.test.ComponentsTransition: the Transition context;
 // - net.natron.test.ComponentsPaint: the Paint context (Source, Brush, which only supports Alpha, as the spec says),
 //   with an optional input "Extra";
-// Every clip but Brush supports RGBA, RGB and Alpha.
+// - net.natron.test.ComponentsFromExtra: as ComponentsGeneral, but its clip preferences give Output the unmapped
+//   components of "Extra", as some plug-ins give it those of an input that may be unconnected.
+// Every clip but Brush supports RGBA, RGB and Alpha. In the clip preferences action of the last five,
+// they write what they read on each input clip in counters: "<plugin>.<clip>.components" and
+// "<plugin>.<clip>.unmapped" (kOfxImageEffectPropComponents, kOfxImageClipPropUnmappedComponents) and
+// "<plugin>.<clip>.connected" (kOfxImageClipPropConnected), with the components coded as their number (0 for
+// kOfxImageComponentNone, -1 for any other value).
 
 #include <cstring>
 #include <string>
@@ -49,19 +55,44 @@ struct ComponentsPlugin
     const char* outputComponents; // set in the clip preferences action, or NULL (the host's default)
     std::vector<const char*> inputs; // the input clips
     const char* optionalInput; // one of them is optional, or NULL
+    const char* outputFromInput; // the clip preferences give Output the unmapped components of this input, or NULL
 };
 
-const ComponentsPlugin gRGBA = { "ComponentsRGBA", kOfxImageEffectContextGeneral, kOfxImageComponentRGBA, {}, 0 };
-const ComponentsPlugin gRGB = { "ComponentsRGB", kOfxImageEffectContextGeneral, kOfxImageComponentRGB, {}, 0 };
-const ComponentsPlugin gAlpha = { "ComponentsAlpha", kOfxImageEffectContextGeneral, kOfxImageComponentAlpha, {}, 0 };
+const ComponentsPlugin gRGBA = { "ComponentsRGBA", kOfxImageEffectContextGeneral, kOfxImageComponentRGBA, {}, 0, 0 };
+const ComponentsPlugin gRGB = { "ComponentsRGB", kOfxImageEffectContextGeneral, kOfxImageComponentRGB, {}, 0, 0 };
+const ComponentsPlugin gAlpha = { "ComponentsAlpha", kOfxImageEffectContextGeneral, kOfxImageComponentAlpha, {}, 0, 0 };
 const ComponentsPlugin gFilter = { "ComponentsFilter", kOfxImageEffectContextFilter, 0,
-                                   { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra" };
+                                   { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0 };
 const ComponentsPlugin gGeneral = { "ComponentsGeneral", kOfxImageEffectContextGeneral, 0,
-                                    { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra" };
+                                    { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0 };
+const ComponentsPlugin gFromExtra = { "ComponentsFromExtra", kOfxImageEffectContextGeneral, 0,
+                                      { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", "Extra" };
 const ComponentsPlugin gPaint = { "ComponentsPaint", kOfxImageEffectContextPaint, 0,
-                                  { kOfxImageEffectSimpleSourceClipName, "Brush", "Extra" }, "Extra" };
+                                  { kOfxImageEffectSimpleSourceClipName, "Brush", "Extra" }, "Extra", 0 };
 const ComponentsPlugin gTransition = { "ComponentsTransition", kOfxImageEffectContextTransition, 0,
-                                       { kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName }, 0 };
+                                       { kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName }, 0, 0 };
+
+int
+componentsCode(const char* components)
+{
+    if (!components) {
+        return -1;
+    }
+    if (std::strcmp(components, kOfxImageComponentNone) == 0) {
+        return 0;
+    }
+    if (std::strcmp(components, kOfxImageComponentAlpha) == 0) {
+        return 1;
+    }
+    if (std::strcmp(components, kOfxImageComponentRGB) == 0) {
+        return 3;
+    }
+    if (std::strcmp(components, kOfxImageComponentRGBA) == 0) {
+        return 4;
+    }
+
+    return -1;
+}
 
 OfxStatus
 defineClip(OfxImageEffectHandle effect,
@@ -87,6 +118,36 @@ defineClip(OfxImageEffectHandle effect,
     }
 
     return kOfxStatOK;
+}
+
+// what the plug-in reads on its input clips in the clip preferences action
+void
+recordInputs(const ComponentsPlugin& plugin,
+             OfxImageEffectHandle effect)
+{
+    for (const char* name : plugin.inputs) {
+        OfxImageClipHandle clip = 0;
+        OfxPropertySetHandle props = 0;
+        if ( (gEffectSuite->clipGetHandle(effect, name, &clip, &props) != kOfxStatOK) || !props ) {
+            continue;
+        }
+        const std::string prefix = std::string(plugin.name) + "." + name + ".";
+        const char* components = 0;
+        if (gPropSuite->propGetString(props, kOfxImageEffectPropComponents, 0, &components) != kOfxStatOK) {
+            components = 0;
+        }
+        natronTestSetCounter( prefix + "components", componentsCode(components) );
+        const char* unmapped = 0;
+        if (gPropSuite->propGetString(props, kOfxImageClipPropUnmappedComponents, 0, &unmapped) != kOfxStatOK) {
+            unmapped = 0;
+        }
+        natronTestSetCounter( prefix + "unmapped", componentsCode(unmapped) );
+        int connected = -1;
+        if (gPropSuite->propGetInt(props, kOfxImageClipPropConnected, 0, &connected) != kOfxStatOK) {
+            connected = -1;
+        }
+        natronTestSetCounter(prefix + "connected", connected);
+    }
 }
 
 OfxStatus
@@ -132,10 +193,21 @@ componentsPluginMain(const ComponentsPlugin& plugin,
         return defineClip(effect, kOfxImageEffectOutputClipName, false);
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
-        if (!plugin.outputComponents) {
+        recordInputs(plugin, effect);
+        const char* outputComponents = plugin.outputComponents;
+        if (plugin.outputFromInput) {
+            OfxImageClipHandle clip = 0;
+            OfxPropertySetHandle props = 0;
+            const char* unmapped = 0;
+            if ( (gEffectSuite->clipGetHandle(effect, plugin.outputFromInput, &clip, &props) == kOfxStatOK) && props &&
+                 (gPropSuite->propGetString(props, kOfxImageClipPropUnmappedComponents, 0, &unmapped) == kOfxStatOK) ) {
+                outputComponents = unmapped;
+            }
+        }
+        if (!outputComponents) {
             return kOfxStatReplyDefault;
         }
-        gPropSuite->propSetString(outArgs, "OfxImageClipPropComponents_" kOfxImageEffectOutputClipName, 0, plugin.outputComponents);
+        gPropSuite->propSetString(outArgs, "OfxImageClipPropComponents_" kOfxImageEffectOutputClipName, 0, outputComponents);
 
         return kOfxStatOK;
     }
@@ -163,6 +235,7 @@ COMPONENTS_PLUGIN_MAIN(filterMain, gFilter)
 COMPONENTS_PLUGIN_MAIN(generalMain, gGeneral)
 COMPONENTS_PLUGIN_MAIN(transitionMain, gTransition)
 COMPONENTS_PLUGIN_MAIN(paintMain, gPaint)
+COMPONENTS_PLUGIN_MAIN(fromExtraMain, gFromExtra)
 
 void
 setHost(OfxHost* host)
@@ -177,11 +250,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsFilter", 1, 0, setHost, filterMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneral", 1, 0, setHost, generalMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsTransition", 1, 0, setHost, transitionMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsFromExtra", 1, 0, setHost, fromExtraMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsPaint", 1, 0, setHost, paintMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
-    NatronTestPluginRegistrar(&gPlugins[6]),
+    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
 };
 } // anonymous namespace

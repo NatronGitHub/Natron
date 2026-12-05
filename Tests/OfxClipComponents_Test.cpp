@@ -94,6 +94,24 @@ connectClip(const NodePtr& input,
     return ::testing::AssertionSuccess();
 }
 
+// what the plug-in read on its clip clipName in its last clip preferences action (NatronTestPluginComponents.cpp)
+int
+seen(const char* plugin,
+     const std::string& clipName,
+     const char* what)
+{
+    return NatronTestPlugin::counter(std::string(plugin) + "." + clipName + "." + what);
+}
+
+// forget what the plug-in read on its clip clipName (an impossible value), so that a test sees what the next action reads
+void
+forgetSeen(const char* plugin,
+           const std::string& clipName)
+{
+    for (const char* what : { "connected", "components", "unmapped" }) {
+        NatronTestPlugin::setCounter(std::string(plugin) + "." + clipName + "." + what, -2);
+    }
+}
 } // anonymous namespace
 
 // In the Filter context, "a plugin cannot change the component type of the *Output* clip, it will always be the same
@@ -189,4 +207,67 @@ TEST(OfxClipComponents, PaintOutputHasTheSourceComponents)
     EXPECT_EQ( 3, clipComponents(node, kOfxImageEffectOutputClipName) );
     EXPECT_EQ( 3, clipComponents(node, kOfxImageEffectSimpleSourceClipName) );
     EXPECT_EQ( 1, clipComponents(node, "Brush") );
+}
+
+// An unconnected input clip, also an optional one, has the components "kOfxImageComponentNone (implying a clip is
+// unconnected)" (kOfxImageEffectPropComponents and kOfxImageClipPropUnmappedComponents, ofxImageEffect.h), also after
+// it was disconnected, where it had the components of another input or RGBA (#2302). A connected one has its own.
+TEST(OfxClipComponents, UnconnectedInputHasNoComponents)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneral, kComponentsRGB, kComponentsAlpha }) ) {
+        return;
+    }
+    const char* const plugin = "ComponentsGeneral";
+    NatronTest::NodeScope nodes;
+    NodePtr rgb = nodes.create(kComponentsRGB);
+    NodePtr alpha = nodes.create(kComponentsAlpha);
+    NodePtr node = nodes.create(kComponentsGeneral);
+    ASSERT_TRUE(rgb && alpha && node);
+    forgetSeen(plugin, kOfxImageEffectSimpleSourceClipName);
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( connectClip(rgb, node, kOfxImageEffectSimpleSourceClipName) );
+
+    // what the plug-in reads in its clip preferences action
+    EXPECT_EQ( 1, seen(plugin, kOfxImageEffectSimpleSourceClipName, "connected") );
+    EXPECT_EQ( 3, seen(plugin, kOfxImageEffectSimpleSourceClipName, "components") );
+    EXPECT_EQ( 3, seen(plugin, kOfxImageEffectSimpleSourceClipName, "unmapped") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "connected") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "components") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmapped") );
+
+    // connected, then disconnected
+    ASSERT_TRUE( connectClip(alpha, node, "Extra") );
+    EXPECT_EQ( 1, seen(plugin, "Extra", "connected") );
+    EXPECT_EQ( 1, seen(plugin, "Extra", "unmapped") );
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( NodeCollection::disconnectNodes(alpha, node) );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "connected") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "components") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmapped") );
+
+    // and outside the actions
+    OfxEffectInstance* effect = dynamic_cast<OfxEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE( effect && effect->effectInstance() );
+    OFX::Host::ImageEffect::ClipInstance* extra = effect->effectInstance()->getClip("Extra");
+    ASSERT_TRUE(extra);
+    EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageEffectPropComponents) );
+    EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageClipPropUnmappedComponents) );
+}
+
+// A plug-in that gives Output the components of an input that is unconnected, i.e. kOfxImageComponentNone, which is
+// "not valid for an image" (ofxImageEffect.h), gets the default Output components instead (#2302).
+TEST(OfxClipComponents, OutputKeepsItsDefaultIfThePluginGivesItNone)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ComponentsFromExtra", kComponentsRGB }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr rgb = nodes.create(kComponentsRGB);
+    NodePtr node = nodes.create("net.natron.test.ComponentsFromExtra");
+    ASSERT_TRUE(rgb && node);
+    forgetSeen("ComponentsFromExtra", "Extra");
+    ASSERT_TRUE( connectClip(rgb, node, kOfxImageEffectSimpleSourceClipName) );
+    ASSERT_EQ( 0, seen("ComponentsFromExtra", "Extra", "unmapped") );
+
+    EXPECT_EQ( 3, clipComponents(node, kOfxImageEffectOutputClipName) );
 }
