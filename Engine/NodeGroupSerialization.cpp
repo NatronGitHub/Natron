@@ -263,8 +263,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                             StandardButtonEnum rep = Dialogs::questionDialog( ( (pyVersion > savedPythonModuleVersion) ? tr("New PyPlug version") : tr("Old PyPlug version") ).toStdString(),
                                                                               ( tr("Version %1 of PyPlug \"%2\" was found in the PyPlug search path.").arg(pyVersion).arg( QString::fromUtf8( stdModuleName.c_str() ) ).toStdString() + '\n' +
                                                                                 tr("This file is using version %1.").arg(savedPythonModuleVersion).toStdString() + '\n' +
-                                                                               ( (pyVersion > savedPythonModuleVersion) ? tr("Would you like to update this file to use the newer version?") : tr("Would you like to update this file to use the older version?") ).toStdString() + '\n' +
-                                                                               tr("If you click 'No', the PyPlyg found in this file will be used instead.").toStdString() ),
+                                                                               ( (pyVersion > savedPythonModuleVersion) ? tr("Would you like to use the newer version? Save the project to keep it.") : tr("Would you like to use the older version? Save the project to keep it.") ).toStdString() + '\n' +
+                                                                               tr("If you click 'No', the PyPlug found in this file will be used instead.").toStdString() ),
                                                                               false,
                                                                               StandardButtons(eStandardButtonYes | eStandardButtonNo) );
                             if (rep == eStandardButtonYes) {

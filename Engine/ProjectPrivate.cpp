@@ -158,11 +158,11 @@ ProjectPrivate::ProjectPrivate(Project* project)
 NodesRestoreStatus
 ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                          const QString& name,
-                                         const QString& path,
-                                         bool* mustSave)
+                                         const QString& path)
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
+    bool pyPlugsUpdated = false; // the user accepted a newer or older version of a PyPlug of the file
     std::vector<std::string> linksErrors;
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
@@ -263,7 +263,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                                                        _publicInterface->shared_from_this(), true, &processedModules);
         for (std::map<std::string, bool>::iterator it = processedModules.begin(); it != processedModules.end(); ++it) {
             if (it->second) {
-                *mustSave = true;
+                pyPlugsUpdated = true;
                 break;
             }
         }
@@ -382,15 +382,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     if ( !changedDuringLoad.empty() ) {
         // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
         ageSinceLastSave = QDateTime();
-        QString message = tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)").arg( joinNames(changedDuringLoad) );
-        // Project::loadProject() saves a project whose PyPlugs were updated right after the load: that would write
-        // the values the plug-ins changed without the user seeing them. The user saves (or not) the project instead.
-        if (*mustSave) {
-            *mustSave = false;
-            message += QLatin1Char(' ');
-            message += tr("The updated PyPlugs were not saved: save the project to keep them.");
-        }
-        _publicInterface->getApp()->appendToScriptEditor( message.toStdString() );
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
+                                                          .arg( joinNames(changedDuringLoad) ).toStdString() );
+    }
+    if (pyPlugsUpdated) {
+        // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
+        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
+        ageSinceLastSave = QDateTime();
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept
