@@ -12,7 +12,7 @@
 	<Bits>64</Bits>
 	<NodesCollection class_id="1" tracking_level="0" version="1">
 		<NodesCount>1</NodesCount>
-		<item class_id="2" tracking_level="0" version="16">
+		<item class_id="2" tracking_level="0" version="15">
 			<Plugin_label>Roto1</Plugin_label>
 			<Plugin_script_name>Roto1</Plugin_script_name>
 			<Plugin_id>fr.inria.built-in.Roto</Plugin_id>
@@ -62,6 +62,54 @@
 					<Expression></Expression>
 					<ExprHasRet>0</ExprHasRet>
 				</item>
+				<UserKnob>0</UserKnob>
+			</item>
+			<item>
+				<Name>resetCloneCenter</Name>
+				<Type>Button</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item>
+					<Enabled>0</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<UserKnob>0</UserKnob>
+			</item>
+			<item>
+				<Name>resetCloneTransform</Name>
+				<Type>Button</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item>
+					<Enabled>0</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<UserKnob>0</UserKnob>
+			</item>
+			<item>
+				<Name>cloneFilter</Name>
+				<Type>Choice</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item>
+					<Enabled>0</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<Value>3</Value>
+					<Default>2</Default>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<ChoiceLabel>Keys</ChoiceLabel>
 				<UserKnob>0</UserKnob>
 			</item>
 			<item>
@@ -229,38 +277,6 @@
 				<UserKnob>0</UserKnob>
 			</item>
 			<item>
-				<Name>resetTransformCenter</Name>
-				<Type>Button</Type>
-				<Dimension>1</Dimension>
-				<Secret>0</Secret>
-				<MasterIsAlias>0</MasterIsAlias>
-				<item>
-					<Enabled>1</Enabled>
-					<HasAnimation>0</HasAnimation>
-					<HasMaster>0</HasMaster>
-					<Expression></Expression>
-					<ExprHasRet>0</ExprHasRet>
-				</item>
-				<UserKnob>0</UserKnob>
-			</item>
-			<item>
-				<Name>RotoTransformInteractive</Name>
-				<Type>Bool</Type>
-				<Dimension>1</Dimension>
-				<Secret>0</Secret>
-				<MasterIsAlias>0</MasterIsAlias>
-				<item>
-					<Enabled>1</Enabled>
-					<HasAnimation>0</HasAnimation>
-					<Value>1</Value>
-					<Default>1</Default>
-					<HasMaster>0</HasMaster>
-					<Expression></Expression>
-					<ExprHasRet>0</ExprHasRet>
-				</item>
-				<UserKnob>0</UserKnob>
-			</item>
-			<item>
 				<Name>extraMatrix</Name>
 				<Type>Double</Type>
 				<Dimension>9</Dimension>
@@ -349,26 +365,11 @@
 				</item>
 				<UserKnob>0</UserKnob>
 			</item>
-			<item>
-				<Name>resetTransform</Name>
-				<Type>Button</Type>
-				<Dimension>1</Dimension>
-				<Secret>0</Secret>
-				<MasterIsAlias>0</MasterIsAlias>
-				<item>
-					<Enabled>1</Enabled>
-					<HasAnimation>0</HasAnimation>
-					<HasMaster>0</HasMaster>
-					<Expression></Expression>
-					<ExprHasRet>0</ExprHasRet>
-				</item>
-				<UserKnob>0</UserKnob>
-			</item>
 			<Inputs_map class_id="5" tracking_level="0" version="0">
 				<count>0</count>
 				<item_version>0</item_version>
 			</Inputs_map>
-			<KnobsAge>17113021289016779579</KnobsAge>
+			<KnobsAge>2</KnobsAge>
 			<MasterNode></MasterNode>
 			<HasRotoContext>1</HasRotoContext>
 			<RotoContext class_id="6" tracking_level="0" version="2">
@@ -391,7 +392,7 @@
 								<ParentLayer>Layer1</ParentLayer>
 								<Locked>0</Locked>
 							</RotoItemSerialization>
-							<NbItems>40</NbItems>
+							<NbItems>39</NbItems>
 							<Item>
 								<Name>opacity</Name>
 								<Type>Double</Type>
@@ -1137,12 +1138,12 @@
 									<Enabled>0</Enabled>
 									<HasAnimation>0</HasAnimation>
 									<Value>3</Value>
-									<Default>3</Default>
+									<Default>2</Default>
 									<HasMaster>0</HasMaster>
 									<Expression></Expression>
 									<ExprHasRet>0</ExprHasRet>
 								</item>
-								<ChoiceLabel>cubic</ChoiceLabel>
+								<ChoiceLabel>Keys</ChoiceLabel>
 								<UserKnob>0</UserKnob>
 							</Item>
 							<Item>
@@ -1160,24 +1161,6 @@
 									<Expression></Expression>
 									<ExprHasRet>0</ExprHasRet>
 								</item>
-								<UserKnob>0</UserKnob>
-							</Item>
-							<Item>
-								<Name>cloneDownscaleFiltering</Name>
-								<Type>Choice</Type>
-								<Dimension>1</Dimension>
-								<Secret>0</Secret>
-								<MasterIsAlias>0</MasterIsAlias>
-								<item>
-									<Enabled>0</Enabled>
-									<HasAnimation>0</HasAnimation>
-									<Value>1</Value>
-									<Default>1</Default>
-									<HasMaster>0</HasMaster>
-									<Expression></Expression>
-									<ExprHasRet>0</ExprHasRet>
-								</item>
-								<ChoiceLabel>exact</ChoiceLabel>
 								<UserKnob>0</UserKnob>
 							</Item>
 							<Item>
@@ -1966,15 +1949,9 @@
 				<item_version>2</item_version>
 			</UserComponents>
 			<CacheID>Roto1</CacheID>
-			<ConvertedPyPlugID></ConvertedPyPlugID>
-			<ConvertedPyPlugVersion>0</ConvertedPyPlugVersion>
-			<ConvertedPyPlugLabel></ConvertedPyPlugLabel>
-			<ConvertedPyPlugGrouping></ConvertedPyPlugGrouping>
-			<ConvertedPyPlugDescription></ConvertedPyPlugDescription>
-			<ConvertedPyPlugIconFilePath></ConvertedPyPlugIconFilePath>
 		</item>
 	</NodesCollection>
-	<ProjectKnobsCount>2</ProjectKnobsCount>
+	<ProjectKnobsCount>3</ProjectKnobsCount>
 	<item>
 		<Name>projectPaths</Name>
 		<Type>Path</Type>
@@ -1993,6 +1970,24 @@
 		<UserKnob>0</UserKnob>
 	</item>
 	<item>
+		<Name>gpuRendering</Name>
+		<Type>Choice</Type>
+		<Dimension>1</Dimension>
+		<Secret>0</Secret>
+		<MasterIsAlias>0</MasterIsAlias>
+		<item>
+			<Enabled>0</Enabled>
+			<HasAnimation>0</HasAnimation>
+			<Value>0</Value>
+			<Default>0</Default>
+			<HasMaster>0</HasMaster>
+			<Expression></Expression>
+			<ExprHasRet>0</ExprHasRet>
+		</item>
+		<ChoiceLabel>Enabled</ChoiceLabel>
+		<UserKnob>0</UserKnob>
+	</item>
+	<item>
 		<Name>lastSaveDate</Name>
 		<Type>String</Type>
 		<Dimension>1</Dimension>
@@ -2001,7 +1996,7 @@
 		<item>
 			<Enabled>0</Enabled>
 			<HasAnimation>0</HasAnimation>
-			<Value>Fri Dec 4 23:36:35 2026</Value>
+			<Value>Sat Dec 5 17:26:46 2026</Value>
 			<Default></Default>
 			<HasMaster>0</HasMaster>
 			<Expression></Expression>
@@ -2018,7 +2013,7 @@
 		<item_version>3</item_version>
 	</AdditionalFormats>
 	<Timeline_current_time>1</Timeline_current_time>
-	<CreationDate>1796423742256</CreationDate>
+	<CreationDate>1796488006028</CreationDate>
 </Project>
 </boost_serialization>
 
