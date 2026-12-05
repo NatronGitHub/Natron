@@ -20,9 +20,9 @@
 // Constant), as the RotoPaint scenes of Natron-Tests (TestRotoParity) measure them:
 // - a Smear stroke drags the colours under it along the stroke (#2396);
 // - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
-// - the brush: the profile of a soft dab (#2398), and the last dab of a stroke whose length is a multiple of the
-//   spacing (#2419), with the values of the reference host's renders of the same scenes; strokes of Natron 2.5
-//   projects keep the Natron 2.5 brush.
+// - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
+//   (#2419), and the spacing when the pressure alters the size (#2421), with the values of the reference host's
+//   renders of the same scenes; strokes of Natron 2.5 projects keep the Natron 2.5 brush.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -440,6 +440,34 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 90, 50), 1e-6) << "the Natron 2.5 brush";
+}
+
+// #2421: a hard stroke of size 20 with the pressure on its size and opacity, from 0.2 at x = 20 to 1 at x = 80. The
+// dabs were spaced by their size, so the small ones, at a low pressure, were close together and built up to an almost
+// opaque line (red 0.89 at x = 20); they are spaced by the size of the brush, as in the reference host.
+TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    const std::vector<Point> points = line(20., 50., 80., 50.);
+    std::vector<double> pressures;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        pressures.push_back( 0.2 + 0.8 * i / (points.size() - 1.) );
+    }
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., points, pressures);
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getPressureSizeKnob()->setValue(true);
+    stroke->getPressureOpacityKnob()->setValue(true);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    // the reference host's render, red along row 50
+    const int x[] = { 20, 24, 28, 32, 40, 50 };
+    const double reference[] = { 0.443, 0.604, 0.707, 0.862, 0.962, 0.998 };
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_NEAR(reference[i], redAt(image, x[i], 50), 0.01) << "x = " << x[i];
+    }
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of
