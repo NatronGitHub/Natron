@@ -1617,19 +1617,26 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 if ( depthProp && !depthProp->getPluginReadOnly() ) {
                     defaultPrefs.setBitDepth( inputNb, OfxClipInstance::ofxDepthToNatronDepth( depthProp->getValue() ) );
                 }
-                ImagePlaneDesc plane, pairedPlane;
                 std::string ofxComponentsType = outArgs.getStringProperty(componentParamName);
-                ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(ofxComponentsType, &plane, &pairedPlane);
-                defaultPrefs.setNComps( inputNb, plane.getNumComponents() );
+                // kOfxImageComponentNone is "implying a clip is unconnected, not valid for an image"
+                // (ofxImageEffect.h): the output, or a connected input, keeps its default components if the
+                // plug-in gives it None, e.g. the components it read on an unconnected input (#2302)
+                const bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
+                                                   ( clip->isOutput() || clip->getConnected() );
+                if (!keepDefaultComponents) {
+                    ImagePlaneDesc plane, pairedPlane;
+                    ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(ofxComponentsType, &plane, &pairedPlane);
+                    defaultPrefs.setNComps( inputNb, plane.getNumComponents() );
 
-                if (plane.isColorPlane()) {
-                    defaultPrefs.setComponentsType( inputNb, kNatronColorPlaneID);
-                } else if (plane.getChannelsLabel() == kNatronMotionComponentsLabel) {
-                    defaultPrefs.setComponentsType( inputNb, kNatronMotionComponentsLabel);
-                } else if (plane.getChannelsLabel() == kNatronDisparityComponentsLabel) {
-                    defaultPrefs.setComponentsType( inputNb, kNatronDisparityComponentsLabel);
-                } else {
-                    defaultPrefs.setComponentsType( inputNb, ofxComponentsType);
+                    if (plane.isColorPlane()) {
+                        defaultPrefs.setComponentsType( inputNb, kNatronColorPlaneID);
+                    } else if (plane.getChannelsLabel() == kNatronMotionComponentsLabel) {
+                        defaultPrefs.setComponentsType( inputNb, kNatronMotionComponentsLabel);
+                    } else if (plane.getChannelsLabel() == kNatronDisparityComponentsLabel) {
+                        defaultPrefs.setComponentsType( inputNb, kNatronDisparityComponentsLabel);
+                    } else {
+                        defaultPrefs.setComponentsType( inputNb, ofxComponentsType);
+                    }
                 }
 
                 defaultPrefs.setPixelAspectRatio( inputNb, outArgs.getDoubleProperty(parParamName) );
