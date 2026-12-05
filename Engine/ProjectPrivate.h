@@ -183,7 +183,7 @@ public:
 
     ProjectPrivate(Project* project);
 
-    NodesRestoreStatus restoreFromSerialization(const ProjectSerialization & obj, const QString& name, const QString& path, bool* mustSave) WARN_UNUSED_RETURN;
+    NodesRestoreStatus restoreFromSerialization(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 
     bool findFormat(int index, Format* format) const;
     bool findFormat(const std::string& formatSpec, Format* format) const;

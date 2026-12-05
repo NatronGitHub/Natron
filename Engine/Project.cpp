@@ -620,7 +620,6 @@ Project::loadProjectImpl(const QString & path,
             }
         }
 
-        bool mustSave = false;
         NodesRestoreStatus status;
         // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
         // longer has (#2072): with a GUI, the log is shown when the load wrote one (#2210). Not in background mode,
@@ -637,16 +636,12 @@ Project::loadProjectImpl(const QString & path,
             throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
                                          .arg( realPath + realName, QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_PYTHON_MAGIC) ).toStdString() );
         } else {
-            status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave, &mustSave);
+            status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave);
         }
         log.clear();
         appPTR->getErrorLog_mt_safe(&log);
         if ( status.showErrorLog || ( !getApp()->isBackground() && (log.size() > logSize) ) ) {
             appPTR->showErrorLog();
-        }
-        if (!status.showErrorLog && mustSave && !status.dataLost) {
-            // the PyPlugs were updated: save them, unless that would also drop what could not be loaded
-            saveProject(realPath, realName, 0);
         }
     } catch (const MissingPluginsError & e) {
         // the project does not load: nothing of it is kept
@@ -702,8 +697,7 @@ NodesRestoreStatus
 Project::loadProjectInternal(const QString & path,
                              const QString & name,
                              bool isAutoSave,
-                             bool isUntitledAutosave,
-                             bool* mustSave)
+                             bool isUntitledAutosave)
 {
     FlagSetter loadingProjectRAII(true, &_imp->isLoadingProject, &_imp->isLoadingProjectMutex);
     QString filePath = path + name;
@@ -749,7 +743,7 @@ Project::loadProjectInternal(const QString & path,
             iArchive >> boost::serialization::make_nvp("Project", projectSerializationObj);
             // an untitled project has no folder yet: [Project] keeps its saved value instead of becoming the
             // auto-saves folder (#1900)
-            ret = load(projectSerializationObj, name, isUntitledAutosave ? QString() : path, mustSave);
+            ret = load(projectSerializationObj, name, isUntitledAutosave ? QString() : path);
             // the keyframes that the PyPlugs created by the load set on other nodes (AppInstance::createNodeFromPythonModule())
             dropKeyFramesOfNonAnimatingKnobs();
         } // __raii_loadingProjectInternal__
@@ -2736,10 +2730,9 @@ Project::save(ProjectSerialization* serializationObject) const
 NodesRestoreStatus
 Project::load(const ProjectSerialization & obj,
               const QString& name,
-              const QString& path,
-              bool* mustSave)
+              const QString& path)
 {
-    const NodesRestoreStatus status = _imp->restoreFromSerialization(obj, name, path, mustSave);
+    const NodesRestoreStatus status = _imp->restoreFromSerialization(obj, name, path);
 
     // the state that the file has, which an older Natron saved, came from the preferences of the computer that saved
     // it (#2005)
