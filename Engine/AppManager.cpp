@@ -55,6 +55,7 @@
 #include <cstring> // for std::memcpy
 #include <iostream>
 #include <sstream> // stringstream
+#include <utility> // std::as_const
 #include <locale>
 
 #include <QtGlobal> // for Q_OS_*
@@ -1811,7 +1812,7 @@ AppManager::findAndRunScriptFile(const QString& path,
 } // findAndRunScriptFile
 
 QStringList
-AppManager::getAllNonOFXPluginsPaths() const
+AppManager::getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup) const
 {
     QStringList templatesSearchPath;
 
@@ -1893,7 +1894,11 @@ AppManager::getAllNonOFXPluginsPaths() const
     // the first PyPlug module found wins, so that this order is their real precedence
     {
         QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
-        templatesSearchPath.append(_imp->sessionPyPlugsPaths);
+        for ( const QString& dir : std::as_const(_imp->sessionPyPlugsPaths) ) {
+            if ( withPathsAddedAfterStartup || !_imp->pyPlugsPathsAddedAfterStartup.contains(dir) ) {
+                templatesSearchPath.push_back(dir);
+            }
+        }
     }
     qDebug() << "templatesSearchPath: " << templatesSearchPath;
     
@@ -4000,10 +4005,13 @@ AppManager::appendToNatronPath(const std::string& path)
     bool afterStartup;
     {
         QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
+        afterStartup = _imp->pyPlugsSearched;
         if ( !_imp->sessionPyPlugsPaths.contains(dir) ) {
             _imp->sessionPyPlugsPaths.push_back(dir);
+            if (afterStartup) {
+                _imp->pyPlugsPathsAddedAfterStartup.push_back(dir);
+            }
         }
-        afterStartup = _imp->pyPlugsSearched;
     }
     if (afterStartup) {
         // e.g. from the Script Editor: a script that "installed" a path this way in Natron 2.5 now changes nothing
