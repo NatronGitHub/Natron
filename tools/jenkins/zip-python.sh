@@ -36,7 +36,7 @@ if [ "$PYV" = 3 ]; then
         *) (>&2 echo "Error: zip-python.sh has no sha256 for python-${PYVERFULL}-embed-amd64.zip"); exit 1 ;;
     esac
     # curl (unlike wget) honors ALL_PROXY, e.g. a SOCKS proxy in a build VM; -f: fail on HTTP errors
-    curl -f -L -sS --retry 5 --connect-timeout 30 -O "https://www.python.org/ftp/python/${PYVERFULL}/python-${PYVERFULL}-embed-amd64.zip"
+    curl -f -L -sS --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -O "https://www.python.org/ftp/python/${PYVERFULL}/python-${PYVERFULL}-embed-amd64.zip"
     if command -v sha256sum > /dev/null 2>&1; then
         PYEMBED_SUM=$(sha256sum "python-${PYVERFULL}-embed-amd64.zip" | cut -d' ' -f1)
     else

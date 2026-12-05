@@ -506,7 +506,7 @@ jobs:
 
       - name: Install MacPorts
         run: |
-          curl -fsSL --retry 5 -o MacPorts.pkg \
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o MacPorts.pkg \
             "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
           echo "${MACPORTS_PKG_SHA256}  MacPorts.pkg" | shasum -a 256 -c -
           sudo installer -pkg MacPorts.pkg -target /
@@ -589,7 +589,10 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          curl -fsSL --retry 5 https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz | tar xzf -
+          # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o ocio-configs.tar.gz https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          tar xzf ocio-configs.tar.gz
+          rm ocio-configs.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
       - name: Build Natron (CMake, ${{ matrix.config }})
