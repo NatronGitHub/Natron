@@ -21,8 +21,8 @@
 // - a Smear stroke drags the colours under it along the stroke (#2396);
 // - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
-//   (#2419), and the spacing when the pressure alters the size (#2421), with the values of the reference host's
-//   renders of the same scenes; strokes of Natron 2.5 projects keep the Natron 2.5 brush.
+//   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
+//   of the reference host's renders of the same scenes; strokes of Natron 2.5 projects keep the Natron 2.5 brush.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -373,6 +373,13 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 namespace {
 // A background without its bright Rectangle (out of the rendered window): the dark colour everywhere
 const std::vector<Box> kDarkBackground = { { 1., 200., 200., 210., 210. } };
+
+// The red of a white paint of alpha a over the dark background
+double
+overDark(double a)
+{
+    return a + kDark * (1. - a);
+}
 } // anonymous namespace
 
 // #2398: a dab of a soft brush (size 40, hardness 0.5), alone, centred on a pixel. The reference host's dab is 1 up to
@@ -468,6 +475,35 @@ TEST_F(RotoPaintStrokeRenderTest, PressureOnSizeKeepsTheSpacing)
     for (int i = 0; i < 6; ++i) {
         EXPECT_NEAR(reference[i], redAt(image, x[i], 50), 0.01) << "x = " << x[i];
     }
+}
+
+// #2422: the visible portion 0.25 to 0.75 of a hard stroke of size 12 from x = 20 to x = 80, its dabs 1.2 px apart.
+// The portion was counted in the points evaluated along the stroke, so it started one evaluated point late (the paint
+// began at x = 30). As in the reference host, a dab is drawn if the stretch of the stroke from it to the next dab is
+// visible: from the dab at x = 34.4 (pixel 28 covered at 0.1) to the one at x = 64.4 (pixel 69 at 0.9).
+TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobDoublePtr visiblePortion = stroke->getBrushVisiblePortionKnob();
+    visiblePortion->setValue(0.25, ViewSpec::all(), 0);
+    visiblePortion->setValue(0.75, ViewSpec::all(), 1);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    // the reference host's render, red along row 50
+    EXPECT_NEAR(kDark, redAt(image, 27, 50), 1e-6);
+    EXPECT_NEAR(overDark(0.1), redAt(image, 28, 50), 1e-3);
+    EXPECT_NEAR(1., redAt(image, 29, 50), 1e-6);
+    EXPECT_NEAR(1., redAt(image, 68, 50), 1e-6);
+    EXPECT_NEAR(overDark(0.9), redAt(image, 69, 50), 1e-3);
+    EXPECT_NEAR(kDark, redAt(image, 70, 50), 1e-6);
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 29, 50), 1e-6) << "the Natron 2.5 brush";
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of
