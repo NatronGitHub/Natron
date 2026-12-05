@@ -43,7 +43,10 @@
 //   that failed ("InputFetcher.fetchFailed"); output = Source.
 // Counters ("<label>.*", the label is GLDraw, GLDrawXY, GLDrawNeeded or GLDrawMasked): glRenders, cpuRenders, attach,
 // detach, and textureFailed (a clipLoadTexture or clipGetImage of mode 0 or 1 that failed).
+// A test can give a function that the next kOfxActionDestroyInstance of one of them calls, once
+// (NatronTestPluginSetGLDrawDestroyHook(), e.g. what a dialog opened there would do: run the host's event loop, #2133).
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -74,6 +77,22 @@
 #ifndef GL_TEXTURE_RECTANGLE
 #define GL_TEXTURE_RECTANGLE 0x84F5
 #endif
+
+namespace {
+// the function of NatronTestPluginSetGLDrawDestroyHook()
+std::atomic<void (*)()> gDestroyHook{nullptr};
+} // anonymous namespace
+
+extern "C" {
+// For the tests: hook is called by the next kOfxActionDestroyInstance of a GLDraw plug-in, once (nullptr: none).
+OfxExport void NatronTestPluginSetGLDrawDestroyHook( void (*hook)() );
+
+OfxExport void
+NatronTestPluginSetGLDrawDestroyHook( void (*hook)() )
+{
+    gDestroyHook = hook;
+}
+} // extern "C"
 
 namespace {
 OfxHost* gHost = 0;
@@ -584,6 +603,13 @@ pluginMain(const char* action,
     const std::string& label = variant.label;
     const bool xy = variant.xy;
     const char* const openGLRenderSupported = variant.openGLRenderSupported;
+    if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
+        if ( void (*hook)() = gDestroyHook.exchange(nullptr) ) {
+            hook();
+        }
+
+        return kOfxStatReplyDefault;
+    }
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         return loadSuites();
     }

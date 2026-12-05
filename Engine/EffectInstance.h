@@ -1853,6 +1853,9 @@ public:
     /// a render thread (GPUContextPool::deferDetach()), else now (before the effect is destroyed)
     void clearRenderInstances(bool deferOpenGLDetach = true);
 
+    /// the main instance of a render clone (createRenderClone()), nullptr for a main instance
+    const EffectInstance* getMainInstance() const;
+
 protected:
 
 

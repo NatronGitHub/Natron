@@ -240,6 +240,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
 endif()
+# The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
+# test unloads the plug-ins, so it runs alone (in Tests, it only prints a note).
+add_test(NAME TestsOpenGLAtExit COMMAND Tests "--gtest_filter=OpenGLRenderAtExit.*")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
+else()
+    set(_natron_tests_at_exit_env "NATRON_TESTS_UNLOAD_PLUGINS=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
+endif()
+set_tests_properties(TestsOpenGLAtExit PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 300
+    ENVIRONMENT "${_natron_tests_at_exit_env}")
 # A copy of that cache, made unreadable: Natron discards it, scans all the plug-ins again and rewrites it
 # (see OfxCacheCorrupt.cmake).
 add_test(NAME TestsOfxCacheCorrupt COMMAND ${CMAKE_COMMAND}

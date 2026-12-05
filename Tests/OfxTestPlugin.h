@@ -161,6 +161,27 @@ counter(const std::string& name)
 #endif
 }
 
+// Sets the function that the next kOfxActionDestroyInstance of a GLDraw plug-in calls, once
+// (NatronTestPluginSetGLDrawDestroyHook() in NatronTestPluginGLDraw.cpp); false if the plug-in binary can't be loaded.
+inline bool
+setGLDrawDestroyHook( void (*hook)() )
+{
+#ifdef NATRON_TESTS_OFX_PLUGIN_BINARY
+    typedef void (*SetHookFunc)( void (*)() );
+    SetHookFunc set = (SetHookFunc)binary().findSymbol("NatronTestPluginSetGLDrawDestroyHook");
+
+    if (set) {
+        set(hook);
+    }
+
+    return set != nullptr;
+#else
+    (void)hook;
+
+    return false;
+#endif
+}
+
 // The OFX parameter instance of a parameter of an OFX node, whose handle (getHandle()) is what the
 // plug-in gets from paramGetHandle(), or NULL.
 inline OFX::Host::Param::Instance*

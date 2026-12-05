@@ -24,7 +24,9 @@
 // rendered on the CPU; a node destroyed after its OpenGL renders is detached from its context (#1983); and the tiles of
 // a fully safe frame effect, rendered in parallel, render on the CPU what they fetch, unless it needs OpenGL, which only
 // the frame's thread renders (#1927), also for the internal nodes of a RotoPaint node and the children of a
-// multi-instance node (#2130).
+// multi-instance node (#2130); an effect whose last reference drops on a thread that holds another context is detached
+// and destroyed on the main thread, and destroying the detached clones keeps their main instance until they are
+// destroyed, also when the destruction of a clone runs it again (#2133).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -36,15 +38,20 @@
 
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include <QtCore/QCoreApplication>
+
+#include <ofxhOpenGLContext.h>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
@@ -879,3 +886,276 @@ TEST(OpenGLRender, MultiInstanceChildrenWithNeededUpstream)
     EXPECT_TRUE(childFrameArgs->upstreamNeedsOpenGL) << "the child ignores the plug-in that needs OpenGL upstream";
 }
 
+namespace {
+// Two contexts of one device, for the lifetime of the object
+class TwoContexts
+{
+public:
+    TwoContexts()
+        : _pool( *appPTR->getGPUContextPool() )
+        , _devices( _pool.devices() )
+        , _max( appPTR->getCurrentSettings()->getMaxOpenGLContexts() )
+    {
+        if ( !_devices.empty() ) {
+            _pool.setDevices(std::vector<int>( 1, _devices.front() ), 2);
+        }
+    }
+
+    ~TwoContexts() { _pool.setDevices(_devices, _max); }
+
+    TwoContexts(const TwoContexts&) = delete;
+    TwoContexts& operator=(const TwoContexts&) = delete;
+
+    bool ok() const { return !_devices.empty(); }
+
+private:
+    GPUContextPool& _pool;
+    std::vector<int> _devices;
+    int _max;
+};
+
+// A GLDraw node (in mode 2) whose main instance is attached to one context and a render clone to the other (as in
+// DeferredCloneDestroyedWithItsNode), in mode 0 and with both contexts held (first, second) at the end
+void
+attachToBothContexts(const NodePtr& gradient,
+                     HeldContext& first,
+                     HeldContext& second,
+                     int attach)
+{
+    ASSERT_TRUE( first.context() && second.context() );
+    ASSERT_NE( first.context(), second.context() );
+    first.give();
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, 1.) );
+    ASSERT_NE( nullptr, first.take() );
+    // another mode: not the cached image
+    ASSERT_TRUE( setMode(gradient, 0) );
+    second.give();
+    ASSERT_TRUE( NatronTestPlugin::renderFrame(gradient, 2.) );
+    ASSERT_NE( nullptr, second.take() );
+    ASSERT_EQ( 2, counter("GLDraw.attach") - attach ) << "no render clone attached to the second context";
+}
+
+// runs f on another thread, and fails (and aborts: the thread can't be stopped) if it doesn't return in 30 s
+template <typename F>
+void
+runOnAnotherThread(F f,
+                   const char* what)
+{
+    std::future<void> done = std::async(std::launch::async, f);
+    if ( done.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
+        ADD_FAILURE() << what << " did not return";
+        std::abort();
+    }
+    done.get();
+}
+
+// runs f on this thread (the main one: the effects are destroyed there), and fails and aborts if it doesn't return in
+// 30 s (a deadlock: f can't be stopped)
+template <typename F>
+void
+runWithWatchdog(F f,
+                const char* what)
+{
+    std::mutex mutex;
+    std::condition_variable doneCond;
+    bool done = false;
+    std::thread watchdog([&]() {
+        std::unique_lock<std::mutex> k(mutex);
+        if ( !doneCond.wait_for( k, std::chrono::seconds(30), [&done]() { return done; } ) ) {
+            std::cerr << "[  FAILED  ] " << what << " did not return" << std::endl;
+            std::abort();
+        }
+    });
+    f();
+    {
+        std::lock_guard<std::mutex> k(mutex);
+        done = true;
+    }
+    doneCond.notify_all();
+    watchdog.join();
+}
+} // anon namespace
+
+// The last reference to an effect drops on a render thread that holds another context than those of the effect and of
+// its render clones, after its node was deleted. A thread that holds a context waits for no other one, so the clone
+// could not be detached there (and its OpenGL resources leaked until quit): the effect is destroyed later, on the
+// main thread, which detaches the clone (#2133). The calls queued to it before are dropped, as its destructor does.
+TEST(OpenGLRender, LastReferenceDroppedOnAnotherContextsThread)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    TwoContexts contexts;
+    ASSERT_TRUE( contexts.ok() );
+    const int attach = counter("GLDraw.attach");
+    const int detach = counter("GLDraw.detach");
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr gradient = NatronTest::createNode(kGLDraw);
+        ASSERT_TRUE(gradient);
+        ASSERT_TRUE( connect(generator, gradient) );
+        ASSERT_TRUE( setMode(gradient, 2) );
+        HeldContext first, second;
+        ASSERT_NO_FATAL_FAILURE( attachToBothContexts(gradient, first, second, attach) );
+        // the node is deleted while a render thread holds its effect: its main instance is detached (Node::deactivate)
+        EffectInstancePtr effect = gradient->getEffectInstance();
+        gradient->destroyNode(true, false);
+        gradient.reset();
+        EXPECT_EQ( 1, counter("GLDraw.detach") - detach );
+        // a call queued to the effect before its last reference drops (as a parameter set by another thread queues
+        // doEvaluateOnMainThread()): it must not run once the effect is waiting for its destruction, its node gone
+        bool queuedCallRan = false;
+        QMetaObject::invokeMethod( effect.get(), [&queuedCallRan]() {
+            queuedCallRan = true;
+        }, Qt::QueuedConnection );
+        // that thread holds the first context (the second is held by another frame) when the last reference drops
+        first.give();
+        runOnAnotherThread([&effect]() {
+            HeldContext held;
+            OFX::Host::OpenGL::Context* context = held.context();
+            if (!context) {
+                ADD_FAILURE() << "no context for the render thread";
+
+                return;
+            }
+            OFX::Host::OpenGL::CurrentContext current(*context);
+            EXPECT_TRUE( current.ok() );
+            effect.reset();
+        }, "dropping the last reference to the effect");
+        // the clone's context is free: the main thread can detach it
+        second.give();
+        QCoreApplication::processEvents();
+        EXPECT_FALSE(queuedCallRan) << "a call queued to the effect ran after its last reference dropped";
+    }
+    EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach ) << "an attachment was never detached";
+}
+
+namespace {
+// the main instance of the clone of NestedDestroyKeepsTheMainInstance, and whether it was kept when the destruction
+// of its clone dropped the last reference to it
+EffectInstancePtr gNestedMain;
+std::weak_ptr<EffectInstance> gNestedMainWeak;
+bool gNestedMainKept = false;
+
+// the kOfxActionDestroyInstance of the clone: what a dialog opened there could do, run the event loop, which runs a
+// destroyDetached() posted by another render, and in which the user deletes the node
+void
+destroyDetachedAgainAndDropTheMainInstance()
+{
+    appPTR->getGPUContextPool()->destroyDetached();
+    gNestedMain.reset();
+    gNestedMainKept = !gNestedMainWeak.expired();
+}
+} // anon namespace
+
+// A render clone detached by a frame render on its context is destroyed by GPUContextPool::destroyDetached(). If its
+// kOfxActionDestroyInstance opens a dialog, the event loop may run destroyDetached() again, and the user may delete
+// the node: its main instance waited for its clone, which this very thread destroys (a deadlock), or was destroyed
+// before it, though they share its parameters (#1801). It is kept until its clones are destroyed (#2133).
+TEST(OpenGLRender, NestedDestroyKeepsTheMainInstance)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    TwoContexts contexts;
+    ASSERT_TRUE( contexts.ok() );
+    const int attach = counter("GLDraw.attach");
+    const int detach = counter("GLDraw.detach");
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr gradient = NatronTest::createNode(kGLDraw);
+        ASSERT_TRUE(gradient);
+        ASSERT_TRUE( connect(generator, gradient) );
+        ASSERT_TRUE( setMode(gradient, 2) );
+        HeldContext first, second;
+        ASSERT_NO_FATAL_FAILURE( attachToBothContexts(gradient, first, second, attach) );
+        // a parameter change: the clone is deferred, then the node is deleted (its effect kept by the test)
+        ASSERT_TRUE( setMode(gradient, 2) );
+        gNestedMain = gradient->getEffectInstance();
+        gNestedMainWeak = gNestedMain;
+        gradient->destroyNode(true, false);
+        gradient.reset();
+        // a frame render takes the second context and detaches the clone, for destroyDetached()
+        second.give();
+        runOnAnotherThread([]() {
+            AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+            OpenGLFrameLease lease(true, true /*isFrameRender*/, abortInfo);
+            EXPECT_NE( nullptr, lease.context() );
+        }, "the frame render");
+        EXPECT_EQ( 2, counter("GLDraw.detach") - detach ) << "the frame render did not detach the clone";
+        first.give();
+        // destroyDetached() on the main thread, as the posted one (a watchdog sees a deadlock), with the dialog in the
+        // clone's destruction
+        gNestedMainKept = false;
+        ASSERT_TRUE( NatronTestPlugin::setGLDrawDestroyHook(&destroyDetachedAgainAndDropTheMainInstance) );
+        runWithWatchdog([]() {
+            appPTR->getGPUContextPool()->destroyDetached();
+        }, "destroyDetached() with a nested destroyDetached()");
+        NatronTestPlugin::setGLDrawDestroyHook(nullptr);
+        EXPECT_TRUE(gNestedMainKept) << "the main instance was destroyed before its clone";
+        EXPECT_TRUE( gNestedMainWeak.expired() ) << "the main instance was not destroyed after its clone";
+        gNestedMain.reset();
+        QCoreApplication::processEvents();
+    }
+    EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach ) << "an attachment was never detached";
+}
+
+// At Python exit (sys.exit() or natron.quit() in NatronRenderer -t), AppManager::cleanUpAtPythonExit() unloads the OFX
+// plug-ins. An effect whose destruction was deferred to the main thread (its last reference dropped on a thread that
+// holds an OpenGL context), and that no event loop destroyed since, is destroyed first, while its plug-in is loaded: it
+// was destroyed by ~AppManager(), in the destroy action of an unloaded plug-in (a crash at exit, #2133). The test
+// unloads the plug-ins, so it runs alone, in the ctest test TestsOpenGLAtExit (NATRON_TESTS_UNLOAD_PLUGINS=1).
+TEST(OpenGLRenderAtExit, DeferredEffectDestroyedBeforeThePluginsAreUnloaded)
+{
+    if ( !qEnvironmentVariableIsSet("NATRON_TESTS_UNLOAD_PLUGINS") ) {
+        // (not a skip: TestsOpenGLSoftware fails on any skip)
+        std::cout << "note: it unloads the plug-ins: it runs in the ctest test TestsOpenGLAtExit" << std::endl;
+
+        return;
+    }
+    if ( !canRunTest() ) {
+        return;
+    }
+    const int attach = counter("GLDraw.attach");
+    const int detach = counter("GLDraw.detach");
+    {
+        NatronTest::ScopedOpenGLRendering enabler;
+        TwoContexts contexts;
+        ASSERT_TRUE( contexts.ok() );
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr gradient = NatronTest::createNode(kGLDraw);
+        ASSERT_TRUE(gradient);
+        ASSERT_TRUE( connect(generator, gradient) );
+        ASSERT_TRUE( setMode(gradient, 2) );
+        HeldContext first, second;
+        ASSERT_NO_FATAL_FAILURE( attachToBothContexts(gradient, first, second, attach) );
+        // the node is deleted, and the last reference to its effect drops on a render thread that holds a context
+        EffectInstancePtr effect = gradient->getEffectInstance();
+        gradient->destroyNode(true, false);
+        gradient.reset();
+        first.give();
+        runOnAnotherThread([&effect]() {
+            HeldContext held;
+            OFX::Host::OpenGL::Context* context = held.context();
+            if (!context) {
+                ADD_FAILURE() << "no context for the render thread";
+
+                return;
+            }
+            OFX::Host::OpenGL::CurrentContext current(*context);
+            effect.reset();
+        }, "dropping the last reference to the effect");
+        second.give();
+    }
+    // no event loop ran: the effect waits for destroyDetached(), its render clone still attached
+    ASSERT_EQ( 1, (counter("GLDraw.attach") - attach) - (counter("GLDraw.detach") - detach) );
+    appPTR->cleanUpAtPythonExit();
+    EXPECT_TRUE( appPTR->areOFXPluginsUnloaded() );
+    EXPECT_EQ( counter("GLDraw.attach") - attach, counter("GLDraw.detach") - detach )
+        << "the effect was not destroyed before the plug-ins were unloaded";
+}

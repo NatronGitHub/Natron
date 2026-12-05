@@ -1078,7 +1078,8 @@ OfxEffectInstance::createRenderClone()
         return EffectInstancePtr();
     }
 
-    OfxEffectInstancePtr clone( new OfxEffectInstance(*this) );
+    // destroyed on the main thread if its last reference drops on a thread that holds an OpenGL context (#2133)
+    OfxEffectInstancePtr clone( new OfxEffectInstance(*this), GPUContextPool::EffectDeleter() );
 
     clone->_imp->effect.reset( new OfxImageEffectInstance(*_imp->effect) );
     assert(clone->_imp->effect);
