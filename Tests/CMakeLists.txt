@@ -59,6 +59,7 @@ set(Tests_SOURCES
     MultiInputLinks_Test.cpp
     NaNGuards_FastMath.cpp
     NaNGuards_Test.cpp
+    NatronPath_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeGroup_Test.cpp
     NodeInputs_Test.cpp
@@ -273,6 +274,14 @@ set_tests_properties(TestsLargeProjectIsolation PROPERTIES TIMEOUT 600
     FAIL_REGULAR_EXPRESSION "Running 0 tests"
     SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\] ProjectFileFormat.LargeProject"
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-large-project-isolation")
+
+# natron.appendToNatronPath() after startup (NatronPath.*): the directory can't be removed from the session's search
+# path, which the tests that run after it in the same process check, so it runs alone, and only here
+# (NATRON_TESTS_SESSION_PATH). Its own caches, as TestsUninitializedUpscale.
+add_test(NAME TestsNatronPath COMMAND Tests "--gtest_filter=NatronPath.*")
+set_tests_properties(TestsNatronPath PROPERTIES TIMEOUT 300
+    FAIL_REGULAR_EXPRESSION "Running 0 tests"
+    ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-natron-path;NATRON_TESTS_SESSION_PATH=1")
 
 # The tests of operations that must stay fast (#2215), on graphs of two sizes (NatronTest::growsLinearly() in
 # TestUtils.h): most of them count (calls, render args set up, RoD requests, names read), which a slow runner can't

@@ -399,10 +399,14 @@ TEST(OfxBundlePyPlugs, ProjectFindsMovedPyPlugInBundle)
         const QByteArray reloaded = readFile(dir + name);
         if (loadFromPy) {
             // the version change was asked (the background app answers yes), then the project was updated to the
-            // PyPlug found in the search path, and saved
+            // PyPlug found in the search path; the load doesn't write the file (#2424): a save does
             EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
-            EXPECT_EQ( 1, reloaded.count(version1) ) << output;
-            const QString module = QString::fromUtf8( savedPythonModule(reloaded) );
+            EXPECT_EQ(contents, reloaded) << output;
+            EXPECT_FALSE( project->isSaveUpToDate() );
+            ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+            const QByteArray saved = readFile(dir + name);
+            EXPECT_EQ( 1, saved.count(version1) ) << output;
+            const QString module = QString::fromUtf8( savedPythonModule(saved) );
             EXPECT_EQ( registeredModuleFile, canonical( module.endsWith( QString::fromUtf8(".py") ) ? module : module + QString::fromUtf8(".py") ) )
                 << module.toStdString();
         } else {

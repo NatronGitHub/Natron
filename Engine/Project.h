@@ -645,7 +645,7 @@ private:
     bool loadProjectImpl(const QString & path, const QString & name, bool isUntitledAutosave, bool attemptToLoadAutosave, bool isNamedAutoSave,
                          const std::optional<MissingPluginsActionEnum>& missingPluginsAction);
     NodesRestoreStatus loadProjectInternal(const QString & path, const QString & name, bool isAutoSave,
-                                           bool isUntitledAutosave, bool* mustSave) WARN_UNUSED_RETURN;
+                                           bool isUntitledAutosave) WARN_UNUSED_RETURN;
 
     // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl())
     void loadPythonProjectInternal(const QString & path, const QString & name);
@@ -697,7 +697,7 @@ private:
 
     void save(ProjectSerialization* serializationObject) const;
 
-    NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path, bool* mustSave) WARN_UNUSED_RETURN;
+    NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 
 
     std::unique_ptr<ProjectPrivate> _imp;

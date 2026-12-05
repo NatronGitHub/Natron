@@ -155,14 +155,61 @@ ProjectPrivate::ProjectPrivate(Project* project)
     autoSaveTimer->setSingleShot(true);
 }
 
+// The links, aliases and expressions of the other nodes to the parameters of node, which the load deletes (its plug-in
+// is missing): they are written to the log. Deleting the node unlinks them, with their values, and makes the
+// expressions invalid (Node::deactivate()), as a node deleted in the node graph does. Node::deactivate() keeps those of
+// the node's parent Group (for undo): the deletion of the load can't be undone, and a link to a deleted node would be
+// saved without its node, so that the project would not load again. They are unlinked here.
+static void
+unlinkDependentsOfDeletedNode(const NodePtr& node)
+{
+    const NodeGroup* parentGroup = dynamic_cast<const NodeGroup*>( node->getGroup().get() );
+    const KnobsVec& knobs = node->getKnobs();
+
+    for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+        KnobI::ListenerDimsMap listeners;
+        (*k)->getListeners(listeners);
+        for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+            const KnobIPtr listener = it->first.lock();
+            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getHolder() ) : 0;
+            const NodePtr listenerNode = effect ? effect->getNode() : NodePtr();
+            if ( !listenerNode || (listenerNode == node) ) {
+                continue;
+            }
+            if ( parentGroup && (effect == parentGroup) ) {
+                effect->beginChanges();
+                for (int dim = 0; dim < listener->getDimension(); ++dim) {
+                    if (listener->getMaster(dim).second == *k) {
+                        listener->unSlave(dim, true);
+                    }
+                    if ( !listener->getExpression(dim).empty() ) {
+                        listener->setExpressionInvalid( dim, false, ProjectPrivate::tr("Missing node %1 in expression.")
+                                                        .arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
+                    }
+                }
+                if (listener->getAliasMaster() == *k) {
+                    listener->setKnobAsAliasOfThis(*k, false);
+                }
+                effect->endChanges(true);
+            }
+            appPTR->writeToErrorLog_mt_safe( ProjectPrivate::tr("Project"), QDateTime::currentDateTime(),
+                                             ProjectPrivate::tr("Warning: %1.%2 depended on %3.%4, whose node was deleted: its link is removed, or its expression is invalid.")
+                                             .arg( QString::fromUtf8( listenerNode->getFullyQualifiedName().c_str() ),
+                                                   QString::fromUtf8( listener->getName().c_str() ),
+                                                   QString::fromUtf8( node->getFullyQualifiedName().c_str() ),
+                                                   QString::fromUtf8( (*k)->getName().c_str() ) ) );
+        }
+    }
+}
+
 NodesRestoreStatus
 ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                          const QString& name,
-                                         const QString& path,
-                                         bool* mustSave)
+                                         const QString& path)
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
+    bool pyPlugsUpdated = false; // the user accepted a newer or older version of a PyPlug of the file
     std::vector<std::string> linksErrors;
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
@@ -263,8 +310,28 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                                                        _publicInterface->shared_from_this(), true, &processedModules);
         for (std::map<std::string, bool>::iterator it = processedModules.begin(); it != processedModules.end(); ++it) {
             if (it->second) {
-                *mustSave = true;
+                pyPlugsUpdated = true;
                 break;
+            }
+        }
+
+        // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization(),
+        // before the placeholders are deleted below: the links to them are then removed as when a node is deleted
+        {
+            NodesList allNodes; // released before the deletion
+            const std::map<std::string, std::string> oldNewScriptNamesMapping;
+            _publicInterface->getNodes_recursive(allNodes, false);
+            for (NodesList::iterator n = allNodes.begin(); n != allNodes.end(); ++n) {
+                // find all KnobIs in the node, restore links
+                std::vector<KnobIPtr> knobs = (*n)->getKnobs(); // copy the knobs vector
+                for (std::vector<KnobIPtr>::iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                    // Even if there are links errors, do our best to restore the project, then display an error dialog.
+                    try {
+                        (*k)->restoreLinks(allNodes, oldNewScriptNamesMapping, true); // error if links cannot be restored
+                    } catch (const std::exception& e) {
+                        linksErrors.push_back( e.what() );
+                    }
+                }
             }
         }
 
@@ -284,6 +351,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             case eMissingPluginsActionDelete:
                 for (std::list<MissingPluginNode>::const_iterator it = status.missingPlugins.begin(); it != status.missingPlugins.end(); ++it) {
                     if ( NodePtr placeholder = it->placeholder.lock() ) {
+                        unlinkDependentsOfDeletedNode(placeholder);
                         placeholder->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
                     }
                 }
@@ -299,23 +367,6 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                               "or the missingPlugins argument of App.loadProject().")
                                            .arg(file, list, QString::fromUtf8(NATRON_APPLICATION_NAME)).toStdString(),
                                            listShown );
-            }
-        }
-
-        // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization()
-        NodesList allNodes;
-        const std::map<std::string, std::string> oldNewScriptNamesMapping;
-        _publicInterface->getNodes_recursive(allNodes, false);
-        for (NodesList::iterator n = allNodes.begin(); n != allNodes.end(); ++n) {
-            // find all KnobIs in the node, restore links
-            std::vector<KnobIPtr> knobs = (*n)->getKnobs(); // copy the knobs vector
-            for (std::vector<KnobIPtr>::iterator k = knobs.begin(); k != knobs.end(); ++k) {
-                // Even if there are links errors, do our best to restore the project, then display an error dialog.
-                try {
-                    (*k)->restoreLinks(allNodes, oldNewScriptNamesMapping, true); // error if links cannot be restored
-                } catch (const std::exception& e) {
-                    linksErrors.push_back( e.what() );
-                }
             }
         }
 
@@ -382,15 +433,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     if ( !changedDuringLoad.empty() ) {
         // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
         ageSinceLastSave = QDateTime();
-        QString message = tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)").arg( joinNames(changedDuringLoad) );
-        // Project::loadProject() saves a project whose PyPlugs were updated right after the load: that would write
-        // the values the plug-ins changed without the user seeing them. The user saves (or not) the project instead.
-        if (*mustSave) {
-            *mustSave = false;
-            message += QLatin1Char(' ');
-            message += tr("The updated PyPlugs were not saved: save the project to keep them.");
-        }
-        _publicInterface->getApp()->appendToScriptEditor( message.toStdString() );
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
+                                                          .arg( joinNames(changedDuringLoad) ).toStdString() );
+    }
+    if (pyPlugsUpdated) {
+        // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
+        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
+        ageSinceLastSave = QDateTime();
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept

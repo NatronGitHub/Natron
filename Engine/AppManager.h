@@ -590,7 +590,9 @@ public:
 
     PyObject* getMainModule();
 
-    QStringList getAllNonOFXPluginsPaths() const;
+    // The PyPlugs search path; without withPathsAddedAfterStartup, that of the next start: without the directories
+    // that natron.appendToNatronPath() added after startup (see appendToNatronPath())
+    QStringList getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup = true) const;
 
     QString getPyPlugsGlobalPath() const;
 
@@ -993,6 +995,10 @@ bool getGroupInfos(const std::string& modulePath,
 
 // Does not work for functions with var args
 void getFunctionArguments(const std::string& pyFunc, std::string* error, std::vector<std::string>* args);
+
+// The text of a Python script file: UTF-8, whatever the locale, without the byte order mark that some editors
+// (Windows Notepad) write, which Python would refuse in the middle of a script
+QString decodeScriptFile(const QByteArray& contents);
 
 /**
  * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1

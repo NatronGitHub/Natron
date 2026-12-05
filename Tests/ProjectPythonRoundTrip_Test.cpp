@@ -846,3 +846,51 @@ TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
         enabled.reset();
     }
 }
+
+// The characters outside the Basic Multilingual Plane (two UTF-16 units), in a label and in the value of a String
+// parameter: a printable one (an emoji) is written as it is, a non-printable one as its code point (\U escape), and
+// both come back. Each unit of the pair was written as a \u escape, a lone surrogate in Python, which lost the
+// character (#2270).
+TEST(ProjectPythonRoundTrip, CharactersOutsideTheBMPAreKept)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // U+1F600 GRINNING FACE, and U+1D173 MUSICAL SYMBOL BEGIN BEAM (a format character, not printable)
+    const std::string emoji("\xF0\x9F\x98\x80");
+    const std::string format("\xF0\x9D\x85\xB3");
+    const std::string label = "Dot " + emoji;
+    const std::string value = "a" + emoji + "b" + format + "c";
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        project->resetProject();
+        NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        ASSERT_TRUE(dot);
+        dot->setLabel(label);
+        const std::string name = dot->getScriptName();
+        std::string err, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                         appPTR->getTopLevelInstance()->getAppIDString() + "." + name + ".createStringParam('natronTestText', 'Text').setValue("
+                         "'a\\U0001f600b\\U0001d173c')\n", &err, &output) ) << err;
+        dot.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        if (f.format == eProjectFileFormatPython) {
+            const QByteArray script = NatronTest::readFile( dir + QString::fromUtf8(f.fileName) );
+            EXPECT_FALSE( script.contains("\\ud83d") ) << script.constData();
+            EXPECT_TRUE( script.contains( emoji.c_str() ) ) << script.constData();
+            EXPECT_TRUE( script.contains("\\U0001d173") ) << script.constData();
+        }
+        dot = project->getNodeByName(name);
+        ASSERT_TRUE(dot);
+        EXPECT_EQ( label, dot->getLabel_mt_safe() );
+        KnobStringPtr text = std::dynamic_pointer_cast<KnobString>( dot->getKnobByName("natronTestText") );
+        ASSERT_TRUE(text);
+        EXPECT_EQ( value, text->getValue() );
+        text.reset();
+        dot.reset();
+    }
+}

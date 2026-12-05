@@ -55,6 +55,7 @@
 #include <cstring> // for std::memcpy
 #include <iostream>
 #include <sstream> // stringstream
+#include <utility> // std::as_const
 #include <locale>
 
 #include <QtGlobal> // for Q_OS_*
@@ -1778,8 +1779,9 @@ AppManager::findAndRunScriptFile(const QString& path,
             QString absolutePath = path + *it;
             QFile file(absolutePath);
             if ( file.open(QIODevice::ReadOnly) ) {
-                QTextStream ts(&file);
-                QString content = ts.readAll();
+                // UTF-8, the encoding of Python 3 source files, whatever the locale (a QTextStream reads the locale
+                // encoding on Qt 5: on Windows, the ANSI code page)
+                QString content = NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() );
                 // Its failure is given by its result, not by what it or other code wrote to sys.stderr (#1489)
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::runPythonScriptFile(content.toStdString(), &error, &output) ) {
@@ -1810,7 +1812,7 @@ AppManager::findAndRunScriptFile(const QString& path,
 } // findAndRunScriptFile
 
 QStringList
-AppManager::getAllNonOFXPluginsPaths() const
+AppManager::getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup) const
 {
     QStringList templatesSearchPath;
 
@@ -1892,7 +1894,11 @@ AppManager::getAllNonOFXPluginsPaths() const
     // the first PyPlug module found wins, so that this order is their real precedence
     {
         QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
-        templatesSearchPath.append(_imp->sessionPyPlugsPaths);
+        for ( const QString& dir : std::as_const(_imp->sessionPyPlugsPaths) ) {
+            if ( withPathsAddedAfterStartup || !_imp->pyPlugsPathsAddedAfterStartup.contains(dir) ) {
+                templatesSearchPath.push_back(dir);
+            }
+        }
     }
     qDebug() << "templatesSearchPath: " << templatesSearchPath;
     
@@ -3992,10 +3998,13 @@ AppManager::appendToNatronPath(const std::string& path)
     bool afterStartup;
     {
         QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
+        afterStartup = _imp->pyPlugsSearched;
         if ( !_imp->sessionPyPlugsPaths.contains(dir) ) {
             _imp->sessionPyPlugsPaths.push_back(dir);
+            if (afterStartup) {
+                _imp->pyPlugsPathsAddedAfterStartup.push_back(dir);
+            }
         }
-        afterStartup = _imp->pyPlugsSearched;
     }
     if (afterStartup) {
         // e.g. from the Script Editor: a script that "installed" a path this way in Natron 2.5 now changes nothing
@@ -5233,6 +5242,18 @@ NATRON_PYTHON_NAMESPACE::getGroupInfos(const std::string& modulePath,
     return getGroupInfosInternal(modulePath, pythonModule, pluginID, pluginLabel, iconFilePath, grouping, description, isToolset, version);
 }
 
+QString
+NATRON_PYTHON_NAMESPACE::decodeScriptFile(const QByteArray& contents)
+{
+    QString ret = QString::fromUtf8(contents);
+
+    if ( ret.startsWith( QChar(0xFEFF) ) ) {
+        ret.remove(0, 1);
+    }
+
+    return ret;
+}
+
 void
 NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
                                               std::string* error,
@@ -5250,6 +5271,11 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
 
         return;
     }
+    // error may be null, as above
+    std::string ownError;
+    if (!error) {
+        error = &ownError;
+    }
     std::stringstream ss;
     ss << "import inspect\n";
     ss << "args_spec = inspect.getfullargspec(" << pyFunc << ")\n";
@@ -5257,7 +5283,14 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     // no output: what the script writes is forwarded rather than dropped
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, 0);
     if (!ok) {
-        throw std::runtime_error("NATRON_PYTHON_NAMESPACE::getFunctionArguments(): interpretPythonScript(" + script + " failed!");
+        // what is wrong: the last line of the traceback, e.g. "NameError: name 'f' is not defined", which says that
+        // the session doesn't define the function (a project's callback, defined by another script)
+        const QString lines = QString::fromUtf8( error->c_str() ).trimmed();
+        const QString what = lines.mid( lines.lastIndexOf( QLatin1Char('\n') ) + 1 ).trimmed();
+        if ( what.startsWith( QString::fromUtf8("NameError") ) ) {
+            throw std::runtime_error("the " + pyFunc + " callback is not defined");
+        }
+        throw std::runtime_error( "the " + pyFunc + " callback: " + ( what.isEmpty() ? std::string("not a function") : what.toStdString() ) );
     }
     PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
     PyObject* args_specObj = 0;

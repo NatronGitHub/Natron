@@ -36,6 +36,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 
@@ -408,6 +409,161 @@ TEST(MissingPlugins, PlaceholderKeepsParametersLinksAndExpressions)
     const QByteArray unaliased = NatronTest::readFile(dir + name);
     EXPECT_FALSE( unaliased.contains("<MasterIsAlias>1</MasterIsAlias>") ) << unaliased.constData();
     project->resetProject();
+}
+
+// Told to delete the nodes whose plug-in is missing: the links, the alias and the expressions of the other nodes to
+// the parameters of a deleted node are dropped with a warning that names them, and the rest of the project loads. The
+// link to the deleted node failed the load as a damaged file (#2280). The same for the parameters of a Group linked to
+// a node inside it, which a deletion keeps for undo (NodeGroup.DeletingAChildKeepsTheGroupParametersForUndo): the
+// load unlinks them, else the next save could not be loaded.
+TEST(MissingPlugins, DeleteDropsTheLinksAndExpressionsToDeletedNodes)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        NodePtr reader = NatronTest::createNode("net.natron.test.ProjectLoad");
+        NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+        ASSERT_TRUE(missing && reader && groupNode);
+        missing->setScriptName("Missing");
+        reader->setScriptName("Reader");
+        groupNode->setScriptName("Grp");
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+        ASSERT_TRUE( bool(group) );
+        NodePtr inner = NatronTest::createNode("net.natron.test.ProjectLoad", group, NatronTest::GroupInitialNodes::eNone);
+        ASSERT_TRUE( bool(inner) );
+        inner->setScriptName("Inner");
+        const std::string a = app->getAppIDString();
+        const std::string script =
+            "m = " + a + ".Missing\n"
+            "r = " + a + ".Reader\n"
+            "m.getParam('frameRate').set(12.)\n"
+            "r.getParam('derived').slaveTo(m.getParam('frameRate'), 0, 0)\n"
+            "r.getParam('frameRate').setExpression('Missing.frameRate.get() * 2', False)\n"
+            // the file of the deleted node controls Reader's
+            "m.getParam('file').setAsAlias(r.getParam('file'))\n"
+            "m.getParam('file').set('/path/to/file_####.exr')\n"
+            // the exposed parameters of a Group: an alias and a link to a node inside it, which is deleted
+            "g = " + a + ".Grp\n"
+            "i = " + a + ".Grp.Inner\n"
+            "i.getParam('frameRate').set(14.)\n"
+            "galias = g.createDoubleParam('natronTestAlias', 'Alias')\n"
+            "i.getParam('frameRate').setAsAlias(galias)\n"
+            "g.createDoubleParam('natronTestLink', 'Link').slaveTo(i.getParam('derived'), 0, 0)\n"
+            "g.refreshUserParamsGUI()\n"
+            "del m, r, g, i, galias\n";
+        std::string error, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    }
+    QString savedPath;
+    const QString name = QString::fromUtf8("links.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin( withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad"),
+                                                   "Inner", "net.natron.test.ProjectLoad" );
+    ASSERT_FALSE( contents.isEmpty() );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionDelete);
+    ASSERT_TRUE(result.loaded) << result.output;
+    EXPECT_EQ( std::string::npos, result.output.find("Could not restore") ) << result.output;
+    EXPECT_FALSE( project->getNodeByName("Missing") );
+    NodePtr reader = project->getNodeByName("Reader");
+    ASSERT_TRUE( bool(reader) );
+    for (const char* knobName : { "derived", "frameRate", "file" }) {
+        SCOPED_TRACE(knobName);
+        KnobIPtr knob = reader->getKnobByName(knobName);
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_FALSE( knob->getMaster(0).second );
+        EXPECT_FALSE( knob->getAliasMaster() );
+        EXPECT_NE( std::string::npos, result.output.find(std::string("Reader.") + knobName) ) << result.output;
+    }
+    // the expression is kept, invalid
+    EXPECT_EQ( std::string("Missing.frameRate.get() * 2"), reader->getKnobByName("frameRate")->getExpression(0) );
+    EXPECT_FALSE( reader->getKnobByName("frameRate")->isExpressionValid(0, nullptr) );
+    // the link left its value
+    EXPECT_EQ( 12., std::dynamic_pointer_cast<KnobDouble>( reader->getKnobByName("derived") )->getValue() );
+    NodePtr groupNode = project->getNodeByName("Grp");
+    ASSERT_TRUE( bool(groupNode) );
+    EXPECT_FALSE( project->getNodeByFullySpecifiedName("Grp.Inner") );
+    for (const char* knobName : { "natronTestAlias", "natronTestLink" }) {
+        SCOPED_TRACE(knobName);
+        KnobIPtr knob = groupNode->getKnobByName(knobName);
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_FALSE( knob->getMaster(0).second );
+        EXPECT_FALSE( knob->getAliasMaster() );
+        EXPECT_NE( std::string::npos, result.output.find(std::string("Grp.") + knobName) ) << result.output;
+    }
+    EXPECT_EQ( 14., std::dynamic_pointer_cast<KnobDouble>( groupNode->getKnobByName("natronTestAlias") )->getValue() );
+    groupNode.reset();
+    reader.reset();
+
+    // saved without the links to the deleted nodes, and loaded again
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("resaved.ntp"), &savedPath, eProjectFileFormatText ) );
+    EXPECT_FALSE( NatronTest::readFile( dir + QString::fromUtf8("resaved.ntp") ).contains("<HasMaster>1</HasMaster>") );
+    const LoadResult reloaded = load( project, dir, QString::fromUtf8("resaved.ntp"), eMissingPluginsActionFail );
+    EXPECT_TRUE(reloaded.loaded) << reloaded.output;
+    EXPECT_EQ( std::string::npos, reloaded.output.find("Could not restore") ) << reloaded.output;
+}
+
+// A placeholder saves the static value of an animated parameter as the file had it, wherever the timeline is: here
+// the value at frame 51, where the project was saved, which the save wrote as the value of the time 0 (#2354).
+TEST(MissingPlugins, PlaceholderKeepsTheStaticValueOfAnimatedParameters)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // resets the timeline too
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(missing);
+        missing->setScriptName("Missing");
+        KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( missing->getKnobByName("frameRate") );
+        ASSERT_TRUE( bool(frameRate) );
+        frameRate->setValueAtTime(1., 10., ViewSpec::all(), 0);
+        frameRate->setValueAtTime(5., 20., ViewSpec::all(), 0);
+    }
+    app->getTimeLine()->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    QString savedPath;
+    const QString name = QString::fromUtf8("animated.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad");
+    ASSERT_FALSE( contents.isEmpty() );
+    // the static value after the curve: the value at frame 51
+    ASSERT_TRUE( QString::fromUtf8(contents).contains( QRegularExpression( QString::fromUtf8("</Curve>\\s*<Value>2.00000000000000000e\\+01</Value>") ) ) )
+        << contents.constData();
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionPlaceholder);
+    ASSERT_TRUE(result.loaded) << result.output;
+    ASSERT_TRUE( isPlaceholder( project->getNodeByName("Missing") ) );
+    // saved unchanged, at another frame
+    for (int frame : { 51, 1 }) {
+        SCOPED_TRACE(frame);
+        app->getTimeLine()->seekFrame(frame, false, NULL, eTimelineChangeReasonOtherSeek);
+        ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+        const QByteArray saved = NatronTest::readFile(dir + name);
+        // only the current frame of the timeline differs
+        EXPECT_TRUE( withoutSaveDate(saved).replace("<Timeline_current_time>1</Timeline_current_time>", "<Timeline_current_time>51</Timeline_current_time>") == withoutSaveDate(contents) )
+            << saved.constData();
+    }
 }
 
 // A load that fails (here a missing plug-in, as when the user cancels) after it used an auto-save (the user chose to

@@ -193,6 +193,7 @@ public:
     // The directories added by natron.appendToNatronPath() (e.g. in init.py): searched for PyPlugs in this session
     // only, after the "PyPlugs search path" of the preferences (#1271)
     QStringList sessionPyPlugsPaths;
+    QStringList pyPlugsPathsAddedAfterStartup; // those of sessionPyPlugsPaths that the next start won't have
     bool pyPlugsSearched = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
     mutable QMutex sessionPyPlugsPathsMutex;
 

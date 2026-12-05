@@ -167,11 +167,7 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                 _convertedPyPlugLabel = n->getPyPlugLabel();
                 _convertedPyPlugDescription = n->getPyPlugDescription();
                 _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
-                std::list<std::string> grouping;
-                n->getPyPlugGrouping(&grouping);
-                for (const std::string& g : grouping) {
-                    _convertedPyPlugGrouping += (_convertedPyPlugGrouping.empty() ? "" : "/") + g;
-                }
+                _convertedPyPlugGrouping = n->getPyPlugGroupingString();
             }
         }
 

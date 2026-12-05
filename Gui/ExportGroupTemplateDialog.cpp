@@ -31,7 +31,6 @@
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
-#include <QTextStream>
 #include <QGridLayout>
 #include <QTextEdit>
 CLANG_DIAG_ON(deprecated)
@@ -275,21 +274,7 @@ ExportGroupTemplateDialog::ExportGroupTemplateDialog(NodeCollection* group,
         std::string description = pyPlug->getPyPlugDescription();
         std::string label = pyPlug->getPyPlugLabel();
         std::string iconFilePath = pyPlug->getPyPlugIconFilePath();
-        std::string grouping;
-        std::list<std::string> groupingList;
-        pyPlug->getPyPlugGrouping(&groupingList);
-        if (!groupingList.empty()) {
-            std::list<std::string>::iterator next = groupingList.begin();
-            ++next;
-            for (std::list<std::string>::iterator it = groupingList.begin(); it!=groupingList.end(); ++it) {
-                grouping.append(*it);
-
-                if (next != groupingList.end()) {
-                    grouping += '/';
-                    ++next;
-                }
-            }
-        }
+        std::string grouping = pyPlug->getPyPlugGroupingString();
         // Not getMajorVersion(), which is the version of the Group plug-in (1) once the PyPlug was converted to a
         // Group (as it must be to be exported): re-exporting an installed v2 PyPlug would then write it as v1 (#1527).
         // A Group that was never a PyPlug has no PyPlug version (0).
@@ -397,8 +382,10 @@ ExportGroupTemplateDialog::onOkClicked()
         }
     }
 
+    // the search path of the next start: a directory that natron.appendToNatronPath() added after startup is only in
+    // the search path of this session
     bool foundInPath = false;
-    QStringList groupSearchPath = appPTR->getAllNonOFXPluginsPaths();
+    QStringList groupSearchPath = appPTR->getAllNonOFXPluginsPaths(false);
     for (QStringList::iterator it = groupSearchPath.begin(); it != groupSearchPath.end(); ++it) {
         if ( !it->isEmpty() && ( it->at(it->size() - 1) == QLatin1Char('/') ) ) {
             it->remove(it->size() - 1, 1);
@@ -437,8 +424,14 @@ ExportGroupTemplateDialog::onOkClicked()
         return;
     }
 
-    QTextStream ts(&file);
-    ts << content;
+    // in UTF-8, as the script says (# -*- coding: utf-8 -*-) and as the projects are saved, whatever the locale:
+    // a QTextStream writes the locale encoding on Qt 5 (on Windows, the ANSI code page)
+    const QByteArray utf8 = content.toUtf8();
+    if ( file.write(utf8) != utf8.size() ) {
+        Dialogs::errorDialog( tr("Error").toStdString(), QString(tr("Cannot write ") + filePath).toStdString() );
+
+        return;
+    }
 
     accept();
 } // ExportGroupTemplateDialog::onOkClicked

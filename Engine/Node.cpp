@@ -3089,6 +3089,10 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 if (!holder) {
                     continue;
                 }
+                // The parent Group's knobs (e.g. a user parameter that is an alias of a knob of this node) keep their
+                // links: undoing the deletion (activate()) gives a working Group back, and the Group's nodes are also
+                // deactivated while it is cleared (project reset, quit), when its knobs can't be unlinked. A project
+                // load that deletes the node for good unlinks them itself (ProjectPrivate::restoreFromSerialization()).
                 if ( ( holder == _imp->effect.get() ) || (holder == isParentGroup) ) {
                     continue;
                 }
@@ -3123,6 +3127,11 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                         ss << tr("in expression.").toStdString();
                         listener->setExpressionInvalid( dim, false, ss.str() );
                     }
+                }
+                // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would
+                // write, with the name of this node)
+                if (listener->getAliasMaster() == knobs[i]) {
+                    listener->setKnobAsAliasOfThis(knobs[i], false);
                 }
                 isEffect->endChanges(true);
             }
@@ -4027,6 +4036,21 @@ void
 Node::getPyPlugGrouping(std::list<std::string>* grouping) const
 {
     *grouping = _imp->pyPlugInfo.pyPlugGrouping;
+}
+
+std::string
+Node::getPyPlugGroupingString() const
+{
+    std::string ret;
+
+    for (const std::string& g : _imp->pyPlugInfo.pyPlugGrouping) {
+        if ( !ret.empty() ) {
+            ret += '/';
+        }
+        ret += g;
+    }
+
+    return ret;
 }
 
 
