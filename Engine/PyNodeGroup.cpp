@@ -36,14 +36,15 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The Group functions of the Effect of a deleted node raise, as its other functions do (see raiseIfNodeDeleted()).
+// The Group functions of the Effect of a destroyed or deleted node raise, as its other functions do (see
+// raiseIfNodeDeleted()).
 // The project (App) is never deleted.
 static bool
 raiseIfGroupDeleted(const Group* group)
 {
     const Effect* effect = dynamic_cast<const Effect*>(group);
 
-    return effect && raiseIfNodeDeleted( effect->getInternalNode().get() );
+    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
 }
 
 Group::Group()
