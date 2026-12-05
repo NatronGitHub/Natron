@@ -51,6 +51,7 @@
 #include "Engine/Interpolation.h"
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
+#include "Engine/Curve.h"
 #include "Engine/KnobSerialization.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoDrawableItemSerialization.h"
@@ -267,15 +268,69 @@ getMaskInputIndex(const Node& mergeNode)
     return -1;
 }
 
-// Sets the operator of a Merge node, if it is not that already
+// Sets the operator of a Merge node, not animated, if it is not that already
 static void
 setMergeOperator(Node& mergeNode,
                  const std::string& op)
 {
     KnobChoicePtr operation = std::dynamic_pointer_cast<KnobChoice>( mergeNode.getKnobByName(kMergeOFXParamOperation) );
 
-    if ( operation && (operation->getActiveEntry().id != op) ) {
+    if (!operation) {
+        return;
+    }
+    if ( operation->isAnimated(0) ) {
+        operation->removeAnimation(ViewSpec::all(), 0);
+    }
+    if (operation->getActiveEntry().id != op) {
         operation->setValueFromID(op, 0);
+    }
+}
+
+// Gives the operator of an item (compOperator) to a Merge node: its value, or its keyframes if perFrame
+// (RotoDrawableItem::isOperatorAnimatedPerFrame(), #2406), so that the Merge renders each frame with the operator of
+// that frame, whatever the current frame. The Merge's keyframes are set again only if they differ (each change
+// invalidates its renders).
+static void
+copyOperatorToMerge(KnobChoice& compOperator,
+                    bool perFrame,
+                    Node& mergeNode)
+{
+    KnobChoicePtr operation = std::dynamic_pointer_cast<KnobChoice>( mergeNode.getKnobByName(kMergeOFXParamOperation) );
+    // the curve of the operator, or of the panel's if the item is selected (its master)
+    const CurvePtr curve = compOperator.getCurve(ViewSpec::current(), 0);
+
+    if ( !operation || !curve || !perFrame ) {
+        setMergeOperator( mergeNode, compOperator.getEntry( compOperator.getValue() ).id );
+
+        return;
+    }
+    // the keyframes of the Merge: the options of the item by their ID
+    const std::vector<ChoiceOption> options = operation->getEntries_mt_safe();
+    std::vector<std::pair<double, int> > keys;
+    const KeyFrameSet keyFrames = curve->getKeyFrames_mt_safe();
+    for (const KeyFrame& k : keyFrames) {
+        const std::string id = compOperator.getEntry( (int)k.getValue() ).id;
+        for (std::size_t i = 0; i < options.size(); ++i) {
+            if (options[i].id == id) {
+                keys.push_back( std::make_pair(k.getTime(), (int)i) );
+                break;
+            }
+        }
+    }
+    const CurvePtr mergeCurve = operation->getCurve(ViewSpec::current(), 0, true);
+    if (mergeCurve) {
+        const KeyFrameSet mergeKeys = mergeCurve->getKeyFrames_mt_safe();
+        std::vector<std::pair<double, int> > current;
+        for (const KeyFrame& k : mergeKeys) {
+            current.push_back( std::make_pair(k.getTime(), (int)k.getValue()) );
+        }
+        if (current == keys) {
+            return;
+        }
+    }
+    operation->removeAnimation(ViewSpec::all(), 0);
+    for (const std::pair<double, int>& k : keys) {
+        operation->setValueAtTime(k.first, k.second, ViewSpec::all(), 0);
     }
 }
 
@@ -738,11 +793,7 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         return;
     }
     if (knob == compKnob) {
-        KnobIPtr mergeOperatorKnob = _imp->mergeNode->getKnobByName(kMergeOFXParamOperation);
-        KnobChoice* mergeOp = dynamic_cast<KnobChoice*>( mergeOperatorKnob.get() );
-        if (mergeOp) {
-            mergeOp->setValueFromID(compKnob->getEntry( compKnob->getValue() ).id, 0);
-        }
+        copyOperatorToMerge(*compKnob, isOperatorAnimatedPerFrame(), *_imp->mergeNode);
 
         // The compositing operator decides whether the items share one Merge node (RotoContext::refreshRotoPaintTree()),
         // and which operator it uses: rebuild the tree, also when the operator is set from Python or by a plug-in, not
@@ -985,7 +1036,6 @@ RotoDrawableItem::refreshNodesConnections()
          * host orders them (its minus is B - colour, its overlay is that of B); the merge, masked by the item, copies
          * it. The merge of the other operators merges the item (premultiplied, A) with B.
          */
-        const std::string op = getOperatorKnob()->getEntry( getCompositingOperator() ).id;
         const bool blendColor = (type == eRotoStrokeTypeSolid) && rotoBlendsColor( (MergingFunctionEnum)getCompositingOperator() );
         if ( blendColor && !_imp->blendNode ) {
             createBlendNodes();
@@ -1001,13 +1051,17 @@ RotoDrawableItem::refreshNodesConnections()
                     _imp->blendNode->connectInputBase(upstreamNode, 1); // A
                 }
             }
-            setMergeOperator(*_imp->blendNode, op);
+            copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->blendNode);
         } else if (_imp->blendNode) {
             // no longer used: not an output of the tree upstream
             _imp->blendNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(1);
         }
-        setMergeOperator( *_imp->mergeNode, blendColor ? Merge::getOperatorString(eMergeCopy) : op );
+        if (blendColor) {
+            setMergeOperator( *_imp->mergeNode, Merge::getOperatorString(eMergeCopy) );
+        } else {
+            copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->mergeNode);
+        }
         const NodePtr aInput = blendColor ? _imp->blendNode : _imp->effectNode;
         if (_imp->mergeNode->getInput(1) != aInput) {
             _imp->mergeNode->disconnectInput(1);
@@ -1252,12 +1306,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         type = eRotoStrokeTypeSolid;
     }
 
-    KnobChoicePtr compKnob = getOperatorKnob();
-    KnobIPtr mergeOperatorKnob = _imp->mergeNode->getKnobByName(kMergeOFXParamOperation);
-    KnobChoice* mergeOp = dynamic_cast<KnobChoice*>( mergeOperatorKnob.get() );
-    if (mergeOp) {
-        mergeOp->setValueFromID(compKnob->getEntry( compKnob->getValue() ).id, 0);
-    }
+    copyOperatorToMerge(*getOperatorKnob(), isOperatorAnimatedPerFrame(), *_imp->mergeNode);
 
     if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
         KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
@@ -1546,6 +1595,25 @@ KnobBoolPtr RotoDrawableItem::getInvertedKnob() const
 KnobChoicePtr RotoDrawableItem::getOperatorKnob() const
 {
     return _imp->compOperator;
+}
+
+bool
+RotoDrawableItem::isOperatorAnimatedPerFrame() const
+{
+    const CurvePtr curve = _imp->compOperator->getCurve(ViewSpec::current(), 0);
+
+    if ( !curve || !curve->isAnimated() ) {
+        return false;
+    }
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+    const bool blends = rotoBlendsColor( (MergingFunctionEnum)(int)keys.begin()->getValue() );
+    for (const KeyFrame& k : keys) {
+        if (rotoBlendsColor( (MergingFunctionEnum)(int)k.getValue() ) != blends) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 KnobColorPtr RotoDrawableItem::getColorKnob() const

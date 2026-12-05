@@ -166,6 +166,11 @@ public:
     KnobDoublePtr getOpacityKnob() const;
     KnobBoolPtr getInvertedKnob() const;
     KnobChoicePtr getOperatorKnob() const;
+    // Whether the compositing operator is animated with keyframes that are all blending modes or all not
+    // (rotoBlendsColor()): the Merge node of the item gets its keyframes, so that each frame renders with its operator
+    // (#2406). An animation from one kind to the other keeps the operator of the current frame, as the tree of the item
+    // depends on the kind.
+    bool isOperatorAnimatedPerFrame() const;
     KnobColorPtr getColorKnob() const;
     KnobDoublePtr getCenterKnob() const;
     KnobIntPtr getLifeTimeFrameKnob() const;

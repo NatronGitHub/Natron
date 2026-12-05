@@ -956,6 +956,11 @@ RotoContext::isRotoPaintTreeConcatenatableInternal(const std::list<RotoDrawableI
             // a blending mode is masked by each item (RotoDrawableItem::refreshNodesConnections())
             return false;
         }
+        if ( (*it)->isOperatorAnimatedPerFrame() ) {
+            // an animated operator (#2406): the Merge of the item has its keyframes, a Merge shared by the items would
+            // have one operator. Concatenation is all or nothing: every item gets its own Merge.
+            return false;
+        }
         if (!operatorSet) {
             operatorSet = true;
             comp_i = op;
