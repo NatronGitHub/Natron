@@ -4088,6 +4088,12 @@ EffectInstance::clearRenderInstances(bool deferOpenGLDetach)
     // the clones are destroyed here, outside the lock: their destructor calls the plug-in
 }
 
+const EffectInstance*
+EffectInstance::getMainInstance() const
+{
+    return _imp->mainInstance;
+}
+
 void
 EffectInstance::releaseRenderInstance(const EffectInstancePtr& instance)
 {

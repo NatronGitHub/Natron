@@ -573,6 +573,15 @@ AppManager::~AppManager()
         }
     }
 
+    // the effects left to destroy on the main thread (GPUContextPool::EffectDeleter), if the event loop did not run
+    // since (a command-line render, a quit right after an OpenGL render): before their plug-ins are unloaded (here,
+    // unless cleanUpAtPythonExit() unloaded them, and destroyed these effects first). They
+    // outlived their app (quitNow() above), so their destructors must not need it, its project or their node, as
+    // for any effect whose last reference drops after its node is gone.
+    // (until none is left: a nested call in a destructor's dialog may leave some, and its post would never run)
+    while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
+    }
+
     for (PluginsMap::iterator it = _imp->_plugins.begin(); it != _imp->_plugins.end(); ++it) {
         for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
             delete *itver;
@@ -3856,6 +3865,11 @@ AppManager::cleanUpAtPythonExit()
     // Wait for the images that the caches gave to their cleaner and deleter threads, as ~AppManager does. The caches
     // stay until ~AppManager (after the -t prompt) or exit().
     waitForCacheThreads();
+    // The effects left to destroy on the main thread (GPUContextPool::EffectDeleter: released on an OpenGL render
+    // thread, e.g. a node deleted during a render), which no event loop destroyed: before their plug-ins are
+    // unloaded (until none is left, as in ~AppManager)
+    while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
+    }
     // Each loaded plug-in gets kOfxActionUnload, and its binary is unloaded, on the main thread, before exit().
     // The plug-ins are unloaded once: ~OfxHost won't unload them again.
     if (_imp->ofxHost) {

@@ -153,13 +153,38 @@ public:
     /// detaches (on this thread, the main one) and destroys the deferred clones of mainInstance, before it is
     /// destroyed: they share its parameters (#1801)
     void detachDeferredClonesOf(const EffectInstance* mainInstance);
-    /// destroys the render clones detached by render threads (main thread)
-    void destroyDetached();
+    /// destroys the render clones detached by render threads, and the effects of destroyLater() (main thread; at
+    /// exit, before the plug-ins are unloaded). The main instance of each clone outlives it, even if its last
+    /// reference drops meanwhile, e.g. in a dialog that a clone's kOfxActionDestroyInstance opens (#2133). Returns
+    /// whether effects are left (a nested call left them, and the next call, posted, destroys them).
+    bool destroyDetached();
+
+    /**
+     * @brief The deleter of the OFX effects and their render clones (#2133). An effect attached to an OpenGL context
+     * can only be detached (kOfxActionOpenGLContextDetached) on a thread that holds no context, or only that one: a
+     * thread that holds or reserves a context waits for no other one (HostSupport's Attachment::detach() fails at
+     * once, and the plug-in's OpenGL resources would leak until quit), and the render clones of a main instance may
+     * be attached to any context. So an effect whose last reference drops on a thread that holds, reserves or leases
+     * a context (a render thread, OpenGLFrameLease) is destroyed by destroyDetached() on the main thread, which holds
+     * none; the others now.
+     **/
+    struct EffectDeleter
+    {
+        void operator()(EffectInstance* effect) const noexcept;
+
+        bool* ownerFailed = nullptr; ///< set by destroyLater() while it makes the new owner
+    };
 
     /// Destroys the contexts (at exit, once no instance is attached to them)
     void clear();
 
 private:
+    /// destroyDetached() later, on the main thread
+    void postDestroyDetached();
+    /// If this thread holds, reserves or leases a context, owns effect (its last reference dropped) for
+    /// destroyDetached(), and returns true; false: the caller destroys it now
+    bool destroyLater(EffectInstance* effect) noexcept;
+
     std::unique_ptr<GPUContextPoolPrivate> _imp;
 };
 
@@ -193,6 +218,8 @@ public:
     /// render only. None of them is the node's error (no persistent message, like isUpstreamOfRefusedGPUWait()).
     static void setNeededRenderGotNoContext();
     static bool neededRenderGotNoContext();
+    /// the context of the frame render of this thread (also during its parallel work), nullptr if none
+    static OFX::Host::OpenGL::Context* contextOfThisThread();
 
 private:
     OFX::Host::OpenGL::Context* _context = nullptr;

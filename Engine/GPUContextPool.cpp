@@ -35,6 +35,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <vector>
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
@@ -292,10 +293,10 @@ struct GPUContextPoolPrivate
     DeferredMap deferredDetach;
     // render clones detached by a render thread, to destroy on the main thread (destroyDetached())
     DetachedMap detached;
-    // the main instances whose detached clones destroyDetached() is destroying (once per clone), and its thread;
-    // destroyedCond is notified when it is done (detachDeferredClonesOf() waits for it)
-    std::multiset<const EffectInstance*> destroying;
-    std::thread::id destroyingThread;
+    // the main instances whose detached clones destroyDetached() is destroying (once per clone), with the thread
+    // that destroys them: destroyDetached() calls nest on a thread (the event loop of a dialog that a clone's
+    // destructor opens). destroyedCond is notified when it is done (detachDeferredClonesOf() waits for it).
+    std::multimap<const EffectInstance*, std::thread::id> destroying;
     std::condition_variable destroyedCond;
     // held while deferred clones are detached, so that their main instance outlives the detach. Never held while a
     // clone is destroyed: its destructor locks it (detachDeferredClonesOf())
@@ -523,11 +524,17 @@ GPUContextPool::detachDeferredClonesOf(const EffectInstance* mainInstance)
     }
     {
         // the clones of this instance that destroyDetached() took before are destroyed first: this instance may be
-        // destroyed on another thread (its last reference dropped there), and they share its parameters (#1801)
+        // destroyed on another thread (its last reference dropped there before destroyDetached() could keep it), and
+        // they share its parameters (#1801). Not those that this thread destroys: it would wait for itself (#2133).
         std::unique_lock<std::mutex> k(_imp->mutex);
         const std::thread::id self = std::this_thread::get_id();
         _imp->destroyedCond.wait( k, [this, mainInstance, self]() {
-            return (_imp->destroying.count(mainInstance) == 0) || (_imp->destroyingThread == self);
+            std::pair<std::multimap<const EffectInstance*, std::thread::id>::const_iterator,
+                      std::multimap<const EffectInstance*, std::thread::id>::const_iterator> range = _imp->destroying.equal_range(mainInstance);
+
+            return std::find_if( range.first, range.second, [self](const std::pair<const EffectInstance* const, std::thread::id>& d) {
+                return d.second != self;
+            } ) == range.second;
         } );
     }
     // all destroyed here, without a lock (their destructors call the plug-in, CP.22)
@@ -570,6 +577,12 @@ GPUContextPool::detachDeferred(const GL::Context* context) noexcept
             _imp->detached.emplace( instance.first, std::move(instance.second) );
         }
     }
+    postDestroyDetached();
+}
+
+void
+GPUContextPool::postDestroyDetached()
+{
     if (qApp) {
         QMetaObject::invokeMethod( qApp, []() {
             if ( appPTR && appPTR->getGPUContextPool() ) {
@@ -579,30 +592,123 @@ GPUContextPool::detachDeferred(const GL::Context* context) noexcept
     }
 }
 
+bool
+GPUContextPool::destroyLater(EffectInstance* effect) noexcept
+{
+    // (the main thread processes the posted destroyDetached(): without an application, now)
+    if ( !qApp || ( !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) ) {
+        return false;
+    }
+    // The events posted to it (queued signals, e.g. doEvaluateOnMainThread() of a parameter set by another thread)
+    // would reach it after its node is gone: they are removed now, as its destructor would (QObject::~QObject()).
+    QCoreApplication::removePostedEvents(effect);
+    // by its main instance, if it is a clone, which destroyDetached() keeps until its clones are destroyed
+    const EffectInstance* const key = effect->getMainInstance() ? effect->getMainInstance() : effect;
+    bool kept = false;
+    {
+        // Under the lock: the new owner writes the effect's weak reference, which destroyDetached() reads for the main
+        // instances of the clones (CP.2)
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        try {
+            DetachedMap::iterator it = _imp->detached.emplace( key, EffectInstancePtr() );
+            try {
+                // A new owner (shared_from_this() works again: its weak reference had expired, but the references that
+                // expired stay so), with this deleter too: a reference revived through shared_from_this() may drop on
+                // a render thread again. If its control block can't be allocated, the constructor calls the deleter,
+                // which then leaves effect to the caller (it may not be destroyed under this lock).
+                bool ownerFailed = false;
+                EffectInstancePtr owner( effect, EffectDeleter{&ownerFailed} );
+                std::get_deleter<EffectDeleter>(owner)->ownerFailed = nullptr;
+                it->second = std::move(owner);
+                kept = true;
+            } catch (...) {
+                _imp->detached.erase(it);
+            }
+        } catch (...) {
+            // (std::bad_alloc) destroyed now by the caller, with the log of a failed detach
+        }
+    }
+    if (kept) {
+        try {
+            postDestroyDetached();
+        } catch (...) {
+            // the next destroyDetached() destroys it, at the latest the one of ~AppManager()
+        }
+    }
+
+    return kept;
+}
+
 void
+GPUContextPool::EffectDeleter::operator()(EffectInstance* effect) const noexcept
+{
+    if (ownerFailed) {
+        // the owner of destroyLater() could not be made: it destroys effect
+        *ownerFailed = true;
+
+        return;
+    }
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+
+    if ( !pool || !pool->destroyLater(effect) ) {
+        delete effect;
+    }
+}
+
+bool
 GPUContextPool::destroyDetached()
 {
+    // declared first, destroyed last: the main instances, kept until their clones are destroyed (they share its
+    // parameters, #1801), even if their last reference drops meanwhile (on this thread, e.g. their node deleted in a
+    // dialog that a clone's destructor opens, or on another one, #2133)
+    std::vector<EffectInstancePtr> mainInstancesKept;
     DetachedMap detached;
-    std::vector<const EffectInstance*> mainInstances;
+    const std::thread::id self = std::this_thread::get_id();
+    std::vector<std::multimap<const EffectInstance*, std::thread::id>::iterator> destroying;
     {
         std::lock_guard<std::mutex> k(_imp->mutex);
-        detached.swap(_imp->detached);
-        for (const DetachedMap::value_type& clone : detached) {
-            mainInstances.push_back(clone.first);
-            _imp->destroying.insert(clone.first);
+        // Not the effects of a main instance whose clones an outer call on this thread (in a dialog that a clone's
+        // destructor opens) is destroying: that instance (given to destroyLater() since) must outlive them. That
+        // outer call posts the next call once it is done; this one doesn't (in the dialog's event loop, a posted call
+        // would find them again and post again, without end).
+        for (DetachedMap::iterator it = _imp->detached.begin(); it != _imp->detached.end(); ) {
+            if ( _imp->destroying.count(it->first) ) {
+                ++it;
+            } else {
+                detached.insert( _imp->detached.extract(it++) );
+            }
         }
-        _imp->destroyingThread = std::this_thread::get_id();
+        for (DetachedMap::iterator it = detached.begin(); it != detached.end(); it = detached.upper_bound(it->first)) {
+            // alive: a main instance whose destructor runs takes its clones from the map (detachDeferredClonesOf())
+            // before it is freed, under this lock, and destroyLater() gives it a new owner under this lock. If its
+            // destructor runs already (no reference left), it waits for them below.
+            EffectInstancePtr mainInstance = const_cast<EffectInstance*>(it->first)->weak_from_this().lock();
+            if (mainInstance) {
+                mainInstancesKept.push_back( std::move(mainInstance) );
+            }
+        }
+        for (const DetachedMap::value_type& clone : detached) {
+            destroying.push_back( _imp->destroying.emplace(clone.first, self) );
+        }
     }
     // destroyed here, on the main thread, without a lock (their destructors call the plug-in, CP.22)
     detached.clear();
+    bool left = false;
     {
         std::lock_guard<std::mutex> k(_imp->mutex);
-        for (const EffectInstance* mainInstance : mainInstances) {
-            _imp->destroying.erase( _imp->destroying.find(mainInstance) );
+        // only the entries of this call (std::multimap: its iterators stay valid)
+        for (std::multimap<const EffectInstance*, std::thread::id>::iterator it : destroying) {
+            _imp->destroying.erase(it);
         }
-        _imp->destroyingThread = std::thread::id();
+        // the effects that nested calls left (or that arrived meanwhile, which have their own post)
+        left = !_imp->detached.empty();
     }
     _imp->destroyedCond.notify_all();
+    if ( left && !destroying.empty() ) {
+        postDestroyDetached();
+    }
+
+    return left;
 }
 
 void
@@ -629,7 +735,8 @@ GPUContextPool::clear()
         detached.swap(_imp->detached);
         _imp->devices.clear();
     }
-    // every effect, destroyed before (at exit), destroyed its deferred render clones first (detachDeferredClonesOf())
+    // every effect, destroyed before (at exit), destroyed its deferred render clones first (detachDeferredClonesOf()),
+    // and ~AppManager() destroyed the detached ones before the plug-ins were unloaded (destroyDetached())
     assert( deferred.empty() && detached.empty() );
     deferred.clear();
     detached.clear();
@@ -718,6 +825,12 @@ OpenGLFrameLease::neededRenderGotNoContext()
     }
 
     return false;
+}
+
+GL::Context*
+OpenGLFrameLease::contextOfThisThread()
+{
+    return tCurrent ? tCurrent->_context : nullptr;
 }
 
 thread_local int OpenGLParallelWork::tDepth = 0;
