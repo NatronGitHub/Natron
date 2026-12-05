@@ -388,12 +388,27 @@ status = 1
 try:
     if app.getProjectParam("projectName").getValue() != "first.py":
         raise RuntimeError("first.py was not loaded as a project")
+    # the callback of the project, defined by INIT, ran before this script
+    if called != ["first.py"]:
+        raise RuntimeError("afterProjectLoad: %r" % called)
     dump(app, os.environ["NATRON_TEST_CLI"])
     status = 0
 except Exception:  # pylint: disable=broad-except
     traceback.print_exc()
 natron.quit(status)
 '''
+
+# The init.py of the PyPlug directory, which every NatronRenderer run executes
+# at start-up: it defines the afterProjectLoad callback of the project (see
+# BUILD), so that the project finds it when it is loaded from the command line
+# (a -l script runs after the project's callback, too late to define it).
+# LOAD defines its own.
+INIT = """called = []
+
+
+def testAfterProjectLoad(app):
+    called.append(app.getProjectParam("projectName").getValue())
+"""
 
 # Not projects: app.loadProject() must refuse them
 PYPLUG = """# -*- coding: utf-8 -*-
@@ -537,6 +552,7 @@ def write_test_files(tmp_dir, env):
     pyplugs_dir = os.path.join(tmp_dir, "pyplugs")
     os.mkdir(pyplugs_dir)
     _write(os.path.join(pyplugs_dir, "ProjectPythonParams.py"), PARAMS_PYPLUG)
+    _write(os.path.join(pyplugs_dir, "init.py"), INIT)
     env["NATRON_PLUGIN_PATH"] = os.pathsep.join(
         p for p in (pyplugs_dir, env.get("NATRON_PLUGIN_PATH")) if p)
     # a 4x2 image for the Read (binary PPM)

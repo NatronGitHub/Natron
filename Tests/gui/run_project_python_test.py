@@ -48,7 +48,9 @@ Usage: run_project_python_test.py /path/to/NatronRenderer [--debugger]
    format writes an .ntp file (the binary-by-default preference). It also checks that app.loadProject() refuses a PyPlug and
    a plain script.
 3. "NatronRenderer -t -l onload.py first.py" loads first.py from the command
-   line, as a project, and writes the state to cli.json.
+   line, as a project, checks that the afterProjectLoad callback ran (an
+   init.py in the PyPlug directory defines it, since onload.py runs after the
+   callback), and writes the state to cli.json.
 
 The three states must be the same.
 
