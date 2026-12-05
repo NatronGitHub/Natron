@@ -378,23 +378,27 @@ public:
             }
         }
 
+        // The static value. A knob without a holder is the one of a serialization that was loaded and is saved again
+        // (PlaceholderNode): the value of the file, not the value of its animation at the time 0, which getValue()
+        // returns for such a knob, whatever the current frame of the timeline.
+        const bool loadedValue = !_knob->getHolder();
         if (isInt && !isChoice) {
-            int v = isInt->getValue(_dimension);
+            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValue(_dimension);
             int defV = isInt->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isBool && !isPage && !isGrp && !isSep && !btn) {
-            bool v = isBool->getValue(_dimension);
+            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValue(_dimension);
             bool defV = isBool->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isDouble && !isParametric) {
-            double v = isDouble->getValue(_dimension);
+            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValue(_dimension);
             double defV = isDouble->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isChoice) {
-            int v = isChoice->getValue(_dimension);
+            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValue(_dimension);
             int defV = isChoice->getDefaultValue(_dimension);
             std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
             std::string label;
@@ -406,12 +410,12 @@ public:
         } else if (isBytes) {
             // raw bytes: XML text can't hold them (NUL bytes, invalid UTF-8). Saved as the value of a String knob
             // (see KnobSerialization::save()): the text of KnobBytes::encodeForSerialization().
-            std::string v = KnobBytes::encodeForSerialization( isBytes->getValue(_dimension) );
+            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValue(_dimension) );
             std::string defV = KnobBytes::encodeForSerialization( isBytes->getDefaultValue(_dimension) );
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = isString->getValue(_dimension);
+            std::string v = loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension);
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
