@@ -31,7 +31,6 @@
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
-#include <QTextStream>
 #include <QGridLayout>
 #include <QTextEdit>
 CLANG_DIAG_ON(deprecated)
@@ -437,8 +436,14 @@ ExportGroupTemplateDialog::onOkClicked()
         return;
     }
 
-    QTextStream ts(&file);
-    ts << content;
+    // in UTF-8, as the script says (# -*- coding: utf-8 -*-) and as the projects are saved, whatever the locale:
+    // a QTextStream writes the locale encoding on Qt 5 (on Windows, the ANSI code page)
+    const QByteArray utf8 = content.toUtf8();
+    if ( file.write(utf8) != utf8.size() ) {
+        Dialogs::errorDialog( tr("Error").toStdString(), QString(tr("Cannot write ") + filePath).toStdString() );
+
+        return;
+    }
 
     accept();
 } // ExportGroupTemplateDialog::onOkClicked

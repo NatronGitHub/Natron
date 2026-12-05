@@ -1,7 +1,8 @@
 # Script Editor (#2316, https://github.com/NatronGitHub/Natron/issues/2316): typing a script and running it with
 # Ctrl+Return or the Execute button, its output and its errors in the output area, running only the selected
 # text, the history of the scripts (Ctrl+[ and Ctrl+]), clearing the output, and saving, loading and sourcing a
-# script file through the file dialog. It also guards a crash at exit once a script had run in the Script Editor
+# script file through the file dialog, in UTF-8 whatever the encoding of the locale (#2269: with Qt 5, Latin-1 here,
+# as the ANSI code page of Windows), without a leading byte order mark. It also guards a crash at exit once a script had run in the Script Editor
 # (its history, deleted with it, called it back).
 import os
 import shutil
@@ -155,5 +156,35 @@ try:
     NatronGuiTest.setDialogAnswers([file_dialog_answer(script)])
     click(button("Open and execute a script"))
     check(out.toPlainText().count("from the file") >= 2, "Source did not run the script: %r" % out.toPlainText())
+    # Save and Open in UTF-8, with Qt 5 under a Latin-1 locale too (a QTextStream used the locale's encoding)
+    if hasattr(QtCore, "QTextCodec"):  # Qt 5
+        QtCore.QTextCodec.setCodecForLocale(QtCore.QTextCodec.codecForName(b"ISO-8859-1"))
+    text = "# Vid\u00e9os \u00e0 traiter\nx = 1"
+    utf8 = os.path.join(root, "utf8.py")
+    inp.setPlainText(text)
+    NatronGuiTest.setDialogAnswers([file_dialog_answer(utf8)])
+    button("Save the current script").click()
+    wait_idle()
+    with open(utf8, "rb") as f:
+        saved = f.read()
+    check(saved.replace(b"\r\n", b"\n") == text.encode("utf-8"), "the script was not saved in UTF-8: %r" % saved)
+    inp.setPlainText("x = 1")
+    NatronGuiTest.setDialogAnswers([file_dialog_answer(utf8)])
+    button("Open a script without executing it").click()
+    wait_idle()
+    check(inp.toPlainText() == text, "Open of a UTF-8 script: the input is %r" % inp.toPlainText())
+    # A UTF-8 byte order mark (Windows Notepad writes one) is not part of the script: Python would refuse it
+    bom = os.path.join(root, "bom.py")
+    with open(bom, "wb") as f:
+        f.write(b"\xef\xbb\xbf" + "print('from the BOM file \u00e9')".encode("utf-8"))
+    inp.setPlainText("x = 1")
+    NatronGuiTest.setDialogAnswers([file_dialog_answer(bom)])
+    button("Open a script without executing it").click()
+    wait_idle()
+    check(inp.toPlainText() == "print('from the BOM file \u00e9')", "Open of a script with a BOM: %r" % inp.toPlainText())
+    out.clear()
+    NatronGuiTest.setDialogAnswers([file_dialog_answer(bom)])
+    click(button("Open and execute a script"))
+    check("from the BOM file \u00e9" in out.toPlainText(), "Source of a script with a BOM: %r" % out.toPlainText())
 finally:
     shutil.rmtree(root, ignore_errors=True)
