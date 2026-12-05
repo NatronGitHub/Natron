@@ -37,12 +37,18 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QByteArray>
+#include <QtCore/QFile>
+#include <QtCore/QString>
+#include <QtCore/QTemporaryDir>
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/Project.h"
 #include "Engine/RotoContext.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
@@ -105,8 +111,8 @@ protected:
     // null node if it cannot be made (a failure is recorded).
     NodePtr makeBackground(const std::vector<Box>& boxes)
     {
-        NodePtr constant = _nodes.create(PLUGINID_OFX_CONSTANT);
-        NodePtr rectangle = _nodes.create(kRectanglePluginID);
+        NodePtr constant = create(PLUGINID_OFX_CONSTANT);
+        NodePtr rectangle = create(kRectanglePluginID);
         if ( !constant || !rectangle || !rectangle->connectInput(constant, 0) ) {
             ADD_FAILURE() << "cannot make the background";
 
@@ -151,7 +157,7 @@ protected:
                                  double brushSize,
                                  const std::vector<Point>& points)
     {
-        _rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
         if ( !_rotoPaint || !_rotoPaint->connectInput(background, 0) || !_rotoPaint->getRotoContext() ) {
             ADD_FAILURE() << "cannot make the RotoPaint node";
 
@@ -182,8 +188,16 @@ protected:
         return stroke;
     }
 
+    // A node, destroyed at the end of the test unless _nodesInProjectFile (a test that loads a project, which
+    // destroys them)
+    NodePtr create(const char* pluginID)
+    {
+        return _nodesInProjectFile ? NatronTest::createNode(pluginID) : _nodes.create(pluginID);
+    }
+
     NatronTest::ProjectResetScope _projectReset;
     NatronTest::NodeScope _nodes;
+    bool _nodesInProjectFile = false;
     NodePtr _rotoPaint;
     bool _hasPlugins = false;
 };
@@ -296,4 +310,58 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
     timeOffsetMode->setValue(1);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 0.), 54, 55), 1e-6);
+}
+
+// #2416: Natron 2.5 and earlier cloned frame t - offset for a Relative offset. A project they saved keeps its render:
+// its offset is negated when it is loaded. Here a Relative offset of -1, saved as a text project, then loaded as saved by
+// Natron 2.6 (frame 2 clones frame 1, dark), and as saved by 2.5 (+1: frame 2 clones frame 3, the Rectangle of frame
+// 2, bright).
+TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
+{
+    if (!_hasPlugins) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getTimeOffsetKnob()->setValue(-1);
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("clone.ntp"), 0, eProjectFileFormatText) );
+    QByteArray text;
+    {
+        QFile saved( dir + QString::fromUtf8("clone.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        text = saved.readAll();
+    }
+    const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
+    ASSERT_TRUE( text.contains(version) );
+    stroke.reset();
+    background.reset();
+    _rotoPaint.reset();
+
+    for (int minor : { 6, 5 }) {
+        SCOPED_TRACE(minor);
+        const QString name = QString::fromUtf8("clone-2.%1.ntp").arg(minor);
+        {
+            QFile out(dir + name);
+            ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
+            QByteArray copy = text;
+            copy.replace( version, QByteArray("<VersionMinor>") + QByteArray::number(minor) + "</VersionMinor>" );
+            ASSERT_EQ( copy.size(), out.write(copy) );
+        }
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+        ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+        RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_EQ( (minor == 5) ? 1 : -1, loaded->getTimeOffsetKnob()->getValue() );
+        EXPECT_NEAR( (minor == 5) ? kBright : kDark, redAt(renderAt(rotoPaint, 2.), 54, 55), 1e-6 );
+    }
 }
