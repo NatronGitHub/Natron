@@ -68,6 +68,10 @@
 #define kMergeOFXParamInvertMask "maskInvert"
 #define kConstantOFXParamColor "color"
 #define kBlurCImgParamSize "size"
+#define kBlurCImgParamBoundary "boundary"
+#define kBlurCImgParamBoundaryOptionDirichlet "black"
+#define kBlurCImgParamBoundaryOptionNeumann "nearest"
+#define kBlurCImgParamExpandRoD "expandRoD"
 #define kTimeOffsetParamOffset "timeOffset"
 #define kFrameHoldParamFirstFrame "firstFrame"
 
@@ -335,6 +339,25 @@ copyOperatorToMerge(KnobChoice& compOperator,
     }
 }
 
+// The Blur node of a Blur stroke extends the image beyond its edges with its edge pixels, as the reference host extends
+// every image, so that a strong blur near an edge of the image doesn't fade to transparent black (#2420): its Border
+// Conditions are Nearest, and Expand RoD is off (the image it blurs ends at its RoD, where the border conditions
+// apply). With the Natron 2.5 brush, the defaults of the Blur plug-in: Black, and Expand RoD on.
+static void
+setBlurBoundary(Node& blurNode,
+                bool natron25Brush)
+{
+    KnobChoicePtr boundary = std::dynamic_pointer_cast<KnobChoice>( blurNode.getKnobByName(kBlurCImgParamBoundary) );
+    KnobBoolPtr expandRoD = std::dynamic_pointer_cast<KnobBool>( blurNode.getKnobByName(kBlurCImgParamExpandRoD) );
+
+    if (boundary) {
+        boundary->setValueFromID(natron25Brush ? kBlurCImgParamBoundaryOptionDirichlet : kBlurCImgParamBoundaryOptionNeumann, 0);
+    }
+    if (expandRoD) {
+        expandRoD->setValue(natron25Brush);
+    }
+}
+
 QString
 RotoDrawableItem::internalNodeNamePrefix() const
 {
@@ -544,6 +567,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
             if (isDbl) {
                 isDbl->setValues(strength, strength, ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
             }
+            setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
         } else if (type == eRotoStrokeTypeSharpen) {
             //todo
         } else if (type == eRotoStrokeTypeSmear) {
@@ -841,6 +865,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             //others don't have a control
             break;
         }
+    } else if ( (knob == _imp->natron25Brush) && (type == eRotoStrokeTypeBlur) && _imp->effectNode ) {
+        setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     } else if ( (knob == _imp->timeOffset) && _imp->timeOffsetNode ) {
         copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if ( (knob == _imp->timeOffsetMode) && _imp->timeOffsetNode ) {
@@ -1393,6 +1419,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         if (isDbl) {
             isDbl->clone( _imp->effectStrength.get() );
         }
+        setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     }
 } // RotoDrawableItem::load
 
