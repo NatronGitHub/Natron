@@ -42,7 +42,11 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Project.h"
 #include "Global/PythonUtils.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -416,4 +420,29 @@ TEST_F(PythonScriptTest, LoadPythonScriptExceptionIsAnError)
         "while " + std::string("r'") + dir.path().toStdString() + "' in sys.path:\n"
         "    sys.path.remove(r'" + dir.path().toStdString() + "')\n";
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(cleanup, &err, 0) ) << err;
+}
+
+// A project whose afterProjectLoad callback names a function that the session doesn't define: the warning says so.
+// It said "getFunctionArguments(): interpretPythonScript(import inspect ...) failed!" (#2272).
+TEST(PythonCallback, UndefinedCallbackIsNamed)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE( dir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // also when an ASSERT fails; destroyed before dir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( project->getKnobByName("afterProjectLoad") );
+    ASSERT_TRUE( bool(callback) );
+    callback->setValue("natronTestNoSuchCallback");
+    callback.reset();
+    const QString path = dir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( path, QString::fromUtf8("UndefinedCallback.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    testing::internal::CaptureStdout();
+    const bool loaded = project->loadProject( path, QString::fromUtf8("UndefinedCallback.ntp") );
+    const std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_TRUE(loaded) << output;
+    EXPECT_NE( std::string::npos, output.find("Failed to get signature of onProjectLoaded callback: the natronTestNoSuchCallback callback is not defined") )
+        << output;
 }
