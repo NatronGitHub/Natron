@@ -22,7 +22,8 @@
 // - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
 //   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
-//   of the reference host's renders of the same scenes; strokes of Natron 2.5 projects keep the Natron 2.5 brush.
+//   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
+//   strokes of Natron 2.5 projects keep the Natron 2.5 brush.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -91,6 +92,20 @@ redAt(const ImagePtr& image,
     return reinterpret_cast<const float*>( access.pixelAt(x, y) )[0];
 }
 
+// The alpha of an image at pixel (x, y), -1 outside its bounds or without image
+double
+alphaAt(const ImagePtr& image,
+        int x,
+        int y)
+{
+    if ( !image || !image->getBounds().contains(x, y) || (image->getComponentsCount() != 4) ) {
+        return -1.;
+    }
+    Image::ReadAccess access = image->getReadRights();
+
+    return reinterpret_cast<const float*>( access.pixelAt(x, y) )[3];
+}
+
 // A rectangle (x1, y1, x2, y2) at a frame
 struct Box
 {
@@ -138,6 +153,12 @@ protected:
         color->setValue(1., ViewSpec::all(), 3);
         color1->setValue(1., ViewSpec::all(), 3);
         softness->setValue(0.);
+        // the RoD of the Constant, without the transparent border that the Rectangle adds around itself (the reference
+        // host's has none): a blur that extends the image beyond its edges would spread it
+        KnobBoolPtr expandRoD = std::dynamic_pointer_cast<KnobBool>( rectangle->getKnobByName("expandRoD") );
+        if (expandRoD) {
+            expandRoD->setValue(false);
+        }
         for (const Box& box : boxes) {
             if (boxes.size() == 1) {
                 bottomLeft->setValues(box.x1, box.y1, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
@@ -504,6 +525,34 @@ TEST_F(RotoPaintStrokeRenderTest, VisiblePortionAlongTheLength)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 29, 50), 1e-6) << "the Natron 2.5 brush";
+}
+
+// #2420: a strong Blur stroke (size 20, effect 20) along the edge between the dark and the bright regions, from y = 20
+// to y = 80 (the TestRotoParity case rp_blur_strong). Its Blur node took the image as black beyond its edges (its
+// default Border Conditions), so near the bottom of the image, at the end of the stroke, the blur faded to transparent
+// black (alpha 0.93 at y = 12); the image is extended beyond its edges, as the reference host does: alpha 1 and the
+// blurred edge (0.5 at x = 50).
+TEST_F(RotoPaintStrokeRenderTest, StrongBlurNearTheEdgeOfTheImage)
+{
+    if ( !_hasPlugins || !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG }, "openfx-misc") ) {
+        GTEST_SKIP() << "the openfx-misc plug-ins (CImg included) are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeBlur, 20., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushEffectKnob()->setValue(20.);
+    KnobChoicePtr boundary = std::dynamic_pointer_cast<KnobChoice>( stroke->getEffectNode()->getKnobByName("boundary") );
+    ASSERT_TRUE( bool(boundary) );
+    EXPECT_EQ( std::string("nearest"), boundary->getActiveEntry().id );
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    for (int y : { 12, 14, 20, 50 }) {
+        EXPECT_NEAR(1., alphaAt(image, 50, y), 1e-4) << "y = " << y;
+        EXPECT_NEAR(0.5, redAt(image, 50, y), 0.02) << "y = " << y; // the reference host's render: 0.500
+    }
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 50, 12), 0.95) << "the Natron 2.5 brush";
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of

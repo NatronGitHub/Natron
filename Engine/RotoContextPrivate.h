@@ -197,8 +197,9 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushNatron25ParamLabel "Natron 2.5 brush"
 #define kRotoBrushNatron25ParamHint \
     "Paints the selected stroke(s) as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits and hard " \
-    "dabs without antialiasing, dabs closer together where the pressure makes them smaller, and the visible " \
-    "portion counted in the points evaluated along the stroke.\n" \
+    "dabs without antialiasing, dabs closer together where the pressure makes them smaller, the visible portion " \
+    "counted in the points evaluated along the stroke, and a Blur stroke that fades to black near the edges of " \
+    "the image.\n" \
     "Projects saved by Natron 2.5 and earlier open with it checked, so that their strokes render as they did; new " \
     "strokes (also those made by Python scripts) have it unchecked."
 
