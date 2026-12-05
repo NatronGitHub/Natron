@@ -73,6 +73,7 @@ set(Tests_SOURCES
     OfxChoiceOrder_Test.cpp
     OfxContexts_Test.cpp
     OfxCPURenderSupport_Test.cpp
+    OfxClipComponents_Test.cpp
     OfxClipComponentsView_Test.cpp
     OfxClipDepth_Test.cpp
     OfxClipGetImage_Test.cpp
