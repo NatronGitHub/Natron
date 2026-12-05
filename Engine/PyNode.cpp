@@ -48,13 +48,30 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The user parameters of a deleted node can't be created or removed (see raiseIfNodeDeleted())
+// The functions of an Effect whose node was destroyed (freed, e.g. by Effect.destroy() outside an undo group) or
+// deleted (kept for undo) raise RuntimeError (see raiseIfNodeDeleted()). identity: getScriptName(), getLabel() and
+// getPluginID(), which still answer for a deleted node.
 static bool
-raiseIfHolderDeleted(KnobHolder* holder)
+raiseIfEffectDeleted(const Effect* effect,
+                     bool identity = false)
 {
-    EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+    const NodePtr node = effect->getInternalNode();
 
-    return effect && raiseIfNodeDeleted( effect->getNode().get() );
+    if (identity && node) {
+        return false;
+    }
+
+    return raiseIfNodeDeleted(node.get(), true);
+}
+
+// The user parameters of a destroyed or deleted node can't be created or removed. The holder of an Effect is the
+// EffectInstance of its node, freed with it: only the Effect's weak pointer to the node can tell.
+static bool
+raiseIfHolderDeleted(const UserParamHolder* holder)
+{
+    const Effect* effect = dynamic_cast<const Effect*>(holder);
+
+    return effect && raiseIfEffectDeleted(effect);
 }
 
 ImageLayer::ImageLayer(const QString& layerName,
@@ -276,7 +293,7 @@ hashEffect(const Effect* effect)
 bool
 Effect::isReaderNode()
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr n = getInternalNode();
@@ -291,7 +308,7 @@ Effect::isReaderNode()
 bool
 Effect::isWriterNode()
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr n = getInternalNode();
@@ -306,7 +323,7 @@ Effect::isWriterNode()
 bool
 Effect::isOutputNode()
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr n = getInternalNode();
@@ -338,7 +355,7 @@ Effect::destroy(bool autoReconnect)
 int
 Effect::getMaxInputCount() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     return getInternalNode()->getNInputs();
@@ -348,7 +365,7 @@ bool
 Effect::canConnectInput(int inputNumber,
                         const Effect* node) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     if (!node) {
@@ -373,10 +390,10 @@ bool
 Effect::connectInput(int inputNumber,
                      const Effect* input)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
-    if ( input && raiseIfNodeDeleted( input->getInternalNode().get() ) ) {
+    if ( input && raiseIfEffectDeleted(input) ) {
         return false;
     }
     if ( canConnectInput(inputNumber, input) ) {
@@ -391,7 +408,7 @@ Effect::connectInput(int inputNumber,
 void
 Effect::disconnectInput(int inputNumber)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     recordInputsForUndoGroup();
@@ -412,7 +429,7 @@ Effect::recordInputsForUndoGroup()
 Effect*
 Effect::getInput(int inputNumber) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode()->getRealInput(inputNumber);
@@ -427,7 +444,7 @@ Effect::getInput(int inputNumber) const
 Effect*
 Effect::getInput(const QString& inputLabel) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -451,7 +468,7 @@ Effect::getInput(const QString& inputLabel) const
 std::list<Effect*>
 Effect::getOutputs() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     std::list<Effect*> ret;
@@ -477,7 +494,7 @@ Effect::getOutputs() const
 Group*
 Effect::getContainerGroup() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -501,11 +518,10 @@ Effect::getContainerGroup() const
 bool
 Effect::setCloneOf(const Effect* original)
 {
-    NodePtr node = getInternalNode();
-
-    if (!node) {
-        return false;
+    if ( raiseIfEffectDeleted(this) || ( original && raiseIfEffectDeleted(original) ) ) {
+        return {};
     }
+    NodePtr node = getInternalNode();
     EffectInstancePtr effect = node->getEffectInstance();
     if (!original) {
         effect->unslaveAllKnobs();
@@ -554,8 +570,10 @@ Effect::setCloneOf(const Effect* original)
 Effect*
 Effect::getCloneOf() const
 {
-    NodePtr node = getInternalNode();
-    NodePtr original = node ? node->getMasterNode() : NodePtr();
+    if ( raiseIfEffectDeleted(this) ) {
+        return {};
+    }
+    NodePtr original = getInternalNode()->getMasterNode();
 
     return original ? new Effect(original) : NULL;
 }
@@ -563,13 +581,17 @@ Effect::getCloneOf() const
 QString
 Effect::getScriptName() const
 {
+    if ( raiseIfEffectDeleted(this, true) ) {
+        return {};
+    }
+
     return QString::fromUtf8( getInternalNode()->getScriptName_mt_safe().c_str() );
 }
 
 bool
 Effect::setScriptName(const QString& scriptName)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     try {
@@ -584,13 +606,17 @@ Effect::setScriptName(const QString& scriptName)
 QString
 Effect::getLabel() const
 {
+    if ( raiseIfEffectDeleted(this, true) ) {
+        return {};
+    }
+
     return QString::fromUtf8( getInternalNode()->getLabel_mt_safe().c_str() );
 }
 
 void
 Effect::setLabel(const QString& name)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     return getInternalNode()->setLabel( name.toStdString() );
@@ -599,7 +625,7 @@ Effect::setLabel(const QString& name)
 QString
 Effect::getInputLabel(int inputNumber)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     try {
@@ -614,6 +640,10 @@ Effect::getInputLabel(int inputNumber)
 QString
 Effect::getPluginID() const
 {
+    if ( raiseIfEffectDeleted(this, true) ) {
+        return {};
+    }
+
     return QString::fromUtf8( getInternalNode()->getPluginID().c_str() );
 }
 
@@ -699,7 +729,7 @@ Effect::createParamWrapperForKnob(const KnobIPtr& knob)
 std::list<Param*>
 Effect::getParams() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     std::list<Param*> ret;
@@ -718,7 +748,7 @@ Effect::getParams() const
 Param*
 Effect::getParam(const QString& name) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -756,7 +786,7 @@ Effect::getParam(const QString& name) const
 int
 Effect::getCurrentTime() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     return getInternalNode()->getEffectInstance()->getCurrentTime();
@@ -766,7 +796,7 @@ void
 Effect::setPosition(double x,
                     double y)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->setPosition(x, y);
@@ -776,7 +806,7 @@ void
 Effect::getPosition(double* x,
                     double* y) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->getPosition(x, y);
@@ -786,7 +816,7 @@ void
 Effect::setSize(double w,
                 double h)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->setSize(w, h);
@@ -796,7 +826,7 @@ void
 Effect::getSize(double* w,
                 double* h) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->getSize(w, h);
@@ -807,7 +837,7 @@ Effect::getColor(double* r,
                  double *g,
                  double* b) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     bool hasColor = getInternalNode()->getColor(r, g, b);
@@ -819,7 +849,7 @@ Effect::setColor(double r,
                  double g,
                  double b)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->setColor(r, g, b);
@@ -828,7 +858,7 @@ Effect::setColor(double r,
 bool
 Effect::isNodeSelected() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     return getInternalNode()->isUserSelected();
@@ -837,7 +867,7 @@ Effect::isNodeSelected() const
 void
 Effect::beginChanges()
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->getEffectInstance()->beginChanges();
@@ -847,7 +877,7 @@ Effect::beginChanges()
 void
 Effect::endChanges()
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     getInternalNode()->getEffectInstance()->endChanges();
@@ -858,7 +888,7 @@ IntParam*
 UserParamHolder::createIntParam(const QString& name,
                                 const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 1);
@@ -879,7 +909,7 @@ Int2DParam*
 UserParamHolder::createInt2DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 2);
@@ -900,7 +930,7 @@ Int3DParam*
 UserParamHolder::createInt3DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 3);
@@ -921,7 +951,7 @@ DoubleParam*
 UserParamHolder::createDoubleParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 1);
@@ -942,7 +972,7 @@ Double2DParam*
 UserParamHolder::createDouble2DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 2);
@@ -963,7 +993,7 @@ Double3DParam*
 UserParamHolder::createDouble3DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 3);
@@ -984,7 +1014,7 @@ BooleanParam*
 UserParamHolder::createBooleanParam(const QString& name,
                                     const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobBoolPtr knob = _holder->createBoolKnob( name.toStdString(), label.toStdString() );
@@ -1006,7 +1036,7 @@ UserParamHolder::createChoiceParam(const QString& name,
                                    const QString& label,
                                    int dimension)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     if ( (dimension < 1) || (dimension > 2) ) {
@@ -1033,7 +1063,7 @@ UserParamHolder::createColorParam(const QString& name,
                                   const QString& label,
                                   bool useAlpha)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobColorPtr knob = _holder->createColorKnob(name.toStdString(), label.toStdString(), useAlpha ? 4 : 3);
@@ -1054,7 +1084,7 @@ StringParam*
 UserParamHolder::createStringParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobStringPtr knob = _holder->createStringKnob( name.toStdString(), label.toStdString() );
@@ -1075,7 +1105,7 @@ FileParam*
 UserParamHolder::createFileParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobFilePtr knob = _holder->createFileKnob( name.toStdString(), label.toStdString() );
@@ -1096,7 +1126,7 @@ OutputFileParam*
 UserParamHolder::createOutputFileParam(const QString& name,
                                        const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobOutputFilePtr knob = _holder->createOuptutFileKnob( name.toStdString(), label.toStdString() );
@@ -1117,7 +1147,7 @@ PathParam*
 UserParamHolder::createPathParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobPathPtr knob = _holder->createPathKnob( name.toStdString(), label.toStdString() );
@@ -1138,7 +1168,7 @@ ButtonParam*
 UserParamHolder::createButtonParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobButtonPtr knob = _holder->createButtonKnob( name.toStdString(), label.toStdString() );
@@ -1159,7 +1189,7 @@ SeparatorParam*
 UserParamHolder::createSeparatorParam(const QString& name,
                                       const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobSeparatorPtr knob = _holder->createSeparatorKnob( name.toStdString(), label.toStdString() );
@@ -1180,7 +1210,7 @@ GroupParam*
 UserParamHolder::createGroupParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobGroupPtr knob = _holder->createGroupKnob( name.toStdString(), label.toStdString() );
@@ -1201,7 +1231,7 @@ PageParam*
 UserParamHolder::createPageParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     if (!_holder) {
@@ -1222,7 +1252,7 @@ UserParamHolder::createParametricParam(const QString& name,
                                        const QString& label,
                                        int nbCurves)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     KnobParametricPtr knob = _holder->createParametricKnob(name.toStdString(), label.toStdString(), nbCurves);
@@ -1242,7 +1272,7 @@ UserParamHolder::createParametricParam(const QString& name,
 bool
 UserParamHolder::removeParam(Param* param)
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return {};
     }
     if (!param) {
@@ -1263,7 +1293,7 @@ UserParamHolder::removeParam(Param* param)
 PageParam*
 Effect::getUserPageParam() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     KnobPagePtr page = getInternalNode()->getEffectInstance()->getOrCreateUserPageKnob();
@@ -1276,7 +1306,7 @@ Effect::getUserPageParam() const
 void
 UserParamHolder::refreshUserParamsGUI()
 {
-    if ( raiseIfHolderDeleted(_holder) ) {
+    if ( raiseIfHolderDeleted(this) ) {
         return;
     }
     _holder->recreateUserKnobs(false);
@@ -1286,7 +1316,7 @@ UserParamHolder::refreshUserParamsGUI()
 Roto*
 Effect::getRotoContext() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     RotoContextPtr roto = getInternalNode()->getRotoContext();
@@ -1301,7 +1331,7 @@ Effect::getRotoContext() const
 Tracker*
 Effect::getTrackerContext() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     TrackerContextPtr t = getInternalNode()->getTrackerContext();
@@ -1317,7 +1347,7 @@ RectD
 Effect::getRegionOfDefinition(double time,
                               int view) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     RectD rod;
@@ -1338,7 +1368,7 @@ Effect::getRegionOfDefinition(double time,
 void
 Effect::setSubGraphEditable(bool editable)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     if ( !getInternalNode() ) {
@@ -1354,7 +1384,7 @@ bool
 Effect::addUserPlane(const QString& planeName,
                      const QStringList& channels)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     if ( planeName.isEmpty() ||
@@ -1378,7 +1408,7 @@ Effect::addUserPlane(const QString& planeName,
 std::list<ImageLayer>
 Effect::getAvailableLayers(int inputNb) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     if ( !getInternalNode() ) {
@@ -1393,7 +1423,7 @@ Effect::getAvailableLayers(int inputNb,
                            double time,
                            int view) const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     std::list<ImageLayer> ret;
@@ -1415,7 +1445,7 @@ Effect::getAvailableLayers(int inputNb,
 std::pair<double, double>
 Effect::getFrameRange() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1433,7 +1463,7 @@ Effect::getFrameRange() const
 RectI
 Effect::getOutputFormat() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1448,7 +1478,7 @@ Effect::getOutputFormat() const
 double
 Effect::getFrameRate() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1463,7 +1493,7 @@ Effect::getFrameRate() const
 double
 Effect::getPixelAspectRatio() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1478,7 +1508,7 @@ Effect::getPixelAspectRatio() const
 ImageBitDepthEnum
 Effect::getBitDepth() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1493,7 +1523,7 @@ Effect::getBitDepth() const
 ImagePremultiplicationEnum
 Effect::getPremult() const
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
     NodePtr node = getInternalNode();
@@ -1508,7 +1538,7 @@ Effect::getPremult() const
 void
 Effect::setPagesOrder(const QStringList& pages)
 {
-    if ( raiseIfNodeDeleted( getInternalNode().get() ) ) {
+    if ( raiseIfEffectDeleted(this) ) {
         return;
     }
     if ( !getInternalNode() ) {

@@ -66,11 +66,12 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// A deleted node (kept for undo) can't be selected or rendered, nor a deleted Group used (see raiseIfNodeDeleted())
+// A destroyed or deleted (kept for undo) node can't be selected or rendered, nor such a Group used (see
+// raiseIfNodeDeleted())
 static bool
 raiseIfEffectDeleted(const Effect* effect)
 {
-    return effect && raiseIfNodeDeleted( effect->getInternalNode().get() );
+    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
 }
 
 static bool

@@ -1152,6 +1152,9 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getOutputs()const">
             <inject-code class="target" position="beginning">

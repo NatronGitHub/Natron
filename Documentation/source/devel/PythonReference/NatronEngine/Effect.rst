@@ -241,8 +241,10 @@ their input to the input of this node instead.
 
 The node is removed before this function returns: :func:`getNode()<NatronEngine.Group.getNode>`
 no longer finds it, and its script name is free for a new node. The memory of the node may be
-freed later, e.g. when it is destroyed from a node callback or while it is rendering. Its
-:doc:`parameters<Param>` raise :class:`RuntimeError` once it is freed.
+freed later, e.g. when it is destroyed from a node callback or while it is rendering. Once it
+is freed (usually when *destroy()* returns, outside an undo group), every function of the
+Effect raises :class:`RuntimeError` ("The node was destroyed"), *getScriptName()* included, and so do its
+:doc:`parameters<Param>`; *destroy()* does nothing, and ``==`` and the hash still work.
 
 In an undo group, the node is deleted but kept for undo: see above for what its functions do until then. Calling
 *destroy()* on a deleted node does nothing.

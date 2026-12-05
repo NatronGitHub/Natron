@@ -3204,6 +3204,12 @@ AppManager::setBackgroundRenderFailed()
     _imp->backgroundRenderFailed = true;
 }
 
+void
+AppManager::setInterpreterScriptFailed()
+{
+    _imp->interpreterScriptFailed = true;
+}
+
 int
 AppManager::exitStatus() const
 {
@@ -3214,8 +3220,9 @@ AppManager::exitStatus() const
         return code;
     }
 
-    // A farm manager reads the exit status: a render that failed must not report a success.
-    return _imp->backgroundRenderFailed ? 1 : 0;
+    // A farm manager reads the exit status: a render that failed must not report a success, nor a -t script that
+    // failed (#2371).
+    return (_imp->backgroundRenderFailed || _imp->interpreterScriptFailed) ? 1 : 0;
 }
 
 bool

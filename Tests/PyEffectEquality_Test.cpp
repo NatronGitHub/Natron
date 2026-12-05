@@ -155,3 +155,107 @@ TEST(PyEffect, DestroyedNode)
     EXPECT_TRUE(ok) << script << err;
     EXPECT_EQ(std::string(), err) << script;
 }
+
+// Every function of an Effect whose node destroy() freed (NatronRenderer and these tests have no undo, which would
+// keep it) raises RuntimeError("The node was destroyed"): getScriptName() read the null node, the create*Param()
+// functions passed the freed EffectInstance to the deleted-node check, and most others read the null node after the
+// check, which only caught a deleted node (#2371). destroy() still does nothing, and == still works.
+TEST(PyEffect, DestroyedNodeRaises)
+{
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    const std::string app_ = app->getAppIDString();
+    const std::string script =
+        "dead = " + app_ + ".createNode('fr.inria.built-in.Group')\n"
+        "other = " + app_ + ".createNode('fr.inria.built-in.Dot')\n"
+        "dead.destroy()\n"
+        "calls = {\n"
+        "    'isReaderNode': lambda: dead.isReaderNode(),\n"
+        "    'isWriterNode': lambda: dead.isWriterNode(),\n"
+        "    'isOutputNode': lambda: dead.isOutputNode(),\n"
+        "    'getMaxInputCount': lambda: dead.getMaxInputCount(),\n"
+        "    'canConnectInput': lambda: dead.canConnectInput(0, other),\n"
+        "    'connectInput': lambda: dead.connectInput(0, other),\n"
+        "    'connectInput(dead)': lambda: other.connectInput(0, dead),\n"
+        "    'disconnectInput': lambda: dead.disconnectInput(0),\n"
+        "    'getInput': lambda: dead.getInput(0),\n"
+        "    'getInput(label)': lambda: dead.getInput('Source'),\n"
+        "    'getOutputs': lambda: dead.getOutputs(),\n"
+        "    'getContainerGroup': lambda: dead.getContainerGroup(),\n"
+        "    'setCloneOf': lambda: dead.setCloneOf(other),\n"
+        "    'setCloneOf(dead)': lambda: other.setCloneOf(dead),\n"
+        "    'getCloneOf': lambda: dead.getCloneOf(),\n"
+        "    'getScriptName': lambda: dead.getScriptName(),\n"
+        "    'setScriptName': lambda: dead.setScriptName('natronTestDead'),\n"
+        "    'getLabel': lambda: dead.getLabel(),\n"
+        "    'setLabel': lambda: dead.setLabel('Dead'),\n"
+        "    'getInputLabel': lambda: dead.getInputLabel(0),\n"
+        "    'getPluginID': lambda: dead.getPluginID(),\n"
+        "    'getParams': lambda: dead.getParams(),\n"
+        "    'getParam': lambda: dead.getParam('onParamChanged'),\n"
+        "    'getCurrentTime': lambda: dead.getCurrentTime(),\n"
+        "    'setPosition': lambda: dead.setPosition(0, 0),\n"
+        "    'getPosition': lambda: dead.getPosition(),\n"
+        "    'setSize': lambda: dead.setSize(10, 10),\n"
+        "    'getSize': lambda: dead.getSize(),\n"
+        "    'getColor': lambda: dead.getColor(),\n"
+        "    'setColor': lambda: dead.setColor(1, 0, 0),\n"
+        "    'isNodeSelected': lambda: dead.isNodeSelected(),\n"
+        "    'beginChanges': lambda: dead.beginChanges(),\n"
+        "    'endChanges': lambda: dead.endChanges(),\n"
+        "    'getUserPageParam': lambda: dead.getUserPageParam(),\n"
+        "    'getRotoContext': lambda: dead.getRotoContext(),\n"
+        "    'getTrackerContext': lambda: dead.getTrackerContext(),\n"
+        "    'getRegionOfDefinition': lambda: dead.getRegionOfDefinition(0, 0),\n"
+        "    'setSubGraphEditable': lambda: dead.setSubGraphEditable(True),\n"
+        "    'addUserPlane': lambda: dead.addUserPlane('natronTestPlane', ['R']),\n"
+        "    'getAvailableLayers': lambda: dead.getAvailableLayers(-1),\n"
+        "    'getFrameRange': lambda: dead.getFrameRange(),\n"
+        "    'getOutputFormat': lambda: dead.getOutputFormat(),\n"
+        "    'getFrameRate': lambda: dead.getFrameRate(),\n"
+        "    'getPixelAspectRatio': lambda: dead.getPixelAspectRatio(),\n"
+        "    'getBitDepth': lambda: dead.getBitDepth(),\n"
+        "    'getPremult': lambda: dead.getPremult(),\n"
+        "    'setPagesOrder': lambda: dead.setPagesOrder([]),\n"
+        "    'createIntParam': lambda: dead.createIntParam('natronTestI', 'I'),\n"
+        "    'createInt2DParam': lambda: dead.createInt2DParam('natronTestI2', 'I'),\n"
+        "    'createInt3DParam': lambda: dead.createInt3DParam('natronTestI3', 'I'),\n"
+        "    'createDoubleParam': lambda: dead.createDoubleParam('natronTestD', 'D'),\n"
+        "    'createDouble2DParam': lambda: dead.createDouble2DParam('natronTestD2', 'D'),\n"
+        "    'createDouble3DParam': lambda: dead.createDouble3DParam('natronTestD3', 'D'),\n"
+        "    'createBooleanParam': lambda: dead.createBooleanParam('natronTestB', 'B'),\n"
+        "    'createChoiceParam': lambda: dead.createChoiceParam('natronTestC', 'C'),\n"
+        "    'createColorParam': lambda: dead.createColorParam('natronTestCol', 'C', False),\n"
+        "    'createStringParam': lambda: dead.createStringParam('natronTestS', 'S'),\n"
+        "    'createFileParam': lambda: dead.createFileParam('natronTestF', 'F'),\n"
+        "    'createOutputFileParam': lambda: dead.createOutputFileParam('natronTestO', 'O'),\n"
+        "    'createPathParam': lambda: dead.createPathParam('natronTestP', 'P'),\n"
+        "    'createButtonParam': lambda: dead.createButtonParam('natronTestBu', 'B'),\n"
+        "    'createSeparatorParam': lambda: dead.createSeparatorParam('natronTestSep', 'S'),\n"
+        "    'createGroupParam': lambda: dead.createGroupParam('natronTestG', 'G'),\n"
+        "    'createPageParam': lambda: dead.createPageParam('natronTestPage', 'P'),\n"
+        "    'createParametricParam': lambda: dead.createParametricParam('natronTestPa', 'P', 1),\n"
+        "    'removeParam': lambda: dead.removeParam(None),\n"
+        "    'refreshUserParamsGUI': lambda: dead.refreshUserParamsGUI(),\n"
+        "    'getNode': lambda: dead.getNode('Output1'),\n"
+        "    'getChildren': lambda: dead.getChildren(),\n"
+        "    'createNode(group)': lambda: " + app_ + ".createNode('fr.inria.built-in.Dot', -1, dead),\n"
+        "}\n"
+        "wrong = []\n"
+        "for name, call in sorted(calls.items()):\n"
+        "    try:\n"
+        "        call()\n"
+        "        wrong.append(name + ': no exception')\n"
+        "    except RuntimeError as e:\n"
+        "        if str(e) != 'The node was destroyed':\n"
+        "            wrong.append(name + ': ' + str(e))\n"
+        "assert not wrong, wrong\n"
+        "dead.destroy()\n"
+        "assert dead == dead and dead != other\n"
+        "other.destroy()\n"
+        "del dead, other, calls, wrong, name, call\n";
+    std::string err, output;
+    bool ok = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output);
+    EXPECT_TRUE(ok) << err;
+    EXPECT_EQ(std::string(), err);
+}
