@@ -29,6 +29,7 @@
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
 // - a negative feather distance, an inward feather (#2397);
 // - the circle of the ellipse tool of Python (#2415);
+// - an animated operator of shapes that would share one Merge node (#2406);
 // - the antialiased edge of a shape without feather (#2395).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
@@ -144,29 +145,32 @@ private:
     ImagePtr _image;
 };
 
-// The RoD of node at kTime, view 0 and the scale of mipmapLevel: a null rectangle if the action failed
+// The RoD of node at time (kTime by default), view 0 and the scale of mipmapLevel: a null rectangle if the action
+// failed
 RectD
 regionOfDefinition(const NodePtr& node,
-                   unsigned int mipmapLevel = 0)
+                   unsigned int mipmapLevel = 0,
+                   double time = kTime)
 {
     RectD rod;
     bool isProjectFormat = false;
-    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), kTime, RenderScale::fromMipmapLevel(mipmapLevel), ViewIdx(0), &rod, &isProjectFormat);
+    const StatusEnum stat = node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), time, RenderScale::fromMipmapLevel(mipmapLevel), ViewIdx(0), &rod, &isProjectFormat);
 
     return (stat == eStatusFailed) ? RectD() : rod;
 }
 
-// Renders the output of node over window (by default its RoD) at kTime, view 0 and the scale of mipmapLevel, as an
-// interactive render: a null image if the render failed.
+// Renders the output of node over window (by default its RoD) at time (kTime by default), view 0 and the scale of
+// mipmapLevel, as an interactive render: a null image if the render failed.
 ImagePtr
 renderFrame(const NodePtr& node,
             unsigned int mipmapLevel = 0,
-            const RectI& window = RectI())
+            const RectI& window = RectI(),
+            double time = kTime)
 {
     EffectInstancePtr effect = node->getEffectInstance();
     const ViewIdx view(0);
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
-    const RectD rod = regionOfDefinition(node, mipmapLevel);
+    const RectD rod = regionOfDefinition(node, mipmapLevel, time);
 
     if ( rod.isNull() ) {
         return ImagePtr();
@@ -174,7 +178,7 @@ renderFrame(const NodePtr& node,
     const RectI renderWindow = window.isNull() ? rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ) : window;
     RenderingFlagSetter flagIsRendering(node);
     AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
-    ParallelRenderArgsSetter frameRenderArgs( kTime, view,
+    ParallelRenderArgsSetter frameRenderArgs( time, view,
                                               true, // isRenderUserInteraction
                                               false, // isSequential
                                               abortInfo,
@@ -186,7 +190,7 @@ renderFrame(const NodePtr& node,
                                               false, // isDraft
                                               RenderStatsPtr() );
     FrameRequestMap request;
-    const StatusEnum stat = EffectInstance::computeRequestPass(kTime, view, mipmapLevel, rod, node, request);
+    const StatusEnum stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
     if (stat == eStatusFailed) {
         return ImagePtr();
     }
@@ -198,14 +202,14 @@ renderFrame(const NodePtr& node,
         effect->getMetadataComponents(-1, &plane, &pairedPlane);
         planes.push_back(plane);
     }
-    const EffectInstance::RenderRoIArgs renderArgs( kTime, scale, mipmapLevel, view,
+    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view,
                                                     true, // byPassCache
                                                     renderWindow, rod, planes,
                                                     effect->getBitDepth(-1),
                                                     false, // calledFromGetImage
                                                     effect.get(),
                                                     eStorageModeRAM, // returnStorage
-                                                    kTime ); // callerRenderTime
+                                                    time ); // callerRenderTime
     std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
     try {
         if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
@@ -1329,6 +1333,79 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
     EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
     project->resetProject();
+}
+
+// #2406: two shapes over the same operator share one Merge node; the operator of the second one is animated, over at
+// frame 1 and plus at frame 2 (neither is a blending mode). The operator of the shared Merge was the one of the last
+// tree rebuild, for every frame. With an animated operator, every shape has its own Merge, and the animated one gets
+// the keyframes of the operator: each frame renders with its operator, whatever the current frame (here frame 2 is
+// rendered while the timeline is at frame 1).
+TEST_F(RotoRenderTest, AnimatedOperatorOfShapesSharingAMerge)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    const RotoContextPtr context = roto->getRotoContext();
+    BezierPtr left = makePolygon(context, { {100., 200.}, {200., 200.}, {200., 100.}, {100., 100.} }, 0.);
+    BezierPtr right = makePolygon(context, { {300., 200.}, {400., 200.}, {400., 100.}, {300., 100.} }, 0.);
+    ASSERT_TRUE(left && right);
+    for (const BezierPtr& shape : { left, right }) {
+        shape->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        shape->setColor(kTime, 1., 1., 1.);
+    }
+    ASSERT_TRUE( context->isRotoPaintTreeConcatenatable() ) << "the shapes share a Merge";
+    KnobChoicePtr op = right->getOperatorKnob();
+    op->setValueAtTime(1., (int)eMergeOver, ViewSpec::all(), 0);
+    op->setValueAtTime(2., (int)eMergePlus, ViewSpec::all(), 0);
+    EXPECT_FALSE( context->isRotoPaintTreeConcatenatable() );
+
+    const RectI window(0, 0, 500, 500);
+    for (double time : { 1., 2. }) {
+        SCOPED_TRACE(time);
+        const Alpha image( renderFrame(roto, 0, window, time) );
+        // over: the white shape; plus: white plus the background
+        EXPECT_NEAR( (time == 1.) ? 1. : 1. + background[0], image.channelAt(350, 150, 0), 1e-5 ) << "the right shape";
+        EXPECT_NEAR(1., image.channelAt(150, 150, 0), 1e-5) << "the left shape";
+        EXPECT_NEAR(background[0], image.channelAt(250, 150, 0), 1e-6) << "between them";
+    }
+}
+
+// #2406: an operator animated from a non-blending one to a blending mode, or the reverse (over at frame 1, multiply at
+// frame 2, and the other way), keeps the operator of the current frame: the tree of the item depends on whether its
+// operator blends the colour inside it (rotoBlendsColor()). Giving its Merge the keyframes made frame 2 black outside
+// the shape (over then multiply), or the shape vanish (multiply then over). The image stays intact: the left shape,
+// the background between the shapes, and the right shape with the operator of frame 1, the current frame.
+TEST_F(RotoRenderTest, AnimatedOperatorAcrossBlendingModesKeepsTheCurrentOne)
+{
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    for (bool overFirst : { true, false }) {
+        SCOPED_TRACE(overFirst ? "over, then multiply" : "multiply, then over");
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        ASSERT_TRUE( bool(roto) );
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr left = makePolygon(context, { {100., 200.}, {200., 200.}, {200., 100.}, {100., 100.} }, 0.);
+        BezierPtr right = makePolygon(context, { {300., 200.}, {400., 200.}, {400., 100.}, {300., 100.} }, 0.);
+        ASSERT_TRUE(left && right);
+        for (const BezierPtr& shape : { left, right }) {
+            shape->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+            shape->setColor(kTime, 0.5, 0.5, 0.5);
+        }
+        KnobChoicePtr op = right->getOperatorKnob();
+        op->setValueAtTime(1., (int)(overFirst ? eMergeOver : eMergeMultiply), ViewSpec::all(), 0);
+        op->setValueAtTime(2., (int)(overFirst ? eMergeMultiply : eMergeOver), ViewSpec::all(), 0);
+        EXPECT_FALSE( right->isOperatorAnimatedPerFrame() );
+
+        const RectI window(0, 0, 500, 500);
+        // over: the grey 0.5; multiply: the background times 0.5
+        const double rightRed = overFirst ? 0.5 : background[0] * 0.5;
+        for (double time : { 1., 2. }) {
+            SCOPED_TRACE(time);
+            const Alpha image( renderFrame(roto, 0, window, time) );
+            EXPECT_NEAR(rightRed, image.channelAt(350, 150, 0), 1e-5) << "the right shape, with the operator of frame 1";
+            EXPECT_NEAR(0.5, image.channelAt(150, 150, 0), 1e-5) << "the left shape";
+            EXPECT_NEAR(background[0], image.channelAt(250, 150, 0), 1e-6) << "between them";
+        }
+    }
 }
 
 // #2395: a shape without feather is antialiased, as in the reference host: a square whose left and right sides are in
