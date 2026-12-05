@@ -865,7 +865,12 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
     gNodesSetUpCount.fetch_add(1, std::memory_order_relaxed);
 
     EffectInstancePtr liveInstance = node->getEffectInstance();
-    assert(liveInstance);
+    if (!liveInstance) {
+        // destroyed since the tree was read (Node::destroyNode() on another thread, e.g. while this frame waited for
+        // an OpenGL context): no render args, and the render no longer reaches it (its outputs were reconnected, or
+        // their renders fail)
+        return;
+    }
     const OpenGLFrameLease* glLease = _openGLLease.get();
     bool duringPaintStrokeCreation = _activeRotoPaintNode && node->isDuringPaintStrokeCreation();
     RenderSafetyEnum safety = node->getCurrentRenderThreadSafety();
