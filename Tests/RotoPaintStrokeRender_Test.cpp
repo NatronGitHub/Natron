@@ -18,7 +18,8 @@
 
 // What the paint strokes of a RotoPaint node render, on a background with a dark and a bright region (a Rectangle on a
 // Constant), as the RotoPaint scenes of Natron-Tests (TestRotoParity) measure them:
-// - a Smear stroke drags the colours under it along the stroke (#2396).
+// - a Smear stroke drags the colours under it along the stroke (#2396);
+// - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -94,9 +95,10 @@ class RotoPaintStrokeRenderTest
 protected:
     virtual void SetUp() OVERRIDE FINAL
     {
-        // Every stroke is rendered by OpenFX nodes (see RotoDrawableItem::createNodes()). Without them, the test is
-        // skipped: its body does not run.
-        _hasPlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT, kRectanglePluginID }, "openfx-misc");
+        // Every stroke is rendered by OpenFX nodes (see RotoDrawableItem::createNodes()), clones through Transform,
+        // TimeOffset and FrameHold. Without them, the test is skipped: its body does not run.
+        _hasPlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT, kRectanglePluginID,
+                                                   PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD }, "openfx-misc");
     }
 
     // A dark Constant with a bright Rectangle, at the given positions over time (a single one does not animate). A
@@ -255,4 +257,43 @@ TEST_F(RotoPaintStrokeRenderTest, LargeSmearOverManyPassesFinishes)
     const ImagePtr image = renderAt(_rotoPaint, 1.);
     ASSERT_TRUE( bool(image) );
     EXPECT_LT(redAt(image, 55, 50), kBright - 0.05);
+}
+
+// #2416: a Clone stroke at x = 50, from y = 20 to y = 80, over a Rectangle that moves between frames: at x = 50..80
+// on frames 0 and 2, at x = 10..40 on frame 1 (the TestRotoParity case clone_time_offset). The time offset of the
+// stroke was not given to its TimeOffset node (a double since TimeOffset 2: it was set only if it was an integer)
+// and, with TimeOffset 1, had the opposite sign; set before the Absolute mode, it was not given to the FrameHold node.
+// The stroke clones the frame at the offset from the current one (Relative), or the frame given (Absolute).
+TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
+{
+    if (!_hasPlugins) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    // without an offset, the stroke clones the current frame: the image does not change
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6);
+
+    KnobIntPtr timeOffset = stroke->getTimeOffsetKnob();
+    KnobChoicePtr timeOffsetMode = stroke->getTimeOffsetModeKnob();
+    ASSERT_TRUE(timeOffset && timeOffsetMode);
+    ASSERT_EQ(0, timeOffsetMode->getValue()); // Relative
+
+    // Relative, -1: frame 2 shows frame 1 under the stroke (dark at x = 50..58), and the Rectangle elsewhere
+    timeOffset->setValue(-1);
+    ImagePtr image = renderAt(_rotoPaint, 2.);
+    EXPECT_NEAR(kDark, redAt(image, 54, 55), 1e-6);
+    EXPECT_NEAR(kBright, redAt(image, 65, 55), 1e-6) << "outside the stroke, 16 px wide";
+
+    // Relative, +1: frame 1 shows frame 2 under the stroke
+    timeOffset->setValue(1);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6);
+
+    // Absolute, frame 1 (set before the mode): every frame shows frame 1 under the stroke
+    timeOffsetMode->setValue(1);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 0.), 54, 55), 1e-6);
 }
