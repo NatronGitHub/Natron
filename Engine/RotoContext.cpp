@@ -3501,12 +3501,8 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
     if (mipmapLevel != 0) {
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
-    // the spacing after a dab, from its size
-    const auto dabSpacing = [&](double pressure) {
-        pressure = std::max( 0., std::min(pressure, 1.) );
-
-        return std::max(pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel, 1.) * brushSpacing;
-    };
+    // the dabs are spaced by the size of the brush, whatever the pressure (#2421)
+    const double spacing = brushSizePixel * brushSpacing;
     BrushDab dab;
     const auto drawDab = [&](const Point& center, double pressure) {
         pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
@@ -3542,7 +3538,7 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
                 center.y = it->first.y * (1. - a) + next->first.y * a;
                 const double pressure = it->second * (1. - a) + next->second * a;
                 drawDab(center, pressure);
-                distToNext += dabSpacing(pressure);
+                distToNext += spacing;
             }
             // go to the next segment
             distToNext -= dist;
