@@ -2457,6 +2457,13 @@ KnobParametric::setNthControlPoint(ValueChangedReasonEnum reason,
         return eStatusFailed;
     }
 
+    // The control point keeps the derivatives: it becomes free, unless it is broken. A control point with automatic
+    // derivatives (smooth...) gets the ones computed from the control points (#2009).
+    KeyFrame k;
+    if ( _curves[dimension]->getKeyFrameWithIndex(newIdx, &k) && (k.getInterpolation() != eKeyframeTypeFree) &&
+         ( k.getInterpolation() != eKeyframeTypeBroken) ) {
+        _curves[dimension]->setKeyFrameInterpolation(eKeyframeTypeFree, newIdx);
+    }
     _curves[dimension]->setKeyFrameDerivatives(leftDerivative, rightDerivative, newIdx);
     Q_EMIT curveChanged(dimension);
     evaluateValueChange(0, getCurrentTime(), ViewSpec::all(), reason);

@@ -26,10 +26,12 @@
 #include "Curve.h"
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <cassert>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include "Engine/AppManager.h"
 
@@ -380,13 +382,7 @@ Curve::refreshAutomaticDerivatives()
 {
     std::lock_guard<std::recursive_mutex> l(_imp->_lock);
 
-    for (KeyFrameSet::iterator it = _imp->keyFrames.begin(); it != _imp->keyFrames.end(); ++it) {
-        KeyframeTypeEnum interp = it->getInterpolation();
-        if ( (interp != eKeyframeTypeFree) && (interp != eKeyframeTypeBroken) && (interp != eKeyframeTypeNone) ) {
-            // refreshDerivatives() replaces the keyframe, and returns an iterator on the new one
-            it = refreshDerivatives(eCurveChangedReasonDerivativesChanged, it);
-        }
-    }
+    refreshAutomaticDerivatives_internal();
 }
 
 bool
@@ -499,7 +495,7 @@ Curve::addKeyFrame(KeyFrame key)
 
     std::pair<KeyFrameSet::iterator, bool> it = addKeyFrameNoUpdate(key);
 
-    it.first = evaluateCurveChanged(eCurveChangedReasonKeyframeChanged, it.first);
+    it.first = evaluateCurveChanged(it.first);
 
     return it.second;
 }
@@ -540,69 +536,10 @@ void
 Curve::removeKeyFrame(KeyFrameSet::const_iterator it)
 {
     // PRIVATE - should not lock
-    KeyFrame prevKey;
-    bool mustRefreshPrev = false;
-    KeyFrame nextKey;
-    bool mustRefreshNext = false;
-
-    KeyFrameSet::iterator next = it;
-    if ( next != _imp->keyFrames.end() ) {
-        ++next;
-    }
-
-    // If the curve is periodic, it has a keyframe before if it is no
-    if ( it != _imp->keyFrames.begin() || (_imp->isPeriodic && _imp->keyFrames.size() > 2)) {
-        bool prevKeySet = false;
-        if (it != _imp->keyFrames.begin()) {
-            KeyFrameSet::iterator prev = it;
-            if ( prev != _imp->keyFrames.begin() ) {
-                --prev;
-            }
-            if ( prev != _imp->keyFrames.end() ) {
-                prevKey = *prev;
-                prevKeySet = true;
-            }
-        } else {
-            KeyFrameSet::reverse_iterator end = _imp->keyFrames.rbegin();
-            ++end;
-            if ( end != _imp->keyFrames.rend() ) {
-                prevKey = *end;
-                prevKeySet = true;
-            }
-        }
-        mustRefreshPrev = (prevKeySet &&
-                           prevKey.getInterpolation() != eKeyframeTypeBroken &&
-                           prevKey.getInterpolation() != eKeyframeTypeFree &&
-                           prevKey.getInterpolation() != eKeyframeTypeNone);
-    }
-
-    if ( next != _imp->keyFrames.end() || (_imp->isPeriodic && _imp->keyFrames.size() > 2)) {
-        bool nextKeySet = false;
-        if (next != _imp->keyFrames.end()) {
-            nextKey = *next;
-            nextKeySet = true;
-        } else {
-            KeyFrameSet::iterator start = _imp->keyFrames.begin();
-            ++start;
-            if ( start != _imp->keyFrames.end() ) {
-                nextKey = *start;
-                nextKeySet = true;
-            }
-        }
-        mustRefreshNext = (nextKeySet &&
-                           nextKey.getInterpolation() != eKeyframeTypeBroken &&
-                           nextKey.getInterpolation() != eKeyframeTypeFree &&
-                           nextKey.getInterpolation() != eKeyframeTypeNone);
-    }
+    const double time = it->getTime();
 
     _imp->keyFrames.erase(it);
-
-    if (mustRefreshPrev) {
-        refreshDerivatives( eCurveChangedReasonDerivativesChanged, find( prevKey.getTime() ) );
-    }
-    if (mustRefreshNext) {
-        refreshDerivatives( eCurveChangedReasonDerivativesChanged, find( nextKey.getTime() ) );
-    }
+    refreshAutomaticDerivatives_internal(time, time);
     onCurveChanged();
 }
 
@@ -645,9 +582,7 @@ Curve::removeKeyFramesBeforeTime(double time,
         newSet.insert(*it);
     }
     _imp->keyFrames = newSet;
-    if ( !_imp->keyFrames.empty() ) {
-        refreshDerivatives( Curve::eCurveChangedReasonKeyframeChanged, _imp->keyFrames.begin() );
-    }
+    refreshAutomaticDerivatives_internal();
     onCurveChanged();
 }
 
@@ -666,11 +601,7 @@ Curve::removeKeyFramesAfterTime(double time,
         newSet.insert(*it);
     }
     _imp->keyFrames = newSet;
-    if ( !_imp->keyFrames.empty() ) {
-        KeyFrameSet::iterator last = _imp->keyFrames.end();
-        --last;
-        refreshDerivatives(Curve::eCurveChangedReasonKeyframeChanged, last);
-    }
+    refreshAutomaticDerivatives_internal();
     onCurveChanged();
 }
 
@@ -1526,8 +1457,9 @@ Curve::setKeyFrameValueAndTimeInternal(double time, double value, int index, int
         bool setValue = ( value != it->getValue() );
 
         if (setTime || setValue) {
+            const double previousTime = it->getTime();
             it = setKeyFrameValueAndTimeNoUpdate(value, time, it);
-            it = evaluateCurveChanged(eCurveChangedReasonKeyframeChanged, it);
+            it = evaluateCurveChanged(it, previousTime);
         }
         if (newIndex) {
             *newIndex = std::distance(_imp->keyFrames.begin(), it);
@@ -1585,8 +1517,9 @@ Curve::moveKeyFrameValueAndTimeInternal(const double time, const double dt, cons
             newY = newY < 0.5 ? 0 : 1;
         }
 
+        const double previousTime = it->getTime();
         it = setKeyFrameValueAndTimeNoUpdate(newY, newX, it);
-        it = evaluateCurveChanged(eCurveChangedReasonKeyframeChanged, it);
+        it = evaluateCurveChanged(it, previousTime);
         if (newKey) {
             *newKey = *it;
         }
@@ -1618,7 +1551,7 @@ Curve::setKeyFrameLeftDerivativeInternal(double value, int index, int* newIndex)
             KeyFrame newKey(*it);
             newKey.setLeftDerivative(value);
             it = addKeyFrameNoUpdate(newKey).first;
-            it = evaluateCurveChanged(eCurveChangedReasonDerivativesChanged, it);
+            it = evaluateCurveChanged(it);
         }
         if (newIndex) {
             *newIndex = std::distance(_imp->keyFrames.begin(), it);
@@ -1649,7 +1582,7 @@ Curve::setKeyFrameRightDerivativeInternal(double value, int index, int* newIndex
             KeyFrame newKey(*it);
             newKey.setRightDerivative(value);
             it = addKeyFrameNoUpdate(newKey).first;
-            it = evaluateCurveChanged(eCurveChangedReasonDerivativesChanged, it);
+            it = evaluateCurveChanged(it);
         }
         if (newIndex) {
             *newIndex = std::distance(_imp->keyFrames.begin(), it);
@@ -1682,7 +1615,7 @@ Curve::setKeyFrameDerivativesInternal(double left, double right, int index, int*
             newKey.setLeftDerivative(left);
             newKey.setRightDerivative(right);
             it = addKeyFrameNoUpdate(newKey).first;
-            it = evaluateCurveChanged(eCurveChangedReasonDerivativesChanged, it);
+            it = evaluateCurveChanged(it);
         }
         if (newIndex) {
             *newIndex = std::distance(_imp->keyFrames.begin(), it);
@@ -1768,194 +1701,361 @@ Curve::setKeyframeInterpolation_internal(KeyFrameSet::iterator it,
     KeyFrame newKey(*it);
     newKey.setInterpolation(interp);
     it = addKeyFrameNoUpdate(newKey).first;
-    it = evaluateCurveChanged(eCurveChangedReasonKeyframeChanged, it);
+    it = evaluateCurveChanged(it);
 
     return it;
 }
 
-KeyFrameSet::iterator
-Curve::refreshDerivatives(Curve::CurveChangedReasonEnum reason,
-                          KeyFrameSet::iterator key)
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Consecutive keyframes of a curve, the ones whose automatic derivatives are computed and their neighbours
+struct KeySlice
 {
-    // PRIVATE - should not lock
-    double tcur = key->getTime();
-    double vcur = key->getValue();
-    double tprev, vprev, tnext, vnext, vprevDerivRight, vnextDerivLeft;
-    KeyframeTypeEnum prevType, nextType;
+    std::vector<KeyFrame> keys;
+    bool startsCurve; // whether keys[0] is the first keyframe of the curve
+    bool endsCurve; // whether keys.back() is the last keyframe of the curve
+    double period; // > 0 if the curve is periodic: the slice is then the whole curve
+};
 
-    const double period = periodOfRange(_imp->xMin, _imp->xMax);
-    const bool effectivelyPeriodic = _imp->isPeriodic && (period != 0.);
-    assert( key != _imp->keyFrames.end() );
-    if ( key == _imp->keyFrames.begin() ) {
-        if (effectivelyPeriodic && _imp->keyFrames.size() > 1) {
-            // The previous keyframe is the last one, shifted by one period.
-            // Skip the keyframes that would not be strictly before tcur once shifted, e.g.
-            // a keyframe at tcur + period, which is the same point as this one (see #1267).
-            // At most size() - 1 keys are skipped: the loop normally ends on key itself, since
-            // period > 0, but with large times tcur - period may round to tcur. The degenerate
-            // neighbour that remains is then ignored by Interpolation::autoComputeDerivatives().
-            KeyFrameSet::const_reverse_iterator prev = _imp->keyFrames.rbegin();
-            for (std::size_t skipped = 1; skipped < _imp->keyFrames.size() && prev->getTime() - period >= tcur; ++skipped) {
-                ++prev;
-            }
-            tprev = prev->getTime() - period;
-            vprev = prev->getValue();
-            vprevDerivRight = prev->getRightDerivative();
-            prevType = prev->getInterpolation();
-        } else {
-            tprev = tcur;
-            vprev = vcur;
-            vprevDerivRight = 0.;
-            prevType = eKeyframeTypeNone;
-        }
-    } else {
-        KeyFrameSet::const_iterator prev = key;
-        if ( prev != _imp->keyFrames.begin() ) {
-            --prev;
-        }
-        tprev = prev->getTime();
-        vprev = prev->getValue();
-        vprevDerivRight = prev->getRightDerivative();
-        prevType = prev->getInterpolation();
+// A neighbour of a keyframe, for the automatic derivatives of the keyframe
+struct KeyNeighbour
+{
+    int index; // in the slice, or -1 if there is none
+    double time; // its time, shifted by the period across the period boundary of a periodic curve
+};
 
-        //if prev is the first keyframe, and not edited by the user then interpolate linearly
-        if ( !effectivelyPeriodic && ( prev == _imp->keyFrames.begin() ) && (prevType != eKeyframeTypeFree) &&
-             ( prevType != eKeyframeTypeBroken) ) {
-            prevType = eKeyframeTypeLinear;
+// The previous keyframe (or the next one, if isNext) of keyframe i. On a periodic curve, the previous keyframe of the
+// first one is the last one, shifted by one period, and the next keyframe of the last one is the first one, shifted by
+// one period.
+KeyNeighbour
+neighbourOf(const KeySlice& s,
+            std::size_t i,
+            bool isNext)
+{
+    const std::size_t n = s.keys.size();
+    const double t = s.keys[i].getTime();
+
+    if (!isNext && (i > 0) ) {
+        return KeyNeighbour{ static_cast<int>(i) - 1, s.keys[i - 1].getTime() };
+    }
+    if ( isNext && (i + 1 < n) ) {
+        return KeyNeighbour{ static_cast<int>(i) + 1, s.keys[i + 1].getTime() };
+    }
+    if ( (s.period <= 0.) || (n < 2) ) {
+        // only the ends of the curve are computed without their neighbours
+        assert(isNext ? s.endsCurve : s.startsCurve);
+
+        return KeyNeighbour{ -1, t };
+    }
+    // Skip the keyframes that would not be strictly before (or after) t once shifted, e.g. a keyframe at
+    // t + period, which is the same point as this one (see #1267). At most n - 1 keys are skipped: the loop
+    // normally ends on keyframe i itself, since period > 0, but with large times t - period may round to t. The
+    // degenerate neighbour that remains is then ignored (see isBetweenNeighbours()).
+    if (!isNext) {
+        std::size_t j = n - 1;
+        for (std::size_t skipped = 1; skipped < n && s.keys[j].getTime() - s.period >= t; ++skipped) {
+            --j;
         }
+
+        return KeyNeighbour{ static_cast<int>(j), s.keys[j].getTime() - s.period };
+    }
+    std::size_t j = 0;
+    for (std::size_t skipped = 1; skipped < n && s.keys[j].getTime() + s.period <= t; ++skipped) {
+        ++j;
     }
 
-    KeyFrameSet::const_iterator next = key;
-    if ( next != _imp->keyFrames.end() ) {
-        ++next;
-    }
-    if ( next == _imp->keyFrames.end() ) {
-        if (effectivelyPeriodic && _imp->keyFrames.size() > 1) {
-            // The next keyframe is the first one, shifted by one period.
-            // Skip the keyframes that would not be strictly after tcur once shifted, e.g.
-            // a keyframe at tcur - period, which is the same point as this one (see #1267).
-            // At most size() - 1 keys are skipped (see the previous keyframe above).
-            KeyFrameSet::const_iterator start = _imp->keyFrames.begin();
-            for (std::size_t skipped = 1; skipped < _imp->keyFrames.size() && start->getTime() + period <= tcur; ++skipped) {
-                ++start;
-            }
-            tnext = start->getTime() + period;
-            vnext = start->getValue();
-            vnextDerivLeft = start->getLeftDerivative();
-            nextType = start->getInterpolation();
-        } else {
-            tnext = tcur;
-            vnext = vcur;
-            vnextDerivLeft = 0.;
-            nextType = eKeyframeTypeNone;
-        }
-    } else {
-        tnext = next->getTime();
-        vnext = next->getValue();
-        vnextDerivLeft = next->getLeftDerivative();
-        nextType = next->getInterpolation();
+    return KeyNeighbour{ static_cast<int>(j), s.keys[j].getTime() + s.period };
+}
 
-        KeyFrameSet::const_iterator nextnext = next;
-        if ( nextnext != _imp->keyFrames.end() ) {
-            ++nextnext;
-        }
-        //if next is thelast keyframe, and not edited by the user then interpolate linearly
-        if ( !effectivelyPeriodic && ( nextnext == _imp->keyFrames.end() ) && (nextType != eKeyframeTypeFree) &&
-             ( nextType != eKeyframeTypeBroken) ) {
-            nextType = eKeyframeTypeLinear;
-        }
+// Whether keyframe i has a keyframe strictly before it and one strictly after it
+bool
+isBetweenNeighbours(const KeySlice& s,
+                    std::size_t i)
+{
+    const double t = s.keys[i].getTime();
+    const KeyNeighbour prev = neighbourOf(s, i, false);
+    const KeyNeighbour next = neighbourOf(s, i, true);
+
+    return (prev.index >= 0) && (prev.time < t) && (next.index >= 0) && (next.time > t);
+}
+
+// The interpolation of keyframe j for the automatic derivatives of its neighbours: the first and the last keyframes of
+// a curve that is not periodic are linear, unless they are free or broken.
+KeyframeTypeEnum
+typeForNeighbours(const KeySlice& s,
+                  std::size_t j)
+{
+    const KeyframeTypeEnum type = s.keys[j].getInterpolation();
+    const bool isEnd = ( (j == 0) && s.startsCurve ) || ( (j + 1 == s.keys.size()) && s.endsCurve );
+
+    if ( (s.period <= 0.) && isEnd && (type != eKeyframeTypeFree) && (type != eKeyframeTypeBroken) ) {
+        return eKeyframeTypeLinear;
     }
 
-    double vcurDerivLeft, vcurDerivRight;
+    return type;
+}
 
-    assert(key != _imp->keyFrames.end() &&
-           key->getInterpolation() != eKeyframeTypeNone &&
-           key->getInterpolation() != eKeyframeTypeBroken &&
-           key->getInterpolation() != eKeyframeTypeFree);
-    if ( key == _imp->keyFrames.end() ) {
-        throw std::logic_error("Curve::refreshDerivatives");
+bool
+hasAutomaticDerivatives(KeyframeTypeEnum type)
+{
+    return (type != eKeyframeTypeFree) && (type != eKeyframeTypeBroken) && (type != eKeyframeTypeNone);
+}
+
+// The derivatives of keyframe i from its neighbours, with their current derivatives
+void
+computeKeyDerivatives(KeySlice* s,
+                      std::size_t i)
+{
+    KeyFrame& key = s->keys[i];
+    const KeyNeighbour prev = neighbourOf(*s, i, false);
+    const KeyNeighbour next = neighbourOf(*s, i, true);
+    double tprev = key.getTime(), vprev = key.getValue(), vprevDerivRight = 0.;
+    KeyframeTypeEnum prevType = eKeyframeTypeNone;
+
+    if (prev.index >= 0) {
+        const KeyFrame& k = s->keys[prev.index];
+        tprev = prev.time;
+        vprev = k.getValue();
+        vprevDerivRight = k.getRightDerivative();
+        prevType = typeForNeighbours(*s, prev.index);
     }
-    Interpolation::autoComputeDerivatives(prevType,
-                                          key->getInterpolation(),
-                                          nextType,
+    double tnext = key.getTime(), vnext = key.getValue(), vnextDerivLeft = 0.;
+    KeyframeTypeEnum nextType = eKeyframeTypeNone;
+    if (next.index >= 0) {
+        const KeyFrame& k = s->keys[next.index];
+        tnext = next.time;
+        vnext = k.getValue();
+        vnextDerivLeft = k.getLeftDerivative();
+        nextType = typeForNeighbours(*s, next.index);
+    }
+    double left, right;
+    Interpolation::autoComputeDerivatives(prevType, key.getInterpolation(), nextType,
                                           tprev, vprev,
-                                          tcur, vcur,
+                                          key.getTime(), key.getValue(),
                                           tnext, vnext,
-                                          vprevDerivRight,
-                                          vnextDerivLeft,
-                                          &vcurDerivLeft, &vcurDerivRight);
-    KeyFrame newKey(*key);
-    newKey.setLeftDerivative(vcurDerivLeft);
-    newKey.setRightDerivative(vcurDerivRight);
+                                          vprevDerivRight, vnextDerivLeft,
+                                          &left, &right);
+    key.setLeftDerivative(left);
+    key.setRightDerivative(right);
+}
 
-    std::pair<KeyFrameSet::iterator, bool> newKeyIt = _imp->keyFrames.insert(newKey);
+// The derivatives of the Cubic keyframes that have a keyframe on each side (cubicKeys, in time order; unknownOf[i] is
+// the position of keyframe i in cubicKeys, or -1), together: the derivative d_i of each one is such that the curve
+// has a continuous second derivative there (a cubic spline):
+//   d_prev / hprev + 2 d_i (1 / hprev + 1 / hnext) + d_next / hnext = 3 ((v_i - v_prev) / hprev^2 + (v_next - v_i) / hnext^2)
+// A neighbour seen as linear has no curvature
+// (d_prev = (3 (v_i - v_prev) / hprev - d_i) / 2: the end of a natural spline, as the reference host does), and the
+// derivative of any other neighbour that isn't one of them is known.
+void
+solveCubicDerivatives(KeySlice* s,
+                      const std::vector<std::size_t>& cubicKeys,
+                      const std::vector<int>& unknownOf)
+{
+    const std::size_t m = cubicKeys.size();
 
-    // keyframe at this time exists, erase and insert again
-    if (!newKeyIt.second) {
-        _imp->keyFrames.erase(newKeyIt.first);
-        newKeyIt = _imp->keyFrames.insert(newKey);
-        assert(newKeyIt.second);
+    if (m == 0) {
+        return;
     }
-    key = newKeyIt.first;
-
-    if (reason != eCurveChangedReasonDerivativesChanged) {
-        key = evaluateCurveChanged(eCurveChangedReasonDerivativesChanged, key);
+    // row u: diag[u] d_u + coef[u][0] d_other[u][0] + coef[u][1] d_other[u][1] = rhs[u]
+    std::vector<double> diag(m, 0.), rhs(m, 0.);
+    std::vector<std::array<double, 2> > coef( m, std::array<double, 2>{ {0., 0.} } );
+    std::vector<std::array<int, 2> > other( m, std::array<int, 2>{ {-1, -1} } );
+    for (std::size_t u = 0; u < m; ++u) {
+        const std::size_t i = cubicKeys[u];
+        const double t = s->keys[i].getTime();
+        const double v = s->keys[i].getValue();
+        for (int side = 0; side < 2; ++side) {
+            const bool isNext = (side == 1);
+            const KeyNeighbour nb = neighbourOf(*s, i, isNext);
+            const KeyFrame& k = s->keys[nb.index];
+            const double h = isNext ? (nb.time - t) : (t - nb.time);
+            const double delta = isNext ? (k.getValue() - v) : (v - k.getValue());
+            assert(h > 0.);
+            diag[u] += 2. / h;
+            rhs[u] += 3. * delta / (h * h);
+            if (typeForNeighbours(*s, nb.index) == eKeyframeTypeLinear) {
+                diag[u] -= 0.5 / h;
+                rhs[u] -= 1.5 * delta / (h * h);
+            } else if (unknownOf[nb.index] >= 0) {
+                coef[u][side] = 1. / h;
+                other[u][side] = unknownOf[nb.index];
+            } else {
+                rhs[u] -= (isNext ? k.getLeftDerivative() : k.getRightDerivative()) / h;
+            }
+        }
     }
 
-    return key;
-} // refreshDerivatives
+    // The system is strictly diagonally dominant (diag[u] >= 1.5 (1 / hprev + 1 / hnext) > the sum of the other
+    // coefficients): it is solved without pivoting.
+    std::vector<double> d(m);
+    // tridiagonal: the neighbours of keyframe cubicKeys[u] that are unknowns are u - 1 and u + 1 (Thomas algorithm)
+    std::vector<double> c(m, 0.);
+    for (std::size_t u = 0; u < m; ++u) {
+        double b = diag[u];
+        double r = rhs[u];
+        if (other[u][0] >= 0) {
+            assert( other[u][0] == static_cast<int>(u) - 1 );
+            b -= coef[u][0] * c[u - 1];
+            r -= coef[u][0] * d[u - 1];
+        }
+        assert( (other[u][1] < 0) || ( other[u][1] == static_cast<int>(u) + 1 ) );
+        c[u] = coef[u][1] / b;
+        d[u] = r / b;
+    }
+    for (std::size_t u = m - 1; u-- > 0;) {
+        d[u] -= c[u] * d[u + 1];
+    }
+    for (std::size_t u = 0; u < m; ++u) {
+        s->keys[cubicKeys[u]].setLeftDerivative(d[u]);
+        s->keys[cubicKeys[u]].setRightDerivative(d[u]);
+    }
+} // solveCubicDerivatives
+
+// The derivatives of the keyframes [from, to) of the slice that are not Free or Broken, from the times, values and
+// interpolations of the keyframes and the derivatives of the Free and Broken ones: not from their previous derivatives,
+// so that they don't depend on the order in which the keyframes were set (#2009, #1940). The slice covers every
+// keyframe whose derivatives these depend on (see Curve::refreshAutomaticDerivatives_internal()).
+void
+computeAutomaticDerivatives(KeySlice* s,
+                            std::size_t from,
+                            std::size_t to)
+{
+    std::vector<int> unknownOf(s->keys.size(), -1);
+    std::vector<std::size_t> cubicKeys;
+    std::vector<std::size_t> dependent;
+
+    for (std::size_t i = from; i < to; ++i) {
+        KeyFrame& k = s->keys[i];
+        if ( hasAutomaticDerivatives( k.getInterpolation() ) ) {
+            k.setLeftDerivative(0.);
+            k.setRightDerivative(0.);
+        }
+    }
+    // 1. The Smooth, Catmull-Rom, Horizontal and Constant keyframes between two keyframes: their derivatives depend
+    //    on the values of their neighbours only.
+    for (std::size_t i = from; i < to; ++i) {
+        const KeyframeTypeEnum type = s->keys[i].getInterpolation();
+        if ( !hasAutomaticDerivatives(type) ) {
+            continue;
+        }
+        if ( !isBetweenNeighbours(*s, i) || (type == eKeyframeTypeLinear) ||
+             ( (type == eKeyframeTypeCubic) && (s->period > 0.) ) ) {
+            // (the Cubic keyframes of a periodic curve are computed one at a time, in time order)
+            dependent.push_back(i);
+        } else if ( (type == eKeyframeTypeCubic) && (s->period <= 0.) ) {
+            unknownOf[i] = static_cast<int>( cubicKeys.size() );
+            cubicKeys.push_back(i);
+        } else {
+            computeKeyDerivatives(s, i);
+        }
+    }
+    // 2. The Cubic keyframes between two keyframes, together.
+    solveCubicDerivatives(s, cubicKeys, unknownOf);
+    // 3. The Linear keyframes, and the first and last keyframes of a curve that is not periodic: their derivatives
+    //    depend on those of their neighbours that are not linear (1. and 2.).
+    for (std::size_t i : dependent) {
+        computeKeyDerivatives(s, i);
+    }
+}
+
+// Whether key is a Cubic keyframe between two keyframes of a curve that is not periodic
+bool
+isMiddleCubic(const KeyFrameSet& keys,
+              KeyFrameSet::const_iterator key)
+{
+    return (key->getInterpolation() == eKeyframeTypeCubic) && ( key != keys.begin() ) && ( std::next(key) != keys.end() );
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+Curve::refreshAutomaticDerivatives_internal(double tmin,
+                                            double tmax)
+{
+    // PRIVATE - should not lock
+    KeyFrameSet& set = _imp->keyFrames;
+
+    if ( set.empty() ) {
+        return;
+    }
+    const double period = _imp->isPeriodic ? periodOfRange(_imp->xMin, _imp->xMax) : 0.;
+    // The keyframes to recompute, [first, last]: on a periodic curve, all of them (its Cubic keyframes are solved
+    // together). Otherwise, a change between tmin and tmax changes the derivatives of the keyframes there and of two
+    // keyframes on each side (a Linear or end keyframe depends on the derivatives of its neighbours, which depend on the
+    // values of theirs), and those of the whole Cubic runs among them, with the keyframes next to these runs.
+    KeyFrameSet::iterator first = set.begin();
+    KeyFrameSet::iterator last = std::prev( set.end() );
+    if (period <= 0.) {
+        first = set.lower_bound( KeyFrame(tmin, 0.) );
+        for (int k = 0; k < 3 && first != set.begin(); ++k) {
+            --first;
+        }
+        last = set.upper_bound( KeyFrame(tmax, 0.) );
+        if ( last == set.end() ) {
+            --last;
+        }
+        for (int k = 0; k < 2 && std::next(last) != set.end(); ++k) {
+            ++last;
+        }
+        while ( isMiddleCubic(set, first) ) {
+            --first;
+        }
+        while ( isMiddleCubic(set, last) ) {
+            ++last;
+        }
+    }
+    // the slice: the keyframes to recompute and their neighbours
+    const KeyFrameSet::iterator sliceBegin = ( first == set.begin() ) ? first : std::prev(first);
+    const KeyFrameSet::iterator sliceEnd = ( std::next(last) == set.end() ) ? set.end() : std::next(last, 2);
+    KeySlice s;
+    s.period = period;
+    s.startsCurve = ( sliceBegin == set.begin() );
+    s.endsCurve = ( sliceEnd == set.end() );
+    s.keys.assign(sliceBegin, sliceEnd);
+    const std::size_t from = (first == sliceBegin) ? 0 : 1;
+    const std::size_t to = s.keys.size() - ( ( std::next(last) == sliceEnd ) ? 0 : 1 );
+    computeAutomaticDerivatives(&s, from, to);
+    // replace the keyframes whose derivatives changed
+    KeyFrameSet::iterator it = first;
+    for (std::size_t i = from; i < to; ++i) {
+        const KeyFrame& k = s.keys[i];
+        assert( it != set.end() && it->getTime() == k.getTime() );
+        if ( ( k.getLeftDerivative() != it->getLeftDerivative() ) || ( k.getRightDerivative() != it->getRightDerivative() ) ) {
+            it = set.erase(it);
+            it = set.insert(it, k);
+        }
+        ++it;
+    }
+}
+
+void
+Curve::refreshAutomaticDerivatives_internal()
+{
+    // PRIVATE - should not lock
+    refreshAutomaticDerivatives_internal( std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max() );
+}
 
 KeyFrameSet::iterator
-Curve::evaluateCurveChanged(CurveChangedReasonEnum reason,
-                            KeyFrameSet::iterator key)
+Curve::evaluateCurveChanged(KeyFrameSet::iterator key)
 {
     // PRIVATE - should not lock
     assert( key != _imp->keyFrames.end() );
 
-    if ( (key->getInterpolation() != eKeyframeTypeBroken) && (key->getInterpolation() != eKeyframeTypeFree)
-         && ( reason != eCurveChangedReasonDerivativesChanged) ) {
-        key = refreshDerivatives(eCurveChangedReasonDerivativesChanged, key);
-    }
+    return evaluateCurveChanged( key, key->getTime() );
+}
 
-    if ( key != _imp->keyFrames.begin() ) {
-        KeyFrameSet::iterator prev = key;
-        if ( prev != _imp->keyFrames.begin() ) {
-            --prev;
-        }
-        if ( (prev->getInterpolation() != eKeyframeTypeBroken) &&
-             ( prev->getInterpolation() != eKeyframeTypeFree) &&
-             ( prev->getInterpolation() != eKeyframeTypeNone) ) {
-            prev = refreshDerivatives(eCurveChangedReasonDerivativesChanged, prev);
-        }
-    } else if (_imp->isPeriodic && _imp->keyFrames.size() > 1) {
-        KeyFrameSet::iterator prev = _imp->keyFrames.end();
-        --prev;
-        if (prev != key && (prev->getInterpolation() != eKeyframeTypeBroken) &&
-            ( prev->getInterpolation() != eKeyframeTypeFree) &&
-            ( prev->getInterpolation() != eKeyframeTypeNone) ) {
-            prev = refreshDerivatives(eCurveChangedReasonDerivativesChanged, prev);
-        }
-    }
+KeyFrameSet::iterator
+Curve::evaluateCurveChanged(KeyFrameSet::iterator key,
+                            double previousTime)
+{
+    // PRIVATE - should not lock
+    assert( key != _imp->keyFrames.end() );
+    const double time = key->getTime();
 
-    KeyFrameSet::iterator next = key;
-    if ( next != _imp->keyFrames.end() ) {
-        ++next;
-    }
-    if ( next != _imp->keyFrames.end() ) {
-        if ( (next->getInterpolation() != eKeyframeTypeBroken) &&
-             ( next->getInterpolation() != eKeyframeTypeFree) &&
-             ( next->getInterpolation() != eKeyframeTypeNone) ) {
-            next = refreshDerivatives(eCurveChangedReasonDerivativesChanged, next);
-        }
-    } else if (_imp->isPeriodic && _imp->keyFrames.size() > 1) {
-        next = _imp->keyFrames.begin();
-        if (next != key && (next->getInterpolation() != eKeyframeTypeBroken) &&
-            ( next->getInterpolation() != eKeyframeTypeFree) &&
-            ( next->getInterpolation() != eKeyframeTypeNone) ) {
-            next = refreshDerivatives(eCurveChangedReasonDerivativesChanged, next);
-        }
-    }
+    refreshAutomaticDerivatives_internal( std::min(time, previousTime), std::max(time, previousTime) );
     onCurveChanged();
+    key = _imp->keyFrames.find( KeyFrame(time, 0.) );
+    assert( key != _imp->keyFrames.end() );
 
     return key;
 }
@@ -2090,14 +2190,12 @@ Curve::setKeyframesInternal(const KeyFrameSet& keys, bool refreshDerivatives)
         _imp->keyFrames = keys;
     } else {
         _imp->keyFrames.clear();
-
-        // Now recompute auto tangents
-        for (KeyFrameSet::iterator it = keys.begin(); it != keys.end(); ++it) {
-            std::pair<KeyFrameSet::iterator, bool> ret = addKeyFrameNoUpdate(*it);
-            ret.first = evaluateCurveChanged(Curve::eCurveChangedReasonKeyframeChanged, ret.first);
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            std::pair<KeyFrameSet::iterator, bool> added = addKeyFrameNoUpdate(*it);
+            Q_UNUSED(added);
         }
-
-
+        // Now recompute auto tangents
+        refreshAutomaticDerivatives_internal();
     }
     onCurveChanged();
 
