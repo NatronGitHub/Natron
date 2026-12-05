@@ -47,7 +47,7 @@ Usage: run_project_python_test.py /path/to/NatronRenderer [--debugger]
    writes first.py again, and app.saveProjectAs(savedasntp.ntp) without a
    format writes an .ntp file (the binary-by-default preference). It also checks that app.loadProject() refuses a PyPlug and
    a plain script.
-3. "NatronRenderer -t -l onload.py first.py" loads first.py from the command
+3. "NatronRenderer -t -l onload.py cli.py" loads cli.py from the command
    line, as a project, and writes the state to cli.json.
 
 The three states must be the same.
@@ -153,7 +153,7 @@ def main(argv):
         if not (run(renderer + ["-t", files["build"]], env)
                 and run(renderer + ["-t", files["load"]], env)
                 and run(renderer + ["-t", "-l", files["onload"],
-                                    files["first"]], env)):
+                                    files["cliproject"]], env)):
             return 1
         if not _check_results(files):
             return 1

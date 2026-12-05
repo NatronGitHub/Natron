@@ -269,6 +269,11 @@ try:
     dump(a, os.environ["NATRON_TEST_BUILT"])
     if not a.saveProjectAsPython(os.environ["NATRON_TEST_FIRST"]):
         raise RuntimeError("saveProjectAsPython() failed")
+    callback = a.getProjectParam('afterProjectLoad')
+    callback.setValue('')
+    if not a.saveProjectAsPython(os.environ['NATRON_TEST_CLIPROJECT']):
+        raise RuntimeError('saveProjectAsPython() failed for CLI project')
+    callback.setValue('testAfterProjectLoad')
     # it doesn't change the project
     if a.getProjectParam("projectName").getValue() == "first.py":
         raise RuntimeError("saveProjectAsPython() renamed the project")
@@ -386,8 +391,9 @@ import traceback
 
 status = 1
 try:
-    if app.getProjectParam("projectName").getValue() != "first.py":
-        raise RuntimeError("first.py was not loaded as a project")
+    if app.getProjectParam("projectName").getValue() != "cli.py":
+        raise RuntimeError("cli.py was not loaded as a project")
+    app.getProjectParam("afterProjectLoad").setValue("testAfterProjectLoad")
     dump(app, os.environ["NATRON_TEST_CLI"])
     status = 0
 except Exception:  # pylint: disable=broad-except
@@ -530,6 +536,7 @@ def write_test_files(tmp_dir, env):
         files[name] = os.path.join(tmp_dir, name + ".json")
     for name in ("first", "second", "savedas"):
         files[name] = os.path.join(tmp_dir, name + ".py")
+    files['cliproject'] = os.path.join(tmp_dir, 'cli.py')
     files["savedasntp"] = os.path.join(tmp_dir, "savedasntp.ntp")
     files["textntp"] = os.path.join(tmp_dir, "text.ntp")
     files["pyplug"] = _write(os.path.join(tmp_dir, "pyplug.py"), PYPLUG)
