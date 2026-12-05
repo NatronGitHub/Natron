@@ -1973,65 +1973,17 @@ DopeSheetViewPrivate::computeRetimeRange(DSNode *retimer)
     if (!node) {
         return;
     }
-    NodePtr input = node->getInput(0);
-    if (input) {
-        U64 nodeHash = node->getHashValue();
-        double inputFirst, inputLast;
-        input->getEffectInstance()->getFrameRange_public(input->getHashValue(), &inputFirst, &inputLast);
-
-        FramesNeededMap framesFirst = node->getEffectInstance()->getFramesNeeded_public(nodeHash, inputFirst, ViewIdx(0), 0);
-        FramesNeededMap framesLast = node->getEffectInstance()->getFramesNeeded_public(nodeHash, inputLast, ViewIdx(0), 0);
-        assert( !framesFirst.empty() && !framesLast.empty() );
-        if ( framesFirst.empty() || framesLast.empty() ) {
-            return;
-        }
-
-        FrameRange range;
-#ifdef DEBUG
-//#pragma message WARN("only considering first view")
-#endif
-        {
-            const FrameRangesMap& rangeFirst = framesFirst[0];
-            assert( !rangeFirst.empty() );
-            if ( rangeFirst.empty() ) {
-                return;
-            }
-            FrameRangesMap::const_iterator it = rangeFirst.find( ViewIdx(0) );
-            assert( it != rangeFirst.end() );
-            if ( it == rangeFirst.end() ) {
-                return;
-            }
-            const std::vector<OfxRangeD>& frames = it->second;
-            assert( !frames.empty() );
-            if ( frames.empty() ) {
-                return;
-            }
-            range.first = (frames.front().min);
-        }
-        {
-            FrameRangesMap& rangeLast = framesLast[0];
-            assert( !rangeLast.empty() );
-            if ( rangeLast.empty() ) {
-                return;
-            }
-            FrameRangesMap::const_iterator it = rangeLast.find( ViewIdx(0) );
-            assert( it != rangeLast.end() );
-            if ( it == rangeLast.end() ) {
-                return;
-            }
-            const std::vector<OfxRangeD>& frames = it->second;
-            assert( !frames.empty() );
-            if ( frames.empty() ) {
-                return;
-            }
-            range.second = (frames.front().min);
-        }
-
-        nodeRanges[retimer] = range;
-    } else {
+    if ( !node->getInput(0) ) {
         nodeRanges[retimer] = FrameRange();
-    }
 
+        return;
+    }
+    // The clip of a Retime is its output range, the frames it produces: its time domain
+    // (kOfxImageEffectActionGetTimeDomain, whose frame range is the first and the last frame), not the input
+    // frames that it reads. As for a Read, the clip is drawn from the first frame to the end of the last one.
+    double first = 0., last = 0.;
+    node->getEffectInstance()->getFrameRange_public(node->getHashValue(), &first, &last);
+    nodeRanges[retimer] = FrameRange(first, last + 1);
 } // DopeSheetViewPrivate::computeRetimeRange
 
 void
