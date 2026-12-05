@@ -81,7 +81,10 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define KNOB_SERIALIZATION_REMOVE_SLAVED_TRACKS 12
 #define KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES 13
 #define KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION 14
-#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION
+// the option ID of every dimension of a choice ("ChoiceLabel", then "DimensionChoiceLabels" for a choice of more than
+// one dimension, the view pair of an OpenFX plug-in), which a view param is restored by (KnobChoice::restoreIndices())
+#define KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS 15
+#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS
 
 #define VALUE_SERIALIZATION_INTRODUCES_CHOICE_LABEL 2
 #define VALUE_SERIALIZATION_INTRODUCES_EXPRESSIONS 3
@@ -185,11 +188,15 @@ public:
 
 
     ChoiceExtraData()
-        : TypeExtraData(), _choiceString(), _entries(), _helpStrings() {}
+        : TypeExtraData(), _choiceString(), _dimensionChoiceStrings(), _entries(), _helpStrings() {}
 
     virtual ~ChoiceExtraData() {}
 
-    std::string _choiceString;
+    std::string _choiceString; // the option ID of the value (of the first dimension)
+    // The option ID of the value of every dimension (the first one is _choiceString), "" for an index that is not an
+    // option. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
+    // is then restored by its indices only.
+    std::vector<std::string> _dimensionChoiceStrings;
     std::vector<std::string> _entries;
     std::vector<std::string> _helpStrings;
 };
@@ -673,6 +680,16 @@ private:
         ChoiceExtraData* cdata = dynamic_cast<ChoiceExtraData*>(_extraData);
         if (cdata) {
             ar & ::boost::serialization::make_nvp("ChoiceLabel", cdata->_choiceString);
+            if (_dimension > 1) {
+                // the other dimensions (initialize() sets one per dimension)
+                std::vector<std::string> others;
+                if ( (int)cdata->_dimensionChoiceStrings.size() == _dimension ) {
+                    others.assign( cdata->_dimensionChoiceStrings.begin() + 1, cdata->_dimensionChoiceStrings.end() );
+                } else {
+                    others.resize(_dimension - 1);
+                }
+                ar & ::boost::serialization::make_nvp("DimensionChoiceLabels", others);
+            }
         }
 
         // (plug-ins define Bytes params: a KnobBytes is never a user knob, whose String data it doesn't have)
@@ -819,6 +836,16 @@ private:
                 assert(cData);
                 if (cData) {
                     ar & ::boost::serialization::make_nvp("ChoiceLabel", cData->_choiceString);
+                    cData->_dimensionChoiceStrings.clear();
+                    if (version >= KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS) {
+                        std::vector<std::string> others;
+                        if (_dimension > 1) {
+                            ar & ::boost::serialization::make_nvp("DimensionChoiceLabels", others);
+                        }
+                        cData->_dimensionChoiceStrings.push_back(cData->_choiceString);
+                        cData->_dimensionChoiceStrings.insert( cData->_dimensionChoiceStrings.end(), others.begin(), others.end() );
+                        cData->_dimensionChoiceStrings.resize(_dimension);
+                    }
                     /*if (version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
                         // In Natron 2.2.6 we changed the encoding of planes: they no longer are planeLabel + "." + channels
                         // but planeID + "." + channels
@@ -987,10 +1014,14 @@ public:
                 extraData->_entries[i] = options[i].id;
                 extraData->_helpStrings[i] = options[i].tooltip;
             }
-            int idx = isChoice->getValue();
-            if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
-                extraData->_choiceString = extraData->_entries[idx];
+            extraData->_dimensionChoiceStrings.resize(_dimension);
+            for (int i = 0; i < _dimension; ++i) {
+                int idx = isChoice->getValue(i);
+                if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
+                    extraData->_dimensionChoiceStrings[i] = extraData->_entries[idx];
+                }
             }
+            extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
             _extraData = extraData;
         }
         if (_isUserKnob) {

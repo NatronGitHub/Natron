@@ -98,10 +98,17 @@ View parameters (Nuke extension)
     indices when the views change. An index that is not a view of the
     project, e.g. a default of 1 in a single-view project, is kept (Python's
     ``getValue()`` returns it), and the plug-in reads it, and the menu shows
-    it, as the main view. Hosts that don't support these types refuse them
-    with ``kOfxStatErrUnknown``, and Natron 2.5 and older crash on a parameter
-    type they don't know: define an int parameter (int 2D for a view pair) of
-    the same name instead, whose value is the view index. A project saved
+    it, as the main view. A project saves the name and the index of the
+    chosen view, and loads them back as it loads an ordinary menu: the view
+    of that name, wherever it is in the project's views (e.g. a node pasted
+    into a project whose views are in another order), else the saved index;
+    a project saved before the names were saved gets the saved index,
+    except for a view parameter exposed on a group in an ``.ntp`` project,
+    which finds the views that it was saved with by name. The plug-in still
+    reads the view index. Hosts that don't support these types refuse them
+    with ``kOfxStatErrUnknown``, and Natron 2.5 and older crash on a
+    parameter type they don't know: define an int parameter (int 2D for a
+    view pair) of the same name instead, whose value is the view index. A project saved
     with that int parameter, or with a choice parameter of the same name whose
     option index is the view index (as in Natron 2.5), loads its value as the
     view index. The C++ support library's

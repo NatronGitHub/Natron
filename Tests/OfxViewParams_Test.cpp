@@ -20,7 +20,8 @@
 // param" whose value is a view, and kFnOfxParamTypeViewPair, a "2D int param" whose values are a pair of views.
 // Natron opts in (OfxHost::supportsNukeViewParams()) and makes them menus of the project's views (a KnobChoice of
 // one or two dimensions, OfxViewParamInstance): the plug-in reads and sets the view index as an int, the project
-// saves it as the index of a choice, and the menus follow the views of the project. The test plug-in is
+// saves the view name and index of each dimension as a choice saves its option, and the menus follow the views of
+// the project. The test plug-in is
 // Tests/OfxTestPlugin/NatronTestPluginViewParams.cpp.
 
 // ***** BEGIN PYTHON BLOCK *****
@@ -32,6 +33,7 @@
 #include "Global/Macros.h"
 
 #include <cstring>
+#include <functional>
 #include <list>
 #include <string>
 #include <vector>
@@ -56,6 +58,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
@@ -177,19 +180,51 @@ protected:
         return std::vector<int>{ v1, v2 };
     }
 
-    // the project saved and loaded again; the node is found again by its name
-    void saveAndLoad()
+    // the project saved and loaded again; the node is found again by its name. edit, if set, changes the text of
+    // the saved file (format: eProjectFileFormatText or eProjectFileFormatPython) before it is loaded.
+    void saveAndLoad( const std::function<void(QString&)>& edit = std::function<void(QString&)>(),
+                      ProjectFileFormatEnum format = eProjectFileFormatText )
     {
         const std::string name = _node->getScriptName_mt_safe();
 
         _node.reset();
         const QString dir = _tmpDir.path() + QLatin1Char('/');
+        const QString file = QString::fromUtf8( (format == eProjectFileFormatPython) ? "ViewParams.py" : "ViewParams.ntp" );
         QString savedPath;
-        ASSERT_TRUE( _app->getProject()->saveProject( dir, QString::fromUtf8("ViewParams.ntp"), &savedPath ) );
+        ASSERT_TRUE( _app->getProject()->saveProject( dir, file, &savedPath, format ) );
         _projectLoaded = true;
-        ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParams.ntp") ) );
+        if (edit) {
+            QFile f(dir + file);
+            ASSERT_TRUE( f.open(QIODevice::ReadOnly) );
+            QString text = QString::fromUtf8( f.readAll() );
+            f.close();
+            edit(text);
+            ASSERT_TRUE( f.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+            f.write( text.toUtf8() );
+            f.close();
+        }
+        ASSERT_TRUE( _app->getProject()->loadProject(dir, file) );
+        _viewsList = std::dynamic_pointer_cast<KnobPath>( _app->getProject()->getKnobByName("viewsList") );
         _node = _app->getProject()->getNodeByName(name);
         ASSERT_TRUE( bool(_node) );
+    }
+
+    // the views as the project saves them (the value of viewsList), XML-escaped (escaped) or not
+    std::string encodedViews(const std::list<std::string>& views,
+                             bool escaped) const
+    {
+        const QString encoded = QString::fromUtf8( _viewsList->encodeToKnobTableFormatSingleCol(views).c_str() );
+
+        return ( escaped ? encoded.toHtmlEscaped() : encoded ).toStdString();
+    }
+
+    // The views Left, Right, Center, with view = Center and views = (Right, Center)
+    void chooseCenter()
+    {
+        setViews({ "Left", "Right", "Center" });
+        knob("view")->setValue(2);
+        knob("views")->setValue(1, ViewSpec::all(), 0);
+        knob("views")->setValue(2, ViewSpec::all(), 1);
     }
 
     AppInstancePtr _app;
@@ -383,6 +418,168 @@ TEST_F(OfxViewParamsTest, ProjectRoundTrip)
     EXPECT_EQ( 0, v );
 }
 
+// The text of the knob name in a saved .ntp (from its name to the end of its element)
+static QString
+savedKnob(const QString& text,
+          const char* name)
+{
+    const int begin = text.indexOf( QString::fromUtf8("<Name>%1</Name>").arg( QString::fromUtf8(name) ) );
+    if (begin < 0) {
+        return QString();
+    }
+    const int end = text.indexOf(QString::fromUtf8("<UserKnob>"), begin);
+
+    return text.mid(begin, end - begin);
+}
+
+// replaces before by after in text, once at least
+static void
+replaceIn(QString& text,
+          const std::string& before,
+          const std::string& after)
+{
+    const QString b = QString::fromUtf8( before.c_str() );
+
+    ASSERT_TRUE( text.contains(b) ) << before;
+    text.replace( b, QString::fromUtf8( after.c_str() ) );
+}
+
+// The project saves the name and the index of the view of each dimension, as a choice saves its option: the view
+// chooser as ChoiceLabel, the second menu of the view pair as DimensionChoiceLabels.
+TEST_F(OfxViewParamsTest, ProjectSavesViewNames)
+{
+    SKIP_IF_NO_PLUGIN();
+    chooseCenter();
+    saveAndLoad( [](QString& text) {
+        const QString view = savedKnob(text, "view");
+        EXPECT_TRUE( view.contains( QString::fromUtf8("<Value>2</Value>") ) ) << view.toStdString();
+        EXPECT_TRUE( view.contains( QString::fromUtf8("<ChoiceLabel>Center</ChoiceLabel>") ) ) << view.toStdString();
+        EXPECT_FALSE( view.contains( QString::fromUtf8("DimensionChoiceLabels") ) ) << view.toStdString();
+        const QString views = savedKnob(text, "views");
+        EXPECT_TRUE( views.contains( QString::fromUtf8("<Value>1</Value>") ) ) << views.toStdString();
+        EXPECT_TRUE( views.contains( QString::fromUtf8("<Value>2</Value>") ) ) << views.toStdString();
+        EXPECT_TRUE( views.contains( QString::fromUtf8("<ChoiceLabel>Right</ChoiceLabel>") ) ) << views.toStdString();
+        EXPECT_TRUE( views.contains( QRegularExpression( QString::fromUtf8("<DimensionChoiceLabels[^>]*>\\s*<count>1</count>\\s*<item_version>0</item_version>\\s*<item>Center</item>\\s*</DimensionChoiceLabels>") ) ) ) << views.toStdString();
+    } );
+    EXPECT_EQ( 2, getView("view") );
+    EXPECT_EQ( (std::vector<int>{ 1, 2 }), getViews() );
+
+    // the binary format too (the archive stays in step after the names of the view pair)
+    knob("view1")->setValue(1);
+    saveAndLoad(std::function<void(QString&)>(), eProjectFileFormatBinary);
+    EXPECT_EQ( eProjectFileFormatBinary, _app->getProject()->getFileFormat() );
+    EXPECT_EQ( 2, getView("view") );
+    EXPECT_EQ( 1, getView("view1") );
+    EXPECT_EQ( (std::vector<int>{ 1, 2 }), getViews() );
+}
+
+// A loaded project finds each view by its saved name, as a choice finds its option (KnobChoice::choiceMatch()):
+// when the views of the file are in another order, each dimension gets the new index of its view.
+TEST_F(OfxViewParamsTest, LoadFindsTheViewsByName)
+{
+    SKIP_IF_NO_PLUGIN();
+    chooseCenter();
+    saveAndLoad( [this](QString& text) {
+        replaceIn( text, encodedViews({ "Left", "Right", "Center" }, true), encodedViews({ "Center", "Left", "Right" }, true) );
+    } );
+    ASSERT_EQ( 3, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 0, getView("view") );
+    EXPECT_EQ( std::string("Center"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( (std::vector<int>{ 2, 0 }), getViews() );
+    // a param on its default is not saved, as a choice on its default: it keeps the default index (as the reference
+    // host's SideBySide does)
+    EXPECT_EQ( 0, getView("view1") );
+    EXPECT_EQ( 1, getView("view2") );
+}
+
+// A view that the file's views don't have any more, or an unknown name: the dimension keeps its saved index, as a
+// choice whose saved option is gone keeps its saved index; an index that is not a view is read as the main view.
+// The name is matched as an option is, case included only if nothing else matches.
+TEST_F(OfxViewParamsTest, LoadKeepsTheIndexOfAMissingView)
+{
+    SKIP_IF_NO_PLUGIN();
+    chooseCenter();
+    saveAndLoad( [this](QString& text) {
+        // Center removed
+        replaceIn( text, encodedViews({ "Left", "Right", "Center" }, true), encodedViews({ "Left", "Right" }, true) );
+    } );
+    ASSERT_EQ( 2, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 2, knob("view")->getValue() );
+    EXPECT_EQ( 0, getView("view") );
+    EXPECT_EQ( 1, knob("views")->getValue(0) );
+    EXPECT_EQ( 2, knob("views")->getValue(1) );
+    EXPECT_EQ( (std::vector<int>{ 1, 0 }), getViews() );
+    // the saved index is a view again when the project has it
+    setViews({ "Left", "Right", "Center" });
+    EXPECT_EQ( 2, getView("view") );
+
+    // unknown names; a name in another case
+    chooseCenter();
+    saveAndLoad( [this](QString& text) {
+        replaceIn( text, "<ChoiceLabel>Center</ChoiceLabel>", "<ChoiceLabel>NoSuchView</ChoiceLabel>" );
+        replaceIn( text, "<item>Center</item>", "<item>NoSuchView</item>" );
+        replaceIn( text, "<ChoiceLabel>Right</ChoiceLabel>", "<ChoiceLabel>left</ChoiceLabel>" );
+    } );
+    EXPECT_EQ( 2, getView("view") );
+    EXPECT_EQ( (std::vector<int>{ 0, 2 }), getViews() );
+
+    // an index that is not a view is saved without a name, and kept
+    knob("view")->setValue(5);
+    saveAndLoad( [](QString& text) {
+        EXPECT_TRUE( savedKnob(text, "view").contains( QString::fromUtf8("<ChoiceLabel></ChoiceLabel>") ) );
+    } );
+    EXPECT_EQ( 5, knob("view")->getValue() );
+    EXPECT_EQ( 0, getView("view") );
+}
+
+// A node pasted into a project whose views are in another order gets the views of the copied node by name.
+TEST_F(OfxViewParamsTest, PasteFindsTheViewsByName)
+{
+    SKIP_IF_NO_PLUGIN();
+    chooseCenter();
+    NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(_node);
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    setViews({ "Right", "Center", "Left" });
+    CreateNodeArgs args( serialization->getPluginID(), _app->getProject() );
+    args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, serialization);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    _node = _app->createNode(args);
+    ASSERT_TRUE( bool(_node) );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( (std::vector<int>{ 0, 1 }), getViews() );
+}
+
+// A project saved with the indices only (before the view names were saved, as Natron 2.5's choice params, whose
+// option strings were not always view names): the indices are kept, whatever the saved option strings.
+// Tests/data/ViewParams-2.5.ntp with its views L, R swapped: "view" saved as 1 ("R") stays 1, now "L".
+TEST_F(OfxViewParamsTest, LoadIndicesOnlyKeepsTheIndices)
+{
+    SKIP_IF_NO_PLUGIN();
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    QFile in( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ViewParams-2.5.ntp") );
+    ASSERT_TRUE( in.open(QIODevice::ReadOnly) );
+    QString text = QString::fromUtf8( in.readAll() );
+    in.close();
+    replaceIn( text, encodedViews({ "L", "R" }, true), encodedViews({ "R", "L" }, true) );
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    QFile out( dir + QString::fromUtf8("ViewParamsSwapped.ntp") );
+    ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
+    out.write( text.toUtf8() );
+    out.close();
+    _projectLoaded = true;
+    ASSERT_TRUE( _app->getProject()->loadProject( dir, QString::fromUtf8("ViewParamsSwapped.ntp") ) );
+    _node = _app->getProject()->getNodeByName("ViewParams1");
+    ASSERT_TRUE( bool(_node) );
+    EXPECT_EQ( 1, getView("view") );
+    EXPECT_EQ( std::string("L"), knob("view")->getActiveEntry().id );
+    EXPECT_EQ( 1, getView("view1") );
+    EXPECT_EQ( 0, getView("view2") );
+}
+
 // A project saved by Natron 2.5.0, when the plug-ins had choice params of the same names instead (openfx-misc's
 // OneView 2.0, "view", and SideBySide 1.0, "view1" and "view2"): the saved option index is the view index, whatever
 // the label of the saved option. Tests/data/ViewParams-2.5.ntp is written by hand in the format of Natron 2.5.0
@@ -427,6 +624,9 @@ TEST_F(OfxViewParamsTest, Python)
         "assert view.getOptions() == ['Left', 'Right'], view.getOptions()\n"
         "view.set('Right')\n"
         "assert view.getValue() == 1, view.getValue()\n"
+        "views.set('Right', 1)\n"
+        "assert views.getValue(1) == 1, views.getValue(1)\n"
+        "views.set('Left', 1)\n"
         "del n, views, view\n";
     std::string error, output;
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
@@ -436,6 +636,22 @@ TEST_F(OfxViewParamsTest, Python)
     EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("views"), 5., &v1, &v2) );
     EXPECT_EQ( 1, v1 );
     EXPECT_EQ( 0, v2 );
+}
+
+// A Python project writes the view names and indices, in every dimension of a view pair, and loads them back, by
+// name when the views of the file are in another order.
+TEST_F(OfxViewParamsTest, PythonProjectFindsTheViewsByName)
+{
+    SKIP_IF_NO_PLUGIN();
+    chooseCenter();
+    saveAndLoad( [this](QString& text) {
+        EXPECT_TRUE( text.contains( QString::fromUtf8("param.set(\"Center\")") ) ) << text.toStdString();
+        EXPECT_TRUE( text.contains( QString::fromUtf8("param.set(\"Center\", 1)") ) ) << text.toStdString();
+        replaceIn( text, encodedViews({ "Left", "Right", "Center" }, false), encodedViews({ "Center", "Left", "Right" }, false) );
+    }, eProjectFileFormatPython );
+    ASSERT_EQ( 3, _app->getProject()->getProjectViewsCount() );
+    EXPECT_EQ( 0, getView("view") );
+    EXPECT_EQ( (std::vector<int>{ 2, 0 }), getViews() );
 }
 
 // A Python project writes the view indices, in every dimension of a view pair, and loads them back.
@@ -621,6 +837,96 @@ TEST_F(OfxViewParamsTest, AliasOnGroup)
     EXPECT_EQ( 0, copy->getValue(1) );
     EXPECT_EQ( std::string("Renamed"), copy->getActiveEntry().id );
     _node.reset(); // destroyed with the project
+}
+
+// The group's param that holds the values of an exposed view pair or view chooser finds its views by name too, in
+// a .ntp and in a Python project (as a PyPlug): it is loaded with the options saved with it, the views of the file,
+// and gets the views of the same names among the project's views when the alias is made again
+// (KnobChoice::onKnobAboutToAlias()).
+TEST_F(OfxViewParamsTest, AliasOnGroupFindsTheViewsByName)
+{
+    SKIP_IF_NO_PLUGIN();
+    _node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    _node.reset();
+    setViews({ "Left", "Right", "Center" });
+    CreateNodeArgs groupArgs( PLUGINID_NATRON_GROUP, _app->getProject() );
+    groupArgs.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr group = _app->createNode(groupArgs);
+    ASSERT_TRUE( bool(group) );
+    NodeCollectionPtr collection = std::dynamic_pointer_cast<NodeCollection>( group->getEffectInstance() );
+    ASSERT_TRUE( bool(collection) );
+    CreateNodeArgs args( kNatronTestPluginViewParams, collection );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    _node = _app->createNode(args);
+    ASSERT_TRUE( bool(_node) );
+    KnobIPtr pair = knob("views")->createDuplicateOnHolder(group->getEffectInstance().get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                                          true /*makeAlias*/, "groupViews", "Views", std::string(),
+                                                          true /*refreshParams*/, true /*isUserKnob*/);
+    KnobIPtr chooser = knob("view")->createDuplicateOnHolder(group->getEffectInstance().get(), KnobPagePtr(), KnobGroupPtr(), -1,
+                                                            true /*makeAlias*/, "groupView", "View", std::string(),
+                                                            true /*refreshParams*/, true /*isUserKnob*/);
+    ASSERT_TRUE( pair && chooser );
+    std::dynamic_pointer_cast<KnobChoice>(pair)->setValue(2, ViewSpec::all(), 0); // (Center, Right)
+    std::dynamic_pointer_cast<KnobChoice>(pair)->setValue(1, ViewSpec::all(), 1);
+    std::dynamic_pointer_cast<KnobChoice>(chooser)->setValue(2); // Center
+    EXPECT_EQ( (std::vector<int>{ 2, 1 }), getViews() );
+    EXPECT_EQ( 2, getView("view") );
+    const std::string groupName = group->getScriptName_mt_safe();
+    const std::string nodeName = _node->getScriptName_mt_safe();
+    pair.reset();
+    chooser.reset();
+    _node.reset();
+    collection.reset();
+    group.reset();
+
+    const QString dir = _tmpDir.path() + QLatin1Char('/');
+    const ProjectFileFormatEnum formats[] = { eProjectFileFormatText, eProjectFileFormatPython };
+    for (ProjectFileFormatEnum format : formats) {
+        const bool python = (format == eProjectFileFormatPython);
+        const QString file = QString::fromUtf8(python ? "ViewParamsGroupByName.py" : "ViewParamsGroupByName.ntp");
+        SCOPED_TRACE( file.toStdString() );
+        setViews({ "Left", "Right", "Center" });
+        QString savedPath;
+        ASSERT_TRUE( _app->getProject()->saveProject(dir, file, &savedPath, format) );
+        _projectLoaded = true;
+        // the views of the file reordered
+        QFile f(dir + file);
+        ASSERT_TRUE( f.open(QIODevice::ReadOnly) );
+        QString text = QString::fromUtf8( f.readAll() );
+        f.close();
+        replaceIn( text, encodedViews({ "Left", "Right", "Center" }, !python), encodedViews({ "Center", "Left", "Right" }, !python) );
+        ASSERT_TRUE( f.open(QIODevice::WriteOnly | QIODevice::Truncate) );
+        f.write( text.toUtf8() );
+        f.close();
+        ASSERT_TRUE( _app->getProject()->loadProject(dir, file) );
+        _viewsList = std::dynamic_pointer_cast<KnobPath>( _app->getProject()->getKnobByName("viewsList") );
+        ASSERT_EQ( 3, _app->getProject()->getProjectViewsCount() );
+        group = _app->getProject()->getNodeByName(groupName);
+        ASSERT_TRUE( bool(group) );
+        collection = std::dynamic_pointer_cast<NodeCollection>( group->getEffectInstance() );
+        ASSERT_TRUE( bool(collection) );
+        _node = collection->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(_node) );
+        KnobChoicePtr groupViews = std::dynamic_pointer_cast<KnobChoice>( group->getKnobByName("groupViews") );
+        KnobChoicePtr groupView = std::dynamic_pointer_cast<KnobChoice>( group->getKnobByName("groupView") );
+        ASSERT_TRUE( groupViews && groupView );
+        EXPECT_EQ( std::static_pointer_cast<KnobI>(groupViews), knob("views")->getAliasMaster() );
+        // Center is now 0, Right 2
+        EXPECT_EQ( 0, groupViews->getValue(0) );
+        EXPECT_EQ( 2, groupViews->getValue(1) );
+        EXPECT_EQ( 0, groupView->getValue() );
+        EXPECT_EQ( std::string("Center"), groupView->getActiveEntry().id );
+        EXPECT_EQ( (std::vector<int>{ 0, 2 }), getViews() );
+        EXPECT_EQ( 0, getView("view") );
+        // back to the order of the next save
+        setViews({ "Left", "Right", "Center" });
+        EXPECT_EQ( (std::vector<int>{ 2, 1 }), getViews() );
+        groupViews.reset();
+        groupView.reset();
+        _node.reset();
+        collection.reset();
+        group.reset();
+    }
 }
 
 // The same, as a link (no alias): the view pair gets an expression per dimension, which reads the dimension of the

@@ -569,9 +569,11 @@ public:
         eOptionRestorationExactIDOrDefault,
         // The value is an index that keeps its meaning when the options change: the view params of the Nuke
         // OFX extension (OfxViewChooserInstance, OfxViewPairInstance), whose options are the project's views
-        // and whose value is a view index. A loaded project keeps the saved indices (in every dimension), and
-        // setting the options again does not change the value: the owner remaps it when the views change. An
-        // index that is not an option is shown and read as the first option (the main view).
+        // and whose value is a view index. A loaded project restores every dimension as a choice is restored, by
+        // the saved option ID (the view name) and the saved index (restoreIndices()); a file that saved the
+        // indices only keeps them. Setting the options again does not change the value: the owner remaps it
+        // when the views change. An index that is not an option is shown and read as the first option (the
+        // main view).
         eOptionRestorationIndex
     };
 
@@ -592,14 +594,19 @@ public:
     int optionIndexOrFirst(int index) const;
 
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
-    void choiceRestoration(KnobChoice* knob, const std::string& optionID, int id);
+    // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices())
+    void choiceRestoration( KnobChoice* knob, const std::string& optionID, int id,
+                            const std::vector<std::string>& dimensionOptionIDs = std::vector<std::string>() );
 
     /**
      * @brief eOptionRestorationIndex: the values (indices) of every dimension, the animation, the visibility and the
      * enabled state of a loaded knob, a choice (choiceRestoration()) or an Int (the fallback of a view param on
-     * hosts without view params), of the same dimension.
+     * hosts without view params), of the same dimension. optionIDs, if not empty, are the saved option IDs of the
+     * dimensions (ChoiceExtraData::_dimensionChoiceStrings): each dimension that is not animated gets the option
+     * that a choice gets from its saved option ID and index (restorationIndex_locked()), and keeps the saved
+     * index if no option matches.
      **/
-    void restoreIndices(KnobI* knob);
+    void restoreIndices( KnobI* knob, const std::vector<std::string>& optionIDs = std::vector<std::string>() );
 
     /**
      * @brief Whether optionID is one of the options, as setValueFromID() matches it.
@@ -667,6 +674,14 @@ private:
     // the index of the entry that matches optionID (choiceMatch(), or the exact ID for
     // eOptionRestorationExactIDOrDefault), -1 if none; the caller holds _entriesMutex
     int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry) const;
+
+    // restoreIndices(): each dimension that is not animated gets the option of its ID in optionIDs, if any
+    // (restorationIndex_locked()), and keeps its index otherwise
+    void restoreOptions(const std::vector<std::string>& optionIDs);
+
+    // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
+    // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
+    int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
 
     // displayOrder if it is a permutation of 0..nEntries-1 other than the identity, else an empty vector (the
     // natural order)

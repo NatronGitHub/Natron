@@ -767,8 +767,9 @@ public:
     /*
      * @brief Set the value from label if it exists.
      * The label will be compared without case sensitivity to existing entries. If it's not found, nothing is done.
+     * dimension: 1 for the second menu of the view pair of an OpenFX plug-in.
      */
-    void set(const QString& label);
+    void set(const QString& label, int dimension = 0);
 
     /**
      * @brief Returns the value held by the parameter. If it is animated, getValueAtTime
