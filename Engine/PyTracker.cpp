@@ -40,11 +40,12 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The tracks of a deleted Tracker node can't be used (see raiseIfNodeDeleted())
+// The tracks of a destroyed or deleted Tracker node can't be used (see raiseIfNodeDeleted()). The Tracker and its tracks
+// hold the context weakly, and the context its node: either goes away with the node.
 static bool
 raiseIfContextDeleted(const TrackerContextPtr& context)
 {
-    return context && raiseIfNodeDeleted( context->getNode().get() );
+    return raiseIfNodeDeleted(context ? context->getNode().get() : nullptr, true);
 }
 
 static bool

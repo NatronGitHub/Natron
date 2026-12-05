@@ -986,23 +986,31 @@ AppInstance::loadInternal(const CLArgs& cl,
     } else if (appPTR->getAppType() == AppManager::eAppTypeInterpreter) {
         // sys.exit() in the script, or Py_Main(), finalizes Python: close the projects before (#1253)
         appPTR->registerCloseProjectsAtPythonExit();
-        QFileInfo info( cl.getScriptFilename() );
+        // A script that is missing or raises an exception makes the exit status 1, unless natron.quit() or the
+        // prompt sets another one; the interpreter still starts, so that the error can be inspected (#2371)
+        const QString& scriptFilename = cl.getScriptFilename();
+        QFileInfo info(scriptFilename);
         if ( info.exists() ) {
             if ( Project::isProjectFile( info.absoluteFilePath() ) ) {
                 if ( !_imp->_currentProject->loadProject( info.path(), info.fileName() ) ) {
                     throw std::invalid_argument( tr("Project file loading failed.").toStdString() );
                 }
             } else if ( Project::hasPythonFileExtension( info.fileName() ) ) {
-                loadPythonScript(info);
+                if ( !loadPythonScript(info) ) {
+                    appPTR->setInterpreterScriptFailed();
+                }
             }
+        } else if ( !scriptFilename.isEmpty() ) {
+            Dialogs::errorDialog( NATRON_APPLICATION_NAME, tr("%1: No such file.").arg(scriptFilename).toStdString(), false );
+            appPTR->setInterpreterScriptFailed();
         }
 
         // exec the python script specified via --onload
         const QString& extraOnProjectCreatedScript = cl.getDefaultOnProjectLoadedScript();
         if ( !extraOnProjectCreatedScript.isEmpty() ) {
             QFileInfo cbInfo(extraOnProjectCreatedScript);
-            if ( cbInfo.exists() ) {
-                loadPythonScript(cbInfo);
+            if ( cbInfo.exists() && !loadPythonScript(cbInfo) ) {
+                appPTR->setInterpreterScriptFailed();
             }
         }
 

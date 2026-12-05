@@ -61,6 +61,10 @@ user interaction to the Python API.
 To get a :doc:`PyViewer` , use the :func:`getViewer(scriptName)<NatronGui.GuiApp.getViewer>` function,
 passing it the *script-name* of a viewer node.
 
+While the viewer node is deleted but kept for undo, the functions of its PyViewer do nothing. Once the node is
+destroyed (freed, see :func:`Effect.destroy()<NatronEngine.Effect.destroy>`), they raise :class:`RuntimeError`
+("The node was destroyed").
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

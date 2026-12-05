@@ -130,8 +130,11 @@
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">
-                int x,y;
+                int x = 0, y = 0;
                 %CPPSELF.%FUNCTION_NAME(&amp;x,&amp;y);
+                if ( PyErr_Occurred() ) { // RuntimeError: the node was destroyed
+                    return 0;
+                }
                 %PYARG_0 = PyTuple_New(2);
                 PyTuple_SET_ITEM(%PYARG_0, 0, %CONVERTTOPYTHON[int](x));
                 PyTuple_SET_ITEM(%PYARG_0, 1, %CONVERTTOPYTHON[int](y));

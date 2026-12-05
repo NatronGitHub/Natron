@@ -381,9 +381,13 @@ public:
     /// The record is kept until the process exits. May be called from any thread.
     void setBackgroundRenderFailed();
 
+    /// Records that the script of the -t option (or its --onload script) is missing or raised an exception: see
+    /// exitStatus(). The interpreter still starts, so that the error can be inspected.
+    void setInterpreterScriptFailed();
+
     /// The exit status of a background process whose load() succeeded: getRequestedExitCode() if
-    /// requestQuit() was called or if it is not 0, else 1 if setBackgroundRenderFailed() was called,
-    /// else 0.
+    /// requestQuit() was called or if it is not 0, else 1 if setBackgroundRenderFailed() or
+    /// setInterpreterScriptFailed() was called, else 0.
     int exitStatus() const;
 
     /// True while the interactive Python interpreter of the -t option is running

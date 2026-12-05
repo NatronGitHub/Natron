@@ -364,12 +364,8 @@ App::renderInternal(bool forceBlocking,
     }
     AppInstance::RenderWork w;
     NodePtr node =  writeNode->getInternalNode();
-    if (!node) {
-        std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-        return;
-    }
-    if ( raiseIfNodeDeleted( node.get() ) ) {
+    // a destroyed or deleted node can't be rendered
+    if ( raiseIfNodeDeleted(node.get(), true) ) {
         return;
     }
     w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
@@ -414,12 +410,8 @@ App::renderInternal(bool forceBlocking,
         }
         AppInstance::RenderWork w;
         NodePtr node =  (*itE)->getInternalNode();
-        if (!node) {
-            std::cerr << tr("Invalid write node").toStdString() << std::endl;
-
-            return;
-        }
-        if ( raiseIfNodeDeleted( node.get() ) ) {
+        // a destroyed or deleted node can't be rendered
+        if ( raiseIfNodeDeleted(node.get(), true) ) {
             return;
         }
         w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
