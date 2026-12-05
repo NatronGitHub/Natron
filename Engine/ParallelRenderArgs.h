@@ -430,8 +430,10 @@ public:
 
 private:
 
-    // Give node its render args; visitsCount is the number of connections through which the tree reaches it
-    void setUpNode(const NodePtr& node, int visitsCount, bool upstreamNeedsOpenGL);
+    // Give node its render args; visitsCount is the number of connections through which the tree reaches it.
+    // openGLNeededUpstream: whether a plug-in that needs OpenGL is upstream of each node already visited, nullptr
+    // without an OpenGL context (then no node has one upstream)
+    void setUpNode(const NodePtr& node, int visitsCount, std::map<const Node*, bool>* openGLNeededUpstream);
 
     // Take the OpenGL context of the frame if the tree needs one, and give the render args to the nodes of the tree
     // that do not have them yet
