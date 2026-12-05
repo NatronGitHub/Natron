@@ -20,8 +20,9 @@
 // Constant), as the RotoPaint scenes of Natron-Tests (TestRotoParity) measure them:
 // - a Smear stroke drags the colours under it along the stroke (#2396);
 // - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
-// - the brush: the profile of a soft dab (#2398), with the values of the reference host's renders of the same scenes;
-//   strokes of Natron 2.5 projects keep the Natron 2.5 brush.
+// - the brush: the profile of a soft dab (#2398), and the last dab of a stroke whose length is a multiple of the
+//   spacing (#2419), with the values of the reference host's renders of the same scenes; strokes of Natron 2.5
+//   projects keep the Natron 2.5 brush.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -418,6 +419,27 @@ TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
     for (int i = 0; i < 12; ++i) {
         EXPECT_NEAR(reference[i], redAt(image, 50, 44 + i), 0.005) << "y = " << 44 + i;
     }
+}
+
+// #2419: a hard stroke of size 24 from x = 20 to x = 80: its length, 60 px, is a multiple of the spacing (24 x 0.1 =
+// 2.4 px). The sum of the spacings ended just past the last point, whose dab was dropped: the paint ended at x = 89.6
+// instead of 92 (the dab between pixels 91 and 92 half covers pixel 91, as in the reference host).
+TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 24., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    EXPECT_NEAR(1., redAt(image, 90, 50), 1e-6);
+    EXPECT_NEAR(0.55, redAt(image, 91, 50), 1e-6); // the reference host's render: 0.550
+    EXPECT_NEAR(kDark, redAt(image, 92, 50), 1e-6);
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 90, 50), 1e-6) << "the Natron 2.5 brush";
 }
 
 // The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of

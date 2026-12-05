@@ -3376,6 +3376,11 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
 } // RotoContextPrivate::renderStroke
 
 namespace {
+// A dab is drawn where the distance along the stroke reaches the next dab, within this many pixels: the sum of the
+// spacings is not exact in binary, and a stroke whose length is a multiple of the spacing would lose its last dab
+// (#2419)
+const double kStrokeDabTolerance = 1e-6;
+
 // A dab of the brush, as the reference host draws it (#2398): the dab is sampled at the integer offsets (i, j) from its
 // centre, at the distance d: 1 up to the radius times the hardness (the core), then exp(-3 pi t), where t goes from 0
 // at the core to 1 at the radius (t = (d^2 - core^2) / (radius^2 - core^2)), and 0 from the radius on. Those samples
@@ -3530,8 +3535,8 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
         for (++next; next != visible.end(); ++it, ++next) {
             const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
             // while the next dab is on this segment, draw it and advance
-            while (distToNext <= dist) {
-                const double a = (dist == 0.) ? 0. : distToNext / dist;
+            while (distToNext <= dist + kStrokeDabTolerance) {
+                const double a = (dist == 0.) ? 0. : std::min(distToNext / dist, 1.);
                 Point center;
                 center.x = it->first.x * (1. - a) + next->first.x * a;
                 center.y = it->first.y * (1. - a) + next->first.y * a;
