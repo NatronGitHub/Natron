@@ -193,6 +193,14 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushBuildupParamLabel "Build-up"
 #define kRotoBrushBuildupParamHint "When checked, the paint stroke builds up when painted over itself"
 
+#define kRotoBrushNatron25Param "natron25Brush"
+#define kRotoBrushNatron25ParamLabel "Natron 2.5 brush"
+#define kRotoBrushNatron25ParamHint \
+    "Paints the selected stroke(s) as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits and hard " \
+    "dabs without antialiasing.\n" \
+    "Projects saved by Natron 2.5 and earlier open with it checked, so that their strokes render as they did; new " \
+    "strokes (also those made by Python scripts) have it unchecked."
+
 #define kRotoBrushTimeOffsetParam "timeOffset"
 #define kRotoBrushTimeOffsetParamLabel "Clone time offset"
 #define kRotoBrushTimeOffsetParamHint "When the Clone tool is used, this determines depending on the time offset mode the source frame to " \
@@ -869,6 +877,7 @@ public:
     KnobDoublePtr brushHardness;
     KnobDoublePtr effectStrength;
     KnobBoolPtr pressureOpacity, pressureSize, pressureHardness, buildUp;
+    KnobBoolPtr natron25Brush; //< paint the stroke as Natron 2.5 did (projects saved by Natron 2.5 and earlier)
     KnobDoublePtr visiblePortion; // [0,1] by default
     KnobDoublePtr cloneTranslate;
     KnobDoublePtr cloneRotate;
@@ -931,6 +940,7 @@ public:
         , pressureSize()
         , pressureHardness()
         , buildUp()
+        , natron25Brush()
         , visiblePortion()
         , cloneTranslate()
         , cloneRotate()
@@ -1183,6 +1193,14 @@ public:
         buildUp->setAnimationEnabled(false);
         buildUp->setDefaultValue(true);
         knobs.push_back(buildUp);
+
+        natron25Brush = std::make_shared<KnobBool>((KnobHolder*)NULL, tr(kRotoBrushNatron25ParamLabel), 1, true);
+        natron25Brush->setName(kRotoBrushNatron25Param);
+        natron25Brush->populate();
+        natron25Brush->setHintToolTip( tr(kRotoBrushNatron25ParamHint) );
+        natron25Brush->setAnimationEnabled(false);
+        natron25Brush->setDefaultValue(false);
+        knobs.push_back(natron25Brush);
 
 
         visiblePortion = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoBrushVisiblePortionParamLabel), 2, true);
@@ -1998,6 +2016,18 @@ public:
             strokePage->addKnob(buildUp);
             buildUpKnob = buildUp;
 
+            KnobBoolPtr natron25Brush = AppManager::createKnob<KnobBool>( effect.get(), tr(kRotoBrushNatron25ParamLabel) );
+            natron25Brush->setName(kRotoBrushNatron25Param);
+            natron25Brush->setHintToolTip( tr(kRotoBrushNatron25ParamHint) );
+            natron25Brush->setAnimationEnabled(false);
+            natron25Brush->setDefaultValue(false);
+            natron25Brush->setAddNewLine(true);
+            natron25Brush->setDefaultAllDimensionsEnabled(false);
+            natron25Brush->setIsPersistent(false);
+            knobs.push_back(natron25Brush);
+            strokeKnobs.push_back(natron25Brush);
+            strokePage->addKnob(natron25Brush);
+
             KnobDoublePtr visiblePortion = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoBrushVisiblePortionParamLabel), 2, true);
             visiblePortion->setName(kRotoBrushVisiblePortionParam);
             visiblePortion->setHintToolTip( tr(kRotoBrushVisiblePortionParamHint) );
@@ -2351,6 +2381,18 @@ public:
                                double opacity,
                                double time,
                                unsigned int mipmapLevel);
+    // Paints the strokes of the stroke item with the reference host's brush, in floating point (#2398), into coverage
+    // (bounds.width() x bounds.height() values, from the bottom row). distToNext is the distance to the next dab at the
+    // start; returns it at the end. The strokes with the Natron 2.5 brush are painted by renderStroke().
+    static double renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                       double distToNext,
+                                       const RotoDrawableItem* stroke,
+                                       bool doBuildup,
+                                       double opacity,
+                                       double time,
+                                       unsigned int mipmapLevel,
+                                       const RectI& bounds,
+                                       std::vector<float>* coverage);
     static void renderBezier(cairo_t* cr, const Bezier* bezier, double opacity, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel);
     // Renders the closed shape bezier with a feather computed in floating point (the fall-off curves other than Natron
     // 2.5, #2394) into coverage: its alpha before the opacity, roi.width() x roi.height() values from the bottom row.

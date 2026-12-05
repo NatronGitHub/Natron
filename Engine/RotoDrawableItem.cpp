@@ -105,8 +105,9 @@ NATRON_NAMESPACE_ENTER
 
 // Whether the app is loading a project saved by Natron 2.5 or earlier (or by an unknown version). The Roto items made
 // during that load, those of the project and those that its PyPlugs make, render as in Natron 2.5: the Natron 2.5
-// feather fall-off curve (#2394), and from, which was B - a colour, becomes minus (#2393). Not a Python project, a
-// preset or a paste, which make items as Natron 2.6 does.
+// feather fall-off curve (#2394), and from, which was B - a colour, becomes minus (#2393); the strokes of the project
+// (not those of its PyPlugs) get the Natron 2.5 brush (#2398, in load()). Not a Python project, a preset or a paste,
+// which make items as Natron 2.6 does.
 static bool
 isLoadingProjectOlderThan26(const RotoContext& context)
 {
@@ -1262,7 +1263,9 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     RotoItem::load(obj);
     const RotoDrawableItemSerialization & s = dynamic_cast<const RotoDrawableItemSerialization &>(obj);
 
+    bool hasNatron25Brush = false;
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
+        hasNatron25Brush = hasNatron25Brush || ( (*it)->getName() == kRotoBrushNatron25Param );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
             KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
@@ -1287,6 +1290,16 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     {
         QMutexLocker l(&itemMutex);
         std::memcpy(_imp->overlayColor, s._overlayColor, sizeof(double) * 4);
+    }
+    // A stroke of a project saved by Natron 2.5 or earlier has no Natron 2.5 brush parameter: it gets it checked, so that
+    // it renders as it did (#2398); by a development version of 2.6, the default (unchecked). A saved value is kept.
+    // Only here, for the strokes of the project: strokes that a PyPlug makes while the project loads are 2.6 strokes
+    // (Python can make strokes since 2.6), whose PyPlug doesn't write the default value.
+    if ( !hasNatron25Brush && dynamic_cast<RotoStrokeItem*>(this) && isLoadingProjectOlderThan26( *getContext() ) ) {
+        KnobSignalSlotHandlerPtr handler = _imp->natron25Brush->getSignalSlotHandler();
+        handler->blockSignals(true);
+        _imp->natron25Brush->setValue(true);
+        handler->blockSignals(false);
     }
     // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
     // curve when it was made (see isLoadingProjectOlderThan26()); by a development version of 2.6, the default
@@ -1673,6 +1686,12 @@ KnobBoolPtr
 RotoDrawableItem::getBuildupKnob() const
 {
     return _imp->buildUp;
+}
+
+KnobBoolPtr
+RotoDrawableItem::getNatron25BrushKnob() const
+{
+    return _imp->natron25Brush;
 }
 
 KnobIntPtr

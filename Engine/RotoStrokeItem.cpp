@@ -117,6 +117,10 @@ RotoStrokeItem::getBrushType() const
     return _imp->type;
 }
 
+// The margin of the bounding box of a stroke around its dabs, in pixels: it encloses the pixel around a dab that a dab
+// between pixels covers in part (#2398)
+static const double kStrokeBboxMargin = 2.;
+
 static void
 evaluateStrokeInternal(const KeyFrameSet& xCurve,
                        const KeyFrameSet& yCurve,
@@ -128,8 +132,6 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
                        std::list<std::pair<Point, double> >* points,
                        RectD* bbox)
 {
-    //Increment the half brush size so that the stroke is enclosed in the RoD
-    halfBrushSize += 1.;
     if (bbox) {
         bbox->setupInfinity();
     }
@@ -177,7 +179,7 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
             bbox->y1 = p.y;
             bbox->y2 = p.y;
             double pressure = pressureAffectsSize ? pIt->getValue() : 1.;
-            double padding = std::max(0.5, halfBrushSize) * pressure;
+            double padding = std::max(0.5, halfBrushSize * pressure) + kStrokeBboxMargin;
             bbox->x1 -= padding;
             bbox->x2 += padding;
             bbox->y1 -= padding;
@@ -254,7 +256,7 @@ evaluateStrokeInternal(const KeyFrameSet& xCurve,
         }
     } // for (; xNext != xCurve.end() ;++xNext, ++yNext, ++pNext) {
     if (bbox) {
-        double padding = std::max(0.5, halfBrushSize) * pressure;
+        double padding = std::max(0.5, halfBrushSize * pressure) + kStrokeBboxMargin;
         bbox->x1 -= padding;
         bbox->x2 += padding;
         bbox->y1 -= padding;
@@ -748,7 +750,7 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
     getTransformAtTime(time, &transform);
     bool pressureAffectsSize = getPressureSizeKnob()->getValueAtTime(time);
     bool bboxSet = false;
-    double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2. + 1;
+    double halfBrushSize = getBrushSizeKnob()->getValueAtTime(time) / 2.;
 
     for (std::vector<RotoStrokeItemPrivate::StrokeCurves>::const_iterator it = _imp->strokes.begin(); it != _imp->strokes.end(); ++it) {
         KeyFrameSet xCurve = it->xCurve->getKeyFrames_mt_safe();
@@ -783,10 +785,10 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             subBox.x2 = p.x;
             subBox.y1 = p.y;
             subBox.y2 = p.y;
-            subBox.x1 -= halfBrushSize * pressure;
-            subBox.x2 += halfBrushSize * pressure;
-            subBox.y1 -= halfBrushSize * pressure;
-            subBox.y2 += halfBrushSize * pressure;
+            subBox.x1 -= halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.x2 += halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.y1 -= halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.y2 += halfBrushSize * pressure + kStrokeBboxMargin;
             if (!bboxSet) {
                 bboxSet = true;
                 bbox = subBox;
@@ -825,10 +827,10 @@ RotoStrokeItem::computeBoundingBoxInternal(double time) const
             p3_.x = p3.x; p3_.y = p3.y;
 
             Bezier::bezierPointBboxUpdate(p0_, p1_, p2_, p3_, &subBox);
-            subBox.x1 -= halfBrushSize * pressure;
-            subBox.x2 += halfBrushSize * pressure;
-            subBox.y1 -= halfBrushSize * pressure;
-            subBox.y2 += halfBrushSize * pressure;
+            subBox.x1 -= halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.x2 += halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.y1 -= halfBrushSize * pressure + kStrokeBboxMargin;
+            subBox.y2 += halfBrushSize * pressure + kStrokeBboxMargin;
 
             if (!bboxSet) {
                 bboxSet = true;

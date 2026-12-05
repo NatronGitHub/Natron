@@ -19,7 +19,9 @@
 // What the paint strokes of a RotoPaint node render, on a background with a dark and a bright region (a Rectangle on a
 // Constant), as the RotoPaint scenes of Natron-Tests (TestRotoParity) measure them:
 // - a Smear stroke drags the colours under it along the stroke (#2396);
-// - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416).
+// - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
+// - the brush: the profile of a soft dab (#2398), with the values of the reference host's renders of the same scenes;
+//   strokes of Natron 2.5 projects keep the Natron 2.5 brush.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -150,12 +152,13 @@ protected:
         return rectangle;
     }
 
-    // A RotoPaint node on background, with a hard stroke of the given type and size through points (pressure 1), drawn
-    // on every frame. A null stroke if it cannot be made (a failure is recorded).
+    // A RotoPaint node on background, with a hard stroke of the given type and size through points (at the pressures
+    // given, 1 without), drawn on every frame. A null stroke if it cannot be made (a failure is recorded).
     RotoStrokeItemPtr makeStroke(const NodePtr& background,
                                  RotoStrokeType type,
                                  double brushSize,
-                                 const std::vector<Point>& points)
+                                 const std::vector<Point>& points,
+                                 const std::vector<double>& pressures = std::vector<double>())
     {
         _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
         if ( !_rotoPaint || !_rotoPaint->connectInput(background, 0) || !_rotoPaint->getRotoContext() ) {
@@ -171,7 +174,7 @@ protected:
         }
         std::vector<RotoPoint> strokePoints;
         for (std::size_t i = 0; i < points.size(); ++i) {
-            strokePoints.push_back( RotoPoint(points[i], 1., 0.01 * i) ); // 10 ms apart
+            strokePoints.push_back( RotoPoint(points[i], (i < pressures.size()) ? pressures[i] : 1., 0.01 * i) ); // 10 ms apart
         }
         stroke->addStroke(strokePoints);
         stroke->setStrokeFinished();
@@ -364,4 +367,169 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         EXPECT_EQ( (minor == 5) ? 1 : -1, loaded->getTimeOffsetKnob()->getValue() );
         EXPECT_NEAR( (minor == 5) ? kBright : kDark, redAt(renderAt(rotoPaint, 2.), 54, 55), 1e-6 );
     }
+}
+
+namespace {
+// A background without its bright Rectangle (out of the rendered window): the dark colour everywhere
+const std::vector<Box> kDarkBackground = { { 1., 200., 200., 210., 210. } };
+} // anonymous namespace
+
+// #2398: a dab of a soft brush (size 40, hardness 0.5), alone, centred on a pixel. The reference host's dab is 1 up to
+// the hardness times the radius (10 px), then exp(-3 pi t), t going from 0 there to 1 at the radius; Natron's was a
+// radial gradient of about (1 - d^2) with d to the power 0.4 / (1 - hardness), in 8 bits: wider (0.99 at 11 px from
+// the centre, where the reference host has 0.52). The Natron 2.5 brush keeps it.
+TEST_F(RotoPaintStrokeRenderTest, SoftDabMatchesReferenceHost)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    Point center = { 50.5, 50.5 };
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 40., std::vector<Point>(1, center));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.5);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    // the reference host's render (red, pixels 58 to 67 of row 50): 1 up to 10 px from the centre
+    const double reference[] = { 1., 1., 1., 0.565, 0.326, 0.203, 0.144, 0.118, 0.107, 0.102 };
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_NEAR(reference[i], redAt(image, 58 + i, 50), 0.002) << "x = " << 58 + i;
+    }
+    EXPECT_NEAR(redAt(image, 61, 50), redAt(image, 50, 61), 1e-6) << "round";
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    EXPECT_GT(redAt(renderAt(_rotoPaint, 1.), 61, 50), 0.9) << "the Natron 2.5 brush";
+}
+
+// #2398: a soft stroke (size 12, hardness 0.5) along y = 50, the TestRotoParity case paint_soft: the dabs 1.2 px
+// apart build up across the stroke as in the reference host's render (column x = 50, rows 44 to 55).
+TEST_F(RotoPaintStrokeRenderTest, SoftStrokeMatchesReferenceHost)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.5);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    const double reference[] = { 0.104, 0.195, 0.828, 0.999, 1., 1., 1., 1., 0.999, 0.828, 0.195, 0.104 };
+    for (int i = 0; i < 12; ++i) {
+        EXPECT_NEAR(reference[i], redAt(image, 50, 44 + i), 0.005) << "y = " << 44 + i;
+    }
+}
+
+// The strokes of a project saved by Natron 2.5 and earlier keep the Natron 2.5 brush: the soft dab of
+// SoftDabMatchesReferenceHost, saved as a text project without the Natron 2.5 brush parameter, then loaded as saved by
+// Natron 2.6 (a development version: the brush of the reference host) and as saved by 2.5 (the Natron 2.5 brush). A
+// new stroke has the brush of the reference host, and a 2.6 project saved with the Natron 2.5 brush checked keeps it.
+TEST_F(RotoPaintStrokeRenderTest, StrokeOfNatron25ProjectKeepsItsBrush)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    Point center = { 50.5, 50.5 };
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 40., std::vector<Point>(1, center));
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_FALSE( stroke->getNatron25BrushKnob()->getValue() ) << "a new stroke";
+    stroke->getBrushHardnessKnob()->setValue(0.5);
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("brush.ntp"), 0, eProjectFileFormatText) );
+    QByteArray text;
+    {
+        QFile saved( dir + QString::fromUtf8("brush.ntp") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        text = saved.readAll();
+    }
+    const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
+    ASSERT_TRUE( text.contains(version) );
+    // the same project saved with the Natron 2.5 brush checked
+    stroke->getNatron25BrushKnob()->setValue(true);
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("brush-checked.ntp"), 0, eProjectFileFormatText) );
+    // projects saved before the Natron 2.5 brush existed: its parameter renamed, so that loading ignores it
+    ASSERT_TRUE( text.contains("natron25Brush") );
+    text.replace("natron25Brush", "unknownParam");
+    stroke.reset();
+    background.reset();
+    _rotoPaint.reset();
+
+    for (int minor : { 6, 5 }) {
+        SCOPED_TRACE(minor);
+        const QString name = QString::fromUtf8("brush-2.%1.ntp").arg(minor);
+        {
+            QFile out(dir + name);
+            ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
+            QByteArray copy = text;
+            copy.replace( version, QByteArray("<VersionMinor>") + QByteArray::number(minor) + "</VersionMinor>" );
+            ASSERT_EQ( copy.size(), out.write(copy) );
+        }
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+        ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+        RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_EQ( minor == 5, loaded->getNatron25BrushKnob()->getValue() );
+        const double red = redAt(renderAt(rotoPaint, 1.), 61, 50);
+        if (minor == 5) {
+            EXPECT_GT(red, 0.9);
+        } else {
+            EXPECT_NEAR(0.565, red, 0.002);
+        }
+    }
+
+    // a 2.6 project with the Natron 2.5 brush checked loads it checked
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("brush-checked.ntp") ) );
+    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr checked = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    ASSERT_TRUE( bool(checked) );
+    EXPECT_TRUE( checked->getNatron25BrushKnob()->getValue() );
+    EXPECT_GT(redAt(renderAt(rotoPaint, 1.), 61, 50), 0.9);
+}
+
+// The interactive render of a stroke (RotoStrokeItem::renderSingleStroke(), while it is painted) adds each new part of
+// the stroke over the image painted so far, whose alpha it reads back. Without alpha (an RGB image), it read the red
+// channel over the red of the colour: for a green stroke, nothing, and each part erased what was painted before it in
+// its bounding box. A green stroke from x = 20 to x = 40 in two parts: pixel 22, painted by the first part only,
+// stays painted after the second.
+TEST_F(RotoPaintStrokeRenderTest, InteractiveStrokeOnAnRGBImageKeepsWhatIsPainted)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->setColor(1., 0., 1., 0.);
+    const auto part = [](double x1, double x2) {
+        std::list<std::pair<Point, double> > points;
+        for (double x = x1; x <= x2; x += 2.) {
+            Point p = { x, 50. };
+            points.push_back( std::make_pair(p, 1.) );
+        }
+        return points;
+    };
+    ImagePtr image;
+    const ImagePlaneDesc& rgb = ImagePlaneDesc::getRGBComponents();
+    double distToNext = stroke->renderSingleStroke(RectD(10., 40., 40., 60.), part(20., 30.), 0, 1., rgb, eImageBitDepthFloat, 0., &image);
+    ASSERT_TRUE( image && (image->getComponentsCount() == 3) );
+    const auto greenAt = [&](int x) {
+        Image::ReadAccess access = image->getReadRights();
+
+        return reinterpret_cast<const float*>( access.pixelAt(x, 50) )[1];
+    };
+    EXPECT_NEAR(1., greenAt(22), 1e-6) << "the first part";
+    stroke->renderSingleStroke(RectD(22., 40., 50., 60.), part(30., 40.), 0, 1., rgb, eImageBitDepthFloat, distToNext, &image);
+    EXPECT_NEAR(1., greenAt(22), 1e-6) << "after the second part";
+    EXPECT_NEAR(1., greenAt(38), 1e-6) << "the second part";
 }
