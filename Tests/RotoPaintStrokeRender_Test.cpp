@@ -1,0 +1,258 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// What the paint strokes of a RotoPaint node render, on a background with a dark and a bright region (a Rectangle on a
+// Constant), as the RotoPaint scenes of Natron-Tests (TestRotoParity) measure them:
+// - a Smear stroke drags the colours under it along the stroke (#2396).
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/Image.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoPoint.h"
+#include "Engine/RotoStrokeItem.h"
+
+#include "OfxTestPlugin.h"
+#include "TestUtils.h"
+
+NATRON_NAMESPACE_USING
+
+namespace {
+const char* const kRectanglePluginID = "net.sf.openfx.Rectangle";
+// The rendered window: the scenes are in the square from (0, 0) to (100, 100)
+const RectI kWindow(0, 0, 100, 100);
+// The colours of the background (red channel)
+const double kDark = 0.1;
+const double kBright = 0.9;
+
+// Renders the output of node over kWindow at time, view 0 and full scale: a null image if the render failed
+ImagePtr
+renderAt(const NodePtr& node,
+         double time)
+{
+    return NatronTestPlugin::renderFrame(node, time, true, AbortableRenderInfoPtr(), &kWindow);
+}
+
+// The red channel of an image at pixel (x, y), -1 outside its bounds or without image
+double
+redAt(const ImagePtr& image,
+      int x,
+      int y)
+{
+    if ( !image || !image->getBounds().contains(x, y) ) {
+        return -1.;
+    }
+    Image::ReadAccess access = image->getReadRights();
+
+    return reinterpret_cast<const float*>( access.pixelAt(x, y) )[0];
+}
+
+// A rectangle (x1, y1, x2, y2) at a frame
+struct Box
+{
+    double time;
+    double x1, y1, x2, y2;
+};
+
+class RotoPaintStrokeRenderTest
+    : public testing::Test
+{
+protected:
+    virtual void SetUp() OVERRIDE FINAL
+    {
+        // Every stroke is rendered by OpenFX nodes (see RotoDrawableItem::createNodes()). Without them, the test is
+        // skipped: its body does not run.
+        _hasPlugins = NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT, kRectanglePluginID }, "openfx-misc");
+    }
+
+    // A dark Constant with a bright Rectangle, at the given positions over time (a single one does not animate). A
+    // null node if it cannot be made (a failure is recorded).
+    NodePtr makeBackground(const std::vector<Box>& boxes)
+    {
+        NodePtr constant = _nodes.create(PLUGINID_OFX_CONSTANT);
+        NodePtr rectangle = _nodes.create(kRectanglePluginID);
+        if ( !constant || !rectangle || !rectangle->connectInput(constant, 0) ) {
+            ADD_FAILURE() << "cannot make the background";
+
+            return NodePtr();
+        }
+        KnobColorPtr color = std::dynamic_pointer_cast<KnobColor>( constant->getKnobByName("color") );
+        KnobColorPtr color1 = std::dynamic_pointer_cast<KnobColor>( rectangle->getKnobByName("color1") );
+        KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( rectangle->getKnobByName("bottomLeft") );
+        KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( rectangle->getKnobByName("size") );
+        KnobDoublePtr softness = std::dynamic_pointer_cast<KnobDouble>( rectangle->getKnobByName("softness") );
+        if (!color || !color1 || !bottomLeft || !size || !softness) {
+            ADD_FAILURE() << "Constant or Rectangle parameters not found";
+
+            return NodePtr();
+        }
+        for (int i = 0; i < 3; ++i) {
+            color->setValue(kDark, ViewSpec::all(), i);
+            color1->setValue(kBright, ViewSpec::all(), i);
+        }
+        color->setValue(1., ViewSpec::all(), 3);
+        color1->setValue(1., ViewSpec::all(), 3);
+        softness->setValue(0.);
+        for (const Box& box : boxes) {
+            if (boxes.size() == 1) {
+                bottomLeft->setValues(box.x1, box.y1, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+                size->setValues(box.x2 - box.x1, box.y2 - box.y1, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+            } else {
+                bottomLeft->setValueAtTime(box.time, box.x1, ViewSpec::all(), 0);
+                bottomLeft->setValueAtTime(box.time, box.y1, ViewSpec::all(), 1);
+                size->setValueAtTime(box.time, box.x2 - box.x1, ViewSpec::all(), 0);
+                size->setValueAtTime(box.time, box.y2 - box.y1, ViewSpec::all(), 1);
+            }
+        }
+
+        return rectangle;
+    }
+
+    // A RotoPaint node on background, with a hard stroke of the given type and size through points (pressure 1), drawn
+    // on every frame. A null stroke if it cannot be made (a failure is recorded).
+    RotoStrokeItemPtr makeStroke(const NodePtr& background,
+                                 RotoStrokeType type,
+                                 double brushSize,
+                                 const std::vector<Point>& points)
+    {
+        _rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+        if ( !_rotoPaint || !_rotoPaint->connectInput(background, 0) || !_rotoPaint->getRotoContext() ) {
+            ADD_FAILURE() << "cannot make the RotoPaint node";
+
+            return RotoStrokeItemPtr();
+        }
+        RotoStrokeItemPtr stroke = _rotoPaint->getRotoContext()->makeStroke(type, "Stroke", false);
+        if (!stroke) {
+            ADD_FAILURE() << "cannot make the stroke";
+
+            return stroke;
+        }
+        std::vector<RotoPoint> strokePoints;
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            strokePoints.push_back( RotoPoint(points[i], 1., 0.01 * i) ); // 10 ms apart
+        }
+        stroke->addStroke(strokePoints);
+        stroke->setStrokeFinished();
+        KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+        if (!lifeTime) {
+            ADD_FAILURE() << "no lifeTime parameter";
+
+            return RotoStrokeItemPtr();
+        }
+        lifeTime->setValue(0); // All
+        stroke->getBrushSizeKnob()->setValue(brushSize);
+        stroke->getBrushHardnessKnob()->setValue(1.);
+
+        return stroke;
+    }
+
+    NatronTest::ProjectResetScope _projectReset;
+    NatronTest::NodeScope _nodes;
+    NodePtr _rotoPaint;
+    bool _hasPlugins = false;
+};
+
+// The points of a line from (x1, y1) to (x2, y2), every 2 px
+std::vector<Point>
+line(double x1,
+     double y1,
+     double x2,
+     double y2)
+{
+    std::vector<Point> points;
+    const int n = (int)( std::max( std::abs(x2 - x1), std::abs(y2 - y1) ) / 2. );
+
+    for (int i = 0; i <= n; ++i) {
+        Point p;
+        p.x = x1 + (x2 - x1) * i / n;
+        p.y = y1 + (y2 - y1) * i / n;
+        points.push_back(p);
+    }
+
+    return points;
+}
+} // anonymous namespace
+
+// #2396: a Smear stroke from the dark region into the bright one, across their edge at x = 50 (the TestRotoParity
+// case paint_smear). Its dots copied the image under them about 0.2 px further, rounded to whole pixels: nothing
+// moved. The colours under the stroke are dragged along it, about half the brush size: the edge becomes a ramp, from
+// the dark colour at x = 50 to the bright one at about x = 68 (0.5 at x = 60 in the reference renders).
+TEST_F(RotoPaintStrokeRenderTest, SmearDragsTheColoursAlongTheStroke)
+{
+    if (!_hasPlugins) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    ASSERT_TRUE( bool( makeStroke(background, eRotoStrokeTypeSmear, 12., line(30., 50., 70., 50.)) ) );
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+
+    // under the stroke: the dark side unchanged, the ramp, then the bright side unchanged
+    EXPECT_NEAR(kDark, redAt(image, 45, 50), 1e-6);
+    EXPECT_NEAR(kDark, redAt(image, 50, 50), 0.05);
+    EXPECT_LT(redAt(image, 54, 50), 0.5);
+    EXPECT_GT(redAt(image, 58, 50), 0.2);
+    EXPECT_LT(redAt(image, 58, 50), 0.7);
+    EXPECT_GT(redAt(image, 66, 50), 0.6);
+    EXPECT_NEAR(kBright, redAt(image, 72, 50), 0.01); // the ramp ends at about x = 68
+    // outside the stroke (its brush is 12 px wide): the edge, unchanged
+    EXPECT_NEAR(kDark, redAt(image, 49, 60), 1e-6);
+    EXPECT_NEAR(kBright, redAt(image, 50, 60), 1e-6);
+}
+
+// #2396: a large Smear brush, back and forth across the edge, the passes 5 px apart. The old dot walk could paint the
+// same dot forever: after a dot, a segment whose rest was exactly the spacing (here 2.5 px, half of the 5 px between
+// two passes) gave a dot at the same point again. The render finishes, and the stroke smears.
+TEST_F(RotoPaintStrokeRenderTest, LargeSmearOverManyPassesFinishes)
+{
+    if (!_hasPlugins) {
+        return;
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    std::vector<Point> points;
+    for (int pass = 0; pass < 13; ++pass) {
+        const bool forward = (pass % 2) == 0;
+        const std::vector<Point> row = line(forward ? 10. : 90., 20. + 5. * pass, forward ? 90. : 10., 20. + 5. * pass);
+        points.insert( points.end(), row.begin(), row.end() );
+    }
+    ASSERT_TRUE( bool( makeStroke(background, eRotoStrokeTypeSmear, 50., points) ) );
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_LT(redAt(image, 55, 50), kBright - 0.05);
+}

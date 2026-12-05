@@ -538,6 +538,7 @@ state, the project and the displayed pixels (``Tests/gui``):
   undo and redo.
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
+- ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
 - ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
 - ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
   user edit for ``onParamChanged``.

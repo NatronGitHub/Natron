@@ -25,13 +25,13 @@
 
 #include "RotoSmear.h"
 
-#include <algorithm> // min, max
+#include <algorithm> // copy, min, max
 #include <cassert>
+#include <cmath>
 #include <stdexcept>
+#include <vector>
 
 #include <cairo/cairo.h>
-
-#include "Global/MathUtils.h"
 
 #include "Engine/Node.h"
 #include "Engine/Image.h"
@@ -144,65 +144,80 @@ RotoSmear::isIdentity(double time,
     return false;
 }
 
+// The fraction of the step between two dots by which the image under a dot moves. The offset is proportional to the
+// step, so the total drag along a stroke does not depend on the brush spacing; with bilinear sampling, each dot is,
+// to first order, a smudge that blends in the image under the previous dot with this strength. 0.5 was fitted on the
+// smear scene of the Natron-Tests RotoPaint parity tests (one hard, opaque brush across an edge, #2396): a stroke
+// drags the colours under it by about half its brush size.
+static const double kSmearDrag = 0.5;
+
+// Paints one dot of the smear, centred at center (in pixels): under the mask of the dot, the image moves by offset
+// (in pixels, sampled bilinearly: the offset is a fraction of a pixel for the usual brush spacings, #2396).
 static void
 renderSmearDot(const unsigned char* maskData,
                const int maskStride,
                const int maskWidth,
                const int maskHeight,
-               const Point& prev,
-               const Point& next,
-               const double brushSizePixels,
-               int nComps,
+               const Point& center,
+               const Point& offset,
+               const int nComps,
                const ImagePtr& outputImage)
 {
-    /// First copy the portion of the image around the previous dot into tmpBuf
-    RectD prevDotRoD(prev.x - brushSizePixels / 2., prev.y - brushSizePixels / 2., prev.x + brushSizePixels / 2., prev.y + brushSizePixels / 2.);
-    const RectI prevDotBounds = prevDotRoD.toPixelEnclosing(0, outputImage->getPixelAspectRatio());
-    ImagePtr tmpBuf( new Image(outputImage->getComponents(),
-                               prevDotRoD,
-                               prevDotBounds,
-                               0,
-                               outputImage->getPixelAspectRatio(),
-                               outputImage->getBitDepth(),
-                               outputImage->getPremultiplication(),
-                               outputImage->getFieldingOrder(),
-                               false) );
-    tmpBuf->pasteFrom(*outputImage, prevDotBounds, false);
+    // the mask is (brush size + 1) pixels wide, the dot centred at half the brush size
+    const int x1 = static_cast<int>( std::floor(center.x - (maskWidth - 1) / 2. + 0.5) );
+    const int y1 = static_cast<int>( std::floor(center.y - (maskHeight - 1) / 2. + 0.5) );
+    const RectI imageBounds = outputImage->getBounds();
+    const RectI dotBounds = RectI(x1, y1, x1 + maskWidth, y1 + maskHeight).intersect(imageBounds);
 
-    Image::ReadAccess tmpAcc( tmpBuf.get() );
+    if ( dotBounds.isNull() ) {
+        return;
+    }
+    // a copy of the image under the dot before it moves, one more pixel around for the interpolation
+    const RectI srcBounds = RectI( static_cast<int>( std::floor(dotBounds.x1 - offset.x) ) - 1,
+                                   static_cast<int>( std::floor(dotBounds.y1 - offset.y) ) - 1,
+                                   static_cast<int>( std::ceil(dotBounds.x2 - offset.x) ) + 1,
+                                   static_cast<int>( std::ceil(dotBounds.y2 - offset.y) ) + 1 ).intersect(imageBounds);
+    if ( srcBounds.isNull() ) {
+        return;
+    }
+    const int srcWidth = srcBounds.width();
+    std::vector<float> src( static_cast<std::size_t>(srcWidth) * srcBounds.height() * nComps );
     Image::WriteAccess wacc( outputImage.get() );
-    RectI nextDotBounds;
-    nextDotBounds.x1 = next.x - maskWidth / 2;
-    nextDotBounds.x2 = next.x + maskWidth / 2;
-    nextDotBounds.y1 = next.y - maskHeight / 2;
-    nextDotBounds.y2 = next.y + maskHeight / 2;
+    for (int y = srcBounds.y1; y < srcBounds.y2; ++y) {
+        const float* row = reinterpret_cast<const float*>( wacc.pixelAt(srcBounds.x1, y) );
+        assert(row);
+        std::copy(row, row + srcWidth * nComps, &src[static_cast<std::size_t>(y - srcBounds.y1) * srcWidth * nComps]);
+    }
+    // the source pixel of (x, y), clamped to the copy
+    const auto srcPixel = [&](int x, int y) {
+        x = std::min(std::max(x, srcBounds.x1), srcBounds.x2 - 1);
+        y = std::min(std::max(y, srcBounds.y1), srcBounds.y2 - 1);
 
-    const unsigned char* mask_pixels = maskData;
-    int yPrev = prevDotBounds.y1;
-    for (int y = nextDotBounds.y1; y < nextDotBounds.y2;
-         ++y,
-         ++yPrev,
-         mask_pixels += maskStride) {
-        float* dstPixels = (float*)wacc.pixelAt(nextDotBounds.x1, y);
+        return &src[( static_cast<std::size_t>(y - srcBounds.y1) * srcWidth + (x - srcBounds.x1) ) * nComps];
+    };
+
+    for (int y = dotBounds.y1; y < dotBounds.y2; ++y) {
+        const unsigned char* maskRow = maskData + (y - y1) * maskStride;
+        float* dstPixels = reinterpret_cast<float*>( wacc.pixelAt(dotBounds.x1, y) );
         assert(dstPixels);
-        if (!dstPixels) {
-            continue;
-        }
-
-        int xPrev = prevDotBounds.x1;
-        for (int x = nextDotBounds.x1; x < nextDotBounds.x2;
-             ++x, ++xPrev,
-             dstPixels += nComps) {
-            const float* srcPixels = (const float*)tmpAcc.pixelAt(xPrev, yPrev);
-
-            if (srcPixels) {
-                float mask_scale = Image::convertPixelDepth<unsigned char, float>(mask_pixels[x - nextDotBounds.x1]);
-                float one_minus_mask_scale = 1. - mask_scale;
-
-                for (int k = 0; k < nComps; ++k) {
-                    dstPixels[k] = srcPixels[k] * mask_scale + dstPixels[k] * one_minus_mask_scale;
-                }
-            } else {
+        const double sy = y - offset.y;
+        const int sy0 = static_cast<int>( std::floor(sy) );
+        const float fy = static_cast<float>(sy - sy0);
+        for (int x = dotBounds.x1; x < dotBounds.x2; ++x, dstPixels += nComps) {
+            const float maskScale = Image::convertPixelDepth<unsigned char, float>(maskRow[x - x1]);
+            if (maskScale <= 0.f) {
+                continue;
+            }
+            const double sx = x - offset.x;
+            const int sx0 = static_cast<int>( std::floor(sx) );
+            const float fx = static_cast<float>(sx - sx0);
+            const float* p00 = srcPixel(sx0, sy0);
+            const float* p10 = srcPixel(sx0 + 1, sy0);
+            const float* p01 = srcPixel(sx0, sy0 + 1);
+            const float* p11 = srcPixel(sx0 + 1, sy0 + 1);
+            for (int k = 0; k < nComps; ++k) {
+                const float moved = (p00[k] * (1.f - fx) + p10[k] * fx) * (1.f - fy) + (p01[k] * (1.f - fx) + p11[k] * fx) * fy;
+                dstPixels[k] = moved * maskScale + dstPixels[k] * (1.f - maskScale);
             }
         }
     }
@@ -267,16 +282,14 @@ RotoSmear::render(const RenderActionArgs& args)
         brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
     }
 
-    //This is the distance between each dot we render
-    double maxDistPerSegment = brushSize * brushSpacing;
-    double halfSize = maxDistPerSegment / 2.;
+    // The distance between the dots, in pixels (the points are in pixels at the mipmap level)
+    const double maxDistPerSegment = brushSizePixel * brushSpacing;
     double writeOnStart = stroke->getBrushVisiblePortionKnob()->getValueAtTime(args.time, 0);
     double writeOnEnd = stroke->getBrushVisiblePortionKnob()->getValueAtTime(args.time, 1);
 
-    //prev is the previously rendered point. On initialization this is just the point in the list prior to cur.
-    //cur is the last point we rendered or the point before "it"
-    //renderPoint is the final point we rendered, recorded for the next call to render when we are building up the smear
-    std::pair<Point, double> prev, cur, renderPoint;
+    // prev is the last dot, cur the last point reached along the stroke (the last dot, or a point of the stroke after
+    // it); both are recorded for the next call to render while the smear is being painted
+    std::pair<Point, double> prev, cur;
     bool bgInitialized = false;
     CairoImageWrapper imgWrapper;
     if ( !RotoContext::allocateAndRenderSingleDotStroke(brushSizePixel, brushHardness, opacity, imgWrapper) ) {
@@ -303,7 +316,10 @@ RotoSmear::render(const RenderActionArgs& args)
             visiblePortion.push_back(*it);
         }
 
-        bool didPaint = false;
+        // whether the dots of this stroke start at its first point (else, where the previous tick of the painting
+        // stopped), and whether its points were walked (its state is then saved for the next tick)
+        const bool startsHere = isFirstStrokeTick || !duringPainting;
+        bool walked = false;
         double distToNext = 0.;
         ImagePtr bgImg;
 
@@ -331,7 +347,7 @@ RotoSmear::render(const RenderActionArgs& args)
 
             // First copy the source image if this is the first stroke tick
 
-            if ( (isFirstStrokeTick || !duringPainting) && !bgInitialized && (strokeIndex == 0) ) {
+            if ( startsHere && !bgInitialized && (strokeIndex == 0) ) {
                 // Make sure all areas are black and transparent
                 plane->second->fillZero(args.roi);
                 plane->second->pasteFrom(*bgImg, args.roi, false);
@@ -346,82 +362,67 @@ RotoSmear::render(const RenderActionArgs& args)
             std::list<std::pair<Point, double> >::iterator it = visiblePortion.begin();
 
 
-            if (isFirstStrokeTick || !duringPainting) {
-                // This is the very first dot we render
+            if (startsHere) {
+                // The first dot is at the first point: nothing moves there yet
                 prev = *it;
+                cur = *it;
                 ++it;
-                renderSmearDot(maskData, maskStride, maskWidth, maskHeight, prev.first, it->first, brushSizePixel, nComps, plane->second);
-                didPaint = true;
-                renderPoint = *it;
-                prev = renderPoint;
-                ++it;
-                if ( it != visiblePortion.end() ) {
-                    cur = *it;
-                } else {
-                    cur = prev;
-                }
             } else {
                 QMutexLocker k(&_imp->smearDataMutex);
                 prev = _imp->lastTickPoint;
                 distToNext = _imp->lastDistToNext;
-                renderPoint = prev;
                 cur = _imp->lastCur;
             }
 
-            isFirstStrokeTick = false;
+            walked = true;
 
             while ( it != visiblePortion.end() ) {
                 if ( aborted() ) {
                     return eStatusOK;
                 }
 
-                //Render for each point a dot. Spacing is a percentage of brushSize:
-                //Spacing at 1 means no dot is overlapping another (so the spacing is in fact brushSize)
-                //Spacing at 0 we do not render the stroke
-
+                // A dot every maxDistPerSegment pixels along the stroke (the spacing is a fraction of the brush size:
+                // 1 for dots that touch, 0 for no stroke). distToNext is the length of the stroke from the last dot
+                // to cur.
                 double dx = it->first.x - cur.first.x;
                 double dy = it->first.y - cur.first.y;
                 double dist = std::sqrt(dx * dx + dy * dy);
 
-                distToNext += dist;
-                if ( (distToNext < maxDistPerSegment) || (dist == 0) ) {
-                    //We did not cross maxDistPerSegment pixels yet along the segments since we rendered cur, continue
+                if ( (distToNext + dist < maxDistPerSegment) || (dist == 0) ) {
+                    distToNext += dist;
                     cur = *it;
                     ++it;
                     continue;
                 }
 
-                //Find next point by
-                double a;
-                if (maxDistPerSegment >= dist) {
-                    a = (distToNext - dist) == 0 ? (maxDistPerSegment - dist) / dist : (maxDistPerSegment - dist) / (distToNext - dist);
-                } else {
-                    a = maxDistPerSegment / dist;
-                }
+                // at most 1: distToNext + dist >= maxDistPerSegment may hold only by rounding
+                const double a = std::min(1., (maxDistPerSegment - distToNext) / dist);
                 assert(a >= 0 && a <= 1);
+                std::pair<Point, double> renderPoint;
                 renderPoint.first.x = dx * a + cur.first.x;
                 renderPoint.first.y = dy * a + cur.first.y;
                 renderPoint.second = (it->second - cur.second) * a + cur.second;
 
-                //prevPoint is the location of the center of the portion of the image we should copy to the renderPoint
-                Point prevPoint;
-                Point v;
-                v.x = renderPoint.first.x - prev.first.x;
-                v.y = renderPoint.first.y - prev.first.y;
-                double vx = MathUtils::clamp(std::abs(v.x / halfSize), 0., .7);
-                double vy = MathUtils::clamp(std::abs(v.y / halfSize), 0., .7);
-
-                prevPoint.x = prev.first.x + vx * v.x;
-                prevPoint.y = prev.first.y + vy * v.y;
-                renderSmearDot(maskData, maskStride, maskWidth, maskHeight, prevPoint, renderPoint.first, brushSizePixel, nComps, plane->second);
-                didPaint = true;
+                // The image under the dot moves by kSmearDrag times the step from the previous dot, at most
+                // kSmearDrag times the spacing (prev may be far: the end of the previous stroke of a multi-stroke)
+                Point offset;
+                offset.x = (renderPoint.first.x - prev.first.x) * kSmearDrag;
+                offset.y = (renderPoint.first.y - prev.first.y) * kSmearDrag;
+                const double offsetLength = std::sqrt(offset.x * offset.x + offset.y * offset.y);
+                const double maxOffset = maxDistPerSegment * kSmearDrag;
+                if (offsetLength > maxOffset) {
+                    offset.x *= maxOffset / offsetLength;
+                    offset.y *= maxOffset / offsetLength;
+                }
+                renderSmearDot(maskData, maskStride, maskWidth, maskHeight, renderPoint.first, offset, nComps, plane->second);
                 prev = renderPoint;
                 cur = renderPoint;
                 distToNext = 0;
             } // while (it!=visiblePortion.end()) {
         } // for (std::list<std::pair<ImagePlaneDesc,ImagePtr> >::const_iterator plane = args.outputPlanes.begin();
 
-        if (duringPainting && didPaint) {
+        isFirstStrokeTick = false;
+        if (duringPainting && walked) {
             QMutexLocker k(&_imp->smearDataMutex);
             _imp->lastTickPoint = prev;
             _imp->lastDistToNext = distToNext;
