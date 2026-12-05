@@ -76,6 +76,4 @@ to convert a binary project to the text format::
     NatronRenderer -t -c "import natron_convert_project as c; c.convert_and_quit('in.ntp', 'out.ntp', 'text')"
 
 It also converts to and from Python projects (``'python'``) and to binary
-(``'binary'``). It refuses a project that loads with errors, and a project
-with Viewers to or from the Python format: use **Save Project As..** for
-those. See :ref:`natron-convert-project` for the details.
+(``'binary'``). It refuses a project that loads with errors. See :ref:`natron-convert-project` for the details.

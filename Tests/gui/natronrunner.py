@@ -279,3 +279,9 @@ def replace_first(data, old, new, after=None):
     if index == -1:
         raise ValueError("%r not found in the test project" % old)
     return data[:index] + new + data[index + len(old):]
+
+
+def viewer_lines(path):
+    """The lines of the Python project path that name Viewer1 (the Viewer of the GUI test projects), stripped."""
+    with open(path, encoding="utf-8") as f:
+        return [line.strip() for line in f if "Viewer1" in line]

@@ -242,7 +242,7 @@ ViewerInstance::invalidateUiContext()
 int
 ViewerInstance::getNInputs() const
 {
-    return 10;
+    return kNInputs;
 }
 
 void

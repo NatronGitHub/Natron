@@ -533,7 +533,7 @@ without rendering anything::
 
     NatronRenderer -t -c "import natron_convert_project as c; c.convert_and_quit('/path/to/in.ntp', '/path/to/out.ntp', 'text')"
 
-``convert_and_quit(src, dst=None, to="text", discard_gui=False)`` saves ``src`` in the format
+``convert_and_quit(src, dst=None, to="text")`` saves ``src`` in the format
 ``to`` (``"text"``, ``"binary"`` or ``"python"``) as ``dst``, then quits. ``dst`` must have the
 extension of the format (``.ntp`` for text and binary, ``.py`` for Python): a mismatch is
 refused. Without ``dst``, the project is saved as ``src`` with that extension: ``src`` itself if
@@ -546,11 +546,8 @@ arguments, raises an exception instead, and doesn't quit; end the script with
 converted if it loads with errors (see :meth:`App.projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>`).
 NatronRenderer keeps the GUI data of the project (see
 :meth:`App.projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>`) that the destination
-format can hold (the Python format has no viewer settings or window layout). A *.ntp* project
-converted to Python keeps its Viewer nodes, but NatronRenderer doesn't create the Viewers of a
-Python project: a Python project with Viewers is not converted, unless ``discard_gui=True``;
-convert those projects with *Save Project As..* in Natron. The module finds the Viewers in the
-project file, by their plug-in ID.
+format can hold (the Python format has no viewer settings or window layout), and the Viewer
+nodes, with their positions and inputs.
 
 The Python format doesn't save everything (see the limitations in :ref:`pythonProjects`). A
 Python project is converted by running it, which builds the project, then saving that project:

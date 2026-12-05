@@ -14,14 +14,15 @@
 #2004 */CacheID
 #2004 */KnobsAge
 
-# NatronRenderer drops the Viewers of Python projects
-#2241 /Project/NodesCollection/*{Viewer*}
-#2241 /ProjectGui/NodesGui/*{Viewer*}
-
 # The Viewer settings and the window layout
 #1937 /ProjectGui/Gui_Layout/*
 #1937 /ProjectGui/ViewersData/*
 #1937 /ProjectGui/OpenedPanels/*
+# The colour and the size of a Viewer node, which a .py doesn't set: without a GUI, a Viewer gets the default
+# colour of the preferences, and no size (the GUI computes it)
+#1937 /ProjectGui/NodesGui/*{Viewer*}/[rgb]
+#1937 /ProjectGui/NodesGui/*{Viewer*}/Width
+#1937 /ProjectGui/NodesGui/*{Viewer*}/Height
 
 # Smooth and Cubic keyframes become Free, with other derivatives
 #2009 */Curve/KeyFrameSet/#*/InterpolationMethod

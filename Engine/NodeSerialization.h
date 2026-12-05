@@ -106,6 +106,22 @@ public:
     {
     }
 
+    // A Viewer that a script creates without a GUI (see NodeCollection::createViewerWithoutGui()): its plug-in,
+    // its name and label, no parameters and no inputs
+    NodeSerialization(const std::string& pluginID,
+                      int pluginMajorVersion,
+                      int pluginMinorVersion,
+                      const std::string& scriptName)
+        : NodeSerialization()
+    {
+        _isNull = false;
+        _pluginID = pluginID;
+        _pluginMajorVersion = pluginMajorVersion;
+        _pluginMinorVersion = pluginMinorVersion;
+        _nodeLabel = scriptName;
+        _nodeScriptName = scriptName;
+    }
+
     ~NodeSerialization()
     {
         _knobsValues.clear(); _inputs.clear();
@@ -191,6 +207,12 @@ public:
     void setInputs(const std::map<std::string, std::string>& inputs)
     {
         _inputs = inputs;
+    }
+
+    // the inputs of a file of Natron 1, replaced by setInputs() (see NodeCollection::setViewerWithoutGui())
+    void clearOldInputs()
+    {
+        _oldInputs.clear();
     }
 
     int getPluginMajorVersion() const

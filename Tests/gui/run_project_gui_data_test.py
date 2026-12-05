@@ -257,22 +257,18 @@ def _check_files(tmp_dir):
                 print("FAILED: %s: no Viewer" % name)
                 ok = False
     # the Python project saved from the .ntp creates its Viewer, as the one
-    # that the GUI saved (#2007)
-    viewer_lines = []
-    for path in (os.path.join(tmp_dir, "ntp-python.py"),
-                 natronrunner.GUI_TEST_PYTHON_PROJECT):
-        with open(path, encoding="utf-8") as f:
-            viewer_lines.append([line.strip() for line in f
-                                 if "Viewer1" in line])
-    got, expected = viewer_lines
+    # that the GUI saved (#2007, #2241)
+    got = natronrunner.viewer_lines(os.path.join(tmp_dir, "ntp-python.py"))
+    expected = natronrunner.viewer_lines(natronrunner.GUI_TEST_PYTHON_PROJECT)
     if not expected or got != expected:
         print("FAILED: ntp-python.py: the Viewer lines are %r, expected %r"
               % (got, expected))
         ok = False
-    # a Python project has no window layout and no viewer settings
+    # a Python project has no window layout and no viewer settings, but its
+    # Viewer has its position (#2241)
     saved = _gui_data(os.path.join(tmp_dir, "py-text.ntp"))
     if saved is None or sorted(saved["NodesGui"]) != sorted(
-            n for n in original["NodesGui"] if n != "Viewer1"):
+            original["NodesGui"]):
         print("FAILED: py-text.ntp: the GUI data of the nodes are %r"
               % (saved and sorted(saved["NodesGui"])))
         ok = False
