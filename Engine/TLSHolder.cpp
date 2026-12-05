@@ -27,6 +27,7 @@
 #include "TLSHolderImpl.h"
 
 #include <cassert>
+#include <iostream>
 #include <stdexcept>
 
 #include "Engine/OfxClipInstance.h"
@@ -167,6 +168,16 @@ void
 AppTLS::cleanupTLSForThread()
 {
     QThread* curThread = QThread::currentThread();
+
+    // An action of an OFX effect is running on this thread: the rest of the action finds no clip thread storage
+    // (#2124). Say which thread (the render soak test fails on this line).
+    const int clipTLSDepth = OfxClipInstance::clipTLSDepthOnThisThread();
+    if (clipTLSDepth != 0) {
+        std::cerr << "AppTLS::cleanupTLSForThread(): thread " << (const void*)curThread << " \""
+                  << ( curThread ? curThread->objectName().toStdString() : std::string() ) << "\" cleans up its storage while "
+                  << clipTLSDepth << " clip thread storages are set on it" << std::endl;
+    }
+
     AbortableThread* isAbortableThread = dynamic_cast<AbortableThread*>(curThread);
 
     if (isAbortableThread) {

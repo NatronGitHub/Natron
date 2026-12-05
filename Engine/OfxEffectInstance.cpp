@@ -120,37 +120,47 @@ public:
     ClipsThreadStorageSetter(OfxImageEffectInstance* effect,
                              ViewIdx view,
                              unsigned mipmapLevel)
-        : effect(effect)
+        : ClipsThreadStorageSetter() // constructed: the destructor pops what was pushed if a push throws
     {
         const std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>& clips = effect->getClips();
 
+        _set.reserve( clips.size() );
         for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
             OfxClipInstance* clip = dynamic_cast<OfxClipInstance*>(it->second);
             assert(clip);
             if (clip) {
-                clip->setClipTLS( view, mipmapLevel, ImagePlaneDesc::getNoneComponents() );
+                push( clip, clip->setClipTLS( view, mipmapLevel, ImagePlaneDesc::getNoneComponents() ) );
             }
         }
     }
 
-    virtual ~ClipsThreadStorageSetter()
+    ClipsThreadStorageSetter(const ClipsThreadStorageSetter&) = delete;
+    ClipsThreadStorageSetter& operator=(const ClipsThreadStorageSetter&) = delete;
+
+    ~ClipsThreadStorageSetter()
     {
-        const std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>& clips = effect->getClips();
-
-        for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
-            OfxClipInstance* clip = dynamic_cast<OfxClipInstance*>(it->second);
-            assert(clip);
-            if (clip) {
-                clip->invalidateClipTLS();
-            }
+        // what the constructor pushed, from the storages it pushed it on: a lookup could find another storage, or
+        // none (#2124)
+        for (std::vector<SetClip>::reverse_iterator it = _set.rbegin(); it != _set.rend(); ++it) {
+            it->first->invalidateClipTLS(it->second);
         }
     }
 
-private:
-    OfxImageEffectInstance* effect;
+protected:
+    ClipsThreadStorageSetter() {}
+
+    void push(OfxClipInstance* clip,
+              const OfxClipInstance::ClipDataTLSPtr& tls)
+    {
+        _set.push_back( std::make_pair(clip, tls) ); // no allocation: reserved
+    }
+
+    typedef std::pair<OfxClipInstance*, OfxClipInstance::ClipDataTLSPtr> SetClip;
+    std::vector<SetClip> _set;
 };
 
 class RenderThreadStorageSetter
+    : public ClipsThreadStorageSetter
 {
 public:
 
@@ -159,16 +169,16 @@ public:
                               unsigned int mipmapLevel,
                               const ImagePlaneDesc& currentPlane,
                               const EffectInstance::InputImagesMap& inputImages)
-        : effect(effect)
     {
         const std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>& clips = effect->getClips();
 
+        _set.reserve( clips.size() );
         for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
             OfxClipInstance* clip = dynamic_cast<OfxClipInstance*>(it->second);
             assert(clip);
             if (clip) {
                 if ( clip->isOutput() ) {
-                    clip->setClipTLS(view, mipmapLevel, currentPlane);
+                    push( clip, clip->setClipTLS(view, mipmapLevel, currentPlane) );
                 } else {
                     int inputNb = clip->getInputNb();
                     EffectInstance::InputImagesMap::const_iterator foundClip = inputImages.find(inputNb);
@@ -176,30 +186,14 @@ public:
                     if ( ( foundClip != inputImages.end() ) && !foundClip->second.empty() ) {
                         const ImagePtr& img = foundClip->second.front();
                         assert(img);
-                        clip->setClipTLS( view, mipmapLevel, img->getComponents() );
+                        push( clip, clip->setClipTLS( view, mipmapLevel, img->getComponents() ) );
                     } else {
-                        clip->setClipTLS( view, mipmapLevel, ImagePlaneDesc::getNoneComponents() );
+                        push( clip, clip->setClipTLS( view, mipmapLevel, ImagePlaneDesc::getNoneComponents() ) );
                     }
                 }
             }
         }
     }
-
-    virtual ~RenderThreadStorageSetter()
-    {
-        const std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>& clips = effect->getClips();
-
-        for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
-            OfxClipInstance* clip = dynamic_cast<OfxClipInstance*>(it->second);
-            assert(clip);
-            if (clip) {
-                clip->invalidateClipTLS();
-            }
-        }
-    }
-
-private:
-    OfxImageEffectInstance* effect;
 };
 } // anon namespace
 
