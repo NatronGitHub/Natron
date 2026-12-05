@@ -429,8 +429,7 @@ TEST(NaNGuards, CurveLoadNaNDerivatives)
         Curve c2;
         ASSERT_NO_THROW( loadCurve(bad, &c2) );
         expectFiniteDerivatives(c2);
-        // the automatic derivatives are recomputed (they depend on the order in which they are
-        // refreshed, so compare with the same refresh on the original curve)
+        // the automatic derivatives are recomputed
         Curve ref(c);
         ref.refreshAutomaticDerivatives();
         KeyFrameSet k1 = ref.getKeyFrames_mt_safe();

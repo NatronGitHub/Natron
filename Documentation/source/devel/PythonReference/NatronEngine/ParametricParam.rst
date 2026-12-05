@@ -201,7 +201,8 @@ Set the color of the curve at the given *dimension*.
 Set the value of an existing control point on the curve at the given *dimension*.
 The *nthCtl* parameter is the (zero based) index of the control point (by increasing X order).
 The point will be placed at the coordinates defined by (key,value) and will have the derivatives
-given by *leftDerivative* and *rightDerivatives*.
+given by *leftDerivative* and *rightDerivatives*: unless it is broken, its interpolation becomes
+free, so that they are not computed from the other control points.
 
 This function returns a NatronEngine.Natron.StatusEnum.eStatusOK upon success, otherwise
 NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.
