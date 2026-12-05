@@ -112,6 +112,9 @@ PROBES = {"writers": "Grade", "sequential": "Grade", "baymax": "SoakRunGain"}
 BAYMAX_CONFS = ("conf", "conf2", "conf3", "conf4")
 BAYMAX_IDIFF_OPTS = ["-warn", "0.001", "-fail", "0.008", "-failpercent", "0.2", "-hardfail", "0.08", "-abs",
                      "-scale", "30"]
+# Lines that NatronRenderer prints when the clip thread storage of an action disappears during the action (#2124): the
+# run fails, with these lines
+TLS_DIAGNOSTICS = ("OfxClipInstance::invalidateClipTLS():", "AppTLS::cleanupTLSForThread():")
 # Run by NatronRenderer -l: on a BayMax project, and on the saved projects of the other graphs
 BAYMAX_ONLOAD = os.path.join(HERE, "render_soak_baymax_onload.py")
 GAIN_ONLOAD = os.path.join(HERE, "render_soak_gain_onload.py")
@@ -524,11 +527,18 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
                 f.write(backtrace)
             summary["details"] = "no progress for %g s; backtraces in %s" % (opts.stall_timeout, run_dir)
             break
+        # looked for first: a run that then crashed shows them too, and they may be before its last lines
+        diagnostics = [line for line in last_lines if any(d in line for d in TLS_DIAGNOSTICS)]
         older_natron = "SOAK no natron.quit(): no abort" in last_lines  # it can't abort: exit status 0
         if status not in statuses and not (older_natron and status == 0):
             summary["result"] = "FAIL"
             summary["details"] = "exit status %s, expected %s; log: %s" % (status, statuses, log)
-            sys.stdout.write("\n".join(last_lines[-40:]) + "\n")
+            sys.stdout.write("\n".join(diagnostics[:20] + last_lines[-40:]) + "\n")
+            break
+        if diagnostics:
+            summary["result"] = "FAIL"
+            summary["details"] = "clip thread storage removed during an action; log: %s" % log
+            sys.stdout.write("\n".join(diagnostics[:20]) + "\n")
             break
     summary["seconds"] = round(time.time() - start, 1)
     if summary["result"] == "ok":
