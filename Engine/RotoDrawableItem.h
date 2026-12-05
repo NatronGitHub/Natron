@@ -183,6 +183,8 @@ public:
     KnobBoolPtr getPressureSizeKnob() const;
     KnobBoolPtr getPressureHardnessKnob() const;
     KnobBoolPtr getBuildupKnob() const;
+    // Whether the item, a stroke, is painted as in Natron 2.5 (projects saved by Natron 2.5 and earlier)
+    KnobBoolPtr getNatron25BrushKnob() const;
     KnobIntPtr getTimeOffsetKnob() const;
     KnobChoicePtr getTimeOffsetModeKnob() const;
     KnobChoicePtr getBrushSourceTypeKnob() const;

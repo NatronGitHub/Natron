@@ -32,6 +32,7 @@
 #include <cassert>
 #include <stdexcept>
 #include <cstdint>
+#include <cmath> // exp, hypot
 #include <cstring> // for std::memcpy, std::memset
 #include <sstream> // stringstream
 
@@ -2471,6 +2472,42 @@ convertCoverageToNatronImage(const std::vector<float>& coverage,
     }
 } // convertCoverageToNatronImage
 
+static void
+convertCoverageToImage(const std::vector<float>& coverage,
+                       Image* image,
+                       const RectI & pixelRod,
+                       const double shapeColor[3],
+                       double opacity,
+                       bool inverted,
+                       ImageBitDepthEnum depth)
+{
+    switch (depth) {
+    case eImageBitDepthFloat:
+        convertCoverageToNatronImage<float, 1>(coverage, image, pixelRod, shapeColor, opacity, inverted);
+        break;
+    case eImageBitDepthByte:
+        convertCoverageToNatronImage<unsigned char, 255>(coverage, image, pixelRod, shapeColor, opacity, inverted);
+        break;
+    case eImageBitDepthShort:
+        convertCoverageToNatronImage<unsigned short, 65535>(coverage, image, pixelRod, shapeColor, opacity, inverted);
+        break;
+    case eImageBitDepthHalf:
+    case eImageBitDepthNone:
+        assert(false);
+        break;
+    }
+}
+
+// Whether item, a paint stroke or an open shape, is painted as in Natron 2.5: a stroke with the Natron 2.5 brush, an
+// open shape with the Natron 2.5 fall-off curve (the projects saved by Natron 2.5 and earlier)
+static bool
+usesNatron25Brush(const RotoDrawableItem& item,
+                  double time)
+{
+    return dynamic_cast<const RotoStrokeItem*>(&item) ? item.getNatron25BrushKnob()->getValueAtTime(time) :
+           ( item.getFeatherFallOffCurve(time) == eRotoFeatherFallOffCurveNatron25 );
+}
+
 template <typename PIX, int maxValue>
 static void
 convertCairoImageToNatronImage_noColor(cairo_surface_t* cairoImg,
@@ -2599,6 +2636,40 @@ convertNatronImageToCairoImage(unsigned char* cairoImg,
     }
 }
 
+// Reads into coverage the alpha of the stroke painted so far in image, over bounds (for the floating-point brush,
+// RotoStrokeItem::renderSingleStroke()): its alpha (1 or 4 channels); without alpha (2 or 3 channels, colour times the
+// alpha), the channel of the largest component of the colour of the stroke over that component, 0 if the colour is black
+static void
+copyImageToCoverage(const Image& image,
+                    const RectI& bounds,
+                    const double shapeColor[3],
+                    std::vector<float>* coverage)
+{
+    const int nComps = (int)image.getComponentsCount();
+    int channel = 0;
+    double scale = 1.;
+
+    if (nComps >= 4) {
+        channel = 3;
+    } else if (nComps > 1) {
+        for (int c = 1; c < nComps; ++c) {
+            if (shapeColor[c] > shapeColor[channel]) {
+                channel = c;
+            }
+        }
+        scale = (shapeColor[channel] > 0.) ? 1. / shapeColor[channel] : 0.;
+    }
+    Image::ReadAccess acc = image.getReadRights();
+
+    for (int y = bounds.y1; y < bounds.y2; ++y) {
+        float* dst = &(*coverage)[(std::size_t)(y - bounds.y1) * bounds.width()];
+        for (int x = bounds.x1; x < bounds.x2; ++x) {
+            const float* pix = (const float*)acc.pixelAt(x, y);
+            dst[x - bounds.x1] = pix ? (float)( std::min( std::max(pix[channel] * scale, 0.), 1. ) ) : 0.f;
+        }
+    }
+}
+
 double
 RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
                                    const std::list<std::pair<Point, double> >& points,
@@ -2690,6 +2761,34 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     }
 
     bool doBuildUp = getBuildupKnob()->getValueAtTime(time);
+    double opacity = getOpacity(time);
+    std::list<std::list<std::pair<Point, double> > > strokes;
+    std::list<std::pair<Point, double> > toScalePoints;
+    int pot = 1 << mipmapLevel;
+    if (mipmapLevel == 0) {
+        toScalePoints = points;
+    } else {
+        for (std::list<std::pair<Point, double> >::const_iterator it = points.begin(); it != points.end(); ++it) {
+            std::pair<Point, double> p = *it;
+            p.first.x /= pot;
+            p.first.y /= pot;
+            toScalePoints.push_back(p);
+        }
+    }
+    strokes.push_back(toScalePoints);
+
+    if ( !usesNatron25Brush(*this, time) ) {
+        // the brush in floating point (#2398), over the alpha of the stroke painted so far
+        std::vector<float> coverage( (std::size_t)pixelPointsBbox.width() * pixelPointsBbox.height(), 0.f );
+        if (copyFromImage) {
+            copyImageToCoverage(*source, pixelPointsBbox, shapeColor, &coverage);
+        }
+        distToNext = RotoContextPrivate::renderStrokeCoverage(strokes, distToNext, this, doBuildUp, opacity, time, mipmapLevel, pixelPointsBbox, &coverage);
+        convertCoverageToNatronImage<float, 1>(coverage, source.get(), pixelPointsBbox, shapeColor, 1., false);
+
+        return distToNext;
+    }
+
     cairo_format_t cairoImgFormat;
     int srcNComps;
     //For the non build-up case, we use the LIGHTEN compositing operator, which only works on colors
@@ -2704,7 +2803,6 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
 
     ////Allocate the cairo temporary buffer
     CairoImageWrapper imgWrapper;
-    double opacity = getOpacity(time);
     std::vector<unsigned char> buf;
     if (copyFromImage) {
         std::size_t stride = cairo_format_stride_for_width( cairoImgFormat, pixelPointsBbox.width() );
@@ -2733,21 +2831,6 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
     // UPDATE: unfortunately, this produces less artifacts, but there are still some remaining (use opacity=0.5 to test)
     // maybe the inner polygon should be made of mesh patterns too?
     cairo_set_antialias(imgWrapper.ctx, CAIRO_ANTIALIAS_NONE);
-
-    std::list<std::list<std::pair<Point, double> > > strokes;
-    std::list<std::pair<Point, double> > toScalePoints;
-    int pot = 1 << mipmapLevel;
-    if (mipmapLevel == 0) {
-        toScalePoints = points;
-    } else {
-        for (std::list<std::pair<Point, double> >::const_iterator it = points.begin(); it != points.end(); ++it) {
-            std::pair<Point, double> p = *it;
-            p.first.x /= pot;
-            p.first.y /= pot;
-            toScalePoints.push_back(p);
-        }
-    }
-    strokes.push_back(toScalePoints);
 
     QMutexLocker k(&_imp->strokeDotPatternsMutex);
     std::vector<cairo_pattern_t*> dotPatterns = getPatternCache();
@@ -2991,7 +3074,15 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
 
 
     assert(isStroke || isBezier);
-    if ( isStroke || !isBezier || ( isBezier && isBezier->isOpenBezier() ) ) {
+    const bool isPaintStroke = isStroke || !isBezier || isBezier->isOpenBezier();
+    if ( isPaintStroke && !usesNatron25Brush(*this, time) ) {
+        // the brush in floating point (#2398)
+        std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
+        RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
+        convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+
+        return image;
+    } else if (isPaintStroke) {
         std::vector<cairo_pattern_t*> dotPatterns(ROTO_PRESSURE_LEVELS);
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             dotPatterns[i] = (cairo_pattern_t*)0;
@@ -3008,21 +3099,7 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
         // the feather in floating point (#2394)
         std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
         RotoContextPrivate::renderBezierCoverage(imgWrapper.ctx, isBezier, time, startTime, endTime, timeStep, mipmapLevel, roi, &coverage);
-        switch (depth) {
-        case eImageBitDepthFloat:
-            convertCoverageToNatronImage<float, 1>(coverage, image.get(), roi, shapeColor, opacity, inverted);
-            break;
-        case eImageBitDepthByte:
-            convertCoverageToNatronImage<unsigned char, 255>(coverage, image.get(), roi, shapeColor, opacity, inverted);
-            break;
-        case eImageBitDepthShort:
-            convertCoverageToNatronImage<unsigned short, 65535>(coverage, image.get(), roi, shapeColor, opacity, inverted);
-            break;
-        case eImageBitDepthHalf:
-        case eImageBitDepthNone:
-            assert(false);
-            break;
-        }
+        convertCoverageToImage(coverage, image.get(), roi, shapeColor, opacity, inverted, depth);
 
         return image;
     } else {
@@ -3297,6 +3374,178 @@ RotoContextPrivate::renderStroke(cairo_t* cr,
 
     return distToNext;
 } // RotoContextPrivate::renderStroke
+
+namespace {
+// A dab of the brush, as the reference host draws it (#2398): the dab is sampled at the integer offsets (i, j) from its
+// centre, at the distance d: 1 up to the radius times the hardness (the core), then exp(-3 pi t), where t goes from 0
+// at the core to 1 at the radius (t = (d^2 - core^2) / (radius^2 - core^2)), and 0 from the radius on. Those samples
+// are drawn at the centre of the dab by bilinear interpolation.
+class BrushDab
+{
+public:
+    // Samples the dab of that radius and hardness, unless it is the last one sampled
+    void setShape(double radius,
+                  double hardness)
+    {
+        hardness = std::min(std::max(hardness, 0.), 1.);
+        if ( !_samples.empty() && (radius == _radius) && (hardness == _hardness) ) {
+            return;
+        }
+        _radius = radius;
+        _hardness = hardness;
+        _k = std::max(0, (int)std::ceil(radius) - 1); // the samples are at the offsets -k..k
+        _n = 2 * _k + 1;
+        const double radius2 = radius * radius;
+        const double core2 = (radius * hardness) * (radius * hardness);
+        _samples.assign( (std::size_t)_n * _n, 0. );
+        for (int j = -_k; j <= _k; ++j) {
+            for (int i = -_k; i <= _k; ++i) {
+                const double d2 = (double)(i * i + j * j);
+                if (d2 < radius2) {
+                    _samples[(std::size_t)(j + _k) * _n + (i + _k)] = (d2 <= core2) ? 1. : std::exp( -3. * M_PI * (d2 - core2) / (radius2 - core2) );
+                }
+            }
+        }
+    }
+
+    // Draws the dab at center into alpha (bounds.width() x bounds.height() values, by rows from the bottom one). With
+    // build-up, the dab of alpha opacity times its value goes over the alpha; without, the largest of the two is kept.
+    void draw(const Point& center,
+              double opacity,
+              bool buildUp,
+              const RectI& bounds,
+              std::vector<float>* alpha) const
+    {
+        if ( !(_radius > 0.) || !(opacity > 0.) || bounds.isNull() ) {
+            return;
+        }
+        // the pixels whose centre is less than one sample away from a sample
+        const int x1 = std::max( bounds.x1, (int)std::floor(center.x - _k - 1.5) );
+        const int x2 = std::min( bounds.x2, (int)std::ceil(center.x + _k + 1.5) );
+        const int y1 = std::max( bounds.y1, (int)std::floor(center.y - _k - 1.5) );
+        const int y2 = std::min( bounds.y2, (int)std::ceil(center.y + _k + 1.5) );
+        const int width = bounds.width();
+        for (int y = y1; y < y2; ++y) {
+            // the position of the pixel centre among the samples
+            const double v = y + 0.5 - center.y + _k;
+            const int j = (int)std::floor(v);
+            const double fv = v - j;
+            float* row = &(*alpha)[(std::size_t)(y - bounds.y1) * width];
+            for (int x = x1; x < x2; ++x) {
+                const double u = x + 0.5 - center.x + _k;
+                const int i = (int)std::floor(u);
+                const double fu = u - i;
+                const double value = (1. - fv) * ( (1. - fu) * sample(i, j) + fu * sample(i + 1, j) ) +
+                                     fv * ( (1. - fu) * sample(i, j + 1) + fu * sample(i + 1, j + 1) );
+                if (value > 0.) {
+                    const double a = opacity * value;
+                    float& dst = row[x - bounds.x1];
+                    dst = buildUp ? (float)(dst + a * (1. - dst)) : std::max( dst, (float)a );
+                }
+            }
+        }
+    }
+
+private:
+    double sample(int i,
+                  int j) const
+    {
+        return ( (i < 0) || (i >= _n) || (j < 0) || (j >= _n) ) ? 0. : _samples[(std::size_t)j * _n + i];
+    }
+
+    double _radius = 0.;
+    double _hardness = 0.;
+    int _k = 0;
+    int _n = 0;
+    std::vector<double> _samples; // by rows, from the offset -k
+};
+
+} // anonymous namespace
+
+double
+RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                         double distToNext,
+                                         const RotoDrawableItem* stroke,
+                                         bool doBuildup,
+                                         double alpha,
+                                         double time,
+                                         unsigned int mipmapLevel,
+                                         const RectI& bounds,
+                                         std::vector<float>* coverage)
+{
+    assert( coverage->size() == (std::size_t)bounds.width() * bounds.height() );
+    if ( strokes.empty() || !stroke || !stroke->isActivated(time) ) {
+        return distToNext;
+    }
+    double brushSpacing = stroke->getBrushSpacingKnob()->getValueAtTime(time);
+    if (brushSpacing == 0.) {
+        return distToNext;
+    }
+    brushSpacing = std::max(brushSpacing, 0.05);
+    const double brushHardness = stroke->getBrushHardnessKnob()->getValueAtTime(time);
+    KnobDoublePtr visiblePortionKnob = stroke->getBrushVisiblePortionKnob();
+    const double writeOnStart = visiblePortionKnob->getValueAtTime(time, 0);
+    const double writeOnEnd = visiblePortionKnob->getValueAtTime(time, 1);
+    if ( (writeOnEnd - writeOnStart) <= 0. ) {
+        return distToNext;
+    }
+    const bool pressureAffectsOpacity = stroke->getPressureOpacityKnob()->getValueAtTime(time);
+    const bool pressureAffectsSize = stroke->getPressureSizeKnob()->getValueAtTime(time);
+    const bool pressureAffectsHardness = stroke->getPressureHardnessKnob()->getValueAtTime(time);
+    double brushSizePixel = stroke->getBrushSizeKnob()->getValueAtTime(time);
+    if (mipmapLevel != 0) {
+        brushSizePixel = std::max( 1., brushSizePixel / (1 << mipmapLevel) );
+    }
+    // the spacing after a dab, from its size
+    const auto dabSpacing = [&](double pressure) {
+        pressure = std::max( 0., std::min(pressure, 1.) );
+
+        return std::max(pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel, 1.) * brushSpacing;
+    };
+    BrushDab dab;
+    const auto drawDab = [&](const Point& center, double pressure) {
+        pressure = std::max( 0., std::min(pressure, 1.) ); // sometimes, Qt gives a pressure level > 1
+        const double size = pressureAffectsSize ? brushSizePixel * pressure : brushSizePixel;
+        dab.setShape(size / 2., pressureAffectsHardness ? brushHardness * pressure : brushHardness);
+        dab.draw(center, pressureAffectsOpacity ? alpha * pressure : alpha, doBuildup, bounds, coverage);
+    };
+
+    for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
+        const std::list<std::pair<Point, double> >& points = *strokeIt;
+        // the visible portion, counted in the points evaluated along the stroke
+        std::list<std::pair<Point, double> >::const_iterator first = points.begin();
+        std::list<std::pair<Point, double> >::const_iterator last = points.begin();
+        std::advance( first, (int)std::floor(points.size() * writeOnStart) );
+        std::advance( last, (int)std::ceil(points.size() * writeOnEnd) );
+        const std::list<std::pair<Point, double> > visible(first, last);
+        if ( visible.empty() ) {
+            continue;
+        }
+        if (visible.size() == 1) {
+            drawDab(visible.front().first, visible.front().second);
+            continue;
+        }
+        std::list<std::pair<Point, double> >::const_iterator it = visible.begin();
+        std::list<std::pair<Point, double> >::const_iterator next = it;
+        for (++next; next != visible.end(); ++it, ++next) {
+            const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
+            // while the next dab is on this segment, draw it and advance
+            while (distToNext <= dist) {
+                const double a = (dist == 0.) ? 0. : distToNext / dist;
+                Point center;
+                center.x = it->first.x * (1. - a) + next->first.x * a;
+                center.y = it->first.y * (1. - a) + next->first.y * a;
+                const double pressure = it->second * (1. - a) + next->second * a;
+                drawDab(center, pressure);
+                distToNext += dabSpacing(pressure);
+            }
+            // go to the next segment
+            distToNext -= dist;
+        }
+    }
+
+    return distToNext;
+} // RotoContextPrivate::renderStrokeCoverage
 
 bool
 RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,

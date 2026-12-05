@@ -112,16 +112,48 @@ for _ in range(3):
     NatronGuiTest.sendKey("Viewer1", "N")
     wait_idle()
 check(paint_tool() == "Eraser Tool", "N does not select the Eraser: %r" % paint_tool())
+# The paint is read at zoom 1, on the row of the strokes; the eraser drag is at the fitted zoom. Zoomed out (0.27 on
+# a 1600x1000 window, less on CI's 1280x1024 xvfb screen), the viewer shows a render at a lower mipmap level (a
+# quarter of the resolution below zoom 0.25), filtered over a few canvas pixels: there the soft rim of the brush
+# (exp(-3 pi t) outside its core, as on the reference host) covers a fraction m of a pixel, and the eraser, the same
+# brush, leaves m * (1 - m) of the paint (250 painted and 193 erased on the row at zoom 0.19). At zoom 1 both strokes
+# cover their row fully. The pen events are at whole screen pixels, so the strokes may also be a couple of canvas
+# pixels off cy.
+viewer_ui = app.getViewer("Viewer1")
+fitted_zoom = viewer_ui.getZoom()
+sy = sum(ys) / len(ys)
+viewer_ui.setZoom(1.)
+viewer_ui.setCenter(cx - 90, sy)
+check(app.waitForRenders(30), "waitForRenders() after zooming to 1")
+painted_row = red_at(cx, sy)
+fit_viewer()
+
+
+def stroke_info(erased):
+    """What the strokes and the samples were, for the failure messages."""
+    return ("brush drag (%g, %g)-(%g, %g), eraser drag (%g, %g)-(%g, %g), fitted zoom %g, brush y %g..%g, eraser y "
+            "%g..%g, sampled at (%g, %g): %d painted before erasing, %d erased"
+            % (cx - 200, cy, cx + 200, cy, cx - 100, cy, cx + 100, cy, fitted_zoom, min(ys), max(ys), min(eraser_ys),
+               max(eraser_ys), cx, sy, painted_row, erased))
+
+
 NatronGuiTest.drag("Viewer1", cx - 100, cy, cx + 100, cy, steps=10)
 wait_idle()
 erasers = [i for i in items() if i.getScriptName().startswith("Eraser")]
 check(len(erasers) == 1, "an Eraser drag made %r" % [i.getScriptName() for i in items()])
-check_close(red_at(cx, cy), GREY, 3, "the eraser did not erase the stroke down to the input")
-check(red_at(cx - 180, cy) > GREY + 20, "the eraser erased the stroke outside its drag")
+eraser_ys = [p[1] for p in erasers[0].getPoints(0)]
+viewer_ui.setZoom(1.)
+viewer_ui.setCenter(cx - 90, sy)
+check(app.waitForRenders(30), "waitForRenders() after zooming to 1")
+erased = red_at(cx, sy)
+print(stroke_info(erased))
+check_close(erased, GREY, 3, "the eraser did not erase the stroke down to the input (%s)" % stroke_info(erased))
+check(red_at(cx - 180, sy) > GREY + 20, "the eraser erased the stroke outside its drag")
 undo("Viewer1")
 check(not [i for i in items() if i.getScriptName().startswith("Eraser")], "undo of the eraser stroke left it")
-check(red_at(cx, cy) > GREY + 20, "the stroke is not painted again after the undo of the eraser")
+check(red_at(cx, sy) > GREY + 20, "the stroke is not painted again after the undo of the eraser")
 redo("Viewer1")
 check(len([i for i in items() if i.getScriptName().startswith("Eraser")]) == 1, "redo of the eraser stroke: %r"
       % [i.getScriptName() for i in items()])
-check_close(red_at(cx, cy), GREY, 3, "the stroke is not erased again after the redo of the eraser")
+check_close(red_at(cx, sy), GREY, 3, "the stroke is not erased again after the redo of the eraser (%s)"
+            % stroke_info(red_at(cx, sy)))

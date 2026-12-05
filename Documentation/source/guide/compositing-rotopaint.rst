@@ -217,6 +217,11 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Auto-connect Viewer**: connect the Viewer directly to the RotoPaint node
   when a paint tool is used.
 
+The **Stroke** tab also has **Natron 2.5 brush**, which paints the stroke as
+Natron 2.5 and earlier did. Projects saved by Natron 2.5 and earlier open with
+it checked, so that their strokes render as they did; new strokes have it
+unchecked.
+
 In the Viewer, the brush is drawn as a circle around the cursor. Hold
 :kbd:`Shift` and drag to change the brush size, and :kbd:`Ctrl+Shift`
 (:kbd:`Cmd+Shift` on macOS) and drag to change the opacity.
