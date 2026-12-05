@@ -70,6 +70,7 @@ prints "SOAK STALL". SOAK_HANG_FRAME=<n> makes the Python driver hang at frame n
 import argparse
 import itertools
 import json
+import math
 import os
 import shutil
 import signal
@@ -625,8 +626,11 @@ def run_soak(renderer, wrapper, work, opts):
         more = index < runs if deadline is None else time.time() < deadline
         if not more:
             break
+        # every (graph, driver) with every configuration in turn: the configuration moves on by one more after each
+        # cycle of both lists, else the pairs of lists whose lengths share a factor would never all run
+        cycle = len(combos) * len(configs) // math.gcd(len(combos), len(configs))
         graph, driver = combos[index % len(combos)]
-        config = configs[index % len(configs)]
+        config = configs[(index + index // cycle) % len(configs)]
         with_stats = (index // len(combos)) % 2 == 0  # every other run of each (graph, driver)
         summaries.append(one_run(index, renderer, wrapper, work, graph, setups[graph], driver, config, opts,
                                  with_stats))
