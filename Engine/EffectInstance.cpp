@@ -4853,6 +4853,15 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
 
     bool ret = false;
 
+    // The values that the handlers set (the plug-in's kOfxActionInstanceChanged and kOfxActionEndInstanceChanged, the
+    // Python callback) are evaluated once they have returned, whoever calls this: in a block of the holder of the
+    // knob (the Read or Write node of a decoder or encoder, see OfxParamToKnob::getKnobHolder()), as for the changes
+    // that KnobHolder::endChanges() handles. Evaluated at once, inside the action, they refresh the clip preferences,
+    // which may lock what the action holds: ReadOIIO sets its layer under the lock that its getClipComponents takes
+    // (#2099, #2102). (Main thread only: the instance-changed actions are main-thread actions, ofxThreadSafety.rst.)
+    const bool onMainThread = QThread::currentThread() == qApp->thread();
+    KnobChanges_RAII changes( onMainThread ? ( (k && k->getHolder()) ? k->getHolder() : this ) : nullptr );
+
     // assert(!(view.isAll() || view.isCurrent())); // not yet implemented
     const ViewIdx viewIdx( ( view.isAll() || view.isCurrent() ) ? 0 : view );
     bool wasFormatKnobCaught = node->handleFormatKnob(k);

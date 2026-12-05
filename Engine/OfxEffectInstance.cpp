@@ -1693,6 +1693,21 @@ OfxEffectInstance::getInputsWithOutputComponents() const
     return inputs;
 }
 
+// The holder of the knobs of the parameters of effect: the Read or Write node of a decoder or encoder (see
+// OfxParamToKnob::getKnobHolder()), else effect.
+static KnobHolder*
+knobsHolderOf(OfxEffectInstance* effect)
+{
+#ifdef NATRON_ENABLE_IO_META_NODES
+    const NodePtr container = effect->getNode()->getIOContainer();
+    if (container) {
+        return container->getEffectInstance().get();
+    }
+#endif
+
+    return effect;
+}
+
 void
 OfxEffectInstance::onInputChanged(int inputNo)
 {
@@ -1783,6 +1798,9 @@ OfxEffectInstance::onInputsRestoredAfterProjectLoad()
                                             0);
         assert(_imp->effect);
 
+        // the parameters that the plug-in sets are evaluated once the action has returned (see
+        // EffectInstance::onKnobValueChanged_public(), #2102)
+        KnobChanges_RAII changes( knobsHolderOf(this) );
         InstanceChangedBracket_RAII bracket(this, kProjectLoadChangeReason, ViewIdx(0), 0);
         for (std::vector<std::string>::const_iterator it = clips.begin(); it != clips.end(); ++it) {
             ignore_result( _imp->effect->clipInstanceChangedAction(*it, kProjectLoadChangeReason, time, scale) );
@@ -3383,6 +3401,8 @@ OfxEffectInstance::purgeCaches()
         RECURSIVE_ACTION();
         SET_CAN_SET_VALUE(true);
         assert(_imp->effect);
+        // what the plug-in sets is evaluated once the action has returned (see onSyncPrivateDataRequested())
+        KnobChanges_RAII changes( knobsHolderOf(this) );
 
         ///This action as all the overlay interacts actions can trigger recursive actions, such as
         ///getClipPreferences() so we don't take the clips preferences lock for read here otherwise we would
@@ -3553,6 +3573,10 @@ OfxEffectInstance::onSyncPrivateDataRequested()
     ///create a deadlock. This code then assumes that the instance changed action of the plug-in doesn't require
     ///the clip preferences to stay the same throughout the action.
     SET_CAN_SET_VALUE(true);
+    // A plug-in may set parameters in kOfxActionSyncPrivateData (ofxParameter.rst, "Setting Parameters"): they are
+    // evaluated once the action has returned, as in the instance-changed actions (see
+    // EffectInstance::onKnobValueChanged_public(), #2102)
+    KnobChanges_RAII changes( knobsHolderOf(this) );
     effectInstance()->syncPrivateDataAction();
 }
 

@@ -3119,6 +3119,36 @@ public:
 
 
 
+/**
+ * @brief A beginChanges()/endChanges() block of a holder (none if nullptr), ended by the destructor, also on
+ * exceptions (E.6, #2105): the values set in the block are evaluated (clip preferences, render) when the outermost
+ * block of the holder ends. endChanges() must not throw (C.36, C.37: the destructor is noexcept): the plug-ins'
+ * exceptions are caught by HostSupport, and the Python errors by the code that runs the callbacks.
+ **/
+class KnobChanges_RAII
+{
+    KnobHolder* const _holder;
+
+public:
+    explicit KnobChanges_RAII(KnobHolder* holder)
+        : _holder(holder)
+    {
+        if (_holder) {
+            _holder->beginChanges();
+        }
+    }
+
+    ~KnobChanges_RAII()
+    {
+        if (_holder) {
+            _holder->endChanges();
+        }
+    }
+
+    KnobChanges_RAII(const KnobChanges_RAII&) = delete;
+    KnobChanges_RAII& operator=(const KnobChanges_RAII&) = delete;
+};
+
 class InitializeKnobsFlag_RAII
 {
     KnobHolder* _h;
