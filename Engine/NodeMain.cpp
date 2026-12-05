@@ -42,6 +42,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
+#include "Engine/GPUContextPool.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -106,7 +107,8 @@ Node::load(const CreateNodeArgs& args)
         /*
            We are creating a built-in plug-in
          */
-        _imp->effect.reset( func.second(thisShared) );
+        // destroyed on the main thread, also if its last reference drops on a render thread (#2240)
+        _imp->effect.reset( func.second(thisShared), GPUContextPool::EffectDeleter() );
         assert(_imp->effect);
         if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( _imp->effect.get() ) ) {
             // its inputs and its knobs follow the node it stands for

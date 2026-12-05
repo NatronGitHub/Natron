@@ -29,8 +29,11 @@
 #include <cassert>
 #include <iterator> // next
 #include <list>
+#include <atomic>
+#include <mutex>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <thread>
 
 #include "Engine/AppInstance.h"
 #include "Engine/GraphDepthGuard.h"
@@ -762,9 +765,41 @@ EffectInstance::Implementation::ScopedRenderArgs::ScopedRenderArgs(const EffectT
     tlsData->currentRenderArgs = otherThreadData->currentRenderArgs;
 }
 
+namespace {
+// EffectInstance::setTileEndHookOfThisThreadForTesting(): armed is false in the renders, but for the tests
+std::atomic<bool> gTileEndHookArmed(false);
+std::mutex gTileEndHookMutex;
+void (*gTileEndHook)() = nullptr;
+std::thread::id gTileEndHookThread;
+} // anonymous namespace
+
+void
+EffectInstance::setTileEndHookOfThisThreadForTesting( void (*hook)() )
+{
+    std::lock_guard<std::mutex> l(gTileEndHookMutex);
+
+    gTileEndHook = hook;
+    gTileEndHookThread = std::this_thread::get_id();
+    gTileEndHookArmed = (hook != nullptr);
+}
+
 EffectInstance::Implementation::ScopedRenderArgs::~ScopedRenderArgs()
 {
     assert(tlsData);
+    if (gTileEndHookArmed) {
+        void (*hook)() = nullptr;
+        {
+            std::lock_guard<std::mutex> l(gTileEndHookMutex);
+            if ( gTileEndHook && (gTileEndHookThread == std::this_thread::get_id()) ) {
+                hook = gTileEndHook;
+                gTileEndHook = nullptr;
+                gTileEndHookArmed = false;
+            }
+        }
+        if (hook) {
+            hook();
+        }
+    }
     tlsData->currentRenderArgs.outputPlanes.clear();
     tlsData->currentRenderArgs.inputImages.clear();
     // The input effects: the thread-local storage would keep them alive after the render, e.g. the effect of a node

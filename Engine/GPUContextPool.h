@@ -160,13 +160,20 @@ public:
     bool destroyDetached();
 
     /**
-     * @brief The deleter of the OFX effects and their render clones (#2133). An effect attached to an OpenGL context
-     * can only be detached (kOfxActionOpenGLContextDetached) on a thread that holds no context, or only that one: a
-     * thread that holds or reserves a context waits for no other one (HostSupport's Attachment::detach() fails at
-     * once, and the plug-in's OpenGL resources would leak until quit), and the render clones of a main instance may
-     * be attached to any context. So an effect whose last reference drops on a thread that holds, reserves or leases
-     * a context (a render thread, OpenGLFrameLease) is destroyed by destroyDetached() on the main thread, which holds
-     * none; the others now.
+     * @brief The deleter of the effects (OFX and built-in) and of the OFX render clones: an effect is destroyed on the
+     * main thread.
+     * - kOfxActionDestroyInstance is a main-thread action: "The only actions that can be called on a render thread
+     *   are..." the render, sequence render, identity, frames needed, RoD and RoI actions (ofxThreadSafety.rst, OFX
+     *   1.5.1 and openfx main), and an effect is a QObject of the main thread. Its last reference may still drop on a
+     *   render thread: a node deleted while a tile of a downstream render holds its effect (its regions of interest,
+     *   identity input or transform concatenations), which the tile releases when it ends (#2240).
+     * - An effect attached to an OpenGL context can only be detached (kOfxActionOpenGLContextDetached) on a thread
+     *   that holds no context, or only that one: a thread that holds or reserves a context waits for no other one
+     *   (HostSupport's Attachment::detach() fails at once, and the plug-in's OpenGL resources would leak until quit),
+     *   and the render clones of a main instance may be attached to any context (#2133).
+     * So an effect whose last reference drops on another thread than the main one, or on a thread that holds,
+     * reserves or leases a context (OpenGLFrameLease), is destroyed by destroyDetached() on the main thread, when its
+     * event loop runs; the others now.
      **/
     struct EffectDeleter
     {
@@ -181,8 +188,8 @@ public:
 private:
     /// destroyDetached() later, on the main thread
     void postDestroyDetached();
-    /// If this thread holds, reserves or leases a context, owns effect (its last reference dropped) for
-    /// destroyDetached(), and returns true; false: the caller destroys it now
+    /// If this is not the main thread, or if it holds, reserves or leases a context, owns effect (its last reference
+    /// dropped) for destroyDetached(), and returns true; false: the caller destroys it now
     bool destroyLater(EffectInstance* effect) noexcept;
 
     std::unique_ptr<GPUContextPoolPrivate> _imp;

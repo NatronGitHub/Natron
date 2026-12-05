@@ -68,6 +68,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/FileDownloader.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/GroupInput.h"
 #include "Engine/GroupOutput.h"
 #include "Engine/Knob.h"
@@ -2717,6 +2718,16 @@ AppInstancePrivate::startRenderingFullSequence(bool blocking,
     if (blocking) {
         BlockingBackgroundRender backgroundRender(w.work.writer);
         backgroundRender.blockingRender(w.work.useRenderStats, w.work.firstFrame, w.work.lastFrame, w.work.frameStep); //< doesn't return before rendering is finished
+        // The effects released by the render threads during the render (a node deleted meanwhile) are destroyed on
+        // the main thread when its event loop runs (GPUContextPool::EffectDeleter, #2240), which a command-line render
+        // may not run again before exit: destroy them now, so that a plug-in instance (an open file) is not kept until
+        // then
+        GPUContextPool* pool = appPTR->getGPUContextPool();
+        if ( pool && ( QThread::currentThread() == qApp->thread() ) ) {
+            while ( pool->destroyDetached() ) {
+            }
+        }
+
         return;
     }
 

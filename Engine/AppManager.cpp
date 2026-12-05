@@ -574,7 +574,7 @@ AppManager::~AppManager()
     }
 
     // the effects left to destroy on the main thread (GPUContextPool::EffectDeleter), if the event loop did not run
-    // since (a command-line render, a quit right after an OpenGL render): before their plug-ins are unloaded (here,
+    // since (a command-line render, a quit right after an effect was released on another thread): before their plug-ins are unloaded (here,
     // unless cleanUpAtPythonExit() unloaded them, and destroyed these effects first). They
     // outlived their app (quitNow() above), so their destructors must not need it, its project or their node, as
     // for any effect whose last reference drops after its node is gone.
@@ -3865,8 +3865,8 @@ AppManager::cleanUpAtPythonExit()
     // Wait for the images that the caches gave to their cleaner and deleter threads, as ~AppManager does. The caches
     // stay until ~AppManager (after the -t prompt) or exit().
     waitForCacheThreads();
-    // The effects left to destroy on the main thread (GPUContextPool::EffectDeleter: released on an OpenGL render
-    // thread, e.g. a node deleted during a render), which no event loop destroyed: before their plug-ins are
+    // The effects left to destroy on the main thread (GPUContextPool::EffectDeleter: released on another thread, e.g.
+    // a node deleted during a render), which no event loop destroyed: before their plug-ins are
     // unloaded (until none is left, as in ~AppManager)
     while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
     }
