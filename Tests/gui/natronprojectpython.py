@@ -269,11 +269,6 @@ try:
     dump(a, os.environ["NATRON_TEST_BUILT"])
     if not a.saveProjectAsPython(os.environ["NATRON_TEST_FIRST"]):
         raise RuntimeError("saveProjectAsPython() failed")
-    callback = a.getProjectParam('afterProjectLoad')
-    callback.setValue('')
-    if not a.saveProjectAsPython(os.environ['NATRON_TEST_CLIPROJECT']):
-        raise RuntimeError('saveProjectAsPython() failed for CLI project')
-    callback.setValue('testAfterProjectLoad')
     # it doesn't change the project
     if a.getProjectParam("projectName").getValue() == "first.py":
         raise RuntimeError("saveProjectAsPython() renamed the project")
@@ -391,15 +386,29 @@ import traceback
 
 status = 1
 try:
-    if app.getProjectParam("projectName").getValue() != "cli.py":
-        raise RuntimeError("cli.py was not loaded as a project")
-    app.getProjectParam("afterProjectLoad").setValue("testAfterProjectLoad")
+    if app.getProjectParam("projectName").getValue() != "first.py":
+        raise RuntimeError("first.py was not loaded as a project")
+    # the callback of the project, defined by INIT, ran before this script
+    if called != ["first.py"]:
+        raise RuntimeError("afterProjectLoad: %r" % called)
     dump(app, os.environ["NATRON_TEST_CLI"])
     status = 0
 except Exception:  # pylint: disable=broad-except
     traceback.print_exc()
 natron.quit(status)
 '''
+
+# The init.py of the PyPlug directory, which every NatronRenderer run executes
+# at start-up: it defines the afterProjectLoad callback of the project (see
+# BUILD), so that the project finds it when it is loaded from the command line
+# (a -l script runs after the project's callback, too late to define it).
+# LOAD defines its own.
+INIT = """called = []
+
+
+def testAfterProjectLoad(app):
+    called.append(app.getProjectParam("projectName").getValue())
+"""
 
 # Not projects: app.loadProject() must refuse them
 PYPLUG = """# -*- coding: utf-8 -*-
@@ -536,7 +545,6 @@ def write_test_files(tmp_dir, env):
         files[name] = os.path.join(tmp_dir, name + ".json")
     for name in ("first", "second", "savedas"):
         files[name] = os.path.join(tmp_dir, name + ".py")
-    files['cliproject'] = os.path.join(tmp_dir, 'cli.py')
     files["savedasntp"] = os.path.join(tmp_dir, "savedasntp.ntp")
     files["textntp"] = os.path.join(tmp_dir, "text.ntp")
     files["pyplug"] = _write(os.path.join(tmp_dir, "pyplug.py"), PYPLUG)
@@ -544,6 +552,7 @@ def write_test_files(tmp_dir, env):
     pyplugs_dir = os.path.join(tmp_dir, "pyplugs")
     os.mkdir(pyplugs_dir)
     _write(os.path.join(pyplugs_dir, "ProjectPythonParams.py"), PARAMS_PYPLUG)
+    _write(os.path.join(pyplugs_dir, "init.py"), INIT)
     env["NATRON_PLUGIN_PATH"] = os.pathsep.join(
         p for p in (pyplugs_dir, env.get("NATRON_PLUGIN_PATH")) if p)
     # a 4x2 image for the Read (binary PPM)
