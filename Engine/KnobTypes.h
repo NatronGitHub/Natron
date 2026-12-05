@@ -574,7 +574,17 @@ public:
         // indices only keeps them. Setting the options again does not change the value: the owner remaps it
         // when the views change. An index that is not an option is shown and read as the first option (the
         // main view).
-        eOptionRestorationIndex
+        eOptionRestorationIndex,
+        // OFX Choice params whose plug-in gives no option IDs (kOfxParamPropChoiceEnum), with fixed options
+        // (hasFixedOptions()): "plugins can change the *text* of options strings in new versions with no
+        // compatibility impact, since the host should only store the index" (ofxParameter.rst). A loaded project
+        // restores the saved index, whatever the text of its option now (#1876); a saved index that is not an option
+        // falls back to the match of the saved option, as eOptionRestorationMatch. The knobs are loaded before the
+        // plug-in creates its instance and before the inputs are connected, and the plug-in may then set other
+        // options: the saved option is kept (restoreSavedOption()) until the load has finished
+        // (forgetSavedOption()), or until a value that the load didn't set. Setting the options again follows the
+        // selected option as eOptionRestorationMatch does.
+        eOptionRestorationSavedIndex
     };
 
     void setOptionRestoration(OptionRestorationEnum restoration)
@@ -644,6 +654,36 @@ public:
         return _isCascading;
     }
 
+    /**
+     * @brief Whether the options are fixed: an OpenFX Choice param whose options the plug-in only set when it described
+     * it (not changed on the instance through kOfxParamPropChoiceOption, and without
+     * kNatronOfxParamPropChoiceHostCanAddOptions). The options of other menus may come from the inputs (layer menus,
+     * Shuffle) or from the host, and may not be there yet when a project is loaded. False by default, so also for
+     * StrChoice params and Natron's own menus.
+     **/
+    void setFixedOptions(bool fixed)
+    {
+        _fixedOptions = fixed;
+    }
+
+    bool hasFixedOptions() const
+    {
+        return _fixedOptions;
+    }
+
+    /**
+     * @brief eOptionRestorationSavedIndex: the menu was restored by its saved index, among the options that the
+     * plug-in described; the plug-in now sets other options while the node is loaded: the saved option becomes the
+     * active entry again, so that the new options find it as eOptionRestorationMatch does.
+     **/
+    void restoreSavedOption();
+
+    /**
+     * @brief The load (of a project, a PyPlug, a pasted node...) has finished, its inputs connected: the saved option
+     * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()).
+     **/
+    void forgetSavedOption();
+
     /// set the KnobChoice value from the label
     ValueChangedReturnCodeEnum setValueFromID(const std::string & value,
                                                  int dimension,
@@ -704,6 +744,33 @@ private:
     bool _addNewChoice;
     static const std::string _typeNameStr;
     bool _isCascading;
+    bool _fixedOptions; // setFixedOptions()
+    std::string _savedOptionID; // restoreSavedOption(), protected by _entriesMutex
+    bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
+
+    // the value changes in the scope are a restoration's: they keep _savedOptionID
+    class RestoringValueScope
+    {
+    public:
+        explicit RestoringValueScope(KnobChoice* knob)
+            : _knob(knob)
+            , _previous(knob->_restoringValue)
+        {
+            _knob->_restoringValue = true;
+        }
+
+        ~RestoringValueScope()
+        {
+            _knob->_restoringValue = _previous;
+        }
+
+        RestoringValueScope(const RestoringValueScope&) = delete;
+        RestoringValueScope& operator=(const RestoringValueScope&) = delete;
+
+    private:
+        KnobChoice* _knob;
+        bool _previous;
+    };
     OptionRestorationEnum _optionRestoration; // set when the knob is created
 };
 

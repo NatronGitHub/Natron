@@ -2014,6 +2014,18 @@ Node::createRenderArgsForInstanceChanged()
 }
 
 void
+Node::forgetSavedChoiceOptions()
+{
+    const KnobsVec& knobs = getKnobs();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
+        if (isChoice) {
+            isChoice->forgetSavedOption();
+        }
+    }
+}
+
+void
 Node::onInputsRestoredAfterProjectLoad()
 {
     assert( QThread::currentThread() == qApp->thread() );

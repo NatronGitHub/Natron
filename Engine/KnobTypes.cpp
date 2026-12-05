@@ -499,6 +499,8 @@ KnobChoice::KnobChoice(KnobHolder* holder,
     , _currentEntry()
     , _addNewChoice(false)
     , _isCascading(false)
+    , _fixedOptions(false)
+    , _restoringValue(false)
     , _optionRestoration(eOptionRestorationMatch)
 {
 }
@@ -512,6 +514,8 @@ KnobChoice::KnobChoice(KnobHolder* holder,
     , _currentEntry()
     , _addNewChoice(false)
     , _isCascading(false)
+    , _fixedOptions(false)
+    , _restoringValue(false)
     , _optionRestoration(eOptionRestorationMatch)
 {
 }
@@ -624,6 +628,12 @@ KnobChoice::onInternalValueChanged(int dimension,
     int index = getValueAtTime(time, dimension, ViewSpec::current(), true, true);
     QMutexLocker k(&_entriesMutex);
 
+    if (!_restoringValue) {
+        // a value that the load didn't set (the user, Python, the plug-in): the saved option of
+        // eOptionRestorationSavedIndex must not replace it when the plug-in sets other options
+        _savedOptionID.clear();
+    }
+
     if ( (_optionRestoration == eOptionRestorationIndex) && !_entries.empty() &&
          ( (index < 0) || ( index >= (int)_entries.size() ) ) ) {
         // an index that is not an option is shown as the first option, as it is read
@@ -685,6 +695,7 @@ KnobChoice::findAndSetOldChoice()
     }
     if (found != -1) {
         // Make sure we don't call knobChanged if we found the value
+        RestoringValueScope restoring(this);
         blockValueChanges();
         beginChanges();
         setValue(found);
@@ -1241,8 +1252,37 @@ KnobChoice::choiceRestorationId(KnobChoice* knob,
     }
 
     QMutexLocker k(&_entriesMutex);
+    if (_optionRestoration == eOptionRestorationSavedIndex) {
+        // the saved index if it is an option, whatever its text now; else the match of the saved option. The plug-in
+        // may set other options when it creates its instance: the saved option is kept until then
+        // (restoreSavedOption()).
+        _savedOptionID = optionID;
+        if ( ( serializedIndex >= 0) && ( serializedIndex < (int)_entries.size() ) ) {
+            _currentEntry = _entries[serializedIndex];
+
+            return serializedIndex;
+        }
+    }
 
     return restorationIndex_locked(serializedIndex, optionID, &_currentEntry);
+}
+
+void
+KnobChoice::restoreSavedOption()
+{
+    QMutexLocker k(&_entriesMutex);
+
+    if ( !_savedOptionID.empty() ) {
+        _currentEntry = ChoiceOption(_savedOptionID);
+    }
+}
+
+void
+KnobChoice::forgetSavedOption()
+{
+    QMutexLocker k(&_entriesMutex);
+
+    _savedOptionID.clear();
 }
 
 bool
@@ -1338,6 +1378,8 @@ KnobChoice::choiceRestoration(KnobChoice* knob,
                               const std::vector<std::string>& dimensionOptionIDs)
 {
     assert(knob);
+    // the values that the load sets keep the saved option of eOptionRestorationSavedIndex (onInternalValueChanged())
+    RestoringValueScope restoring(this);
 
     if (_optionRestoration == eOptionRestorationIndex) {
         // every dimension, by its saved option ID and its saved index

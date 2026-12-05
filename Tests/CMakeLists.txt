@@ -71,6 +71,7 @@ set(Tests_SOURCES
     OfxBundlePyPlugs_Test.cpp
     OfxBytesParam_Test.cpp
     OfxChoiceOrder_Test.cpp
+    OfxChoiceRestore_Test.cpp
     OfxContexts_Test.cpp
     OfxCPURenderSupport_Test.cpp
     OfxClipComponents_Test.cpp

@@ -1076,6 +1076,12 @@ public:
     void onInputsRestoredAfterProjectLoad();
 
     /**
+     * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
+     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()).
+     **/
+    void forgetSavedChoiceOptions();
+
+    /**
      * @brief A render thread storage on the tree of this node, at the current frame, as for an instance changed action
      * (see onInputChanged()): set while the returned object exists.
      **/

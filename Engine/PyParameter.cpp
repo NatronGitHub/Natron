@@ -1939,7 +1939,9 @@ ChoiceParam::set(const QString& label,
     Q_UNUSED(s);
     // (the active entry is the one of the first dimension)
     if ( app && app->isCreatingPythonGroup() && (dimension == 0) &&
-         (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+         ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ||
+           // a menu without option IDs, which the plug-in may build later (e.g. from its inputs): fixed until then
+           (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
         // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()): it is

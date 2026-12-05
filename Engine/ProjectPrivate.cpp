@@ -421,6 +421,10 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 
             return !changes.significant.empty();
         });
+        // the load has finished: the menus restored by index don't need their saved option any more
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            (*it)->forgetSavedChoiceOptions();
+        }
     }
 
     QDateTime time = QDateTime::currentDateTime();
