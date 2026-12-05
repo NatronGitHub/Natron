@@ -30,7 +30,9 @@
 // - a negative feather distance, an inward feather (#2397);
 // - the circle of the ellipse tool of Python (#2415);
 // - an animated operator of shapes that would share one Merge node (#2406);
-// - the antialiased edge of a shape without feather (#2395).
+// - the antialiased edge of a shape without feather (#2395);
+// - Premultiply multiplies by the alpha that the shapes and strokes draw over a transparent image, as the reference
+//   host does (#2418).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -1438,4 +1440,190 @@ TEST_F(RotoRenderTest, ShapeWithoutFeatherIsAntialiased)
     const Alpha alpha( renderFrame(roto) );
     EXPECT_EQ(1., alpha.at(100, 200)) << "the Natron 2.5 curve: the centre of the pixel is in the shape";
     EXPECT_EQ(0., alpha.at(300, 200)) << "the Natron 2.5 curve: the centre of the pixel is out of the shape";
+}
+
+// #2418: with Premultiply checked, a Roto node multiplied its red, green and blue by its output alpha, the background's
+// included. As in the reference host (the TestRotoParity case roto_premult), it multiplies them by the alpha of the
+// shapes only: a shape of opacity 0.5, colour (0.2, 0.6, 1), over a background (0.6, 0.4, 0.2) of alpha 0.5 is
+// (0.4, 0.5, 0.6) x 0.5 = (0.2, 0.25, 0.3) inside (alpha 0.75), and black outside (alpha 0.5). A project saved by
+// Natron 2.5 (here the same project, its version set to 2.5, without the new parameter) keeps the output alpha:
+// (0.3, 0.375, 0.45) inside, the background times 0.5 outside.
+TEST_F(RotoRenderTest, PremultiplyByTheShapes)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        ASSERT_TRUE( bool(premultiply) );
+        premultiply->setValue(true);
+        KnobChoicePtr premultiplyBy = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("premultiplyBy") );
+        ASSERT_TRUE( bool(premultiplyBy) );
+        EXPECT_EQ( std::string("shapes"), premultiplyBy->getActiveEntry().id ) << "a new node";
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Bezier1");
+        shape->setColor(kTime, 0.2, 0.6, 1.);
+        shape->setOpacity(0.5, kTime);
+        shape->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+
+        const Alpha image( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
+        const double inside[4] = { 0.2, 0.25, 0.3, 0.75 };
+        const double outside[4] = { 0., 0., 0., 0.5 };
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(inside[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside";
+            EXPECT_NEAR(outside[c], image.channelAt(50, 50, c), 1e-5) << "channel " << c << " outside";
+        }
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("premult.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("premult.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    // (Premultiply by is not saved at its default value: the project is as Natron 2.5 saved it)
+    ASSERT_FALSE( text.contains("premultiplyBy") );
+    QFile file25( dir + QString::fromUtf8("premult-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    // loaded as saved by 2.5: Output alpha, and the former values; saved again by 2.6 and loaded: still Output alpha
+    for (const char* name : { "premult-2.5.ntp", "premult-resaved.ntp" }) {
+        SCOPED_TRACE(name);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) );
+        NodePtr roto = project->getNodeByName("Roto1");
+        ASSERT_TRUE( bool(roto) );
+        KnobChoicePtr premultiplyBy = std::dynamic_pointer_cast<KnobChoice>( roto->getKnobByName("premultiplyBy") );
+        ASSERT_TRUE( bool(premultiplyBy) );
+        EXPECT_EQ( std::string("outputAlpha"), premultiplyBy->getActiveEntry().id );
+        const Alpha image( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
+        const double inside[4] = { 0.3, 0.375, 0.45, 0.75 };
+        for (int c = 0; c < 4; ++c) {
+            EXPECT_NEAR(inside[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside, Natron 2.5";
+            EXPECT_NEAR( (c < 3) ? background[c] * background[3] : background[3], image.channelAt(50, 50, c), 1e-5 ) << "channel " << c << " outside, Natron 2.5";
+        }
+        if ( std::string(name) == "premult-2.5.ntp" ) {
+            ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("premult-resaved.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+        }
+    }
+
+    // the same project saved by 2.6 keeps premultiplying by the shapes
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("premult.ntp") ) );
+    NodePtr roto = project->getNodeByName("Roto1");
+    ASSERT_TRUE( bool(roto) );
+    const Alpha image( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
+    const double inside[4] = { 0.2, 0.25, 0.3, 0.75 };
+    for (int c = 0; c < 4; ++c) {
+        EXPECT_NEAR(inside[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside, saved by 2.6";
+        EXPECT_NEAR( (c < 3) ? 0. : background[3], image.channelAt(50, 50, c), 1e-5 ) << "channel " << c << " outside, saved by 2.6";
+    }
+}
+
+// #2418: Premultiply by the shapes multiplies by the alpha that the items draw over a transparent image, as the
+// reference host does. A shape of opacity 0.5 over the middle of a square of opacity 0.6: with over, and with the
+// blending modes of the reference host (exclusion here), the matte is 0.5 + 0.6 x 0.5 = 0.8; the operators that the
+// reference host doesn't have take the alpha of the Merge plug-in (stencil 0.3, xor 0.5, matte 0.55, conjoint-over
+// 0.6, disjoint-over 1). The paint strokes count as coverage, as in the reference host: on an eraser stroke across the
+// square, the background it shows keeps its colour (0.6, 0.4, 0.2), alpha 0.5. Each colour is checked against the
+// render without Premultiply times the expected matte.
+TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
+{
+    const double background[4] = { 0.6, 0.4, 0.2, 0.5 };
+    const RectI window(0, 0, 500, 500);
+    const auto expectPremultipliedBy = [&](const NodePtr& roto, const KnobBoolPtr& premultiply, double matte, int x, int y) {
+        premultiply->setValue(false);
+        const Alpha plain( renderFrame(roto, 0, window) );
+        premultiply->setValue(true);
+        const Alpha premultiplied( renderFrame(roto, 0, window) );
+        for (int c = 0; c < 3; ++c) {
+            EXPECT_NEAR(plain.channelAt(x, y, c) * matte, premultiplied.channelAt(x, y, c), 1e-4) << "channel " << c;
+        }
+        EXPECT_NEAR(plain.channelAt(x, y, 3), premultiplied.channelAt(x, y, 3), 1e-6) << "the alpha is unchanged";
+    };
+    {
+        NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+        ASSERT_TRUE( bool(roto) );
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName("premultiply") );
+        ASSERT_TRUE( bool(premultiply) );
+        const RotoContextPtr context = roto->getRotoContext();
+        BezierPtr square = makePolygon(context, kSquare, 0.);
+        ASSERT_TRUE( bool(square) );
+        square->setColor(kTime, 0.2, 0.6, 1.);
+        square->setOpacity(0.6, kTime);
+        square->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        BezierPtr middle = makePolygon(context, { {200., 300.}, {300., 300.}, {300., 200.}, {200., 200.} }, 0.);
+        ASSERT_TRUE( bool(middle) );
+        middle->setColor(kTime, 1., 0.2, 0.4);
+        middle->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        ASSERT_NEAR( 1., Alpha( renderFrame(roto, 0, window) ).channelAt(250, 250, 0), 1e-5 ) << "the middle shape is on top";
+        middle->setOpacity(0.5, kTime);
+        const struct
+        {
+            MergingFunctionEnum op;
+            double matte;
+        } cases[] = {
+            { eMergeOver, 0.8 }, { eMergeExclusion, 0.8 }, { eMergeStencil, 0.3 }, { eMergeXOR, 0.5 }, { eMergeMatte, 0.55 },
+            { eMergeConjointOver, 0.6 }, { eMergeDisjointOver, 1. },
+        };
+        for (const auto& c : cases) {
+            SCOPED_TRACE( Merge::getOperatorString(c.op) );
+            middle->getOperatorKnob()->setValue( (int)c.op, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+            expectPremultipliedBy(roto, premultiply, c.matte, 250, 250);
+            expectPremultipliedBy(roto, premultiply, 0.6, 150, 150); // the square only
+            expectPremultipliedBy(roto, premultiply, 0., 50, 50); // outside: black
+        }
+    }
+    {
+        // an eraser stroke across a square of RotoPaint, along y = 250
+        NodePtr paint = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTOPAINT, background);
+        ASSERT_TRUE( bool(paint) );
+        KnobBoolPtr premultiply = std::dynamic_pointer_cast<KnobBool>( paint->getKnobByName("premultiply") );
+        ASSERT_TRUE( bool(premultiply) );
+        const RotoContextPtr context = paint->getRotoContext();
+        BezierPtr square = makePolygon(context, kSquare, 0.);
+        ASSERT_TRUE( bool(square) );
+        square->setColor(kTime, 0.2, 0.6, 1.);
+        square->getOperatorKnob()->setValue( (int)eMergeOver, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        RotoStrokeItemPtr eraser = context->makeStroke(eRotoStrokeTypeEraser, "Eraser", false);
+        ASSERT_TRUE( bool(eraser) );
+        for (int i = 0; i <= 20; ++i) {
+            Point p;
+            p.x = 50. + 20. * i;
+            p.y = 250.;
+            ASSERT_TRUE( eraser->appendPoint( i == 0, RotoPoint(p, 1., 0.01 * i) ) );
+        }
+        eraser->setStrokeFinished();
+        eraser->getLifeTimeFrameKnob()->setValue( (int)kTime );
+        eraser->getBrushSizeKnob()->setValue(40.);
+        eraser->getBrushHardnessKnob()->setValue(1.);
+        premultiply->setValue(true);
+        const Alpha image( renderFrame(paint, 0, window) );
+        for (int x : { 75, 250 }) { // outside the square, and inside it
+            for (int c = 0; c < 4; ++c) {
+                EXPECT_NEAR(background[c], image.channelAt(x, 250, c), 1e-4) << "channel " << c << ", on the eraser at x = " << x;
+            }
+        }
+        EXPECT_NEAR(0.2, image.channelAt(150, 150, 0), 1e-5) << "the square";
+        EXPECT_NEAR(0., image.channelAt(50, 50, 0), 1e-6) << "outside";
+    }
 }
