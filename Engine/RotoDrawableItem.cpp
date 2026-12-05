@@ -102,6 +102,35 @@ NATRON_NAMESPACE_ENTER
 
 ////////////////////////////////////RotoDrawableItem////////////////////////////////////
 
+// Whether the app is loading a project saved by Natron 2.5 or earlier (or by an unknown version). The Roto items made
+// during that load, those of the project and those that its PyPlugs make, render as in Natron 2.5: the Natron 2.5
+// feather fall-off curve (#2394), and from, which was B - a colour, becomes minus (#2393). Not a Python project, a
+// preset or a paste, which make items as Natron 2.6 does.
+static bool
+isLoadingProjectOlderThan26(const RotoContext& context)
+{
+    const NodePtr node = context.getNode();
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    if ( !app || !app->getProject()->isLoadingProject() ) {
+        return false;
+    }
+    const ProjectBeingLoadedInfo& project = app->getProjectBeingLoadedInfo();
+
+    return NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0);
+}
+
+// Whether item is a shape or a solid stroke whose operator is from, in a project of Natron 2.5 or earlier that is
+// loading: it becomes minus (B - a colour, 2.5's from). The other strokes merge as they did in 2.5: their from stays.
+static bool
+isFromOfProjectOlderThan26(const RotoDrawableItem& item)
+{
+    const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(&item);
+
+    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) &&
+           ( item.getCompositingOperator() == (int)eMergeFrom ) && isLoadingProjectOlderThan26( *item.getContext() );
+}
+
 RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
                                    const std::string & name,
                                    const RotoLayerPtr& parent,
@@ -121,6 +150,10 @@ RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
 
     _imp->compOperator->populateChoices(operators);
     _imp->compOperator->setDefaultValueFromID( Merge::getOperatorString(eMergeCopy) );
+    if ( isLoadingProjectOlderThan26(*context) ) {
+        // the feather of Natron 2.5, unless the project saved a curve (load())
+        _imp->featherFallOffCurve->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
+    }
 }
 
 RotoDrawableItem::~RotoDrawableItem()
@@ -698,6 +731,12 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         getContext()->s_breakMultiStroke();
     }
 
+    if ( (knob == compKnob) && isFromOfProjectOlderThan26(*this) ) {
+        // set by a PyPlug of a Natron 2.5 project while it loads: as 2.5 rendered it (see load())
+        compKnob->setValue( (int)eMergeMinus );
+
+        return;
+    }
     if (knob == compKnob) {
         KnobIPtr mergeOperatorKnob = _imp->mergeNode->getKnobByName(kMergeOFXParamOperation);
         KnobChoice* mergeOp = dynamic_cast<KnobChoice*>( mergeOperatorKnob.get() );
@@ -1169,9 +1208,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     RotoItem::load(obj);
     const RotoDrawableItemSerialization & s = dynamic_cast<const RotoDrawableItemSerialization &>(obj);
 
-    bool hasFeatherFallOffCurve = false;
     for (std::list<KnobSerializationPtr>::const_iterator it = s._knobs.begin(); it != s._knobs.end(); ++it) {
-        hasFeatherFallOffCurve = hasFeatherFallOffCurve || ( (*it)->getName() == kRotoFeatherFallOffCurveParam );
         for (std::list<KnobIPtr>::const_iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
             // the knob, or a Boolean that it replaced, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
             KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it2->get() );
@@ -1197,16 +1234,14 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         QMutexLocker l(&itemMutex);
         std::memcpy(_imp->overlayColor, s._overlayColor, sizeof(double) * 4);
     }
-    if (!hasFeatherFallOffCurve) {
-        // Saved before the fall-off curve existed: by Natron 2.5 or earlier, whose feather (#2394) it keeps, or by a
-        // development version of 2.6, which gets the default (Linear). A saved curve, default or not, is kept.
-        const ProjectBeingLoadedInfo& project = getContext()->getNode()->getApp()->getProjectBeingLoadedInfo();
-        if ( NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0) ) {
-            KnobSignalSlotHandlerPtr handler = _imp->featherFallOffCurve->getSignalSlotHandler();
-            handler->blockSignals(true);
-            _imp->featherFallOffCurve->setValue( (int)eRotoFeatherFallOffCurveNatron25 );
-            handler->blockSignals(false);
-        }
+    // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
+    // curve when it was made (see isLoadingProjectOlderThan26()); by a development version of 2.6, the default
+    // (Linear). A saved curve, default or not, is kept. And from becomes minus in a 2.5 project.
+    if ( isFromOfProjectOlderThan26(*this) ) {
+        KnobSignalSlotHandlerPtr handler = _imp->compOperator->getSignalSlotHandler();
+        handler->blockSignals(true);
+        _imp->compOperator->setValue( (int)eMergeMinus );
+        handler->blockSignals(false);
     }
 
     RotoStrokeType type;
