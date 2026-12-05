@@ -360,9 +360,6 @@ elif [ "$PKGOS" = "Windows" ]; then
     # PATH, and Tests.exe is not next to the DLLs: PYTHONLEGACYWINDOWSDLLLOADING=1 (an MSYS2
     # Python extension) restores the PATH search, as in ci.yml (#1147)
     env PYTHONHOME="$SDK_HOME" PYTHONLEGACYWINDOWSDLLLOADING=1 PATH="$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:$QTDIR/bin:$SDK_HOME/osmesa/lib:$SDK_HOME/bin:${PATH:-}" $TIMEOUT -s KILL 1800 "${TEST_BINARY_TO_RUN}" || testfail=1
-    if [ $testfail != 0 ]; then
-        echo "*** WARNING: Natron tests FAILED"
-    fi
     # sometimes Tests.exe just hangs. Try taskkill first, then tskill if it fails because of a message like:
     # $ taskkill -f -im Tests.exe -t
     # ERROR: The process with PID 3260 (child process of PID 3816) could not be terminated.
@@ -372,6 +369,11 @@ elif [ "$PKGOS" = "Windows" ]; then
     for p in "${processes[@]}"; do
         tskill "$p" || true
     done
+    # a failed test fails the build, as on Linux (#2431)
+    if [ $testfail != 0 ]; then
+        echo "*** Error: Natron tests FAILED"
+        exit 1
+    fi
 
 elif [ "$PKGOS" = "OSX" ]; then
     rm -rf  "$HOME/Library/Caches/INRIA/Natron"* &> /dev/null || true
