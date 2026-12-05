@@ -23,7 +23,8 @@
 // context (the framebuffer and viewport are restored after it); an output HostSupport can't give as a texture is
 // rendered on the CPU; a node destroyed after its OpenGL renders is detached from its context (#1983); and the tiles of
 // a fully safe frame effect, rendered in parallel, render on the CPU what they fetch, unless it needs OpenGL, which only
-// the frame's thread renders (#1927).
+// the frame's thread renders (#1927), also for the internal nodes of a RotoPaint node and the children of a
+// multi-instance node (#2130).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -48,6 +49,8 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Image.h"
 #include "Engine/ImagePlaneDesc.h"
@@ -56,6 +59,9 @@
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/RectI.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoPoint.h"
+#include "Engine/RotoStrokeItem.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
 #include "Engine/ViewIdx.h"
@@ -776,3 +782,100 @@ TEST(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
         EXPECT_NEAR( (10.5 / 4096.), value(image, 10, 20, 0), kTolerance );
     }
 }
+
+// A RotoPaint node renders its strokes with internal nodes (for a solid stroke: a Roto shape and a Merge onto the
+// RotoPaint node's input), which are not in the frame's tree: with a plug-in that needs OpenGL on the RotoPaint node's
+// input, the Merge, whose input it is, renders its tiles and thread functions on the frame's thread as the nodes of the
+// tree do (#2130)
+TEST(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
+{
+    if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr needed = nodes.create(kGLDrawNeeded);
+    NodePtr rotoPaint = nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( connect(generator, needed) );
+    ASSERT_TRUE( connect(needed, rotoPaint) );
+    ASSERT_TRUE( setMode(needed, 2) );
+    ASSERT_TRUE( rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE(stroke);
+    std::vector<RotoPoint> points;
+    for (int i = 0; i <= 50; ++i) {
+        points.push_back( RotoPoint(100. + 4. * i, 100., 1., 0.01 * i) );
+    }
+    stroke->addStroke(points);
+    stroke->setStrokeFinished();
+    NodePtr merge = stroke->getMergeNode();
+    ASSERT_TRUE(merge);
+    {
+        AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
+        ParallelRenderArgsSetter frameArgs( 1., ViewIdx(0), false, false, abortInfo, rotoPaint, 0,
+                                            rotoPaint->getApp()->getTimeLine().get(), NodePtr(), false, false, RenderStatsPtr() );
+        ParallelRenderArgsPtr args = rotoPaint->getEffectInstance()->getParallelRenderArgsTLS();
+        ASSERT_TRUE(args && args->openGLLease);
+        ASSERT_TRUE( args->openGLLease->context() ) << "the frame got no OpenGL context";
+        EXPECT_TRUE(args->upstreamNeedsOpenGL);
+        ParallelRenderArgsPtr mergeArgs = merge->getEffectInstance()->getParallelRenderArgsTLS();
+        ASSERT_TRUE(mergeArgs);
+        EXPECT_TRUE(mergeArgs->upstreamNeedsOpenGL) << "the internal Merge ignores the plug-in that needs OpenGL upstream";
+    }
+    // the RotoPaint node renders, its input with OpenGL
+    const int glRenders = counter("GLDrawNeeded.glRenders");
+    const RectI window(0, 0, 256, 256);
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(rotoPaint, 1., true, AbortableRenderInfoPtr(), &window) );
+    EXPECT_LE( 1, counter("GLDrawNeeded.glRenders") - glRenders );
+    EXPECT_FALSE( rotoPaint->hasPersistentMessage() );
+}
+
+// The children of a multi-instance node (the tracks of a tracker of a Natron 1 project, TrackerPM instances) read the
+// inputs of their parent: with a plug-in that needs OpenGL there, they render their tiles and thread functions on the
+// frame's thread too (#2130)
+TEST(OpenGLRender, MultiInstanceChildrenWithNeededUpstream)
+{
+    if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_TRACKERPM }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr needed = nodes.create(kGLDrawNeeded);
+    ASSERT_TRUE( connect(generator, needed) );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    // TrackerPM is obsolete: not offered to the users, but created as in TrackMarkerPM
+    const auto createTrackerPM = [&app](const std::string& parentName) {
+        CreateNodeArgs args( PLUGINID_OFX_TRACKERPM, app->getProject() );
+        args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        if ( !parentName.empty() ) {
+            args.setProperty<std::string>(kCreateNodeArgsPropMultiInstanceParentName, parentName);
+        }
+
+        return app->createNode(args);
+    };
+    NodePtr tracker = nodes.add( createTrackerPM( std::string() ) );
+    ASSERT_TRUE(tracker);
+    ASSERT_TRUE( tracker->isMultiInstance() );
+    ASSERT_TRUE( connect(needed, tracker) );
+    NodePtr child = nodes.add( createTrackerPM( tracker->getScriptName() ) );
+    ASSERT_TRUE(child);
+    ASSERT_EQ( tracker, child->getParentMultiInstance() );
+    ASSERT_EQ( needed, child->getInput(0) ) << "the child does not read the input of its parent";
+
+    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
+    ParallelRenderArgsSetter frameArgs( 1., ViewIdx(0), false, false, abortInfo, tracker, 0,
+                                        app->getTimeLine().get(), NodePtr(), true /*isAnalysis*/, false, RenderStatsPtr() );
+    ParallelRenderArgsPtr args = tracker->getEffectInstance()->getParallelRenderArgsTLS();
+    ASSERT_TRUE(args && args->openGLLease);
+    ASSERT_TRUE( args->openGLLease->context() ) << "the frame got no OpenGL context";
+    EXPECT_TRUE(args->upstreamNeedsOpenGL);
+    ParallelRenderArgsPtr childFrameArgs = child->getEffectInstance()->getParallelRenderArgsTLS();
+    ASSERT_TRUE(childFrameArgs);
+    EXPECT_TRUE(childFrameArgs->upstreamNeedsOpenGL) << "the child ignores the plug-in that needs OpenGL upstream";
+}
+

@@ -730,6 +730,61 @@ getAllUpstreamNodesWithDependencies(const NodePtr& treeRoot,
 
 thread_local ParallelRenderArgsSetter* ParallelRenderArgsSetter::tPendingTree = nullptr;
 
+/**
+ * @brief Whether a plug-in that needs OpenGL is upstream of node: then node renders its tiles and its thread functions
+ * on the frame's thread (OpenGLParallelWork, #1927). A node needs it if one of its inputs needs OpenGL or has such a
+ * node upstream. visited holds the result of each node already visited, so that each node is visited once, depth
+ * first, without a recursion, which would overflow the stack of the render thread on a deep tree before any
+ * GraphDepthGuard is reached; a node whose visit is not done yet counts as false (a graph is acyclic: only against a
+ * broken one). The internal nodes of a RotoPaint node and the children of a multi-instance node are visited the same
+ * way, through their inputs (#2130).
+ **/
+static bool
+isOpenGLNeededUpstreamOf(const NodePtr& node,
+                         std::map<const Node*, bool>* visited)
+{
+    {
+        std::pair<std::map<const Node*, bool>::iterator, bool> root = visited->insert( std::make_pair(node.get(), false) );
+        if (!root.second) {
+            return root.first->second;
+        }
+    }
+    struct Frame
+    {
+        NodePtr node;
+        int nextInput;
+    };
+    std::vector<Frame> stack( 1, Frame{node, 0} );
+    while ( !stack.empty() ) {
+        Frame& frame = stack.back();
+        bool& needs = (*visited)[frame.node.get()]; // (std::map: stays valid)
+        if ( needs || ( frame.nextInput >= frame.node->getNInputs() ) ) {
+            // done: the node downstream needs OpenGL if this one does
+            stack.pop_back();
+            if ( needs && !stack.empty() ) {
+                (*visited)[stack.back().node.get()] = true;
+            }
+            continue;
+        }
+        NodePtr input = frame.node->getInput(frame.nextInput++);
+        if (!input) {
+            continue;
+        }
+        if (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) {
+            needs = true;
+            continue;
+        }
+        std::pair<std::map<const Node*, bool>::iterator, bool> inserted = visited->insert( std::make_pair(input.get(), false) );
+        if (inserted.second) {
+            stack.push_back( Frame{std::move(input), 0} ); // frame and needs are no longer used
+        } else {
+            needs = inserted.first->second;
+        }
+    }
+
+    return (*visited)[node.get()];
+}
+
 namespace {
 std::atomic<unsigned long long> gNodesSetUpCount(0);
 }
@@ -788,7 +843,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
     if (deferred) {
         // the pending setter of the same tree stays pending until this one takes it over, after setUpNode(), which may
         // throw (useTLSOf() of the root doesn't set up its tree)
-        setUpNode(treeRoot, 1, false);
+        setUpNode(treeRoot, 1, nullptr);
         _rootArgs = treeRoot->getEffectInstance()->getParallelRenderArgsTLS();
         assert(_rootArgs);
         if (samePendingTree) {
@@ -805,7 +860,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
 void
 ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
                                     int visitsCount,
-                                    bool upstreamNeedsOpenGL)
+                                    std::map<const Node*, bool>* openGLNeededUpstream)
 {
     gNodesSetUpCount.fetch_add(1, std::memory_order_relaxed);
 
@@ -831,7 +886,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         if (_frameOrderRender) {
             liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
-        liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = upstreamNeedsOpenGL;
+        liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(node, openGLNeededUpstream);
     }
     for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
         U64 nodeHash = (*it2)->getHashValue();
@@ -845,6 +900,8 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         if (_frameOrderRender) {
             (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
+        // its inputs are internal nodes and the inputs of the RotoPaint node (#2130)
+        (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
     }
 
     if ( node->isMultiInstance() ) {
@@ -861,6 +918,8 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
             PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
             childLiveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, 1, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, false, NodesList(), childSafety, childGlSupport, _doNanHandling, _draftMode, _stats);
+            // its inputs are those of node (#2130)
+            childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
         }
     }
 } // ParallelRenderArgsSetter::setUpNode
@@ -907,64 +966,22 @@ ParallelRenderArgsSetter::setUpTree()
     _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, _isFrameRender, _abortInfo);
     const OpenGLFrameLease* glLease = _openGLLease.get();
 
-    // The nodes with a plug-in that needs OpenGL upstream of them: they render their tiles and their thread functions
-    // on the frame's thread (OpenGLParallelWork, #1927). A node needs it if one of its inputs needs OpenGL or has such
-    // a node upstream. Each node is visited once, depth first, without a recursion, which would overflow the stack of
-    // the render thread on a deep tree before any GraphDepthGuard is reached; a node whose visit is not done yet counts
-    // as false (a graph is acyclic: only against a broken one).
-    std::map<const Node*, bool> upstreamNeedsOpenGL;
-    if ( glLease->context() ) {
-        struct Frame
-        {
-            NodePtr node;
-            int nextInput;
-        };
-        std::vector<Frame> stack;
-        for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
-            if ( !upstreamNeedsOpenGL.insert( std::make_pair(it->first.get(), false) ).second ) {
-                continue;
-            }
-            stack.push_back( Frame{it->first, 0} );
-            while ( !stack.empty() ) {
-                Frame& frame = stack.back();
-                bool& needs = upstreamNeedsOpenGL[frame.node.get()]; // (std::map: stays valid)
-                if ( needs || ( frame.nextInput >= frame.node->getNInputs() ) ) {
-                    // done: the node downstream needs OpenGL if this one does
-                    stack.pop_back();
-                    if ( needs && !stack.empty() ) {
-                        upstreamNeedsOpenGL[stack.back().node.get()] = true;
-                    }
-                    continue;
-                }
-                NodePtr input = frame.node->getInput(frame.nextInput++);
-                if (!input) {
-                    continue;
-                }
-                if (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) {
-                    needs = true;
-                    continue;
-                }
-                std::pair<std::map<const Node*, bool>::iterator, bool> inserted = upstreamNeedsOpenGL.insert( std::make_pair(input.get(), false) );
-                if (inserted.second) {
-                    stack.push_back( Frame{std::move(input), 0} ); // frame and needs are no longer used
-                } else {
-                    needs = inserted.first->second;
-                }
-            }
-        }
-    }
+    // The nodes with a plug-in that needs OpenGL upstream of them (isOpenGLNeededUpstreamOf()), known only with a
+    // context
+    std::map<const Node*, bool> openGLNeededUpstream;
+    std::map<const Node*, bool>* const visited = glLease->context() ? &openGLNeededUpstream : nullptr;
 
     // the root of a setter created with eTreeSetupWhenUsed has its render args already: complete them
     if (_rootArgs) {
         _rootArgs->openGLLease = glLease;
-        _rootArgs->upstreamNeedsOpenGL = upstreamNeedsOpenGL[_treeRoot.get()];
+        _rootArgs->upstreamNeedsOpenGL = visited && isOpenGLNeededUpstreamOf(_treeRoot, visited);
     }
 
     for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
         if ( _rootArgs && (it->first == _treeRoot) ) {
             continue;
         }
-        setUpNode(it->first, it->second.visitCounter, upstreamNeedsOpenGL[it->first.get()]);
+        setUpNode(it->first, it->second.visitCounter, visited);
     }
 } // ParallelRenderArgsSetter::setUpTree
 
