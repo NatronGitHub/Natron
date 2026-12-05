@@ -442,6 +442,15 @@ public:
 
     void setPagesOrder(const QStringList& pages);
 
+    // A Group converted from a PyPlug ("Convert to Group"): the PyPlug it was, which Export as PyPlug proposes. The
+    // grouping is like "Other/My Tools". Python projects call it, as .ntp projects save them.
+    void setConvertedPyPlugInfo(const QString& pluginID,
+                                int version,
+                                const QString& label = QString(),
+                                const QString& grouping = QString(),
+                                const QString& description = QString(),
+                                const QString& iconFilePath = QString());
+
 private:
 
     // before the inputs change: records them for an undo group (App.beginUndoGroup())

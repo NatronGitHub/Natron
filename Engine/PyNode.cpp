@@ -25,6 +25,7 @@
 
 #include "PyNode.h"
 
+#include <algorithm>
 #include <cassert>
 #include <set>
 #include <stdexcept>
@@ -1498,6 +1499,39 @@ Effect::setPagesOrder(const QStringList& pages)
         order.push_back( it->toStdString() );
     }
     getInternalNode()->setPagesOrder(order);
+}
+
+void
+Effect::setConvertedPyPlugInfo(const QString& pluginID,
+                               int version,
+                               const QString& label,
+                               const QString& grouping,
+                               const QString& description,
+                               const QString& iconFilePath)
+{
+    NodePtr node = getInternalNode();
+    if ( raiseIfNodeDeleted( node.get() ) ) {
+        return;
+    }
+    if ( !node || !node->isEffectGroup() ) {
+        PyErr_SetString(PyExc_ValueError, "setConvertedPyPlugInfo: the node is not a Group");
+
+        return;
+    }
+    if ( node->isPyPlug() ) {
+        // its plug-in would change, and its sub-graph would stay locked: neither a PyPlug nor a converted Group
+        PyErr_SetString(PyExc_ValueError, "setConvertedPyPlugInfo: the node is a PyPlug: convert it to a Group first");
+
+        return;
+    }
+    std::list<std::string> groupingList;
+    for (const QString& g : grouping.split( QLatin1Char('/'), Qt::SkipEmptyParts )) {
+        groupingList.push_back( g.toStdString() );
+    }
+    // as a .ntp load does (Node::load()): the node stays a Group, whose PyPlug was edited
+    node->setPluginIDAndVersionForGui( groupingList, label.toStdString(), pluginID.toStdString(), description.toStdString(),
+                                       iconFilePath.toStdString(), static_cast<unsigned int>( std::max(version, 0) ) );
+    node->setPyPlugEdited(true);
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

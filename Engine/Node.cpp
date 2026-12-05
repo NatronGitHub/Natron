@@ -4038,6 +4038,21 @@ Node::getPyPlugGrouping(std::list<std::string>* grouping) const
     *grouping = _imp->pyPlugInfo.pyPlugGrouping;
 }
 
+std::string
+Node::getPyPlugGroupingString() const
+{
+    std::string ret;
+
+    for (const std::string& g : _imp->pyPlugInfo.pyPlugGrouping) {
+        if ( !ret.empty() ) {
+            ret += '/';
+        }
+        ret += g;
+    }
+
+    return ret;
+}
+
 
 std::string
 Node::getPyPlugIconFilePath() const
