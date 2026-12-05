@@ -1672,6 +1672,32 @@ choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties)
     return order;
 }
 
+// How a loaded project restores a Choice param (#1876): by its saved option ID if the plug-in gives option IDs
+// (kOfxParamPropChoiceEnum, a Natron extension, which the Support library sets for every option, to the label if
+// the plug-in gives no ID), and by the saved index if it gives none and its options are fixed
+// (KnobChoice::hasFixedOptions()), as OFX asks ("the host should only store the index", ofxParameter.rst). A menu
+// whose options the plug-in sets on the instance, or to which the host adds options
+// (kNatronOfxParamPropChoiceHostCanAddOptions), is known by the text of its options: it keeps the match, and its
+// saved option is found again when the options are set.
+static KnobChoice::OptionRestorationEnum
+choiceOptionRestoration(const OFX::Host::Property::Set& properties,
+                        bool fixedOptions)
+{
+    const bool hasIDs = properties.getDimension(kOfxParamPropChoiceEnum) > 0;
+
+    return (hasIDs || !fixedOptions) ? KnobChoice::eOptionRestorationMatch : KnobChoice::eOptionRestorationSavedIndex;
+}
+
+// whether the options of knob are fixed, and how a loaded project restores it, which depends on it
+static void
+setChoiceFixedOptions(KnobChoice* knob,
+                      const OFX::Host::Property::Set& properties,
+                      bool fixedOptions)
+{
+    knob->setFixedOptions(fixedOptions);
+    knob->setOptionRestoration( choiceOptionRestoration(properties, fixedOptions) );
+}
+
 OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
                                      OFX::Host::Param::Descriptor & descriptor)
     : OfxParamToKnob(node)
@@ -1697,6 +1723,8 @@ OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
     if (canAddOptions) {
         choice->setHostCanAddOptions(true);
     }
+    // the options of the descriptor: fixed until the plug-in sets others on the instance (setOption())
+    setChoiceFixedOptions(choice.get(), properties, !canAddOptions);
     QObject::connect( choice.get(), SIGNAL(populated()), this, SLOT(onChoiceMenuPopulated()) );
     QObject::connect( choice.get(), SIGNAL(entryAppended()), this, SLOT(onChoiceMenuEntryAppended()) );
     QObject::connect( choice.get(), SIGNAL(entriesReset()), this, SLOT(onChoiceMenuReset()) );
@@ -1868,6 +1896,18 @@ OfxChoiceInstance::setOption(int num)
      */
     int dim = getProperties().getDimension(kOfxParamPropChoiceOption);
     KnobChoicePtr knob = _knob.lock();
+    // The plug-in sets other options on the instance (a reset doesn't record who made it; Natron also writes the
+    // options back to the property when the knob is populated, onChoiceMenuPopulated(), which is not the plug-in's):
+    // its options are not fixed. A project loaded before the instance was created restored the menu by its saved
+    // index, among the options of the descriptor: the new options find the saved option instead.
+    const OFX::Host::Property::String* options = getProperties().fetchStringProperty(kOfxParamPropChoiceOption);
+    if ( (dim == 0) || ( options && options->isSetByPlugin() ) ) {
+        knob->restoreSavedOption();
+        setChoiceFixedOptions(knob.get(), getProperties(), false);
+    } else {
+        // the options may have IDs now, or none
+        setChoiceFixedOptions( knob.get(), getProperties(), knob->hasFixedOptions() );
+    }
     if (dim == 0) {
         knob->resetChoices();
         return;

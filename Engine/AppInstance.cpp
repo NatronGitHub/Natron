@@ -188,6 +188,9 @@ public:
     // The same nodes, once the outermost tree creation ended, until their effects are told that their inputs are
     // connected (see notifyInputsConnectedInNodeTree()). Protected by creatingGroupMutex.
     std::vector<NodeWPtr> nodesToNotifyAfterTreeCreation;
+    // The nodes created by a node tree creation outside a project load (a paste, a PyPlug): their load ends when the
+    // tree is created and connected (see notifyInputsConnectedInNodeTree()). Protected by creatingGroupMutex.
+    std::vector<NodeWPtr> nodesCreatedInTree;
     // While a Python project's script runs (runPythonProjectScript(), main thread): the knobs that the script set,
     // with what it set in each (KnobSetByScriptEnum bits)
     KnobsSetByScript* knobsSetByProjectScript;
@@ -217,6 +220,7 @@ public:
         , _creatingTree(0)
         , nodesToHashAfterTreeCreation()
         , nodesToNotifyAfterTreeCreation()
+        , nodesCreatedInTree()
         , knobsSetByProjectScript(0)
         , renderQueueMutex()
         , renderQueue()
@@ -512,6 +516,7 @@ void
 AppInstance::notifyInputsConnectedInNodeTree()
 {
     std::vector<NodeWPtr> nodes;
+    std::vector<NodeWPtr> created;
     {
         QMutexLocker k(&_imp->creatingGroupMutex);
         if (_imp->_creatingTree > 0) {
@@ -519,7 +524,23 @@ AppInstance::notifyInputsConnectedInNodeTree()
             return;
         }
         nodes.swap(_imp->nodesToNotifyAfterTreeCreation);
+        created.swap(_imp->nodesCreatedInTree);
     }
+    // the tree is created and connected: its nodes don't need the saved options of their menus after the
+    // instanceChanged actions below
+    struct ForgetSavedChoiceOptions
+    {
+        const std::vector<NodeWPtr>& nodes;
+        ~ForgetSavedChoiceOptions()
+        {
+            for (std::vector<NodeWPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                const NodePtr node = it->lock();
+                if (node) {
+                    node->forgetSavedChoiceOptions();
+                }
+            }
+        }
+    } forgetCreated{created}, forgetNotified{nodes};
     if ( nodes.empty() ) {
         return;
     }
@@ -2098,7 +2119,26 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 NodePtr
 AppInstance::createNode(CreateNodeArgs & args)
 {
-    return createNodeInternal(args);
+    NodePtr node = createNodeInternal(args);
+
+    // The load of a node created from a saved state (a node of a pasted tree or of a PyPlug, or a node created from a
+    // serialization) ends when it is created, or with its tree; a project load ends with the project
+    // (ProjectPrivate::restoreFromSerialization()). Then the menus restored by index forget their saved option.
+    if ( node && !getProject()->isLoadingProject() ) {
+        bool inTree = false;
+        {
+            QMutexLocker k(&_imp->creatingGroupMutex);
+            inTree = _imp->_creatingTree > 0;
+            if (inTree) {
+                _imp->nodesCreatedInTree.push_back(node);
+            }
+        }
+        if (!inTree) {
+            node->forgetSavedChoiceOptions();
+        }
+    }
+
+    return node;
 }
 
 int
