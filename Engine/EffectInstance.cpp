@@ -452,10 +452,14 @@ EffectInstance::Implementation::aborted(bool isRenderResponseToUserInteraction,
         }
 
         // If this node can start sequential renders (e.g: start playback like on the viewer or render on disk) and it is already doing a sequential render, abort
-        // this render
+        // this render, unless that sequential render is being aborted: it shows nothing more, and this render may be the
+        // one that shows the current frame when it stops (ViewerTab::onEngineStopped(), which its renderFinished calls
+        // while the scheduler thread is still ending it, #2435). The abort is read first: the scheduler thread clears its
+        // active state before its abort (GenericSchedulerThread::run()), so the other order could see it active, then
+        // not aborted, at the end of an aborted render.
         OutputEffectInstance* isRenderEffect = dynamic_cast<OutputEffectInstance*>( treeRoot.get() );
         if (isRenderEffect) {
-            if ( isRenderEffect->isDoingSequentialRender() ) {
+            if ( !isRenderEffect->isSequentialRenderBeingAborted() && isRenderEffect->isDoingSequentialRender() ) {
                 return true;
             }
         }

@@ -3126,10 +3126,15 @@ RenderEngine::stopPlayback()
     // Also when nothing is rendering: between the abort of a playback for a restart (e.g. after a parameter change)
     // and the start of that restart, neither the restart that is queued nor a later one must play on
     setPlaybackAutoRestartEnabled(false);
-    if (_imp->scheduler) {
-        _imp->scheduler->clearQueuedTasks();
-    }
+    const bool droppedStart = _imp->scheduler && _imp->scheduler->clearQueuedTasks();
     abortRenderingInternal(true);
+    if (droppedStart) {
+        // The dropped start would have shown the change that queued it, and the playback that it restarts may have
+        // reported its end already: report the stop, after which the viewer shows the current frame
+        // (ViewerTab::onEngineStopped()). Posted: when L or J (which stop first) start a playback at once, the viewer
+        // then skips that render.
+        QMetaObject::invokeMethod(this, [this] { Q_EMIT renderFinished(1); }, Qt::QueuedConnection);
+    }
 }
 
 bool

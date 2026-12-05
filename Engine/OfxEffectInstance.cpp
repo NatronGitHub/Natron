@@ -2825,6 +2825,20 @@ OfxEffectInstance::setCurrentViewportForOverlays(OverlaySupport* viewport)
     }
 }
 
+void
+OfxEffectInstance::redrawOverlayInteractIfNeeded()
+{
+    // The redraw that parameter changes asked for (EffectInstance::onKnobValueChanged_public()). Its status is not the
+    // action's, which tells whether the interact trapped the event (OFX: kOfxStatReplyDefault, "the action was not
+    // trapped and the host can deal with it if it wants"): a key that is not trapped, e.g. K in the viewer just after a
+    // parameter change, must still reach the viewer (#2435).
+    if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
+        OfxStatus stat = _imp->overlayInteract->redraw();
+        assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
+        Q_UNUSED(stat);
+    }
+}
+
 bool
 OfxEffectInstance::onOverlayPenDown(double time,
                                     const RenderScale & renderScale,
@@ -2853,11 +2867,7 @@ OfxEffectInstance::onOverlayPenDown(double time,
         OfxStatus stat = _imp->overlayInteract->penDownAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
 
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            OfxStatus redrawstat = _imp->overlayInteract->redraw();
-            assert(redrawstat == kOfxStatOK || redrawstat == kOfxStatReplyDefault);
-            Q_UNUSED(redrawstat);
-        }
+        redrawOverlayInteractIfNeeded();
 
         if (stat == kOfxStatOK) {
             _imp->penDown = true;
@@ -2895,10 +2905,7 @@ OfxEffectInstance::onOverlayPenMotion(double time,
         _imp->overlayInteract->setKeyModifiers(modifiers);
         stat = _imp->overlayInteract->penMotionAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            stat = _imp->overlayInteract->redraw();
-            assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
-        }
+        redrawOverlayInteractIfNeeded();
 
         if (stat == kOfxStatOK) {
             return true;
@@ -2933,10 +2940,7 @@ OfxEffectInstance::onOverlayPenUp(double time,
         _imp->overlayInteract->setKeyModifiers(modifiers);
         OfxStatus stat = _imp->overlayInteract->penUpAction(time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, penPos, penPosViewport, pressure);
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            stat = _imp->overlayInteract->redraw();
-            assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
-        }
+        redrawOverlayInteractIfNeeded();
 
         if (stat == kOfxStatOK) {
             _imp->penDown = false;
@@ -2967,10 +2971,7 @@ OfxEffectInstance::onOverlayKeyDown(double time,
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, true) );
         OfxStatus stat = _imp->overlayInteract->keyDownAction( time, renderScale.toOfxPointD(), view,_imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            stat = _imp->overlayInteract->redraw();
-            assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
-        }
+        redrawOverlayInteractIfNeeded();
 
         if (stat == kOfxStatOK) {
             return true;
@@ -2997,10 +2998,7 @@ OfxEffectInstance::onOverlayKeyUp(double time,
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, false) );
         OfxStatus stat = _imp->overlayInteract->keyUpAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            stat = _imp->overlayInteract->redraw();
-            assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
-        }
+        redrawOverlayInteractIfNeeded();
 
         //assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
         if (stat == kOfxStatOK) {
@@ -3030,10 +3028,7 @@ OfxEffectInstance::onOverlayKeyRepeat(double time,
         _imp->overlayInteract->setKeyModifiers( keyModifiersAfterKeyEvent(key, modifiers, true) );
         OfxStatus stat = _imp->overlayInteract->keyRepeatAction( time, renderScale.toOfxPointD(), view, _imp->overlayInteract->hasColorPicker() ? &_imp->overlayInteract->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
 
-        if ( (getRecursionLevel() == 1) && checkIfOverlayRedrawNeeded() ) {
-            stat = _imp->overlayInteract->redraw();
-            assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault);
-        }
+        redrawOverlayInteractIfNeeded();
 
         if (stat == kOfxStatOK) {
             return true;
