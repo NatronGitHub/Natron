@@ -1,6 +1,6 @@
 # Functional test of the clips of the Dope Sheet (#2316, https://github.com/NatronGitHub/Natron/issues/2316):
 # a Read node, a TimeOffset, a FrameRange and a Retime node have a row with their frame range (a clip) even
-# without keyframes; the clip of a Retime follows its speed. Dragging the clip of a
+# without keyframes; the clip of a Retime is its output range, which follows its speed. Dragging the clip of a
 # Read node moves it (its Starting Time), dragging its left or right end trims it (First and Last Frame);
 # dragging the clip of a TimeOffset changes its offset, and the clip of a FrameRange its range. Each edit is
 # undone and redone.
@@ -84,14 +84,40 @@ try:
           "the clip of the Read is %r" % (NatronGuiTest.getDopeSheetClip(read.getScriptName()),))
     check(NatronGuiTest.getDopeSheetClip(frame_range.getScriptName()) == (12.0, 14.0),
           "the clip of the FrameRange is %r" % (NatronGuiTest.getDopeSheetClip(frame_range.getScriptName()),))
-    normal = NatronGuiTest.getDopeSheetClip(retime.getScriptName())
-    retime.getParam("speed").set(0.5)
+
+    # The clip of a Retime is its output range (https://github.com/NatronGitHub/Natron/issues/502), not the input
+    # frames that it reads: its time domain (kOfxImageEffectActionGetTimeDomain, the first and last frames it
+    # produces), drawn from the first frame to the end of the last one, as the Read's. For the Read's frames 1 to
+    # 10, the reference host gives 1-10 at speed 1, 1-5 at speed 2 and 1-20 at speed 0.5; openfx-misc's Retime 2
+    # gives 1-19 at speed 0.5 (its range ends one frame short below speed 1).
+    speed = retime.getParam("speed")
+
+    def retime_clip(what):
+        clip = NatronGuiTest.getDopeSheetClip(retime.getScriptName())
+        first, last = retime.getFrameRange()
+        check(clip == (first, last + 1), "%s, the clip of the Retime is %r, its frame range %r" %
+              (what, clip, (first, last)))
+        return clip
+
+    clips = {}
+    for s in (1.0, 2.0, 0.5):
+        speed.set(s)
+        wait_idle()
+        clips[s] = retime_clip("at speed %g" % s)
+    # at speed 0.5, (1, 20) is openfx-misc's Retime 2 before the fix of its range: drop it once
+    # https://github.com/NatronGitHub/openfx-misc/issues/524 is fixed
+    check(clips[1.0] == (1.0, 11.0) and clips[2.0] == (1.0, 6.0) and clips[0.5] in ((1.0, 20.0), (1.0, 21.0)),
+          "the clips of the Retime are %r" % (clips,))
+    # an animated speed, from 1 at frame 1 to 0.5 at frame 10: between the clips at speeds 1 and 0.5
+    speed.setValueAtTime(1.0, 1)
+    speed.setValueAtTime(0.5, 10)
     wait_idle()
-    slow = NatronGuiTest.getDopeSheetClip(retime.getScriptName())
-    # (the clip is the input frames that the output frames of the input's range need: half as long at speed 0.5)
-    check(normal == (1.0, 10.0) and slow == (1.0, 5.0),
-          "the clip of the Retime is %r at speed 1, %r at speed 0.5" % (normal, slow))
-    retime.getParam("speed").set(1.0)
+    animated = retime_clip("with an animated speed")
+    print("the clips of the Retime: %r, with an animated speed: %r" % (clips, animated))
+    check(clips[1.0][1] < animated[1] < clips[0.5][1], "with an animated speed, the clip of the Retime is %r" %
+          (animated,))
+    speed.removeAnimation()
+    speed.set(1.0)
     wait_idle()
 
     def edit(what, x0_, y_, x1_, expected):
