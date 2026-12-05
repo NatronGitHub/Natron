@@ -454,15 +454,16 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Return the overlays that the viewer (its node script name) drew at its last redraw, in drawing order (the last
    one is on top), as a list of dictionaries with the keys ``node`` (the fully qualified name of the node),
-   ``kind`` and ``param``. ``kind`` is ``"ofx"`` for the overlay interact of a node that is an OpenFX effect,
-   ``"node"`` for the overlay of a built-in node (Roto, RotoPaint, Tracker, or the OpenFX reader or writer inside a
-   Read or Write node), and ``"host"`` for a handle that Natron draws for a parameter (for
+   ``kind``, ``param`` and ``time``. ``kind`` is ``"ofx"`` for the overlay interact of a node that is an OpenFX
+   effect, ``"node"`` for the overlay of a built-in node (Roto, RotoPaint, Tracker, or the OpenFX reader or writer
+   inside a Read or Write node), and ``"host"`` for a handle that Natron draws for a parameter (for
    ``kOfxParamPropUseHostOverlayHandle``, a PyPlug point interact, or the Tracker's transform and corner-pin
    handles); ``param`` is the script name of the parameter of a ``"host"`` handle (the position, ``translate`` or
-   ``from1`` parameter), and ``None`` for the others. A node draws its overlays while its settings panel is open,
-   and a ``"host"`` handle only while the page of its parameter is the current page of that panel; the list is
-   empty while the overlays are hidden (the *O* key). Redraw the viewer and wait first (``PyViewer.redraw()``,
-   :func:`waitIdle`).
+   ``from1`` parameter), and ``None`` for the others; ``time`` is the time at which it was drawn: the viewer's time,
+   with the time changes of the nodes between the node and the viewer applied. A node draws its overlays while its
+   settings panel is open, and a ``"host"`` handle only while the page of its parameter is the current page of that
+   panel; the list is empty while the overlays are hidden (the *O* key). Redraw the viewer and wait first
+   (``PyViewer.redraw()``, :func:`waitIdle`).
 
 .. function:: setDialogAnswers(answers)
 

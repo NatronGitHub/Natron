@@ -78,6 +78,16 @@ def open_settings_panel(node):
     wait_idle()
 
 
+def close_settings_panel(node):
+    """Closes the settings panel of node, as its close button does."""
+    QtCore, QtWidgets = qt_modules()[0], qt_modules()[2]
+    panels = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == node.getScriptName()
+              and w.metaObject().className().endswith("NodeSettingsPanel")]
+    check(len(panels) == 1, "%d settings panels named %s" % (len(panels), node.getScriptName()))
+    check(QtCore.QMetaObject.invokeMethod(panels[0], "closePanel"), "closePanel() failed")
+    wait_idle()
+
+
 def check(cond, msg):
     if not cond:
         raise AssertionError(msg)

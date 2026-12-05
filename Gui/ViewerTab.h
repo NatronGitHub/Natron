@@ -95,6 +95,7 @@ public:
         std::string node; // the fully qualified name of the node
         std::string kind; // "ofx" (a node that is an OpenFX effect), "node" (another node's overlay) or "host" (a handle drawn by Natron)
         std::string param; // the parameter of a "host" handle, else empty
+        double time = 0.; // the time at which it was drawn
     };
 
     /// The overlays drawn at the last redraw, in drawing order (test mode only)
@@ -484,8 +485,8 @@ public Q_SLOTS:
 
 private:
 
-    ///appends the overlays that drawOverlays() drew for node to getDrawnOverlays()
-    void recordDrawnOverlays(const NodePtr& node, const NodeGuiPtr& nodeUi) const;
+    ///appends the overlays that drawOverlays() drew for node, at time, to getDrawnOverlays()
+    void recordDrawnOverlays(const NodePtr& node, const NodeGuiPtr& nodeUi, double time) const;
 
     ///the name of a viewer input in the A/B menus: the name of the node, or of the first non-Dot node upstream of a Dot,
     ///made unique among the inputs

@@ -15,8 +15,6 @@ require_plugin(GENERATOR)
 require_plugin(OVERLAY)
 require_plugin(HANDLE)
 
-QtCore = qt_modules()[0]
-
 viewer = viewer_node(app)
 gen = app.createNode(GENERATOR)
 ofx = app.createNode(OVERLAY)
@@ -32,16 +30,6 @@ def overlays():
     app.getViewer("Viewer1").redraw()
     wait_idle()
     return [(o["node"], o["kind"], o["param"]) for o in NatronGuiTest.getOverlayInfo("Viewer1")]
-
-
-def close_settings_panel(node):
-    """Closes the settings panel of node, as its close button does."""
-    QtWidgets = qt_modules()[2]
-    panels = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == node.getScriptName()
-              and w.metaObject().className().endswith("NodeSettingsPanel")]
-    check(len(panels) == 1, "%d settings panels named %s" % (len(panels), node.getScriptName()))
-    check(QtCore.QMetaObject.invokeMethod(panels[0], "closePanel"), "closePanel() failed")
-    wait_idle()
 
 
 # app.createNode() opens no settings panel: no overlay
