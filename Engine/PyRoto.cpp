@@ -48,11 +48,12 @@
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
-// The items of a deleted Roto node can't be used (see raiseIfNodeDeleted())
+// The items of a destroyed or deleted Roto node can't be used (see raiseIfNodeDeleted()). The items hold their context
+// weakly, and the context its node: either goes away with the node.
 static bool
 raiseIfContextDeleted(const RotoContextPtr& context)
 {
-    return context && raiseIfNodeDeleted( context->getNode().get() );
+    return raiseIfNodeDeleted(context ? context->getNode().get() : nullptr, true);
 }
 
 static bool

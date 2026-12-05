@@ -377,8 +377,12 @@ A script can also call ``sys.exit(status)`` to exit with its own status.
 Up to Natron 2.5, a Python error in these scripts did not set status 1, and the Write nodes
 were still rendered.
 
-In interpreter mode (:option:`-t`), a Python error in the script is printed, and the
-interpreter still starts, so that the error can be inspected.
+In interpreter mode (:option:`-t`), a Python error in the script or in the :option:`--onload` script,
+or a script that doesn't exist, is printed, and the interpreter still starts, so that the error can be
+inspected. NatronRenderer then exits with status 1, unless ``natron.quit(status)`` is called, or the
+commands read at the prompt fail with another status. Up to Natron 2.5, it exited with status 0.
+An :option:`--onload` script that doesn't exist is an error of the command line: NatronRenderer exits
+with status 1 at once, without starting the interpreter.
 
 NatronRenderer also exits with status 1 when the render of a Write node fails, for example
 when the output file can't be written, or when a movie writer can't open its file or rejects

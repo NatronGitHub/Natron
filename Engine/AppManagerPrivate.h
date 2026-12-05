@@ -129,6 +129,7 @@ public:
     std::atomic<bool> quitRequested; //< natron.quit() was called
     std::atomic<int> requestedExitCode; //< the exit code given to natron.quit()
     std::atomic<bool> backgroundRenderFailed; //< a render failed in background mode
+    bool interpreterScriptFailed; //< the script of the -t option is missing or raised an exception
     std::atomic<int> nestedEventLoops; //< see AppManager::NestedEventLoopRAII
     bool pythonInterpreterRunning; //< Py_Main() of the -t option is running
     QString _binaryPath; //< the path to the application's binary
