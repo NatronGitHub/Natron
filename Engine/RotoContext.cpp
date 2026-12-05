@@ -3513,35 +3513,44 @@ RotoContextPrivate::renderStrokeCoverage(const std::list<std::list<std::pair<Poi
 
     for (std::list<std::list<std::pair<Point, double> > >::const_iterator strokeIt = strokes.begin(); strokeIt != strokes.end(); ++strokeIt) {
         const std::list<std::pair<Point, double> >& points = *strokeIt;
-        // the visible portion, counted in the points evaluated along the stroke
-        std::list<std::pair<Point, double> >::const_iterator first = points.begin();
-        std::list<std::pair<Point, double> >::const_iterator last = points.begin();
-        std::advance( first, (int)std::floor(points.size() * writeOnStart) );
-        std::advance( last, (int)std::ceil(points.size() * writeOnEnd) );
-        const std::list<std::pair<Point, double> > visible(first, last);
-        if ( visible.empty() ) {
+        if ( points.empty() ) {
             continue;
         }
-        if (visible.size() == 1) {
-            drawDab(visible.front().first, visible.front().second);
+        if (points.size() == 1) {
+            drawDab(points.front().first, points.front().second);
             continue;
         }
-        std::list<std::pair<Point, double> >::const_iterator it = visible.begin();
+        // The visible portion (#2422), as the reference host draws it: the dabs are where they are on the whole stroke,
+        // spacing apart from its start, and a dab is drawn if the stretch of the stroke from it to the next one is in
+        // the visible portion; up to the end of the stroke, its last point included, if the visible portion ends there.
+        double length = 0.;
+        std::list<std::pair<Point, double> >::const_iterator it = points.begin();
         std::list<std::pair<Point, double> >::const_iterator next = it;
-        for (++next; next != visible.end(); ++it, ++next) {
+        for (++next; next != points.end(); ++it, ++next) {
+            length += std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
+        }
+        const double visibleStart = (writeOnStart > 0.) ? writeOnStart * length - spacing + kStrokeDabTolerance : -std::numeric_limits<double>::infinity();
+        const double visibleEnd = (writeOnEnd < 1.) ? writeOnEnd * length - kStrokeDabTolerance : std::numeric_limits<double>::infinity();
+        double s = 0.; // the length of the stroke up to it
+        it = points.begin();
+        next = it;
+        for (++next; next != points.end(); ++it, ++next) {
             const double dist = std::hypot(next->first.x - it->first.x, next->first.y - it->first.y);
             // while the next dab is on this segment, draw it and advance
             while (distToNext <= dist + kStrokeDabTolerance) {
                 const double a = (dist == 0.) ? 0. : std::min(distToNext / dist, 1.);
-                Point center;
-                center.x = it->first.x * (1. - a) + next->first.x * a;
-                center.y = it->first.y * (1. - a) + next->first.y * a;
-                const double pressure = it->second * (1. - a) + next->second * a;
-                drawDab(center, pressure);
+                const double dabS = s + distToNext;
+                if ( (dabS > visibleStart) && (dabS < visibleEnd) ) {
+                    Point center;
+                    center.x = it->first.x * (1. - a) + next->first.x * a;
+                    center.y = it->first.y * (1. - a) + next->first.y * a;
+                    drawDab(center, it->second * (1. - a) + next->second * a);
+                }
                 distToNext += spacing;
             }
             // go to the next segment
             distToNext -= dist;
+            s += dist;
         }
     }
 
