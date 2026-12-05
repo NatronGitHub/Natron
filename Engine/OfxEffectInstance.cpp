@@ -25,6 +25,7 @@
 
 #include "OfxEffectInstance.h"
 
+#include <algorithm>
 #include <locale>
 #include <limits>
 #include <cassert>
@@ -1656,6 +1657,38 @@ OfxEffectInstance::getRotoBrushInputIndex() const
     }
 
     return -1;
+}
+
+// The contexts other than General tie the components of Output to those of their mandated inputs
+// (ofxImageEffectContexts.rst): Filter "a plugin cannot change the component type of the *Output* clip, it will
+// always be the same as the *Source* clip", Paint "the component type of *Source* and *Output* will always be the
+// same", Transition "the component types of the "SourceFrom", "SourceTo" and *Output* clips will always be the
+// same". The other inputs of these contexts "must all be optional" and don't count.
+std::vector<int>
+OfxEffectInstance::getInputsWithOutputComponents() const
+{
+    std::vector<std::string> clipNames;
+    switch (_imp->context) {
+    case eContextFilter:
+    case eContextPaint:
+        clipNames.push_back(kOfxImageEffectSimpleSourceClipName);
+        break;
+    case eContextTransition:
+        clipNames.push_back(kOfxImageEffectTransitionSourceFromClipName);
+        clipNames.push_back(kOfxImageEffectTransitionSourceToClipName);
+        break;
+    default:
+        break;
+    }
+    std::vector<int> inputs;
+    for (std::size_t i = 0; i < _imp->clipsInfos.size(); ++i) {
+        const OfxClipInstance* clip = _imp->clipsInfos[i].clip;
+        if ( clip && ( std::find( clipNames.begin(), clipNames.end(), clip->getName() ) != clipNames.end() ) ) {
+            inputs.push_back( static_cast<int>(i) );
+        }
+    }
+
+    return inputs;
 }
 
 void

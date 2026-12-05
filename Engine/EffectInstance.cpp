@@ -5440,6 +5440,26 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
         deepestBitDepth = eImageBitDepthFloat;
     }
 
+    // The output of a node that ties it to some of its inputs (getInputsWithOutputComponents(), e.g. the Source of an
+    // OpenFX filter) gets the union of the components of those that are connected, whatever its other inputs, and so
+    // do these inputs: the most components, except that Alpha and colour make RGBA, as in HostSupport's default clip
+    // preferences and the Support library's getDefaultOutputClipComponents() (Alpha into RGB would lose the alpha).
+    // Else, or if none of them is connected, it gets the most components among all the inputs.
+    // (Natron doesn't use HostSupport's setDefaultClipPreferences(), which ties Output to Source in the Filter
+    // context only.)
+    const std::vector<int> tiedInputs = getInputsWithOutputComponents();
+    int tiedComponents = 0;
+    for (int i : tiedInputs) {
+        if ( (i >= 0) && (i < nInputs) && inputs[i] ) {
+            const int comps = getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps);
+            if ( tiedComponents && ( (tiedComponents == 1) != (comps == 1) ) ) {
+                tiedComponents = 4;
+            } else {
+                tiedComponents = std::max(tiedComponents, comps);
+            }
+        }
+    }
+
     // set some stuff up
     metadata.setOutputFrameRate(frameRate);
     metadata.setOutputFielding(eImageFieldingOrderNone);
@@ -5506,7 +5526,7 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
             // "Optional input clips can always have their component types remapped"
             // http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#id482755
             ImageBitDepthEnum depth = deepestBitDepth;
-            int remappedComps = mostComponents;
+            int remappedComps = ( (i == -1) && tiedComponents ) ? tiedComponents : mostComponents;
             remappedComps = findClosestSupportedComponents(i, ImagePlaneDesc::mapNCompsToColorPlane(remappedComps)).getNumComponents();
             metadata.setNComps(i, remappedComps);
             metadata.setComponentsType(i, kNatronColorPlaneID);
@@ -5521,6 +5541,9 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
         } else {
 
             int rawComps = getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps);
+            if ( tiedComponents && ( std::find(tiedInputs.begin(), tiedInputs.end(), i) != tiedInputs.end() ) ) {
+                rawComps = findClosestSupportedComponents(i, ImagePlaneDesc::mapNCompsToColorPlane(tiedComponents)).getNumComponents();
+            }
             ImageBitDepthEnum rawDepth = effect ? effect->getBitDepth(-1) : eImageBitDepthFloat;
 
             ImageBitDepthEnum depth = multiBitDepth ? node->getClosestSupportedBitDepth(rawDepth) : deepestBitDepth;

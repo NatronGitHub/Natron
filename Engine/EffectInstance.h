@@ -31,6 +31,7 @@
 #include <list>
 #include <bitset>
 #include <new> // std::bad_alloc
+#include <vector>
 
 #include "Global/GlobalDefines.h"
 #include "Global/KeySymbols.h"
@@ -479,6 +480,16 @@ public:
     virtual int getRotoBrushInputIndex() const WARN_UNUSED_RETURN
     {
         return -1;
+    }
+
+    /**
+     * @brief The inputs whose components the output has, if the node mandates it (getDefaultMetadata()): by default
+     * the output and these inputs get the most components among them, whatever the other inputs. Empty (the
+     * default): the output gets the most components among all the inputs.
+     **/
+    virtual std::vector<int> getInputsWithOutputComponents() const WARN_UNUSED_RETURN
+    {
+        return std::vector<int>();
     }
 
     virtual bool getMakeSettingsPanel() const { return true; }
