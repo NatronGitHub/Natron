@@ -596,12 +596,23 @@ bool
 GPUContextPool::destroyLater(EffectInstance* effect) noexcept
 {
     // (the main thread processes the posted destroyDetached(): without an application, now)
-    if ( !qApp || ( !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) ) {
+    if (!qApp) {
+        return false;
+    }
+    QThread* const mainThread = qApp->thread();
+    QThread* const thisThread = QThread::currentThread();
+    if ( (thisThread == mainThread) && !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) {
         return false;
     }
     // The events posted to it (queued signals, e.g. doEvaluateOnMainThread() of a parameter set by another thread)
     // would reach it after its node is gone: they are removed now, as its destructor would (QObject::~QObject()).
     QCoreApplication::removePostedEvents(effect);
+    // A render clone made on a render thread belongs to it (QObject::thread()), which may have ended when the main
+    // thread destroys it: it belongs to the main thread from now on (moveToThread() only works from the thread it
+    // belongs to).
+    if (effect->thread() == thisThread) {
+        effect->moveToThread(mainThread);
+    }
     // by its main instance, if it is a clone, which destroyDetached() keeps until its clones are destroyed
     const EffectInstance* const key = effect->getMainInstance() ? effect->getMainInstance() : effect;
     bool kept = false;

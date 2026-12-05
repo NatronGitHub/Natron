@@ -161,14 +161,15 @@ counter(const std::string& name)
 #endif
 }
 
-// Sets the function that the next kOfxActionDestroyInstance of a GLDraw plug-in calls, once
-// (NatronTestPluginSetGLDrawDestroyHook() in NatronTestPluginGLDraw.cpp); false if the plug-in binary can't be loaded.
+// Calls the function setterName of the plug-in binary, which sets the hook that a test plug-in calls once; false if
+// the plug-in binary can't be loaded.
 inline bool
-setGLDrawDestroyHook( void (*hook)() )
+setHook( const char* setterName,
+         void (*hook)() )
 {
 #ifdef NATRON_TESTS_OFX_PLUGIN_BINARY
     typedef void (*SetHookFunc)( void (*)() );
-    SetHookFunc set = (SetHookFunc)binary().findSymbol("NatronTestPluginSetGLDrawDestroyHook");
+    SetHookFunc set = (SetHookFunc)binary().findSymbol(setterName);
 
     if (set) {
         set(hook);
@@ -176,10 +177,27 @@ setGLDrawDestroyHook( void (*hook)() )
 
     return set != nullptr;
 #else
+    (void)setterName;
     (void)hook;
 
     return false;
 #endif
+}
+
+// Sets the function that the next kOfxActionDestroyInstance of a GLDraw plug-in calls, once
+// (NatronTestPluginSetGLDrawDestroyHook() in NatronTestPluginGLDraw.cpp); false if the plug-in binary can't be loaded.
+inline bool
+setGLDrawDestroyHook( void (*hook)() )
+{
+    return setHook("NatronTestPluginSetGLDrawDestroyHook", hook);
+}
+
+// Sets the function that the next render of a ClipGetImage plug-in calls once, after it has fetched its images
+// (NatronTestPluginSetClipGetImageRenderHook() in NatronTestPlugin.cpp); false if the plug-in binary can't be loaded.
+inline bool
+setClipGetImageRenderHook( void (*hook)() )
+{
+    return setHook("NatronTestPluginSetClipGetImageRenderHook", hook);
 }
 
 // The OFX parameter instance of a parameter of an OFX node, whose handle (getHandle()) is what the

@@ -867,7 +867,8 @@ OfxHost::createOfxEffect(NodePtr node,
     assert(plugin && desc && ctx != eContextNone);
 
 
-    // destroyed on the main thread if its last reference drops on a thread that holds an OpenGL context (#2133)
+    // destroyed on the main thread if its last reference drops on another thread (#2240) or on a thread that holds an
+    // OpenGL context (#2133)
     AbstractOfxEffectInstancePtr hostSideEffect( new OfxEffectInstance(node), GPUContextPool::EffectDeleter() );
     NodeSerializationPtr serialization = args.getProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization);
     std::string fixedName = args.getProperty<std::string>(kCreateNodeArgsPropNodeInitialName);

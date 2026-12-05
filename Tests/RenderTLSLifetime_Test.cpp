@@ -25,6 +25,11 @@
 // The render computes the regions of interest of the inputs (and keeps them in the render args) for a frame and view
 // that the request pass of the render did not cover, e.g. an image fetched at a time that the plug-in did not declare
 // in getFramesNeeded: the tests render without a request pass (renderWithoutRequestPass()).
+// A node may still be deleted while a tile of a downstream render holds its effect: that tile then drops the last
+// reference to the effect on the render thread, when it ends. The effect must still be destroyed on the main thread
+// (#2240): "The only actions that can be called on a render thread are..." the render, sequence render, identity,
+// frames needed, RoD and RoI actions (ofxThreadSafety.rst, OFX 1.5.1 and openfx main), not kOfxActionDestroyInstance,
+// and an effect is a QObject of the main thread.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -34,6 +39,8 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
+#include <chrono>
 #include <future>
 #include <list>
 #include <map>
@@ -41,6 +48,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QThread>
 
 #include "Engine/AppManager.h"
@@ -115,6 +123,32 @@ createSourceAndFilter(NodePtr* source,
     ASSERT_TRUE( *source && *node );
     ASSERT_TRUE( (*node)->getApp()->getProject()->connectNodes(0, *source, *node) );
 }
+
+// The latches of holdTileEnd(): the render of the ClipGetImage tile tells that its render action has returned, and
+// waits until the test lets the tile end. The render action itself must have returned: while it runs, it holds the
+// clip preferences of the node for reading, which the deletion of its input refreshes.
+struct RenderLatches
+{
+    std::promise<void> held;
+    std::promise<void> resume;
+    std::shared_future<void> resumed = resume.get_future().share();
+};
+RenderLatches* gRenderLatches = nullptr;
+
+void
+holdTileEnd()
+{
+    gRenderLatches->held.set_value();
+    gRenderLatches->resumed.wait();
+}
+
+// the hook of the ClipGetImage render, at the end of its render action, on the render thread
+// (NatronTestPlugin::setClipGetImageRenderHook()): the end of its tile calls holdTileEnd()
+void
+armTileEndHook()
+{
+    EffectInstance::setTileEndHookOfThisThreadForTesting(holdTileEnd);
+}
 } // anonymous namespace
 
 // Rendered on this (the main) thread, which does not clean up its thread-local storage after the render: deleting the
@@ -170,3 +204,99 @@ TEST(RenderTLSLifetime, DeletedInputEffectIsNotDestroyedByTheRenderThread)
     node->destroyNode(true, false);
 }
 
+
+// The input node is deleted while a tile of its output, whose render action has returned, still holds its effect (in
+// the regions of interest of the tile): the effect is destroyed on the main thread, not by the render thread when the
+// tile ends (#2240). For an
+// OFX input (kOfxActionDestroyInstance) and for a built-in one (a Dot, whose effect is a QObject too).
+TEST(RenderTLSLifetime, InputDeletedDuringTheRenderIsDestroyedOnTheMainThread)
+{
+    struct Case
+    {
+        const char* name;
+        bool dot; // a Dot between the generator and ClipGetImage, which is the input deleted
+    };
+    const Case cases[] = {
+        { "OFX input", false },
+        { "built-in input", true },
+    };
+
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NodePtr generator, node;
+        ASSERT_NO_FATAL_FAILURE( createSourceAndFilter(&generator, &node) );
+        if (!generator || !node) {
+            return;
+        }
+        NodePtr deleted = generator;
+        if (c.dot) {
+            deleted = NatronTestPlugin::createNode(PLUGINID_NATRON_DOT);
+            ASSERT_TRUE( bool(deleted) );
+            ASSERT_TRUE( Project::disconnectNodes(generator, node) );
+            ASSERT_TRUE( Project::connectNodes(0, generator, deleted) );
+            ASSERT_TRUE( Project::connectNodes(0, deleted, node) );
+        }
+
+        // the thread on which the effect of the deleted node is destroyed, nullptr until it is
+        std::atomic<QThread*> destroyedOn{nullptr};
+        std::unique_ptr<NatronTest::ConnectionGuard> destroyedConnection;
+        {
+            EffectInstancePtr effect = deleted->getEffectInstance();
+            ASSERT_TRUE( bool(effect) );
+            destroyedConnection.reset( new NatronTest::ConnectionGuard( QObject::connect( effect.get(), &QObject::destroyed, [&destroyedOn]() {
+                destroyedOn = QThread::currentThread();
+            } ) ) );
+        }
+
+        RenderLatches latches;
+        std::future<void> held = latches.held.get_future();
+        gRenderLatches = &latches;
+        ASSERT_TRUE( NatronTestPlugin::setClipGetImageRenderHook(armTileEndHook) );
+        std::unique_ptr<QThread> renderThread( QThread::create([node]() {
+            // (its input is deleted during the render, which may fail)
+            renderWithoutRequestPass(node, 1.);
+            appPTR->getAppTLS()->cleanupTLSForThread();
+        }) );
+        renderThread->start();
+        // the render goes on and its thread is joined, also if an ASSERT returns early
+        struct Resume
+        {
+            RenderLatches& latches;
+            QThread& thread;
+            bool resumed;
+
+            void operator()()
+            {
+                if (!resumed) {
+                    resumed = true;
+                    latches.resume.set_value();
+                }
+                thread.wait();
+            }
+
+            ~Resume()
+            {
+                (*this)();
+                NatronTestPlugin::setClipGetImageRenderHook(nullptr);
+                EffectInstance::setTileEndHookOfThisThreadForTesting(nullptr);
+                gRenderLatches = nullptr;
+            }
+        } resume{latches, *renderThread, false};
+
+        // (bounded, so that a render that never gets there fails the test instead of hanging it)
+        ASSERT_EQ( std::future_status::ready, held.wait_for( std::chrono::seconds(60) ) ) << "the tile render did not end";
+        deleted->destroyNode(true, false);
+        EXPECT_EQ( nullptr, destroyedOn.load() ) << "the tile does not hold the effect: the test checks nothing";
+        resume();
+        EXPECT_EQ( nullptr, destroyedOn.load() ) << "the render thread destroyed the effect";
+
+        // the main thread destroys it when its event loop runs
+        QCoreApplication::sendPostedEvents();
+        EXPECT_EQ( qApp->thread(), destroyedOn.load() ) << "the effect was not destroyed on the main thread";
+
+        if (c.dot) {
+            generator->destroyNode(true, false);
+        }
+        node->destroyNode(true, false);
+    }
+}
