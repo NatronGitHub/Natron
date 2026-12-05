@@ -1125,6 +1125,7 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
 // project (NodeSerialization version 16), so that Export as PyPlug proposes them after the project is reopened: it
 // proposed version 1 and nothing else (#1754).
 // The projects saved before (version 15, Natron 2.5 and the committed binary project) still load, with no PyPlug.
+// A Python project keeps them too (#2277).
 TEST(ProjectFileFormat, ConvertedPyPlugKeepsItsIDAndVersion)
 {
     QTemporaryDir tmpDir;
@@ -1145,9 +1146,19 @@ TEST(ProjectFileFormat, ConvertedPyPlugKeepsItsIDAndVersion)
     ASSERT_FALSE( group->isPyPlug() );
     group.reset();
 
-    for (ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatBinary }) {
-        SCOPED_TRACE(format == eProjectFileFormatText ? "text" : "binary");
-        const QString file = QString::fromUtf8(format == eProjectFileFormatText ? "text.ntp" : "binary.ntp");
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* file;
+    } formats[] = {
+        { eProjectFileFormatText, "text.ntp" },
+        { eProjectFileFormatBinary, "binary.ntp" },
+        { eProjectFileFormatPython, "python.py" },
+    };
+    for (const auto& f : formats) {
+        const ProjectFileFormatEnum format = f.format;
+        SCOPED_TRACE(f.file);
+        const QString file = QString::fromUtf8(f.file);
         ASSERT_TRUE( saveCopy(project, dir, file, format) );
         ASSERT_TRUE( project->loadProject(dir, file) );
         NodePtr loaded = project->getNodeByName(name);
@@ -1164,6 +1175,29 @@ TEST(ProjectFileFormat, ConvertedPyPlugKeepsItsIDAndVersion)
         EXPECT_TRUE( grouping == loadedGrouping );
     }
     EXPECT_TRUE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<ConvertedPyPlugID>fr.natron.test.ConvertedPyPlug</ConvertedPyPlugID>") );
+
+    // Effect.setConvertedPyPlugInfo() refuses a node that is not a Group, and a PyPlug that was not converted
+    {
+        NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        NodePtr pyPlugInstance = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        ASSERT_TRUE(dot && pyPlugInstance);
+        pyPlugInstance->setPyPlugEdited(false); // as AppInstance::createNodeFromPythonModule() leaves it
+        ASSERT_TRUE( pyPlugInstance->isPyPlug() );
+        const std::string a = appPTR->getTopLevelInstance()->getAppIDString();
+        for (const NodePtr& node : { dot, pyPlugInstance }) {
+            SCOPED_TRACE( node->getScriptName() );
+            std::string err, output;
+            EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                             "try:\n"
+                             "    " + a + "." + node->getScriptName() + ".setConvertedPyPlugInfo('fr.natron.test.Other', 2)\n"
+                             "    raise RuntimeError('not refused')\n"
+                             "except ValueError:\n"
+                             "    pass\n", &err, &output) ) << err;
+            EXPECT_TRUE( node->getPyPlugID().empty() );
+        }
+        dot->destroyNode(true, false);
+        pyPlugInstance->destroyNode(true, false);
+    }
 
     // a Group that was never a PyPlug has no PyPlug ID
     ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_GROUP) ) );

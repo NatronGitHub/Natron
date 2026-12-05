@@ -274,21 +274,7 @@ ExportGroupTemplateDialog::ExportGroupTemplateDialog(NodeCollection* group,
         std::string description = pyPlug->getPyPlugDescription();
         std::string label = pyPlug->getPyPlugLabel();
         std::string iconFilePath = pyPlug->getPyPlugIconFilePath();
-        std::string grouping;
-        std::list<std::string> groupingList;
-        pyPlug->getPyPlugGrouping(&groupingList);
-        if (!groupingList.empty()) {
-            std::list<std::string>::iterator next = groupingList.begin();
-            ++next;
-            for (std::list<std::string>::iterator it = groupingList.begin(); it!=groupingList.end(); ++it) {
-                grouping.append(*it);
-
-                if (next != groupingList.end()) {
-                    grouping += '/';
-                    ++next;
-                }
-            }
-        }
+        std::string grouping = pyPlug->getPyPlugGroupingString();
         // Not getMajorVersion(), which is the version of the Group plug-in (1) once the PyPlug was converted to a
         // Group (as it must be to be exported): re-exporting an installed v2 PyPlug would then write it as v1 (#1527).
         // A Group that was never a PyPlug has no PyPlug version (0).
