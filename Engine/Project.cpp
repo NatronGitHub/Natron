@@ -665,6 +665,9 @@ Project::loadProjectImpl(const QString & path,
     } catch (const std::exception & e) {
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
+        // after a load that succeeds (loadProjectInternal())
+        dropKeyFramesOfNonAnimatingKnobs();
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -677,6 +680,7 @@ Project::loadProjectImpl(const QString & path,
     } catch (...) {
         forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        dropKeyFramesOfNonAnimatingKnobs(); // as above
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
