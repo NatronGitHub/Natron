@@ -284,6 +284,94 @@ TEST(OfxChoiceRestore, FixedOptions)
     EXPECT_EQ( 3, dynamic->getNumEntries() );
 }
 
+// A project saved with an option that the plug-in no longer has (a stale text, as WriteOIIO's bitDepth "16-bit" of
+// Natron-Tests' Spaceship project) keeps the saved index when the .ntp loads. A Python project wrote the stale text,
+// which ChoiceParam.set() doesn't find, so the .py loaded another option (#2159): a menu with fixed options is now
+// written by the option at the saved index, and .ntp -> .py -> .ntp keeps it. A menu built by the instance (layer
+// menus, Shuffle) keeps writing the saved option, which is found again once its inputs are there (#2013).
+TEST(OfxChoiceRestore, StaleOptionRoundTripsThroughPython)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    project->resetProject();
+
+    // the node as the .ntp of an older version of the plug-in restores it: withIDs and dynamic saved at index 1 with
+    // a text that is not an option
+    NodeSerializationPtr loaded;
+    {
+        NodePtr node = createNode();
+        ASSERT_TRUE( bool(node) );
+        // (values that are not the defaults, so that the node saves them)
+        for (const char* name : { "withIDs", "dynamic" }) {
+            KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(name) );
+            ASSERT_TRUE( bool(knob) ) << name;
+            knob->setValue(2);
+        }
+        loaded = loadNode( withSavedText(withSavedText(saveNode(node), "withIDs", "16-bit"), "dynamic", "16-bit") );
+        node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+    }
+    for (const char* name : { "withIDs", "dynamic" }) {
+        KnobChoicePtr saved = savedChoice(loaded, name);
+        ASSERT_TRUE( bool(saved) ) << name;
+        saved->setValue(1);
+    }
+    NodePtr restored = createNode(loaded);
+    ASSERT_TRUE( bool(restored) );
+    const std::string nodeName = restored->getScriptName_mt_safe();
+    KnobChoicePtr withIDs = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("withIDs") );
+    ASSERT_TRUE( bool(withIDs) );
+    ASSERT_EQ( 1, withIDs->getValue() );
+    ASSERT_EQ( std::string("16-bit"), withIDs->getActiveEntry().id );
+    // the menu built by the instance keeps the saved option, as a layer menu whose layer is missing
+    KnobChoicePtr dynamic = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("dynamic") );
+    ASSERT_TRUE( bool(dynamic) );
+    EXPECT_EQ( std::string("16-bit"), dynamic->getActiveEntry().id );
+    EXPECT_FALSE( dynamic->isActiveEntryPresentInEntries() );
+    dynamic.reset();
+    // a menu without option IDs is written by its index, as the .ntp file saves it
+    KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("noIDs") );
+    ASSERT_TRUE( bool(noIDs) );
+    noIDs->setValue(2);
+    noIDs.reset();
+    withIDs.reset();
+    restored.reset();
+
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Stale.py"), &savedPath, eProjectFileFormatPython ) );
+    const std::string script = NatronTest::readFile( dir + QString::fromUtf8("Stale.py") ).toStdString();
+    // the fixed menu by the option at the saved index, the menu built by the instance by its saved option
+    EXPECT_NE( std::string::npos, script.find("param.set(\"b\")") ) << script;
+    EXPECT_NE( std::string::npos, script.find("param.set(\"16-bit\")") ) << script;
+    const std::size_t noIDsLines = script.find("getParam(\"noIDs\")");
+    ASSERT_NE(std::string::npos, noIDsLines) << script;
+    EXPECT_EQ( script.find("param.setValue(2)", noIDsLines), script.find("param.set", noIDsLines) ) << script;
+
+    for (const char* fileName : { "Stale.py", "Stale.ntp" }) {
+        SCOPED_TRACE(fileName);
+        if ( std::string(fileName) == "Stale.ntp" ) {
+            ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(fileName), &savedPath, eProjectFileFormatText ) );
+        }
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(fileName) ) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 1, knob->getValue() );
+        EXPECT_EQ( std::string("b"), knob->getActiveEntry().id );
+        KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("noIDs") );
+        ASSERT_TRUE( bool(noIDs) );
+        EXPECT_EQ( 2, noIDs->getValue() );
+    }
+}
+
 namespace {
 KnobChoicePtr
 fromInputOf(const NodePtr& node)

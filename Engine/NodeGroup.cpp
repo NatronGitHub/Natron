@@ -2314,8 +2314,25 @@ exportKnobValues(int indentLevel,
                     if ( !option.empty() ) {
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC(option) + ( (i == 0) ? QString() : QString::fromUtf8(", ") + NUM_INT(i) ) + QLatin1Char(')') );
                     }
+                } else if ( isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) &&
+                            isChoice->isActiveEntryPresentInEntries() ) {
+                    // a menu without option IDs with fixed options: by its index, as the .ntp file restores it (#1876)
+                    const int v = isChoice->getValue(i, ViewIdx(0), true);
+                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QLatin1Char(')') );
                 } else if (isChoice) {
-                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC( isChoice->getActiveEntry().id ) + QString::fromUtf8(")") );
+                    // The option that the .ntp file restores: the active entry. If it is not one of the options (a
+                    // project saved with an option that the plug-in no longer has, e.g. a stale label, #2159), the .ntp
+                    // loader keeps the saved index: a menu with fixed options is written by the option at that index.
+                    // A menu whose options come from the inputs (layer menus, Shuffle) keeps the saved option, found
+                    // again once the inputs are there (#2013).
+                    std::string option = isChoice->getActiveEntry().id;
+                    if ( isChoice->hasFixedOptions() && !isChoice->isActiveEntryPresentInEntries() ) {
+                        const std::string atIndex = isChoice->getEntryID_mt_safe( isChoice->getValue(i, ViewIdx(0), true) );
+                        if ( !atIndex.empty() ) {
+                            option = atIndex;
+                        }
+                    }
+                    WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.set(") + ESC(option) + QString::fromUtf8(")") );
                 } else if (isInt) {
                     int v = isInt->getValue(i, ViewIdx(0), true);
                     WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT(v) + QString::fromUtf8(", ") + NUM_INT(i) + QString::fromUtf8(")") );
