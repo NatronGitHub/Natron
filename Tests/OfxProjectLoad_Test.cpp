@@ -719,12 +719,25 @@ TEST(OfxProjectLoad, InstanceChangedAfterPyPlugToolsetAndPythonProject)
                                    "    return 'Other/Test'\n"
                                    "def createInstance(app, group):\n" + createInstance;
         if ( !writeFile( dir + moduleName + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) ) {
+            ADD_FAILURE() << "could not write " << moduleName.toStdString() << ".py";
+
+            return std::string();
+        }
+        // The import system caches the directory listing, which a file written in the same clock tick as the previous
+        // import from this directory may not be in: the toolset import below, or the PyPlug import at node creation,
+        // then fails. It failed in the Windows packages (#2431).
+        std::string error;
+        if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import importlib\nimportlib.invalidate_caches()\n", &error, 0) ) {
+            ADD_FAILURE() << "importlib.invalidate_caches(): " << error;
+
             return std::string();
         }
         Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
                                                  QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( ("InstanceChanged" + name).c_str() ),
                                                  QString(), QStringList(), false, false, 0, false, 1, 0, false );
         if (!plugin) {
+            ADD_FAILURE() << "could not register " << pluginID;
+
             return std::string();
         }
         plugin->setPythonModule(dir + moduleName);
@@ -732,8 +745,9 @@ TEST(OfxProjectLoad, InstanceChangedAfterPyPlugToolsetAndPythonProject)
         registered.push_back(plugin);
         modules.push_back( moduleName.toStdString() );
         // the PyPlug scan imports the toolsets at startup (a PyPlug is imported when its node is created)
-        std::string importError;
-        if ( toolset && !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import " + moduleName.toStdString() + "\n", &importError, 0) ) {
+        if ( toolset && !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import " + moduleName.toStdString() + "\n", &error, 0) ) {
+            ADD_FAILURE() << "import " << moduleName.toStdString() << ": " << error;
+
             return std::string();
         }
 
