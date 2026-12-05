@@ -28,7 +28,8 @@
 // - a blending mode (multiply...) applies inside the shape only, as the reference host does (#2393);
 // - the feather fall-off curves, the fall-off and the bevelled corners against the reference host's renders (#2394);
 // - a negative feather distance, an inward feather (#2397);
-// - the circle of the ellipse tool of Python (#2415).
+// - the circle of the ellipse tool of Python (#2415);
+// - the antialiased edge of a shape without feather (#2395).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -1225,12 +1226,13 @@ TEST_F(RotoRenderTest, EllipseIsACircle)
             }
         }
         // the centre of pixel (71, 70) is 29.7 px from the centre of the circle, at about 45 degrees: in the circle,
-        // which half-radius tangents left out; the centre of (71, 71) is 30.4 px from it
+        // which half-radius tangents left out; the centre of (71, 71) is 30.4 px from it. The edge is antialiased
+        // (#2395): the alpha is the part of the pixel in the circle, 0.828 for (71, 70) and (28, 29), 0.091 for (71, 71).
         circle->getFeatherKnob()->setValueAtTime(kTime, 0., ViewSpec::all(), 0);
         const Alpha alpha( renderFrame(roto) );
-        EXPECT_EQ( 1., alpha.at(71, 70) );
-        EXPECT_EQ( 1., alpha.at(28, 29) );
-        EXPECT_EQ( 0., alpha.at(71, 71) );
+        EXPECT_NEAR( 0.828, alpha.at(71, 70), 0.03 );
+        EXPECT_NEAR( 0.828, alpha.at(28, 29), 0.03 );
+        EXPECT_NEAR( 0.091, alpha.at(71, 71), 0.03 );
         EXPECT_EQ( 1., alpha.at(50, 50) );
     }
 }
@@ -1327,4 +1329,36 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
     EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
     project->resetProject();
+}
+
+// #2395: a shape without feather is antialiased, as in the reference host: a square whose left and right sides are in
+// pixel columns, from x = 100.4 to x = 300.4, covers 0.6 of the column 100 and 0.4 of the column 300. Shapes were drawn
+// without antialiasing (a pixel was in the shape if its centre was). Sides on pixel edges (y = 100 and 300) are
+// unchanged, and the Natron 2.5 fall-off curve keeps the former render.
+TEST_F(RotoRenderTest, ShapeWithoutFeatherIsAntialiased)
+{
+    NodePtr roto = makeRoto();
+    ASSERT_TRUE( bool(roto) );
+    BezierPtr shape = makePolygon(roto->getRotoContext(), { {100.4, 300.}, {300.4, 300.}, {300.4, 100.}, {100.4, 100.} }, 0.);
+    ASSERT_TRUE( bool(shape) );
+    {
+        const Alpha alpha( renderFrame(roto) );
+        for (int y : { 101, 200, 299 }) {
+            EXPECT_EQ(0., alpha.at(99, y)) << "y=" << y;
+            EXPECT_NEAR(0.6, alpha.at(100, y), 0.01) << "y=" << y;
+            EXPECT_EQ(1., alpha.at(101, y)) << "y=" << y;
+            EXPECT_NEAR(0.4, alpha.at(300, y), 0.01) << "y=" << y;
+            EXPECT_EQ(0., alpha.at(301, y)) << "y=" << y;
+        }
+        for (int x : { 102, 200, 299 }) {
+            EXPECT_EQ(1., alpha.at(x, 100)) << "x=" << x;
+            EXPECT_EQ(0., alpha.at(x, 99)) << "x=" << x;
+            EXPECT_EQ(1., alpha.at(x, 299)) << "x=" << x;
+            EXPECT_EQ(0., alpha.at(x, 300)) << "x=" << x;
+        }
+    }
+    setFallOffCurve(shape, eRotoFeatherFallOffCurveNatron25);
+    const Alpha alpha( renderFrame(roto) );
+    EXPECT_EQ(1., alpha.at(100, 200)) << "the Natron 2.5 curve: the centre of the pixel is in the shape";
+    EXPECT_EQ(0., alpha.at(300, 200)) << "the Natron 2.5 curve: the centre of the pixel is out of the shape";
 }

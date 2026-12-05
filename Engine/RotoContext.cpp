@@ -2980,6 +2980,8 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     // Use a default feather distance of 1 pixel instead!
     // UPDATE: unfortunately, this produces less artifacts, but there are still some remaining (use opacity=0.5 to test)
     // maybe the inner polygon should be made of mesh patterns too?
+    // (The shapes computed in floating point, renderBezierCoverage(), antialias their edge in a pass of their own,
+    // #2395.)
     cairo_set_antialias(imgWrapper.ctx, CAIRO_ANTIALIAS_NONE);
 
 
@@ -3921,6 +3923,7 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
             (cairo_image_surface_get_height(surface) == height) && (coverage->size() == (std::size_t)width * height) );
     FeatherRamp ramp;
     ramp.bounds = roi;
+    std::vector<unsigned char> covered( (std::size_t)width * height ); // the antialiased fill (#2395)
     for (double t = startTime; t <= endTime; t += mbFrameStep) {
         if ( !bezier->hasFiniteImageAtTime(false, t) ) {
             // the shape crosses the line at infinity (e.g. with a perspective extra matrix): nothing to render
@@ -3937,7 +3940,7 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
         Transform::Matrix3x3 transform;
         bezier->getTransformAtTime(t, &transform);
 
-        // the fill of the shape (no antialiasing: a pixel is in it if its centre is)
+        // the fill of the shape, without antialiasing: a pixel is in it if its centre is (for the feather)
         cairo_save(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
         cairo_paint(cr);
@@ -3956,18 +3959,68 @@ RotoContextPrivate::renderBezierCoverage(cairo_t* cr,
             }
         }
 
+        // the fill again, antialiased: the part of each pixel that the shape covers
+        cairo_save(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        cairo_set_antialias(cr, CAIRO_ANTIALIAS_GOOD);
+        cairo_new_path(cr);
+        renderInternalShape(t, mipmapLevel, shapeColor, 1., transform, cr, nullptr, cps);
+        cairo_restore(cr);
+        cairo_surface_flush(surface);
+        for (int y = 0; y < height; ++y) {
+            std::memcpy(&covered[(std::size_t)y * width], fill + y * stride, width);
+        }
+
         // the feather ramp, outward and inward
         ramp.values.assign( (std::size_t)width * height, 0.f );
         const SampledFeather feather = sampleFeather(*bezier, t, mipmapLevel, featherDist);
         drawFeatherRamp(feather, &ramp);
 
-        // the alpha of this time, over that of the previous ones (motion blur)
-        for (std::size_t i = 0; i < coverage->size(); ++i) {
+        // the alpha at the centre of pixel i
+        const auto centre = [&](std::size_t i) {
             const double r = ramp.values[i];
-            const double alpha = (r == 0.) ? (double)ramp.inside[i] : // the fill, or nothing: most of the pixels
-                                 ramp.inside[i] ? featherFallOffValue(curve, 1. - r, fallOff) : featherFallOffValue(curve, r, fallOff);
-            float& c = (*coverage)[i];
-            c = (float)( c + alpha * (1. - c) );
+
+            return (r == 0.) ? (double)ramp.inside[i] : // the fill, or nothing: most of the pixels
+                   ramp.inside[i] ? featherFallOffValue(curve, 1. - r, fallOff) : featherFallOffValue(curve, r, fallOff);
+        };
+
+        // the alpha of this time, over that of the previous ones (motion blur). The pixels on the edge of the shape
+        // are antialiased (#2395): the part c of the pixel inside the shape has the alpha inside the edge there, the
+        // rest the alpha outside, each that of the pixel itself on its side of the edge, or else the largest of its
+        // neighbours on the other side (1 inside and 0 outside without any): where the feather starts at the edge,
+        // the alpha is about the same on both sides; without feather, the alpha is c.
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const std::size_t i = (std::size_t)y * width + x;
+                double alpha = centre(i);
+                const unsigned char c8 = covered[i];
+                if ( (c8 > 0) && (c8 < 255) ) {
+                    const bool inside = ramp.inside[i];
+                    double other = -1.;
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int nx = x + dx;
+                            const int ny = y + dy;
+                            if ( (nx < 0) || (nx >= width) || (ny < 0) || (ny >= height) ) {
+                                continue;
+                            }
+                            const std::size_t j = (std::size_t)ny * width + nx;
+                            if ( (bool)ramp.inside[j] != inside ) {
+                                other = std::max( other, centre(j) );
+                            }
+                        }
+                    }
+                    if (other < 0.) {
+                        other = inside ? 0. : 1.;
+                    }
+                    const double cov = c8 / 255.;
+                    alpha = inside ? cov * alpha + (1. - cov) * other : cov * other + (1. - cov) * alpha;
+                }
+                float& c = (*coverage)[i];
+                c = (float)( c + alpha * (1. - c) );
+            }
         }
     }
 } // RotoContextPrivate::renderBezierCoverage
