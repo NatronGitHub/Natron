@@ -1116,7 +1116,14 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
     EXPECT_EQ( eProjectFileFormatBinary, project->getFileFormat() );
     EXPECT_TRUE( bool( project->getNodeByName("Group1") ) );
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("from-binary.ntp"), eProjectFileFormatText) );
-    EXPECT_TRUE( readFile( dir + QString::fromUtf8("from-text.ntp") ) == readFile( dir + QString::fromUtf8("from-binary.ntp") ) )
+    // The [OCIO] entry of the project paths is the folder of the OCIO config of the session (Project::
+    // onOCIOConfigPathChanged()), or, without a config (OCIO unset or not found), the one that each file has: the two
+    // files were saved on different computers (#2388)
+    auto withoutOCIOPath = [](const QByteArray& contents) {
+        return QString::fromUtf8(contents).replace( QRegularExpression( QString::fromUtf8("(&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;).*?(&lt;/Value&gt;)") ),
+                                                    QString::fromUtf8("\\1\\2") );
+    };
+    EXPECT_TRUE( withoutOCIOPath( readFile( dir + QString::fromUtf8("from-text.ntp") ) ) == withoutOCIOPath( readFile( dir + QString::fromUtf8("from-binary.ntp") ) ) )
         << "the committed binary project differs from its text twin";
     project->resetProject();
 }
