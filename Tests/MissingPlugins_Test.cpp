@@ -36,6 +36,7 @@
 
 #include <QtCore/QByteArray>
 #include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 
@@ -408,6 +409,56 @@ TEST(MissingPlugins, PlaceholderKeepsParametersLinksAndExpressions)
     const QByteArray unaliased = NatronTest::readFile(dir + name);
     EXPECT_FALSE( unaliased.contains("<MasterIsAlias>1</MasterIsAlias>") ) << unaliased.constData();
     project->resetProject();
+}
+// A placeholder saves the static value of an animated parameter as the file had it, wherever the timeline is: here
+// the value at frame 51, where the project was saved, which the save wrote as the value of the time 0 (#2354).
+TEST(MissingPlugins, PlaceholderKeepsTheStaticValueOfAnimatedParameters)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // resets the timeline too
+    project->resetProject();
+
+    {
+        NodePtr missing = NatronTest::createNode("net.natron.test.ProjectLoad");
+        ASSERT_TRUE(missing);
+        missing->setScriptName("Missing");
+        KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( missing->getKnobByName("frameRate") );
+        ASSERT_TRUE( bool(frameRate) );
+        frameRate->setValueAtTime(1., 10., ViewSpec::all(), 0);
+        frameRate->setValueAtTime(5., 20., ViewSpec::all(), 0);
+    }
+    app->getTimeLine()->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    QString savedPath;
+    const QString name = QString::fromUtf8("animated.ntp");
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray contents = withMissingPlugin(NatronTest::readFile(dir + name), "Missing", "net.natron.test.ProjectLoad");
+    ASSERT_FALSE( contents.isEmpty() );
+    // the static value after the curve: the value at frame 51
+    ASSERT_TRUE( QString::fromUtf8(contents).contains( QRegularExpression( QString::fromUtf8("</Curve>\\s*<Value>2.00000000000000000e\\+01</Value>") ) ) )
+        << contents.constData();
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+    project->resetProject();
+
+    const LoadResult result = load(project, dir, name, eMissingPluginsActionPlaceholder);
+    ASSERT_TRUE(result.loaded) << result.output;
+    ASSERT_TRUE( isPlaceholder( project->getNodeByName("Missing") ) );
+    // saved unchanged, at another frame
+    for (int frame : { 51, 1 }) {
+        SCOPED_TRACE(frame);
+        app->getTimeLine()->seekFrame(frame, false, NULL, eTimelineChangeReasonOtherSeek);
+        ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+        const QByteArray saved = NatronTest::readFile(dir + name);
+        // only the current frame of the timeline differs
+        EXPECT_TRUE( withoutSaveDate(saved).replace("<Timeline_current_time>1</Timeline_current_time>", "<Timeline_current_time>51</Timeline_current_time>") == withoutSaveDate(contents) )
+            << saved.constData();
+    }
 }
 
 // A load that fails (here a missing plug-in, as when the user cancels) after it used an auto-save (the user chose to
