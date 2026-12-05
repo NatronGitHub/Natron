@@ -1887,21 +1887,24 @@ escapeString(const QString& str)
             //} else if ( str[i] == QLatin1Char('?') ) { // no trigraphs in Python
             //    ret.append( QLatin1Char('\\') );
             //    ret.append( QLatin1Char('\?') );
+        } else if ( str[i].isHighSurrogate() && ( i + 1 < str.size() ) && str[i + 1].isLowSurrogate() ) {
+            // a character outside the BMP, in two UTF-16 units: as it is (the file is UTF-8), or its code point. A
+            // \u escape of each unit would be a lone surrogate in Python, which loses the character.
+            const uint ucs4 = QChar::surrogateToUcs4(str[i], str[i + 1]);
+            if ( QChar::isPrint(ucs4) ) {
+                ret.append(str[i]);
+                ret.append(str[i + 1]);
+            } else {
+                ret.append( QString::fromUtf8("\\U%1").arg(ucs4, 8, 16, QLatin1Char('0')) );
+            }
+            ++i;
         } else if (str[i].isPrint()) {
             ret.append(str[i]);
         } else {
-#if PY_MAJOR_VERSION >= 3
             // Python 3 strings are unicode
             // QChar::unicode() returns char16_t on Qt6, which arg() has no
             // overload for, and ushort on Qt5, where the cast does nothing.
             ret.append(QString::fromUtf8("\\u%1").arg(ushort(str[i].unicode()), 4, 16, QLatin1Char('0')));
-#else
-            // Python 2: convert to Utf8
-            QByteArray utf8 = QString(str[i]).toUtf8();
-            for (int j = 0; j < utf8.size(); ++i) {
-                ret.append(QString::fromUtf8("\\x%1").arg(utf8[j], 2, 16, QLatin1Char('0')));
-            }
-#endif
         }
         //}
     }
