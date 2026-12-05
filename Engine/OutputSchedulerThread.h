@@ -722,6 +722,7 @@ public:
     /**
      * @brief The user's stop of a playback (K, the stop button): unlike abortRenderingNoRestart(), it also stops a
      * playback that is between the abort for a restart and that restart, and drops the queued playback start.
+     * A playback start that it drops ends with renderFinished(1), as an aborted render does.
      **/
     void stopPlayback();
 

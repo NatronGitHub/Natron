@@ -35,9 +35,13 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -45,6 +49,7 @@
 #include <QElapsedTimer>
 #include <QThread>
 
+#include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
@@ -52,7 +57,9 @@
 #include "Engine/Node.h"
 #include "Engine/OutputEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
 #include "TestUtils.h"
@@ -60,6 +67,75 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// Holds the scheduler thread of an engine in the first renderFinished that it emits (the report of the end of a render,
+// in stopRender()), until release() or the destructor: what the test does meanwhile comes certainly after that report,
+// and before the scheduler thread ends the render (its state is still active, its abort still pending).
+class RenderFinishedHold
+{
+public:
+    explicit RenderFinishedHold(const RenderEnginePtr& engine)
+        : _state( std::make_shared<State>() )
+    {
+        std::shared_ptr<State> state = _state;
+        std::shared_future<void> released = state->release.get_future().share();
+        // a connection without a context object is direct: the slot runs in the thread that emits
+        _connection = QObject::connect( engine.get(), &RenderEngine::renderFinished, [state, released](int) {
+            if (state->calls++ == 0) {
+                state->held = true;
+                released.wait_for( std::chrono::seconds(30) );
+            }
+        } );
+    }
+
+    RenderFinishedHold(const RenderFinishedHold&) = delete;
+    RenderFinishedHold& operator=(const RenderFinishedHold&) = delete;
+
+    ~RenderFinishedHold()
+    {
+        release();
+        QObject::disconnect(_connection);
+    }
+
+    // Processes the events until the scheduler thread is held; false after timeoutMs
+    bool waitUntilHeld(int timeoutMs) const
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while ( !_state->held && (timer.elapsed() < timeoutMs) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+
+        return _state->held;
+    }
+
+    void release()
+    {
+        if (!_state->released) {
+            _state->released = true;
+            _state->release.set_value();
+        }
+    }
+
+    // The number of renderFinished emitted so far
+    int calls() const
+    {
+        return _state->calls;
+    }
+
+private:
+    struct State
+    {
+        std::atomic<int> calls{0};
+        std::atomic<bool> held{false};
+        std::promise<void> release;
+        bool released = false; // main thread only
+    };
+
+    std::shared_ptr<State> _state;
+    QMetaObject::Connection _connection;
+};
+
 // The frames reported by RenderEngine::frameRendered, from several render threads
 struct RenderedFrames
 {
@@ -267,4 +343,88 @@ TEST_F(RenderThreadsTest, RenderAgainAfterAbortRenders)
     }
     EXPECT_GE(nChecked, 3) << "the abort was over before the new render started in most iterations (it was pending in "
                            << nChecked << " of 20)";
+}
+
+// K right after a change restarted a playback (#2435): the change aborts the playback and queues its restart, which
+// renders the change; the aborted playback reports its end (renderFinished) while its restart is still queued, and K
+// (RenderEngine::stopPlayback()) drops that restart. Something must still show the change: stopPlayback() reports the
+// stop with renderFinished, after which the viewer renders the current frame (ViewerTab::onEngineStopped()).
+TEST_F(RenderThreadsTest, StopPlaybackThatDropsAQueuedRestartReportsTheStop)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( _output && output() );
+    RenderEnginePtr engine = output()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    startRender(1, 100000);
+    ASSERT_TRUE( output()->isDoingSequentialRender() );
+    RenderFinishedHold hold(engine);
+
+    // a change during the playback: the playback is aborted, and its restart is queued until that abort is processed
+    engine->abortRenderingAutoRestart();
+    engine->renderFrameRange( false, false, 200001, 300000, 1, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+    ASSERT_TRUE( engine->isSequentialRenderBeingAborted() );
+    // the aborted render reports its end; its restart does not start before that report returns
+    ASSERT_TRUE( hold.waitUntilHeld(30000) ) << "the aborted render did not end";
+
+    // K: the queued restart is dropped
+    engine->stopPlayback();
+    hold.release();
+    ASSERT_TRUE( waitForRenderEnd(30000) );
+    QElapsedTimer timer;
+    timer.start();
+    while ( (hold.calls() < 2) && (timer.elapsed() < 5000) ) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    EXPECT_FALSE( engine->isPlaybackAutoRestartEnabled() );
+    EXPECT_GE( hold.calls(), 2 ) << "stopPlayback() dropped the queued restart without reporting the stop: "
+                                    "a viewer would keep showing the frame from before the change";
+}
+
+// K during a playback (#2435): the playback reports its end (renderFinished) while its scheduler thread is still
+// ending it, and the viewer then renders the current frame at once (ViewerTab::onEngineStopped()). A current-frame
+// render is aborted while its tree root does a sequential render, but not while that sequential render is being
+// aborted: else the render showed nothing, and the viewer kept the frame from before a change made just before K.
+TEST_F(RenderThreadsTest, CurrentFrameRenderDuringAnAbortedSequentialRenderIsNotAborted)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( _output && output() );
+    RenderEnginePtr engine = output()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    // whether a current-frame render of the source, with the output node as its tree root, is aborted now
+    const auto currentFrameRenderAborted = [this]() {
+        // the render args keep a weak reference to it
+        AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true /*canAbort*/, 0);
+        ParallelRenderArgsSetter renderArgs( 1., ViewIdx(0),
+                                             true, // isRenderUserInteraction
+                                             false, // isSequential
+                                             abortInfo,
+                                             _output, // tree root
+                                             0, // texture index
+                                             _output->getApp()->getTimeLine().get(),
+                                             NodePtr(), // rotoPaint node
+                                             false, // isAnalysis
+                                             false, // isDraft
+                                             RenderStatsPtr() );
+
+        return _source->getEffectInstance()->aborted();
+    };
+    EXPECT_FALSE( currentFrameRenderAborted() ) << "no sequential render";
+    startRender(1, 100000);
+    ASSERT_TRUE( output()->isDoingSequentialRender() );
+    EXPECT_TRUE( currentFrameRenderAborted() ) << "during the sequential render";
+
+    RenderFinishedHold hold(engine);
+    // K
+    engine->stopPlayback();
+    ASSERT_TRUE( hold.waitUntilHeld(30000) ) << "the aborted render did not end";
+    ASSERT_TRUE( output()->isDoingSequentialRender() ) << "the scheduler thread is held before it ends the render";
+    EXPECT_FALSE( currentFrameRenderAborted() ) << "the current-frame render was aborted for the sequential render being "
+                                                   "aborted";
+    hold.release();
+    ASSERT_TRUE( waitForRenderEnd(30000) );
 }

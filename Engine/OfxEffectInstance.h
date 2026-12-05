@@ -355,6 +355,9 @@ private:
 
     void tryInitializeOverlayInteracts();
 
+    // Within an overlay interact action: the redraw that its parameter changes asked for
+    void redrawOverlayInteractIfNeeded();
+
     void destroyInteracts();
 
     // The error message of an action that returned kOfxStatUnlicensed (#1142).

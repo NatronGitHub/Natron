@@ -52,6 +52,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Knob.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OverlaySupport.h"
@@ -63,6 +64,8 @@
 
 // Tests/OfxTestPlugin/NatronTestPluginOverlayInput.cpp
 #define kNatronTestPluginOverlayInput "net.natron.test.OverlayInput"
+// Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp: its overlay traps E, which adds 1 to its parameter x
+#define kNatronTestPluginOverlayDrag "net.natron.test.OverlayDrag"
 
 NATRON_NAMESPACE_USING
 
@@ -219,6 +222,97 @@ TEST(OfxOverlayInput, ViewerOverlay)
     EXPECT_EQ( keyUpA + 1, counter("keyUp.string.a") );
     EXPECT_EQ( keyDownE + 1, counter("keyDown.string.\xc3\xa9") );
     EXPECT_EQ( keyDownNone + 1, counter("keyDown.string.") );
+
+    effect->setCurrentViewportForOverlays_public(NULL);
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// An overlay redraw that parameter changes asked for (here a parameter change during a playback, of a node whose
+// settings panel is open), done at the end of the next interact action, does not make that action trap the event:
+// the viewer handles the events that the interact does not trap (kOfxStatReplyDefault, as this one), e.g. K, which
+// stops the playback (#2435). With the status of the redraw, kOfxStatOK, the viewer ignored the key.
+TEST(OfxOverlayInput, PendingRedrawDoesNotTrapTheEvent)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayInput) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayInput);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayInput, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    ASSERT_TRUE( effect->hasOverlay() );
+    MockViewport viewport;
+    effect->setCurrentViewportForOverlays_public(&viewport);
+
+    const QString k = QString::fromUtf8("k");
+    for (int pending = 0; pending < 2; ++pending) {
+        SCOPED_TRACE(pending ? "an overlay redraw pending" : "no overlay redraw pending");
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        // the redraw was done
+        EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyRepeat_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyUp_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenDown_public( kTime, RenderScale(), ViewIdx(0), QPointF(10., 20.), QPointF(0., 0.), 1., 0., ePenTypeLMB, KeyboardModifiers() ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenMotion_public( kTime, RenderScale(), ViewIdx(0), QPointF(11., 20.), QPointF(0., 0.), 1., 0., KeyboardModifiers() ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenUp_public( kTime, RenderScale(), ViewIdx(0), QPointF(11., 20.), QPointF(0., 0.), 0., 0., KeyboardModifiers() ) );
+        EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() );
+    }
+
+    effect->setCurrentViewportForOverlays_public(NULL);
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The other direction: an event that the interact traps stays trapped with an overlay redraw pending (#2435). Here
+// the trapped E changes a parameter, which itself asks for the redraw done at the end of the action.
+TEST(OfxOverlayInput, PendingRedrawKeepsATrappedEvent)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayDrag) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayDrag);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayDrag, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    ASSERT_TRUE( effect->hasOverlay() );
+    KnobDoublePtr x = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("x") );
+    ASSERT_TRUE( bool(x) );
+    MockViewport viewport;
+    effect->setCurrentViewportForOverlays_public(&viewport);
+
+    const double x0 = x->getValue();
+    effect->incrementRedrawNeededCounter();
+    EXPECT_TRUE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_e, KeyboardModifiers(), QString::fromUtf8("e") ) );
+    EXPECT_EQ( x0 + 1., x->getValue() );
+    EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() ) << "the redraw was done";
+    // a key it does not trap, just after the change of x
+    effect->incrementRedrawNeededCounter();
+    EXPECT_FALSE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), QString::fromUtf8("k") ) );
 
     effect->setCurrentViewportForOverlays_public(NULL);
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
