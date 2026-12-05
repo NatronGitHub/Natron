@@ -537,9 +537,9 @@ TEST(ReadWriteDecoderChoice, EncoderDefaultsAreKept)
 
 // The parameters of a Read node and its decoder, in a saved project: a Python project's Read reads its file again
 // once the script has run, and its decoder set its parameters for the file, where the .ntp loader restores the saved
-// ones after the decoder is created (#2010, #2006): the enabled state that an older Natron saved (Time Offset, Proxy
-// Scale of a still image), a frame rate and a premultiplication that are not the file's, a label with a font. The
-// Python project gives the values that the .ntp gives.
+// ones after the decoder is created (#2010, #2006): a frame rate and a premultiplication that are not the file's, a
+// label with a font. The Python project gives the values that the .ntp gives. The enabled state that an older Natron
+// saved (Time Offset, Proxy Scale of a still image) is not kept: it is the one that the decoder sets (#2408).
 TEST(ReadWriteDecoderChoice, ReadParametersAreKeptAfterTheFileIsRead)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
@@ -600,7 +600,7 @@ TEST(ReadWriteDecoderChoice, ReadParametersAreKeptAfterTheFileIsRead)
         for (const char* name : { "timeOffset", "customProxyScale" }) {
             KnobIPtr knob = still->getKnobByName(name);
             ASSERT_TRUE(knob) << name;
-            EXPECT_TRUE( knob->isEnabled(0) ) << name;
+            EXPECT_FALSE( knob->isEnabled(0) ) << name; // for a still image, as the decoder sets it
         }
         frameRate = std::dynamic_pointer_cast<KnobDouble>( movie->getKnobByName("frameRate") );
         premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("outputPremult") );

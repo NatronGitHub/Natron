@@ -1166,9 +1166,9 @@ Node::loadKnobs(const NodeSerialization & serialization,
 
     // The knobs of the decoder (encoder) of a Read (Write) node are knobs of the node too
     // (OfxImageEffectInstance::newParam()). The decoder loaded them before its create instance action, where the
-    // plug-in may change their values, which OpenFX allows (e.g. to update a value saved by an older version): loading
-    // them again would undo these changes, and the plug-in would not know (#2407). Their saved hidden and enabled
-    // states are restored again, as before (#2006).
+    // plug-in may change their values and their hidden and enabled states, which OpenFX allows (e.g. to update a value
+    // saved by an older version, or to hide a parameter for the file): loading them again would undo these changes,
+    // and the plug-in would not know (#2407, #2408).
     std::unordered_set<const KnobI*> loadedKnobs;
     if (loadedEmbeddedNode) {
         for (const KnobIPtr& knob : loadedEmbeddedNode->getKnobs()) {
@@ -1179,8 +1179,6 @@ Node::loadKnobs(const NodeSerialization & serialization,
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
         if ( loadedKnobs.count( nodeKnobs[j].get() ) ) {
-            loadKnob( nodeKnobs[j], serialization.getKnobsValues(), serialization.getPluginMajorVersion(),
-                      serialization.getPluginMinorVersion(), true /*stateOnly*/ );
             continue;
         }
         loadKnob(nodeKnobs[j], serialization, updateKnobGui);
@@ -1252,15 +1250,14 @@ void
 Node::loadKnob(const KnobIPtr & knob,
                const std::list<KnobSerializationPtr>& knobsValues,
                int pluginMajorVersion,
-               int pluginMinorVersion,
-               bool stateOnly)
+               int pluginMinorVersion)
 {
 
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
-    if (isChoice && !stateOnly) {
+    if (isChoice) {
 
         if (projectInfos.vMajor == 2 && projectInfos.vMinor < 3) {
             // Before Natron 2.2.3, all dynamic choice parameters for multiplane had a string parameter.
@@ -1323,17 +1320,6 @@ Node::loadKnob(const KnobIPtr & knob,
         // 2.5 or older may have it hidden by mistake (#1312).
         const bool keepSecret = _imp->effect->isWriter() && (knob->getName() == kWriteOIIOParamViewsSelector);
         const bool wasSecret = knob->getIsSecret();
-
-        if (stateOnly) {
-            // the states that the full load below restores, for every type of knob (for a Choice in
-            // KnobChoice::choiceRestoration() and KnobChoice::restoreIndices())
-            knob->restoreSecretAndEnabled(*serializedKnob);
-            if (keepSecret) {
-                knob->setSecret(wasSecret);
-            }
-            loaded = true;
-            break;
-        }
 
         // The default of a StrChoice param is an option index: the options may have changed since the project
         // was saved, so it stays the plug-in's default.
@@ -1403,7 +1389,7 @@ Node::loadKnob(const KnobIPtr & knob,
     }
 
     // A Choice that replaced a Boolean, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
-    const char* replacedBoolean = (isChoice && !loaded && !stateOnly) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
+    const char* replacedBoolean = (isChoice && !loaded) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
     if (replacedBoolean) {
         for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
             KnobIPtr serializedKnob = (*it)->getKnob();
