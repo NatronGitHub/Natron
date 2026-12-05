@@ -780,6 +780,8 @@ public:
     std::string getPyPlugLabel() const;
     std::string getPyPlugDescription() const;
     void getPyPlugGrouping(std::list<std::string>* grouping) const;
+    // the grouping as the PyPlug scripts and the project files write it: "Other/My Tools"
+    std::string getPyPlugGroupingString() const;
     std::string getPyPlugIconFilePath() const;
     int getPyPlugMajorVersion() const;
 

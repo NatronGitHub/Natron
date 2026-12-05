@@ -62,6 +62,7 @@ Functions
 - def :meth:`setSize<NatronEngine.Effect.setSize>` (w, h)
 - def :meth:`setSubGraphEditable<NatronEngine.Effect.setSubGraphEditable>` (editable)
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
+- def :meth:`setConvertedPyPlugInfo<NatronEngine.Effect.setConvertedPyPlugInfo>` (pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
 
 .. _Effectdetails:
 
@@ -681,5 +682,22 @@ unlock it.
 
 Given the string list *pages* try to find the corresponding pages by their-script name
 and order them in the given order.
+
+
+.. method:: Effect.setConvertedPyPlugInfo(pluginID, version[, label=""[, grouping=""[, description=""[, iconFilePath=""]]]])
+
+    :param pluginID: :class:`str`
+    :param version: :class:`int`
+    :param label: :class:`str`
+    :param grouping: :class:`str`
+    :param description: :class:`str`
+    :param iconFilePath: :class:`str`
+
+For a Group that was converted from a PyPlug (its *Convert to Group* button): the ID, version, label,
+grouping (e.g. "Other/My Tools"), description and icon of that PyPlug, which *Export as PyPlug*
+proposes. A project saved as a Python script calls it for such a Group, as a ``.ntp`` project
+keeps them, and so does a PyPlug written by *Export as PyPlug* for such a Group inside it. The Group
+stays a Group. Raises a ValueError if this node is not a Group, or is a PyPlug that was not
+converted to a Group.
 
 

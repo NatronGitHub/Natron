@@ -3519,6 +3519,15 @@ exportGroupInternal(int indentLevel,
                 exportPyPlugNodesKnobValues(indentLevel, pyPlug, nodeNameInScript, ts);
             }
         } else {
+            // a Group converted from a PyPlug: the PyPlug it was, as the .ntp saves it (NodeSerialization)
+            const std::string pyPlugID = (*it)->isEffectGroup() ? (*it)->getPyPlugID() : std::string();
+            if ( !pyPlugID.empty() ) {
+                const std::string groupingStr = (*it)->getPyPlugGroupingString();
+                WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("lastNode.setConvertedPyPlugInfo(") + ESC(pyPlugID) + QString::fromUtf8(", ") +
+                                                         NUM_INT( (*it)->getPyPlugMajorVersion() ) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugLabel() ) +
+                                                         QString::fromUtf8(", ") + ESC(groupingStr) + QString::fromUtf8(", ") + ESC( (*it)->getPyPlugDescription() ) +
+                                                         QString::fromUtf8(", ") + ESC( (*it)->getPyPlugIconFilePath() ) + QLatin1Char(')') );
+            }
             exportAllNodeKnobs(indentLevel, *it, ts);
         }
         WRITE_INDENT(indentLevel); WRITE_STRING("del lastNode");
