@@ -518,6 +518,29 @@ RotoDrawableItem::findPreviousInHierarchy()
     return findPreviousOfItemInLayer(layer.get(), this);
 }
 
+// Copies the Clone time offset of a Clone or Reveal stroke to its TimeOffset node (the Relative mode: the stroke clones
+// the frame at that offset from the current one) and to its FrameHold node (Absolute: the frame number). TimeOffset
+// shows frame t - offset of its input ("frame f from the input will be at f + offset"), hence the minus sign; its
+// offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416).
+static void
+copyCloneTimeOffset(KnobInt& timeOffset,
+                    Node& timeOffsetNode,
+                    Node& frameHoldNode)
+{
+    const int value = timeOffset.getValue();
+    KnobIPtr offset = timeOffsetNode.getKnobByName(kTimeOffsetParamOffset);
+
+    if ( KnobDouble* isDouble = dynamic_cast<KnobDouble*>( offset.get() ) ) {
+        isDouble->setValue(-value);
+    } else if ( KnobInt* isInt = dynamic_cast<KnobInt*>( offset.get() ) ) {
+        isInt->setValue(-value);
+    }
+    KnobInt* firstFrame = dynamic_cast<KnobInt*>( frameHoldNode.getKnobByName(kFrameHoldParamFirstFrame).get() );
+    if (firstFrame) {
+        firstFrame->clone(&timeOffset);
+    }
+}
+
 void
 RotoDrawableItem::onRotoKnobChanged(ViewSpec /*view*/,
                                     int /*dimension*/,
@@ -608,19 +631,7 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
             break;
         }
     } else if ( (knob == _imp->timeOffset) && _imp->timeOffsetNode ) {
-        int offsetMode_i = _imp->timeOffsetMode->getValue();
-        KnobIPtr offsetKnob;
-
-        if (offsetMode_i == 0) {
-            offsetKnob = _imp->timeOffsetNode->getKnobByName(kTimeOffsetParamOffset);
-        } else {
-            offsetKnob = _imp->frameHoldNode->getKnobByName(kFrameHoldParamFirstFrame);
-        }
-        KnobInt* offset = dynamic_cast<KnobInt*>( offsetKnob.get() );
-        if (offset) {
-            double value = _imp->timeOffset->getValue();
-            offset->setValue(value);
-        }
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if ( (knob == _imp->timeOffsetMode) && _imp->timeOffsetNode ) {
         refreshNodesConnections();
     }
@@ -1063,18 +1074,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         }
         copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
 
-        int offsetMode_i = _imp->timeOffsetMode->getValue();
-        KnobIPtr offsetKnob;
-
-        if (offsetMode_i == 0) {
-            offsetKnob = _imp->timeOffsetNode->getKnobByName(kTimeOffsetParamOffset);
-        } else {
-            offsetKnob = _imp->frameHoldNode->getKnobByName(kFrameHoldParamFirstFrame);
-        }
-        KnobInt* offset = dynamic_cast<KnobInt*>( offsetKnob.get() );
-        if (offset) {
-            offset->clone( _imp->timeOffset.get() );
-        }
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if (type == eRotoStrokeTypeBlur) {
         KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
         KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
