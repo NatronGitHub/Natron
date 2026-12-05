@@ -381,9 +381,17 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    canvas coordinates (*x*, *y*) (the coordinates of the image and of the overlays); the node graph
    of the project (``"nodeGraph"``, its object name, or ``"NodeGraph"``), or another node graph by its
    object name, at the node graph coordinates (*x*, *y*) (as returned by
-   :func:`Effect.getPosition()<NatronEngine.Effect.getPosition>`); or any other widget by its object
-   name, at its widget coordinates. *type* is
-   ``"press"``, ``"move"`` or ``"release"``; *button* is ``"left"``, ``"middle"``, ``"right"`` or
+   :func:`Effect.getPosition()<NatronEngine.Effect.getPosition>`); the curves of the Curve Editor
+   (``"curveEditor"``, its tab script name, or ``"CurveEditorCurves"``), at the curve coordinates (*x* a
+   time, *y* a value); the keyframes of the Dope Sheet (``"dopeSheetEditor"`` or ``"DopeSheetView"``) and a
+   timeline of the first viewer (``"TimeLine"``, the first widget of that name; with several viewers, find the
+   others' with PySide), at the time *x* and the widget *y* (for the Dope Sheet, the *y* of a
+   row is given by :func:`getTreeItemPosition`); a tree (e.g. ``"CurveEditorTree"``,
+   ``"DopeSheetHierarchy"``), at the coordinates of its items (see :func:`getTreeItemPosition`); or any
+   other widget by its object name, at its widget coordinates (also a widget of the Curve Editor, the Dope Sheet
+   or a timeline that has another object name). *type* is
+   ``"press"``, ``"doubleclick"`` (the second press of a double click: Qt sends a press, a release, a
+   double click and a release), ``"move"`` or ``"release"``; *button* is ``"left"``, ``"middle"``, ``"right"`` or
    ``"none"``; *modifiers* is a ``+``-separated list of ``Shift``, ``Ctrl``, ``Alt`` and ``Meta``
    (``Ctrl`` is the Command key on macOS, as in Natron's shortcuts). A move has the buttons pressed by
    the previous press events. The widget gets *Enter* and *Leave* events as the pointer moves from a
@@ -496,6 +504,49 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
 
    Clear the list returned by :func:`getMessageLog`.
 
+.. function:: getWidgetPosition(target, x, y)
+
+   Return ``(wx, wy, width, height)``: the position in the *target* widget of the target coordinates
+   (*x*, *y*) (see :func:`penEvent`), e.g. a keyframe of the Curve Editor, and the size of the widget, so
+   that a test can check that something is shown: it is in the widget if ``0 <= wx < width`` and
+   ``0 <= wy < height``.
+
+.. function:: getTreeItemPosition(tree, path)
+
+   Return the centre ``(x, y)`` of the visible item at *path* (the item texts separated by ``/``, e.g.
+   ``"Transform1/Translate/x"``) of the tree with that object name, in the coordinates that
+   :func:`penEvent` takes for the tree. Its parents are expanded and it is scrolled into view, as the user
+   does before clicking it. Raise ``ValueError`` if there is no such visible item. The rows of the Dope
+   Sheet are the items of ``"DopeSheetHierarchy"``: the *y* of an item is also the *y* of its row of
+   keyframes.
+
+.. function:: getCurveEditorSelection()
+
+   Return the selected keyframes of the Curve Editor, as a list of dictionaries with the keys ``curve``
+   (the name of the curve, e.g. ``"Translate.x"``), ``time``, ``value``, ``leftTangent`` and
+   ``rightTangent`` (the curve coordinates of the handles of its derivatives, which a test can drag).
+
+.. function:: getTimelineCachedFrames(viewer='Viewer1')
+
+   Return the frames drawn as cached (in RAM or on disk) on the timeline of the viewer, in increasing
+   order.
+
+.. function:: getDopeSheetClip(node)
+
+   Return ``(start, end)``, the times of the left and right edges of the clip that the Dope Sheet draws for the
+   node (a Read node, a time node such as TimeOffset, FrameRange or Retime, or a group; *node*: its fully
+   qualified name), or ``None`` if it draws none. *end* is one frame after the last frame shown: the clip of a
+   Read node of frames 1 to 10 is ``(1, 11)``.
+
+.. function:: getUndoStack(target)
+
+   Return the undo stack of a node's settings panel (*target*: the :class:`Effect<NatronEngine.Effect>`
+   or its fully qualified name), which holds its parameter and overlay edits, or of a panel (*target*:
+   ``"nodeGraph"`` (or ``"NodeGraph"``), ``"curveEditor"`` or ``"dopeSheetEditor"``), as a dictionary:
+   ``{"index": 2, "commands": ["Drag point", "Set p1"]}``, the texts of its commands, oldest first, and the
+   number of them that can be undone. :meth:`App.undo()<NatronEngine.App.undo>` and the undo groups use
+   the stack of the node graph.
+
 .. function:: requireInteractive(reason='needs the real focus or mouse')
 
    Skip the test (exit status 77) unless the environment variable ``NATRON_TEST_INTERACTIVE`` is ``1``.
@@ -546,3 +597,20 @@ state, the project and the displayed pixels (``Tests/gui``):
 Not covered yet: the Return key (it swaps A and B only while the viewer has the keyboard focus, which synthetic
 events don't give), the layer menu, Full frame; the Roto feather, the Ctrl and Shift modifiers of the ellipse and
 rectangle tools, shape keyframes; the RotoPaint clone brush.
+
+Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The functional tests of the animation panels, in ``Tests/gui/``, and what they drive (the suite grows panel by
+panel; the ``*_regressions.py`` files hold the regression tests of fixed bugs, one check per bug):
+
+- Curve Editor: ``test_curve_editor_keys.py`` (rows, Frame All, selecting, moving, scaling, deleting and adding
+  keyframes), ``test_curve_editor_interpolation.py`` (the interpolation keys and menu, the derivatives),
+  ``test_curve_editor_curves.py`` (the shown curves, copy and paste, expressions as curves and the expression
+  field), ``test_curve_editor_predefined.py`` (Negate, Reverse, Loop); ``test_curve_editor_regressions.py``.
+- Dope Sheet: ``test_dope_sheet_keys.py`` (rows, moving, scaling, deleting, copying and adding keyframes, the
+  interpolation keys), ``test_dope_sheet_clips.py`` (the clips of Read, TimeOffset, FrameRange and Retime nodes),
+  ``test_dope_sheet_sync.py`` (with the Curve Editor and the timeline); ``test_dope_sheet_regressions.py``.
+- Timeline: ``test_timeline.py`` (the current frame, the playback range and its in and out points, the
+  cached-frames line).
+- The undo stacks of the panels: ``test_undo_stack.py``.

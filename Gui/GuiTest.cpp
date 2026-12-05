@@ -59,6 +59,8 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QTextEdit>
+#include <QTreeWidget>
+#include <QUndoStack>
 #include <QWheelEvent>
 
 #include "Global/Enums.h"
@@ -67,12 +69,20 @@
 #include "Engine/AppManager.h"
 #include "Engine/Node.h"
 #include "Engine/ViewerInstance.h"
+#include "Engine/Project.h"
 
+#include "Gui/CurveEditor.h"
+#include "Gui/CurveEditorUndoRedo.h"
+#include "Gui/CurveGui.h"
+#include "Gui/CurveWidget.h"
+#include "Gui/DopeSheetEditor.h"
+#include "Gui/DopeSheetView.h"
 #include "Gui/Edge.h"
 #include "Gui/Gui.h"
 #include "Gui/GuiAppInstance.h"
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
+#include "Gui/TimeLineGui.h"
 #include "Gui/QtEnumConvert.h"
 #include "Gui/ViewerGL.h"
 #include "Gui/ViewerTab.h"
@@ -542,8 +552,11 @@ lookupWidget(const char* name)
     return found;
 }
 
+QWidget* lookupAnimationPanelWidget(const std::string& name);
+
 // The target of an event: a viewer (by node name), the node graph of the project ("NodeGraph" or its
-// objectName "nodeGraph"), or any widget by its objectName (e.g. a node settings panel or a node
+// objectName "nodeGraph"), the curve view of the Curve Editor ("curveEditor") or the keyframe view of the
+// Dope Sheet ("dopeSheetEditor"), or any widget by its objectName (e.g. a node settings panel or a node
 // group's graph). Sets a Python exception and returns NULL if there is none.
 QWidget*
 findTarget(const char* name)
@@ -562,6 +575,10 @@ findTarget(const char* name)
     ViewerGL* gl = lookupViewer(name);
     if (gl) {
         return gl;
+    }
+    QWidget* panelWidget = lookupAnimationPanelWidget(n);
+    if (panelWidget) {
+        return panelWidget;
     }
     QWidget* w = lookupWidget(name);
     if (!w) {
@@ -688,6 +705,376 @@ py_getTimelineKeyframes(PyObject* /*self*/,
 }
 // ----- end of the timeline keyframe marks -----
 
+// ----------------------------------------------------------------- Curve Editor, Dope Sheet, timeline
+
+QWidget* penEventWidget(const char* targetName, double x, double y, QPointF* pos, QWidget** target);
+
+// The widget of an animation panel by the tab script name of the panel: "curveEditor" is the curve view of
+// the Curve Editor, "dopeSheetEditor" the keyframe view of the Dope Sheet, or NULL
+QWidget*
+lookupAnimationPanelWidget(const std::string& name)
+{
+    Gui* gui = getGui();
+
+    if (!gui) {
+        return 0;
+    }
+    if ( (name == kCurveEditorObjectName) && gui->getCurveEditor() ) {
+        return gui->getCurveEditor()->getCurveWidget();
+    }
+    if ( (name == kDopeSheetEditorObjectName) && gui->getDopeSheetEditor() ) {
+        return gui->getDopeSheetEditor()->findChild<DopeSheetView*>();
+    }
+
+    return 0;
+}
+
+// Whether a pen event target name is one of the documented names of the curves of the Curve Editor, the
+// keyframes of the Dope Sheet or a timeline (see penEvent()), which take their own coordinates. The same
+// widget found by another object name (e.g. one that a test gave it) takes widget coordinates, as any widget.
+bool
+isAnimationTargetName(const std::string& name)
+{
+    return (name == kCurveEditorObjectName) || (name == "CurveEditorCurves") ||
+           (name == kDopeSheetEditorObjectName) || (name == "DopeSheetView") || (name == "TimeLine");
+}
+
+// The position in the widget that gets the mouse events of the target coordinates (x, y) of an animation
+// widget: the curve coordinates (time, value) for a curve view, the time and the widget y for the Dope
+// Sheet view and the timeline (when targetName is one of their names, see isAnimationTargetName()), the
+// coordinates in the viewport for a tree or a list (QAbstractItemView). Returns that widget, or NULL if w is
+// none of these.
+QWidget*
+animationPenEventWidget(QWidget* w,
+                        const std::string& targetName,
+                        double x,
+                        double y,
+                        QPointF* pos)
+{
+    QAbstractItemView* view = qobject_cast<QAbstractItemView*>(w);
+    if (view) {
+        *pos = QPointF(x, y);
+
+        return view->viewport();
+    }
+    if ( !isAnimationTargetName(targetName) ) {
+        return 0;
+    }
+    CurveWidget* curves = qobject_cast<CurveWidget*>(w);
+
+    if (curves) {
+        double wx = x, wy = y;
+        curves->toWidgetCoordinates(&wx, &wy);
+        *pos = QPointF(wx, wy);
+
+        return curves;
+    }
+    DopeSheetView* dopeSheet = qobject_cast<DopeSheetView*>(w);
+    if (dopeSheet) {
+        double wx = x, wy = 0.;
+        dopeSheet->toWidgetCoordinates(&wx, &wy);
+        *pos = QPointF(wx, y);
+
+        return dopeSheet;
+    }
+    TimeLineGui* timeline = qobject_cast<TimeLineGui*>(w);
+    if (timeline) {
+        *pos = QPointF(timeline->toWidget(x), y);
+
+        return timeline;
+    }
+
+    return 0;
+}
+
+// The item of a tree at that path of item texts ("Transform1/translate/x"), or NULL
+QTreeWidgetItem*
+findTreeItem(QTreeWidget* tree,
+             const QString& path)
+{
+    const QStringList parts = path.split( QLatin1Char('/') );
+    QTreeWidgetItem* item = 0;
+
+    for (const QString& part : parts) {
+        const int n = item ? item->childCount() : tree->topLevelItemCount();
+        QTreeWidgetItem* found = 0;
+        for (int i = 0; i < n && !found; ++i) {
+            QTreeWidgetItem* child = item ? item->child(i) : tree->topLevelItem(i);
+            if ( !child->isHidden() && (child->text(0) == part) ) {
+                found = child;
+            }
+        }
+        if (!found) {
+            return 0;
+        }
+        item = found;
+    }
+
+    return item;
+}
+
+PyObject*
+py_getTreeItemPosition(PyObject* /*self*/,
+                       PyObject* args)
+{
+    const char* targetName = 0;
+    const char* path = 0;
+
+    if ( !PyArg_ParseTuple(args, "ss", &targetName, &path) ) {
+        return 0;
+    }
+    QWidget* w = findTarget(targetName);
+    if (!w) {
+        return 0;
+    }
+    QTreeWidget* tree = qobject_cast<QTreeWidget*>(w);
+    if (!tree) {
+        PyErr_Format(PyExc_ValueError, "%s is not a tree", targetName);
+
+        return 0;
+    }
+    QTreeWidgetItem* item = findTreeItem( tree, QString::fromUtf8(path) );
+    if (!item) {
+        PyErr_Format(PyExc_ValueError, "no visible item %s in %s", path, targetName);
+
+        return 0;
+    }
+    // as the user scrolls to the item: its parents are expanded and it is in the viewport
+    for (QTreeWidgetItem* p = item->parent(); p; p = p->parent()) {
+        p->setExpanded(true);
+    }
+    tree->scrollToItem(item);
+    const QRect r = tree->visualItemRect(item);
+
+    return Py_BuildValue( "(dd)", (double)r.center().x(), (double)r.center().y() );
+}
+
+// The undo stack of a node's settings panel (the node, an Effect or its fully qualified name) or of a panel
+// (its tab script name: "nodeGraph", "curveEditor", "dopeSheetEditor"). Sets a Python exception and returns
+// NULL if there is none.
+QUndoStack*
+findUndoStack(PyObject* target)
+{
+    Gui* gui = getGui();
+
+    if (!gui) {
+        PyErr_SetString(PyExc_RuntimeError, "no GUI");
+
+        return 0;
+    }
+    std::string name;
+    if ( PyUnicode_Check(target) ) {
+        name = utf8(target);
+    } else {
+        // an Effect: its script name, prefixed by the names of the groups that contain it ("Group1.Blur1")
+        PyObject* obj = target;
+        Py_INCREF(obj);
+        while ( obj && PyObject_HasAttrString(obj, "getScriptName") ) {
+            PyObject* r = PyObject_CallMethod(obj, "getScriptName", 0);
+            if ( !r || !PyUnicode_Check(r) ) {
+                Py_XDECREF(r);
+                break;
+            }
+            name = name.empty() ? utf8(r) : utf8(r) + "." + name;
+            Py_DECREF(r);
+            PyObject* group = PyObject_HasAttrString(obj, "getContainerGroup") ? PyObject_CallMethod(obj, "getContainerGroup", 0) : 0;
+            Py_DECREF(obj);
+            obj = group; // the App (top level) has no script name
+        }
+        Py_XDECREF(obj);
+        PyErr_Clear();
+        if ( name.empty() ) {
+            PyErr_SetString(PyExc_TypeError, "getUndoStack(): the target is a node (an Effect or its name) or a panel name");
+
+            return 0;
+        }
+    }
+    PanelWidget* panel = 0;
+    if ( (name == kNodeGraphObjectName) || (name == "NodeGraph") ) {
+        panel = gui->getNodeGraph();
+    } else if (name == kCurveEditorObjectName) {
+        panel = gui->getCurveEditor();
+    } else if (name == kDopeSheetEditorObjectName) {
+        panel = gui->getDopeSheetEditor();
+    }
+    if (panel) {
+        return panel->getUndoStack();
+    }
+    NodePtr node = gui->getApp()->getProject()->getNodeByFullySpecifiedName(name);
+    NodeGuiPtr nodeGui = node ? std::dynamic_pointer_cast<NodeGui>( node->getNodeGui() ) : NodeGuiPtr();
+    QUndoStackPtr stack = nodeGui ? nodeGui->getUndoStack() : QUndoStackPtr();
+    if (!stack) {
+        PyErr_Format(PyExc_ValueError, "no node or panel named %s", name.c_str());
+
+        return 0;
+    }
+
+    return stack.get();
+}
+
+PyObject*
+py_getUndoStack(PyObject* /*self*/,
+                PyObject* args)
+{
+    PyObject* target = 0;
+
+    if ( !PyArg_ParseTuple(args, "O", &target) ) {
+        return 0;
+    }
+    QUndoStack* stack = findUndoStack(target);
+    if (!stack) {
+        return 0;
+    }
+    PyObject* commands = PyList_New(0);
+    if (!commands) {
+        return 0;
+    }
+    for (int i = 0; i < stack->count(); ++i) {
+        PyObject* text = PyUnicode_FromString( stack->text(i).toStdString().c_str() );
+        if ( !text || (PyList_Append(commands, text) < 0) ) {
+            Py_XDECREF(text);
+            Py_DECREF(commands);
+
+            return 0;
+        }
+        Py_DECREF(text);
+    }
+    PyObject* ret = Py_BuildValue( "{s:i,s:O}", "index", stack->index(), "commands", commands );
+    Py_DECREF(commands);
+
+    return ret;
+}
+
+PyObject*
+py_getWidgetPosition(PyObject* /*self*/,
+                     PyObject* args)
+{
+    const char* targetName = 0;
+    double x = 0., y = 0.;
+
+    if ( !PyArg_ParseTuple(args, "sdd", &targetName, &x, &y) ) {
+        return 0;
+    }
+    QPointF pos;
+    QWidget* target = 0;
+    QWidget* w = penEventWidget(targetName, x, y, &pos, &target);
+    if (!w) {
+        return 0;
+    }
+    const QPointF inTarget = target->mapFromGlobal( w->mapToGlobal( pos.toPoint() ) );
+
+    return Py_BuildValue( "(ddii)", inTarget.x(), inTarget.y(), target->width(), target->height() );
+}
+
+PyObject*
+py_getTimelineCachedFrames(PyObject* /*self*/,
+                           PyObject* args)
+{
+    const char* viewerName = "Viewer1";
+
+    if ( !PyArg_ParseTuple(args, "|s", &viewerName) ) {
+        return 0;
+    }
+    ViewerGL* gl = findViewer(viewerName);
+    if (!gl) {
+        return 0;
+    }
+    TimeLineGui* timeline = gl->getViewerTab()->findChild<TimeLineGui*>();
+    if (!timeline) {
+        PyErr_Format(PyExc_ValueError, "the viewer %s has no timeline", viewerName);
+
+        return 0;
+    }
+    const std::list<SequenceTime> frames = timeline->getCachedFrames();
+    PyObject* list = PyList_New(0);
+    if (!list) {
+        return 0;
+    }
+    for (std::list<SequenceTime>::const_iterator it = frames.begin(); it != frames.end(); ++it) {
+        PyObject* f = PyLong_FromLong(*it);
+        if ( !f || (PyList_Append(list, f) < 0) ) {
+            Py_XDECREF(f);
+            Py_DECREF(list);
+
+            return 0;
+        }
+        Py_DECREF(f);
+    }
+
+    return list;
+}
+
+PyObject*
+py_getCurveEditorSelection(PyObject* /*self*/,
+                           PyObject* /*args*/)
+{
+    Gui* gui = getGui();
+    CurveWidget* curves = ( gui && gui->getCurveEditor() ) ? gui->getCurveEditor()->getCurveWidget() : 0;
+
+    if (!curves) {
+        PyErr_SetString(PyExc_RuntimeError, "no Curve Editor");
+
+        return 0;
+    }
+    PyObject* list = PyList_New(0);
+    if (!list) {
+        return 0;
+    }
+    const SelectedKeys& keys = curves->getSelectedKeyFrames();
+    for (SelectedKeys::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        for (std::list<KeyPtr>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
+            const SelectedKey& key = **k;
+            PyObject* d = Py_BuildValue( "{s:s,s:d,s:d,s:(dd),s:(dd)}",
+                                         "curve", it->first->getName().toStdString().c_str(),
+                                         "time", key.key.getTime(),
+                                         "value", it->first->getKeyFrameDisplayValue(key.key),
+                                         "leftTangent", key.leftTan.first, key.leftTan.second,
+                                         "rightTangent", key.rightTan.first, key.rightTan.second );
+            if ( !d || (PyList_Append(list, d) < 0) ) {
+                Py_XDECREF(d);
+                Py_DECREF(list);
+
+                return 0;
+            }
+            Py_DECREF(d);
+        }
+    }
+
+    return list;
+}
+
+PyObject*
+py_getDopeSheetClip(PyObject* /*self*/,
+                    PyObject* args)
+{
+    const char* nodeName = 0;
+
+    if ( !PyArg_ParseTuple(args, "s", &nodeName) ) {
+        return 0;
+    }
+    Gui* gui = getGui();
+    DopeSheetView* view = gui && gui->getDopeSheetEditor() ? gui->getDopeSheetEditor()->findChild<DopeSheetView*>() : 0;
+    if (!view) {
+        PyErr_SetString(PyExc_RuntimeError, "no Dope Sheet");
+
+        return 0;
+    }
+    NodePtr node = gui->getApp()->getProject()->getNodeByFullySpecifiedName(nodeName);
+    if (!node) {
+        PyErr_Format(PyExc_ValueError, "no node named %s", nodeName);
+
+        return 0;
+    }
+    double first, last;
+    if ( !view->getClipRange(node, &first, &last) ) {
+        Py_RETURN_NONE;
+    }
+
+    return Py_BuildValue("(dd)", first, last);
+}
+
+// ----------------------------------------------------------------- end of Curve Editor, Dope Sheet, timeline
+
 // The widget that receives the mouse events of a pen event target (see findTarget()), and the position in
 // that widget of the target coordinates: canvas coordinates for a viewer, node graph coordinates for a node graph
 // (a QGraphicsView), widget coordinates for another widget. *target is the target itself.
@@ -710,6 +1097,10 @@ penEventWidget(const char* targetName,
         *pos = gl->toWidgetCoordinates( QPointF(x, y) );
 
         return gl;
+    }
+    QWidget* animationWidget = animationPenEventWidget(w, targetName, x, y, pos);
+    if (animationWidget) {
+        return animationWidget;
     }
     QGraphicsView* view = qobject_cast<QGraphicsView*>(w);
     if (view) {
@@ -900,8 +1291,12 @@ py_penEvent(PyObject* /*self*/,
     } else if (type == "release") {
         evType = QEvent::MouseButtonRelease;
         pressed &= ~Qt::MouseButtons(button);
+    } else if (type == "doubleclick") {
+        // the second press of a double click (Qt sends press, release, double click, release)
+        evType = QEvent::MouseButtonDblClick;
+        pressed |= button;
     } else {
-        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, move or release)", typeStr);
+        PyErr_Format(PyExc_ValueError, "unknown pen event type %s (press, doubleclick, move or release)", typeStr);
 
         return 0;
     }
@@ -910,7 +1305,7 @@ py_penEvent(PyObject* /*self*/,
     state().cursorPos = global;
     state().cursorPosSet = true;
     updateHovered(w, pos);
-    if (evType == QEvent::MouseButtonPress) {
+    if ( (evType == QEvent::MouseButtonPress) || (evType == QEvent::MouseButtonDblClick) ) {
         // the target, not a graph's viewport
         updateFocused(target);
         // the widget that gets the mouse events: a graph's viewport sends it to its scene (QGraphicsView::viewportEvent())
@@ -1360,9 +1755,11 @@ PyMethodDef guiTestMethods[] = {
       "penEvent(target, type, x, y, button='left', modifiers='')\n"
       "Send a mouse event to target: a viewer (its node script name), at the canvas coordinates (x, y); "
       "the node graph ('nodeGraph' or 'NodeGraph') or another node graph by its object name, at the node "
-      "graph coordinates (x, y) (as Effect.getPosition()); or another widget by its object name, at its "
-      "widget coordinates. "
-      "type is 'press', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
+      "graph coordinates (x, y) (as Effect.getPosition()); the Curve Editor ('curveEditor') at the curve "
+      "coordinates (time, value); the Dope Sheet ('dopeSheetEditor') or a timeline ('TimeLine') at a time x "
+      "and a widget y; or another widget by its object name, at its widget coordinates (for a tree, the "
+      "coordinates of getTreeItemPosition()). "
+      "type is 'press', 'doubleclick', 'move' or 'release'; button is 'left', 'middle', 'right' or 'none' (the button "
       "of a press or release; a move has the pressed buttons); modifiers is e.g. 'Shift+Ctrl'. "
       "The real cursor is not moved." },
     { "sendKey", py_sendKey, METH_VARARGS,
@@ -1411,6 +1808,34 @@ PyMethodDef guiTestMethods[] = {
       "wheelEvent(target, x, y, delta, modifiers='')\n"
       "Turn the mouse wheel by delta (120 is one notch, positive away from the user) at (x, y) in target (as for "
       "penEvent())." },
+    { "getTreeItemPosition", py_getTreeItemPosition, METH_VARARGS,
+      "getTreeItemPosition(tree, path) -> (x, y)\n"
+      "The centre of the visible item at path (the item texts separated by '/', e.g. 'Transform1/Translate/x') "
+      "of the tree with that object name (e.g. 'CurveEditorTree', 'DopeSheetHierarchy'), in the coordinates "
+      "that penEvent() takes for the tree. Its parents are expanded and it is scrolled into view." },
+    { "getWidgetPosition", py_getWidgetPosition, METH_VARARGS,
+      "getWidgetPosition(target, x, y) -> (wx, wy, width, height)\n"
+      "The position in the target widget (as for penEvent()) of the target coordinates (x, y), e.g. the curve "
+      "coordinates of the Curve Editor, and the size of the widget: (x, y) is visible if 0 <= wx < width and "
+      "0 <= wy < height." },
+    { "getTimelineCachedFrames", py_getTimelineCachedFrames, METH_VARARGS,
+      "getTimelineCachedFrames(viewer='Viewer1') -> list of int\n"
+      "The frames shown as cached (in RAM or on disk) on the timeline of the viewer, in increasing order." },
+    { "getCurveEditorSelection", py_getCurveEditorSelection, METH_NOARGS,
+      "getCurveEditorSelection() -> list of dict\n"
+      "The selected keyframes of the Curve Editor: dicts with the keys curve (the curve name, e.g. "
+      "'Translate.x'), time, value, and leftTangent and rightTangent (the curve coordinates of the handles of "
+      "its derivatives)." },
+    { "getDopeSheetClip", py_getDopeSheetClip, METH_VARARGS,
+      "getDopeSheetClip(node) -> (start, end) or None\n"
+      "The times of the left and right edges of the clip that the Dope Sheet draws for a node (a Read, a time node "
+      "or a group; node: its fully qualified name; end is one frame after the last frame shown), or None if it has "
+      "none." },
+    { "getUndoStack", py_getUndoStack, METH_VARARGS,
+      "getUndoStack(target) -> dict\n"
+      "The undo stack of a node's settings panel (target: the Effect or its fully qualified name) or of a "
+      "panel ('nodeGraph' or 'NodeGraph', 'curveEditor', 'dopeSheetEditor'): {'index': the number of commands that can be "
+      "undone, 'commands': their texts, oldest first}." },
     { 0, 0, 0, 0 }
 };
 

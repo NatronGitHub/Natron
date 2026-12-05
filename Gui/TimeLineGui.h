@@ -132,6 +132,9 @@ public:
 
     void getVisibleRange(SequenceTime* left, SequenceTime* right) const;
 
+    /// the frames on the cached-frames line (in RAM or on disk), in increasing order
+    std::list<SequenceTime> getCachedFrames() const;
+
 public Q_SLOTS:
 
     void recenterOnBounds();

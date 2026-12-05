@@ -177,6 +177,10 @@ private:
         DopeSheetKeyPtrList keys;
         CurvePtr oldCurve;
         CurvePtr newCurve;
+        // the selected keys before and after the transform, in the order of keys (the selection holds these
+        // keys: an undo or redo gives them back with the curves, as the Curve Editor's TransformKeysCommand does)
+        std::vector<KeyFrame> oldKeys;
+        std::vector<KeyFrame> newKeys;
     };
 
     typedef std::map<DSKnobPtr, TransformKeyData> TransformKeys;
