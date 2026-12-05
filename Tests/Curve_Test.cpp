@@ -516,6 +516,16 @@ TEST(Curve, CubicIsNaturalSpline)
             EXPECT_NEAR(0., atEnd, 1e-12);
         }
     }
+    // the derivative of a middle keyframe is the one of the "cubic, general case" of autoComputeDerivatives() with
+    // its neighbours' derivatives (#1940: it ignored the derivative of the next keyframe)
+    for (int i = 2; i + 2 < n; ++i) {
+        double left, right;
+        Interpolation::autoComputeDerivatives(eKeyframeTypeCubic, eKeyframeTypeCubic, eKeyframeTypeCubic,
+                                              times[i - 1], values[i - 1], times[i], values[i], times[i + 1], values[i + 1],
+                                              k[i - 1].getRightDerivative(), k[i + 1].getLeftDerivative(), &left, &right);
+        EXPECT_NEAR(k[i].getLeftDerivative(), left, 1e-12) << "t=" << times[i];
+        EXPECT_NEAR(k[i].getRightDerivative(), right, 1e-12) << "t=" << times[i];
+    }
 }
 
 // #2009: an edit recomputes only the derivatives that it can change (Curve::refreshAutomaticDerivatives_internal(tmin,
@@ -587,3 +597,56 @@ TEST(Curve, LocalRefreshEqualsFullRefresh)
     }
 }
 
+// #1940: a periodic Cubic curve is a periodic cubic spline: a continuous derivative and second derivative at every
+// keyframe, across the period boundary too, with or without a keyframe one period after the first one (the same point).
+// Each Cubic keyframe was computed alone, from the derivative of its previous keyframe at that time.
+TEST(Curve, PeriodicCubicIsPeriodicSpline)
+{
+    const double period = 6.;
+    const double times[] = { 0.5, 1.5, 2., 4.5 };
+    const int n = 4;
+
+    for (int keyAtPeriod = 0; keyAtPeriod < 2; ++keyAtPeriod) {
+        Curve c;
+        c.setXRange(0., period);
+        c.setPeriodic(true);
+        for (int i = n - 1; i >= 0; --i) {
+            c.addKeyFrame( KeyFrame(times[i], std::sin(times[i]), 0., 0., eKeyframeTypeCubic) );
+        }
+        if (keyAtPeriod) {
+            c.addKeyFrame( KeyFrame(times[0] + period, std::sin(times[0]), 0., 0., eKeyframeTypeCubic) );
+        }
+        std::vector<KeyFrame> k(n + keyAtPeriod);
+        for (int i = 0; i < n + keyAtPeriod; ++i) {
+            ASSERT_TRUE( c.getKeyFrameWithIndex(i, &k[i]) );
+            EXPECT_EQ( k[i].getLeftDerivative(), k[i].getRightDerivative() ) << "t=" << k[i].getTime();
+        }
+        if (keyAtPeriod) {
+            // the same point
+            EXPECT_NEAR( k[0].getLeftDerivative(), k[n].getLeftDerivative(), 1e-12 );
+        }
+        // the segments of a period, the last one up to the first keyframe one period later
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1) % n;
+            const double tj = (j == 0) ? times[0] + period : times[j];
+            const int prev = (i + n - 1) % n;
+            const double tprev = (i == 0) ? times[prev] - period : times[prev];
+            const double atStart = segmentCurvature(times[i], k[i].getValue(), k[i].getRightDerivative(), tj, k[j].getValue(), k[j].getLeftDerivative(), false);
+            const double before = segmentCurvature(tprev, k[prev].getValue(), k[prev].getRightDerivative(), times[i], k[i].getValue(), k[i].getLeftDerivative(), true);
+            EXPECT_NEAR(before, atStart, 1e-12) << "keyAtPeriod " << keyAtPeriod << " t=" << times[i];
+        }
+        // the values repeat, and are those of the curve without the keyframe at the period
+        if (keyAtPeriod) {
+            Curve c2;
+            c2.setXRange(0., period);
+            c2.setPeriodic(true);
+            for (int i = 0; i < n; ++i) {
+                c2.addKeyFrame( KeyFrame(times[i], std::sin(times[i]), 0., 0., eKeyframeTypeCubic) );
+            }
+            for (double x = -6.; x <= 12.; x += 0.125) {
+                EXPECT_NEAR( c2.getValueAt(x), c.getValueAt(x), 1e-12 ) << "x=" << x;
+                EXPECT_NEAR( c.getValueAt(x), c.getValueAt(x + period), 1e-12 ) << "x=" << x;
+            }
+        }
+    }
+}

@@ -1843,7 +1843,7 @@ computeKeyDerivatives(KeySlice* s,
 // the position of keyframe i in cubicKeys, or -1), together: the derivative d_i of each one is such that the curve
 // has a continuous second derivative there (a cubic spline):
 //   d_prev / hprev + 2 d_i (1 / hprev + 1 / hnext) + d_next / hnext = 3 ((v_i - v_prev) / hprev^2 + (v_next - v_i) / hnext^2)
-// A neighbour seen as linear has no curvature
+// (the "cubic, general case" of Interpolation::autoComputeDerivatives()). A neighbour seen as linear has no curvature
 // (d_prev = (3 (v_i - v_prev) / hprev - d_i) / 2: the end of a natural spline, as the reference host does), and the
 // derivative of any other neighbour that isn't one of them is known.
 void
@@ -1888,22 +1888,57 @@ solveCubicDerivatives(KeySlice* s,
     // The system is strictly diagonally dominant (diag[u] >= 1.5 (1 / hprev + 1 / hnext) > the sum of the other
     // coefficients): it is solved without pivoting.
     std::vector<double> d(m);
-    // tridiagonal: the neighbours of keyframe cubicKeys[u] that are unknowns are u - 1 and u + 1 (Thomas algorithm)
-    std::vector<double> c(m, 0.);
-    for (std::size_t u = 0; u < m; ++u) {
-        double b = diag[u];
-        double r = rhs[u];
-        if (other[u][0] >= 0) {
-            assert( other[u][0] == static_cast<int>(u) - 1 );
-            b -= coef[u][0] * c[u - 1];
-            r -= coef[u][0] * d[u - 1];
+    if (s->period <= 0.) {
+        // tridiagonal: the neighbours of keyframe cubicKeys[u] that are unknowns are u - 1 and u + 1 (Thomas algorithm)
+        std::vector<double> c(m, 0.);
+        for (std::size_t u = 0; u < m; ++u) {
+            double b = diag[u];
+            double r = rhs[u];
+            if (other[u][0] >= 0) {
+                assert( other[u][0] == static_cast<int>(u) - 1 );
+                b -= coef[u][0] * c[u - 1];
+                r -= coef[u][0] * d[u - 1];
+            }
+            assert( (other[u][1] < 0) || ( other[u][1] == static_cast<int>(u) + 1 ) );
+            c[u] = coef[u][1] / b;
+            d[u] = r / b;
         }
-        assert( (other[u][1] < 0) || ( other[u][1] == static_cast<int>(u) + 1 ) );
-        c[u] = coef[u][1] / b;
-        d[u] = r / b;
-    }
-    for (std::size_t u = m - 1; u-- > 0;) {
-        d[u] -= c[u] * d[u + 1];
+        for (std::size_t u = m - 1; u-- > 0;) {
+            d[u] -= c[u] * d[u + 1];
+        }
+    } else {
+        // Periodic: the first and the last unknowns are also neighbours, and the row of a keyframe one period after
+        // the first one (the same point) links the keyframes before the last one and after the first one, so the
+        // system is not cyclic tridiagonal: dense Gaussian elimination. It takes m^2 doubles, and O(m^2) time (only
+        // the rows with a coefficient below the pivot are updated; O(m^3) at most). The periodic curves are the
+        // parametric curves of OFX plug-ins (kNatronOfxParamPropParametricIsPeriodic), with a few control points.
+        std::vector<double> a(m * m, 0.);
+        for (std::size_t u = 0; u < m; ++u) {
+            a[u * m + u] = diag[u];
+            for (int side = 0; side < 2; ++side) {
+                if (other[u][side] >= 0) {
+                    a[u * m + other[u][side]] += coef[u][side];
+                }
+            }
+            d[u] = rhs[u];
+        }
+        for (std::size_t p = 0; p < m; ++p) {
+            for (std::size_t r = p + 1; r < m; ++r) {
+                const double f = a[r * m + p] / a[p * m + p];
+                if (f != 0.) {
+                    for (std::size_t col = p; col < m; ++col) {
+                        a[r * m + col] -= f * a[p * m + col];
+                    }
+                    d[r] -= f * d[p];
+                }
+            }
+        }
+        for (std::size_t p = m; p-- > 0;) {
+            for (std::size_t col = p + 1; col < m; ++col) {
+                d[p] -= a[p * m + col] * d[col];
+            }
+            d[p] /= a[p * m + p];
+        }
     }
     for (std::size_t u = 0; u < m; ++u) {
         s->keys[cubicKeys[u]].setLeftDerivative(d[u]);
@@ -1938,11 +1973,9 @@ computeAutomaticDerivatives(KeySlice* s,
         if ( !hasAutomaticDerivatives(type) ) {
             continue;
         }
-        if ( !isBetweenNeighbours(*s, i) || (type == eKeyframeTypeLinear) ||
-             ( (type == eKeyframeTypeCubic) && (s->period > 0.) ) ) {
-            // (the Cubic keyframes of a periodic curve are computed one at a time, in time order)
+        if ( !isBetweenNeighbours(*s, i) || (type == eKeyframeTypeLinear) ) {
             dependent.push_back(i);
-        } else if ( (type == eKeyframeTypeCubic) && (s->period <= 0.) ) {
+        } else if (type == eKeyframeTypeCubic) {
             unknownOf[i] = static_cast<int>( cubicKeys.size() );
             cubicKeys.push_back(i);
         } else {

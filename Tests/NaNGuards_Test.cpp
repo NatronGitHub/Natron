@@ -132,11 +132,8 @@ TEST(NaNGuards, PeriodicCurveThreeKeys)
             // periodicity
             EXPECT_NEAR(v, c.getValueAt(x + 6.), 1e-9) << "type " << (int)type << " x=" << x;
             EXPECT_NEAR(v2, c2.getValueAt(x + 6.), 1e-9) << "type " << (int)type << " x=" << x;
-            // Cubic derivatives depend on the neighbours' derivatives, which are refreshed
-            // incrementally as keys are added, so the extra key changes them slightly.
-            if (type != eKeyframeTypeCubic) {
-                EXPECT_NEAR(v, v2, 1e-9) << "type " << (int)type << " x=" << x;
-            }
+            // the Cubic derivatives are solved together: the extra key changes nothing (#1940)
+            EXPECT_NEAR(v, v2, 1e-9) << "type " << (int)type << " x=" << x;
         }
         EXPECT_DOUBLE_EQ( 0., c.getValueAt(6.) );
         EXPECT_DOUBLE_EQ( 1., c.getValueAt(3.) );
