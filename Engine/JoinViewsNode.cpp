@@ -120,10 +120,46 @@ JoinViewsNode::isIdentity(double time,
                           int* inputNb)
 {
     *inputTime = time;
-    *inputNb = getNInputs() - 1 - view.value();
+    *inputNb = getInputNbOfView(view);
     *inputView = view;
 
     return true;
+}
+
+int
+JoinViewsNode::getInputNbOfView(ViewIdx view) const
+{
+    // the inputs are in the reverse order of the views (onProjectViewsChanged())
+    const int nInputs = getNInputs();
+    const int inputNb = nInputs - 1 - view.value();
+
+    return (inputNb >= 0 && inputNb < nInputs) ? inputNb : -1;
+}
+
+StatusEnum
+JoinViewsNode::getRegionOfDefinition(U64 /*hash*/,
+                                     double time,
+                                     const RenderScale & scale,
+                                     ViewIdx view,
+                                     RectD* rod)
+{
+    // Each view is the image of its own input at that view (isIdentity()), so its region of
+    // definition is the one of that input. The default (EffectInstance::getRegionOfDefinition())
+    // is the union of the inputs: every view had the region of definition of all the views, which
+    // OpenFX plug-ins read downstream with clipGetRegionOfDefinition (OfxImageEffectSuiteV1 and the
+    // view of FnOfxImageEffectPlaneSuiteV2), unlike the region of definition of the images.
+    const int inputNb = getInputNbOfView(view);
+    EffectInstancePtr input = (inputNb >= 0) ? getInput(inputNb) : EffectInstancePtr();
+
+    if (!input) {
+        // the view is black (an identity of a disconnected input): an empty RoD, not a failure (#1602)
+        rod->clear();
+
+        return eStatusOK;
+    }
+    bool isProjectFormat = false;
+
+    return input->getRegionOfDefinition_public(input->getRenderHash(), time, scale, view, rod, &isProjectFormat);
 }
 
 void
