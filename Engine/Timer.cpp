@@ -142,9 +142,28 @@ Timer::~Timer()
 }
 
 void
+Timer::getTime(timeval* now) const
+{
+    gettimeofday(now, 0);
+}
+
+void
+Timer::sleepFor(double seconds)
+{
+#ifdef _WIN32
+    Sleep( int (seconds * 1000.0f) );
+#else
+    timespec ts;
+    ts.tv_sec = (time_t) seconds;
+    ts.tv_nsec = (long) ( (seconds - ts.tv_sec) * 1e9f );
+    nanosleep(&ts, 0);
+#endif
+}
+
+void
 Timer::resetTiming()
 {
-    gettimeofday (&_lastFrameTime, 0);
+    getTime(&_lastFrameTime);
     _timingError = 0;
     _lastFpsFrameTime = _lastFrameTime;
     _framesSinceLastFpsFrame = 0;
@@ -181,7 +200,7 @@ Timer::continuePlayback()
         spf = _spf;
     }
     timeval now;
-    gettimeofday (&now, 0);
+    getTime(&now);
     const double timeSinceLastFrame = now.tv_sec - _lastFrameTime.tv_sec + (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6;
     if (timeSinceLastFrame > 2 * spf) {
         startPlayback();
@@ -219,7 +238,7 @@ Timer::waitUntilNextFrameIsDue ()
     // was displayed, sleep until exactly _spf seconds have gone by.
     //
     timeval now;
-    gettimeofday (&now, 0);
+    getTime(&now);
 
     double timeSinceLastFrame =  now.tv_sec  - _lastFrameTime.tv_sec +
                                 (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6f;
@@ -228,22 +247,9 @@ Timer::waitUntilNextFrameIsDue ()
     }
     double timeToSleep = spf - timeSinceLastFrame - _timingError;
 
-    #ifdef _WIN32
-
     if (timeToSleep > 0) {
-        Sleep ( int (timeToSleep * 1000.0f) );
+        sleepFor(timeToSleep);
     }
-
-    #else
-
-    if (timeToSleep > 0) {
-        timespec ts;
-        ts.tv_sec = (time_t) timeToSleep;
-        ts.tv_nsec = (long) ( (timeToSleep - ts.tv_sec) * 1e9f );
-        nanosleep (&ts, 0);
-    }
-
-    #endif
 
     //
     // If we slept, it is possible that we woke up a little too early
@@ -253,7 +259,7 @@ Timer::waitUntilNextFrameIsDue ()
     // keep our average frame rate close to one fame every _spf seconds.
     //
 
-    gettimeofday (&now, 0);
+    getTime(&now);
 
     timeSinceLastFrame =  now.tv_sec  - _lastFrameTime.tv_sec +
                          (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6f;

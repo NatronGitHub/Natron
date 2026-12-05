@@ -122,6 +122,15 @@ Q_SIGNALS:
 
     void fpsChanged(double actualfps, double desiredfps);
 
+protected:
+
+    // The clock and the sleep of the frame pacing (gettimeofday() and the system sleep). A test replaces them with a
+    // test clock, whose sleeps last exactly what it decides: on a loaded machine a sleep can last a frame longer than
+    // asked, and the pacing then shortens the next waits to catch up, so that wall-clock waits can't be checked.
+    // Called from startPlayback() on, not by the constructor.
+    virtual void getTime(timeval* now) const;
+    virtual void sleepFor(double seconds);
+
 private:
 
     void resetTiming();

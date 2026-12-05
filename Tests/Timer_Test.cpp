@@ -18,7 +18,8 @@
 
 // Timer, the frame pacing of a playback (#2316): a playback that goes on after a restart keeps the pace of the frames
 // displayed, but after a long stop (more than two frame durations), its next frames are not let through at once to
-// catch up the time of the stop.
+// catch up the time of the stop. The tests run the timer on a test clock (#2432): on a loaded machine a sleep can last
+// a frame longer than asked, and the pacing then shortens the next waits, which broke checks of wall-clock waits.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -30,69 +31,104 @@
 
 #include <gtest/gtest.h>
 
-#include <QElapsedTimer>
+#include <cmath>
+
 #include <QObject>
-#include <QThread>
 
 #include "Engine/Timer.h"
 
 NATRON_NAMESPACE_USING
 
 namespace {
-// the time that waitUntilNextFrameIsDue() waits, in ms
-qint64
-waitForFrame(Timer& timer)
+// A Timer on a test clock: a sleep advances the clock by what was asked, plus oversleep (a loaded machine)
+class TestClockTimer
+    : public Timer
 {
-    QElapsedTimer t;
+public:
+    double now = 1000.; // in seconds
+    double oversleep = 0.;
 
-    t.start();
-    timer.waitUntilNextFrameIsDue();
+    // the time that waitUntilNextFrameIsDue() waits, in ms
+    long waitForFrame()
+    {
+        const double start = now;
 
-    return t.elapsed();
-}
+        waitUntilNextFrameIsDue();
+
+        return std::lround( (now - start) * 1000. );
+    }
+
+protected:
+    void getTime(timeval* tv) const override
+    {
+        const long long us = std::llround(now * 1e6);
+
+        tv->tv_sec = static_cast<time_t>(us / 1000000);
+        tv->tv_usec = static_cast<long>(us % 1000000);
+    }
+
+    void sleepFor(double seconds) override
+    {
+        now += seconds + oversleep;
+    }
+};
 } // anonymous namespace
 
-// After a restart that comes soon (here at once), continuePlayback() lets no frame through at once: the next one waits
-// for its time. (Whether it keeps the pace or times again can't be told apart here without an upper bound on a wait,
-// which a loaded machine breaks.)
-TEST(Timer, ContinuePlaybackAfterARestartWaitsForTheNextFrame)
+// A frame that comes late (the sleep lasted longer than asked) makes the next one wait as much less, so that the
+// frame rate stays the desired one on average
+TEST(Timer, ALateFrameShortensTheNextWait)
 {
-    Timer timer;
+    TestClockTimer timer;
 
     timer.setDesiredFrameRate(10.); // 100 ms a frame
     timer.startPlayback();
-    waitForFrame(timer);
+    timer.oversleep = 0.06;
+    EXPECT_EQ(160, timer.waitForFrame());
+    timer.oversleep = 0.;
+    EXPECT_EQ(40, timer.waitForFrame());
+    EXPECT_EQ(100, timer.waitForFrame());
+}
+
+// After a restart that comes soon, continuePlayback() keeps the pace: the next frame is due one frame duration after
+// the last one displayed, not one frame duration after the restart
+TEST(Timer, ContinuePlaybackAfterARestartKeepsThePace)
+{
+    TestClockTimer timer;
+
+    timer.setDesiredFrameRate(10.); // 100 ms a frame
+    timer.startPlayback();
+    EXPECT_EQ(100, timer.waitForFrame());
     timer.playState = ePlayStatePause; // as OutputSchedulerThread::stopRender() for the restart
+    timer.now += 0.03; // the restart
     timer.continuePlayback();
-    EXPECT_GE(waitForFrame(timer), 60) << "a frame went through at once after a restart";
+    EXPECT_EQ(70, timer.waitForFrame()) << "the frame after a restart is not due one frame after the last one";
+    EXPECT_EQ(100, timer.waitForFrame());
 }
 
 // After a stop of more than two frame durations, the next frames each wait a frame duration again, as after
 // startPlayback(); without that, the time of the stop counted as late frames, which went through at once
 TEST(Timer, ContinuePlaybackAfterALongStopWaitsForEachFrame)
 {
-    Timer timer;
+    TestClockTimer timer;
 
     timer.setDesiredFrameRate(10.); // 100 ms a frame
     timer.startPlayback();
-    waitForFrame(timer);
-    waitForFrame(timer);
+    timer.waitForFrame();
+    timer.waitForFrame();
     timer.playState = ePlayStatePause;
-    QThread::msleep(600); // six frame durations
+    timer.now += 0.6; // six frame durations
     timer.continuePlayback();
-    // after the re-timing, each frame waits a frame duration (the first one too, as after startPlayback())
-    EXPECT_GE(waitForFrame(timer), 60) << "the first frame after a long stop went through at once";
-    EXPECT_GE(waitForFrame(timer), 60) << "the second frame after a long stop went through at once";
-    EXPECT_GE(waitForFrame(timer), 60) << "the third frame after a long stop went through at once";
+    EXPECT_EQ(100, timer.waitForFrame()) << "the first frame after a long stop";
+    EXPECT_EQ(100, timer.waitForFrame()) << "the second frame after a long stop";
+    EXPECT_EQ(100, timer.waitForFrame()) << "the third frame after a long stop";
 }
 
 // A frame that an abort keeps from being displayed (cancelLastFrame()) does not count in the frame rate shown in the
 // viewer, also when its wait was the one that closed a frame-rate period (every 1.5 s): then the next period would
-// start with the frames of the closed one, and show about twice the frame rate. A loaded machine only lowers the frame
-// rate, so the upper bound is safe.
+// start with the frames of the closed one, and show about twice the frame rate
 TEST(Timer, CancelledFrameDoesNotInflateTheFrameRate)
 {
-    Timer timer;
+    TestClockTimer timer;
     int nPeriods = 0;
     double frameRate = 0.;
 
@@ -103,13 +139,13 @@ TEST(Timer, CancelledFrameDoesNotInflateTheFrameRate)
     timer.setDesiredFrameRate(20.); // 50 ms a frame
     timer.startPlayback();
     for (int i = 0; (i < 200) && (nPeriods == 0); ++i) {
-        waitForFrame(timer);
+        timer.waitForFrame();
     }
     ASSERT_EQ(nPeriods, 1) << "no frame-rate period closed in 10 s";
     timer.cancelLastFrame(); // the frame whose wait closed the period is not displayed
     for (int i = 0; (i < 200) && (nPeriods == 1); ++i) {
-        waitForFrame(timer);
+        timer.waitForFrame();
     }
     ASSERT_EQ(nPeriods, 2) << "no second frame-rate period closed in 10 s";
-    EXPECT_LT(frameRate, 25.) << "the frame rate after a cancelled frame is " << frameRate << ", for 20 frames a second";
+    EXPECT_NEAR(frameRate, 20., 1.) << "the frame rate after a cancelled frame, for 20 frames a second";
 }
