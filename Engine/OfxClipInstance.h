@@ -213,10 +213,23 @@ public:
     {
     }
 
-    void setClipTLS(ViewIdx view,
-                    unsigned int mipmapLevel,
-                    const ImagePlaneDesc& components);
-    void invalidateClipTLS();
+    struct ClipTLSData;
+    typedef std::shared_ptr<ClipTLSData> ClipDataTLSPtr;
+
+    /**
+     * @brief Pushes the view, mipmap level and components of an action on the clip thread storage of this thread.
+     * Returns that storage: invalidateClipTLS() pops them from it.
+     **/
+    ClipDataTLSPtr setClipTLS(ViewIdx view,
+                              unsigned int mipmapLevel,
+                              const ImagePlaneDesc& components);
+    void invalidateClipTLS(const ClipDataTLSPtr& tls);
+
+    /**
+     * @brief The number of setClipTLS() calls made on this thread, for all the clips, that invalidateClipTLS() has
+     * not undone yet: the clip thread storages that the actions running on this thread use.
+     **/
+    static int clipTLSDepthOnThisThread() WARN_UNUSED_RETURN;
 
     //returns the index of this clip if it is an input clip, otherwise -1.
     int getInputNb() const WARN_UNUSED_RETURN;
@@ -322,8 +335,6 @@ private:
             }
         }
     };
-
-    typedef std::shared_ptr<ClipTLSData> ClipDataTLSPtr;
 
 private:
     EffectInstancePtr getEffectHolder() const;

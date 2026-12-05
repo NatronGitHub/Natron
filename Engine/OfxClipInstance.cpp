@@ -32,6 +32,7 @@
 #include <new> // std::bad_alloc
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <iostream>
 
 #include <QTextStream>
 #include <QDebug>
@@ -62,6 +63,15 @@
 #include <ofxNatron.h>
 
 NATRON_NAMESPACE_ENTER
+
+// setClipTLS() calls on this thread that invalidateClipTLS() has not undone yet (all the clips)
+static thread_local int clipTLSDepth = 0;
+
+int
+OfxClipInstance::clipTLSDepthOnThisThread()
+{
+    return clipTLSDepth;
+}
 
 struct OfxClipInstancePrivate
 {
@@ -1559,7 +1569,7 @@ OfxClipInstance::getAssociatedNode() const
     }
 }
 
-void
+OfxClipInstance::ClipDataTLSPtr
 OfxClipInstance::setClipTLS(ViewIdx view,
                             unsigned int mipmapLevel,
                             const ImagePlaneDesc& components)
@@ -1567,22 +1577,51 @@ OfxClipInstance::setClipTLS(ViewIdx view,
     ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
 
     assert(tls);
-    tls->view.push_back(view);
-    tls->mipmapLevel.push_back(mipmapLevel);
     RenderActionDataPtr d( new RenderActionData() );
     d->clipComponents = components;
-    tls->renderData.push_back(d);
+    // all three or none: invalidateClipTLS() pops the three
+    tls->view.push_back(view);
+    try {
+        tls->mipmapLevel.push_back(mipmapLevel);
+    } catch (...) {
+        tls->view.pop_back();
+        throw;
+    }
+    try {
+        tls->renderData.push_back(d);
+    } catch (...) {
+        tls->mipmapLevel.pop_back();
+        tls->view.pop_back();
+        throw;
+    }
+    ++clipTLSDepth;
+
+    return tls;
 }
 
 void
-OfxClipInstance::invalidateClipTLS()
+OfxClipInstance::invalidateClipTLS(const ClipDataTLSPtr& tls)
 {
-    ClipDataTLSPtr tls = _imp->tlsData->getTLSData();
-
     assert(tls);
     if (!tls) {
         return;
     }
+    --clipTLSDepth;
+    // The storage that setClipTLS() pushed on must still be the storage of this clip on this thread: if it was
+    // removed meanwhile (#2124), the action read none after that. Say which thread and effect (the render soak test
+    // fails on this line).
+    const ClipDataTLSPtr current = _imp->tlsData->getTLSData();
+    if (current != tls) {
+        QThread* curThread = QThread::currentThread();
+        OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
+        NodePtr node = effect ? effect->getNode() : NodePtr();
+        std::cerr << "OfxClipInstance::invalidateClipTLS(): the clip thread storage of " << getName() << " of "
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on thread " << (const void*)curThread
+                  << " \"" << ( curThread ? curThread->objectName().toStdString() : std::string() )
+                  << "\" was removed during the action: the thread now has "
+                  << ( current ? "another one" : "none" ) << " (" << clipTLSDepth << " others still set on this thread)" << std::endl;
+    }
+    // pop what setClipTLS() pushed, from the storage it pushed it on
     assert( !tls->view.empty() );
     if ( !tls->view.empty() ) {
         tls->view.pop_back();
