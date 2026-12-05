@@ -1835,7 +1835,10 @@
                 if ( PyErr_Occurred() ) {
                     return 0; // e.g. the parameter was deleted (#1615)
                 }
-                %PYARG_0 = %CONVERTTOPYTHON[ColorTuple](t);
+                // ColorTuple is an object type: a new one, owned by Python (as ColorParam.get())
+                ColorTuple* result = new ColorTuple(t);
+                %PYARG_0 = %CONVERTTOPYTHON[ColorTuple*](result);
+                Shiboken::Object::getOwnership(%PYARG_0);
                 return %PYARG_0;
             </inject-code>
         </modify-function>

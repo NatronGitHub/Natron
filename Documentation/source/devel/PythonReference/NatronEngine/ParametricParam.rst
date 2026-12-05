@@ -49,6 +49,9 @@ control points and remove them.
 You can peak the value of the curve at a special *parametric position*  with the :func:`getValue(dimension,parametricPosition)<NatronEngine.ParametricParam.getValue>`
 function. The *parametric position* is represented by the X axis on the graphical user interface.
 
+The *dimension* of these functions is the index of the curve. With a curve that the parameter doesn't have,
+they do nothing and return 0, or NatronEngine.Natron.StatusEnum.eStatusFailed (see :doc:`Param`).
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
