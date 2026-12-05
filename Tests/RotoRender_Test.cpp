@@ -1234,3 +1234,97 @@ TEST_F(RotoRenderTest, EllipseIsACircle)
         EXPECT_EQ( 1., alpha.at(50, 50) );
     }
 }
+
+// #2393: in a project saved by Natron 2.5, "from" (B - A, with A the premultiplied shape) was B - a colour everywhere,
+// which is now "minus": loading the project makes it "minus", so that it renders as before. In a project saved by
+// 2.6 it stays "from". The rules of 2.5 projects apply only while such a project loads: a shape made after the load
+// gets the 2.6 defaults.
+TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    const double opacity = 0.8;
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Bezier1");
+        shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+        shape->setOpacity(opacity, kTime);
+        shape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+        // strokes that merge an effect: their operator means what it meant in 2.5, from stays from
+        for (RotoStrokeType type : { eRotoStrokeTypeBlur, eRotoStrokeTypeClone }) {
+            RotoStrokeItemPtr stroke = roto->getRotoContext()->makeStroke(type, "Stroke", false);
+            ASSERT_TRUE( bool(stroke) );
+            stroke->setScriptName( (type == eRotoStrokeTypeBlur) ? "Blur1" : "Clone1" );
+            Point p;
+            // away from the pixels that the test reads
+            p.x = 470.;
+            p.y = 470.;
+            ASSERT_TRUE( stroke->appendPoint( true, RotoPoint(p, 1., 0.) ) );
+            stroke->setStrokeFinished();
+            stroke->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+            ASSERT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() );
+        }
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("from.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("from.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    QFile file25( dir + QString::fromUtf8("from-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    // saved by 2.6: from
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("from.ntp") ) );
+    ASSERT_TRUE( bool( loadedShape(project) ) );
+    EXPECT_EQ( (int)eMergeFrom, loadedShape(project)->getCompositingOperator() );
+
+    // saved by 2.5: minus, B - a colour inside the shape (2.5's from), B outside; the strokes keep from
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("from-2.5.ntp") ) );
+    BezierPtr shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    EXPECT_EQ( (int)eMergeMinus, shape->getCompositingOperator() );
+    for (const char* name : { "Blur1", "Clone1" }) {
+        RotoDrawableItemPtr stroke = std::dynamic_pointer_cast<RotoDrawableItem>( project->getNodeByName("Roto1")->getRotoContext()->getItemByName(name) );
+        ASSERT_TRUE( bool(stroke) ) << name;
+        EXPECT_EQ( (int)eMergeFrom, stroke->getCompositingOperator() ) << name;
+    }
+    const Alpha image( renderFrame( project->getNodeByName("Roto1"), 0, RectI(0, 0, 500, 500) ) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] - opacity * shapeColor[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside";
+        EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << "channel " << c << " outside";
+    }
+    EXPECT_NEAR(background[3] - opacity, image.at(250, 250), 1e-5);
+
+    // after the load: a new shape gets the defaults of 2.6, and keeps from
+    BezierPtr newShape = makePolygon(project->getNodeByName("Roto1")->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(newShape) );
+    EXPECT_EQ( eRotoFeatherFallOffCurveLinear, newShape->getFeatherFallOffCurve(kTime) );
+    newShape->getOperatorKnob()->setValue( (int)eMergeFrom, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    EXPECT_EQ( (int)eMergeFrom, newShape->getCompositingOperator() );
+    project->resetProject();
+}
