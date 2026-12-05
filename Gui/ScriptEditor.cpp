@@ -32,7 +32,6 @@
 #include <QUndoStack>
 #include <QUndoCommand>
 #include <QFile>
-#include <QTextStream>
 #include <QTextCursor>
 #include <QThread>
 #include <QApplication>
@@ -347,9 +346,8 @@ ScriptEditor::sourceScript(const QString& filename)
     QFile file(filename);
 
     if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-        QTextStream ts(&file);
-        QString content = ts.readAll();
-        _imp->inputEdit->setPlainText(content);
+        // the scripts are UTF-8, whatever the locale (a QTextStream reads the locale encoding on Qt 5)
+        _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
         onExecScriptClicked();
     } else {
         Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failed to open ").toStdString() + filename.toStdString() );
@@ -389,9 +387,8 @@ ScriptEditor::onLoadScriptClicked()
         QString fileName( QString::fromUtf8( dialog.selectedFiles().c_str() ) );
         QFile file(fileName);
         if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            QTextStream ts(&file);
-            QString content = ts.readAll();
-            _imp->inputEdit->setPlainText(content);
+            // UTF-8, as sourceScript()
+            _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
         } else {
             Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failure to open the file").toStdString() );
         }
@@ -414,10 +411,13 @@ ScriptEditor::onSaveScriptClicked()
         QString fileName( QString::fromUtf8( dialog.filesToSave().c_str() ) );
         QFile file(fileName);
         // Truncate: a shorter script saved over a longer file must not keep the old tail
-        if ( file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text) ) {
-            QTextStream ts(&file);
-            ts << _imp->inputEdit->toPlainText();
-        } else {
+        bool saved = file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+        if (saved) {
+            // UTF-8, as sourceScript() reads it, whatever the locale (a QTextStream writes the locale encoding on Qt 5)
+            const QByteArray content = _imp->inputEdit->toPlainText().toUtf8();
+            saved = ( file.write(content) == content.size() );
+        }
+        if (!saved) {
             Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failure to save the file").toStdString() );
         }
     }

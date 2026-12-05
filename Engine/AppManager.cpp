@@ -1778,8 +1778,9 @@ AppManager::findAndRunScriptFile(const QString& path,
             QString absolutePath = path + *it;
             QFile file(absolutePath);
             if ( file.open(QIODevice::ReadOnly) ) {
-                QTextStream ts(&file);
-                QString content = ts.readAll();
+                // UTF-8, the encoding of Python 3 source files, whatever the locale (a QTextStream reads the locale
+                // encoding on Qt 5: on Windows, the ANSI code page)
+                QString content = NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() );
                 // Its failure is given by its result, not by what it or other code wrote to sys.stderr (#1489)
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::runPythonScriptFile(content.toStdString(), &error, &output) ) {
@@ -5231,6 +5232,18 @@ NATRON_PYTHON_NAMESPACE::getGroupInfos(const std::string& modulePath,
     }
 
     return getGroupInfosInternal(modulePath, pythonModule, pluginID, pluginLabel, iconFilePath, grouping, description, isToolset, version);
+}
+
+QString
+NATRON_PYTHON_NAMESPACE::decodeScriptFile(const QByteArray& contents)
+{
+    QString ret = QString::fromUtf8(contents);
+
+    if ( ret.startsWith( QChar(0xFEFF) ) ) {
+        ret.remove(0, 1);
+    }
+
+    return ret;
 }
 
 void

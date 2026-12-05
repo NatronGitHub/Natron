@@ -994,6 +994,10 @@ bool getGroupInfos(const std::string& modulePath,
 // Does not work for functions with var args
 void getFunctionArguments(const std::string& pyFunc, std::string* error, std::vector<std::string>* args);
 
+// The text of a Python script file: UTF-8, whatever the locale, without the byte order mark that some editors
+// (Windows Notepad) write, which Python would refuse in the middle of a script
+QString decodeScriptFile(const QByteArray& contents);
+
 /**
  * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1
  * this function returns the PyObject attribute of Blur1 if it is defined, or Group1 otherwise
