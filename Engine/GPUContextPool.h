@@ -126,7 +126,6 @@ public:
     /// The devices already created keep their contexts; the others are created when first needed.
     void setDevices(const std::vector<int>& enabled, int maxContextsPerDevice);
     std::vector<int> devices() const;
-    bool hasDevices() const;
 
     /// A context for the frame render key, on one of the devices: one with a free context, from the next device
     /// (round-robin); else, if wait, waits on the next device until a context is released or abort() returns true

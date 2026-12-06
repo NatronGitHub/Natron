@@ -39,7 +39,6 @@
 #include <cmath> // fabs, isinf, isnan
 #include <stdexcept>
 #include <sstream> // stringstream
-#include <limits>
 
 #include <QCoreApplication>
 #include <QPointF>
@@ -1177,21 +1176,6 @@ NodeCollection::checkIfNodeLabelExists(const std::string & n,
 
     for (NodesList::const_iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
         if ( (it->get() != caller) && (*it)->isActivated() && ( (*it)->getLabel_mt_safe() == n ) ) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-bool
-NodeCollection::checkIfNodeNameExists(const std::string & n,
-                                      const Node* caller) const
-{
-    QMutexLocker k(&_imp->nodesMutex);
-
-    for (NodesList::const_iterator it = _imp->nodes.begin(); it != _imp->nodes.end(); ++it) {
-        if ( (it->get() != caller) && (*it)->isActivated() && ( (*it)->getScriptName_mt_safe() == n ) ) {
             return true;
         }
     }

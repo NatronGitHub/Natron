@@ -37,7 +37,6 @@
 #include <QDateTime>
 #include <QDebug>
 
-#include <ofxNatron.h>
 
 #include "Global/StrUtils.h"
 

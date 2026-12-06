@@ -738,8 +738,6 @@ public:
 
     void fillZero( const RectI& roi );
 
-    void fillBoundsZero();
-
     /**
      * @brief Same as fill(const RectI&,float,float,float,float) but fills the R,G and B
      * components with the same value.
