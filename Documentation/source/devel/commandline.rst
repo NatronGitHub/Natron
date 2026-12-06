@@ -396,9 +396,11 @@ renders that a script starts with :func:`app.render()<NatronEngine.App.render>`:
 - In a script, ``natron.quit(status)`` and ``sys.exit(status)`` take precedence: the script
   chooses the status, also 0, and the renders that they stop are not failures.
 - A render that is stopped while a frame is being rendered may count as failed, for example
-  when a render callback calls :func:`app.closeProject()<NatronEngine.App.closeProject>` or
-  :func:`app.resetProject()<NatronEngine.App.resetProject>`, or when a render run in a
-  separate process is cancelled from the GUI.
+  when a render run in a separate process is cancelled from the GUI. A render callback can't close
+  the project: it runs on a render thread, where
+  :func:`app.closeProject()<NatronEngine.App.closeProject>` and
+  :func:`app.resetProject()<NatronEngine.App.resetProject>` raise :class:`RuntimeError`, which
+  fails the render as any exception in a render callback does.
 - A render also fails when a node upstream reports an error, for example a Read node whose
   file doesn't exist, with "On missing frame: Error" (the default). With "On missing frame:
   Black", the missing frames are rendered black and the render succeeds.

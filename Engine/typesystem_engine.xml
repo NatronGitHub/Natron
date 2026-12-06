@@ -1222,7 +1222,15 @@
         <modify-function signature="destroy(bool)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: not on the main thread, or raised by a callback
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="destroyLater(bool)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by a callback (on the main thread)
                     return 0;
                 }
             </inject-code>

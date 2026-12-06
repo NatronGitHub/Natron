@@ -21,6 +21,7 @@ Functions
 - def :meth:`canConnectInput<NatronEngine.Effect.canConnectInput>` (inputNumber, node)
 - def :meth:`connectInput<NatronEngine.Effect.connectInput>` (inputNumber, input)
 - def :meth:`destroy<NatronEngine.Effect.destroy>` ([autoReconnect=true])
+- def :meth:`destroyLater<NatronEngine.Effect.destroyLater>` ([autoReconnect=true])
 - def :meth:`disconnectInput<NatronEngine.Effect.disconnectInput>` (inputNumber)
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb)
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb, time[, view=0])
@@ -249,6 +250,52 @@ Effect raises :class:`RuntimeError` ("The node was destroyed"), *getScriptName()
 
 In an undo group, the node is deleted but kept for undo: see above for what its functions do until then. Calling
 *destroy()* on a deleted node does nothing.
+
+Only the main thread can delete a node, since other threads may be rendering it: on another thread, such as in a
+render callback (*beforeFrameRender*, *afterFrameRender*...) or in a Python thread, *destroy()* raises
+:class:`RuntimeError`. Use :func:`destroyLater()<NatronEngine.Effect.destroyLater>` there.
+
+.. versionchanged:: 2.6
+   *destroy()* raises :class:`RuntimeError` off the main thread. Before, it deleted the node there, which could crash.
+
+
+
+.. method:: Effect.destroyLater([autoReconnect=true])
+
+
+    :param autoReconnect: :class:`bool`
+
+Removes this Effect from the current project definitively, as :func:`destroy()<NatronEngine.Effect.destroy>`
+does, from any thread. On the main thread, outside a render callback, it is *destroy()*.
+
+On another thread, such as in a render callback, in a render callback that runs on the main thread, or on the main
+thread while a render callback of the node runs on another thread, it only schedules the deletion and returns at
+once. From then on, no render of the node itself starts: for a Write node,
+:func:`App.render()<NatronEngine.App.render>` raises :class:`RuntimeError`, and the render button and the render
+queue don't start it; no preview of the node is made. Other renders, such as a Viewer or a Write node downstream,
+still render through the node until it is deleted, and a render that is already running keeps the node until it
+ends: in a script, the frames left in the :func:`App.render()<NatronEngine.App.render>` whose callback scheduled
+the deletion still go through the node.
+
+The main thread deletes the node, as *destroy()* does, once it runs its events and both the callback that called
+*destroyLater()* and the render callbacks of the node have returned: the node is never deleted under them. In the GUI,
+that is almost at once. In NatronRenderer, the main thread runs its events only while a script waits in
+:func:`App.waitForRenders()<NatronEngine.App.waitForRenders>` (:func:`App.render()<NatronEngine.App.render>` blocks
+it): a deletion still pending when the script ends is not done, and the node is freed with the project when Natron
+quits, so a project saved before that still has the node. As with *destroy()*, the node is freed once its own renders
+have stopped (in the GUI, a Write node that is still rendering stops), and if the main thread has an undo group open
+when it deletes the node (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), the deletion is part of it.
+
+Until the node is deleted, it is still in the project and its functions work. Calling *destroyLater()* again, or
+*destroy()*, does nothing then. A node that was freed meanwhile, e.g. with its project, is not deleted again.
+
+For example, a Write node that deletes itself after its last frame::
+
+    def afterFrameRender(frame, thisNode, app):
+        if frame == 100:
+            thisNode.destroyLater()
+
+.. versionadded:: 2.6
 
 
 

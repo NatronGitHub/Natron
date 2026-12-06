@@ -153,6 +153,8 @@ FlagIncrementer::~FlagIncrementer()
 struct RenderQueueItem
 {
     AppInstance::RenderWork work;
+    // work.writer, which may be freed while the render waits in the queue (its node destroyed)
+    OutputEffectInstanceWPtr writerAlive;
     QString sequenceName;
     QString savePath;
     ProcessHandlerPtr process;
@@ -2561,12 +2563,19 @@ AppInstance::startWritersRendering(bool doBlockingRender,
             AppInstancePrivate::reportRenderNotStarted( it->writer, tr("This node is disabled: it cannot render anything.") );
             continue;
         }
+        if ( writerNode->isDestroyPending() ) {
+            // Effect.destroyLater(): the main thread deletes it soon
+            AppInstancePrivate::reportRenderNotStarted( it->writer,
+                                                        tr("This node is being destroyed: it cannot render anything.") );
+            continue;
+        }
         if ( AppInstancePrivate::hasNoInput(it->writer) ) {
             AppInstancePrivate::reportRenderNotStarted( it->writer, tr("This node has no input: it cannot render anything.") );
             continue;
         }
         RenderQueueItem item;
         item.work = *it;
+        item.writerAlive = std::dynamic_pointer_cast<OutputEffectInstance>( it->writer->shared_from_this() );
         if ( !_imp->validateRenderOptions(item.work, &item.work.firstFrame, &item.work.lastFrame, &item.work.frameStep) ) {
             continue;;
         }
@@ -2805,6 +2814,8 @@ AppInstance::startNextQueuedRender(OutputEffectInstance* finishedWriter,
                                    const ProcessHandler* finishedProcess)
 {
     RenderQueueItem nextWork;
+    bool haveWork = false;
+    std::list<NodePtr> refusedNodes;
 
     // Do not make the process die under the mutex otherwise we may deadlock
     ProcessHandlerPtr processDying;
@@ -2826,16 +2837,38 @@ AppInstance::startNextQueuedRender(OutputEffectInstance* finishedWriter,
             // removeRendersOfClosedProject() that finished afterwards. The queued renders wait for the active ones.
             return;
         }
-        if ( !_imp->renderQueue.empty() ) {
-            nextWork = _imp->renderQueue.front();
+        // A render queued in this process doesn't start if its node was destroyed or deleted meanwhile (in the node
+        // graph, or by Effect.destroy()), or Effect.destroyLater() is about to delete it. A render in a separate
+        // process renders the project saved when it was queued.
+        while ( !_imp->renderQueue.empty() ) {
+            RenderQueueItem front = _imp->renderQueue.front();
             _imp->renderQueue.pop_front();
-        } else {
-            return;
+            if (front.process) {
+                nextWork = front;
+                haveWork = true;
+                break;
+            }
+            const OutputEffectInstancePtr writer = front.writerAlive.lock();
+            const NodePtr writerNode = writer ? writer->getNode() : NodePtr();
+            if ( !writerNode || !writerNode->isActivated() || writerNode->isDestroyPending() ) {
+                if (writerNode) {
+                    refusedNodes.push_back(writerNode);
+                }
+            } else {
+                nextWork = front;
+                haveWork = true;
+                break;
+            }
         }
     }
     processDying.reset();
-
-    _imp->startRenderingFullSequence(false, nextWork);
+    // their tasks in the Progress panel end (outside the lock: ending a task removes it from the queue)
+    for (std::list<NodePtr>::const_iterator it = refusedNodes.begin(); it != refusedNodes.end(); ++it) {
+        progressEnd(*it);
+    }
+    if (haveWork) {
+        _imp->startRenderingFullSequence(false, nextWork);
+    }
 }
 
 void
