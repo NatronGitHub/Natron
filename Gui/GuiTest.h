@@ -70,6 +70,14 @@ void install();
  **/
 void scheduleTestScript(const QString& path);
 
+/**
+ * @brief For the GUI tests only (NatronGuiTest.holdQuitAfterGuiClosing()): GuiAppInstance::aboutToQuit() calls it
+ * once the Gui is closing (Gui::notifyGuiClosing()), before it closes the project. It processes the events for the
+ * time the test set, so that the timers of the panels fire in that window, as they may on a slow machine (#2491).
+ * Does nothing otherwise.
+ **/
+void holdQuitAfterGuiClosing();
+
 } // namespace GuiTest
 
 NATRON_NAMESPACE_EXIT

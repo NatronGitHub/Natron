@@ -252,6 +252,10 @@ NodeGraph::getRootItem() const
 void
 NodeGraph::notifyGuiClosing()
 {
+    // the Gui is closing: nothing more to refresh or scroll, and the project is closed next (#2491)
+    _imp->refreshRenderStateTimer.stop();
+    _imp->_refreshCacheTextTimer.stop();
+    _imp->autoScrollTimer.stop();
     NodeCollectionPtr group = getGroup();
 
     if (group) {
