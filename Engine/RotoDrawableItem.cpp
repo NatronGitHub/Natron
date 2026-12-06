@@ -92,6 +92,7 @@
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
+#define kTransformParamExtendEdges "extendEdges"
 
 //This will enable correct evaluation of beziers
 //#define ROTO_USE_MESH_PATTERN_ONLY
@@ -353,6 +354,86 @@ setBlurBoundary(Node& blurNode,
     }
 }
 
+static void copyCloneTimeOffset(KnobInt& timeOffset, Node& timeOffsetNode, Node& frameHoldNode);
+
+// The Extend Edges of the Transform node of a Clone or Reveal stroke (#2417), if the Transform plug-in has it
+// (openfx-misc, with SupportExt's extendEdges): with Black Outside off, the transformed source is extended beyond its
+// edges by its edge pixels, as the reference host extends every image, so that a moved, rotated or scaled source
+// leaves no transparent hole in the stroke. Off with the Natron 2.5 brush (the strokes of Natron 2.5 projects).
+static void
+setCloneExtendEdges(Node& transformNode,
+                    bool natron25Brush)
+{
+    KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( transformNode.getKnobByName(kTransformParamExtendEdges) );
+
+    if (extendEdges) {
+        extendEdges->setValue(!natron25Brush);
+    }
+}
+
+// Copies the clone parameters of a Clone or Reveal stroke (translate, rotate, scale, skew, center, filter, Black Outside,
+// Downscale Filtering) to its Transform node, and sets its Extend Edges (#2417): when the stroke loads, and when its
+// nodes are made for a copy that already has its values (a paste)
+void
+RotoDrawableItem::copyCloneKnobsToTransform()
+{
+    if (!_imp->effectNode) {
+        return;
+    }
+    KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
+    KnobDouble* translate = dynamic_cast<KnobDouble*>( translateKnob.get() );
+    if (translate) {
+        translate->clone( _imp->cloneTranslate.get() );
+    }
+    KnobIPtr rotateKnob = _imp->effectNode->getKnobByName(kTransformParamRotate);
+    KnobDouble* rotate = dynamic_cast<KnobDouble*>( rotateKnob.get() );
+    if (rotate) {
+        rotate->clone( _imp->cloneRotate.get() );
+    }
+    KnobIPtr scaleKnob = _imp->effectNode->getKnobByName(kTransformParamScale);
+    KnobDouble* scale = dynamic_cast<KnobDouble*>( scaleKnob.get() );
+    if (scale) {
+        scale->clone( _imp->cloneScale.get() );
+    }
+    KnobIPtr uniformKnob = _imp->effectNode->getKnobByName(kTransformParamUniform);
+    KnobBool* uniform = dynamic_cast<KnobBool*>( uniformKnob.get() );
+    if (uniform) {
+        uniform->clone( _imp->cloneScaleUniform.get() );
+    }
+    KnobIPtr skewxKnob = _imp->effectNode->getKnobByName(kTransformParamSkewX);
+    KnobDouble* skewX = dynamic_cast<KnobDouble*>( skewxKnob.get() );
+    if (skewX) {
+        skewX->clone( _imp->cloneSkewX.get() );
+    }
+    KnobIPtr skewyKnob = _imp->effectNode->getKnobByName(kTransformParamSkewY);
+    KnobDouble* skewY = dynamic_cast<KnobDouble*>( skewyKnob.get() );
+    if (skewY) {
+        skewY->clone( _imp->cloneSkewY.get() );
+    }
+    KnobIPtr skewOrderKnob = _imp->effectNode->getKnobByName(kTransformParamSkewOrder);
+    KnobChoice* skewOrder = dynamic_cast<KnobChoice*>( skewOrderKnob.get() );
+    if (skewOrder) {
+        skewOrder->clone( _imp->cloneSkewOrder.get() );
+    }
+    KnobIPtr centerKnob = _imp->effectNode->getKnobByName(kTransformParamCenter);
+    KnobDouble* center = dynamic_cast<KnobDouble*>( centerKnob.get() );
+    if (center) {
+        center->clone( _imp->cloneCenter.get() );
+    }
+    KnobIPtr filterKnob = _imp->effectNode->getKnobByName(kTransformParamFilter);
+    KnobChoice* filter = dynamic_cast<KnobChoice*>( filterKnob.get() );
+    if (filter) {
+        filter->clone( _imp->cloneFilter.get() );
+    }
+    KnobIPtr boKnob = _imp->effectNode->getKnobByName(kTransformParamBlackOutside);
+    KnobBool* bo = dynamic_cast<KnobBool*>( boKnob.get() );
+    if (bo) {
+        bo->clone( _imp->cloneBlackOutside.get() );
+    }
+    copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
+    setCloneExtendEdges( *_imp->effectNode, _imp->natron25Brush->getValue() );
+}
+
 QString
 RotoDrawableItem::internalNodeNamePrefix() const
 {
@@ -588,6 +669,12 @@ RotoDrawableItem::createNodes(bool connectNodes)
         _imp->frameHoldNode->attachRotoItem(thisShared);
     }
 
+
+    if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
+        // the values of the stroke: a pasted copy has them already
+        copyCloneKnobsToTransform();
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
+    }
 
     if (connectNodes) {
         refreshNodesConnections();
@@ -862,6 +949,8 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         }
     } else if ( (knob == _imp->natron25Brush) && (type == eRotoStrokeTypeBlur) && _imp->effectNode ) {
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
+    } else if ( (knob == _imp->natron25Brush) && ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) && _imp->effectNode ) {
+        setCloneExtendEdges( *_imp->effectNode, _imp->natron25Brush->getValue() );
     } else if ( (knob == _imp->timeOffset) && _imp->timeOffsetNode ) {
         copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if ( (knob == _imp->timeOffsetMode) && _imp->timeOffsetNode ) {
@@ -1343,57 +1432,7 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     copyOperatorToMerge(*getOperatorKnob(), isOperatorAnimatedPerFrame(), *_imp->mergeNode);
 
     if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
-        KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
-        KnobDouble* translate = dynamic_cast<KnobDouble*>( translateKnob.get() );
-        if (translate) {
-            translate->clone( _imp->cloneTranslate.get() );
-        }
-        KnobIPtr rotateKnob = _imp->effectNode->getKnobByName(kTransformParamRotate);
-        KnobDouble* rotate = dynamic_cast<KnobDouble*>( rotateKnob.get() );
-        if (rotate) {
-            rotate->clone( _imp->cloneRotate.get() );
-        }
-        KnobIPtr scaleKnob = _imp->effectNode->getKnobByName(kTransformParamScale);
-        KnobDouble* scale = dynamic_cast<KnobDouble*>( scaleKnob.get() );
-        if (scale) {
-            scale->clone( _imp->cloneScale.get() );
-        }
-        KnobIPtr uniformKnob = _imp->effectNode->getKnobByName(kTransformParamUniform);
-        KnobBool* uniform = dynamic_cast<KnobBool*>( uniformKnob.get() );
-        if (uniform) {
-            uniform->clone( _imp->cloneScaleUniform.get() );
-        }
-        KnobIPtr skewxKnob = _imp->effectNode->getKnobByName(kTransformParamSkewX);
-        KnobDouble* skewX = dynamic_cast<KnobDouble*>( skewxKnob.get() );
-        if (skewX) {
-            skewX->clone( _imp->cloneSkewX.get() );
-        }
-        KnobIPtr skewyKnob = _imp->effectNode->getKnobByName(kTransformParamSkewY);
-        KnobDouble* skewY = dynamic_cast<KnobDouble*>( skewyKnob.get() );
-        if (skewY) {
-            skewY->clone( _imp->cloneSkewY.get() );
-        }
-        KnobIPtr skewOrderKnob = _imp->effectNode->getKnobByName(kTransformParamSkewOrder);
-        KnobChoice* skewOrder = dynamic_cast<KnobChoice*>( skewOrderKnob.get() );
-        if (skewOrder) {
-            skewOrder->clone( _imp->cloneSkewOrder.get() );
-        }
-        KnobIPtr centerKnob = _imp->effectNode->getKnobByName(kTransformParamCenter);
-        KnobDouble* center = dynamic_cast<KnobDouble*>( centerKnob.get() );
-        if (center) {
-            center->clone( _imp->cloneCenter.get() );
-        }
-        KnobIPtr filterKnob = _imp->effectNode->getKnobByName(kTransformParamFilter);
-        KnobChoice* filter = dynamic_cast<KnobChoice*>( filterKnob.get() );
-        if (filter) {
-            filter->clone( _imp->cloneFilter.get() );
-        }
-        KnobIPtr boKnob = _imp->effectNode->getKnobByName(kTransformParamBlackOutside);
-        KnobBool* bo = dynamic_cast<KnobBool*>( boKnob.get() );
-        if (bo) {
-            bo->clone( _imp->cloneBlackOutside.get() );
-        }
-        copyCloneDownscaleFiltering(*_imp->cloneDownscaleFiltering, *_imp->effectNode);
+        copyCloneKnobsToTransform();
 
         // Natron 2.5 and earlier cloned frame t - offset for a Relative offset (#2416): a project saved by them keeps
         // its render (its offset is negated, a value: TimeOffset's offset does not animate)

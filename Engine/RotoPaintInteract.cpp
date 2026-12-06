@@ -1190,6 +1190,7 @@ RotoPaintInteract::makeStroke(bool prepareForLater,
         std::string name = context->generateUniqueName(itemName);
         strokeBeingPaint.reset( new RotoStrokeItem( strokeType, context, name, RotoLayerPtr() ) );
         strokeBeingPaint->createNodes(false);
+        strokeBeingPaint->setNewStrokeDefaults();
     }
 
 

@@ -24,7 +24,9 @@
 //   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
 //   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
 //   strokes of Natron 2.5 projects keep the Natron 2.5 brush;
-// - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project.
+// - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
+// - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
+//   pasted Clone stroke clones as the stroke it copies.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -50,11 +52,13 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Format.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoLayer.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoStrokeItem.h"
 
@@ -357,6 +361,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
     ASSERT_TRUE( bool(stroke) );
     stroke->getTimeOffsetKnob()->setValue(-1);
+    KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
+    ASSERT_TRUE( bool(strokeBlackOutside) );
+    const bool savedBlackOutside = strokeBlackOutside->getValue();
     const std::string rotoPaintName = _rotoPaint->getScriptName();
     const std::string strokeName = stroke->getScriptName();
     ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("clone.ntp"), 0, eProjectFileFormatText) );
@@ -368,6 +375,9 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     }
     const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
     ASSERT_TRUE( text.contains(version) );
+    // as Natron 2.5 saved it: without the Natron 2.5 brush parameter (#2398), which loading such a project checks
+    ASSERT_TRUE( text.contains("natron25Brush") );
+    text.replace("natron25Brush", "unknownParam");
     stroke.reset();
     background.reset();
     _rotoPaint.reset();
@@ -388,6 +398,15 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
         ASSERT_TRUE( bool(loaded) );
         EXPECT_EQ( (minor == 5) ? 1 : -1, loaded->getTimeOffsetKnob()->getValue() );
+        // the clone of a 2.5 project keeps the transparent outside of its source, its Black Outside is the saved one
+        // (#2417)
+        KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( loaded->getEffectNode()->getKnobByName("extendEdges") );
+        if (extendEdges) {
+            EXPECT_EQ( minor != 5, extendEdges->getValue() );
+        }
+        KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( loaded->getKnobByName("blackOutside") );
+        ASSERT_TRUE( bool(blackOutside) );
+        EXPECT_EQ( savedBlackOutside, blackOutside->getValue() );
         EXPECT_NEAR( (minor == 5) ? kBright : kDark, redAt(renderAt(rotoPaint, 2.), 54, 55), 1e-6 );
     }
 }
@@ -717,4 +736,99 @@ TEST_F(RotoPaintStrokeRenderTest, BlurStrokeLoadedFromAProject)
     for (int y = 46; y <= 54; ++y) {
         EXPECT_NEAR(session[y - 46], redAt(image, 50, y), 1e-6) << "y = " << y;
     }
+}
+
+// #2417: a Clone stroke along y = 55 from x = 20 to x = 80, its source rotated 90 degrees and scaled 0.5 about (50, 50)
+// (the TestRotoParity case clone_transform): the transformed source, 50 px wide, doesn't reach the ends of the stroke,
+// where the clone was transparent black (a hole in the image). As in the reference host, the source is extended by
+// its edge pixels: a new Clone stroke has Black Outside off and its Transform node Extend Edges on (openfx-misc's
+// Transform with it; the test is skipped without), and the ends of the stroke show the dark edge of the source, alpha
+// 1. The Natron 2.5 brush keeps the hole.
+TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    // a 100x100 source, as in the reference host's render (a larger one would cover the ends of the stroke)
+    appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 100, 100, "RotoParity", 1.) );
+    NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
+    ASSERT_TRUE( bool(background) );
+    _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( _rotoPaint && _rotoPaint->connectInput(background, 0) && _rotoPaint->getRotoContext() );
+    // a new stroke, as from the viewer or Python
+    RotoStrokeItemPtr stroke = _rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeClone, "Clone", false);
+    ASSERT_TRUE( bool(stroke) );
+    if ( !stroke->getEffectNode()->getKnobByName("extendEdges") ) {
+        GTEST_SKIP() << "the Transform plug-in has no Extend Edges (openfx-misc with SupportExt's extendEdges)";
+    }
+    KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
+    ASSERT_TRUE( bool(blackOutside) );
+    EXPECT_FALSE( blackOutside->getValue() ) << "a new Clone stroke";
+    std::vector<RotoPoint> strokePoints;
+    const std::vector<Point> points = line(20., 55., 80., 55.);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        strokePoints.push_back( RotoPoint(points[i], 1., 0.01 * i) );
+    }
+    stroke->addStroke(strokePoints);
+    stroke->setStrokeFinished();
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(0); // All
+    stroke->getBrushSizeKnob()->setValue(16.);
+    stroke->getBrushHardnessKnob()->setValue(1.);
+    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+    ASSERT_TRUE(rotate && scale && center);
+    rotate->setValue(90.);
+    scale->setValues(0.5, 0.5, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    center->setValues(50., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    ImagePtr image = renderAt(_rotoPaint, 1.);
+    for (int x : { 22, 26, 76, 78 }) { // the ends of the stroke, beyond the transformed source
+        EXPECT_NEAR(1., alphaAt(image, x, 55), 1e-5) << "x = " << x;
+        EXPECT_NEAR(kDark, redAt(image, x, 55), 1e-5) << "x = " << x << " (the reference host's render: 0.1)";
+    }
+    EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5) << "the centre, from the transformed rectangle";
+
+    stroke->getNatron25BrushKnob()->setValue(true);
+    blackOutside->setValue(true);
+    EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 22, 55), 0.5) << "the Natron 2.5 brush: a hole";
+}
+
+// A Clone stroke pasted in the session (the Roto panel's paste: a new stroke whose nodes are made, which gets the values
+// of the copied one, then whose nodes are made again) cloned as if it had no clone transform until the project was
+// loaded again: making its nodes didn't give its Transform node its clone parameters, as loading does. A stroke along
+// x = 30 cloning the bright region 30 px away, and its pasted copy, the original deactivated: the copy clones the same.
+TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(30., 20., 30., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobDoublePtr translate = stroke->getBrushCloneTranslateKnob();
+    for (double dx : { 30., -30. }) {
+        translate->setValues(dx, 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        if (redAt(renderAt(_rotoPaint, 1.), 30, 50) > 0.5) {
+            break;
+        }
+    }
+    const double original = redAt(renderAt(_rotoPaint, 1.), 30, 50);
+    ASSERT_NEAR(kBright, original, 1e-5) << "the stroke clones the bright region";
+
+    // the paste of the Roto panel (Gui/RotoPanel.cpp)
+    RotoStrokeItemPtr copy( new RotoStrokeItem( eRotoStrokeTypeClone, stroke->getContext(), "Clone2", RotoLayerPtr() ) );
+    copy->createNodes();
+    stroke->getParentLayer()->insertItem(copy, 0);
+    copy->clone( stroke.get() );
+    copy->createNodes();
+    copy->setScriptName("Clone2");
+    // the original only on frame 100
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(1); // Single
+    stroke->getLifeTimeFrameKnob()->setValue(100);
+    EXPECT_NEAR(original, redAt(renderAt(_rotoPaint, 1.), 30, 50), 1e-5) << "the pasted copy";
 }
