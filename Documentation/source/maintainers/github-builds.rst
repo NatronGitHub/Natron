@@ -248,7 +248,7 @@ release can hold stable names too (``natron_testing``).
 ``.github/workflows/sdk_release.sh`` does it for every release below
 (``upload``, which splits an archive above GitHub's 2 GiB asset limit into
 ``.partaa``, ``.partab``, …; ``prune``; ``find``; ``download``, which joins
-the parts and checks the ``.sha256``); ``sdk_release_test.sh`` tests the
+the parts and checks the ``.sha256``); ``sdk_release_test.sh`` (run by ``ci.yml``) tests the
 retention rule and the build keys without GitHub. A full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
