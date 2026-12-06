@@ -3663,7 +3663,8 @@ Node::makePreviewImage(SequenceTime time,
 
     {
         QMutexLocker k(&_imp->isBeingDestroyedMutex);
-        if (_imp->isBeingDestroyed) {
+        // (or about to be: Effect.destroyLater())
+        if (_imp->isBeingDestroyed || _imp->destroyPending) {
             return false;
         }
     }

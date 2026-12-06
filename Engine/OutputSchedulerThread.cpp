@@ -1879,6 +1879,8 @@ OutputSchedulerThread::runCallbackWithVariables(const QString& callback)
         script.append( QString::fromUtf8(")\n") );
 
         std::string err, output;
+        // a deletion that the callback queues (Effect.destroyLater()) waits until it returns
+        const Node::RenderCallbackScope callbackRuns( effect->getNode() );
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(callback.toStdString(), &err, &output) ) {
             effect->getApp()->appendToScriptEditor("Failed to run callback: " + err);
             throw std::runtime_error(err);
