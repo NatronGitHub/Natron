@@ -16,9 +16,9 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The components that the host gives the clips of an OpenFX plug-in by default, before its clip preferences action
-// (ofxClipPreferences.rst, ofxImageEffectContexts.rst), with the test plug-ins of
-// Tests/OfxTestPlugin/NatronTestPluginComponents.cpp.
+// The components and depths that the host gives the clips of an OpenFX plug-in by default, before its clip preferences
+// action, and what it keeps of the plug-in's requests (ofxClipPreferences.rst, ofxImageEffectContexts.rst), with the
+// test plug-ins of Tests/OfxTestPlugin/NatronTestPluginComponents.cpp.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -28,13 +28,17 @@
 
 #include "Global/Macros.h"
 
+#include <list>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include <ofxImageEffect.h>
 
+#include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/OfxClipInstance.h"
@@ -101,6 +105,26 @@ seen(const char* plugin,
      const char* what)
 {
     return NatronTestPlugin::counter(std::string(plugin) + "." + clipName + "." + what);
+}
+
+// the depth that the clip preferences give the input of node whose clip is clipName (-1: the output)
+ImageBitDepthEnum
+clipDepth(const NodePtr& node,
+          const std::string& clipName)
+{
+    const int inputNb = (clipName == kOfxImageEffectOutputClipName) ? -1 : inputOfClip(node, clipName);
+
+    return node->getEffectInstance()->getBitDepth(inputNb);
+}
+
+// the pixel aspect ratio that the clip preferences give the input of node whose clip is clipName (-1: the output)
+double
+clipPAR(const NodePtr& node,
+        const std::string& clipName)
+{
+    const int inputNb = (clipName == kOfxImageEffectOutputClipName) ? -1 : inputOfClip(node, clipName);
+
+    return node->getEffectInstance()->getAspectRatio(inputNb);
 }
 
 // forget what the plug-in read on its clip clipName (an impossible value), so that a test sees what the next action reads
@@ -270,4 +294,138 @@ TEST(OfxClipComponents, OutputKeepsItsDefaultIfThePluginGivesItNone)
     ASSERT_EQ( 0, seen("ComponentsFromExtra", "Extra", "unmapped") );
 
     EXPECT_EQ( 3, clipComponents(node, kOfxImageEffectOutputClipName) );
+}
+
+namespace {
+// the plug-in's clip preferences request Alpha, 8 bits and a PAR of 2 on its clips while this exists
+// (NatronTestPluginComponents.cpp)
+class RequestScope
+{
+public:
+    // plugin: its ID, net.natron.test.<name>
+    explicit RequestScope(const std::string& plugin)
+        : _counter(plugin.substr(plugin.rfind('.') + 1) + ".request")
+    {
+        NatronTestPlugin::setCounter(_counter, 1);
+    }
+
+    RequestScope(const RequestScope&) = delete;
+    RequestScope& operator=(const RequestScope&) = delete;
+
+    ~RequestScope()
+    {
+        NatronTestPlugin::setCounter(_counter, 0);
+    }
+
+private:
+    std::string _counter;
+};
+
+// the last warning of the log about the pixel preferences that the plug-in may not change, empty if none
+std::string
+lastPixelPreferencesWarning()
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    for (std::list<LogEntry>::const_reverse_iterator it = entries.rbegin(); it != entries.rend(); ++it) {
+        if ( it->message.contains( QString::fromUtf8("cannot change any of the pixel preferences") ) ) {
+            return it->message.toStdString();
+        }
+    }
+
+    return std::string();
+}
+} // anonymous namespace
+
+// In the Paint, Transition and Retimer contexts, "a plugin cannot change any of the pixel preferences of any of the
+// clips" (ofxImageEffectContexts.rst), which are "the depth of a clip's pixels", "the components of a clip's pixels" and
+// "the pixel aspect ratio of a clip" (ofxClipPreferences.rst): the host ignores the plug-in's requests on Output and the
+// mandated inputs, with a warning that names them, as HostSupport does (https://github.com/NatronGitHub/openfx/issues/488).
+// "Optional input clips do not have any context specific restrictions on plugin set preferences": Extra gets the
+// requests. Natron applied them all. In the Filter context, the plug-in's depth and PAR requests are applied, with no
+// warning. The plug-ins support multiple clip depths and PARs, so that the requests are otherwise allowed. (Natron
+// doesn't instantiate the Retimer context.)
+TEST(OfxClipComponents, PluginCannotChangeThePixelPreferences)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsPaint, kComponentsTransition, kComponentsFilter, kComponentsRGB,
+                                                 kComponentsAlpha }) ) {
+        return;
+    }
+    struct Clip
+    {
+        const char* name;
+        const char* input; // the plug-in connected to it
+        int components; // its clip preferences (0: not checked)
+        ImageBitDepthEnum depth;
+        double par;
+    };
+    struct Case
+    {
+        const char* plugin;
+        std::vector<Clip> clips; // the inputs, then Output
+        bool warning; // a warning names the requests on Output and the first input, and not those on Extra
+    };
+    const ImageBitDepthEnum f = eImageBitDepthFloat;
+    const ImageBitDepthEnum b = eImageBitDepthByte;
+    const Case cases[] = {
+        { kComponentsPaint, {
+              { kOfxImageEffectSimpleSourceClipName, kComponentsRGB, 3, f, 1. },
+              { "Brush", kComponentsAlpha, 1, f, 1. },
+              { "Extra", kComponentsRGB, 1, b, 2. },
+              { kOfxImageEffectOutputClipName, 0, 3, f, 1. },
+          }, true },
+        { kComponentsTransition, {
+              { kOfxImageEffectTransitionSourceFromClipName, kComponentsRGB, 4, f, 1. },
+              { kOfxImageEffectTransitionSourceToClipName, kComponentsAlpha, 4, f, 1. },
+              { "Extra", kComponentsRGB, 1, b, 2. },
+              { kOfxImageEffectOutputClipName, 0, 4, f, 1. },
+          }, true },
+        // Filter: the components of Source and Output are not checked. "In all contexts, except for the general
+        // context, mandated input clips cannot have their component types remapped, nor can the output"
+        // (ofxClipPreferences.rst), but Natron, like HostSupport, applies the plug-in's requests there.
+        { kComponentsFilter, {
+              { kOfxImageEffectSimpleSourceClipName, kComponentsRGB, 0, b, 2. },
+              { "Extra", kComponentsRGB, 1, b, 2. },
+              { kOfxImageEffectOutputClipName, 0, 0, b, 2. },
+          }, false },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.plugin);
+        RequestScope request(c.plugin);
+        NatronTest::NodeScope nodes;
+        NodePtr node = nodes.create(c.plugin);
+        ASSERT_TRUE(node);
+        appPTR->clearErrorLog_mt_safe();
+        for (const Clip& clip : c.clips) {
+            if (clip.input) {
+                NodePtr input = nodes.create(clip.input);
+                ASSERT_TRUE(input);
+                ASSERT_TRUE( connectClip(input, node, clip.name) );
+            }
+        }
+        for (const Clip& clip : c.clips) {
+            SCOPED_TRACE(clip.name);
+            if (clip.components) {
+                EXPECT_EQ( clip.components, clipComponents(node, clip.name) );
+            }
+            EXPECT_EQ( clip.depth, clipDepth(node, clip.name) );
+            EXPECT_EQ( clip.par, clipPAR(node, clip.name) );
+        }
+
+        const std::string warning = lastPixelPreferencesWarning();
+        if (c.warning) {
+            const std::string first = c.clips.front().name;
+            const std::vector<std::string> requests = {
+                "OfxImageClipPropComponents_Output OfxImageComponentAlpha;", "OfxImageClipPropDepth_Output OfxBitDepthByte;",
+                "OfxImageClipPropPAR_Output 2;", "OfxImageClipPropComponents_" + first + " OfxImageComponentAlpha;",
+                "OfxImageClipPropDepth_" + first + " OfxBitDepthByte;", "OfxImageClipPropPAR_" + first + " 2;",
+            };
+            for (const std::string& ignored : requests) {
+                EXPECT_NE( std::string::npos, warning.find(ignored) ) << ignored << " in: " << warning;
+            }
+            EXPECT_EQ( std::string::npos, warning.find("_Extra") ) << warning;
+        } else {
+            EXPECT_EQ( std::string(), warning );
+        }
+    }
 }
