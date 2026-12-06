@@ -78,7 +78,7 @@ jobs:
       natron_tests: ${{ steps.key.outputs.natron_tests }}
       date: ${{ steps.key.outputs.date }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
     - id: key
@@ -127,7 +127,7 @@ jobs:
         # skip_tests: whether the tests skip too on an unchanged week (#2164): "skip_tests=false" makes
         # test and test_latest run on the natron_testing archives instead
         { echo "key=$key"; echo "skip=$skip"; echo "skip_tests=$skip"; echo "sdk_hash=$sdk_hash"; } >> "$GITHUB_OUTPUT"
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: build-key
         path: build-key/
@@ -146,10 +146,10 @@ jobs:
       build: ${{ steps.sdk.outputs.build }}
       default_branch: ${{ steps.sdk.outputs.default_branch }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - uses: docker/login-action@v3
+    - uses: docker/login-action@v4
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -246,8 +246,8 @@ jobs:
       contents: read
       packages: write
     steps:
-    - uses: docker/setup-buildx-action@v3
-    - uses: docker/login-action@v3
+    - uses: docker/setup-buildx-action@v4
+    - uses: docker/login-action@v4
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -296,14 +296,14 @@ jobs:
       group: linux-sdk-${{ matrix.arch }}
       cancel-in-progress: false
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
         sparse-checkout: |
           .github/workflows/sdk_release.sh
           tools/docker/natron-sdk-setup.sh
         sparse-checkout-cone-mode: false
-    - uses: docker/login-action@v3
+    - uses: docker/login-action@v4
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -375,10 +375,10 @@ jobs:
       contents: read
       packages: read
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - uses: docker/login-action@v3
+    - uses: docker/login-action@v4
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -438,7 +438,7 @@ jobs:
             echo "::warning::no $options: no commits file"
         fi
         ls -l dist
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: Natron-Linux-${{ matrix.arch }}
         path: |
@@ -465,10 +465,10 @@ jobs:
           runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         repository: NatronGitHub/Natron-Tests
         # the commit of the build key
@@ -476,7 +476,7 @@ jobs:
         path: Natron-Tests
         persist-credentials: false
     - &get_archive
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       if: needs.package.result != 'skipped'
       with:
         name: Natron-Linux-${{ matrix.arch }}
@@ -500,7 +500,7 @@ jobs:
       run: |
         echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
         tools/docker/natron-test.sh -n Natron-Tests -o results dist/*.tar.xz
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: Natron-Linux-${{ matrix.arch }}-tests
@@ -529,10 +529,10 @@ jobs:
           runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         repository: NatronGitHub/Natron-Tests
         # the commit of the build key
@@ -571,7 +571,7 @@ jobs:
         env -i HOME="$d" PATH=/usr/bin:/bin LANG=C.UTF-8 NATRON_DISK_CACHE_PATH="$d/cache" \
             NATRON_TEST_REQUIRE_JPEGXL=1 OCIO="$P/Resources/OpenColorIO-Configs/blender/config.ocio" \
             timeout -k 10 600 "$P/NatronRenderer" -t "$PWD/Tests/gui/headless_jpegxl_roundtrip.py" < /dev/null
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: Natron-Tests-Linux-${{ matrix.arch }}-${{ matrix.runner }}
@@ -588,12 +588,12 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
         sparse-checkout: .github/workflows/attach_to_prerelease.sh
         sparse-checkout-cone-mode: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         pattern: Natron-Linux-*
         path: dist
@@ -641,7 +641,7 @@ jobs:
     permissions:
       contents: write
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
         sparse-checkout: |
@@ -649,11 +649,11 @@ jobs:
           .github/workflows/sdk_release.sh
           .github/workflows/publish_weekly.sh
         sparse-checkout-cone-mode: false
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         pattern: Natron-Linux-*
         path: dist
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: build-key
         path: build-key

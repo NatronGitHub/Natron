@@ -58,7 +58,7 @@ jobs:
       inputs: ${{ steps.key.outputs.inputs }}
       unchanged: ${{ steps.key.outputs.unchanged }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron
           ref: ${{ inputs.script_ref }}
@@ -98,7 +98,7 @@ jobs:
           echo "$key" > "$RUNNER_TEMP/weekly-key/build-key.txt"
           cp "$RUNNER_TEMP/build-inputs.txt" "$RUNNER_TEMP/weekly-key/build-inputs.txt"
       # the key of every run (#2156), also when nothing is published
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: weekly-key
           path: ${{ runner.temp }}/weekly-key/

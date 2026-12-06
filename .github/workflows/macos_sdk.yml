@@ -66,7 +66,7 @@ jobs:
       sdk: ${{ steps.find.outputs.what == 'reuse' && steps.find.outputs.name || '' }}
       sdk_run_id: ${{ steps.find.outputs.what == 'reuse' && steps.find.outputs.run || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # (the same step in the sdk job: *sdk_key)
       - &sdk_key
@@ -111,7 +111,7 @@ jobs:
           uname -m; sw_vers -productVersion; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h /
           [ "$(uname -m)" = "${{ inputs.arch }}" ] || { echo "::error::runner ${{ inputs.runner }} is $(uname -m), not ${{ inputs.arch }}"; exit 1; }
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - *sdk_key
 
@@ -169,7 +169,7 @@ jobs:
 
       - name: Upload the provision logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: sdk-logs-${{ inputs.arch }}-stage-${{ inputs.stage }}
@@ -188,7 +188,7 @@ jobs:
       - name: Upload the SDK
         id: upload_sdk
         if: steps.provision.outputs.finished == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: natron-sdk-macos-${{ inputs.arch }}-${{ env.SDK_KEY_SHORT }}
@@ -198,7 +198,7 @@ jobs:
 
       - name: Upload the state for the next stage
         if: steps.provision.outputs.finished == 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: sdk-state-${{ inputs.arch }}-${{ inputs.stage }}

@@ -116,7 +116,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/workflows/wait_for_job.sh
@@ -136,12 +136,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/workflows/attach_to_prerelease.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: Natron-macOS-arm64-{dmg,tests,macos15-tests}
           merge-multiple: true
@@ -210,7 +210,7 @@ jobs:
 
       - name: Keep the DMG for the test job
         if: steps.find.outputs.found == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Natron-macOS-dmg-to-test
           path: ${{ runner.temp }}/dmg/*.dmg
@@ -236,12 +236,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/workflows/attach_to_prerelease.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: Natron-macOS-arm64-tests
           path: assets
@@ -281,7 +281,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -290,7 +290,7 @@ jobs:
             .github/workflows/sdk_release.sh
             tools/jenkins/macos-release.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: Natron-macOS-arm64-{dmg,tests,macos15-tests}
           merge-multiple: true
