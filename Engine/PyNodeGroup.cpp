@@ -33,6 +33,7 @@
 #include "Engine/NodeGroup.h"
 #include "Engine/PyNode.h"
 #include "Engine/ReadNode.h"
+#include "Engine/ViewerInstance.h"
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
 
@@ -110,6 +111,50 @@ Group::getChildren() const
     }
 
     return ret;
+}
+
+bool
+Group::setViewerWithoutGui(const QString& name,
+                           const std::map<int, QString>& inputs)
+{
+    return setViewerWithoutGuiInternal(name, inputs, false, 0., 0.);
+}
+
+bool
+Group::setViewerWithoutGui(const QString& name,
+                           const std::map<int, QString>& inputs,
+                           double x,
+                           double y)
+{
+    return setViewerWithoutGuiInternal(name, inputs, true, x, y);
+}
+
+bool
+Group::setViewerWithoutGuiInternal(const QString& name,
+                                   const std::map<int, QString>& inputs,
+                                   bool hasPosition,
+                                   double x,
+                                   double y)
+{
+    if ( raiseIfGroupDeleted(this) ) {
+        return false;
+    }
+    NodeCollectionPtr collection = _collection.lock();
+    if (!collection) {
+        return false;
+    }
+    std::map<int, std::string> inputNames;
+    for (std::map<int, QString>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
+        if ( (it->first < 0) || (it->first >= ViewerInstance::kNInputs) ) {
+            PyErr_SetString( PyExc_ValueError, QString::fromUtf8("setViewerWithoutGui(): %1 is not an input index of a Viewer (0 to %2)")
+                             .arg(it->first).arg(ViewerInstance::kNInputs - 1).toStdString().c_str() );
+
+            return false;
+        }
+        inputNames[it->first] = it->second.toStdString();
+    }
+
+    return collection->setViewerWithoutGui(name.toStdString(), inputNames, hasPosition, x, y);
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

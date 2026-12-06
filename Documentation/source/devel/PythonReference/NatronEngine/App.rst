@@ -191,6 +191,11 @@ Creates a new node instantiating the plug-in specified with the given *pluginID*
 The optional *group* parameter can be used to specify into which :doc:`group<Group>` the node
 should be created, *None* meaning the project's top level.
 
+Without a GUI (NatronRenderer, ``Natron -b``), there are no Viewer nodes: the creation of a Viewer
+(``fr.inria.built-in.Viewer``) returns *None*, and the group keeps the Viewer, which a save of the
+project writes; :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` sets its
+inputs and position.
+
 In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()
@@ -265,6 +270,9 @@ Here is an example on how to pass properties to the createNode function::
   *Description*: Indicates the initial *script-name* of the node
   By default Natron will name the node according to the plug-in label and will add a digit
   afterwards dependending on the current number of instances of that plug-in.
+  If another node of the group has that name, the node gets that name without its
+  ``_<number>`` suffix if it is free, else with the smallest free suffix from ``_2``
+  (``Blur1`` becomes ``Blur1_2``, ``Blur1_2`` becomes ``Blur1``).
 
 - *Name*: **CreateNodeArgsPropNodeInitialParamValues**
 
@@ -683,7 +691,8 @@ inform the user of various information, warnings or errors.
     :meth:`Effect.setSize()<NatronEngine.Effect.setSize>` and
     :meth:`Effect.setColor()<NatronEngine.Effect.setColor>`), and save them back. A Python project
     saved by them has the positions, sizes and colours, and the Viewer nodes of a *.ntp* file that
-    they loaded, but not those of a Python project, which they don't create (and the Python format
+    they loaded, and those of a Python project, which they keep without creating them (see
+    :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>`; the Python format
     never has viewer settings or a window layout). The window layout of a project saved by Natron
     1.x is not saved back. The nodes inside a PyPlug instance are placed by the PyPlug: their
     positions are not GUI data. Since they read the GUI data, they can't load a project whose GUI

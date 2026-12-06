@@ -311,6 +311,53 @@ try:
     with_viewer = a.loadProject(os.environ["NATRON_TEST_WITHVIEWER"])
     if with_viewer is None or with_viewer.getNode("Dot1") is None:
         raise RuntimeError("the project with a Viewer was not loaded")
+    text = NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText
+    # a Viewer created without a name, connected and placed only when it
+    # exists: it is kept as Viewer1, without its input and its position
+    # (#2241)
+    if not with_viewer.saveProjectAs(os.environ["NATRON_TEST_WITHVIEWERNTP"],
+                                     text):
+        raise RuntimeError("saveProjectAs(withviewer.ntp) failed")
+    # a Viewer created with a name that is taken is named as a node would be
+    # (with a warning)
+    name = NatronEngine.StringNodeCreationProperty("Viewer1")
+    if with_viewer.createNode("fr.inria.built-in.Viewer", 1, with_viewer,
+                              {"CreateNodeArgsPropNodeInitialName": name}):
+        raise RuntimeError("NatronRenderer created a Viewer")
+    if not with_viewer.setViewerWithoutGui("Viewer1_2", {}):
+        raise RuntimeError("the second Viewer1 is not Viewer1_2")
+    # the Viewers of a project saved as Python by the GUI (#2241)
+    viewers = a.loadProject(os.environ["NATRON_TEST_VIEWERS"])
+    if viewers is None or viewers.projectLoadedWithErrors():
+        raise RuntimeError("the project with Viewers was not loaded")
+    if viewers.getNode("Viewer1") is not None:
+        raise RuntimeError("NatronRenderer created a Viewer")
+    if viewers.setViewerWithoutGui("NoViewer", {0: "Dot1"}):
+        raise RuntimeError("setViewerWithoutGui() set a Viewer that does "
+                           "not exist")
+    for index in (-1, 10):  # a Viewer has the inputs 0 to 9
+        try:
+            viewers.setViewerWithoutGui("Viewer1", {index: "Dot1"})
+            raise RuntimeError("setViewerWithoutGui() took the index %d"
+                               % index)
+        except ValueError:
+            pass
+    if not viewers.saveProjectAs(os.environ["NATRON_TEST_VIEWERSNTP"], text):
+        raise RuntimeError("saveProjectAs(viewers.ntp) failed")
+    if not viewers.saveProjectAsPython(os.environ["NATRON_TEST_VIEWERSPY"]):
+        raise RuntimeError("saveProjectAsPython(viewers2.py) failed")
+    viewers = a.loadProject(os.environ["NATRON_TEST_VIEWERSNTP"])
+    if viewers is None or not viewers.saveProjectAsPython(
+            os.environ["NATRON_TEST_VIEWERSNTPPY"]):
+        raise RuntimeError("viewers.ntp was not saved as Python")
+    # the Viewers follow their inputs: renamed, deleted
+    viewers = a.loadProject(os.environ["NATRON_TEST_VIEWERS"])
+    if viewers is None or not viewers.getNode("Dot1").setScriptName("Renamed"):
+        raise RuntimeError("Dot1 of viewers.py was not renamed")
+    viewers.getNode("Group1.Dot2").destroy()
+    if not viewers.saveProjectAs(os.environ["NATRON_TEST_VIEWERSEDITED"],
+                                 text):
+        raise RuntimeError("saveProjectAs(viewersedited.ntp) failed")
     # Roto shapes, as a PyPlug or a project creates them (see WITH_ROTO)
     if "net.sf.openfx.RotoPlugin" in natron.getPluginIDs():
         saved = []
@@ -485,8 +532,10 @@ if __name__ == "__main__":
     createProject(app)
 """
 
-# A project with a Viewer, as the GUI saves it (Project::exportToPython()):
-# NatronRenderer, which has no Viewers, loads it without the Viewer.
+# A project with a Viewer created without a name, and connected and placed
+# only when it exists (as written by hand, or by the 2.6 development builds
+# before Group.setViewerWithoutGui()): NatronRenderer, which has no Viewers,
+# keeps the Viewer, without its input and its position (#2241).
 WITH_VIEWER = """# -*- coding: utf-8 -*-
 # Natron Project
 
@@ -507,6 +556,51 @@ def createProject(app):
 
     if groupViewer1 is not None:
         groupViewer1.connectInput(0, groupDot1)
+
+
+if __name__ == "__main__":
+    createProject(app)
+"""
+
+
+# A project with Viewers, at the top level and in a Group, as the GUI saves it
+# since Group.setViewerWithoutGui() (Project::exportToPython()): NatronRenderer
+# keeps them, with their inputs and positions (#2241).
+VIEWERS = """# -*- coding: utf-8 -*-
+# Natron Project
+
+import NatronEngine
+
+
+def createProject(app):
+    group = app
+    lastNode = app.createNode("fr.inria.built-in.Dot", 1, group)
+    lastNode.setScriptName("Dot1")
+    groupDot1 = lastNode
+    del lastNode
+    lastNode = app.createNode("fr.inria.built-in.Group", 1, group)
+    lastNode.setScriptName("Group1")
+    groupGroup1 = lastNode
+    del lastNode
+    groupgroup = groupGroup1
+    lastNode = app.createNode("fr.inria.built-in.Dot", 1, groupgroup)
+    lastNode.setScriptName("Dot2")
+    groupgroupDot2 = lastNode
+    del lastNode
+    # Viewer "InnerViewer"
+    groupgroupInnerViewer = app.createNode("fr.inria.built-in.Viewer", 1, groupgroup, {"CreateNodeArgsPropNodeInitialName": NatronEngine.StringNodeCreationProperty("InnerViewer")})
+    if groupgroupInnerViewer is not None:
+        groupgroupInnerViewer.setPosition(30, 40)
+        groupgroupInnerViewer.connectInput(1, groupgroupDot2)
+    else:
+        groupgroup.setViewerWithoutGui("InnerViewer", {1: "Dot2"}, 30, 40)
+    # Viewer "Viewer1"
+    groupViewer1 = app.createNode("fr.inria.built-in.Viewer", 1, group, {"CreateNodeArgsPropNodeInitialName": NatronEngine.StringNodeCreationProperty("Viewer1")})
+    if groupViewer1 is not None:
+        groupViewer1.setPosition(10, 20)
+        groupViewer1.connectInput(0, groupDot1)
+    else:
+        group.setViewerWithoutGui("Viewer1", {0: "Dot1"}, 10, 20)
 
 
 if __name__ == "__main__":
@@ -565,6 +659,12 @@ def write_test_files(tmp_dir, env):
     files["roto2"] = os.path.join(tmp_dir, "roto2.py")
     files["withviewer"] = _write(os.path.join(tmp_dir, "withviewer.py"),
                                  WITH_VIEWER)
+    files["withviewerntp"] = os.path.join(tmp_dir, "withviewer.ntp")
+    files["viewers"] = _write(os.path.join(tmp_dir, "viewers.py"), VIEWERS)
+    files["viewersntp"] = os.path.join(tmp_dir, "viewers.ntp")
+    files["viewerspy"] = os.path.join(tmp_dir, "viewers2.py")
+    files["viewersntppy"] = os.path.join(tmp_dir, "viewers3.py")
+    files["viewersedited"] = os.path.join(tmp_dir, "viewersedited.ntp")
     for name, path in files.items():
         env["NATRON_TEST_" + name.upper()] = path
     for name, script in (("build", BUILD), ("load", LOAD),

@@ -1813,6 +1813,24 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
     if ( findId == QString::fromUtf8(PLUGINID_NATRON_VIEWER) ) {
         // a Viewer is GUI data (see Project::fileHasGuiData()), even in background mode, which has none
         getProject()->onGuiDataSet();
+        if ( appPTR->isBackground() && !serialization && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+            // There are no Viewers in background mode: the group keeps it, as the Viewers of a project file
+            // (NodeCollectionSerialization::restoreFromSerialization()), to save it with the project, and a script
+            // sets its inputs and position with Group.setViewerWithoutGui() (#2241)
+            NodeCollectionPtr group = args.getProperty<NodeCollectionPtr>(kCreateNodeArgsPropGroupContainer);
+            if (!group) {
+                group = getProject();
+            }
+            const std::string name = args.getProperty<std::string>(kCreateNodeArgsPropNodeInitialName);
+            const std::string scriptName = group->createViewerWithoutGui(name);
+            if ( !name.empty() && (scriptName != name) ) {
+                // Group.setViewerWithoutGui(name) will not find it
+                std::cerr << tr("Warning: the Viewer %1 is named %2: another node or Viewer has that name.")
+                             .arg( QString::fromUtf8( name.c_str() ), QString::fromUtf8( scriptName.c_str() ) ).toStdString() << std::endl;
+            }
+
+            return node;
+        }
     }
 
 

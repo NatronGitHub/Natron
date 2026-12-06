@@ -68,6 +68,12 @@ GCC_DIAG_SUGGEST_OVERRIDE_ON
     friend class ViewerCurrentFrameRequestScheduler;
 
 public:
+    // the version of the plug-in and the number of inputs, also those of the Viewers kept without a GUI
+    // (NodeCollection::createViewerWithoutGui())
+    static constexpr int kMajorVersion = 1;
+    static constexpr int kMinorVersion = 0;
+    static constexpr int kNInputs = 10;
+
     static EffectInstance* BuildEffect(NodePtr n) WARN_UNUSED_RETURN;
 
     ViewerInstance(NodePtr node);
@@ -373,12 +379,12 @@ private:
     virtual bool isInputOptional(int /*n*/) const OVERRIDE FINAL;
     virtual int getMajorVersion() const OVERRIDE FINAL
     {
-        return 1;
+        return kMajorVersion;
     }
 
     virtual int getMinorVersion() const OVERRIDE FINAL
     {
-        return 0;
+        return kMinorVersion;
     }
 
     virtual std::string getPluginID() const OVERRIDE FINAL

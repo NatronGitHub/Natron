@@ -50,29 +50,36 @@ void trimNumber(std::string &baseName)
     }
 }
 
-// name if no other active node of group has it, else baseName (name without its "_<number>" suffix) followed by the
-// smallest free suffix from "_2". Each candidate is looked up in the index of the names of the group
-// (NodeCollection::isScriptNameUsed()): reading the names of all the nodes for each node made the naming of pasted or
-// loaded nodes quadratic (#1743, #2215).
+std::string
+availableScriptName(const std::string& name,
+                    const std::function<bool(const std::string&)>& isUsed)
+{
+    if ( !isUsed(name) ) {
+        return name;
+    }
+    std::string baseName = name;
+    trimNumber(baseName);
+    if ( !isUsed(baseName) ) {
+        return baseName;
+    }
+    for (int no = 2;; ++no) {
+        const std::string candidate = baseName + '_' + std::to_string(no);
+        if ( !isUsed(candidate) ) {
+            return candidate;
+        }
+    }
+}
+
+// Each candidate is looked up in the index of the names of the group (NodeCollection::isScriptNameUsed()): reading
+// the names of all the nodes for each node made the naming of pasted or loaded nodes quadratic (#1743, #2215).
 static std::string
 availableScriptName(const NodeCollection& group,
                     const Node* node,
                     const std::string& name)
 {
-    if ( !group.isScriptNameUsed(name, node) ) {
-        return name;
-    }
-    std::string baseName = name;
-    trimNumber(baseName);
-    if ( !group.isScriptNameUsed(baseName, node) ) {
-        return baseName;
-    }
-    for (int no = 2;; ++no) {
-        const std::string candidate = baseName + '_' + std::to_string(no);
-        if ( !group.isScriptNameUsed(candidate, node) ) {
-            return candidate;
-        }
-    }
+    return availableScriptName(name, [&group, node](const std::string& candidate) {
+        return group.isScriptNameUsed(candidate, node);
+    });
 }
 
 void

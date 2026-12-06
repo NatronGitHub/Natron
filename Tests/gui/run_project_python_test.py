@@ -38,8 +38,15 @@ Usage: run_project_python_test.py /path/to/NatronRenderer [--debugger]
    that the afterProjectLoad callback ran and that
    app.projectLoadedWithErrors() is False, writes the state to loaded.json and
    saves the project again to second.py, which must be first.py
-   (idempotence). Loading a project with a Viewer, as the GUI saves it, works
-   (NatronRenderer has no Viewers). With the openfx-misc plug-ins, a project
+   (idempotence). NatronRenderer has no Viewers, but keeps those of a Python
+   project (#2241): a project with Viewers at the top level and in a Group,
+   as the GUI saves it, is saved as viewers.ntp, whose Viewers must have their
+   inputs and positions, and as viewers2.py, which must be the script that
+   viewers.ntp is saved as; after a rename of one input and the deletion of
+   the other, the Viewers saved have the new name and no input; a project
+   that creates its Viewer without a name, and connects and places it only
+   when it exists, keeps it, without its input and position. With the
+   openfx-misc plug-ins, a project
    with Roto shapes in a sub-layer is loaded and saved three times: the
    second and third files must be the same, and the shape keeps its
    parameters. The
@@ -64,6 +71,7 @@ import os
 import shutil
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 import natronprojectpython
 import natronrunner
@@ -101,6 +109,87 @@ def _print_differences(path, expected, got):
                                    got[key])
     elif expected != got:
         print("  %s: %r, expected %r" % (path, got, expected))
+
+
+def _viewers(path):
+    """Reads the Viewers of a text .ntp file.
+
+    Args:
+      path: the file.
+
+    Returns:
+      (inputs, positions): by script-name, the inputs of each Viewer of the
+      node collections ({input label: node name}), and by fully qualified
+      name, the position (x, y) of each node of the GUI data.
+    """
+    root = ET.parse(path).getroot()
+    inputs = {}
+    positions = {}
+    for element in root.iter():
+        if element.findtext("Plugin_id") == natronrunner.VIEWER_PLUGIN_ID.decode():
+            items = element.find("Inputs_map").findall("item")
+            inputs[element.findtext("Plugin_script_name")] = {
+                item.findtext("first"): item.findtext("second") for item in items}
+        elif element.find("X_position") is not None:
+            positions[element.findtext("Name")] = (
+                float(element.findtext("X_position")),
+                float(element.findtext("Y_position")))
+    return inputs, positions
+
+
+def _check_viewers(files):
+    """Checks the Viewers that NatronRenderer kept from Python projects (#2241).
+
+    Args:
+      files: the paths, see natronprojectpython.write_test_files().
+
+    Returns:
+      True if they have their inputs and positions.
+    """
+    ok = True
+    inputs, positions = _viewers(files["viewersntp"])
+    expected = {"Viewer1": {"1": "Dot1"}, "InnerViewer": {"2": "Dot2"}}
+    if inputs != expected:
+        print("FAILED: viewers.ntp: the Viewers are %r, expected %r"
+              % (inputs, expected))
+        ok = False
+    for name, position in (("Viewer1", (10., 20.)),
+                           ("Group1.InnerViewer", (30., 40.))):
+        if positions.get(name) != position:
+            print("FAILED: viewers.ntp: %s is at %r, expected %r"
+                  % (name, positions.get(name), position))
+            ok = False
+    # the .ntp and the Python routes write the same script, which sets them
+    with open(files["viewerspy"], "rb") as f:
+        python = f.read()
+    with open(files["viewersntppy"], "rb") as f:
+        if f.read() != python:
+            print("FAILED: viewers.ntp and viewers.py were not saved as the "
+                  "same Python project")
+            ok = False
+    for line in (b'group.setViewerWithoutGui("Viewer1", {0: "Dot1"}, 10, 20)',
+                 b'groupgroup.setViewerWithoutGui("InnerViewer", {1: "Dot2"}, '
+                 b'30, 40)'):
+        if line not in python:
+            print("FAILED: viewers2.py does not have %s" % line.decode())
+            ok = False
+    if not ok:
+        print("viewers2.py:\n" + python.decode())
+    # renamed and deleted inputs
+    inputs, _ = _viewers(files["viewersedited"])
+    expected = {"Viewer1": {"1": "Renamed"}, "InnerViewer": {}}
+    if inputs != expected:
+        print("FAILED: viewersedited.ntp: the Viewers are %r, expected %r"
+              % (inputs, expected))
+        ok = False
+    # a Viewer created without a name, set only when it exists: kept, but
+    # not its input or its position
+    inputs, positions = _viewers(files["withviewerntp"])
+    if inputs != {"Viewer1": {}} or "Viewer1" in positions:
+        print("FAILED: withviewer.ntp: the Viewers are %r, at %r"
+              % (inputs, positions))
+        ok = False
+    return ok
 
 
 def _check_results(files):
@@ -157,7 +246,7 @@ def main(argv):
                 and run(renderer + ["-t", "-l", files["onload"],
                                     files["first"]], env)):
             return 1
-        if not _check_results(files):
+        if not _check_results(files) or not _check_viewers(files):
             return 1
         print("project python test passed")
         return 0

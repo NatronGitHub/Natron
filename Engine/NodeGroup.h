@@ -28,7 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
+#include <map>
 #include <set>
 
 CLANG_DIAG_OFF(deprecated)
@@ -49,6 +51,11 @@ NATRON_NAMESPACE_ENTER
 
 
 struct NodeCollectionPrivate;
+
+// name if isUsed(name) is false, else name without its "_<number>" suffix if that is free, else with the smallest free
+// suffix from "_2": the script-name that a node created with a given name gets (Node::initNodeScriptName(), in
+// NodeName.cpp)
+std::string availableScriptName(const std::string& name, const std::function<bool(const std::string&)>& isUsed);
 
 class NodeCollection
 {
@@ -112,6 +119,16 @@ public:
     bool setViewerWithoutGuiData(const std::string& scriptName, const NodeGuiSerialization& data);
     // copies, named after their Viewer in the collection (see Node::getFullyQualifiedName())
     std::list<NodeGuiSerializationPtr> getViewersWithoutGuiData() const;
+    // A Viewer that a script creates without a GUI (App.createNode(), see AppInstance::createNodeInternal()), kept
+    // as those of a project file: the Viewer of this version of Natron, named as a node of the collection would be
+    // (availableScriptName(), or "Viewer1", "Viewer2"... if name is empty), among its nodes and kept Viewers.
+    // Returns its name.
+    std::string createViewerWithoutGui(const std::string& name);
+    // Group.setViewerWithoutGui(): sets the inputs of the kept Viewer named scriptName (the script name of a node of
+    // the collection, by input index), and its position if hasPosition. False if the collection keeps no Viewer
+    // named scriptName (with a GUI, there are none).
+    bool setViewerWithoutGui(const std::string& scriptName, const std::map<int, std::string>& inputs,
+                             bool hasPosition, double x, double y);
 
 private:
 
