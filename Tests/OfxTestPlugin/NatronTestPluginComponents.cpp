@@ -16,15 +16,17 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The default components of the clips (Tests/OfxClipComponents_Test.cpp). They render nothing.
+// The default clip preferences of the clips (Tests/OfxClipComponents_Test.cpp). They render nothing.
 // - net.natron.test.ComponentsRGBA, net.natron.test.ComponentsRGB, net.natron.test.ComponentsAlpha: generators (the
 //   General context, without inputs, where the plug-in may set the output components) whose output has these
 //   components;
 // - net.natron.test.ComponentsFilter: the Filter context, with an optional input "Extra";
 // - net.natron.test.ComponentsGeneral: the same clips in the General context;
-// - net.natron.test.ComponentsTransition: the Transition context;
+// - net.natron.test.ComponentsTransition: the Transition context, with an optional input "Extra";
 // - net.natron.test.ComponentsPaint: the Paint context (Source, Brush, which only supports Alpha, as the spec says),
 //   with an optional input "Extra";
+// - net.natron.test.ComponentsGeneralMask: the General context, with an optional mask "Mask" (Alpha only);
+// - net.natron.test.ComponentsGeneralMaskFirst: the same, with Mask defined before Source;
 // - net.natron.test.ComponentsFromExtra: as ComponentsGeneral, but its clip preferences give Output the unmapped
 //   components of "Extra", as some plug-ins give it those of an input that may be unconnected.
 // Every clip but Brush supports RGBA, RGB and Alpha. In the clip preferences action of the last five,
@@ -32,6 +34,9 @@
 // "<plugin>.<clip>.unmapped" (kOfxImageEffectPropComponents, kOfxImageClipPropUnmappedComponents) and
 // "<plugin>.<clip>.connected" (kOfxImageClipPropConnected), with the components coded as their number (0 for
 // kOfxImageComponentNone, -1 for any other value).
+// ComponentsFilter, ComponentsTransition and ComponentsPaint support 8-bit and float images, multiple clip depths and
+// multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences request Alpha on Output
+// and on every input but Brush, and 8 bits and a pixel aspect ratio of 2 on every clip.
 
 #include <cstring>
 #include <string>
@@ -56,21 +61,27 @@ struct ComponentsPlugin
     std::vector<const char*> inputs; // the input clips
     const char* optionalInput; // one of them is optional, or NULL
     const char* outputFromInput; // the clip preferences give Output the unmapped components of this input, or NULL
+    bool multiple; // 8-bit and float, multiple clip depths and PARs, and the "<plugin>.request" counter
 };
 
-const ComponentsPlugin gRGBA = { "ComponentsRGBA", kOfxImageEffectContextGeneral, kOfxImageComponentRGBA, {}, 0, 0 };
-const ComponentsPlugin gRGB = { "ComponentsRGB", kOfxImageEffectContextGeneral, kOfxImageComponentRGB, {}, 0, 0 };
-const ComponentsPlugin gAlpha = { "ComponentsAlpha", kOfxImageEffectContextGeneral, kOfxImageComponentAlpha, {}, 0, 0 };
+const ComponentsPlugin gRGBA = { "ComponentsRGBA", kOfxImageEffectContextGeneral, kOfxImageComponentRGBA, {}, 0, 0, false };
+const ComponentsPlugin gRGB = { "ComponentsRGB", kOfxImageEffectContextGeneral, kOfxImageComponentRGB, {}, 0, 0, false };
+const ComponentsPlugin gAlpha = { "ComponentsAlpha", kOfxImageEffectContextGeneral, kOfxImageComponentAlpha, {}, 0, 0, false };
 const ComponentsPlugin gFilter = { "ComponentsFilter", kOfxImageEffectContextFilter, 0,
-                                   { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0 };
+                                   { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0, true };
 const ComponentsPlugin gGeneral = { "ComponentsGeneral", kOfxImageEffectContextGeneral, 0,
-                                    { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0 };
+                                    { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0, false };
+const ComponentsPlugin gGeneralMask = { "ComponentsGeneralMask", kOfxImageEffectContextGeneral, 0,
+                                        { kOfxImageEffectSimpleSourceClipName, "Mask" }, "Mask", 0, false };
+const ComponentsPlugin gGeneralMaskFirst = { "ComponentsGeneralMaskFirst", kOfxImageEffectContextGeneral, 0,
+                                             { "Mask", kOfxImageEffectSimpleSourceClipName }, "Mask", 0, false };
 const ComponentsPlugin gFromExtra = { "ComponentsFromExtra", kOfxImageEffectContextGeneral, 0,
-                                      { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", "Extra" };
+                                      { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", "Extra", false };
 const ComponentsPlugin gPaint = { "ComponentsPaint", kOfxImageEffectContextPaint, 0,
-                                  { kOfxImageEffectSimpleSourceClipName, "Brush", "Extra" }, "Extra", 0 };
+                                  { kOfxImageEffectSimpleSourceClipName, "Brush", "Extra" }, "Extra", 0, true };
 const ComponentsPlugin gTransition = { "ComponentsTransition", kOfxImageEffectContextTransition, 0,
-                                       { kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName }, 0, 0 };
+                                       { kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName, "Extra" },
+                                       "Extra", 0, true };
 
 int
 componentsCode(const char* components)
@@ -105,9 +116,14 @@ defineClip(OfxImageEffectHandle effect,
     if (stat != kOfxStatOK) {
         return stat;
     }
-    // "an input clip names *Brush*, the only component type it supports is 'alpha'" (ofxImageEffectContexts.rst)
-    if (std::strcmp(name, "Brush") == 0) {
+    // "an input clip names *Brush*, the only component type it supports is 'alpha'" (ofxImageEffectContexts.rst); a
+    // clip named Mask is a mask (kOfxImageClipPropIsMask), Alpha only, as the masks of the openfx-misc plug-ins
+    const bool mask = (std::strcmp(name, "Mask") == 0);
+    if ( mask || (std::strcmp(name, "Brush") == 0) ) {
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentAlpha);
+        if (mask) {
+            gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, 1);
+        }
     } else {
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 1, kOfxImageComponentRGB);
@@ -178,6 +194,11 @@ componentsPluginMain(const ComponentsPlugin& plugin,
         gPropSuite->propSetString(props, kOfxImageEffectPluginPropGrouping, 0, "Other/Test");
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedContexts, 0, plugin.context);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
+        if (plugin.multiple) {
+            gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 1, kOfxBitDepthByte);
+            gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultipleClipDepths, 0, 1);
+            gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsMultipleClipPARs, 0, 1);
+        }
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
 
         return kOfxStatOK;
@@ -194,6 +215,20 @@ componentsPluginMain(const ComponentsPlugin& plugin,
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
         recordInputs(plugin, effect);
+        if ( plugin.multiple && natronTestGetCounter(std::string(plugin.name) + ".request") ) {
+            std::vector<const char*> clips = plugin.inputs;
+            clips.push_back(kOfxImageEffectOutputClipName);
+            for (const char* name : clips) {
+                const std::string clip(name);
+                if (clip != "Brush") {
+                    gPropSuite->propSetString(outArgs, ("OfxImageClipPropComponents_" + clip).c_str(), 0, kOfxImageComponentAlpha);
+                }
+                gPropSuite->propSetString(outArgs, ("OfxImageClipPropDepth_" + clip).c_str(), 0, kOfxBitDepthByte);
+                gPropSuite->propSetDouble(outArgs, ("OfxImageClipPropPAR_" + clip).c_str(), 0, 2.);
+            }
+
+            return kOfxStatOK;
+        }
         const char* outputComponents = plugin.outputComponents;
         if (plugin.outputFromInput) {
             OfxImageClipHandle clip = 0;
@@ -236,6 +271,8 @@ COMPONENTS_PLUGIN_MAIN(generalMain, gGeneral)
 COMPONENTS_PLUGIN_MAIN(transitionMain, gTransition)
 COMPONENTS_PLUGIN_MAIN(paintMain, gPaint)
 COMPONENTS_PLUGIN_MAIN(fromExtraMain, gFromExtra)
+COMPONENTS_PLUGIN_MAIN(generalMaskMain, gGeneralMask)
+COMPONENTS_PLUGIN_MAIN(generalMaskFirstMain, gGeneralMaskFirst)
 
 void
 setHost(OfxHost* host)
@@ -252,10 +289,13 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsTransition", 1, 0, setHost, transitionMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsFromExtra", 1, 0, setHost, fromExtraMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsPaint", 1, 0, setHost, paintMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMask", 1, 0, setHost, generalMaskMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMaskFirst", 1, 0, setHost, generalMaskFirstMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
-    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
+    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]), NatronTestPluginRegistrar(&gPlugins[8]),
+    NatronTestPluginRegistrar(&gPlugins[9]),
 };
 } // anonymous namespace

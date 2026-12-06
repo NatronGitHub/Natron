@@ -1047,16 +1047,20 @@ Node::isSupportedComponent(int inputNb,
 }
 
 
+// depth if the plug-in supports it, whatever the order of its supported depths; else float, short or 8 bits, the first
+// that it supports (a plug-in that listed float before 8 bits got float for an 8-bit input)
 ImageBitDepthEnum
 Node::getClosestSupportedBitDepth(ImageBitDepthEnum depth)
 {
+    if ( isSupportedBitDepth(depth) ) {
+        return depth;
+    }
+
     bool foundShort = false;
     bool foundByte = false;
 
     for (std::list<ImageBitDepthEnum>::const_iterator it = _imp->supportedDepths.begin(); it != _imp->supportedDepths.end(); ++it) {
-        if (*it == depth) {
-            return depth;
-        } else if (*it == eImageBitDepthFloat) {
+        if (*it == eImageBitDepthFloat) {
             return eImageBitDepthFloat;
         } else if (*it == eImageBitDepthShort) {
             foundShort = true;

@@ -484,12 +484,23 @@ public:
 
     /**
      * @brief The inputs whose components the output has, if the node mandates it (getDefaultMetadata()): by default
-     * the output and these inputs get the most components among them, whatever the other inputs. Empty (the
-     * default): the output gets the most components among all the inputs.
+     * the output and these inputs get the union of their components (the most components, except that Alpha and
+     * colour make RGBA), whatever the other inputs. Empty (the default): the output gets the union of the
+     * components of all the inputs.
      **/
     virtual std::vector<int> getInputsWithOutputComponents() const WARN_UNUSED_RETURN
     {
         return std::vector<int>();
+    }
+
+    /**
+     * @brief True if the output and the non-optional inputs always have the same pixel depth, even if the node
+     * supports multiple clip depths (getDefaultMetadata()): the deepest of the inputs, as the node supports it.
+     * False (the default): with multiple clip depths, each input keeps its own depth.
+     **/
+    virtual bool mandatedClipsHaveTheSameDepth() const WARN_UNUSED_RETURN
+    {
+        return false;
     }
 
     virtual bool getMakeSettingsPanel() const { return true; }

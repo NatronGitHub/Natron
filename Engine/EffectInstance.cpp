@@ -5368,15 +5368,25 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
         return eStatusFailed;
     }
 
-    const bool multiBitDepth = supportsMultipleClipDepths();
+    // with multiple clip depths, each non-optional input keeps its own depth, unless the node ties them
+    const bool multiBitDepth = supportsMultipleClipDepths() && !mandatedClipsHaveTheSameDepth();
     int nInputs = getNInputs();
     metadata.clearAndResize(nInputs);
+
+    // The union of two numbers of components (0: none yet): the most components, except that Alpha and colour make
+    // RGBA (Alpha into RGB would lose the alpha), as in HostSupport's default clip preferences and the Support
+    // library's getDefaultOutputClipComponents().
+    auto joinComponents = [](int a,
+                             int b) {
+        return ( a && b && ( (a == 1) != (b == 1) ) ) ? 4 : std::max(a, b);
+    };
 
     // OK find the deepest chromatic component on our input clips and the one with the
     // most components
     bool hasSetCompsAndDepth = false;
     ImageBitDepthEnum deepestBitDepth = eImageBitDepthNone;
     int mostComponents = 0;
+    int maskComponents = 0; // the most components of the masks, which stay out of the union (see below)
 
     //Default to the project frame rate
     double frameRate = getApp()->getProjectFrameRate();
@@ -5433,13 +5443,20 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
                 deepestBitDepth = rawDepth;
             }
 
-            if ( rawComp > mostComponents ) {
-                mostComponents = rawComp;
+            // A mask doesn't bring its channels into the output: it only counts as before (the most components), after
+            // the union of the other inputs whatever the input order, so that an RGB Source with a mask keeps an RGB
+            // output (the masked filters that leave the output components to the host require the Source's)
+            if ( isInputMask(i) ) {
+                maskComponents = std::max(maskComponents, rawComp);
+            } else {
+                mostComponents = joinComponents(mostComponents, rawComp);
             }
         }
 
     } // for each input
 
+
+    mostComponents = std::max(mostComponents, maskComponents);
 
     if (!hasSetCompsAndDepth) {
         mostComponents = 4;
@@ -5448,21 +5465,17 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
 
     // The output of a node that ties it to some of its inputs (getInputsWithOutputComponents(), e.g. the Source of an
     // OpenFX filter) gets the union of the components of those that are connected, whatever its other inputs, and so
-    // do these inputs: the most components, except that Alpha and colour make RGBA, as in HostSupport's default clip
-    // preferences and the Support library's getDefaultOutputClipComponents() (Alpha into RGB would lose the alpha).
-    // Else, or if none of them is connected, it gets the most components among all the inputs.
-    // (Natron doesn't use HostSupport's setDefaultClipPreferences(), which ties Output to Source in the Filter
-    // context only.)
+    // do these inputs. Else, or if none of them is connected, it gets the union of the components of all the inputs
+    // but the masks (the General context, #2471). The spec's General default covers RGBA and Alpha only ("RGBA if any
+    // of the inputs is RGBA", "otherwise A if the effect has any inputs", ofxClipPreferences.rst); Alpha and colour
+    // make RGBA as in HostSupport's default clip preferences and the Support library's
+    // getDefaultOutputClipComponents(), which count the masks too. Natron doesn't use HostSupport's
+    // setDefaultClipPreferences().
     const std::vector<int> tiedInputs = getInputsWithOutputComponents();
     int tiedComponents = 0;
     for (int i : tiedInputs) {
         if ( (i >= 0) && (i < nInputs) && inputs[i] ) {
-            const int comps = getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps);
-            if ( tiedComponents && ( (tiedComponents == 1) != (comps == 1) ) ) {
-                tiedComponents = 4;
-            } else {
-                tiedComponents = std::max(tiedComponents, comps);
-            }
+            tiedComponents = joinComponents( tiedComponents, getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps) );
         }
     }
 
