@@ -1227,6 +1227,38 @@
                 }
             </inject-code>
         </modify-function>
+        <modify-function signature="connectInputLater(int,const Effect*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1, %2);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="disconnectInputLater(int)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setScriptNameLater(QString)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setLabelLater(QString)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
         <modify-function signature="destroyLater(bool)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
