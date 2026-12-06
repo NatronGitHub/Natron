@@ -1710,6 +1710,16 @@ knobsHolderOf(OfxEffectInstance* effect)
     return effect;
 }
 
+// Paint: "the pixel depths of the *Source*, *Brush* and *Output* clips will always be the same"; Transition: "the pixel
+// depths of the "SourceFrom", "SourceTo" and *Output* clips will always be the same"; Retimer: "the pixel depths of the
+// *Source* and *Output* clips will always be the same" (ofxImageEffectContexts.rst), even if the plug-in supports
+// multiple clip depths (#2471). The other inputs of these contexts "must all be optional".
+bool
+OfxEffectInstance::mandatedClipsHaveTheSameDepth() const
+{
+    return (_imp->context == eContextPaint) || (_imp->context == eContextTransition) || (_imp->context == eContextRetimer);
+}
+
 void
 OfxEffectInstance::onInputChanged(int inputNo)
 {
