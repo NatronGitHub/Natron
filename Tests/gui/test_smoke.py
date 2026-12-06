@@ -1,6 +1,5 @@
 # GUI smoke test: create and connect nodes, render in the viewer, delete a node and undo/redo it
 # with the node graph shortcuts.
-import sys
 
 import NatronGuiTest
 from natrontest import *
@@ -46,9 +45,7 @@ gen = app.getNode(name)
 check(gen is not None, "undo did not restore %s" % name)
 check(same_node(viewer.getInput(0), gen), "undo did not reconnect %s to the viewer" % name)
 
-# the platform's redo shortcut (QKeySequence::Redo)
-NatronGuiTest.sendKey("NodeGraph", "Ctrl+Y" if sys.platform.startswith("win") else "Ctrl+Shift+Z")
-wait_idle()
+redo("NodeGraph")  # the platform's redo shortcut (QKeySequence::Redo)
 check(app.getNode(name) is None, "redo did not delete %s again" % name)
 
 check(not NatronGuiTest.isRendering(), "a render is still running")
