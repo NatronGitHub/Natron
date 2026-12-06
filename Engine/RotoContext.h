@@ -176,6 +176,9 @@ public:
      * square that encloses it. Its 4 points have their tangents at kRotoEllipseTangentRatio of the radius.
      **/
     BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time, bool selectItem = true);
+    /// Sets the tangents of the 4 points (top, right, bottom, left) of an ellipse at time: those of a circle, at
+    /// kRotoEllipseTangentRatio of the distance to the next points (on the GUI curves if useGuiCurves)
+    static void setEllipseTangents(const BezierPtr& curve, double time, bool useGuiCurves);
     BezierPtr makeSquare(double x, double y, double initialSize, double time, bool selectItem = true);
     RotoStrokeItemPtr makeStroke(RotoStrokeType type,
                                                  const std::string& baseName,

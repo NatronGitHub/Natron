@@ -1402,15 +1402,11 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
 
         // Natron 2.5 and earlier cloned frame t - offset for a Relative offset (#2416): a project saved by them keeps
         // its render (its offset is negated, a value: TimeOffset's offset does not animate)
-        const AppInstancePtr app = getContext()->getNode()->getApp();
-        if ( (_imp->timeOffsetMode->getValue() == 0) && app->getProject()->isLoadingProject() ) {
-            const ProjectBeingLoadedInfo& project = app->getProjectBeingLoadedInfo();
-            if ( NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0) ) {
-                KnobSignalSlotHandlerPtr handler = _imp->timeOffset->getSignalSlotHandler();
-                handler->blockSignals(true);
-                _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
-                handler->blockSignals(false);
-            }
+        if ( (_imp->timeOffsetMode->getValue() == 0) && isLoadingProjectOlderThan26( *getContext() ) ) {
+            KnobSignalSlotHandlerPtr handler = _imp->timeOffset->getSignalSlotHandler();
+            handler->blockSignals(true);
+            _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
+            handler->blockSignals(false);
         }
         copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if (type == eRotoStrokeTypeBlur) {

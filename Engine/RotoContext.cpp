@@ -562,18 +562,31 @@ RotoContext::makeEllipse(double x,
     curve->addControlPoint(centerX, centerY + half, time);
     curve->addControlPoint(centerX - half, centerY, time);
 
+    // the tangents of a circle, as the ellipse tool of the viewer sets them; they were at half the radius, up to 2.8 %
+    // inside the circle (#2415)
+    setEllipseTangents(curve, time, false);
+    curve->setCurveFinished(true);
+
+    return curve;
+}
+
+void
+RotoContext::setEllipseTangents(const BezierPtr& curve,
+                                double time,
+                                bool useGuiCurves)
+{
     BezierCPPtr top = curve->getControlPointAtIndex(0);
     BezierCPPtr right = curve->getControlPointAtIndex(1);
     BezierCPPtr bottom = curve->getControlPointAtIndex(2);
     BezierCPPtr left = curve->getControlPointAtIndex(3);
     double topX, topY, rightX, rightY, btmX, btmY, leftX, leftY;
-    top->getPositionAtTime(false, time, ViewIdx(0), &topX, &topY);
-    right->getPositionAtTime(false, time, ViewIdx(0), &rightX, &rightY);
-    bottom->getPositionAtTime(false, time, ViewIdx(0), &btmX, &btmY);
-    left->getPositionAtTime(false, time, ViewIdx(0), &leftX, &leftY);
 
-    // the tangents of a circle, as the ellipse tool of the viewer sets them (MakeEllipseUndoCommand::redo()); they
-    // were at half the radius, up to 2.8 % inside the circle (#2415)
+    top->getPositionAtTime(useGuiCurves, time, ViewIdx(0), &topX, &topY);
+    right->getPositionAtTime(useGuiCurves, time, ViewIdx(0), &rightX, &rightY);
+    bottom->getPositionAtTime(useGuiCurves, time, ViewIdx(0), &btmX, &btmY);
+    left->getPositionAtTime(useGuiCurves, time, ViewIdx(0), &leftX, &leftY);
+
+    // The bezier control points of a quarter of the unit circle: P_0 = (0,1), P_1 = (c,1), P_2 = (1,c), P_3 = (1,0)
     const double c = kRotoEllipseTangentRatio;
     curve->setLeftBezierPoint(0, time,  topX + (leftX  - topX) * c, topY);
     curve->setRightBezierPoint(0, time, topX + (rightX - topX) * c, topY);
@@ -586,9 +599,6 @@ RotoContext::makeEllipse(double x,
 
     curve->setLeftBezierPoint(3, time,  leftX, leftY + (btmY - leftY) * c);
     curve->setRightBezierPoint(3, time, leftX, leftY + (topY - leftY) * c);
-    curve->setCurveFinished(true);
-
-    return curve;
 }
 
 BezierPtr
@@ -3050,6 +3060,17 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
 
     double opacity = getOpacity(time);
 
+    assert(isStroke || isBezier);
+    const bool isPaintStroke = isStroke || !isBezier || isBezier->isOpenBezier();
+    if ( isPaintStroke && !usesNatron25Brush(*this, time) ) {
+        // the brush in floating point (#2398), without cairo
+        std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
+        RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
+        convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
+
+        return image;
+    }
+
     ////Allocate the cairo temporary buffer
     CairoImageWrapper imgWrapper;
 
@@ -3073,16 +3094,7 @@ RotoDrawableItem::renderMaskInternal(const RectI & roi,
     cairo_set_antialias(imgWrapper.ctx, CAIRO_ANTIALIAS_NONE);
 
 
-    assert(isStroke || isBezier);
-    const bool isPaintStroke = isStroke || !isBezier || isBezier->isOpenBezier();
-    if ( isPaintStroke && !usesNatron25Brush(*this, time) ) {
-        // the brush in floating point (#2398)
-        std::vector<float> coverage( (std::size_t)roi.width() * roi.height(), 0.f );
-        RotoContextPrivate::renderStrokeCoverage(strokes, 0, this, doBuildUp, opacity, time, mipmapLevel, roi, &coverage);
-        convertCoverageToImage(coverage, image.get(), roi, shapeColor, 1., inverted, depth);
-
-        return image;
-    } else if (isPaintStroke) {
+    if (isPaintStroke) {
         std::vector<cairo_pattern_t*> dotPatterns(ROTO_PRESSURE_LEVELS);
         for (std::size_t i = 0; i < dotPatterns.size(); ++i) {
             dotPatterns[i] = (cairo_pattern_t*)0;
