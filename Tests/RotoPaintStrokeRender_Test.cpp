@@ -26,7 +26,9 @@
 //   strokes of Natron 2.5 projects keep the Natron 2.5 brush (a hidden parameter), its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
-//   pasted Clone stroke clones as the stroke it copies.
+//   pasted Clone stroke clones as the stroke it copies;
+// - a new Clone or Reveal stroke rotates its source about the centre of the format of its input, and its Transform node
+//   about its Center, also when it is pasted, loaded, or its Time Offset Mode changes (#2492).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -179,13 +181,40 @@ protected:
         return rectangle;
     }
 
+    // Gives the background (made by makeBackground()) the format (0, 0, width, height), through the extent of its
+    // Constant
+    static bool setBackgroundFormat(const NodePtr& background,
+                                    double width,
+                                    double height)
+    {
+        const NodePtr constant = background ? background->getInput(0) : NodePtr();
+        KnobChoicePtr extent = constant ? std::dynamic_pointer_cast<KnobChoice>( constant->getKnobByName("extent") ) : KnobChoicePtr();
+        KnobBoolPtr reformat = constant ? std::dynamic_pointer_cast<KnobBool>( constant->getKnobByName("reformat") ) : KnobBoolPtr();
+        KnobDoublePtr bottomLeft = constant ? std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("bottomLeft") ) : KnobDoublePtr();
+        KnobDoublePtr size = constant ? std::dynamic_pointer_cast<KnobDouble>( constant->getKnobByName("size") ) : KnobDoublePtr();
+        if (!extent || !reformat || !bottomLeft || !size) {
+            return false;
+        }
+        extent->setValueFromID("size", 0);
+        reformat->setValue(true);
+        bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        size->setValues(width, height, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        const RectI format = background->getEffectInstance()->getOutputFormat();
+
+        return (format.x1 == 0) && (format.y1 == 0) && (format.x2 == width) && (format.y2 == height);
+    }
+
     // A RotoPaint node on background, with a hard stroke of the given type and size through points (at the pressures
     // given, 1 without), drawn on every frame. A null stroke if it cannot be made (a failure is recorded).
+    // viewerOrder: made as the viewer's paint tools make it (RotoPaintInteract::makeStroke(): its nodes made unconnected,
+    // its new-stroke defaults set, then added to the RotoPaint node, which connects them), else as Python does
+    // (RotoContext::makeStroke()).
     RotoStrokeItemPtr makeStroke(const NodePtr& background,
                                  RotoStrokeType type,
                                  double brushSize,
                                  const std::vector<Point>& points,
-                                 const std::vector<double>& pressures = std::vector<double>())
+                                 const std::vector<double>& pressures = std::vector<double>(),
+                                 bool viewerOrder = false)
     {
         _rotoPaint = create(PLUGINID_NATRON_ROTOPAINT);
         if ( !_rotoPaint || !_rotoPaint->connectInput(background, 0) || !_rotoPaint->getRotoContext() ) {
@@ -193,7 +222,16 @@ protected:
 
             return RotoStrokeItemPtr();
         }
-        RotoStrokeItemPtr stroke = _rotoPaint->getRotoContext()->makeStroke(type, "Stroke", false);
+        const RotoContextPtr context = _rotoPaint->getRotoContext();
+        RotoStrokeItemPtr stroke;
+        if (viewerOrder) {
+            stroke.reset( new RotoStrokeItem( type, context, context->generateUniqueName("Stroke"), RotoLayerPtr() ) );
+            stroke->createNodes(false);
+            stroke->setNewStrokeDefaults();
+            context->addItem(context->getOrCreateBaseLayer(), 0, stroke, RotoItem::eSelectionReasonOther);
+        } else {
+            stroke = context->makeStroke(type, "Stroke", false);
+        }
         if (!stroke) {
             ADD_FAILURE() << "cannot make the stroke";
 
@@ -964,4 +1002,244 @@ TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsTransform)
     lifeTime->setValue(1); // Single
     stroke->getLifeTimeFrameKnob()->setValue(100);
     EXPECT_NEAR(original, redAt(renderAt(_rotoPaint, 1.), 30, 50), 1e-5) << "the pasted copy";
+}
+
+// #2492: a new Clone or Reveal stroke rotates and scales its source about the centre of the format of its RotoPaint
+// node (that of its input), as in the reference host (whose new strokes take the clone transform of the toolbar,
+// centred on the format of the RotoPaint node when it is made). Its Center was (0, 0), the default of the parameter,
+// but in the session its Transform node pivoted about the centre of the project: the Transform plug-in moves its
+// centre when its source is connected (outside a project load); after a reload it pivoted about (0, 0). A 100x100
+// input in a 200x200 project, strokes made by Python and in the viewer: their Center and their Transform node's are
+// (50, 50), also after a change of Time Offset Mode (which connects the Transform node again). A Clone stroke along
+// y = 50 on a source bright above y = 50, its source rotated 90 degrees about (50, 50): its left end shows the bright
+// half, its right end the dark one; about the project centre (100, 100), its right end would show the bright top
+// edge.
+TEST_F(RotoPaintStrokeRenderTest, NewCloneStrokeRotatesAboutTheFormatCentre)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 200, 200, "RotoParity200", 1.) );
+    NodePtr background = makeBackground({ { 1., 0., 50., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    ASSERT_TRUE( setBackgroundFormat(background, 100., 100.) );
+    for (bool viewerOrder : { false, true }) {
+        for (RotoStrokeType type : { eRotoStrokeTypeReveal, eRotoStrokeTypeClone }) {
+            SCOPED_TRACE( std::string(viewerOrder ? "viewer" : "Python") + ( (type == eRotoStrokeTypeClone) ? " Clone" : " Reveal" ) );
+            RotoStrokeItemPtr stroke = makeStroke(background, type, 16., line(20., 50., 80., 50.), std::vector<double>(), viewerOrder);
+            ASSERT_TRUE( bool(stroke) );
+            KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+            ASSERT_TRUE( bool(center) );
+            EXPECT_EQ( 50., center->getValue(0) );
+            EXPECT_EQ( 50., center->getValue(1) );
+            KnobDoublePtr transformCenter = std::dynamic_pointer_cast<KnobDouble>( stroke->getEffectNode()->getKnobByName("center") );
+            ASSERT_TRUE( bool(transformCenter) );
+            EXPECT_EQ( 50., transformCenter->getValue(0) ) << "the Transform node of the stroke";
+            EXPECT_EQ( 50., transformCenter->getValue(1) ) << "the Transform node of the stroke";
+            KnobChoicePtr timeOffsetMode = stroke->getTimeOffsetModeKnob();
+            timeOffsetMode->setValue(1); // Absolute
+            timeOffsetMode->setValue(0); // Relative
+            EXPECT_EQ( 50., transformCenter->getValue(0) ) << "after a change of Time Offset Mode";
+            EXPECT_EQ( 50., transformCenter->getValue(1) ) << "after a change of Time Offset Mode";
+            if (type != eRotoStrokeTypeClone) {
+                continue;
+            }
+            KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+            ASSERT_TRUE( bool(rotate) );
+            rotate->setValue(90.);
+            const ImagePtr image = renderAt(_rotoPaint, 1.);
+            EXPECT_NEAR(kBright, redAt(image, 24, 50), 1e-5) << "from (50, 76), as in the reference host";
+            EXPECT_NEAR(kDark, redAt(image, 76, 50), 1e-5) << "from (50, 24), as in the reference host";
+        }
+    }
+}
+
+// #2492: a pasted Clone stroke renders as the stroke it copies, whose Center (5, 5) is neither the centre of its source
+// nor that of the project: the Transform node of the copy (made when the copy is pasted, then connected) moved its
+// centre to the centre of its source. A stroke along y = 5 whose source is rotated -90 degrees about (5, 5) clones
+// the column x = 5, bright above y = 50 (the bright region is the top-left quadrant); about another centre, it
+// would clone a column on the right, dark.
+TEST_F(RotoPaintStrokeRenderTest, PastedCloneStrokeKeepsItsCenter)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    appPTR->getTopLevelInstance()->getProject()->setOrAddProjectFormat( Format(0, 0, 100, 100, "RotoParity", 1.) );
+    NodePtr background = makeBackground({ { 1., 0., 50., 50., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(20., 5., 80., 5.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+    ASSERT_TRUE(rotate && center);
+    rotate->setValue(-90.);
+    center->setValues(5., 5., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    std::vector<double> original;
+    {
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        for (int x = 20; x <= 80; x += 4) {
+            original.push_back( redAt(image, x, 5) );
+        }
+    }
+    ASSERT_NEAR(kDark, original.front(), 1e-5) << "x = 20 clones (5, 20)";
+    ASSERT_NEAR(kBright, original.back(), 1e-5) << "x = 80 clones (5, 80)";
+
+    // the paste of the Roto panel (Gui/RotoPanel.cpp), as in PastedCloneStrokeKeepsItsTransform
+    RotoStrokeItemPtr copy( new RotoStrokeItem( eRotoStrokeTypeClone, stroke->getContext(), "Clone2", RotoLayerPtr() ) );
+    copy->createNodes();
+    stroke->getParentLayer()->insertItem(copy, 0);
+    copy->clone( stroke.get() );
+    copy->createNodes();
+    copy->setScriptName("Clone2");
+    KnobDoublePtr copyCenter = std::dynamic_pointer_cast<KnobDouble>( copy->getEffectNode()->getKnobByName("center") );
+    ASSERT_TRUE( bool(copyCenter) );
+    EXPECT_EQ( 5., copyCenter->getValue(0) ) << "the Transform node of the copy";
+    EXPECT_EQ( 5., copyCenter->getValue(1) ) << "the Transform node of the copy";
+    // the original only on frame 100
+    KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("lifeTime") );
+    ASSERT_TRUE( bool(lifeTime) );
+    lifeTime->setValue(1); // Single
+    stroke->getLifeTimeFrameKnob()->setValue(100);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    for (int x = 20; x <= 80; x += 4) {
+        EXPECT_NEAR(original[(x - 20) / 4], redAt(image, x, 5), 1e-5) << "the pasted copy, x = " << x;
+    }
+}
+
+// #2492: a Clone stroke whose Center is (0, 0) (the strokes of the projects of Natron 2.5 and earlier, and of 2.6
+// before #2492, once loaded) keeps it when the project is loaded again, and renders as it did, also after a change of
+// Time Offset Mode (which connects its Transform node again, which moved its centre to that of its source). In the
+// Python format: a Python project didn't write a Center at its default, and the stroke that it makes now gets the
+// format centre.
+TEST_F(RotoPaintStrokeRenderTest, LoadedCloneStrokeKeepsItsCenter)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* fileName;
+    } formats[] = {
+        { eProjectFileFormatText, "clone.ntp" },
+        { eProjectFileFormatPython, "clone.py" },
+    };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.fileName);
+        project->resetProject();
+        project->setOrAddProjectFormat( Format(0, 0, 100, 100, "RotoParity", 1.) );
+        NodePtr background = makeBackground({ { 1., 0., 50., 100., 100. } });
+        ASSERT_TRUE( bool(background) );
+        RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(20., 50., 80., 50.));
+        ASSERT_TRUE( bool(stroke) );
+        KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneRotate") );
+        KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+        ASSERT_TRUE(rotate && center);
+        rotate->setValue(90.);
+        center->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        const std::string rotoPaintName = _rotoPaint->getScriptName();
+        const std::string strokeName = stroke->getScriptName();
+        std::vector<double> session;
+        {
+            const ImagePtr image = renderAt(_rotoPaint, 1.);
+            for (int x = 20; x <= 80; x += 4) {
+                session.push_back( redAt(image, x, 50) );
+            }
+        }
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.fileName), 0, f.format ) );
+        center.reset();
+        rotate.reset();
+        stroke.reset();
+        background.reset();
+        _rotoPaint.reset();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.fileName) ) );
+        NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+        ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+        RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+        ASSERT_TRUE( bool(loaded) );
+        center = std::dynamic_pointer_cast<KnobDouble>( loaded->getKnobByName("cloneCenter") );
+        ASSERT_TRUE( bool(center) );
+        EXPECT_EQ( 0., center->getValue(0) );
+        EXPECT_EQ( 0., center->getValue(1) );
+        KnobDoublePtr transformCenter = std::dynamic_pointer_cast<KnobDouble>( loaded->getEffectNode()->getKnobByName("center") );
+        KnobDoublePtr transformTranslate = std::dynamic_pointer_cast<KnobDouble>( loaded->getEffectNode()->getKnobByName("translate") );
+        ASSERT_TRUE(transformCenter && transformTranslate);
+        for (int mode : { -1, 1, 0 }) { // as loaded, then Absolute and back to Relative
+            SCOPED_TRACE(mode);
+            if (mode >= 0) {
+                loaded->getTimeOffsetModeKnob()->setValue(mode);
+            }
+            // the Transform node keeps the stroke's Center: a moved centre (with its translate compensating for it)
+            // renders the same, but the next edit of the rotation or the scale would not
+            for (int i = 0; i < 2; ++i) {
+                EXPECT_EQ( 0., transformCenter->getValue(i) ) << "the Transform node's center, dimension " << i;
+                EXPECT_EQ( 0., transformTranslate->getValue(i) ) << "the Transform node's translate, dimension " << i;
+            }
+            const ImagePtr image = renderAt(rotoPaint, 1.);
+            for (int x = 20; x <= 80; x += 4) {
+                EXPECT_NEAR(session[(x - 20) / 4], redAt(image, x, 50), 1e-6) << "x = " << x;
+            }
+        }
+    }
+}
+
+// #2492: a Clone stroke of a Python project written before #2492, which has no Center (it was at its default), pivots
+// about the centre of the project format, as in Natron 2.5, where its Transform node kept its default centre (the
+// project's): the script makes the stroke before it connects the RotoPaint node, whose format is then the project's,
+// even with a 100x100 input in a 200x200 project.
+TEST_F(RotoPaintStrokeRenderTest, CloneStrokeOfAnOlderPythonProjectGetsTheProjectCentre)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    project->setOrAddProjectFormat( Format(0, 0, 200, 200, "RotoParity200", 1.) );
+    NodePtr background = makeBackground({ { 1., 0., 50., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    ASSERT_TRUE( setBackgroundFormat(background, 100., 100.) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("clone.py"), 0, eProjectFileFormatPython ) );
+    stroke.reset();
+    background.reset();
+    _rotoPaint.reset();
+    QByteArray script;
+    {
+        QFile saved( dir + QString::fromUtf8("clone.py") );
+        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
+        script = saved.readAll();
+    }
+    // as written before #2492, without the Center at its default: the script reads a parameter that doesn't exist
+    // (getParam() returns None) and sets nothing
+    ASSERT_TRUE( script.contains("\"cloneCenter\"") ) << "the Center of the stroke is written";
+    script.replace("\"cloneCenter\"", "\"cloneCenterNotWritten\"");
+    ASSERT_TRUE( script.contains("connectInput") );
+    {
+        QFile old( dir + QString::fromUtf8("old.py") );
+        ASSERT_TRUE( old.open(QIODevice::WriteOnly) );
+        ASSERT_EQ( script.size(), old.write(script) );
+    }
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("old.py") ) );
+    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    ASSERT_TRUE( bool(loaded) );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( loaded->getKnobByName("cloneCenter") );
+    KnobDoublePtr transformCenter = std::dynamic_pointer_cast<KnobDouble>( loaded->getEffectNode()->getKnobByName("center") );
+    ASSERT_TRUE(center && transformCenter);
+    EXPECT_EQ( 100., center->getValue(0) );
+    EXPECT_EQ( 100., center->getValue(1) );
+    EXPECT_EQ( 100., transformCenter->getValue(0) );
+    EXPECT_EQ( 100., transformCenter->getValue(1) );
 }

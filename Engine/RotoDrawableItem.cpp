@@ -93,6 +93,7 @@
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
 #define kTransformParamExtendEdges "extendEdges"
+#define kTransformParamCenterChanged "transformCenterChanged" // SupportExt's kParamTransformCenterChanged
 
 //This will enable correct evaluation of beziers
 //#define ROTO_USE_MESH_PATTERN_ONLY
@@ -379,6 +380,14 @@ RotoDrawableItem::copyCloneKnobsToTransform()
 {
     if (!_imp->effectNode) {
         return;
+    }
+    // The stroke's Center drives its Transform node (#2492). The openfx-misc Transform moves its center to the centre of
+    // its source (or of the project, without one) when its source is connected outside a project load, unless its
+    // center was set, which Knob::clone() doesn't tell it: the connection of the stroke's nodes in the session (a new
+    // or pasted stroke, a change of Time Offset Mode) moved it, but not the load of a project.
+    KnobBoolPtr centerChanged = std::dynamic_pointer_cast<KnobBool>( _imp->effectNode->getKnobByName(kTransformParamCenterChanged) );
+    if (centerChanged) {
+        centerChanged->setValue(true);
     }
     KnobIPtr translateKnob = _imp->effectNode->getKnobByName(kTransformParamTranslate);
     KnobDouble* translate = dynamic_cast<KnobDouble*>( translateKnob.get() );

@@ -2912,13 +2912,15 @@ exportDrawableItemKnobs(int indentLevel,
             }
             continue;
         }
-        // the Black Outside of a Clone or Reveal stroke, also at its default: a new one (the stroke that the script
-        // makes) has it off when the Transform plug-in has Extend Edges (#2417, RotoStrokeItem::setNewStrokeDefaults())
-        const bool isCloneBlackOutside = ( (*k)->getName() == "blackOutside" ) && isStroke && // kRotoBrushBlackOutsideParam
-                                         ( (isStroke->getBrushType() == eRotoStrokeTypeClone) ||
-                                           (isStroke->getBrushType() == eRotoStrokeTypeReveal) );
+        // the Black Outside and the clone Center of a Clone or Reveal stroke, also at their defaults: a new one (the
+        // stroke that the script makes) has Black Outside off when the Transform plug-in has Extend Edges (#2417), and
+        // its clone Center at the centre of the format (#2492, RotoStrokeItem::setNewStrokeDefaults())
+        const bool isCloneStroke = isStroke && ( (isStroke->getBrushType() == eRotoStrokeTypeClone) ||
+                                                 (isStroke->getBrushType() == eRotoStrokeTypeReveal) );
+        const bool isNewStrokeDefault = isCloneStroke && ( ( (*k)->getName() == "blackOutside" ) || // kRotoBrushBlackOutsideParam
+                                                           ( (*k)->getName() == "cloneCenter" ) ); // kRotoBrushCenterParam
         exportKnobValues(indentLevel, *k, getParam + ESC( (*k)->getName() ) + QString::fromUtf8(")"), true, ts,
-                         isCloneBlackOutside ? eExportedValuesAll : eExportedValuesModified);
+                         isNewStrokeDefault ? eExportedValuesAll : eExportedValuesModified);
     }
 }
 
