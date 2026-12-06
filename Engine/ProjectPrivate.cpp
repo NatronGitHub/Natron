@@ -43,7 +43,6 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
-#include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/GroupInput.h"
 #include "Engine/Knob.h"

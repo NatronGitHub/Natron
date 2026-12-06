@@ -42,53 +42,34 @@
 
 NATRON_NAMESPACE_ENTER
 
-//Template specialization for EffectInstance::EffectTLSData:
-//We do this  for the following reasons:
-//We may be here in 2 cases: either in a thread from the multi-thread suite or from a thread that just got spawned
-//from the host-frame threading (executing tiledRenderingFunctor).
-//A multi-thread suite thread is not allowed by OpenFX to call clipGetImage, which does not require us to apply TLS
-//on OfxClipInstance and also RenderArgs in EffectInstance. But a multi-thread suite thread may call the abort() function
-//which needs the ParallelRenderArgs set on the EffectInstance.
-//Similarly a host-frame threading thread is spawned at a time where the spawner thread only has the ParallelRenderArgs
-//set on the TLS, so just copy this instead of the whole TLS.
-//They are defined here, not in TLSHolderImpl.h, which the tests include for TLSHolder of their own types.
-
-template <>
-EffectInstance::EffectTLSDataPtr
-TLSHolder<EffectInstance::EffectTLSData>::copyAndReturnNewTLS(const QThread* fromThread,
-                                                              const QThread* toThread) const
-{
-    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
-    ThreadDataMap::iterator found = perThreadData.find(fromThread);
-
-    if ( found == perThreadData.end() ) {
-        ///No TLS for fromThread
-        return EffectInstance::EffectTLSDataPtr();
-    }
-
-    ThreadData data;
-    //Copy constructor
-    data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
-    perThreadData[toThread] = data;
-
-    return data.value;
-}
+//Template specialization for EffectInstance::EffectTLSData: the new thread gets a copy of the whole EffectTLSData
+//of fromThread (its copy constructor); the other holders copy nothing. The new thread runs either a thread function
+//of the multi-thread suite, which may call clipGetImage or abort() and read parameters at the render time, or
+//host-frame threading (tiledRenderingFunctor), which reads the ParallelRenderArgs of the spawner.
+//It is defined here, not in TLSHolderImpl.h, which the tests include for TLSHolder of their own types.
 
 template <>
 void
 TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
                                                   const QThread* toThread) const
 {
-    EffectInstance::EffectTLSDataPtr tlsDataPtr = copyAndReturnNewTLS(fromThread, toThread);
+    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+    ThreadDataMap::iterator found = perThreadData.find(fromThread);
 
-    Q_UNUSED(tlsDataPtr);
+    if ( found == perThreadData.end() ) {
+        ///No TLS for fromThread
+        return;
+    }
+
+    ThreadData data;
+    //Copy constructor
+    data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
+    perThreadData[toThread] = data;
 }
 
 AppTLS::AppTLS()
     : _objectMutex()
     , _object( new GlobalTLSObject() )
-    , _spawnsMutex()
-    , _spawns()
 {
 }
 
@@ -151,20 +132,6 @@ AppTLS::copyTLS(QThread* fromThread,
 }
 
 void
-AppTLS::softCopy(QThread* fromThread,
-                 QThread* toThread)
-{
-    if ( (fromThread == toThread) || !fromThread || !toThread ) {
-        return;
-    }
-
-    copyAbortInfo(fromThread, toThread);
-
-    std::unique_lock<std::shared_mutex> k(_spawnsMutex);
-    _spawns[uintptr_t(toThread)] = fromThread;
-}
-
-void
 AppTLS::cleanupTLSForThread()
 {
     QThread* curThread = QThread::currentThread();
@@ -185,17 +152,6 @@ AppTLS::cleanupTLSForThread()
     }
 
     //Cleanup any cached data on the TLSHolder
-    {
-        std::unique_lock<std::shared_mutex> l(_spawnsMutex);
-
-        //This thread was spawned, but TLS not used, do not bother to clean-up
-        ThreadSpawnMap::iterator foundSpawned = _spawns.find(uintptr_t(curThread));
-        if ( foundSpawned != _spawns.end() ) {
-            _spawns.erase(foundSpawned);
-
-            return;
-        }
-    }
     std::list<TLSHolderBaseConstPtr> objectsToClean;
     {
         // the holders that need no cleanup are released after _objectMutex (see copyTLS())
