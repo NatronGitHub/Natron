@@ -196,6 +196,13 @@ Without a GUI (NatronRenderer, ``Natron -b``), there are no Viewer nodes: the cr
 project writes; :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` sets its
 inputs and position.
 
+It must be called from the main thread, as :func:`createReader()<NatronEngine.App.createReader>` and
+:func:`createWriter()<NatronEngine.App.createWriter>`: in a render callback or a Python thread, they raise
+:class:`RuntimeError` (see :doc:`Effect` for the other graph edits).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it created the node on the calling thread.
+
 In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()

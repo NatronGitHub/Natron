@@ -854,7 +854,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3, %4);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
                     return 0;
                 }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
@@ -866,7 +866,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2, %3);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
                     return 0;
                 }
                 // don't convert the result when an error is set (a refused file name, #1539)
@@ -881,7 +881,7 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2, %3);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
                     return 0;
                 }
                 // don't convert the result when an error is set (a refused file name, #1539)
@@ -1111,7 +1111,7 @@
         <modify-function signature="refreshUserParamsGUI()">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME();
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
                     return 0;
                 }
             </inject-code>

@@ -4904,6 +4904,23 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
 }
 
 bool
+NATRON_PYTHON_NAMESPACE::raiseIfNotMainThread(const char* function,
+                                               const char* later)
+{
+    if ( QThread::currentThread() == qApp->thread() ) {
+        return false;
+    }
+    if (later) {
+        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread: call %s from a render callback or "
+                     "another thread", function, later);
+    } else {
+        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread", function);
+    }
+
+    return true;
+}
+
+bool
 NATRON_PYTHON_NAMESPACE::raiseIfNodeDeleted(const Node* node,
                                              bool nullIsDestroyed)
 {
