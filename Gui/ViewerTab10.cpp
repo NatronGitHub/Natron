@@ -322,8 +322,13 @@ ViewerTab::onEngineStarted(bool forward)
 void
 ViewerTab::onSetDownPlaybackButtonsTimeout()
 {
+    Gui* gui = getGui();
+    if (!gui) {
+        // closing (#2491)
+        return;
+    }
     if ( _imp->viewerNode && _imp->viewerNode->getRenderEngine() && !_imp->viewerNode->getRenderEngine()->isDoingSequentialRender() ) {
-        const std::list<ViewerTab*>& viewers = getGui()->getViewersList();
+        const std::list<ViewerTab*>& viewers = gui->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
             if ( (*it)->_imp->play_Forward_Button ) {
                 (*it)->_imp->play_Forward_Button->setDown(false);

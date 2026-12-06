@@ -36,6 +36,7 @@
 #include <vector>
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QEventLoop>
 #include <QtCore/QPointer>
 #include <QtCore/QStringList>
 #include <QtCore/QTimer>
@@ -115,6 +116,8 @@ struct GuiTestState
     QPointer<QDrag> drag; // the drag of GuiTest::execDrag(), until it is dropped
     QPointer<QWidget> dragOver; // the widget the drag is over (for DragEnter/DragLeave)
     bool dragAccepted; // whether dragOver accepted the last DragEnter/DragMove (else it gets no Drop)
+    int quitHoldMs; // see holdQuitAfterGuiClosing()
+    bool quitHoldAfterProjectReset;
 
     GuiTestState()
         : answers(0)
@@ -130,6 +133,8 @@ struct GuiTestState
         , drag()
         , dragOver()
         , dragAccepted(false)
+        , quitHoldMs(0)
+        , quitHoldAfterProjectReset(false)
     {
     }
 };
@@ -1458,6 +1463,24 @@ py_getDisplayedPixel(PyObject* /*self*/,
 }
 
 PyObject*
+py_holdQuitAfterGuiClosing(PyObject* /*self*/,
+                           PyObject* args)
+{
+    double seconds = 0.;
+    int afterProjectReset = 0;
+
+    if ( !PyArg_ParseTuple(args, "d|p", &seconds, &afterProjectReset) ) {
+        return 0;
+    }
+    // at most a minute (the test timeout is longer); 0 for a negative time or NaN
+    seconds = (seconds > 0.) ? std::min(seconds, 60.) : 0.;
+    state().quitHoldMs = static_cast<int>(seconds * 1000.);
+    state().quitHoldAfterProjectReset = (afterProjectReset != 0);
+
+    Py_RETURN_NONE;
+}
+
+PyObject*
 py_setDialogAnswers(PyObject* /*self*/,
                     PyObject* args)
 {
@@ -1770,6 +1793,11 @@ PyMethodDef guiTestMethods[] = {
     { "getDisplayedPixel", py_getDisplayedPixel, METH_VARARGS,
       "getDisplayedPixel(viewer, x, y) -> (r, g, b, a)\n"
       "The 8-bit colour displayed by the viewer at the canvas coordinates (x, y), after the display LUT." },
+    { "holdQuitAfterGuiClosing", py_holdQuitAfterGuiClosing, METH_VARARGS,
+      "holdQuitAfterGuiClosing(seconds, afterProjectReset=False)\n"
+      "When Natron quits at the end of the test, process the events for that time (at most 60 s) once the window "
+      "is closing: before the project is closed, or after it if afterProjectReset is True. The timers of the "
+      "panels then fire while the window is closing." },
     { "setDialogAnswers", py_setDialogAnswers, METH_VARARGS,
       "setDialogAnswers(answers)\n"
       "The answers of the next modal dialogs and menus, in order: a button name (e.g. 'yes', 'ok') clicks that "
@@ -2054,6 +2082,19 @@ install()
     // from the start: the dialogs shown while Natron loads must not block the test either
     qApp->installEventFilter( new ModalDialogWatcher(qApp) );
     messageLog().previousHandler = qInstallMessageHandler(&recordMessage);
+}
+
+void
+holdQuitAfterGuiClosing(bool afterProjectReset)
+{
+    if ( !appPTR || !appPTR->isTestMode() || (state().quitHoldMs <= 0) ||
+         (state().quitHoldAfterProjectReset != afterProjectReset) ) {
+        return;
+    }
+    AppManager::NestedEventLoopRAII nestedLoop;
+    QEventLoop loop;
+    QTimer::singleShot( state().quitHoldMs, &loop, &QEventLoop::quit );
+    loop.exec();
 }
 
 void

@@ -238,6 +238,7 @@ GuiAppInstance::aboutToQuit()
         _imp->_gui->setGuiAboutToClose(true);
 
         _imp->_gui->notifyGuiClosing();
+        GuiTest::holdQuitAfterGuiClosing(false);
 
         AppInstance::aboutToQuit();
 
@@ -245,6 +246,7 @@ GuiAppInstance::aboutToQuit()
         _imp->_gui->hide();
         _imp->_gui->close();
         _imp->_gui->deleteLater();
+        GuiTest::holdQuitAfterGuiClosing(true);
 
         // Make sure all events are processed. Another quit (natron.quit(), a termination signal) waits until
         // this one is done (#1786).
