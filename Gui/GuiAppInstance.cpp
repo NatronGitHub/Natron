@@ -238,6 +238,7 @@ GuiAppInstance::aboutToQuit()
         _imp->_gui->setGuiAboutToClose(true);
 
         _imp->_gui->notifyGuiClosing();
+        GuiTest::holdQuitAfterGuiClosing();
 
         AppInstance::aboutToQuit();
 

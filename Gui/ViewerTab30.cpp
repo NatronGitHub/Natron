@@ -785,6 +785,8 @@ ViewerTab::updateSelectedToolForNode(const QString& toolID,
 void
 ViewerTab::notifyGuiClosing()
 {
+    // its slot uses the Gui, which is closing (#2491)
+    _imp->mustSetUpPlaybackButtonsTimer.stop();
     _imp->timeLineGui->discardGuiPointer();
     for (ViewerTabPrivate::NodeViewerContextsMap::iterator it = _imp->nodesContext.begin(); it != _imp->nodesContext.end(); ++it) {
         it->second->notifyGuiClosing();
