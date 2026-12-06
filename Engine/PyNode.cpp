@@ -31,6 +31,10 @@
 #include <stdexcept>
 #include <tuple>
 
+#include <QCoreApplication>
+#include <QThread>
+#include <QTimer>
+
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
@@ -324,14 +328,12 @@ Effect::isOutputNode()
     return n->getEffectInstance()->isOutput();
 }
 
-void
-Effect::destroy(bool autoReconnect)
+// Effect.destroy(), and the deletion that Effect.destroyLater() queues: on the main thread
+static void
+destroyEffectNode(const NodePtr& node,
+                  bool autoReconnect)
 {
-    NodePtr node = getInternalNode();
-    // The node may already be destroyed (a second destroy()), or deleted (kept for undo): nothing to do
-    if ( !node || node->isDeleted() ) {
-        return;
-    }
+    assert( QThread::currentThread() == qApp->thread() );
     AppInstancePtr app = node->getApp();
 
     // in an undo group (App.beginUndoGroup()), the node is only deactivated, so that undo can restore it
@@ -339,6 +341,88 @@ Effect::destroy(bool autoReconnect)
         return;
     }
     node->destroyNode(false, autoReconnect);
+}
+
+void
+Effect::destroy(bool autoReconnect)
+{
+    NodePtr node = getInternalNode();
+    // The node may already be destroyed (a second destroy()), deleted (kept for undo), or its deletion queued by
+    // destroyLater(): nothing to do
+    if ( !node || node->isDeleted() || node->isDestroyPending() ) {
+        return;
+    }
+    // Deleting a node is a main-thread operation, and other threads (the renders) may be using it (#2495)
+    if ( QThread::currentThread() != qApp->thread() ) {
+        PyErr_SetString(PyExc_RuntimeError, "Effect.destroy() must be called from the main thread: "
+                                            "call Effect.destroyLater() from a render callback or another thread");
+
+        return;
+    }
+    destroyEffectNode(node, autoReconnect);
+}
+
+// The deletion that Effect.destroyLater() queued, on the main thread. callback: the render callback that called
+// destroyLater(), if any (it expires when the callback returns).
+static void
+runQueuedDestroy(const NodeWPtr& weakNode,
+                 const std::weak_ptr<int>& callback,
+                 bool autoReconnect)
+{
+    const NodePtr pending = weakNode.lock();
+
+    if (!pending) {
+        return;
+    }
+    if ( !callback.expired() || pending->isRenderCallbackRunning() ) {
+        // The render callback that called destroyLater(), or a render callback of the node, has not returned yet (in
+        // the GUI, the main thread runs its events meanwhile): try again soon
+        QTimer::singleShot(10, qApp, [weakNode, callback, autoReconnect]() {
+            runQueuedDestroy(weakNode, callback, autoReconnect);
+        });
+
+        return;
+    }
+    // The node may be gone meanwhile: deleted by the user, or freed with its project or its Group. A project that
+    // closes frees its nodes (only reached when the close runs events, e.g. while it waits for a save).
+    const AppInstancePtr app = pending->getApp();
+    const bool closing = app && app->getProject() && app->getProject()->isProjectClosing();
+    if ( !pending->isDeleted() && pending->getEffectInstance() && !closing ) {
+        destroyEffectNode(pending, autoReconnect);
+    }
+    pending->unmarkDestroyPending();
+}
+
+void
+Effect::destroyLater(bool autoReconnect)
+{
+    NodePtr node = getInternalNode();
+    if ( !node || node->isDeleted() ) {
+        return;
+    }
+    // the render callback that calls this, if any: the deletion waits until it returns
+    const std::weak_ptr<int> callback = Node::RenderCallbackScope::runningCallbackOfThread();
+    const bool mainThread = QThread::currentThread() == qApp->thread();
+    if ( mainThread && callback.expired() && !node->isRenderCallbackRunning() ) {
+        // destroy() never frees the node under the code that uses it (a callback of the node, a render): it waits
+        if ( !node->isDestroyPending() ) {
+            destroyEffectNode(node, autoReconnect);
+        }
+
+        return;
+    }
+    // A deletion is already queued (a second destroyLater())
+    if ( !node->markDestroyPending() ) {
+        return;
+    }
+    // From now on, no render of the node itself starts (see Node::markDestroyPending()). The main thread deletes it
+    // once it runs its events (in NatronRenderer, only in App.waitForRenders()), the callback that called this and
+    // the render callbacks of the node have returned, and destroyNode() waits for the renders of the node. This
+    // never waits for the main thread: it may be waiting for the render in App.render().
+    const NodeWPtr weakNode = node;
+    QMetaObject::invokeMethod(qApp, [weakNode, callback, autoReconnect]() {
+        runQueuedDestroy(weakNode, callback, autoReconnect);
+    }, Qt::QueuedConnection);
 }
 
 int

@@ -250,10 +250,21 @@ public:
     bool isOutputNode();
 
     /**
-     * @brief Removes the node from the project. It will no longer be possible to use it.
+     * @brief Removes the node from the project. It will no longer be possible to use it. Main thread only: raises
+     * RuntimeError on another thread (e.g. in a render callback), where destroyLater() must be used.
      * @param autoReconnect If set to true, outputs connected to this node will try to connect to the input of this node automatically.
      **/
     void destroy(bool autoReconnect = true);
+
+    /**
+     * @brief As destroy(), from any thread: on another thread than the main thread, or in a render callback of the
+     * node, no render of the node starts any more, and the main thread destroys the node once it runs its events and
+     * the render callbacks of the node have returned. Otherwise, it is destroy(). Only the renders of the node
+     * itself are refused: a render that is already running keeps the node until it ends, and other renders go
+     * through it until it is deleted.
+     * A second call, or destroy() while the deletion is pending, does nothing.
+     **/
+    void destroyLater(bool autoReconnect = true);
 
     /**
      * @brief Returns the maximum number of inputs that can be connected to the node.

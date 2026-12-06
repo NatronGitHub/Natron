@@ -497,6 +497,10 @@ public:
     bool useAlpha0ToConvertFromRGBToRGBA;
     mutable QMutex isBeingDestroyedMutex;
     bool isBeingDestroyed;
+    // Effect.destroyLater() was called: the main thread deletes the node later (see Node::markDestroyPending())
+    std::atomic<bool> destroyPending{false};
+    // The number of render callbacks of the node that run (Node::RenderCallbackScope)
+    std::atomic<int> renderCallbacksRunning{0};
     NodeRenderWatcherPtr renderWatcher;
     /*
        Used to block render emitions while modifying nodes links
