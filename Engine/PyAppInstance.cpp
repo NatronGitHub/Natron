@@ -168,6 +168,10 @@ App::createNode(const QString& pluginID,
                 Group* group,
                 const NodeCreationPropertyMap& props) const
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("App.createNode()") ) {
+        return NULL;
+    }
     NodeCollectionPtr collection = getCollectionFromGroup(group);
 
     if (!collection) {
@@ -207,6 +211,9 @@ App::createReader(const QString& filename,
                   Group* group,
                   const NodeCreationPropertyMap& props) const
 {
+    if ( raiseIfNotMainThread("App.createReader()") ) {
+        return NULL;
+    }
     if ( !checkProjectPathIsSet(getInternalApp(), filename) ) {
         return NULL;
     }
@@ -234,6 +241,9 @@ App::createWriter(const QString& filename,
                   Group* group,
                   const NodeCreationPropertyMap& props) const
 {
+    if ( raiseIfNotMainThread("App.createWriter()") ) {
+        return NULL;
+    }
     if ( !checkProjectPathIsSet(getInternalApp(), filename) ) {
         return NULL;
     }
@@ -332,6 +342,20 @@ AppSettings::restoreDefaultSettings()
     _settings->restoreDefault();
 }
 
+// Effect.destroyLater() was called on node from another thread: the main thread deletes it soon, and no render of it
+// starts until then
+static bool
+raiseIfDestroyPending(const NodePtr& node)
+{
+    if ( !node->isDestroyPending() ) {
+        return false;
+    }
+    PyErr_Format( PyExc_RuntimeError, "Node %s is being destroyed: it cannot render anything",
+                  node->getFullyQualifiedName().c_str() );
+
+    return true;
+}
+
 void
 App::render(Effect* writeNode,
             int firstFrame,
@@ -364,8 +388,8 @@ App::renderInternal(bool forceBlocking,
     }
     AppInstance::RenderWork w;
     NodePtr node =  writeNode->getInternalNode();
-    // a destroyed or deleted node can't be rendered
-    if ( raiseIfNodeDeleted(node.get(), true) ) {
+    // a destroyed or deleted node can't be rendered, nor one that Effect.destroyLater() is about to delete
+    if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
         return;
     }
     w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
@@ -410,8 +434,8 @@ App::renderInternal(bool forceBlocking,
         }
         AppInstance::RenderWork w;
         NodePtr node =  (*itE)->getInternalNode();
-        // a destroyed or deleted node can't be rendered
-        if ( raiseIfNodeDeleted(node.get(), true) ) {
+        // a destroyed or deleted node can't be rendered, nor one that Effect.destroyLater() is about to delete
+        if ( raiseIfNodeDeleted(node.get(), true) || raiseIfDestroyPending(node) ) {
             return;
         }
         w.writer = dynamic_cast<OutputEffectInstance*>( node->getEffectInstance().get() );
@@ -534,9 +558,20 @@ App::projectLoadedWithErrors() const
     return getInternalApp()->getProject()->fileLoadedWithErrors();
 }
 
+// The project, undo/redo and wait functions work with the GUI, on the main thread, and the project functions free
+// the nodes that other threads may be rendering: raises RuntimeError otherwise (e.g. from a render callback, #2495).
+static bool
+checkMainThread(const char* function)
+{
+    return !raiseIfNotMainThread(function);
+}
+
 App*
 App::loadProject(const QString& filename)
 {
+    if ( !checkMainThread("App.loadProject()") ) {
+        return 0;
+    }
     AppInstancePtr app  = getInternalApp()->loadProject( filename.toStdString() );
 
     if (!app) {
@@ -550,6 +585,9 @@ App*
 App::loadProject(const QString& filename,
                  MissingPluginsActionEnum missingPlugins)
 {
+    if ( !checkMainThread("App.loadProject()") ) {
+        return 0;
+    }
     AppInstancePtr app  = getInternalApp()->loadProject(filename.toStdString(), missingPlugins);
 
     if (!app) {
@@ -563,20 +601,23 @@ App::loadProject(const QString& filename,
 bool
 App::resetProject()
 {
-    return getInternalApp()->resetProject();
+    return checkMainThread("App.resetProject()") && getInternalApp()->resetProject();
 }
 
 ///Reset + close window, quit if last window
 bool
 App::closeProject()
 {
-    return getInternalApp()->closeProject();
+    return checkMainThread("App.closeProject()") && getInternalApp()->closeProject();
 }
 
 ///Opens a new window
 App*
 App::newProject()
 {
+    if ( !checkMainThread("App.newProject()") ) {
+        return 0;
+    }
     AppInstancePtr app  = getInternalApp()->newProject();
 
     if (!app) {
@@ -584,20 +625,6 @@ App::newProject()
     }
 
     return new App(app);
-}
-
-// The undo/redo and wait functions work with the GUI, on the main thread: raises RuntimeError otherwise
-// (e.g. from a render callback).
-static bool
-checkMainThread(const char* function)
-{
-    if ( QThread::currentThread() != qApp->thread() ) {
-        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread", function);
-
-        return false;
-    }
-
-    return true;
 }
 
 // App.undo() and App.redo(): only on the main thread, outside an undo group (the group would record the state

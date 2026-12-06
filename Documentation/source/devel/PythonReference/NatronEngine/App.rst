@@ -196,6 +196,13 @@ Without a GUI (NatronRenderer, ``Natron -b``), there are no Viewer nodes: the cr
 project writes; :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` sets its
 inputs and position.
 
+It must be called from the main thread, as :func:`createReader()<NatronEngine.App.createReader>` and
+:func:`createWriter()<NatronEngine.App.createWriter>`: in a render callback or a Python thread, they raise
+:class:`RuntimeError` (see :doc:`Effect` for the other graph edits).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it created the node on the calling thread.
+
 In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()
@@ -740,8 +747,12 @@ inform the user of various information, warnings or errors.
     Without it, the :option:`--missing-plugins` option of the command line says; if it wasn't
     given, the load fails in background mode, and Natron asks with a dialog in GUI mode.
 
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
     .. versionchanged:: 2.6
        The *missingPlugins* argument. Before, such a project was loaded without these nodes.
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 
 .. method:: App.resetProject()
@@ -755,8 +766,12 @@ inform the user of various information, warnings or errors.
     The timeline goes back to the first frame of the new project. A project loaded afterwards
     starts at the frame it was saved at.
 
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
     .. versionchanged:: 2.6
        The timeline goes back to the first frame. Before, it stayed at the frame of the closed project.
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 .. method:: App.closeProject()
 
@@ -773,6 +788,12 @@ inform the user of various information, warnings or errors.
     :func:`resetProject()<NatronEngine.App.resetProject>` returns *False*, without asking again
     to save the changes.
 
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
+
 .. method:: App.newProject()
 
     :rtype: :class:`App<NatronEngine.App>`
@@ -780,6 +801,12 @@ inform the user of various information, warnings or errors.
     Creates a new :class:`App<NatronEngine.App>`. In GUI mode, this will open a new window.
     Upon success, the :class:`App<NatronEngine.App>` object is returned, otherwise *None*
     is returned.
+
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 .. method:: App.undo()
 

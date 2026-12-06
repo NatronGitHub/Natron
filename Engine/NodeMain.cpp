@@ -956,6 +956,61 @@ Node::PythonCallbackScope::isRunning()
     return pythonCallbacksRunning > 0;
 }
 
+bool
+Node::markDestroyPending()
+{
+    return !_imp->destroyPending.exchange(true);
+}
+
+void
+Node::unmarkDestroyPending()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->destroyPending = false;
+}
+
+bool
+Node::isDestroyPending() const
+{
+    return _imp->destroyPending;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+// The innermost RenderCallbackScope of this thread
+thread_local const Node::RenderCallbackScope* renderCallbackOfThread = nullptr;
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+Node::RenderCallbackScope::RenderCallbackScope(const NodePtr& node)
+    : _node(node)
+    , _running( std::make_shared<int>(0) )
+    , _previous(renderCallbackOfThread)
+{
+    if (_node) {
+        ++_node->_imp->renderCallbacksRunning;
+    }
+    renderCallbackOfThread = this;
+}
+
+Node::RenderCallbackScope::~RenderCallbackScope()
+{
+    renderCallbackOfThread = _previous;
+    if (_node) {
+        --_node->_imp->renderCallbacksRunning;
+    }
+}
+
+std::weak_ptr<int>
+Node::RenderCallbackScope::runningCallbackOfThread()
+{
+    return renderCallbackOfThread ? std::weak_ptr<int>(renderCallbackOfThread->_running) : std::weak_ptr<int>();
+}
+
+bool
+Node::isRenderCallbackRunning() const
+{
+    return _imp->renderCallbacksRunning > 0;
+}
+
 void
 Node::destroyNode(bool blockingDestroy, bool autoReconnect)
 {

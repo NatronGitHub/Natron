@@ -839,6 +839,49 @@ public:
         static bool isRunning();
     };
 
+    /**
+     * @brief Marks the node for a deletion that the main thread does later (Effect.destroyLater(), called from a
+     * render callback or another thread): from now on, no render of the node starts (a Write node's render, a
+     * preview), until unmarkDestroyPending(). Any thread.
+     * @returns False if the node was marked already: the deletion is pending.
+     **/
+    bool markDestroyPending();
+
+    /**
+     * @brief Called on the main thread once the deletion that markDestroyPending() announced was done (or is not
+     * needed any more): the node is then deleted (destroyed, or deactivated in an undo group, which undo may revert).
+     **/
+    void unmarkDestroyPending();
+
+    /// Whether markDestroyPending() was called and the main thread has not done the deletion yet. Any thread.
+    bool isDestroyPending() const;
+
+    /**
+     * @brief While an object of this class exists, a render callback of the node (beforeRender, beforeFrameRender,
+     * afterFrameRender, afterRender) runs, on any thread: the deletion that Effect.destroyLater() queued waits until
+     * the callbacks of the node it deletes, and the callback that called it, have returned.
+     **/
+    class RenderCallbackScope
+    {
+        const NodePtr _node;
+        // Alive while the callback runs (see runningCallbackOfThread())
+        const std::shared_ptr<int> _running;
+        const RenderCallbackScope* const _previous;
+
+    public:
+        explicit RenderCallbackScope(const NodePtr& node);
+        ~RenderCallbackScope();
+        RenderCallbackScope(const RenderCallbackScope&) = delete;
+        RenderCallbackScope& operator=(const RenderCallbackScope&) = delete;
+
+        /// The innermost render callback that runs on this thread: the pointer expires when it returns (it is
+        /// expired at once if no render callback runs on this thread).
+        static std::weak_ptr<int> runningCallbackOfThread();
+    };
+
+    /// Whether a render callback of the node runs (see RenderCallbackScope). Any thread.
+    bool isRenderCallbackRunning() const;
+
 private:
 
     void doDestroyNodeInternalEnd(bool autoReconnect);

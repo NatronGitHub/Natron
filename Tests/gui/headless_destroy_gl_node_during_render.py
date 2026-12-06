@@ -4,11 +4,14 @@ A frame that needs an OpenGL context reads its tree, then waits for a context (a
 when the node was deleted meanwhile, its effect was gone when the frame set up its render arguments (a crash on the
 render thread). Such a node gets none now. Needs a Shadertoy that renders with OpenGL (openfx-misc) and an OpenGL
 renderer. (The effects whose last reference drops on an OpenGL render thread are destroyed before the plug-ins are
-unloaded at exit: OpenGLRenderAtExit.* in the Tests binary, which can make that happen.)
+unloaded at exit: OpenGLRenderAtExit.* in the Tests binary, which can make that happen.) The render runs on a
+Python thread, so that the main thread can delete the node while it renders: a render callback can't (it runs on a
+render thread, where Effect.destroy() raises, and Effect.destroyLater() waits for the main thread).
 """
 
 import os
 import tempfile
+import threading
 
 import natronheadless
 
@@ -18,7 +21,10 @@ GRADE = "net.sf.openfx.GradePlugin"
 WRITE = "fr.inria.built-in.Write"
 FRAMES = 40
 
-state = {"destroyed": False}
+# set by afterFrameRender in the middle of the render, which then waits until the main thread has deleted the node
+half_rendered = threading.Event()
+deleted = threading.Event()
+state = {"destroyed": False, "error": None}
 
 
 def main(app):
@@ -44,14 +50,31 @@ def main(app):
 
     def after_frame(frame, thisNode, app):
         del thisNode, app  # unused
-        if frame == FRAMES // 2 and not state["destroyed"]:
-            state["destroyed"] = True
-            # frames in flight, some waiting for the OpenGL context, have read it in their trees
-            shadertoy.destroy(True)
+        if frame == FRAMES // 2:
+            half_rendered.set()
+            # (destroy() doesn't wait for the render: the timeout is only a safety net)
+            natronheadless.check(deleted.wait(60), "the main thread did not delete the node")
+
+    def render():
+        try:
+            app.render(write, 1, FRAMES)
+        except Exception as e:  # pylint: disable=broad-except
+            state["error"] = e
+        half_rendered.set()  # (if the render failed before)
 
     __main__.destroyGLNodeAfterFrame = after_frame
     write.getParam("afterFrameRender").set("destroyGLNodeAfterFrame")
-    app.render(write, 1, FRAMES)
+    thread = threading.Thread(target=render)
+    thread.start()
+    natronheadless.check(half_rendered.wait(60), "the render did not reach frame %d" % (FRAMES // 2))
+    if thread.is_alive():
+        # frames in flight, some waiting for the OpenGL context, have read it in their trees
+        shadertoy.destroy(True)
+        state["destroyed"] = True
+    deleted.set()
+    thread.join(90)
+    natronheadless.check(not thread.is_alive(), "the render did not end")
+    natronheadless.check(state["error"] is None, "the render failed: %s" % state["error"])
     natronheadless.check(state["destroyed"], "the Shadertoy node was not deleted during the render")
     # natron.quit() (run()) unloads the plug-ins: the deleted node's effect is destroyed before
 

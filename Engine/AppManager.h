@@ -987,6 +987,15 @@ bool isKeyword(const std::string& str);
  **/
 bool raiseIfNodeDeleted(const Node* node, bool nullIsDestroyed = false);
 
+/**
+ * @brief The functions of the Python API that edit the graph (create, delete, connect or rename nodes, edit their user
+ * parameters...) or the project run on the main thread only, since other threads (the renders) use the graph: this
+ * sets RuntimeError("<function> must be called from the main thread") and returns true on another thread (e.g. in a
+ * render callback). later: the function that queues the edit to the main thread instead (e.g. "Effect.destroyLater()"),
+ * named in the message, or null. The GIL must be held.
+ **/
+bool raiseIfNotMainThread(const char* function, const char* later = nullptr);
+
 bool getGroupInfos(const std::string& modulePath,
                    const std::string& pythonModule,
                    std::string* pluginID,

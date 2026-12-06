@@ -401,7 +401,8 @@ void
 GuiApp::selectNode(Effect* effect,
                    bool clearPreviousSelection)
 {
-    if ( !effect || raiseIfEffectDeleted(effect) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.selectNode()") || !effect || raiseIfEffectDeleted(effect) ||
+         appPTR->isBackground() ) {
         return;
     }
     NodeCollectionPtr collection = effect->getInternalNode()->getGroup();
@@ -430,6 +431,9 @@ GuiApp::selectNode(Effect* effect,
 void
 GuiApp::setSelection(const std::list<Effect*>& nodes)
 {
+    if ( raiseIfNotMainThread("GuiApp.setSelection()") ) {
+        return;
+    }
     for (std::list<Effect*>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         if ( raiseIfEffectDeleted(*it) ) {
             return;
@@ -478,7 +482,7 @@ GuiApp::setSelection(const std::list<Effect*>& nodes)
 void
 GuiApp::selectAllNodes(Group* group)
 {
-    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.selectAllNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -509,7 +513,7 @@ GuiApp::selectAllNodes(Group* group)
 void
 GuiApp::copySelectedNodes(Group* group)
 {
-    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.copySelectedNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -539,7 +543,7 @@ GuiApp::copySelectedNodes(Group* group)
 void
 GuiApp::pasteNodes(Group* group)
 {
-    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.pasteNodes()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
     NodeGraph* graph = 0;
@@ -569,7 +573,8 @@ GuiApp::pasteNodes(Group* group)
 void
 GuiApp::deselectNode(Effect* effect)
 {
-    if ( !effect || raiseIfEffectDeleted(effect) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.deselectNode()") || !effect || raiseIfEffectDeleted(effect) ||
+         appPTR->isBackground() ) {
         return;
     }
 
@@ -599,7 +604,7 @@ GuiApp::deselectNode(Effect* effect)
 void
 GuiApp::clearSelection(Group* group)
 {
-    if ( raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
+    if ( raiseIfNotMainThread("GuiApp.clearSelection()") || raiseIfGroupDeleted(group) || appPTR->isBackground() ) {
         return;
     }
 

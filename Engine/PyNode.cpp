@@ -27,9 +27,18 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
+#include <iostream>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <tuple>
+
+#include <QCoreApplication>
+#include <QThread>
+#include <QTimer>
 
 #include "Engine/Node.h"
 #include "Engine/KnobTypes.h"
@@ -73,6 +82,15 @@ raiseIfHolderDeleted(const UserParamHolder* holder)
     const Effect* effect = dynamic_cast<const Effect*>(holder);
 
     return effect && raiseIfEffectDeleted(effect);
+}
+
+// Creating or removing a user parameter edits the node that other threads (the renders) use: on the main thread
+// only (#2515). function: the name of the Python function, for the error.
+static bool
+raiseIfHolderCantChange(const UserParamHolder* holder,
+                        const char* function)
+{
+    return raiseIfNotMainThread(function) || raiseIfHolderDeleted(holder);
 }
 
 ImageLayer::ImageLayer(const QString& layerName,
@@ -324,14 +342,12 @@ Effect::isOutputNode()
     return n->getEffectInstance()->isOutput();
 }
 
-void
-Effect::destroy(bool autoReconnect)
+// Effect.destroy(), and the deletion that Effect.destroyLater() queues: on the main thread
+static void
+destroyEffectNode(const NodePtr& node,
+                  bool autoReconnect)
 {
-    NodePtr node = getInternalNode();
-    // The node may already be destroyed (a second destroy()), or deleted (kept for undo): nothing to do
-    if ( !node || node->isDeleted() ) {
-        return;
-    }
+    assert( QThread::currentThread() == qApp->thread() );
     AppInstancePtr app = node->getApp();
 
     // in an undo group (App.beginUndoGroup()), the node is only deactivated, so that undo can restore it
@@ -339,6 +355,309 @@ Effect::destroy(bool autoReconnect)
         return;
     }
     node->destroyNode(false, autoReconnect);
+}
+
+void
+Effect::destroy(bool autoReconnect)
+{
+    NodePtr node = getInternalNode();
+    // The node may already be destroyed (a second destroy()), deleted (kept for undo), or its deletion queued by
+    // destroyLater(): nothing to do
+    if ( !node || node->isDeleted() || node->isDestroyPending() ) {
+        return;
+    }
+    // Deleting a node is a main-thread operation, and other threads (the renders) may be using it (#2495)
+    if ( raiseIfNotMainThread("Effect.destroy()", "Effect.destroyLater()") ) {
+        return;
+    }
+    destroyEffectNode(node, autoReconnect);
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The graph edits that Effect.destroyLater() and the other *Later() functions queued to the main thread (#2495,
+// #2515), made in the order of the calls
+struct QueuedEdit
+{
+    // The render callback that queued the edit, if any: it expires when the callback returns
+    std::weak_ptr<int> callback;
+    // Makes the edit, on the main thread (queued: true, see editOnMainThread()). Returns false if it can't be made
+    // yet: it is then tried again later, and the edits queued after it wait.
+    std::function<bool(bool queued)> edit;
+};
+
+std::mutex queuedEditsMutex;
+std::list<QueuedEdit> queuedEdits;
+// runQueuedEdits() is posted to the main thread or waits for a timer
+bool queuedEditsScheduled = false;
+
+void runQueuedEdits();
+
+// Called with queuedEditsMutex held
+void
+scheduleQueuedEditsLater()
+{
+    QTimer::singleShot(10, qApp, []() {
+        runQueuedEdits();
+    });
+}
+
+// On the main thread
+void
+runQueuedEdits()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    for (;;) {
+        QueuedEdit next;
+        {
+            std::lock_guard<std::mutex> l(queuedEditsMutex);
+            if ( queuedEdits.empty() ) {
+                queuedEditsScheduled = false;
+
+                return;
+            }
+            if ( !queuedEdits.front().callback.expired() ) {
+                // The render callback that queued it has not returned yet (in the GUI, the main thread runs its
+                // events meanwhile): try again soon
+                scheduleQueuedEditsLater();
+
+                return;
+            }
+            // out of the list while it runs: the edit may run events that run this again
+            next = queuedEdits.front();
+            queuedEdits.pop_front();
+        }
+        bool done = true;
+        try {
+            done = next.edit(true);
+        } catch (const std::exception& e) {
+            // nobody gets it: print it, and go on with the next edits
+            std::cerr << "Natron: a queued graph edit failed: " << e.what() << std::endl;
+        } catch (...) {
+            std::cerr << "Natron: a queued graph edit failed" << std::endl;
+        }
+        if (!done) {
+            std::lock_guard<std::mutex> l(queuedEditsMutex);
+            queuedEdits.push_front(next);
+            scheduleQueuedEditsLater();
+
+            return;
+        }
+    }
+}
+
+// True if no queued edit waits: an edit made at once then comes after the ones queued before it
+bool
+noQueuedEdit()
+{
+    std::lock_guard<std::mutex> l(queuedEditsMutex);
+
+    return queuedEdits.empty();
+}
+
+// True if a queued edit of node must not be made: the node was freed meanwhile (e.g. with its project or its Group),
+// or its project is closing and frees its nodes (only reached when the close runs events, e.g. while it waits for a
+// save)
+bool
+nodeGoneOrClosing(const NodePtr& node)
+{
+    if (!node) {
+        return true;
+    }
+    const AppInstancePtr app = node->getApp();
+
+    return app && app->getProject() && app->getProject()->isProjectClosing();
+}
+
+// Makes edit on the main thread: at once on the main thread outside a render callback when no queued edit waits (its
+// errors are raised), else queued, to be made in the order of the calls once the main thread runs its events and the
+// render callback that calls this has returned (its errors are printed). A render callback never waits for the main
+// thread here: the main thread may be waiting for the render in App.render().
+void
+editOnMainThread(const std::function<bool(bool queued)>& edit,
+                 bool canEditNow = true)
+{
+    const std::weak_ptr<int> callback = Node::RenderCallbackScope::runningCallbackOfThread();
+
+    if ( canEditNow && callback.expired() && ( QThread::currentThread() == qApp->thread() ) && noQueuedEdit() &&
+         edit(false) ) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(queuedEditsMutex);
+    queuedEdits.push_back( QueuedEdit{callback, edit} );
+    if (!queuedEditsScheduled) {
+        queuedEditsScheduled = true;
+        QMetaObject::invokeMethod(qApp, []() {
+            runQueuedEdits();
+        }, Qt::QueuedConnection);
+    }
+}
+
+// Runs body, an edit through the Python API: called by the script (queued: false), its errors are raised; queued,
+// it takes the GIL, and its errors are printed (in the Script Editor, in the GUI), since nobody gets them
+template <typename Body>
+bool
+runPythonEdit(bool queued,
+              Body body)
+{
+    if (!queued) {
+        body();
+
+        return true;
+    }
+    PythonGILLocker pgl;
+    body();
+    if ( PyErr_Occurred() ) {
+        PyErr_Print();
+    }
+
+    return true;
+}
+
+// Prints the error of a queued edit that fails without an exception (e.g. connectInput() returns False)
+void
+reportQueuedEditFailure(const NodePtr& node,
+                        const QString& message)
+{
+    const AppInstancePtr app = node->getApp();
+    const QString name = QString::fromUtf8( node->getFullyQualifiedName().c_str() );
+    const std::string text = QString::fromUtf8("%1: %2").arg(name, message).toStdString();
+
+    if (app) {
+        app->appendToScriptEditor(text);
+    } else {
+        std::cerr << text << std::endl;
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+Effect::destroyLater(bool autoReconnect)
+{
+    NodePtr node = getInternalNode();
+    if ( !node || node->isDeleted() || node->isDestroyPending() ) {
+        return;
+    }
+    const bool mainThread = QThread::currentThread() == qApp->thread();
+    const bool inCallback = !Node::RenderCallbackScope::runningCallbackOfThread().expired();
+    if ( mainThread && !inCallback && !node->isRenderCallbackRunning() && noQueuedEdit() ) {
+        // destroy() never frees the node under the code that uses it (a callback of the node, a render): it waits
+        destroyEffectNode(node, autoReconnect);
+
+        return;
+    }
+    // From now on, no render of the node itself starts (see Node::markDestroyPending()). The main thread deletes it
+    // once it runs its events (in NatronRenderer, only in App.waitForRenders()), the callback that called this and
+    // the render callbacks of the node have returned, and destroyNode() waits for the renders of the node.
+    if ( !node->markDestroyPending() ) {
+        return;
+    }
+    const NodeWPtr weakNode = node;
+    editOnMainThread([weakNode, autoReconnect](bool /*queued*/) {
+        const NodePtr pending = weakNode.lock();
+        if (!pending) {
+            return true;
+        }
+        if ( pending->isRenderCallbackRunning() ) {
+            return false;
+        }
+        // The node may be gone meanwhile: deleted by the user, or freed with its project or its Group
+        if ( !pending->isDeleted() && pending->getEffectInstance() && !nodeGoneOrClosing(pending) ) {
+            try {
+                destroyEffectNode(pending, autoReconnect);
+            } catch (...) {
+                pending->unmarkDestroyPending();
+                throw;
+            }
+        }
+        pending->unmarkDestroyPending();
+
+        return true;
+    }, false);
+}
+
+void
+Effect::connectInputLater(int inputNumber,
+                          const Effect* input)
+{
+    if ( raiseIfEffectDeleted(this) || ( input && raiseIfEffectDeleted(input) ) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+    const NodeWPtr weakInput = input ? input->getInternalNode() : NodePtr();
+    const bool hasInput = input != nullptr;
+
+    editOnMainThread([weakNode, weakInput, hasInput, inputNumber](bool queued) {
+        const NodePtr node = weakNode.lock();
+        const NodePtr inputNode = weakInput.lock();
+        if ( nodeGoneOrClosing(node) || ( hasInput && !inputNode ) ) {
+            return true; // freed meanwhile: dropped
+        }
+
+        return runPythonEdit(queued, [&]() {
+            Effect effect(node);
+            const std::unique_ptr<Effect> inputEffect = inputNode ? std::make_unique<Effect>(inputNode) : nullptr;
+            if ( !effect.connectInput( inputNumber, inputEffect.get() ) && !PyErr_Occurred() ) {
+                reportQueuedEditFailure( node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
+                                                                 "input %1").arg(inputNumber) );
+            }
+        });
+    });
+}
+
+void
+Effect::disconnectInputLater(int inputNumber)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, inputNumber](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            Effect(node).disconnectInput(inputNumber);
+        });
+    });
+}
+
+void
+Effect::setScriptNameLater(const QString& scriptName)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, scriptName](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            if ( !Effect(node).setScriptName(scriptName) && !PyErr_Occurred() ) {
+                reportQueuedEditFailure( node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
+                                                                 "node %1").arg(scriptName) );
+            }
+        });
+    });
+}
+
+void
+Effect::setLabelLater(const QString& label)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, label](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            Effect(node).setLabel(label);
+        });
+    });
 }
 
 int
@@ -379,6 +698,10 @@ bool
 Effect::connectInput(int inputNumber,
                      const Effect* input)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.connectInput()", "Effect.connectInputLater()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -397,6 +720,10 @@ Effect::connectInput(int inputNumber,
 void
 Effect::disconnectInput(int inputNumber)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.disconnectInput()", "Effect.disconnectInputLater()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -498,6 +825,10 @@ Effect::getContainerGroup() const
 bool
 Effect::setCloneOf(const Effect* original)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setCloneOf()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) || ( original && raiseIfEffectDeleted(original) ) ) {
         return {};
     }
@@ -571,6 +902,10 @@ Effect::getScriptName() const
 bool
 Effect::setScriptName(const QString& scriptName)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setScriptName()", "Effect.setScriptNameLater()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -596,6 +931,10 @@ Effect::getLabel() const
 void
 Effect::setLabel(const QString& name)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setLabel()", "Effect.setLabelLater()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -776,6 +1115,10 @@ void
 Effect::setPosition(double x,
                     double y)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setPosition()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -796,6 +1139,10 @@ void
 Effect::setSize(double w,
                 double h)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSize()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -829,6 +1176,10 @@ Effect::setColor(double r,
                  double g,
                  double b)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setColor()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -868,7 +1219,7 @@ IntParam*
 UserParamHolder::createIntParam(const QString& name,
                                 const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createIntParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 1);
@@ -889,7 +1240,7 @@ Int2DParam*
 UserParamHolder::createInt2DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createInt2DParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 2);
@@ -910,7 +1261,7 @@ Int3DParam*
 UserParamHolder::createInt3DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createInt3DParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 3);
@@ -931,7 +1282,7 @@ DoubleParam*
 UserParamHolder::createDoubleParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDoubleParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 1);
@@ -952,7 +1303,7 @@ Double2DParam*
 UserParamHolder::createDouble2DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDouble2DParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 2);
@@ -973,7 +1324,7 @@ Double3DParam*
 UserParamHolder::createDouble3DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDouble3DParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 3);
@@ -994,7 +1345,7 @@ BooleanParam*
 UserParamHolder::createBooleanParam(const QString& name,
                                     const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createBooleanParam()") ) {
         return {};
     }
     KnobBoolPtr knob = _holder->createBoolKnob( name.toStdString(), label.toStdString() );
@@ -1016,7 +1367,7 @@ UserParamHolder::createChoiceParam(const QString& name,
                                    const QString& label,
                                    int dimension)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createChoiceParam()") ) {
         return {};
     }
     if ( (dimension < 1) || (dimension > 2) ) {
@@ -1043,7 +1394,7 @@ UserParamHolder::createColorParam(const QString& name,
                                   const QString& label,
                                   bool useAlpha)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createColorParam()") ) {
         return {};
     }
     KnobColorPtr knob = _holder->createColorKnob(name.toStdString(), label.toStdString(), useAlpha ? 4 : 3);
@@ -1064,7 +1415,7 @@ StringParam*
 UserParamHolder::createStringParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createStringParam()") ) {
         return {};
     }
     KnobStringPtr knob = _holder->createStringKnob( name.toStdString(), label.toStdString() );
@@ -1085,7 +1436,7 @@ FileParam*
 UserParamHolder::createFileParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createFileParam()") ) {
         return {};
     }
     KnobFilePtr knob = _holder->createFileKnob( name.toStdString(), label.toStdString() );
@@ -1106,7 +1457,7 @@ OutputFileParam*
 UserParamHolder::createOutputFileParam(const QString& name,
                                        const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createOutputFileParam()") ) {
         return {};
     }
     KnobOutputFilePtr knob = _holder->createOuptutFileKnob( name.toStdString(), label.toStdString() );
@@ -1127,7 +1478,7 @@ PathParam*
 UserParamHolder::createPathParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createPathParam()") ) {
         return {};
     }
     KnobPathPtr knob = _holder->createPathKnob( name.toStdString(), label.toStdString() );
@@ -1148,7 +1499,7 @@ ButtonParam*
 UserParamHolder::createButtonParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createButtonParam()") ) {
         return {};
     }
     KnobButtonPtr knob = _holder->createButtonKnob( name.toStdString(), label.toStdString() );
@@ -1169,7 +1520,7 @@ SeparatorParam*
 UserParamHolder::createSeparatorParam(const QString& name,
                                       const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createSeparatorParam()") ) {
         return {};
     }
     KnobSeparatorPtr knob = _holder->createSeparatorKnob( name.toStdString(), label.toStdString() );
@@ -1190,7 +1541,7 @@ GroupParam*
 UserParamHolder::createGroupParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createGroupParam()") ) {
         return {};
     }
     KnobGroupPtr knob = _holder->createGroupKnob( name.toStdString(), label.toStdString() );
@@ -1211,7 +1562,7 @@ PageParam*
 UserParamHolder::createPageParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createPageParam()") ) {
         return {};
     }
     if (!_holder) {
@@ -1232,7 +1583,7 @@ UserParamHolder::createParametricParam(const QString& name,
                                        const QString& label,
                                        int nbCurves)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createParametricParam()") ) {
         return {};
     }
     KnobParametricPtr knob = _holder->createParametricKnob(name.toStdString(), label.toStdString(), nbCurves);
@@ -1252,7 +1603,7 @@ UserParamHolder::createParametricParam(const QString& name,
 bool
 UserParamHolder::removeParam(Param* param)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "removeParam()") ) {
         return {};
     }
     if (!param) {
@@ -1286,7 +1637,7 @@ Effect::getUserPageParam() const
 void
 UserParamHolder::refreshUserParamsGUI()
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "refreshUserParamsGUI()") ) {
         return;
     }
     _holder->recreateUserKnobs(false);
@@ -1348,6 +1699,10 @@ Effect::getRegionOfDefinition(double time,
 void
 Effect::setSubGraphEditable(bool editable)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSubGraphEditable()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -1361,6 +1716,10 @@ bool
 Effect::addUserPlane(const QString& planeName,
                      const QStringList& channels)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.addUserPlane()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -1491,6 +1850,10 @@ Effect::getPremult() const
 void
 Effect::setPagesOrder(const QStringList& pages)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setPagesOrder()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -1509,6 +1872,10 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
                                const QString& description,
                                const QString& iconFilePath)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setConvertedPyPlugInfo()") ) {
+        return;
+    }
     NodePtr node = getInternalNode();
     if ( raiseIfNodeDeleted( node.get() ) ) {
         return;

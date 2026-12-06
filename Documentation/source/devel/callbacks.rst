@@ -591,6 +591,9 @@ callbacks are called in this order:
        Note over Py,W: an exception in beforeRender, beforeFrameRender<br/>or afterFrameRender aborts the render
 
 An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender* aborts the render.
+They may run in a render thread, where :meth:`Effect.destroy()<NatronEngine.Effect.destroy>` and the other
+functions that edit the graph (see :doc:`Effect<PythonReference/NatronEngine/Effect>`) raise :class:`RuntimeError`:
+to delete a node there, use :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>`.
 These callbacks run in GUI and background modes; to run code in one mode only, test
 ``NatronEngine.natron.isBackground()``. They can be used, for example, to tell an external program
 (a render-farm manager) about the progress of a render::
