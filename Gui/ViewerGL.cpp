@@ -3885,9 +3885,13 @@ ViewerGL::removeGUI()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    if ( _imp->viewerTab && _imp->viewerTab->getGui() ) {
+    if (_imp->viewerTab) {
+        // the viewer node is being destroyed: the tab must not keep a pointer to it, even when the Gui is closing
+        // (then the tab is deleted with the Gui, after the project is closed) (#2491)
         _imp->viewerTab->discardInternalNodePointer();
-        _imp->viewerTab->getGui()->removeViewerTab(_imp->viewerTab, true, true);
+        if ( _imp->viewerTab->getGui() ) {
+            _imp->viewerTab->getGui()->removeViewerTab(_imp->viewerTab, true, true);
+        }
     }
 }
 
