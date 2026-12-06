@@ -3245,9 +3245,11 @@ exportPyPlugKnobValues(int indentLevel,
     exportPagesOrder(indentLevel, node, ts);
 }
 
-// The parameters of the nodes inside a PyPlug instance, which the PyPlug creates: the .ntp loader restores the saved
-// ones over them (NodeCollectionSerialization::restoreFromSerialization()). A node that the PyPlug no longer has is
-// skipped; the nodes of a Group inside the PyPlug are not.
+// The parameters of the nodes inside a PyPlug instance, which the PyPlug creates, that differ from their default
+// value. The .ntp loader restores the saved state of these nodes when the PyPlug has the saved version
+// (NodeCollectionSerialization::restoreFromSerialization()); a .py sets these values whatever the version of the
+// PyPlug, and doesn't reset the parameters set back to their default value. A node that the PyPlug no longer has is
+// skipped; the nodes of a Group inside the PyPlug are not exported.
 static void
 exportPyPlugNodesKnobValues(int indentLevel,
                             const NodeCollection* pyPlug,

@@ -178,8 +178,12 @@ Limitations
   *None*.
 - The nodes added or removed from Python inside a PyPlug instance that was never edited: the instance
   is saved as a reference to its PyPlug, which must be installed, with its parameters and the
-  parameters of its nodes (editing a PyPlug instance converts it to a Group, which is saved with its
-  nodes).
+  parameters of the nodes directly inside it that are not at their default value (editing a PyPlug
+  instance converts it to a Group, which is saved with its nodes). These values are set whatever the
+  version of the installed PyPlug. A *.ntp* file restores them only when the installed PyPlug has the
+  saved version, and also restores the Roto shapes and the tracks of these nodes, and the nodes of the
+  Groups and PyPlugs inside the instance; a project saved by Natron 2.6 or later also restores the
+  parameters set back to their default value and the removed expressions.
 - The parameter definitions of such a PyPlug instance: the installed PyPlug creates its parameters,
   and the script only sets their values. The instance gets the help texts, menu entries, ranges,
   defaults and pages of the installed version of the PyPlug, and its user parameters (some may have
