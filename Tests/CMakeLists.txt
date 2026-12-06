@@ -598,7 +598,12 @@ foreach(_natron_headless_test ${NatronHeadlessTests_SCRIPTS})
     get_filename_component(_natron_headless_test_name "${_natron_headless_test}" NAME_WE)
     string(REGEX REPLACE "^headless_" "" _natron_headless_test_name "${_natron_headless_test_name}")
     set(_natron_headless_test_target "headless.${_natron_headless_test_name}")
-    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer --no-settings
+    set(_natron_headless_test_args)
+    if(_natron_headless_test_name STREQUAL "roto_without_misc")
+        # no OpenFX plug-in at all (OFX_PLUGIN_PATH is emptied below), so that it runs where openfx-misc is installed
+        set(_natron_headless_test_args --setting useStdOFXPluginsLocation=False --setting useBundledPlugins=False)
+    endif()
+    add_test(NAME ${_natron_headless_test_target} COMMAND NatronRenderer --no-settings ${_natron_headless_test_args}
         --cache-dir "${CMAKE_CURRENT_BINARY_DIR}/headless-tests-cache/${_natron_headless_test_name}"
         -t "${_natron_headless_test}")
     set_tests_properties(${_natron_headless_test_target} PROPERTIES
@@ -606,6 +611,7 @@ foreach(_natron_headless_test ${NatronHeadlessTests_SCRIPTS})
         SKIP_RETURN_CODE 77
         TIMEOUT 120)
 endforeach()
+set_property(TEST headless.roto_without_misc APPEND PROPERTY ENVIRONMENT "OFX_PLUGIN_PATH=")
 # thousands of nodes; several renders
 set_tests_properties(headless.node_naming headless.layer_passthrough headless.writer_pass_through
     headless.read_special_paths PROPERTIES
