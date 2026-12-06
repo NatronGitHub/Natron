@@ -11,8 +11,9 @@ FFMPEG_SITE="https://ffmpeg.org/releases"
 # 9.0.2 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat") and the dnxhd
 # encoder mb_qscale patch (openfx-io#267, "+dnxqscale"), as on macOS (tools/MacPorts/multimedia/ffmpeg).
 # Drop each patch, and its suffix, with the first release that contains the fix.
-# "+natronmini" (permanent, #1531): the feature set of the macOS +natronmini variant.
-FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+natronmini"
+# "+natronmini2" (permanent): the configure options of the macOS +natronmini variant and of
+# Windows (--disable-autodetect, no harfbuzz); change it when they change, so that SDKs rebuild.
+FFMPEG_SDK_VERSION="${FFMPEG_VERSION}+idct10sat+dnxqscale+natronmini2"
 if download_step; then
     download "$FFMPEG_SITE" "$FFMPEG_TAR" "$FFMPEG_SHA256"
 fi
@@ -31,34 +32,57 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     # Store the dnxhd encoder's per-macroblock qscale in 16 bits: it wrapped above 255, and DNxHR 444
     # of high-entropy images aborted the host (openfx-io#267). The same patch as on macOS.
     patch -p0 -i "$INC_PATH/patches/FFmpeg/patch-libavcodec-dnxhdenc-mb_qscale.diff"
+    # The same options as macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Windows
+    # (tools/MINGW-packages/mingw-w64-ffmpeg-gpl2 and -lgpl), apart from the threads and the
+    # hardware codecs: --disable-autodetect, so that only these libraries are used (not ALSA,
+    # V4L2 or VA-API, whatever the SDK image has). Keep the three in step.
     LGPL_SETTINGS=(
-        "--enable-swscale" "--enable-avfilter"
-        "--enable-libmp3lame" "--enable-libvorbis" "--enable-libopus" "--enable-librsvg"
-        "--enable-libtheora" "--enable-libopenh264" "--enable-libopenjpeg"
-        "--enable-libsnappy" "--enable-libmodplug" "--enable-libvpx" "--enable-libsoxr"
-        "--enable-libspeex" "--enable-lzma"
-        "--enable-libaom" "--enable-libdav1d"
-        "--enable-lcms2" "--enable-libharfbuzz" "--enable-libwebp"
-        # As the macOS +natronmini variant and Windows: no subtitles (libass, fontconfig, freetype,
-        # fribidi), Blu-ray (libbluray) or TLS (gnutls: https) support (#1531)
+        "--disable-autodetect" "--enable-pthreads"
+        "--enable-avfilter" "--enable-swscale" "--enable-swresample"
+        "--enable-zlib" "--enable-bzlib" "--enable-lzma"
+        "--enable-lcms2"
+        "--enable-libaom" "--enable-libdav1d" "--enable-libvpx"
+        "--enable-libopenh264" "--enable-libopenjpeg" "--enable-libtheora" "--enable-libsnappy" "--enable-libwebp"
+        "--enable-librsvg"
+        "--enable-libmp3lame" "--enable-libopus" "--enable-libvorbis" "--enable-libspeex" "--enable-libsoxr"
+        "--enable-libmodplug"
+        "--disable-iconv" "--disable-libvmaf" "--disable-libplacebo" "--disable-opencl" "--disable-vulkan"
+        # no subtitles (libass, fontconfig, freetype, fribidi), Blu-ray (libbluray), TLS (gnutls:
+        # https) or display support (#1531)
         "--disable-libass" "--disable-libbluray" "--disable-gnutls"
-        "--disable-fontconfig" "--disable-libfreetype" "--disable-libfribidi"
+        "--disable-fontconfig" "--disable-libfreetype" "--disable-libfribidi" "--disable-sdl2" "--disable-libzimg"
         "--disable-libxcb" "--disable-libxcb-shm" "--disable-libxcb-xfixes" "--disable-libxcb-shape"
         "--disable-indev=jack" "--disable-outdev=xv" "--disable-xlib" "--disable-debug" )
     if [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "i686" ]; then
         LGPL_SETTINGS+=( "--enable-x86asm" )
     fi
     # GPL version 2 or later: no --enable-version3, which would make the binaries GPL 3 (or LGPL 3
-    # for the LGPL build). None of the enabled libraries requires it (configure fails otherwise):
-    # the version3 ones are gmp, libaribb24, liblensfun, libopencore-amr*, libvmaf, libvo-amrwbenc,
-    # mbedtls, rkmpp, and libsmbclient (GPL 3).
+    # for the LGPL build), and never --enable-nonfree. None of the enabled libraries requires
+    # version3 (configure fails otherwise): in FFmpeg 9.0.2 the version3 ones are gmp, libaribb24,
+    # liblensfun, libopencore-amr*, libvo-amrwbenc, mbedtls, rkmpp and OpenSSL 3, and libsmbclient
+    # (GPL 3).
     GPL_SETTINGS=( "${LGPL_SETTINGS[@]}" "--enable-gpl" "--enable-libx264" "--enable-libx265" "--enable-libxvid" )
+    # ffmpeg_check_license LICENSE: fail unless configure gave FFmpeg that licence (the string of
+    # "ffmpeg -L" and av*_license()) and no version3 or nonfree code, as the macOS ffmpeg-lgpl
+    # subport and the Windows natron_ffmpeg-lgpl package check theirs
+    ffmpeg_check_license() {
+        if ! grep -q -F "#define FFMPEG_LICENSE \"$1\"" config.h; then
+            (>&2 echo "Error: FFmpeg is not configured as $1: $(grep FFMPEG_LICENSE config.h)")
+            exit 1
+        fi
+        if grep -q -E -e '--enable-(nonfree|version3)' config.h; then
+            (>&2 echo "Error: FFmpeg is configured with version3 or nonfree code")
+            exit 1
+        fi
+    }
 
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-gpl2" --libdir="$SDK_HOME/ffmpeg-gpl2/lib" --enable-shared --disable-static "${GPL_SETTINGS[@]}"
+    ffmpeg_check_license "GPL version 2 or later"
     make -j${MKJOBS}
     make install
     make distclean
     env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME/ffmpeg-lgpl" --libdir="$SDK_HOME/ffmpeg-lgpl/lib" --enable-shared --disable-static "${LGPL_SETTINGS[@]}"
+    ffmpeg_check_license "LGPL version 2.1 or later"
     make install
     mkdir -p "$SDK_HOME/share/natron-sdk"
     echo "$FFMPEG_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/ffmpeg.version"
