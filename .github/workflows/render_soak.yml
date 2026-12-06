@@ -149,8 +149,8 @@ jobs:
           mkdir Plugins && (cd Plugins
             wget -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
             unzip -q openfx-io-build-ubuntu_24-testing.zip
-            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-ubuntu_24-testing.zip
-            unzip -q openfx-misc-build-ubuntu_24-testing.zip)
+            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+            unzip -q openfx-misc-build-rocky9-testing.zip)
           cmake -S natron -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j$(nproc) --target NatronRenderer
           # the test plug-ins (net.natron.test.Sequential); an old commit may not have them
