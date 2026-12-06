@@ -54,6 +54,8 @@
 #define kComponentsGeneral "net.natron.test.ComponentsGeneral"
 #define kComponentsTransition "net.natron.test.ComponentsTransition"
 #define kComponentsPaint "net.natron.test.ComponentsPaint"
+#define kComponentsGeneralMask "net.natron.test.ComponentsGeneralMask"
+#define kComponentsGeneralMaskFirst "net.natron.test.ComponentsGeneralMaskFirst"
 #define kDepthByte "net.natron.test.DepthByte" // a filter with an 8-bit RGBA output (NatronTestPluginDepth.cpp)
 
 NATRON_NAMESPACE_USING
@@ -327,6 +329,123 @@ TEST(OfxClipComponents, InputKeepsItsSupportedDepth)
     ASSERT_TRUE( connectClip(byte, node, kOfxImageEffectSimpleSourceClipName) );
 
     EXPECT_EQ( eImageBitDepthByte, clipDepth(node, kOfxImageEffectSimpleSourceClipName) );
+}
+
+// In the General context, the default Output components are the union of the inputs': an Alpha and a colour input
+// make RGBA, so that the Output loses neither the colour nor the alpha (#2471). Natron gave the most components, so RGB
+// and Alpha made RGB. The spec's default covers RGBA and Alpha only ("RGBA if any of the inputs is RGBA", "otherwise A
+// if the effect has any inputs", ofxClipPreferences.rst); RGB and Alpha giving RGBA is the convention of HostSupport's
+// default clip preferences and the Support library's getDefaultOutputClipComponents().
+TEST(OfxClipComponents, GeneralAlphaAndColourMakeRGBA)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneral, kComponentsRGB, kComponentsAlpha }) ) {
+        return;
+    }
+    struct Case
+    {
+        const char* name;
+        const char* source; // the generators connected to Source and Extra
+        const char* extra;
+        int output; // the default Output components
+    };
+    const Case cases[] = {
+        { "RGB and Alpha", kComponentsRGB, kComponentsAlpha, 4 },
+        { "Alpha and RGB", kComponentsAlpha, kComponentsRGB, 4 },
+        { "Alpha and Alpha", kComponentsAlpha, kComponentsAlpha, 1 },
+        { "RGB and RGB", kComponentsRGB, kComponentsRGB, 3 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NatronTest::NodeScope nodes;
+        NodePtr source = nodes.create(c.source);
+        NodePtr extra = nodes.create(c.extra);
+        NodePtr node = nodes.create(kComponentsGeneral);
+        ASSERT_TRUE(source && extra && node);
+        ASSERT_TRUE( connectClip(source, node, kOfxImageEffectSimpleSourceClipName) );
+        ASSERT_TRUE( connectClip(extra, node, "Extra") );
+
+        EXPECT_EQ( c.output, clipComponents(node, kOfxImageEffectOutputClipName) );
+    }
+}
+
+// A mask doesn't bring its channels into the output: in the General context, an RGB Source with a connected mask keeps
+// an RGB default output, as before #2471. With the mask in the union, the output became RGBA, and the masked
+// openfx-misc filters that require the Source's components on Output (Grade, Invert, Clamp...) failed to render on RGB
+// footage. This holds whatever the input order (a mask before Source gave RGBA too).
+TEST(OfxClipComponents, GeneralMaskDoesNotAddAlpha)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneralMask, kComponentsGeneralMaskFirst, kComponentsRGB,
+                                                 kComponentsAlpha }) ) {
+        return;
+    }
+    struct Case
+    {
+        const char* name;
+        const char* plugin;
+        bool maskFirst; // the plug-in defines Mask before Source
+        bool source; // an RGB input on Source
+        int output; // the default Output components
+    };
+    const Case cases[] = {
+        { "Source, then Mask", kComponentsGeneralMask, false, true, 3 },
+        { "Mask, then Source", kComponentsGeneralMaskFirst, true, true, 3 }, // the input order doesn't matter
+        { "a lone Mask", kComponentsGeneralMask, false, false, 1 }, // as before: the mask's components
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NatronTest::NodeScope nodes;
+        NodePtr rgb = nodes.create(kComponentsRGB);
+        NodePtr alpha = nodes.create(kComponentsAlpha);
+        NodePtr node = nodes.create(c.plugin);
+        ASSERT_TRUE(rgb && alpha && node);
+        const int mask = inputOfClip(node, "Mask");
+        ASSERT_TRUE( node->getEffectInstance()->isInputMask(mask) );
+        ASSERT_EQ( c.maskFirst, mask < inputOfClip(node, kOfxImageEffectSimpleSourceClipName) );
+        if (c.source) {
+            ASSERT_TRUE( connectClip(rgb, node, kOfxImageEffectSimpleSourceClipName) );
+        }
+        ASSERT_TRUE( connectClip(alpha, node, "Mask") );
+
+        EXPECT_EQ( c.output, clipComponents(node, kOfxImageEffectOutputClipName) );
+    }
+}
+
+// In the Paint, Transition and Retimer contexts, "the pixel depths of the *Source*, *Brush* and *Output* clips", "of
+// the "SourceFrom", "SourceTo" and *Output* clips", "of the *Source* and *Output* clips will always be the same"
+// (ofxImageEffectContexts.rst): by default they all get the deepest input depth, even if the plug-in supports multiple
+// clip depths (#2471). Each mandated input kept its own depth. (Natron doesn't instantiate the Retimer context.)
+TEST(OfxClipComponents, MandatedClipsHaveTheSameDepth)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsPaint, kComponentsTransition, kComponentsRGB, kComponentsAlpha, kDepthByte,
+                                                 kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    struct Case
+    {
+        const char* plugin;
+        const char* byteClip; // connected to an 8-bit input
+        const char* floatClip; // connected to a float input
+        const char* floatInput; // the plug-in of that input
+    };
+    const Case cases[] = {
+        { kComponentsPaint, kOfxImageEffectSimpleSourceClipName, "Brush", kComponentsAlpha },
+        { kComponentsTransition, kOfxImageEffectTransitionSourceFromClipName, kOfxImageEffectTransitionSourceToClipName, kComponentsRGB },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.plugin);
+        NatronTest::NodeScope nodes;
+        NodePtr byte = createByteNode(nodes);
+        NodePtr floatInput = nodes.create(c.floatInput);
+        NodePtr node = nodes.create(c.plugin);
+        ASSERT_TRUE(byte && floatInput && node);
+        ASSERT_EQ( eImageBitDepthByte, clipDepth(byte, kOfxImageEffectOutputClipName) );
+        ASSERT_TRUE( connectClip(byte, node, c.byteClip) );
+        ASSERT_TRUE( connectClip(floatInput, node, c.floatClip) );
+
+        EXPECT_EQ( eImageBitDepthFloat, clipDepth(node, c.byteClip) );
+        EXPECT_EQ( eImageBitDepthFloat, clipDepth(node, c.floatClip) );
+        EXPECT_EQ( eImageBitDepthFloat, clipDepth(node, kOfxImageEffectOutputClipName) );
+    }
 }
 
 namespace {

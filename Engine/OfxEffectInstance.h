@@ -167,6 +167,7 @@ public:
     virtual bool isInputRotoBrush(int inputNb) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual int getRotoBrushInputIndex() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual std::vector<int> getInputsWithOutputComponents() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual bool mandatedClipsHaveTheSameDepth() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual StatusEnum getRegionOfDefinition(U64 hash, double time, const RenderScale & scale, ViewIdx view, RectD* rod) OVERRIDE WARN_UNUSED_RETURN;
 
     /// calculate the default rod for this effect instance
