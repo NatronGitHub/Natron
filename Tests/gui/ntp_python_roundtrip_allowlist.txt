@@ -32,12 +32,6 @@
 #2009 */Curve/KeyFrameSet/#*/*Derivative
 #2009 */ParametricCurves/#*/KeyFrameSet/#*/*
 
-# Layer choices of older projects, when their inputs' images are missing (BayMax, when its images
-# could not be downloaded)
-#2013 *_channels}* BayMax*
-#2013 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Value BayMax*
-#2013 */{outputA}/#*/Value BayMax*
-
 # The default of the layer menu (channels) of two nodes of the BayMax projects 21 and 22: the export writes the
 # option at the saved default index, a layer that the menu doesn't have yet when the .py loads
 #2538 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
