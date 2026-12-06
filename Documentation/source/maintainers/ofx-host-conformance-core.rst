@@ -394,7 +394,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
      - Each block has a header of at least 64 bytes that holds a magic number (HS/ofxhHost.cpp:39-80; the alignment of the data is kept). memoryFree of NULL, or of a pointer that memoryAlloc did not return, gives kOfxStatErrBadHandle; memoryAlloc with a NULL output gives kOfxStatErrBadHandle, and a size overflow kOfxStatErrMemory.
      - OK
 
-6. ofxMultiThread.h: OfxMultiThreadSuiteV1 (Natron implementation, Engine/OfxHost.cpp:1222-1732)
+6. ofxMultiThread.h: OfxMultiThreadSuiteV1 (Natron implementation: OfxHost, Engine/OfxHost.cpp)
 ------------------------------------------------------------------------------------------------
 
 .. list-table::
@@ -410,37 +410,37 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - T1
      - `ofxMultiThread.h:46-48 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L46-L48>`__ spawn nThreads, each ``func(index, nThreads, arg)``
      - MUST
-     - Thread pool or ``OfxThread`` paths (Engine/OfxHost.cpp:1393-1460).
+     - On its threaded paths, ``OfxHost::multiThread()`` runs every function at the same time, each told its index and the number launched. With the useThreadPool setting on, the last function runs on the calling thread and each other one on a free thread of the global pool, or on a thread of its own (``OfxThread``) when the pool has none free. With the setting off, each runs on a thread of its own. Every function goes through ``threadFunctionWrapper()``.
      - OK
    * - T2
      - `ofxMultiThread.h:50-51 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L50-L51>`__ "multiThread will not return until all the spawned threads have returned"
      - MUST
-     - ``waitForFinished`` / ``wait()`` on every thread.
+     - ``multiThread()`` returns once the functions it launched have returned: it acquires a semaphore that each pool function releases, and calls ``wait()`` on each thread of its own.
      - OK
    * - T3
      - `ofxMultiThread.h:53-54 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L53-L54>`__ "threads will be limited to the number of CPUs returned by multiThreadNumCPUs"
      - MUST
-     - Non-pool path: at most ``maxConcurrentThread`` threads at once. Pool path: QThreadPool limits.
+     - ``multiThread()`` caps nThreads to the multiThreadNumCPUs value on entry, on every path, so it never launches more functions than that. A function that finds the pool full runs on a thread of its own instead of waiting in the pool's queue.
      - OK
    * - T4
      - `ofxMultiThread.h:56-61 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L56-L61>`__ "This function cannot be called recursively"; kOfxStatErrExists on a recursive attempt
      - MUST
-     - A call from a thread function (``multiThreadIsSpawnedThread()``) returns kOfxStatErrExists (Engine/OfxHost.cpp:1764-1771). An action called from a thread function (e.g. an upstream render) may still call it.
+     - A call from a thread function (``multiThreadIsSpawnedThread()``) returns kOfxStatErrExists (``OfxHost::multiThread()``). An action called from a thread function (e.g. an upstream render) may still call it.
      - OK
    * - T5
      - `ofxMultiThread.h:84-86 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L84-L86>`__ multiThreadIndex "same as the threadIndex argument… If there are no threads currently spawned… 0"
      - MUST
-     - The threaded paths keep a thread-local stack of indexes. The sequential path (one thread, one CPU, the single-thread setting, or a plug-in that needs OpenGL upstream) pushes ``i`` on that stack around ``func(i, …)`` (Engine/OfxHost.cpp:1795-1812), so multiThreadIndex gives ``i`` and multiThreadIsSpawnedThread gives 1 inside ``func``.
+     - The threaded paths keep a thread-local stack of indexes (``threadFunctionWrapper()``). The sequential path (one thread, one CPU, the single-thread setting, or a plug-in that needs OpenGL upstream) pushes ``i`` on that stack around ``func(i, …)`` (``OfxHost::multiThread()``), so multiThreadIndex gives ``i`` and multiThreadIsSpawnedThread gives 1 inside ``func``.
      - OK
    * - T6
      - `ofxMultiThread.h:68-77 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L68-L77>`__ multiThreadNumCPUs "may be less than the actual number of CPUs"
      - MAY
-     - Settings- and load-dependent, ≥1 (Engine/OfxHost.cpp:1472-1523).
+     - Settings- and load-dependent, ≥1 (``OfxHost::multiThreadNumCPUS()``).
      - OK
    * - T7
      - `ofxMultiThread.h:102-157 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L102-L157>`__ mutexCreate(lockCount) / Destroy / Lock / UnLock / TryLock: a counted (recursive) mutex
      - MUST
-     - The handle is an ``OfxSuiteMutex`` (Engine/OfxHost.cpp:143-169), which holds a magic number and a **QRecursiveMutex**. ``mutexCreate`` allocates it and locks it ``lockCount`` times; ``mutexDestroy``, ``mutexLock``, ``mutexUnLock`` and ``mutexTryLock`` (Engine/OfxHost.cpp:2064-2230) use the same type, so recursive locking and an initial lock count work in Qt5 and Qt6 builds alike. Tests ``OfxMultiThreadSuite.RecursiveLock``, ``InitialLockCount`` and ``NullHandle``.
+     - The handle is an ``OfxSuiteMutex`` (Engine/OfxHost.cpp), which holds a magic number and a **QRecursiveMutex**. ``mutexCreate`` allocates it and locks it ``lockCount`` times; ``mutexDestroy``, ``mutexLock``, ``mutexUnLock`` and ``mutexTryLock`` (``OfxHost`` members) use the same type, so recursive locking and an initial lock count work in Qt5 and Qt6 builds alike. Tests ``OfxMultiThreadSuite.RecursiveLock``, ``InitialLockCount`` and ``NullHandle``.
      - OK
    * - T8
      - `ofxMultiThread.h:112 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L112>`__ mutexCreate lockCount "can be negative"
@@ -450,7 +450,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - T9
      - `ofxMultiThread.h:120 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxMultiThread.h#L120>`__,132,142,155 kOfxStatErrBadHandle "if the handle was bad"
      - MUST
-     - The handle is an ``OfxSuiteMutex`` with a magic number (Engine/OfxHost.cpp:143-169): NULL, or a pointer that is not a live mutex of the suite, gives kOfxStatErrBadHandle.
+     - The handle is an ``OfxSuiteMutex`` with a magic number (Engine/OfxHost.cpp): NULL, or a pointer that is not a live mutex of the suite, gives kOfxStatErrBadHandle.
      - OK
    * - T10
      - ofxThreadSafety.rst list of render-thread actions; "a main thread should generally issue an abort to any linked render thread when a parameter… changed"
