@@ -526,6 +526,7 @@ RotoContext::makeStroke(RotoStrokeType type,
     // (RotoLayer::insertItem()), which uses them, and if a plug-in is missing (createNodes() throws), there is
     // no stroke without nodes in the layer.
     curve->createNodes();
+    curve->setNewStrokeDefaults();
     int indexInLayer = -1;
     if (parentLayer) {
         indexInLayer = 0;

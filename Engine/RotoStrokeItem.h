@@ -72,6 +72,11 @@ public:
 
     RotoStrokeType getBrushType() const;
 
+    // The values of a new stroke (made in the viewer or by Python, not loaded, pasted or duplicated) that differ from
+    // the defaults of its parameters: a Clone or Reveal stroke extends the edges of its source (#2417), with Black
+    // Outside off, when its Transform plug-in has Extend Edges. Call after createNodes().
+    void setNewStrokeDefaults();
+
     bool isEmpty() const;
 
     /**

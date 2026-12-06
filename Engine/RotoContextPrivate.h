@@ -250,7 +250,9 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushBlackOutsideParam "blackOutside"
 #define kRotoBrushBlackOutsideParamLabel "Black Outside"
-#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black"
+#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black.\n" \
+    "New Clone and Reveal strokes have it unchecked, and extend the edges of their source instead, when the Transform " \
+    "plug-in has Extend Edges; Reset to Default checks it."
 
 #define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
 #define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"

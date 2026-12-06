@@ -46,6 +46,8 @@
 #include "Engine/Image.h"
 #include "Engine/ImageParams.h"
 #include "Engine/Interpolation.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/Node.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContextPrivate.h"
 #include "Engine/RotoDrawableItemSerialization.h"
@@ -115,6 +117,19 @@ RotoStrokeType
 RotoStrokeItem::getBrushType() const
 {
     return _imp->type;
+}
+
+void
+RotoStrokeItem::setNewStrokeDefaults()
+{
+    const NodePtr transform = getEffectNode();
+    if ( ( (_imp->type == eRotoStrokeTypeClone) || (_imp->type == eRotoStrokeTypeReveal) ) && transform &&
+         transform->getKnobByName("extendEdges") ) {
+        KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( getKnobByName(kRotoBrushBlackOutsideParam) );
+        if (blackOutside) {
+            blackOutside->setValue(false);
+        }
+    }
 }
 
 // The margin of the bounding box of a stroke around its dabs, in pixels: it encloses the pixel around a dab that a dab

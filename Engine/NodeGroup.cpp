@@ -2915,6 +2915,7 @@ exportDrawableItemKnobs(int indentLevel,
     const std::list<KnobIPtr>& knobs = item->getKnobs();
     const KnobDoublePtr center = item->getCenterKnob();
     const QString getParam = itemName + QString::fromUtf8(".getParam(");
+    const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>( item.get() );
 
     for (std::list<KnobIPtr>::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
         if ( !(*k)->getIsPersistent() ) {
@@ -2927,7 +2928,13 @@ exportDrawableItemKnobs(int indentLevel,
             }
             continue;
         }
-        exportKnobValues(indentLevel, *k, getParam + ESC( (*k)->getName() ) + QString::fromUtf8(")"), true, ts);
+        // the Black Outside of a Clone or Reveal stroke, also at its default: a new one (the stroke that the script
+        // makes) has it off when the Transform plug-in has Extend Edges (#2417, RotoStrokeItem::setNewStrokeDefaults())
+        const bool isCloneBlackOutside = ( (*k)->getName() == "blackOutside" ) && isStroke && // kRotoBrushBlackOutsideParam
+                                         ( (isStroke->getBrushType() == eRotoStrokeTypeClone) ||
+                                           (isStroke->getBrushType() == eRotoStrokeTypeReveal) );
+        exportKnobValues(indentLevel, *k, getParam + ESC( (*k)->getName() ) + QString::fromUtf8(")"), true, ts,
+                         isCloneBlackOutside ? eExportedValuesAll : eExportedValuesModified);
     }
 }
 

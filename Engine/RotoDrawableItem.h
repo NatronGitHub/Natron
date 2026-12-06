@@ -237,6 +237,7 @@ public:
                                                   const RectD& rotoNodeSrcRod);
 
 private:
+    void copyCloneKnobsToTransform();
 
     ImagePtr renderMaskInternal(const RectI & roi,
                                                 const ImagePlaneDesc& components,
