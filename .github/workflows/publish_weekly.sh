@@ -16,8 +16,13 @@
 #
 # -m: the macOS 15 results (BUILD_NAME-macos15<suffix>), for a macOS PLATFORM: they replace
 # Natron-<branch>-PLATFORM-macos15<suffix> on natron_testing and go to natron-weekly with the
-# others. On macOS without -m (that test job got no runner), the macOS 15 results of an earlier
-# run are deleted from natron_testing, so that all the PLATFORM assets there come from this run.
+# others. The macOS 15 results of an earlier run that this run doesn't replace (all of them
+# without -m, when that test job got no runner) are deleted from natron_testing, so that all the
+# PLATFORM assets there come from this run.
+#
+# The build key (the FILEs -build-key.txt and -build-inputs.txt) goes up last on natron-weekly
+# (one upload per file), where it marks the build as complete (sdk_release.sh unchanged). On
+# natron_testing it goes up with the package, in one gh upload, whose files gh sends in parallel.
 set -euo pipefail
 
 usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
@@ -40,25 +45,45 @@ macOS-*) ;;
 *) [ ${#m15[@]} = 0 ] || { echo "Error: -m is for a macOS PLATFORM, not $platform"; exit 2; } ;;
 esac
 
-"$dir/attach_to_prerelease.sh" -r "$build" "$stable" natron_testing "$@"
+# the build key last
+files=() key=()
+for f in "$@"; do
+    case $f in
+    *-build-key.txt | *-build-inputs.txt) key+=("$f") ;;
+    *) files+=("$f") ;;
+    esac
+done
+
 if [ "${platform#macOS-}" != "$platform" ]; then
+    # natron_testing: the macOS 15 results before the package
+    uploaded=''
     if [ ${#m15[@]} -gt 0 ]; then
         "$dir/attach_to_prerelease.sh" -r "$build-macos15" "$stable-macos15" natron_testing "${m15[@]}"
-    else
-        assets=$(gh release view natron_testing --json assets --jq '.assets[].name')
-        for a in "$stable"-macos15-tests.txt "$stable"-macos15-tests-summary.txt \
-            "$stable"-macos15-tests-failures.zip "$stable"-macos15-tests-failures.zip.sha256; do
-            if grep -q -x -F -- "$a" <<< "$assets"; then
-                echo "No macOS 15 results in this run: deleting $a of an earlier run"
-                gh release delete-asset natron_testing "$a" -y
-            fi
+        for f in "${m15[@]}"; do
+            suffix=${f##*/}
+            suffix=${suffix#"$build-macos15"}
+            [ "$suffix" != -unit_tests_failures.zip ] || suffix=-tests-failures.zip
+            uploaded="$uploaded $stable-macos15$suffix"
         done
     fi
+    # attach_to_prerelease.sh already deletes a stale failures zip when -m is given
+    assets=$(gh release view natron_testing --json assets --jq '.assets[].name')
+    for a in "$stable"-macos15-tests.txt "$stable"-macos15-tests-summary.txt \
+        "$stable"-macos15-tests-failures.zip "$stable"-macos15-tests-failures.zip.sha256; do
+        case " $uploaded " in *" $a "* | *" ${a%.sha256} "*) continue ;; esac
+        if grep -q -x -F -- "$a" <<< "$assets"; then
+            echo "No $a in this run: deleting that of an earlier run"
+            gh release delete-asset natron_testing "$a" -y
+        fi
+    done
 fi
+# the package with its key (one gh upload: no order among them)
+"$dir/attach_to_prerelease.sh" -r "$build" "$stable" natron_testing "${files[@]}" ${key[@]+"${key[@]}"}
 
 "$dir/sdk_release.sh" upload -t "Natron weekly builds" \
     -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
     -s -unit_tests_failures.zip=-tests-failures.zip -s -macos15-unit_tests_failures.zip=-macos15-tests-failures.zip \
-    -b "$build" -a "$stable-$BUILD_DATE-${GITHUB_SHA:0:7}" natron-weekly "$@" ${m15[@]+"${m15[@]}"}
+    -b "$build" -a "$stable-$BUILD_DATE-${GITHUB_SHA:0:7}" natron-weekly \
+    "${files[@]}" ${m15[@]+"${m15[@]}"} ${key[@]+"${key[@]}"}
 # only the dated ids, <YYYYMMDD>-<sha>: the stable names never match
 "$dir/sdk_release.sh" prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "$stable-"

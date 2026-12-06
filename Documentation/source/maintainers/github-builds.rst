@@ -248,8 +248,9 @@ release can hold stable names too (``natron_testing``).
 ``.github/workflows/sdk_release.sh`` does it for every release below
 (``upload``, which splits an archive above GitHub's 2 GiB asset limit into
 ``.partaa``, ``.partab``, …; ``prune``; ``find``; ``download``, which joins
-the parts and checks the ``.sha256``); ``sdk_release_test.sh`` (run by ``ci.yml``) tests the
-retention rule and the build keys without GitHub. A full SDK is two
+the parts and checks the ``.sha256``); ``sdk_release_test.sh`` (run by
+``ci.yml``) tests the retention rule and the build keys without GitHub. A
+full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
 `osmesa-install <https://github.com/devernay/osmesa-install/releases>`_,
@@ -491,8 +492,10 @@ then deletes the builds of that platform and architecture uploaded more than
 30 days ago, but always keeps the two newest (a build is all the assets of
 one ``<date>-<commit>``). natron_testing keeps only the latest, under its
 stable names. Each package job publishes to both releases through
-``.github/workflows/publish_weekly.sh`` (tested by ``publish_weekly_test.sh``,
-with a fake ``gh``, in ``ci.yml``).
+``.github/workflows/publish_weekly.sh``, which uploads the build key last on
+natron-weekly, where it marks the build as complete (on natron_testing it goes
+up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
+in ``ci.yml``.
 
 Windows
 -------
