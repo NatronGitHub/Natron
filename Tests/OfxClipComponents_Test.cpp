@@ -54,6 +54,7 @@
 #define kComponentsGeneral "net.natron.test.ComponentsGeneral"
 #define kComponentsTransition "net.natron.test.ComponentsTransition"
 #define kComponentsPaint "net.natron.test.ComponentsPaint"
+#define kDepthByte "net.natron.test.DepthByte" // a filter with an 8-bit RGBA output (NatronTestPluginDepth.cpp)
 
 NATRON_NAMESPACE_USING
 
@@ -125,6 +126,20 @@ clipPAR(const NodePtr& node,
     const int inputNb = (clipName == kOfxImageEffectOutputClipName) ? -1 : inputOfClip(node, clipName);
 
     return node->getEffectInstance()->getAspectRatio(inputNb);
+}
+
+// an 8-bit RGBA node, created in nodes
+NodePtr
+createByteNode(NatronTest::NodeScope& nodes)
+{
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr byte = nodes.create(kDepthByte);
+
+    if ( !generator || !byte || !NodeCollection::connectNodes(0, generator, byte) ) {
+        return NodePtr();
+    }
+
+    return byte;
 }
 
 // forget what the plug-in read on its clip clipName (an impossible value), so that a test sees what the next action reads
@@ -294,6 +309,24 @@ TEST(OfxClipComponents, OutputKeepsItsDefaultIfThePluginGivesItNone)
     ASSERT_EQ( 0, seen("ComponentsFromExtra", "Extra", "unmapped") );
 
     EXPECT_EQ( 3, clipComponents(node, kOfxImageEffectOutputClipName) );
+}
+
+// With multiple clip depths, a mandated input keeps the depth of its input if the plug-in supports it, whatever the
+// order of the plug-in's supported depths: ComponentsFilter lists float before 8 bits, and its 8-bit Source got float
+// (Node::getClosestSupportedBitDepth() returned float as soon as it met it).
+TEST(OfxClipComponents, InputKeepsItsSupportedDepth)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsFilter, kDepthByte, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr byte = createByteNode(nodes);
+    NodePtr node = nodes.create(kComponentsFilter);
+    ASSERT_TRUE(byte && node);
+    ASSERT_EQ( eImageBitDepthByte, clipDepth(byte, kOfxImageEffectOutputClipName) );
+    ASSERT_TRUE( connectClip(byte, node, kOfxImageEffectSimpleSourceClipName) );
+
+    EXPECT_EQ( eImageBitDepthByte, clipDepth(node, kOfxImageEffectSimpleSourceClipName) );
 }
 
 namespace {
