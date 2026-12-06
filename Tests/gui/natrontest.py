@@ -481,3 +481,30 @@ def run_checks(checks):
                     n.destroy()
             wait_idle()
     check(not failed, "failed: %s" % ", ".join(failed))
+
+
+def play_and_stop_before_quit(app):
+    """Plays a Generator in Viewer1 (L) for a few frames, then stops it (K) and waits until the stop is processed:
+    the viewer then arms its 200 ms timer (the player buttons), and the test must end within that time, for the
+    exit tests that call NatronGuiTest.holdQuitAfterGuiClosing()."""
+    require_plugin(GENERATOR)
+    first, last = 1, 10
+    app.getProjectParam("frameRange").set(first, last)
+    viewer = viewer_node(app)
+    v = app.getViewer("Viewer1")
+    v.setFrameRange(first, last)
+    gen = app.createNode(GENERATOR)
+    check(gen is not None, "createNode(%s) failed" % GENERATOR)
+    viewer.connectInput(0, gen)
+    v.seek(first)
+    wait_idle()
+    NatronGuiTest.sendKey("Viewer1", "L")
+    try:
+        played = wait_until(lambda: v.getCurrentFrame() >= first + 3, 20,
+                            step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    finally:
+        NatronGuiTest.sendKey("Viewer1", "K")
+    check(played, "the playback did not reach frame %d: at frame %d" % (first + 3, v.getCurrentFrame()))
+    # no settle time: the stop is processed (the timer is armed), and the timer has not fired yet
+    check(NatronGuiTest.waitIdle(10, 0.0), "the playback did not stop with K")
+    print("stopped at frame %d" % v.getCurrentFrame())
