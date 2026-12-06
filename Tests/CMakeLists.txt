@@ -621,7 +621,8 @@ set_tests_properties(headless.node_naming headless.layer_passthrough headless.wr
 # timed (the last quarter of the chain against the first one): run alone, as TestsPerf
 set_tests_properties(headless.node_creation_linear PROPERTIES RUN_SERIAL TRUE LABELS "headless;perf")
 # the PyPlugs of the tests
-set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 APPEND PROPERTY ENVIRONMENT
+set_property(TEST headless.pyplug_rebound_app headless.unsaved_project_path headless.roto_pyplug_2_5 headless.pyplug_inner_values
+    APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 # an init.py that adds a directory of PyPlugs with natron.appendToNatronPath() (#1271)
 set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT

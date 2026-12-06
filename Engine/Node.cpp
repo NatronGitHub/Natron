@@ -1148,7 +1148,8 @@ Node::computeHashAfterInputChange()
 void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
-                const NodePtr& loadedEmbeddedNode)
+                const NodePtr& loadedEmbeddedNode,
+                bool overScriptValues)
 {
     ///Only called from the main thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -1177,10 +1178,30 @@ Node::loadKnobs(const NodeSerialization & serialization,
     const std::vector<KnobIPtr> & nodeKnobs = getKnobs();
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
-        if ( loadedKnobs.count( nodeKnobs[j].get() ) ) {
+        const KnobIPtr& knob = nodeKnobs[j];
+        if ( loadedKnobs.count( knob.get() ) ) {
             continue;
         }
-        loadKnob(nodeKnobs[j], serialization, updateKnobGui);
+        // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
+        const bool savable = overScriptValues && !knob->isUserKnob() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
+                             !dynamic_cast<KnobPage*>( knob.get() );
+        if ( savable && !knob->getAliasMaster() ) {
+            // the saved expressions and links are restored once all the nodes exist (storeKnobsLinks())
+            for (int d = 0; d < knob->getDimension(); ++d) {
+                if ( knob->isSlave(d) ) {
+                    knob->unSlave(d, false);
+                }
+                if ( !knob->getExpression(d).empty() ) {
+                    knob->clearExpression(d, true);
+                }
+            }
+        }
+        if ( !loadKnob(knob, serialization, updateKnobGui) && savable && knob->getIsPersistent() ) {
+            // not saved: it had its default value, with no expression and no link (NodeSerialization)
+            for (int d = 0; d < knob->getDimension(); ++d) {
+                knob->resetToDefaultValue(d);
+            }
+        }
     }
     ///now restore the roto context if the node has a roto context
     if (serialization.hasRotoContext() && _imp->rotoContext) {
@@ -1237,15 +1258,15 @@ Node::restoreSublabel()
     }
 }
 
-void
+bool
 Node::loadKnob(const KnobIPtr & knob,
                const NodeSerialization & serialization,
                bool /*updateKnobGui*/)
 {
-    loadKnob( knob, serialization.getKnobsValues(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() );
+    return loadKnob( knob, serialization.getKnobsValues(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() );
 }
 
-void
+bool
 Node::loadKnob(const KnobIPtr & knob,
                const std::list<KnobSerializationPtr>& knobsValues,
                int pluginMajorVersion,
@@ -1394,10 +1415,13 @@ Node::loadKnob(const KnobIPtr & knob,
             KnobIPtr serializedKnob = (*it)->getKnob();
             if ( ( (*it)->getName() == replacedBoolean ) && serializedKnob && ( serializedKnob->typeName() == KnobBool::typeNameStatic() ) ) {
                 loadChoiceFromReplacedBoolean(*isChoice, *serializedKnob);
+                loaded = true;
                 break;
             }
         }
     }
+
+    return loaded;
 } // Node::loadKnob
 
 

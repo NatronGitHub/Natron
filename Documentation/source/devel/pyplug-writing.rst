@@ -358,10 +358,14 @@ Choose a unique plug-in ID, in reverse domain notation (``org.mystudio.MyEffect`
 stable: projects store the plug-in ID and the version of each node.
 
 When you change a PyPlug in a way that changes the result of existing projects, increase the
-version returned by ``getVersion()`` and keep the old file too. Several versions of the same
-plug-in ID can be installed side by side: new nodes use the highest version, and
-``app.createNode(pluginID, majorVersion)`` picks a given one. If two files have the same plug-in
-ID and version, Natron uses the first one found in the search paths. The two versions must be in
+version returned by ``getVersion()`` and keep the old file too. A project restores the values that
+it saved for the nodes inside a PyPlug node when it uses the saved version (see the note in
+:ref:`pyplugWriting-update`): a new value inside the PyPlug reaches the existing projects only
+when they use a new version. Several versions of the same plug-in ID can be installed side by
+side: new nodes use the highest version, a project uses the file of the name that it saved (and
+asks which version to use if that file has another version), and
+``app.createNode(pluginID, majorVersion)`` picks a given one. If two files have the same plug-in ID
+and version, Natron uses the first one found in the search paths. The two versions must be in
 files with different names, e.g. ``MyEffect.py`` and ``MyEffect2.py``: Natron loads only one file
 of each name (see :ref:`pyplugWriting-pitfalls`).
 
@@ -401,6 +405,23 @@ don't run.
     PyPlug node from the content saved in the project (see :ref:`natronPath` for where the file is
     looked for). From Natron 2.2.3 to the 2.6 betas, the preference had the opposite
     effect.
+
+    When the PyPlug file is run again, the nodes inside the PyPlug node and their connections are
+    the ones that the file makes. If the project saved this version of the PyPlug, each of these
+    nodes then gets what the project saved for the node of the same script-name, made with the same
+    plug-in: its parameters (a Python script may have changed them), Roto shapes, tracks,
+    expressions and links, also in the Groups and PyPlugs inside it. In a project saved by Natron
+    2.6 or later, a parameter that was at its default value when the project was saved gets its
+    default value, and an expression or a link that it didn't have is removed. The aliases that the
+    file makes between the parameters of the PyPlug node and those of its nodes are kept. A node
+    that the project saved but the file no longer makes, or makes with another plug-in or another
+    major version of it (the PyPlug changed without a new version), keeps the values of the file,
+    and the error log says so. If you choose the other version of the PyPlug, the nodes inside it
+    get the values of that version, and only the parameters of the PyPlug node itself keep the
+    project's. Natron 2.5 and older gave these nodes the values of the file, whatever the project
+    saved, and a project also saves values that nobody edited (e.g. a size that followed the
+    project format when the node was made): a project saved by Natron 2.5 or older, with the PyPlug
+    version that it saved installed, may render differently than in Natron 2.5.
 
 .. _pyplugWriting-menus:
 

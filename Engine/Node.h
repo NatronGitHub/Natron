@@ -133,15 +133,19 @@ public:
     ///called by load() and OfxEffectInstance, do not call this!
     // The knobs of loadedEmbeddedNode, if any, are not loaded: it is the decoder (encoder) that a Read (Write) node
     // created from the same serialization, which loaded them before its create instance action (#2407, #2408).
+    // With overScriptValues, the node was made by the script of a PyPlug, and the serialization is the whole state that
+    // the node had when it was saved: a knob that the serialization doesn't have gets its default value, and the
+    // expressions and links that it doesn't have are removed (the alias links made by the script are kept).
     void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
-                   const NodePtr& loadedEmbeddedNode = NodePtr());
+                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
 
 
-    void loadKnob(const KnobIPtr & knob,
+    // returns whether the serialization has a value for the knob
+    bool loadKnob(const KnobIPtr & knob,
                   const NodeSerialization & serialization,
                   bool updateKnobGui = false);
     // the same, from the knobs of a serialization of a node of the given plug-in version
-    void loadKnob(const KnobIPtr & knob,
+    bool loadKnob(const KnobIPtr & knob,
                   const std::list<KnobSerializationPtr>& knobsValues,
                   int pluginMajorVersion,
                   int pluginMinorVersion);

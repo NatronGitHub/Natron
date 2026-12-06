@@ -1,14 +1,17 @@
-"""The Roto shapes that a PyPlug makes while a Natron 2.5 project loads render as in Natron 2.5 (#2393, #2394); its
-paint strokes don't get the Natron 2.5 brush (#2398).
+"""The Roto shapes of a PyPlug render as in Natron 2.5 when a Natron 2.5 project loads (#2393, #2394); its paint
+strokes don't get the Natron 2.5 brush (#2398).
 
-Needs Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt). A project that holds a PyPlug instance
-saves the PyPlug, not its nodes: its script makes them again when the project loads (when "Load PyPlugs in projects
-from .py if possible" is on, the default). Its shapes are new items, which got the defaults of 2.6. While a project
-saved by Natron 2.5 or earlier loads, they get the Natron 2.5 feather fall-off curve, and the "from" operator, which
-was B - a colour in 2.5, becomes "minus". A new instance, and the same project saved by 2.6, keep the 2.6 defaults.
+Needs Tests/data/pyplugs in NATRON_PLUGIN_PATH (set by Tests/CMakeLists.txt). When a project loads a PyPlug instance
+(with "Load PyPlugs in projects from .py if possible" on, the default), its script makes its nodes again, then the
+project's values go over theirs, Roto shapes included (#2488), unless the project saved another version of the
+PyPlug. While a project saved by Natron 2.5 or earlier loads, both the shapes of the project and those that a script
+makes get the Natron 2.5 feather fall-off curve (unless a curve was saved), and the "from" operator, which was
+B - a colour in 2.5, becomes "minus". A new instance, and the same project saved by 2.6, keep the 2.6 defaults.
 A paint stroke, which a Python script can make since 2.6 only, is a 2.6 stroke: it keeps the brush of 2.6 (Natron 2.5
 brush unchecked) in both projects; the strokes of the project itself get the Natron 2.5 brush when it was saved by 2.5.
-The project of the test is saved by this version, then its version is set to 2.5.0 (only the header changes).
+The project of the test is saved by this version, then made a Natron 2.5 project: its version is set to 2.5.0 and its
+shapes lose their fall-off curve, which 2.5 didn't have. A copy saved with version 0 of the RotoFrom PyPlug has the
+shapes that the script makes during the load.
 """
 import os
 import re
@@ -45,6 +48,17 @@ def stroke_brush(app, group_name):
     return stroke.getParam("natron25Brush").getValue()
 
 
+def as_saved_by_2_5(text):
+    """The project text of Natron 2.6 as Natron 2.5 would have saved it: the version, and no fall-off curve."""
+    text, count = re.subn(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1)
+    check(count == 1, "not saved by 2.6")
+    curve = re.compile(r"<NbItems>(\d+)</NbItems>((?:(?!<NbItems>).)*?)<Item>\s*<Name>featherFallOffCurve</Name>"
+                       r".*?</Item>\s*", re.DOTALL)
+    text, count = curve.subn(lambda m: "<NbItems>%d</NbItems>%s" % (int(m.group(1)) - 1, m.group(2)), text)
+    check(count >= 1, "no fall-off curve in the project")
+    return text
+
+
 def main(app):
     natronheadless.require_plugins("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin",
                                    "net.sf.openfx.ConstantPlugin")
@@ -64,10 +78,20 @@ def main(app):
         with open(path26, encoding="utf-8") as f:
             text = f.read()
         check("<VersionMinor>6</VersionMinor>" in text, "not saved by 2.6")
+        text25 = as_saved_by_2_5(text)
         path25 = os.path.join(tmp, "project-2.5.ntp")
         with open(path25, "w", encoding="utf-8") as f:
-            f.write(re.sub(r"<VersionMinor>6</VersionMinor>", "<VersionMinor>5</VersionMinor>", text, count=1))
-        for path, expected in ((path25, ("natron25", "minus")), (path26, ("linear", "from"))):
+            f.write(text25)
+        # the shapes that the script makes: the project saved another version of the PyPlug (NatronRenderer answers
+        # "yes" to "use the other version?")
+        text25_script, count = re.subn(r"(NatronTestRotoFrom\.py</PythonModule>\s*<PythonModuleVersion>)1<",
+                                       r"\g<1>0<", text25)
+        check(count == 1, "%d RotoFrom instances in the project" % count)
+        path25_script = os.path.join(tmp, "project-2.5-script.ntp")
+        with open(path25_script, "w", encoding="utf-8") as f:
+            f.write(text25_script)
+        for path, expected in ((path25, ("natron25", "minus")), (path25_script, ("natron25", "minus")),
+                               (path26, ("linear", "from"))):
             loaded = app.loadProject(path)
             check(loaded is not None, "could not load " + path)
             state = shape_state(loaded, name)

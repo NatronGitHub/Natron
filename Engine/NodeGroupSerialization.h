@@ -135,6 +135,13 @@ public:
         _serializedNodes.push_back(s);
     }
 
+    /**
+     * @brief Restores serializedNodes in group. createNodes: create the nodes (the project, a Group). Otherwise the
+     * nodes are those that the script of a PyPlug made in group (and in the Groups and PyPlugs inside it): each saved
+     * node gives its saved state (parameters, Roto shapes, tracks, links and expressions) to the node of the same
+     * script name, which the script made with the same plug-in and major version; another saved node is reported in
+     * the error log, not created. The connections are the script's.
+     **/
     static NodesRestoreStatus restoreFromSerialization(const std::list<NodeSerializationPtr> & serializedNodes,
                                                        const NodeCollectionPtr& group,
                                                        bool createNodes,
