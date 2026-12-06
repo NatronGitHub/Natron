@@ -4,7 +4,8 @@ They render the shapes of the node. Without them, app.createNode() of these node
 Roto node was created, and its first shape (Roto.createBezier()) threw a C++ exception through Python:
 "SystemError: unknown opcode", then NatronRenderer hung or crashed.
 
-Skipped when openfx-misc is installed.
+ctest runs it without any OpenFX plug-in (Tests/CMakeLists.txt); run by hand, it is skipped when openfx-misc is
+installed.
 """
 from NatronEngine import natron
 
