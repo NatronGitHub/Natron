@@ -460,9 +460,15 @@ public Q_SLOTS:
 
     void onRippleEditChanged(bool enabled);
 
-    void onSelectedKnobCurveChanged();
-
     void onSelectedKnobValueChanged(ViewSpec view, int dimension, int reason);
+    void onSelectedKnobKeyFrameSet(double time, ViewSpec view, int dimension, int reason, bool added);
+    void onSelectedKnobKeyFrameRemoved(double time, ViewSpec view, int dimension, int reason);
+    void onSelectedKnobKeyFrameMoved(ViewSpec view, int dimension, double oldTime, double newTime);
+    void onSelectedKnobAnimationRemoved(ViewSpec view, int dimension);
+    void onSelectedKnobKeyFrameChanged(double time, ViewSpec view, int dimension);
+
+    void onNodeKnobValueChanged(ViewSpec view, int dimension, int reason);
+    void onNodeKnobEdited();
 
     void onLifeTimeKnobValueChanged(ViewSpec, int, int);
 
@@ -473,6 +479,28 @@ private:
 
     void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true);
     void deselectInternal(RotoItemPtr b);
+
+    // The node's parameter of the name of itemKnob, a parameter of an item
+    KnobIPtr getNodeKnobFollowedBy(const KnobIPtr& itemKnob) const;
+
+    // The number of the selected items whose parameter of the name of nodeKnob follows it
+    int countItemsFollowing(const KnobIPtr& nodeKnob) const;
+
+    // Makes every dimension of itemKnob, a parameter of a selected item, follow nodeKnob
+    void linkItemKnob(const KnobIPtr& itemKnob, const KnobIPtr& nodeKnob);
+
+    // Values (keyFrames false) or keyframes (keyFrames true) set on dimension (-1: all) of itemKnob, a parameter of a
+    // selected item: copies them to the node's parameter, or unlinks itemKnob from it
+    void routeSelectedItemKnobChange(const KnobIPtr& itemKnob, int dimension, bool keyFrames);
+
+    // routeSelectedItemKnobChange() for the parameter whose signal called the slot
+    void routeSenderChange(int dimension, bool keyFrames);
+
+    // Links the parameter of the name of nodeKnob of every selected item to it
+    void linkPanelItemsTo(const KnobIPtr& nodeKnob);
+
+    // When one selected item follows the node's parameters, links all of its parameters to them
+    void linkTheOnlyPanelItem();
 
     void removeItemRecursively(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
 

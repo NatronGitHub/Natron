@@ -110,6 +110,22 @@ RotoContext::RotoContext(const NodePtr& node)
     : _imp( new RotoContextPrivate(node) )
 {
     QObject::connect( _imp->lifeTime.lock()->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)), this, SLOT(onLifeTimeKnobValueChanged(ViewSpec,int,int)) );
+    // the edits of the parameters of the node, which set the selected items (see onNodeKnobEdited())
+    for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+        KnobIPtr k = it->lock();
+        KnobSignalSlotHandler* handler = k ? k->getSignalSlotHandler().get() : NULL;
+        if (!handler) {
+            continue;
+        }
+        QObject::connect( handler, SIGNAL(valueChanged(ViewSpec,int,int)), this, SLOT(onNodeKnobValueChanged(ViewSpec,int,int)) );
+        QObject::connect( handler, SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(keyFrameMoved(ViewSpec,int,double,double)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(animationRemoved(ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(derivativeMoved(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)), this, SLOT(onNodeKnobEdited()) );
+        QObject::connect( handler, SIGNAL(expressionChanged(int)), this, SLOT(onNodeKnobEdited()) );
+    }
 }
 
 
@@ -1232,6 +1248,350 @@ RotoContext::clearSelection(RotoItem::SelectionReasonEnum reason)
     Q_EMIT selectionChanged( (int)reason );
 }
 
+namespace {
+// Sets *counter while it exists (RotoContextPrivate::changingLinks).
+class ChangingLinks
+{
+public:
+    explicit ChangingLinks(int* counter)
+        : _counter(counter)
+    {
+        ++*_counter;
+    }
+
+    ~ChangingLinks()
+    {
+        --*_counter;
+    }
+
+    ChangingLinks(const ChangingLinks&) = delete;
+    ChangingLinks& operator=(const ChangingLinks&) = delete;
+
+private:
+    int* _counter;
+};
+
+// Whether the own (static) values of dimension of knobs a and b differ; *sameType whether they are of type T.
+template <typename T>
+bool
+rawValuesDiffer(const KnobI& a,
+                const KnobI& b,
+                int dimension,
+                bool* sameType)
+{
+    const Knob<T>* ka = dynamic_cast<const Knob<T>*>(&a);
+    const Knob<T>* kb = dynamic_cast<const Knob<T>*>(&b);
+    *sameType = ka && kb;
+
+    return *sameType && ( ka->getRawValue(dimension) != kb->getRawValue(dimension) );
+}
+
+bool
+rawValuesDiffer(const KnobI& a,
+                const KnobI& b,
+                int dimension)
+{
+    bool sameType = false;
+    bool differs = rawValuesDiffer<double>(a, b, dimension, &sameType);
+    if (!sameType) {
+        differs = rawValuesDiffer<int>(a, b, dimension, &sameType);
+    }
+    if (!sameType) {
+        differs = rawValuesDiffer<bool>(a, b, dimension, &sameType);
+    }
+    if (!sameType) {
+        differs = rawValuesDiffer<std::string>(a, b, dimension, &sameType);
+    }
+
+    return differs;
+}
+
+// Whether the own keyframes of dimension of knobs a and b differ.
+bool
+keyFramesDiffer(const KnobI& a,
+                const KnobI& b,
+                int dimension)
+{
+    const CurvePtr ca = a.getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
+    const CurvePtr cb = b.getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
+    if (!ca || !cb) {
+        return false;
+    }
+    const KeyFrameSet ka = ca->getKeyFrames_mt_safe();
+    const KeyFrameSet kb = cb->getKeyFrames_mt_safe();
+
+    return ( ka.size() != kb.size() ) || !std::equal( ka.begin(), ka.end(), kb.begin() );
+}
+
+// Whether a value set on dimension of a parameter of an item differs from the node's parameter that it follows. When
+// either is animated, the keyframes are compared: setValueAtTime() at the time of an existing keyframe changes it and
+// only emits valueChanged (keyFrameSet is for a new keyframe), and an animated parameter shows its keyframes.
+bool
+setValueDiffers(const KnobI& itemKnob,
+                const KnobI& nodeKnob,
+                int dimension)
+{
+    const CurvePtr ownCurve = itemKnob.getCurve(ViewIdx(0), dimension, true /*byPassMaster*/);
+    if ( ( ownCurve && ownCurve->isAnimated() ) || nodeKnob.isAnimated(dimension) ) {
+        return keyFramesDiffer(itemKnob, nodeKnob, dimension);
+    }
+
+    return rawValuesDiffer(itemKnob, nodeKnob, dimension);
+}
+
+// Whether the item's parameter has the values and keyframes of the node's. (An item's parameter has no holder, so it
+// can't have an expression: KnobHelperPrivate::declarePythonVariables() refuses it.)
+bool
+sameState(const KnobI& itemKnob,
+          const KnobI& nodeKnob)
+{
+    for (int i = 0; i < itemKnob.getDimension(); ++i) {
+        if ( rawValuesDiffer(itemKnob, nodeKnob, i) || keyFramesDiffer(itemKnob, nodeKnob, i) ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The parameter of item of the name of nodeKnob
+KnobIPtr
+itemKnobNamed(const RotoDrawableItem& item,
+              const KnobI& nodeKnob)
+{
+    const std::list<KnobIPtr>& knobs = item.getKnobs();
+    for (std::list<KnobIPtr>::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+        if ( (*k)->getName() == nodeKnob.getName() ) {
+            return *k;
+        }
+    }
+
+    return KnobIPtr();
+}
+} // anonymous namespace
+
+KnobIPtr
+RotoContext::getNodeKnobFollowedBy(const KnobIPtr& itemKnob) const
+{
+    for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
+        KnobIPtr k = it->lock();
+        if ( k && ( k->getName() == itemKnob->getName() ) ) {
+            return k;
+        }
+    }
+
+    return KnobIPtr();
+}
+
+int
+RotoContext::countItemsFollowing(const KnobIPtr& nodeKnob) const
+{
+    int count = 0;
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+        if ( k && (k->getMaster(0).second == nodeKnob) ) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+// All the dimensions: a parameter of a selected item follows the node's or keeps its own value, never a part of each
+void
+RotoContext::linkItemKnob(const KnobIPtr& itemKnob,
+                          const KnobIPtr& nodeKnob)
+{
+    assert(_imp->changingLinks > 0);
+    for (int i = 0; i < itemKnob->getDimension(); ++i) {
+        itemKnob->slaveTo(i, nodeKnob, i);
+    }
+}
+
+// The parameters of the selected items follow the node's parameters of the same name (see selectInternal()): the
+// properties panel edits the node's, and so every selected item. A script sets the item's parameter itself: its
+// values or keyframes. When the item is the only one that follows the node's parameter, the dimensions set are copied
+// to it, so that the item gets them (#2352). Otherwise the others would get them too: the item's parameter stops
+// following the node's, and keeps its own values and keyframes (#2509).
+// Only the dimensions signalled are compared: while the node's parameter changes several dimensions, the item's others
+// still have the node's former values.
+// A panel edit also comes here: the node's parameter clones its new value into each item that follows it
+// (KnobHelper::refreshListenersAfterValueChange(), reason NatronInternalEdited), and the item then has the node's values
+// and keyframes, so nothing differs and nothing is changed.
+void
+RotoContext::routeSelectedItemKnobChange(const KnobIPtr& itemKnob,
+                                         int dimension,
+                                         bool keyFrames)
+{
+    if ( (_imp->changingLinks > 0) || _imp->isCurrentlyLoading ) {
+        return;
+    }
+    const KnobIPtr nodeKnob = getNodeKnobFollowedBy(itemKnob);
+    if ( !nodeKnob || (itemKnob->getMaster(0).second != nodeKnob) ) {
+        return;
+    }
+    std::vector<int> changed;
+    for (int i = 0; i < itemKnob->getDimension(); ++i) {
+        if ( ( (dimension < 0) || (dimension == i) ) &&
+             ( keyFrames ? keyFramesDiffer(*itemKnob, *nodeKnob, i) : setValueDiffers(*itemKnob, *nodeKnob, i) ) ) {
+            changed.push_back(i);
+        }
+    }
+    if ( changed.empty() ) {
+        return;
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    if (countItemsFollowing(nodeKnob) > 1) {
+        for (int i = 0; i < itemKnob->getDimension(); ++i) {
+            itemKnob->unSlave(i, false);
+        }
+    } else {
+        for (std::size_t i = 0; i < changed.size(); ++i) {
+            nodeKnob->clone(itemKnob.get(), changed[i], changed[i]);
+        }
+    }
+}
+
+// The node's parameter was edited (properties panel, viewer handles, shape list, script on the node): every selected
+// item gets the edit, also those that kept their own value (see selectInternal() and routeSelectedItemKnobChange()).
+void
+RotoContext::linkPanelItemsTo(const KnobIPtr& nodeKnob)
+{
+    if ( (_imp->changingLinks > 0) || _imp->isCurrentlyLoading ) {
+        return;
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    const std::list<RotoDrawableItemWPtr> items = _imp->panelItems;
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+        if ( k && (k->getMaster(0).second != nodeKnob) ) {
+            linkItemKnob(k, nodeKnob);
+        }
+    }
+}
+
+void
+RotoContext::onNodeKnobValueChanged(ViewSpec /*view*/,
+                                    int /*dimension*/,
+                                    int reason)
+{
+    switch ( (ValueChangedReasonEnum)reason ) {
+    case eValueChangedReasonUserEdited:
+    case eValueChangedReasonPluginEdited:
+    case eValueChangedReasonNatronGuiEdited:
+    case eValueChangedReasonNatronInternalEdited:
+    case eValueChangedReasonRestoreDefault:
+        onNodeKnobEdited();
+        break;
+    default: // a slave refresh, the time changed...
+        break;
+    }
+}
+
+void
+RotoContext::onNodeKnobEdited()
+{
+    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+    const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
+
+    if (knob) {
+        linkPanelItemsTo(knob);
+    }
+}
+
+void
+RotoContext::routeSenderChange(int dimension,
+                               bool keyFrames)
+{
+    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
+    const KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
+
+    if (knob) {
+        routeSelectedItemKnobChange(knob, dimension, keyFrames);
+    }
+}
+
+// When the node's parameter changes, the item's parameter gets its value (KnobHelper::refreshListenersAfterValueChange(),
+// eValueChangedReasonSlaveRefresh) or its keyframes (KnobSignalSlotHandler::onMasterKeyFrameSet()...): they are then
+// the same as the node's, and nothing is copied back.
+void
+RotoContext::onSelectedKnobValueChanged(ViewSpec /*view*/,
+                                        int dimension,
+                                        int reason)
+{
+    if (reason != eValueChangedReasonSlaveRefresh) {
+        routeSenderChange(dimension, false);
+    }
+}
+
+void
+RotoContext::onSelectedKnobKeyFrameSet(double /*time*/,
+                                       ViewSpec /*view*/,
+                                       int dimension,
+                                       int /*reason*/,
+                                       bool /*added*/)
+{
+    routeSenderChange(dimension, true);
+}
+
+void
+RotoContext::onSelectedKnobKeyFrameRemoved(double /*time*/,
+                                           ViewSpec /*view*/,
+                                           int dimension,
+                                           int /*reason*/)
+{
+    routeSenderChange(dimension, true);
+}
+
+void
+RotoContext::onSelectedKnobKeyFrameMoved(ViewSpec /*view*/,
+                                         int dimension,
+                                         double /*oldTime*/,
+                                         double /*newTime*/)
+{
+    routeSenderChange(dimension, true);
+}
+
+void
+RotoContext::onSelectedKnobAnimationRemoved(ViewSpec /*view*/,
+                                            int dimension)
+{
+    routeSenderChange(dimension, true);
+}
+
+void
+RotoContext::onSelectedKnobKeyFrameChanged(double /*time*/,
+                                           ViewSpec /*view*/,
+                                           int dimension)
+{
+    routeSenderChange(dimension, true);
+}
+
+// When the selection has only one item that follows the node's parameters, the panel shows and edits all of its
+// parameters again: those that kept their own values give them to the node's, and follow them.
+void
+RotoContext::linkTheOnlyPanelItem()
+{
+    if (_imp->panelItems.size() != 1) {
+        return;
+    }
+    const RotoDrawableItemPtr item = _imp->panelItems.front().lock();
+    if (!item) {
+        return;
+    }
+    const ChangingLinks changingLinks(&_imp->changingLinks);
+    const std::list<KnobIPtr>& knobs = item->getKnobs();
+    for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
+        if ( nodeKnob && ( (*it)->getMaster(0).second != nodeKnob ) ) {
+            nodeKnob->cloneAndUpdateGui( it->get() );
+            linkItemKnob(*it, nodeKnob);
+        }
+    }
+}
+
 void
 RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
 {
@@ -1293,39 +1653,44 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
             }
         }
 
+        // A parameter of the item follows the node's parameter of the same name, which the properties panel edits. The
+        // node's parameter shows the first selected item's. An item selected next follows it if it has the same
+        // state; otherwise it keeps its own until the panel edits the parameter (onNodeKnobEdited()), so that items
+        // with different values keep them when they are selected together (#2509).
+        const ChangingLinks changingLinks(&_imp->changingLinks);
         const std::list<KnobIPtr>& drawableKnobs = isDrawable->getKnobs();
         for (std::list<KnobIPtr>::const_iterator it = drawableKnobs.begin(); it != drawableKnobs.end(); ++it) {
-            for (std::list<KnobIWPtr>::iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
-                KnobIPtr thisKnob = it2->lock();
-                if ( thisKnob->getName() == (*it)->getName() ) {
-                    //Clone current state
-                    thisKnob->cloneAndUpdateGui( it->get() );
-
-                    //Slave internal knobs of the bezier
-                    if (slaveKnobs) {
-                        assert( (*it)->getDimension() == thisKnob->getDimension() );
-                        for (int i = 0; i < (*it)->getDimension(); ++i) {
-                            (*it)->slaveTo(i, thisKnob, i);
-                        }
-                    }
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
-                                      this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameMoved(ViewSpec,int,double,double)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(animationRemoved(ViewSpec,int)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(derivativeMoved(double,ViewSpec,int)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)),
-                                      this, SLOT(onSelectedKnobCurveChanged()) );
-
-                    break;
-                }
+            KnobIPtr thisKnob = getNodeKnobFollowedBy(*it);
+            if (!thisKnob) {
+                continue;
             }
+            assert( (*it)->getDimension() == thisKnob->getDimension() );
+            const bool followed = countItemsFollowing(thisKnob) > 0;
+            if (!followed) {
+                //Clone current state
+                thisKnob->cloneAndUpdateGui( it->get() );
+            }
+            //Slave internal knobs of the bezier
+            if ( slaveKnobs && ( !followed || sameState(**it, *thisKnob) ) ) {
+                linkItemKnob(*it, thisKnob);
+            }
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
+                              this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
+                              this, SLOT(onSelectedKnobKeyFrameSet(double,ViewSpec,int,int,bool)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
+                              this, SLOT(onSelectedKnobKeyFrameRemoved(double,ViewSpec,int,int)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameMoved(ViewSpec,int,double,double)),
+                              this, SLOT(onSelectedKnobKeyFrameMoved(ViewSpec,int,double,double)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(animationRemoved(ViewSpec,int)),
+                              this, SLOT(onSelectedKnobAnimationRemoved(ViewSpec,int)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(derivativeMoved(double,ViewSpec,int)),
+                              this, SLOT(onSelectedKnobKeyFrameChanged(double,ViewSpec,int)) );
+            QObject::connect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)),
+                              this, SLOT(onSelectedKnobKeyFrameChanged(double,ViewSpec,int)) );
+        }
+        if (slaveKnobs) {
+            _imp->panelItems.push_back( std::dynamic_pointer_cast<RotoDrawableItem>(item) );
         }
     } else if (isLayer) {
         const RotoItems & children = isLayer->getItems();
@@ -1399,100 +1764,6 @@ RotoContext::selectInternal(const RotoItemPtr & item, bool slaveKnobs)
 } // selectInternal
 
 void
-RotoContext::onSelectedKnobCurveChanged()
-{
-    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
-
-    if (handler) {
-        KnobIPtr knob = handler->getKnob();
-        for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-            KnobIPtr k = it->lock();
-            if ( k->getName() == knob->getName() ) {
-                k->clone( knob.get() );
-                break;
-            }
-        }
-    }
-}
-
-namespace {
-// Whether the own (static) value of dimension of the slave knob differs from the value of its master's dimension.
-template <typename T>
-bool
-ownValueDiffers(const KnobI& slave,
-                int dimension,
-                const KnobI& master,
-                int masterDimension,
-                bool* sameType)
-{
-    const Knob<T>* s = dynamic_cast<const Knob<T>*>(&slave);
-    const Knob<T>* m = dynamic_cast<const Knob<T>*>(&master);
-    *sameType = s && m;
-
-    return *sameType && ( s->getRawValue(dimension) != m->getRawValue(masterDimension) );
-}
-
-bool
-ownValueDiffersFromMaster(const KnobI& slave,
-                          int dimension)
-{
-    const std::pair<int, KnobIPtr> master = slave.getMaster(dimension);
-    if (!master.second) {
-        return false;
-    }
-    bool sameType = false;
-    bool differs = ownValueDiffers<double>(slave, dimension, *master.second, master.first, &sameType);
-    if (!sameType) {
-        differs = ownValueDiffers<int>(slave, dimension, *master.second, master.first, &sameType);
-    }
-    if (!sameType) {
-        differs = ownValueDiffers<bool>(slave, dimension, *master.second, master.first, &sameType);
-    }
-
-    return differs;
-}
-} // anonymous namespace
-
-// A parameter of a selected item is slaved to the parameter of the node of the same name, whose value it then reads
-// (see selectInternal()). A value set on the item's parameter itself (by a script: the GUI sets the node's) was
-// stored in it but hidden by the node's: the shape kept its old colour, opacity... It is now copied to the node's
-// parameter, as the keyframes are (onSelectedKnobCurveChanged()). When the node's parameter changes, the item's
-// parameter gets its value (KnobHelper::refreshListenersAfterValueChange()): the values are then the same, and
-// nothing is copied back.
-void
-RotoContext::onSelectedKnobValueChanged(ViewSpec /*view*/,
-                                        int dimension,
-                                        int reason)
-{
-    if (reason == eValueChangedReasonSlaveRefresh) {
-        return;
-    }
-    KnobSignalSlotHandler* handler = qobject_cast<KnobSignalSlotHandler*>( sender() );
-    KnobIPtr knob = handler ? handler->getKnob() : KnobIPtr();
-    if (!knob) {
-        return;
-    }
-    // the dimensions set on the item's parameter: a keyframe is copied by onSelectedKnobCurveChanged()
-    bool changed = false;
-    for (int i = 0; i < knob->getDimension(); ++i) {
-        if ( ( (dimension < 0) || (dimension == i) ) && knob->isSlave(i) && !knob->isAnimated(i) &&
-             ownValueDiffersFromMaster(*knob, i) ) {
-            changed = true;
-        }
-    }
-    if (!changed) {
-        return;
-    }
-    for (std::list<KnobIWPtr>::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
-        KnobIPtr k = it->lock();
-        if ( k && ( k->getName() == knob->getName() ) ) {
-            k->clone(knob.get(), dimension, dimension);
-            break;
-        }
-    }
-}
-
-void
 RotoContext::deselectInternal(RotoItemPtr b)
 {
     ///only called on the main-thread
@@ -1527,38 +1798,40 @@ RotoContext::deselectInternal(RotoItemPtr b)
     RotoStrokeItemPtr isStroke = std::dynamic_pointer_cast<RotoStrokeItem>(b);
     RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(b);
     if (isDrawable) {
-        ///first-off set the context knobs to the value of this bezier
-
+        // The node's parameters are not given the item's state: the item followed them (its state is theirs), or it
+        // kept its own values, which the other selected items would get (#2509).
+        const ChangingLinks changingLinks(&_imp->changingLinks);
         const std::list<KnobIPtr>& drawableKnobs = isDrawable->getKnobs();
         for (std::list<KnobIPtr>::const_iterator it = drawableKnobs.begin(); it != drawableKnobs.end(); ++it) {
-            for (std::list<KnobIWPtr>::iterator it2 = _imp->knobs.begin(); it2 != _imp->knobs.end(); ++it2) {
-                KnobIPtr knob = it2->lock();
-                if ( knob->getName() == (*it)->getName() ) {
-                    //Clone current state
-                    knob->cloneAndUpdateGui( it->get() );
+            if ( !getNodeKnobFollowedBy(*it) ) {
+                continue;
+            }
+            //Slave internal knobs of the bezier
+            for (int i = 0; i < (*it)->getDimension(); ++i) {
+                (*it)->unSlave(i, isBezier ? !bezierDirty : !strokeDirty);
+            }
 
-                    //Slave internal knobs of the bezier
-                    assert( (*it)->getDimension() == knob->getDimension() );
-                    for (int i = 0; i < (*it)->getDimension(); ++i) {
-                        (*it)->unSlave(i, isBezier ? !bezierDirty : !strokeDirty);
-                    }
-
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
-                                         this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameMoved(ViewSpec,int,double,double)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(animationRemoved(ViewSpec,int)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(derivativeMoved(double,ViewSpec,int)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)),
-                                         this, SLOT(onSelectedKnobCurveChanged()) );
-                    break;
-                }
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),
+                                 this, SLOT(onSelectedKnobValueChanged(ViewSpec,int,int)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameSet(double,ViewSpec,int,int,bool)),
+                                 this, SLOT(onSelectedKnobKeyFrameSet(double,ViewSpec,int,int,bool)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameRemoved(double,ViewSpec,int,int)),
+                                 this, SLOT(onSelectedKnobKeyFrameRemoved(double,ViewSpec,int,int)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameMoved(ViewSpec,int,double,double)),
+                                 this, SLOT(onSelectedKnobKeyFrameMoved(ViewSpec,int,double,double)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(animationRemoved(ViewSpec,int)),
+                                 this, SLOT(onSelectedKnobAnimationRemoved(ViewSpec,int)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(derivativeMoved(double,ViewSpec,int)),
+                                 this, SLOT(onSelectedKnobKeyFrameChanged(double,ViewSpec,int)) );
+            QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(keyFrameInterpolationChanged(double,ViewSpec,int)),
+                                 this, SLOT(onSelectedKnobKeyFrameChanged(double,ViewSpec,int)) );
+        }
+        for (std::list<RotoDrawableItemWPtr>::iterator it = _imp->panelItems.begin(); it != _imp->panelItems.end(); ) {
+            const RotoDrawableItemPtr item = it->lock();
+            if ( !item || (item.get() == isDrawable) ) {
+                it = _imp->panelItems.erase(it);
+            } else {
+                ++it;
             }
         }
     } else if (isLayer) {
@@ -1567,6 +1840,7 @@ RotoContext::deselectInternal(RotoItemPtr b)
             deselectInternal(*it);
         }
     }
+    linkTheOnlyPanelItem();
 
 
     ///if the selected beziers count reaches 0 notify the gui knobs so they appear not enabled

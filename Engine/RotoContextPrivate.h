@@ -1524,6 +1524,13 @@ public:
 
     ///This keeps track  of the items linked to the context knobs
     std::list<RotoItemPtr> selectedItems;
+    // The selected items that the properties panel edits (RotoContext::selectInternal()), not the items of a selected
+    // layer. Each parameter of one follows the node's parameter of the same name, or keeps its own value, from the
+    // selection or from a script (RotoContext::countItemsFollowing()). Main thread only, like the selection code.
+    std::list<RotoDrawableItemWPtr> panelItems;
+    // Set while the selection code itself changes the node's parameters or the links of the items' parameters to them:
+    // these are not edits (see RotoContext::routeSelectedItemKnobChange() and onNodeKnobEdited()). Main thread only.
+    int changingLinks = 0;
     RotoItemPtr lastInsertedItem;
     RotoItemPtr lastLockedItem;
     mutable QMutex doingNeatRenderMutex;

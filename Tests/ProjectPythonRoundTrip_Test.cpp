@@ -467,6 +467,85 @@ TEST(ProjectPythonRoundTrip, RotoControlPointsKeepTheirTangents)
     }
 }
 
+// Shapes saved while they are selected keep their own values: those that differed when they were selected together,
+// and a part of a color (its green) that a script set on one of them, which stopped following the panel. The project
+// writes no link of the shapes to the parameters of the node (#2509).
+TEST(ProjectPythonRoundTrip, SelectedRotoShapesKeepTheirValues)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(roto);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        std::string names[2];
+        BezierPtr shapes[2];
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = context->makeBezier(10., 10., "Bezier", 0., false);
+            ASSERT_TRUE(shapes[i]);
+            shapes[i]->addControlPoint(50., 10., 0.);
+            shapes[i]->addControlPoint(50., 50., 0.);
+            shapes[i]->setCurveFinished(true);
+            names[i] = shapes[i]->getScriptName();
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        shapes[0]->getOpacityKnob()->setValue(0.3);
+        shapes[1]->getOpacityKnob()->setValue(0.7);
+        for (const BezierPtr& shape : shapes) {
+            context->select(shape, RotoItem::eSelectionReasonOther);
+        }
+        shapes[0]->getColorKnob()->setValue(0.25, ViewSpec::current(), 1);
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        context = roto->getRotoContext();
+        for (int i = 0; i < 2; ++i) {
+            shapes[i] = std::dynamic_pointer_cast<Bezier>( context->getItemByName(names[i]) );
+            ASSERT_TRUE(shapes[i]) << names[i];
+        }
+        const auto check = [&](const char* when) {
+            SCOPED_TRACE(when);
+            EXPECT_DOUBLE_EQ( 0.3, shapes[0]->getOpacity(0.) );
+            EXPECT_DOUBLE_EQ( 0.7, shapes[1]->getOpacity(0.) );
+            double color[3];
+            shapes[0]->getColor(0., color);
+            EXPECT_DOUBLE_EQ(1., color[0]);
+            EXPECT_DOUBLE_EQ(0.25, color[1]);
+            shapes[1]->getColor(0., color);
+            EXPECT_DOUBLE_EQ(1., color[1]);
+        };
+        check("loaded");
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        check("deselected");
+        for (const BezierPtr& shape : shapes) {
+            for (const KnobIPtr& knob : shape->getKnobs()) {
+                for (int d = 0; d < knob->getDimension(); ++d) {
+                    EXPECT_FALSE( knob->isSlave(d) ) << shape->getScriptName() << "." << knob->getName() << "[" << d << "]";
+                }
+            }
+        }
+        shapes[0].reset();
+        shapes[1].reset();
+        context.reset();
+        roto.reset();
+    }
+}
+
 // A clone (Clone Nodes, MasterNode in the .ntp) stays a clone, whose parameters follow its original's, also a
 // parameter that the user unlinked from the original stays unlinked, with its own value. A Python project wrote
 // the links of the parameters only: the clone was a copy, shown as such, which Declone didn't apply to (#2016).
