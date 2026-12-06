@@ -35,6 +35,7 @@
 #include <map>
 #include <iostream>
 #include <set>
+#include <sstream>
 #include <locale>
 #include <mutex> // std::call_once
 #include <stdexcept>
@@ -1437,6 +1438,26 @@ OfxImageEffectInstance::areAllNonOptionalClipsConnected() const
     return true;
 }
 
+namespace {
+// the OpenFX components of input inputNb (-1: the output) in metadata
+std::string
+ofxComponentsOfMetadata(const NodeMetadata& metadata,
+                        int inputNb)
+{
+    const std::string componentsType = metadata.getComponentsType(inputNb);
+    const ImagePlaneDesc natronPlane = ImagePlaneDesc::mapNCompsToColorPlane( metadata.getNComps(inputNb) );
+
+    if (componentsType == kNatronDisparityComponentsLabel) {
+        return kFnOfxImageComponentStereoDisparity;
+    }
+    if (componentsType == kNatronMotionComponentsLabel) {
+        return kFnOfxImageComponentMotionVectors;
+    }
+
+    return ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
+}
+} // anonymous namespace
+
 void
 OfxImageEffectInstance::setupClipPreferencesArgsFromMetadata(NodeMetadata& metadata,
                                                              OFX::Host::Property::Set &outArgs,
@@ -1495,29 +1516,18 @@ OfxImageEffectInstance::setupClipPreferencesArgsFromMetadata(NodeMetadata& metad
         OFX::Host::Property::PropSpec specComp = {componentParamName.c_str(),  OFX::Host::Property::eString, 0, false,          ""}; // note the support for multi-planar clips
         outArgs.createProperty(specComp);
 
-        std::string ofxClipComponentStr;
-        std::string componentsType = metadata.getComponentsType(inputNb);
-        int nComps = metadata.getNComps(inputNb);
-        ImagePlaneDesc natronPlane = ImagePlaneDesc::mapNCompsToColorPlane(nComps);
-        if (componentsType == kNatronColorPlaneID) {
-            ofxClipComponentStr = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
-        } else if (componentsType == kNatronDisparityComponentsLabel) {
-            ofxClipComponentStr = kFnOfxImageComponentStereoDisparity;
-        } else if (componentsType == kNatronMotionComponentsLabel) {
-            ofxClipComponentStr = kFnOfxImageComponentMotionVectors;
-        } else {
-            ofxClipComponentStr = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
-        }
-
-        outArgs.setStringProperty( componentParamName.c_str(), ofxClipComponentStr.c_str() ); // as it is variable dimension, there is no default value, so we have to set it explicitly
+        outArgs.setStringProperty( componentParamName.c_str(), ofxComponentsOfMetadata(metadata, inputNb).c_str() ); // as it is variable dimension, there is no default value, so we have to set it explicitly
 
         const std::string& bitDepthStr = OfxClipInstance::natronsDepthToOfxDepth( metadata.getBitDepth(inputNb) );
         // The plug-in may only set the clip depths if both the host and the plug-in support multiple clip
         // depths (ofxClipPreferences.rst: "If both the plugin and host set this to 1, then the plugin can [...]
         // specify how the host is to map each clip, including the output clip. Note that this is the only
-        // case where a plugin may set the output depth."), as in HostSupport. Otherwise it is read-only:
-        // with the ePluginReadOnlyWarn policy (OfxHost.cpp), a write is still accepted, with a warning.
-        OFX::Host::Property::PropSpec specDep = {depthParamName.c_str(),       OFX::Host::Property::eString, 1, !pluginMaySetDepths, bitDepthStr.c_str()};
+        // case where a plugin may set the output depth."), as in HostSupport, but not on the output and the
+        // mandated inputs in the Paint, Retimer and Transition contexts ("a plugin cannot change any of the pixel
+        // preferences of any of the clips", ofxImageEffectContexts.rst). Otherwise it is read-only: with the
+        // ePluginReadOnlyWarn policy (OfxHost.cpp), a write is still accepted, with a warning.
+        const bool pluginMaySetDepth = pluginMaySetDepths && !pluginMayNotSetPixelPreferences(*clip);
+        OFX::Host::Property::PropSpec specDep = {depthParamName.c_str(),       OFX::Host::Property::eString, 1, !pluginMaySetDepth, bitDepthStr.c_str()};
         outArgs.createProperty(specDep);
 
         OFX::Host::Property::PropSpec specPAR = {parParamName.c_str(),         OFX::Host::Property::eDouble, 1, false,          "1"};
@@ -1585,6 +1595,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
         // The plug-in may have set invalid values (e.g. NaN), in which case reading the out-args
         // throws OFX::Host::Property::Exception, which is not a std::exception: treat it as a failure.
         try {
+            // the requests ignored in the Paint, Retimer and Transition contexts, as HostSupport's getClipPreferences()
+            // names them: " <property> <value>;"
+            std::string ignored;
             /// OK, go pump the components/depths back into the clips themselves
             for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::iterator it = _clips.begin();
                  it != _clips.end();
@@ -1613,16 +1626,32 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 // setupClipPreferencesArgsFromMetadata()) keeps the host's value even if the plug-in wrote it (the
                 // ePluginReadOnlyWarn policy accepts the write): "the host will transparently map all of an effect's
                 // input and output clips to a single depth" (ofxClipPreferences.rst), the deepest of the inputs.
+                // In the Paint, Retimer and Transition contexts, "a plugin cannot change any of the pixel preferences of
+                // any of the clips" (ofxImageEffectContexts.rst), which are "the depth of a clip's pixels", "the
+                // components of a clip's pixels" and "the pixel aspect ratio of a clip" (ofxClipPreferences.rst): the
+                // output and the mandated inputs keep their defaults, with a warning. "Optional input clips do not have
+                // any context specific restrictions on plugin set preferences" (ofxClipPreferences.rst).
+                const bool fixedPixelPreferences = pluginMayNotSetPixelPreferences(*clip);
                 const OFX::Host::Property::String* depthProp = outArgs.fetchStringProperty(depthParamName);
                 if ( depthProp && !depthProp->getPluginReadOnly() ) {
                     defaultPrefs.setBitDepth( inputNb, OfxClipInstance::ofxDepthToNatronDepth( depthProp->getValue() ) );
+                } else if ( depthProp && fixedPixelPreferences &&
+                            ( depthProp->getValue() != OfxClipInstance::natronsDepthToOfxDepth( defaultPrefs.getBitDepth(inputNb) ) ) ) {
+                    // written despite the read-only flag (the ePluginReadOnlyWarn policy)
+                    ignored += " " + depthParamName + " " + depthProp->getValue() + ";";
                 }
                 std::string ofxComponentsType = outArgs.getStringProperty(componentParamName);
                 // kOfxImageComponentNone is "implying a clip is unconnected, not valid for an image"
                 // (ofxImageEffect.h): the output, or a connected input, keeps its default components if the
                 // plug-in gives it None, e.g. the components it read on an unconnected input (#2302)
-                const bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
-                                                   ( clip->isOutput() || clip->getConnected() );
+                bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
+                                             ( clip->isOutput() || clip->getConnected() );
+                if ( !keepDefaultComponents && fixedPixelPreferences ) {
+                    keepDefaultComponents = true;
+                    if ( ofxComponentsType != ofxComponentsOfMetadata(defaultPrefs, inputNb) ) {
+                        ignored += " " + componentParamName + " " + ofxComponentsType + ";";
+                    }
+                }
                 if (!keepDefaultComponents) {
                     ImagePlaneDesc plane, pairedPlane;
                     ImagePlaneDesc::mapOFXComponentsTypeStringToPlanes(ofxComponentsType, &plane, &pairedPlane);
@@ -1639,7 +1668,27 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                     }
                 }
 
-                defaultPrefs.setPixelAspectRatio( inputNb, outArgs.getDoubleProperty(parParamName) );
+                // (Natron applies input PARs too, so its warning may name one; HostSupport never reads them)
+                const double par = outArgs.getDoubleProperty(parParamName);
+                if (!fixedPixelPreferences) {
+                    defaultPrefs.setPixelAspectRatio(inputNb, par);
+                } else if ( par != defaultPrefs.getPixelAspectRatio(inputNb) ) {
+                    std::ostringstream value;
+                    value << par;
+                    ignored += " " + parParamName + " " + value.str() + ";";
+                }
+            }
+            if ( !ignored.empty() ) {
+                // once per action call, naming each clip and property, as HostSupport's getClipPreferences()
+                const std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
+                                            getContext() + ": \"a plugin cannot change any of the pixel preferences of any of the clips\" "
+                                            "(ofxImageEffectContexts.rst), ignored:" + ignored;
+                LogEntry::LogEntryColor c;
+                if ( effect && effect->getNode()->getColor(&c.r, &c.g, &c.b) ) {
+                    c.colorSet = true;
+                }
+                appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( effect ? effect->getNode()->getLabel().c_str() : "" ), QDateTime::currentDateTime(),
+                                                QString::fromUtf8( message.c_str() ), false, c);
             }
 
 

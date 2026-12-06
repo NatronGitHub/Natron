@@ -1665,7 +1665,8 @@ OfxEffectInstance::getRotoBrushInputIndex() const
 // (ofxImageEffectContexts.rst): Filter "a plugin cannot change the component type of the *Output* clip, it will
 // always be the same as the *Source* clip", Paint "the component type of *Source* and *Output* will always be the
 // same", Transition "the component types of the "SourceFrom", "SourceTo" and *Output* clips will always be the
-// same". The other inputs of these contexts "must all be optional" and don't count.
+// same", Retimer "the component type of *Source* and *Output* will always be the same". The other inputs of these
+// contexts "must all be optional" and don't count. (Natron doesn't instantiate the Retimer context: OfxHost.cpp.)
 std::vector<int>
 OfxEffectInstance::getInputsWithOutputComponents() const
 {
@@ -1673,6 +1674,7 @@ OfxEffectInstance::getInputsWithOutputComponents() const
     switch (_imp->context) {
     case eContextFilter:
     case eContextPaint:
+    case eContextRetimer:
         clipNames.push_back(kOfxImageEffectSimpleSourceClipName);
         break;
     case eContextTransition:
