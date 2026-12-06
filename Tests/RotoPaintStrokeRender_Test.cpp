@@ -23,7 +23,7 @@
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
 //   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
 //   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
-//   strokes of Natron 2.5 projects keep the Natron 2.5 brush, its hard dabs included (#2510);
+//   strokes of Natron 2.5 projects keep the Natron 2.5 brush (a hidden parameter), its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies.
@@ -740,6 +740,48 @@ TEST_F(RotoPaintStrokeRenderTest, HardStrokeOfNatron25ProjectKeepsItsOpacity)
             }
         }
     }
+}
+
+// #2510: the Natron 2.5 brush is a hidden parameter of the strokes, which the RotoPaint node does not show. A project
+// saved by Natron 2.5 still sets it, and it stays hidden; so does a project that saved it visible (a development
+// version of 2.6 did).
+TEST_F(RotoPaintStrokeRenderTest, Natron25BrushIsHidden)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    Point center = { 50.5, 50.5 };
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 20., std::vector<Point>(1, center));
+    ASSERT_TRUE( bool(stroke) );
+    EXPECT_TRUE( stroke->getNatron25BrushKnob()->getIsSecret() ) << "a new stroke";
+    EXPECT_FALSE( bool( _rotoPaint->getKnobByName("natron25Brush") ) ) << "the RotoPaint node";
+    const std::string rotoPaintName = _rotoPaint->getScriptName();
+    const std::string strokeName = stroke->getScriptName();
+    ASSERT_TRUE( saveProjectWithoutNatron25Brush(dir, QString::fromUtf8("hidden-2.5.ntp"), 5) );
+    stroke->getNatron25BrushKnob()->setSecret(false);
+    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("visible.ntp"), 0, eProjectFileFormatText) );
+    stroke.reset();
+    background.reset();
+    _rotoPaint.reset();
+
+    NodePtr rotoPaint;
+    RotoStrokeItemPtr loaded = loadStroke(dir, QString::fromUtf8("hidden-2.5.ntp"), rotoPaintName, strokeName, &rotoPaint);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_TRUE( loaded->getNatron25BrushKnob()->getValue() ) << "a project of Natron 2.5";
+    EXPECT_TRUE( loaded->getNatron25BrushKnob()->getIsSecret() ) << "a project of Natron 2.5";
+    EXPECT_FALSE( bool( rotoPaint->getKnobByName("natron25Brush") ) ) << "the RotoPaint node of a project of Natron 2.5";
+
+    loaded = loadStroke(dir, QString::fromUtf8("visible.ntp"), rotoPaintName, strokeName, &rotoPaint);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_FALSE( loaded->getNatron25BrushKnob()->getValue() ) << "saved visible";
+    EXPECT_TRUE( loaded->getNatron25BrushKnob()->getIsSecret() ) << "saved visible";
 }
 
 // The interactive render of a stroke (RotoStrokeItem::renderSingleStroke(), while it is painted) adds each new part of
