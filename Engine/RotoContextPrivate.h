@@ -42,7 +42,6 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QReadWriteLock>
 #include <QCoreApplication>
 #include <QThread>
-#include <QReadWriteLock>
 #include <QWaitCondition>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)

@@ -414,14 +414,6 @@ GPUContextPool::devices() const
     return _imp->devices;
 }
 
-bool
-GPUContextPool::hasDevices() const
-{
-    std::lock_guard<std::mutex> k(_imp->mutex);
-
-    return !_imp->devices.empty();
-}
-
 GL::Context*
 GPUContextPool::acquire(const void* key,
                         int* device,

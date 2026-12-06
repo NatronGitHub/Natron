@@ -39,7 +39,6 @@
 #include <new> // std::bad_alloc
 #include <stdexcept>
 #include <tuple> // tie
-#include <sstream> // stringstream
 
 #include <QReadWriteLock>
 #include <QCoreApplication>

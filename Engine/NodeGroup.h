@@ -209,11 +209,6 @@ public:
     bool autoConnectNodes(const NodePtr& selected, const NodePtr& created);
 
     /**
-     * @brief Returns true if a node has the give name n in the group. This is not called recursively on subgroups.
-     **/
-    bool checkIfNodeNameExists(const std::string & n, const Node* caller) const;
-
-    /**
      * @brief Returns true if a node has the give label n in the group. This is not called recursively on subgroups.
      **/
     bool checkIfNodeLabelExists(const std::string & n, const Node* caller) const;
