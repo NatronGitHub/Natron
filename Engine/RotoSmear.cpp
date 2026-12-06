@@ -271,10 +271,6 @@ RotoSmear::render(const RenderActionArgs& args)
     double brushSize = stroke->getBrushSizeKnob()->getValueAtTime(args.time);
     double brushSpacing = stroke->getBrushSpacingKnob()->getValueAtTime(args.time);
     double opacity = stroke->getOpacity(args.time);
-    if (brushSpacing > 0) {
-        brushSpacing = std::max(0.05, brushSpacing);
-    }
-
     brushSpacing = std::max(brushSpacing, 0.05);
 
     double brushSizePixel = brushSize;
@@ -381,9 +377,9 @@ RotoSmear::render(const RenderActionArgs& args)
                     return eStatusOK;
                 }
 
-                // A dot every maxDistPerSegment pixels along the stroke (the spacing is a fraction of the brush size:
-                // 1 for dots that touch, 0 for no stroke). distToNext is the length of the stroke from the last dot
-                // to cur.
+                // A dot every maxDistPerSegment pixels along the stroke (the spacing is a fraction of the brush size,
+                // at least 0.05: 1 for dots that touch). distToNext is the length of the stroke from the last dot to
+                // cur.
                 double dx = it->first.x - cur.first.x;
                 double dy = it->first.y - cur.first.y;
                 double dist = std::sqrt(dx * dx + dy * dy);
