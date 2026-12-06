@@ -9,7 +9,7 @@
 #   attach_to_prerelease.sh -r BUILD_NAME NAME TAG FILE...
 #
 # -r: replace the assets of the rolling natron_testing pre-release under stable names (the same
-# workflows, on RB-2.6; see "The natron_testing pre-release" in
+# workflows, on RB-2.6, through publish_weekly.sh; see "The natron_testing pre-release" in
 # Documentation/source/maintainers/github-builds.rst). Every FILE is BUILD_NAME<suffix>, where
 # BUILD_NAME is the name of one package of this run (e.g.
 # Natron-RB-2.6-202611290631-ca09a72-Windows-x86_64), and is uploaded as NAME<suffix> (e.g.

@@ -619,8 +619,9 @@ jobs:
   # whose Tests/gui/natronheadless.py and natrontest.py the plug-in tests use), last, once the
   # archives are in place. The release and its tag are created at the first run; later runs only
   # replace these assets (the tag doesn't move: the commit is in natron_testing-commit.txt), never
-  # the release notes, which are maintained by hand. The other package workflows
-  # (macos_x86_64.yml, build_installer.yml) publish theirs the same way.
+  # the release notes, which are maintained by hand. The dated copies go to natron-weekly
+  # (publish_weekly.sh). The other package workflows (build_installer.yml, macos_arm64.yml,
+  # macos_x86_64.yml) publish theirs the same way.
   natron_testing:
     needs: [build_key, package, test, test_latest]
     # all or nothing, so that both archives match natron_testing-commit.txt: the result of a matrix
@@ -646,6 +647,7 @@ jobs:
         sparse-checkout: |
           .github/workflows/attach_to_prerelease.sh
           .github/workflows/sdk_release.sh
+          .github/workflows/publish_weekly.sh
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v4
       with:
@@ -661,8 +663,6 @@ jobs:
         GH_REPO: ${{ github.repository }}
         BUILD_DATE: ${{ needs.build_key.outputs.date }}
       run: |
-        # natron-weekly: Natron-<branch>-Linux-<arch>-<date>-<commit><suffix> (#2156)
-        weekly_id=${BUILD_DATE:?}-${GITHUB_SHA:0:7}
         for arch in x86_64 aarch64; do
             src=(dist/Natron-Linux-"$arch"/*-no-installer.tar.xz)
             [ ${#src[@]} = 1 ] && [ -f "${src[0]}" ] || { echo "Error: expected one archive in dist/Natron-Linux-$arch"; ls -l "dist/Natron-Linux-$arch"; exit 1; }
@@ -682,14 +682,10 @@ jobs:
             cp build-key/build-key.txt "dist/$build-build-key.txt"
             cp build-key/build-inputs.txt "dist/$build-build-inputs.txt"
             key=("dist/$build-build-inputs.txt" "dist/$build-build-key.txt")
-            .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-Linux-$arch" natron_testing \
+            # natron_testing and natron-weekly (Natron-<branch>-Linux-<arch>-<date>-<commit><suffix>)
+            .github/workflows/publish_weekly.sh "$build" "Linux-$arch" \
                 "dist/$build.tar.xz" "dist/$build-commits.txt" \
                 "$results/$build-tests-summary.txt" "$results/$build-tests.txt" "${failures[@]}" "${key[@]}"
-            .github/workflows/sdk_release.sh upload -t "Natron weekly builds" -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
-                -s -unit_tests_failures.zip=-tests-failures.zip -b "$build" -a "Natron-$GITHUB_REF_NAME-Linux-$arch-$weekly_id" natron-weekly \
-                "dist/$build.tar.xz" "dist/$build-commits.txt" \
-                "$results/$build-tests-summary.txt" "$results/$build-tests.txt" "${failures[@]}" "${key[@]}"
-            .github/workflows/sdk_release.sh prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-Linux-$arch-"
         done
         # first and only line: the Natron commit (the per-arch commits files also have it)
         echo "$GITHUB_SHA" > dist/natron_testing-commit.txt
