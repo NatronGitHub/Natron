@@ -92,7 +92,7 @@ check(alpha_at(cx, cy) == outside, "the open shape is still rendered after the u
 redo("Viewer1")
 shapes = roto_items(context)
 check(len(shapes) == 1 and shapes[0].isCurveFinished(), "redo of the close did not close the shape")
-curve = roto_items(context)[0]
+curve = shapes[0]
 check(alpha_at(cx, cy) == 255, "the shape is not rendered after redo")
 
 # after closing, the tool is the selection tool: click the second point to select it, then drag it
