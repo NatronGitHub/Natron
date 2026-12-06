@@ -23,7 +23,7 @@
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
 //   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
 //   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
-//   strokes of Natron 2.5 projects keep the Natron 2.5 brush;
+//   strokes of Natron 2.5 projects keep the Natron 2.5 brush, its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
 //   pasted Clone stroke clones as the stroke it copies.
@@ -214,6 +214,69 @@ protected:
         lifeTime->setValue(0); // All
         stroke->getBrushSizeKnob()->setValue(brushSize);
         stroke->getBrushHardnessKnob()->setValue(1.);
+
+        return stroke;
+    }
+
+    // Saves the project as a text file dir + name, as saved by Natron 2.minor before the Natron 2.5 brush existed: its
+    // parameter renamed, so that loading ignores it. False if it cannot be saved (a failure is recorded).
+    bool saveProjectWithoutNatron25Brush(const QString& dir,
+                                         const QString& name,
+                                         int minor)
+    {
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        if ( !project->saveProject(dir, name, 0, eProjectFileFormatText) ) {
+            ADD_FAILURE() << "cannot save the project";
+
+            return false;
+        }
+        QFile file(dir + name);
+        if ( !file.open(QIODevice::ReadOnly) ) {
+            ADD_FAILURE() << "cannot read the project";
+
+            return false;
+        }
+        QByteArray text = file.readAll();
+        file.close();
+        const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
+        if ( !text.contains(version) || !text.contains("natron25Brush") ) {
+            ADD_FAILURE() << "no version or no Natron 2.5 brush in the project";
+
+            return false;
+        }
+        text.replace( version, QByteArray("<VersionMinor>") + QByteArray::number(minor) + "</VersionMinor>" );
+        text.replace("natron25Brush", "unknownParam");
+        if ( !file.open(QIODevice::WriteOnly | QIODevice::Truncate) || (file.write(text) != text.size()) ) {
+            ADD_FAILURE() << "cannot write the project";
+
+            return false;
+        }
+
+        return true;
+    }
+
+    // The stroke strokeName of the RotoPaint node rotoPaintName (in *rotoPaint) once the project dir + name is loaded.
+    // A null stroke if it cannot be loaded or found (a failure is recorded).
+    RotoStrokeItemPtr loadStroke(const QString& dir,
+                                 const QString& name,
+                                 const std::string& rotoPaintName,
+                                 const std::string& strokeName,
+                                 NodePtr* rotoPaint)
+    {
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        if ( !project->loadProject(dir, name) ) {
+            ADD_FAILURE() << "cannot load the project";
+
+            return RotoStrokeItemPtr();
+        }
+        *rotoPaint = project->getNodeByName(rotoPaintName);
+        RotoStrokeItemPtr stroke;
+        if ( *rotoPaint && (*rotoPaint)->getRotoContext() ) {
+            stroke = std::dynamic_pointer_cast<RotoStrokeItem>( (*rotoPaint)->getRotoContext()->getItemByName(strokeName) );
+        }
+        if (!stroke) {
+            ADD_FAILURE() << "no stroke in the loaded project";
+        }
 
         return stroke;
     }
@@ -598,39 +661,20 @@ TEST_F(RotoPaintStrokeRenderTest, StrokeOfNatron25ProjectKeepsItsBrush)
     stroke->getBrushHardnessKnob()->setValue(0.5);
     const std::string rotoPaintName = _rotoPaint->getScriptName();
     const std::string strokeName = stroke->getScriptName();
-    ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("brush.ntp"), 0, eProjectFileFormatText) );
-    QByteArray text;
-    {
-        QFile saved( dir + QString::fromUtf8("brush.ntp") );
-        ASSERT_TRUE( saved.open(QIODevice::ReadOnly) );
-        text = saved.readAll();
+    for (int minor : { 6, 5 }) {
+        ASSERT_TRUE( saveProjectWithoutNatron25Brush(dir, QString::fromUtf8("brush-2.%1.ntp").arg(minor), minor) );
     }
-    const QByteArray version = QByteArray("<VersionMinor>") + QByteArray::number(NATRON_VERSION_MINOR) + "</VersionMinor>";
-    ASSERT_TRUE( text.contains(version) );
     // the same project saved with the Natron 2.5 brush checked
     stroke->getNatron25BrushKnob()->setValue(true);
     ASSERT_TRUE( project->saveProject(dir, QString::fromUtf8("brush-checked.ntp"), 0, eProjectFileFormatText) );
-    // projects saved before the Natron 2.5 brush existed: its parameter renamed, so that loading ignores it
-    ASSERT_TRUE( text.contains("natron25Brush") );
-    text.replace("natron25Brush", "unknownParam");
     stroke.reset();
     background.reset();
     _rotoPaint.reset();
 
     for (int minor : { 6, 5 }) {
         SCOPED_TRACE(minor);
-        const QString name = QString::fromUtf8("brush-2.%1.ntp").arg(minor);
-        {
-            QFile out(dir + name);
-            ASSERT_TRUE( out.open(QIODevice::WriteOnly) );
-            QByteArray copy = text;
-            copy.replace( version, QByteArray("<VersionMinor>") + QByteArray::number(minor) + "</VersionMinor>" );
-            ASSERT_EQ( copy.size(), out.write(copy) );
-        }
-        ASSERT_TRUE( project->loadProject(dir, name) );
-        NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
-        ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
-        RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+        NodePtr rotoPaint;
+        RotoStrokeItemPtr loaded = loadStroke(dir, QString::fromUtf8("brush-2.%1.ntp").arg(minor), rotoPaintName, strokeName, &rotoPaint);
         ASSERT_TRUE( bool(loaded) );
         EXPECT_EQ( minor == 5, loaded->getNatron25BrushKnob()->getValue() );
         const double red = redAt(renderAt(rotoPaint, 1.), 61, 50);
@@ -642,13 +686,60 @@ TEST_F(RotoPaintStrokeRenderTest, StrokeOfNatron25ProjectKeepsItsBrush)
     }
 
     // a 2.6 project with the Natron 2.5 brush checked loads it checked
-    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("brush-checked.ntp") ) );
-    NodePtr rotoPaint = project->getNodeByName(rotoPaintName);
-    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
-    RotoStrokeItemPtr checked = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
+    NodePtr rotoPaint;
+    RotoStrokeItemPtr checked = loadStroke(dir, QString::fromUtf8("brush-checked.ntp"), rotoPaintName, strokeName, &rotoPaint);
     ASSERT_TRUE( bool(checked) );
     EXPECT_TRUE( checked->getNatron25BrushKnob()->getValue() );
     EXPECT_GT(redAt(renderAt(rotoPaint, 1.), 61, 50), 0.9);
+}
+
+// #2510: the hard dabs of the Natron 2.5 brush keep the opacity of the stroke when the pressure alters the opacity,
+// as in Natron 2.5; those of the reference host's brush have the opacity times the pressure. Two hard strokes (size 20)
+// at pressure 0.25, without build-up, each in a RotoPaint node of its own: one from x = 20 to x = 80, and one of a
+// single point (a dab drawn by itself). Saved as a text project without the Natron 2.5 brush parameter, then loaded as
+// saved by Natron 2.6 (opacity 0.25) and as saved by 2.5 (opaque).
+TEST_F(RotoPaintStrokeRenderTest, HardStrokeOfNatron25ProjectKeepsItsOpacity)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    _nodesInProjectFile = true;
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    const Point center = { 50.5, 50.5 };
+    const std::vector<std::vector<Point> > strokePoints = { line(20., 50., 80., 50.), std::vector<Point>(1, center) };
+    const std::vector<std::vector<int> > xs = { { 30, 50, 70 }, { 50 } }; // the pixels checked on row 50
+    std::vector<std::string> rotoPaintNames, strokeNames;
+    for (const std::vector<Point>& points : strokePoints) {
+        RotoStrokeItemPtr stroke = makeStroke( background, eRotoStrokeTypeSolid, 20., points, std::vector<double>(points.size(), 0.25) );
+        ASSERT_TRUE( bool(stroke) );
+        stroke->getPressureOpacityKnob()->setValue(true);
+        stroke->getBuildupKnob()->setValue(false); // the dabs don't add up: the stroke has the opacity of one dab
+        rotoPaintNames.push_back( _rotoPaint->getScriptName() );
+        strokeNames.push_back( stroke->getScriptName() );
+    }
+    for (int minor : { 6, 5 }) {
+        ASSERT_TRUE( saveProjectWithoutNatron25Brush(dir, QString::fromUtf8("hard-2.%1.ntp").arg(minor), minor) );
+    }
+    background.reset();
+    _rotoPaint.reset();
+
+    for (int minor : { 6, 5 }) {
+        for (std::size_t i = 0; i < strokePoints.size(); ++i) {
+            SCOPED_TRACE( std::to_string(minor) + (i ? ", a single point" : ", a line") );
+            NodePtr rotoPaint;
+            RotoStrokeItemPtr loaded = loadStroke(dir, QString::fromUtf8("hard-2.%1.ntp").arg(minor), rotoPaintNames[i], strokeNames[i], &rotoPaint);
+            ASSERT_TRUE( bool(loaded) );
+            EXPECT_EQ( minor == 5, loaded->getNatron25BrushKnob()->getValue() );
+            const ImagePtr image = renderAt(rotoPaint, 1.);
+            for (int x : xs[i]) {
+                EXPECT_NEAR( (minor == 5) ? 1. : overDark(0.25), redAt(image, x, 50), 0.01 ) << "x = " << x;
+            }
+        }
+    }
 }
 
 // The interactive render of a stroke (RotoStrokeItem::renderSingleStroke(), while it is painted) adds each new part of
