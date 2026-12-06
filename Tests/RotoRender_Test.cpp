@@ -32,7 +32,8 @@
 // - an animated operator of shapes that would share one Merge node (#2406);
 // - the antialiased edge of a shape without feather (#2395);
 // - Premultiply multiplies by the alpha that the shapes and strokes draw over a transparent image, as the reference
-//   host does (#2418).
+//   host does (#2418);
+// - a value set by a script on a parameter of a selected shape, which the other selected shapes keep (#2509).
 //
 // With a feather fall-off of 1, the alpha of a feather of width w at the distance d from the opaque edge is 1 - d / w
 // with the Linear fall-off curve, the default, computed in floating point; with the Natron 2.5 curve, it is about
@@ -48,6 +49,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -1626,4 +1628,327 @@ TEST_F(RotoRenderTest, PremultiplyByShapesWithOperatorsAndStrokes)
         EXPECT_NEAR(0.2, image.channelAt(150, 150, 0), 1e-5) << "the square";
         EXPECT_NEAR(0., image.channelAt(50, 50, 0), 1e-6) << "outside";
     }
+}
+
+namespace {
+// The parameter of the node of the given name, which the parameters of the selected shapes follow
+KnobDoublePtr
+panelKnob(const NodePtr& roto,
+          const std::string& name)
+{
+    return std::dynamic_pointer_cast<KnobDouble>( roto->getKnobByName(name) );
+}
+
+KnobColorPtr
+panelColorKnob(const NodePtr& roto)
+{
+    return std::dynamic_pointer_cast<KnobColor>( roto->getKnobByName("color") );
+}
+
+// Sets the color of a shape as the Python ColorParam.set() does
+void
+setColor(const KnobColorPtr& knob,
+         double r,
+         double g,
+         double b)
+{
+    knob->beginChanges();
+    knob->setValue(r, ViewSpec::current(), 0);
+    knob->setValue(g, ViewSpec::current(), 1);
+    knob->setValue(b, ViewSpec::current(), 2);
+    knob->endChanges();
+}
+
+// Expects the color of shape at time
+void
+expectColor(const RotoDrawableItemPtr& shape,
+            double time,
+            double r,
+            double g,
+            double b,
+            const char* what)
+{
+    double color[3];
+    shape->getColor(time, color);
+    EXPECT_DOUBLE_EQ(r, color[0]) << what << ", red";
+    EXPECT_DOUBLE_EQ(g, color[1]) << what << ", green";
+    EXPECT_DOUBLE_EQ(b, color[2]) << what << ", blue";
+}
+
+// The selected shapes of the tests of #2509, a and b, on a Roto node
+class RotoSelectionTest
+    : public RotoRenderTest
+{
+protected:
+    // a and b, selected if select
+    bool makeShapes(bool select = true)
+    {
+        roto = makeRoto();
+        if (!roto) {
+            return false;
+        }
+        context = roto->getRotoContext();
+        a = makePolygon(context, kSquare, 0.);
+        b = makePolygon(context, kSquare, 0.);
+        if (!a || !b) {
+            return false;
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        if (select) {
+            selectBoth();
+        }
+
+        return true;
+    }
+
+    void selectBoth()
+    {
+        context->select(a, RotoItem::eSelectionReasonOther);
+        context->select(b, RotoItem::eSelectionReasonOther);
+    }
+
+    NodePtr roto;
+    RotoContextPtr context;
+    BezierPtr a, b;
+};
+
+const double kKeyTime = 5.;
+} // anonymous namespace
+
+// #2509: a value set from a script on a parameter of one of several selected shapes (the Python Param.set(),
+// setValueAtTime() and reset() call these KnobDouble functions) is that shape's only: the other selected shapes keep
+// their values, also after the selection is cleared. The panel of the node still sets every selected shape.
+TEST_F(RotoSelectionTest, ValueSetOnOneOfSeveralSelectedShapes)
+{
+    ASSERT_TRUE( makeShapes() );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    const KnobDoublePtr panelFallOff = panelKnob(roto, "featherFallOff");
+    const KnobColorPtr panelColor = panelColorKnob(roto);
+    ASSERT_TRUE(panelOpacity && panelFallOff && panelColor);
+
+    // the panel sets both shapes
+    panelOpacity->setValue(0.8, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    panelFallOff->setValue(2., ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    for (const BezierPtr& shape : { a, b }) {
+        EXPECT_DOUBLE_EQ( 0.8, shape->getOpacity(kTime) );
+        EXPECT_DOUBLE_EQ( 2., shape->getFeatherFallOff(kTime) );
+    }
+
+    // a value: Param.set()
+    a->getOpacityKnob()->setValue(0.25, ViewSpec::current(), 0);
+    // a keyframe: Param.setValueAtTime()
+    b->getColorKnob()->setValueAtTime(kKeyTime, 0.5, ViewSpec::current(), 0);
+    // the default value: Param.reset()
+    b->getFeatherFallOffKnob()->resetToDefaultValueWithoutSecretNessAndEnabledNess(0);
+
+    const auto check = [&](const char* when) {
+        SCOPED_TRACE(when);
+        EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) ) << "the value set";
+        EXPECT_DOUBLE_EQ( 0.8, b->getOpacity(kTime) ) << "the other shape";
+        expectColor(b, kKeyTime, 0.5, 1., 1., "the keyframe set");
+        EXPECT_TRUE( b->getColorKnob()->isAnimated(0) );
+        expectColor(a, kKeyTime, 1., 1., 1., "the other shape");
+        EXPECT_FALSE( a->getColorKnob()->isAnimated(0) ) << "the other shape";
+        EXPECT_DOUBLE_EQ( 1., b->getFeatherFallOff(kTime) ) << "the default value";
+        EXPECT_DOUBLE_EQ( 2., a->getFeatherFallOff(kTime) ) << "the other shape";
+    };
+    check("selected");
+    EXPECT_DOUBLE_EQ( 0.8, panelOpacity->getValue() ) << "the panel";
+    EXPECT_FALSE( panelColor->isAnimated(0) ) << "the panel";
+    EXPECT_DOUBLE_EQ( 2., panelFallOff->getValue() ) << "the panel";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    check("deselected");
+}
+
+// #2509: a value set from a script on a parameter of the only selected shape is its value: it goes to the parameter of
+// the node, which the shape follows, also when it is a keyframe or the default value (#2352).
+TEST_F(RotoSelectionTest, ValueSetOnTheOnlySelectedShape)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    context->select(a, RotoItem::eSelectionReasonOther);
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    const KnobDoublePtr panelFallOff = panelKnob(roto, "featherFallOff");
+    const KnobColorPtr panelColor = panelColorKnob(roto);
+    ASSERT_TRUE(panelOpacity && panelFallOff && panelColor);
+
+    panelFallOff->setValue(2., ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 2., a->getFeatherFallOff(kTime) );
+    a->getOpacityKnob()->setValue(0.25, ViewSpec::current(), 0);
+    a->getColorKnob()->setValueAtTime(kKeyTime, 0.5, ViewSpec::current(), 0);
+    a->getFeatherFallOffKnob()->resetToDefaultValueWithoutSecretNessAndEnabledNess(0);
+
+    EXPECT_DOUBLE_EQ( 0.25, panelOpacity->getValue() ) << "the panel";
+    EXPECT_TRUE( panelColor->isAnimated(0) ) << "the panel";
+    EXPECT_DOUBLE_EQ( 0.5, panelColor->getValueAtTime(kKeyTime, 0) ) << "the panel";
+    EXPECT_DOUBLE_EQ( 1., panelFallOff->getValue() ) << "the panel";
+    const auto check = [&](const char* when) {
+        SCOPED_TRACE(when);
+        EXPECT_DOUBLE_EQ( 0.25, a->getOpacity(kTime) );
+        expectColor(a, kKeyTime, 0.5, 1., 1., "the keyframe");
+        EXPECT_DOUBLE_EQ( 1., a->getFeatherFallOff(kTime) );
+    };
+    check("selected");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    check("deselected");
+}
+
+// #2509: shapes with different values keep them when they are selected together; the selection of a shape gave its
+// values to the panel, and so to the shapes already selected. The panel shows the first one's, and an edit of the
+// panel sets them all.
+TEST_F(RotoSelectionTest, ShapesKeepTheirValuesWhenSelectedTogether)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValue(0.3);
+    b->getOpacityKnob()->setValue(0.7);
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "selected";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(kTime) ) << "selected";
+    EXPECT_DOUBLE_EQ( 0.3, panelOpacity->getValue() ) << "the panel";
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "deselected";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(kTime) ) << "deselected";
+
+    selectBoth();
+    panelOpacity->setValue(0.5, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.5, a->getOpacity(kTime) ) << "after an edit of the panel";
+    EXPECT_DOUBLE_EQ( 0.5, b->getOpacity(kTime) ) << "after an edit of the panel";
+    panelOpacity->setValue(0.4, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.4, a->getOpacity(kTime) ) << "after another edit, deselected";
+    EXPECT_DOUBLE_EQ( 0.4, b->getOpacity(kTime) ) << "after another edit, deselected";
+}
+
+// #2509: a part of a parameter (the red of a color) set from a script on one selected shape, then the whole color on
+// the other one: each shape keeps what was set on it. The whole color is set as the Python ColorParam.set() does (one
+// dimension at a time), or with setValues() (the shape list's color swatch, RotoPanel); either way it is set on the
+// only selected shape that still follows the panel, so it goes to the panel, with the part that the other shape no
+// longer follows.
+TEST_F(RotoSelectionTest, PartsOfAColorSetOnEachShape)
+{
+    const struct
+    {
+        const char* name;
+        std::function<void (const KnobColorPtr&)> setWholeColor;
+    } cases[] = {
+        { "set()", [](const KnobColorPtr& k) { setColor(k, 0.5, 0.6, 1.); } },
+        { "setValues()", [](const KnobColorPtr& k) {
+              k->setValues(0.5, 0.6, 1., ViewSpec::current(), eValueChangedReasonNatronInternalEdited);
+          } },
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.name);
+        ASSERT_TRUE( makeShapes() );
+        b->getColorKnob()->setValue(0.2, ViewSpec::current(), 0);
+        c.setWholeColor( a->getColorKnob() );
+        const auto check = [&](const char* when) {
+            SCOPED_TRACE(when);
+            expectColor(a, kTime, 0.5, 0.6, 1., "a");
+            expectColor(b, kTime, 0.2, 1., 1., "b");
+        };
+        check("selected");
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        check("deselected");
+    }
+}
+
+// #2509: a script that changes an existing keyframe of a selected shape (setValueAtTime() at its time, which emits no
+// keyFrameSet, only valueChanged) changes that shape's, also when it is the only selected shape, and the change stays
+// after the selection is cleared.
+TEST_F(RotoSelectionTest, ExistingKeyFrameChangedOnASelectedShape)
+{
+    for (const bool both : { false, true }) {
+        SCOPED_TRACE(both ? "a and b selected" : "a selected");
+        ASSERT_TRUE( makeShapes(false) );
+        for (const BezierPtr& shape : { a, b }) {
+            shape->getOpacityKnob()->setValueAtTime(kKeyTime, 0.2, ViewSpec::all(), 0);
+        }
+        context->select(a, RotoItem::eSelectionReasonOther);
+        if (both) {
+            context->select(b, RotoItem::eSelectionReasonOther);
+        }
+        a->getOpacityKnob()->setValueAtTime(kKeyTime, 0.6, ViewSpec::current(), 0);
+        const auto check = [&](const char* when) {
+            SCOPED_TRACE(when);
+            EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(kKeyTime) ) << "the keyframe changed";
+            EXPECT_DOUBLE_EQ( 0.2, b->getOpacity(kKeyTime) ) << "the other shape";
+        };
+        check("selected");
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        check("deselected");
+    }
+}
+
+// #2509: keyframes set from scripts on parts of the colors of two selected shapes stay on the shape and the part set.
+TEST_F(RotoSelectionTest, KeyFramesSetOnPartsOfTheParameters)
+{
+    ASSERT_TRUE( makeShapes() );
+    b->getColorKnob()->setValueAtTime(kKeyTime, 0.5, ViewSpec::current(), 1);
+    a->getColorKnob()->setValueAtTime(kKeyTime, 0.7, ViewSpec::current(), 0);
+    b->getColorKnob()->setValueAtTime(kKeyTime, 0.9, ViewSpec::current(), 0);
+    const auto check = [&](const char* when) {
+        SCOPED_TRACE(when);
+        expectColor(a, kKeyTime, 0.7, 1., 1., "a");
+        EXPECT_FALSE( a->getColorKnob()->isAnimated(1) ) << "the green of a";
+        expectColor(b, kKeyTime, 0.9, 0.5, 1., "b");
+    };
+    check("selected");
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    check("deselected");
+}
+
+// #2509: when the other selected shapes are deselected, the panel shows the values of the one left, those that a
+// script set on it included, and edits it.
+TEST_F(RotoSelectionTest, PanelEditsTheShapeLeftSelected)
+{
+    ASSERT_TRUE( makeShapes() );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    a->getOpacityKnob()->setValue(0.25, ViewSpec::current(), 0);
+    context->deselect(b, RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.25, panelOpacity->getValue() ) << "the panel";
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(kTime) );
+    EXPECT_DOUBLE_EQ( 1., b->getOpacity(kTime) ) << "the deselected shape";
+}
+
+// #2509: the color swatch of the shape list sets the color of each selected shape, then the panel's (RotoPanel); the
+// shapes still follow the panel's later edits. A guard of the way a panel edit links the selected shapes again
+// (RotoContext::linkPanelItemsTo()): when a shape stopped following the panel as soon as its color differed, the
+// swatch, which sets the shapes before the panel, left shapes off the panel. It passes without this pull request too.
+TEST_F(RotoSelectionTest, ShapeListColorKeepsTheShapesOnThePanel)
+{
+    ASSERT_TRUE( makeShapes() );
+    const KnobColorPtr panelColor = panelColorKnob(roto);
+    ASSERT_TRUE(panelColor);
+    for (const BezierPtr& shape : { a, b }) {
+        shape->getColorKnob()->setValues(0.1, 0.2, 0.3, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    }
+    panelColor->setValues(0.1, 0.2, 0.3, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    expectColor(a, kTime, 0.1, 0.2, 0.3, "a, from the shape list");
+    expectColor(b, kTime, 0.1, 0.2, 0.3, "b, from the shape list");
+    panelColor->setValues(0.4, 0.5, 0.6, ViewSpec::all(), eValueChangedReasonUserEdited);
+    expectColor(a, kTime, 0.4, 0.5, 0.6, "a, from the panel");
+    expectColor(b, kTime, 0.4, 0.5, 0.6, "b, from the panel");
+}
+
+// #2509: strokes as shapes: a value set from a script on one of two selected strokes is that stroke's.
+TEST_F(RotoSelectionTest, ValueSetOnOneOfTwoSelectedStrokes)
+{
+    NodePtr node = makeRoto();
+    ASSERT_TRUE( bool(node) );
+    const RotoContextPtr ctx = node->getRotoContext();
+    const RotoStrokeItemPtr s1 = ctx->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    const RotoStrokeItemPtr s2 = ctx->makeStroke(eRotoStrokeTypeSolid, "Stroke", false);
+    ASSERT_TRUE(s1 && s2);
+    ctx->clearSelection(RotoItem::eSelectionReasonOther);
+    ctx->select(s1, RotoItem::eSelectionReasonOther);
+    ctx->select(s2, RotoItem::eSelectionReasonOther);
+    s1->getOpacityKnob()->setValue(0.25, ViewSpec::current(), 0);
+    EXPECT_DOUBLE_EQ( 0.25, s1->getOpacity(kTime) ) << "selected";
+    EXPECT_DOUBLE_EQ( 1., s2->getOpacity(kTime) ) << "selected";
+    ctx->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.25, s1->getOpacity(kTime) ) << "deselected";
+    EXPECT_DOUBLE_EQ( 1., s2->getOpacity(kTime) ) << "deselected";
 }
