@@ -1,6 +1,7 @@
 # The known differences of run_ntp_python_roundtrip_test.py (#2001): what a project loses when it is
 # saved as Python, compared with the .ntp. Each entry names the issue that tracks the loss; remove it
-# when the issue is fixed (the test prints the entries that no difference used).
+# when the issue is fixed (the test prints the entries that no difference used), unless its comment says
+# that the difference is kept by design.
 #
 # Each line: <issue> <difference path pattern> [<project pattern>]
 # The patterns are shell patterns (* also matches /), on the paths that the test prints, e.g.
@@ -23,7 +24,9 @@
 #1937 /ProjectGui/ViewersData/*
 #1937 /ProjectGui/OpenedPanels/*
 
-# Smooth and Cubic keyframes become Free, with other derivatives
+# Kept by design (#2009 is fixed): an older project keeps the derivatives that it saved, which 2.6 no longer
+# computes (they depended on the order the keyframes were set in), so that it renders as before; the Python
+# export writes such Smooth or Cubic keyframes as Free, with these derivatives (e.g. TestTimeBlur)
 #2009 */Curve/KeyFrameSet/#*/InterpolationMethod
 #2009 */Curve/KeyFrameSet/#*/*Derivative
 #2009 */ParametricCurves/#*/KeyFrameSet/#*/*
@@ -34,9 +37,9 @@
 #2013 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Value BayMax*
 #2013 */{outputA}/#*/Value BayMax*
 
-# PyPlug instances get the installed PyPlug's parameter definitions, and plug-in parameters the
-# installed plug-in's defaults
-#2014 *}/#*/Default
+# Kept by design (#2014 is closed, the Developers Guide says so: python-projects.rst): PyPlug instances
+# get the installed PyPlug's parameter definitions. (The defaults of plug-in parameters that the .ntp saved
+# are written since #2010.)
 #2014 /Project/NodesCollection/{Glow1}/* TestGlow*test.ntp
 #2014 /Project/NodesCollection/{LightWrap}/* BayMax*
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
