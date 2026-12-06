@@ -490,7 +490,9 @@ and ``-build-key.txt`` and ``-build-inputs.txt`` last. ``sdk_release.sh prune``
 then deletes the builds of that platform and architecture uploaded more than
 30 days ago, but always keeps the two newest (a build is all the assets of
 one ``<date>-<commit>``). natron_testing keeps only the latest, under its
-stable names.
+stable names. Each package job publishes to both releases through
+``.github/workflows/publish_weekly.sh`` (tested by ``publish_weekly_test.sh``,
+with a fake ``gh``, in ``ci.yml``).
 
 Windows
 -------

@@ -722,6 +722,7 @@ jobs:
           sparse-checkout: |
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/sdk_release.sh
+            .github/workflows/publish_weekly.sh
             tools/MINGW-packages/windows_pacman_repo_version.txt
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
@@ -740,7 +741,6 @@ jobs:
           ls -l assets
           shopt -s nullglob
           n=0
-          weekly_id=${BUILD_DATE:?}-${GITHUB_SHA:0:7}
           for arch in x86_64 arm64; do
             zips=(assets/Natron-*-Windows-"$arch".zip)
             [ ${#zips[@]} != 0 ] || continue
@@ -758,13 +758,9 @@ jobs:
               "osmesa=$(git rev-parse HEAD:tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD)" |
               .github/workflows/sdk_release.sh key -i "assets/$build-build-inputs.txt" > "assets/$build-build-key.txt"
             key=("assets/$build-build-inputs.txt" "assets/$build-build-key.txt")
-            .github/workflows/attach_to_prerelease.sh -r "$build" "Natron-$GITHUB_REF_NAME-Windows-$arch" natron_testing \
+            # natron_testing and natron-weekly (Natron-<branch>-Windows-<arch>-<date>-<commit><suffix>)
+            .github/workflows/publish_weekly.sh "$build" "Windows-$arch" \
               "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
-            # natron-weekly: Natron-<branch>-Windows-<arch>-<date>-<commit><suffix> (#2156)
-            .github/workflows/sdk_release.sh upload -t "Natron weekly builds" -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
-              -s -unit_tests_failures.zip=-tests-failures.zip -b "$build" -a "Natron-$GITHUB_REF_NAME-Windows-$arch-$weekly_id" natron-weekly \
-              "assets/$build-Setup.exe" "${zips[0]}" "assets/$build-tests-summary.txt" "assets/$build-tests.txt" "${failures[@]}" "${key[@]}"
-            .github/workflows/sdk_release.sh prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-Windows-$arch-"
             n=$((n + 1))
           done
           [ $n != 0 ] || { echo "Error: no portable zip"; exit 1; }
