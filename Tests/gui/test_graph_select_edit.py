@@ -9,20 +9,6 @@ require_plugin(GENERATOR)
 QtCore, QtGui, QtWidgets = qt_modules()
 
 
-def dot(name, x, y):
-    n = app.createNode(DOT)
-    check(n is not None, "createNode(Dot) failed")
-    n.setScriptName(name)
-    n.setLabel(name)
-    n.setPosition(x, y)
-    return n
-
-
-def input_name(node, i):
-    inp = node.getInput(i)
-    return None if inp is None else inp.getScriptName()
-
-
 # a -> b -> c, and d alone
 a = dot("A", 0, 0)
 b = dot("B", 0, 150)

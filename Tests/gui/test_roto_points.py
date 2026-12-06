@@ -25,11 +25,6 @@ cx, cy = rod_center(gen)
 TOL = max(2.0, 1.5 / app.getViewer("Viewer1").getZoom())
 
 
-def items():
-    """The items of the base layer, as BezierCurve objects (getChildren() gives ItemBase objects)."""
-    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
-
-
 def click_at(px, py):
     NatronGuiTest.penEvent("Viewer1", "move", px, py, "none")
     NatronGuiTest.penEvent("Viewer1", "press", px, py, "left")
@@ -44,8 +39,8 @@ def points(curve):
 # the first point: a press, then a drag, gives it tangents along the drag
 NatronGuiTest.drag("Viewer1", cx - 100, cy - 100, cx - 40, cy - 100, steps=6)
 wait_idle()
-check(len(items()) == 1, "a drag with the Bezier tool made %d items" % len(items()))
-curve = items()[0]
+check(len(roto_items(context)) == 1, "a drag with the Bezier tool made %d items" % len(roto_items(context)))
+curve = roto_items(context)[0]
 x, y, lx, ly, rx, ry = curve.getControlPointPosition(0, 1)
 print("first point (%g, %g), left tangent (%g, %g), right tangent (%g, %g)" % (x, y, lx, ly, rx, ry))
 check_close(x, cx - 100, TOL, "the first point x")

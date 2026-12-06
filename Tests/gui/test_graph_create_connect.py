@@ -22,11 +22,6 @@ def edge_point(node, input_nb, t):
     return (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
 
 
-def input_name(node, i):
-    inp = node.getInput(i)
-    return None if inp is None else inp.getScriptName()
-
-
 # Tab in the node graph opens the node creation dialog; typing a name and Return creates the node at the cursor
 # (with no node selected: a click on the background deselects the Viewer, next to which it would go otherwise)
 click("NodeGraph", 300, 300)

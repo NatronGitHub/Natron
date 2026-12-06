@@ -131,6 +131,21 @@ def fit_viewer(name="Viewer1"):
     wait_idle()
 
 
+def displayed_red(x, y, viewer="Viewer1"):
+    """The red value (0-255) that the viewer displays at the widget position (x, y), once redrawn."""
+    natron.getGuiInstance(0).getViewer(viewer).redraw()
+    wait_idle()
+    return NatronGuiTest.getDisplayedPixel(viewer, x, y)[0]
+
+
+def roto_items(context):
+    """The items of the base layer of a Roto context, as BezierCurve or StrokeItem objects.
+
+    getChildren() gives ItemBase objects.
+    """
+    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
+
+
 def srgb8(linear):
     """The 8-bit sRGB value of a linear value, as displayed by the viewer."""
     if linear <= 0.0031308:
@@ -181,6 +196,22 @@ def redo(target="NodeGraph"):
 def nodes_of(group, plugin_id):
     """The nodes of a plug-in in group (app or a Group node)."""
     return [n for n in group.getChildren() if n.getPluginID() == plugin_id]
+
+
+def input_name(node, i):
+    """The script name of the node connected to input i of node, or None."""
+    inp = node.getInput(i)
+    return None if inp is None else inp.getScriptName()
+
+
+def dot(name, x, y):
+    """Creates a Dot named name (its script name and label) at (x, y) in the project's node graph."""
+    n = natron.getGuiInstance(0).createNode(DOT)
+    check(n is not None, "createNode(Dot) failed")
+    n.setScriptName(name)
+    n.setLabel(name)
+    n.setPosition(x, y)
+    return n
 
 
 def selected_names():

@@ -3,26 +3,8 @@
 import NatronGuiTest
 from natrontest import *
 
-DOT = "fr.inria.built-in.Dot"
 GROUP = "fr.inria.built-in.Group"
 INPUT = "fr.inria.built-in.Input"
-
-
-def dot(name, x, y):
-    n = app.createNode(DOT)
-    check(n is not None, "createNode(Dot) failed")
-    n.setScriptName(name)
-    n.setPosition(x, y)
-    return n
-
-
-def nodes_of(parent, plugin_id):
-    return [n for n in parent.getChildren() if n.getPluginID() == plugin_id]
-
-
-def input_name(node, i):
-    inp = node.getInput(i)
-    return None if inp is None else inp.getScriptName()
 
 
 # src -> A -> B -> out_b, and A -> C -> out_c; A, B and C are selected

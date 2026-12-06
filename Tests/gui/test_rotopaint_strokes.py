@@ -27,15 +27,8 @@ cx, cy = rod_center(gen)
 GREY = srgb8(0.5)
 
 
-def items():
-    """The items of the base layer, as BezierCurve or StrokeItem objects (getChildren() gives ItemBase objects)."""
-    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
-
-
-def red_at(px, py):
-    app.getViewer("Viewer1").redraw()
-    wait_idle()
-    return NatronGuiTest.getDisplayedPixel("Viewer1", px, py)[0]
+def eraser_items():
+    return [i for i in roto_items(context) if i.getScriptName().startswith("Eraser")]
 
 
 def paint_tool():
@@ -49,14 +42,14 @@ def paint_tool():
     return None
 
 
-check(items() == [], "a new RotoPaint has %d items" % len(items()))
-check_close(red_at(cx, cy), GREY, 3, "the grey input before painting")
+check(roto_items(context) == [], "a new RotoPaint has %d items" % len(roto_items(context)))
+check_close(displayed_red(cx, cy), GREY, 3, "the grey input before painting")
 
 # a horizontal brush stroke through the centre
 NatronGuiTest.drag("Viewer1", cx - 200, cy, cx + 200, cy, steps=20)
 wait_idle()
-check(len(items()) == 1, "a brush drag made %d items" % len(items()))
-stroke = items()[0]
+check(len(roto_items(context)) == 1, "a brush drag made %d items" % len(roto_items(context)))
+stroke = roto_items(context)[0]
 check(stroke.getScriptName().startswith("Brush"), "the brush drag made %s" % stroke.getScriptName())
 check(stroke.getNumStrokes() == 1, "the brush item has %d strokes" % stroke.getNumStrokes())
 pts = stroke.getPoints(0)
@@ -67,17 +60,17 @@ check(len(pts) >= 10, "the stroke has %d points for a drag of 20 steps" % len(pt
 check_close(min(xs), cx - 200, TOL, "the stroke's first x")
 check_close(max(xs), cx + 200, TOL, "the stroke's last x")
 check(max(abs(py - cy) for py in ys) <= TOL, "the stroke leaves the line of the drag: y %r" % ys)
-painted = red_at(cx, cy)
+painted = displayed_red(cx, cy)
 print("displayed on the stroke: %d (input %d)" % (painted, GREY))
 check(painted > GREY + 20, "the stroke is not painted: %d on the stroke, %d for the input" % (painted, GREY))
-check_close(red_at(cx, cy + 200), GREY, 3, "away from the stroke")
+check_close(displayed_red(cx, cy + 200), GREY, 3, "away from the stroke")
 
 undo("Viewer1")
-check(items() == [], "undo of the stroke left %d items" % len(items()))
-check_close(red_at(cx, cy), GREY, 3, "the paint after undo of the stroke")
+check(roto_items(context) == [], "undo of the stroke left %d items" % len(roto_items(context)))
+check_close(displayed_red(cx, cy), GREY, 3, "the paint after undo of the stroke")
 redo("Viewer1")
-check(len(items()) == 1, "redo of the stroke: %d items" % len(items()))
-check(red_at(cx, cy) > GREY + 20, "the stroke is not painted after redo")
+check(len(roto_items(context)) == 1, "redo of the stroke: %d items" % len(roto_items(context)))
+check(displayed_red(cx, cy) > GREY + 20, "the stroke is not painted after redo")
 
 # N: the Pencil, which draws an open Bezier, a click per control point
 NatronGuiTest.sendKey("Viewer1", "N")
@@ -88,8 +81,8 @@ for p in PENCIL:
     NatronGuiTest.penEvent("Viewer1", "press", p[0], p[1], "left")
     NatronGuiTest.penEvent("Viewer1", "release", p[0], p[1], "left")
     wait_idle()
-check(len(items()) == 2, "3 Pencil clicks: %d items" % len(items()))
-pencil = [i for i in items() if i.getScriptName() != stroke.getScriptName()][0]
+check(len(roto_items(context)) == 2, "3 Pencil clicks: %d items" % len(roto_items(context)))
+pencil = [i for i in roto_items(context) if i.getScriptName() != stroke.getScriptName()][0]
 print("pencil item: %s, %d points" % (pencil.getScriptName(), pencil.getNumControlPoints()))
 check(pencil.getScriptName().startswith("Pencil"), "the pencil clicks made %s" % pencil.getScriptName())
 check(pencil.getNumControlPoints() == 3, "3 Pencil clicks made %d control points" % pencil.getNumControlPoints())
@@ -125,7 +118,7 @@ sy = sum(ys) / len(ys)
 viewer_ui.setZoom(1.)
 viewer_ui.setCenter(cx - 90, sy)
 check(app.waitForRenders(30), "waitForRenders() after zooming to 1")
-painted_row = red_at(cx, sy)
+painted_row = displayed_red(cx, sy)
 fit_viewer()
 
 
@@ -139,21 +132,21 @@ def stroke_info(erased):
 
 NatronGuiTest.drag("Viewer1", cx - 100, cy, cx + 100, cy, steps=10)
 wait_idle()
-erasers = [i for i in items() if i.getScriptName().startswith("Eraser")]
-check(len(erasers) == 1, "an Eraser drag made %r" % [i.getScriptName() for i in items()])
+erasers = eraser_items()
+check(len(erasers) == 1, "an Eraser drag made %r" % [i.getScriptName() for i in roto_items(context)])
 eraser_ys = [p[1] for p in erasers[0].getPoints(0)]
 viewer_ui.setZoom(1.)
 viewer_ui.setCenter(cx - 90, sy)
 check(app.waitForRenders(30), "waitForRenders() after zooming to 1")
-erased = red_at(cx, sy)
+erased = displayed_red(cx, sy)
 print(stroke_info(erased))
 check_close(erased, GREY, 3, "the eraser did not erase the stroke down to the input (%s)" % stroke_info(erased))
-check(red_at(cx - 180, sy) > GREY + 20, "the eraser erased the stroke outside its drag")
+check(displayed_red(cx - 180, sy) > GREY + 20, "the eraser erased the stroke outside its drag")
 undo("Viewer1")
-check(not [i for i in items() if i.getScriptName().startswith("Eraser")], "undo of the eraser stroke left it")
-check(red_at(cx, sy) > GREY + 20, "the stroke is not painted again after the undo of the eraser")
+check(not eraser_items(), "undo of the eraser stroke left it")
+check(displayed_red(cx, sy) > GREY + 20, "the stroke is not painted again after the undo of the eraser")
 redo("Viewer1")
-check(len([i for i in items() if i.getScriptName().startswith("Eraser")]) == 1, "redo of the eraser stroke: %r"
-      % [i.getScriptName() for i in items()])
-check_close(red_at(cx, sy), GREY, 3, "the stroke is not erased again after the redo of the eraser (%s)"
-            % stroke_info(red_at(cx, sy)))
+check(len(eraser_items()) == 1, "redo of the eraser stroke: %r"
+      % [i.getScriptName() for i in roto_items(context)])
+check_close(displayed_red(cx, sy), GREY, 3, "the stroke is not erased again after the redo of the eraser (%s)"
+            % stroke_info(displayed_red(cx, sy)))
