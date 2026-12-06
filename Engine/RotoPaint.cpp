@@ -34,6 +34,7 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeMetadata.h"
+#include "Engine/Project.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Bezier.h"
@@ -183,6 +184,25 @@ RotoPaint::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
     depths->push_back(eImageBitDepthFloat);
 }
 
+// What the Premultiply of a Roto or RotoPaint node multiplies the red, green and blue of its output by (#2418)
+#define kRotoPaintParamPremultiplyBy "premultiplyBy"
+#define kRotoPaintParamPremultiplyByLabel "Premultiply by"
+#define kRotoPaintParamPremultiplyByHint \
+    "What Premultiply multiplies the red, green and blue channels of the output by.\n" \
+    "Projects saved by Natron 2.5 and earlier open with Output alpha, which they were made with; new nodes use Shapes, also " \
+    "those of PyPlugs made with Natron 2.5 when they are added to a project."
+#define kRotoPaintParamPremultiplyByOptionShapes "shapes", "Shapes", \
+    "The alpha that the shapes and paint strokes draw over a transparent image: outside them, the " \
+    "colour is black (the alpha of the output is unchanged)."
+#define kRotoPaintParamPremultiplyByOptionOutputAlpha "outputAlpha", "Output alpha", \
+    "The alpha of the output, the background's included, as Natron 2.5 and earlier did."
+
+enum RotoPaintPremultiplyByEnum
+{
+    eRotoPaintPremultiplyByShapes = 0,
+    eRotoPaintPremultiplyByOutputAlpha
+};
+
 void
 RotoPaint::initializeKnobs()
 {
@@ -218,8 +238,10 @@ RotoPaint::initializeKnobs()
 
     KnobBoolPtr premultKnob = AppManager::createKnob<KnobBool>(this, tr("Premultiply"), 1, false);
     premultKnob->setName("premultiply");
-    premultKnob->setHintToolTip( tr("When checked, the red, green and blue channels of the output are premultiplied by the alpha channel.\n"
-                                    "This will result in the pixels outside of the shapes and paint strokes being black and transparent.\n"
+    premultKnob->setHintToolTip( tr("When checked, the red, green and blue channels of the output are multiplied by the alpha that the shapes "
+                                    "and paint strokes draw over a transparent image (see Premultiply by).\n"
+                                    "The pixels outside of the shapes and paint strokes are then black; the alpha of the output is unchanged "
+                                    "(that of the background outside them).\n"
                                     "This should only be used if all the inputs are Opaque or UnPremultiplied, and only the Alpha channel "
                                     "is selected to be drawn by this node.") );
     premultKnob->setDefaultValue(false);
@@ -227,6 +249,32 @@ RotoPaint::initializeKnobs()
     premultKnob->setIsMetadataSlave(true);
     _imp->premultKnob = premultKnob;
     generalPage->addKnob(premultKnob);
+
+    KnobChoicePtr premultByKnob = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamPremultiplyByLabel) );
+    premultByKnob->setName(kRotoPaintParamPremultiplyBy);
+    premultByKnob->setHintToolTip( tr(kRotoPaintParamPremultiplyByHint) );
+    {
+        std::vector<ChoiceOption> options;
+        assert(options.size() == eRotoPaintPremultiplyByShapes);
+        options.push_back( ChoiceOption(kRotoPaintParamPremultiplyByOptionShapes) );
+        assert(options.size() == eRotoPaintPremultiplyByOutputAlpha);
+        options.push_back( ChoiceOption(kRotoPaintParamPremultiplyByOptionOutputAlpha) );
+        premultByKnob->populateChoices(options);
+    }
+    premultByKnob->setDefaultValue( (int)eRotoPaintPremultiplyByShapes );
+    premultByKnob->setAnimationEnabled(false);
+    generalPage->addKnob(premultByKnob);
+    _imp->premultByKnob = premultByKnob;
+    // A node made while a project saved by Natron 2.5 or earlier loads (also by its PyPlugs) premultiplies as Natron
+    // 2.5 did, by the output alpha, unless the project saved the parameter
+    {
+        const AppInstancePtr app = getApp();
+        if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
+            premultByKnob->setValue( (int)eRotoPaintPremultiplyByOutputAlpha );
+            // a modification, which the project saves (the changes made while the knobs are made are not counted)
+            premultByKnob->computeHasModifications();
+        }
+    }
 
     RotoContextPtr context = getNode()->getRotoContext();
     assert(context);
@@ -1512,6 +1560,106 @@ RotoPaint::isIdentity(double time,
     return false;
 }
 
+// The alpha that the items draw over a transparent image, after an item of alpha a with the operator op over the alpha
+// m of the items below it (Premultiply by the shapes, #2418). As in the reference host, over the alpha below for over
+// and for its blending modes (minus, plus, exclusion..., as its renders show); the operators that the reference host
+// doesn't have, with the alpha of the Merge plug-in: those that take alpha away (copy, in, mask, out, stencil, atop,
+// xor, matte, conjoint-over) and disjoint-over.
+static float
+matteAfterItem(MergingFunctionEnum op,
+               float a,
+               float m)
+{
+    switch (op) {
+    case eMergeCopy:
+        return a;
+    case eMergeIn:
+    case eMergeMask:
+        return a * m;
+    case eMergeOut:
+        return a * (1.f - m);
+    case eMergeStencil:
+        return m * (1.f - a);
+    case eMergeATop:
+        return m;
+    case eMergeXOR:
+        return a + m - 2.f * a * m;
+    case eMergeMatte:
+        return a * a + m * (1.f - a);
+    case eMergeConjointOver:
+        return std::max(a, m);
+    case eMergeDisjointOver:
+        return std::min(a + m, 1.f);
+    default:
+        return a + m * (1.f - a);
+    }
+}
+
+// Premultiply by the shapes (#2418): multiplies the red, green and blue of the RGBA image over roi by the alpha that the
+// activated items draw over a transparent image (their alpha, with their opacity and feather, from the bottom one up,
+// each shape or solid stroke with its operator, matteAfterItem()), as the reference host does; the alpha is unchanged.
+// The other paint strokes go over the items below, whatever they do to the image (an eraser, a clone, a blur...), as in
+// the reference host. Without any item, the colour is black.
+static void
+premultiplyImageByShapes(Image& image,
+                         const RectI& roi,
+                         const std::list<RotoDrawableItemPtr>& items,
+                         double time,
+                         ViewIdx view,
+                         unsigned int mipmapLevel)
+{
+    const int width = roi.width();
+    std::vector<float> matte( (std::size_t)width * roi.height(), 0.f );
+
+    for (const RotoDrawableItemPtr& item : items) {
+        if ( !item->isActivated(time) ) {
+            continue;
+        }
+        // a shape or a solid stroke with its operator; the other strokes (eraser, clone, reveal, blur, smear,
+        // dodge, burn) over, as in the reference host, whose renders count them as coverage
+        const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>( item.get() );
+        const MergingFunctionEnum op = ( stroke && (stroke->getBrushType() != eRotoStrokeTypeSolid) ) ? eMergeOver :
+                                       (MergingFunctionEnum)item->getCompositingOperator();
+        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD());
+        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item)
+        const int nComps = mask ? (int)mask->getComponentsCount() : 0;
+        if ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) {
+            continue;
+        }
+        const int alpha = nComps - 1;
+        // the item's alpha over roi (0 outside its bounds: the operators that cut the alpha below cut it there too)
+        std::vector<float> itemAlpha( matte.size(), 0.f );
+        const RectI area = mask->getBounds().intersect(roi);
+        if ( !area.isNull() ) {
+            Image::ReadAccess acc = mask->getReadRights();
+            for (int y = area.y1; y < area.y2; ++y) {
+                const float* src = (const float*)acc.pixelAt(area.x1, y);
+                float* dst = &itemAlpha[(std::size_t)(y - roi.y1) * width + (area.x1 - roi.x1)];
+                for (int x = area.x1; x < area.x2; ++x, src += nComps, ++dst) {
+                    *dst = std::min(std::max(src[alpha], 0.f), 1.f);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < matte.size(); ++i) {
+            matte[i] = std::min( std::max(matteAfterItem(op, itemAlpha[i], matte[i]), 0.f), 1.f );
+        }
+    }
+    assert(image.getComponentsCount() == 4 && image.getBitDepth() == eImageBitDepthFloat);
+    Image::WriteAccess acc = image.getWriteRights();
+    for (int y = roi.y1; y < roi.y2; ++y) {
+        float* pix = (float*)acc.pixelAt(roi.x1, y);
+        if (!pix) {
+            continue;
+        }
+        const float* m = &matte[(std::size_t)(y - roi.y1) * width];
+        for (int x = 0; x < width; ++x, pix += 4) {
+            for (int c = 0; c < 3; ++c) {
+                pix[c] *= m[x];
+            }
+        }
+    }
+} // premultiplyImageByShapes
+
 StatusEnum
 RotoPaint::render(const RenderActionArgs& args)
 {
@@ -1528,6 +1676,19 @@ RotoPaint::render(const RenderActionArgs& args)
     KnobBoolPtr premultKnob = _imp->premultKnob.lock();
     assert(premultKnob);
     bool premultiply = premultKnob->getValueAtTime(args.time);
+    KnobChoicePtr premultByKnob = _imp->premultByKnob.lock();
+    const bool premultiplyByShapes = premultByKnob && (premultByKnob->getValue() == (int)eRotoPaintPremultiplyByShapes);
+    // premultiplies the RGBA plane, by the shapes (#2418) or by its alpha (Natron 2.5)
+    const auto premultiplyPlane = [&](Image& plane) {
+        if ( plane.getComponents() != ImagePlaneDesc::getRGBAComponents() ) {
+            return;
+        }
+        if (premultiplyByShapes) {
+            premultiplyImageByShapes(plane, args.roi, items, args.time, args.view, args.mappedScale.toMipmapLevel());
+        } else {
+            plane.premultImage(args.roi);
+        }
+    };
 
     if ( items.empty() ) {
         RectI bgImgRoI;
@@ -1546,8 +1707,8 @@ RotoPaint::render(const RenderActionArgs& args)
                 }
 
 
-                if ( premultiply && ( plane->second->getComponents() == ImagePlaneDesc::getRGBAComponents() ) ) {
-                    plane->second->premultImage(args.roi);
+                if (premultiply) {
+                    premultiplyPlane(*plane->second);
                 }
             } else {
                 plane->second->fillZero(args.roi);
@@ -1689,8 +1850,8 @@ RotoPaint::render(const RenderActionArgs& args)
                 plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
             }
             plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false);
-            if ( premultiply && ( plane->second->getComponents() == ImagePlaneDesc::getRGBAComponents() ) ) {
-                plane->second->premultImage(args.roi);
+            if (premultiply) {
+                premultiplyPlane(*plane->second);
             }
         }
     } // RenderingFlagSetter

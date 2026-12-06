@@ -348,13 +348,20 @@ operator. The result is then merged over the **Bg** input, if it is connected.
   tab choose the channels the node draws into. Roto only draws into alpha by
   default, so its shapes do not change the colors of the image; RotoPaint
   draws into all four channels.
-- **Premultiply** multiplies the red, green and blue output by the alpha, so
-  that the image is black and transparent outside the shapes and strokes. Use
-  it only if **Bg** is opaque or unpremultiplied, and only alpha is drawn.
+- **Premultiply** multiplies the red, green and blue output by the alpha that
+  the shapes and strokes draw over a transparent image (**Premultiply by**:
+  *Shapes*), so that the colour is black outside them; the alpha of the output
+  is unchanged (outside the shapes, that of **Bg**). Use it only if **Bg** is
+  opaque or unpremultiplied, and only alpha is drawn. Projects saved by Natron
+  2.5 and earlier open with *Output alpha*, the alpha of the output (the
+  background's included), which they were made with; a PyPlug made with Natron
+  2.5 gets *Shapes* when it is added to a project.
   For example, to cut a person out of a plate: connect the plate to **Bg** of
   a Roto node, draw the person's outline (Roto only draws alpha), and check
-  **Premultiply**. The output is the person over black and transparent, ready
-  to be merged *over* a new background.
+  **Premultiply**. The output is the person over black. Its alpha is the
+  plate's outside the person: with the plate's alpha set to 0 (with a
+  Shuffle, for example), it is the person's alpha, and the output is ready to
+  be merged *over* a new background; with an opaque plate, it stays 1.
 
 The Mask input
 --------------

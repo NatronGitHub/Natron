@@ -400,6 +400,7 @@ struct RotoPaintPrivate
     RotoPaint* publicInterface;
     bool isPaintByDefault;
     KnobBoolWPtr premultKnob;
+    KnobChoiceWPtr premultByKnob; //< what Premultiply multiplies by (RotoPaintPremultiplyByEnum, #2418)
     KnobBoolWPtr enabledKnobs[4];
     RotoPaintInteractPtr ui;
 

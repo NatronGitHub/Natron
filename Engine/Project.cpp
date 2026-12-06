@@ -2907,6 +2907,19 @@ Project::isLoadingProject() const
     return _imp->isLoadingProject;
 }
 
+bool
+Project::isLoadingProjectOlderThan26() const
+{
+    const AppInstancePtr app = getApp();
+
+    if ( !app || !isLoadingProject() ) {
+        return false;
+    }
+    const ProjectBeingLoadedInfo& project = app->getProjectBeingLoadedInfo();
+
+    return NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0);
+}
+
 // The knobs of the Roto items of a node, which have no holder: they are not the node's. RotoContext::getLayers() lists
 // every layer, sub-layers included, whatever its activation (getCurvesByRenderOrder() skips the deactivated layers):
 // the drawable items of each layer are its direct children.
