@@ -25,6 +25,8 @@
 // - net.natron.test.ComponentsTransition: the Transition context, with an optional input "Extra";
 // - net.natron.test.ComponentsPaint: the Paint context (Source, Brush, which only supports Alpha, as the spec says),
 //   with an optional input "Extra";
+// - net.natron.test.ComponentsGeneralMask: the General context, with an optional mask "Mask" (Alpha only);
+// - net.natron.test.ComponentsGeneralMaskFirst: the same, with Mask defined before Source;
 // - net.natron.test.ComponentsFromExtra: as ComponentsGeneral, but its clip preferences give Output the unmapped
 //   components of "Extra", as some plug-ins give it those of an input that may be unconnected.
 // Every clip but Brush supports RGBA, RGB and Alpha. In the clip preferences action of the last five,
@@ -69,6 +71,10 @@ const ComponentsPlugin gFilter = { "ComponentsFilter", kOfxImageEffectContextFil
                                    { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0, true };
 const ComponentsPlugin gGeneral = { "ComponentsGeneral", kOfxImageEffectContextGeneral, 0,
                                     { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", 0, false };
+const ComponentsPlugin gGeneralMask = { "ComponentsGeneralMask", kOfxImageEffectContextGeneral, 0,
+                                        { kOfxImageEffectSimpleSourceClipName, "Mask" }, "Mask", 0, false };
+const ComponentsPlugin gGeneralMaskFirst = { "ComponentsGeneralMaskFirst", kOfxImageEffectContextGeneral, 0,
+                                             { "Mask", kOfxImageEffectSimpleSourceClipName }, "Mask", 0, false };
 const ComponentsPlugin gFromExtra = { "ComponentsFromExtra", kOfxImageEffectContextGeneral, 0,
                                       { kOfxImageEffectSimpleSourceClipName, "Extra" }, "Extra", "Extra", false };
 const ComponentsPlugin gPaint = { "ComponentsPaint", kOfxImageEffectContextPaint, 0,
@@ -110,9 +116,14 @@ defineClip(OfxImageEffectHandle effect,
     if (stat != kOfxStatOK) {
         return stat;
     }
-    // "an input clip names *Brush*, the only component type it supports is 'alpha'" (ofxImageEffectContexts.rst)
-    if (std::strcmp(name, "Brush") == 0) {
+    // "an input clip names *Brush*, the only component type it supports is 'alpha'" (ofxImageEffectContexts.rst); a
+    // clip named Mask is a mask (kOfxImageClipPropIsMask), Alpha only, as the masks of the openfx-misc plug-ins
+    const bool mask = (std::strcmp(name, "Mask") == 0);
+    if ( mask || (std::strcmp(name, "Brush") == 0) ) {
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentAlpha);
+        if (mask) {
+            gPropSuite->propSetInt(props, kOfxImageClipPropIsMask, 0, 1);
+        }
     } else {
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 1, kOfxImageComponentRGB);
@@ -260,6 +271,8 @@ COMPONENTS_PLUGIN_MAIN(generalMain, gGeneral)
 COMPONENTS_PLUGIN_MAIN(transitionMain, gTransition)
 COMPONENTS_PLUGIN_MAIN(paintMain, gPaint)
 COMPONENTS_PLUGIN_MAIN(fromExtraMain, gFromExtra)
+COMPONENTS_PLUGIN_MAIN(generalMaskMain, gGeneralMask)
+COMPONENTS_PLUGIN_MAIN(generalMaskFirstMain, gGeneralMaskFirst)
 
 void
 setHost(OfxHost* host)
@@ -276,10 +289,13 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsTransition", 1, 0, setHost, transitionMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsFromExtra", 1, 0, setHost, fromExtraMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsPaint", 1, 0, setHost, paintMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMask", 1, 0, setHost, generalMaskMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.ComponentsGeneralMaskFirst", 1, 0, setHost, generalMaskFirstMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
     NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
-    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]),
+    NatronTestPluginRegistrar(&gPlugins[6]), NatronTestPluginRegistrar(&gPlugins[7]), NatronTestPluginRegistrar(&gPlugins[8]),
+    NatronTestPluginRegistrar(&gPlugins[9]),
 };
 } // anonymous namespace
