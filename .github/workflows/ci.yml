@@ -105,12 +105,13 @@ jobs:
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
-      # package-check scripts' own tests (a few seconds)
-      - name: Unit tests of the licence and package checks
+      # package-check and release scripts' own tests (a few seconds)
+      - name: Unit tests of the licence, package and release scripts
         shell: bash
         run: |
           tools/license/check-bundled-licenses_test.sh
           .github/workflows/collect_bundled_licenses_test.sh
+          .github/workflows/sdk_release_test.sh
           tools/jenkins/release-ref_test.sh
           tools/jenkins/check-plugin-bundles_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
