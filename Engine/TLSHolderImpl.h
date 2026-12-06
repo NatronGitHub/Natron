@@ -45,17 +45,6 @@ TLSHolder<T>::copyTLS(const QThread* fromThread,
 }
 
 template <typename T>
-std::shared_ptr<T>
-TLSHolder<T>::copyAndReturnNewTLS(const QThread* fromThread,
-                                  const QThread* toThread) const
-{
-    Q_UNUSED(fromThread);
-    Q_UNUSED(toThread);
-
-    return std::shared_ptr<T>();
-}
-
-template <typename T>
 bool
 TLSHolder<T>::canCleanupPerThreadData(const QThread* curThread) const
 {
@@ -95,14 +84,7 @@ std::shared_ptr<T>
 TLSHolder<T>::getTLSData() const
 {
     QThread* curThread  = QThread::currentThread();
-
-    //This thread might be registered by a spawner thread, copy the TLS and attempt to find the TLS for this holder.
-    std::shared_ptr<T> ret = appPTR->getAppTLS()->copyTLSFromSpawnerThread<T>(this, curThread);
-
-    if (ret) {
-        return ret;
-    }
-
+    std::shared_ptr<T> ret;
 
     //Attempt to find an object in the map. It will be there if we already called getOrCreateTLSData() for this thread
     {
@@ -122,13 +104,6 @@ std::shared_ptr<T>
 TLSHolder<T>::getOrCreateTLSData() const
 {
     QThread* curThread  = QThread::currentThread();
-
-    //This thread might be registered by a spawner thread, copy the TLS and attempt to find the TLS for this holder.
-    std::shared_ptr<T> ret = appPTR->getAppTLS()->copyTLSFromSpawnerThread<T>(this, curThread);
-
-    if (ret) {
-        return ret;
-    }
 
     //Attempt to find an object in the map. It will be there if we already called getOrCreateTLSData() for this thread
     //Note that if present, this call is extremely fast as we do not block other threads
@@ -156,102 +131,6 @@ TLSHolder<T>::getOrCreateTLSData() const
     assert(data.value);
 
     return data.value;
-}
-
-template <typename T>
-std::shared_ptr<T>
-AppTLS::copyTLSFromSpawnerThread(const TLSHolderBase* holder,
-                                 const QThread* curThread)
-{
-    //3 cases where this function returns NULL:
-    // 1) No spawner thread registered
-    // 2) T is not a ParallelRenderArgs (see comments above copyAndReturnNewTLS explicit template instantiation
-    // 3) The spawner thread did not have TLS but was marked in the spawn map...
-    // Either way: return a new object
-
-
-    // first pass with a read lock to exit early without taking the write lock
-    {
-        std::shared_lock<std::shared_mutex> k(_spawnsMutex);
-        const ThreadSpawnMap& spawnsCRef = _spawns; // take a const ref, since it's a read lock
-        ThreadSpawnMap::const_iterator foundSpawned = spawnsCRef.find(uintptr_t(curThread));
-        if ( foundSpawned == spawnsCRef.end() ) {
-            //This is not a spawned thread and it did not have TLS already
-            return std::shared_ptr<T>();
-        }
-    }
-    const QThread* foundThread = 0;
-    // Find first under a read lock to enable better concurrency
-    {
-        std::shared_lock<std::shared_mutex> k(_spawnsMutex);
-        ThreadSpawnMap::iterator foundSpawned = _spawns.find(uintptr_t(curThread));
-        if ( foundSpawned == _spawns.end() ) {
-            //This is not a spawned thread and it did not have TLS already
-            return std::shared_ptr<T>();
-        }
-        foundThread = foundSpawned->second;
-    }
-
-    if (foundThread) {
-        std::unique_lock<std::shared_mutex> k(_spawnsMutex);
-        ThreadSpawnMap::iterator foundSpawned = _spawns.find(uintptr_t(curThread));
-        if ( foundSpawned == _spawns.end() ) {
-            //This is not a spawned thread and it did not have TLS already
-            return std::shared_ptr<T>();
-        }
-        foundThread = foundSpawned->second;
-        //Erase the thread from the spawn map
-        _spawns.erase(foundSpawned);
-    }
-    {
-        // the holders are released after _objectMutex (see AppTLS::copyTLS())
-        std::vector<TLSHolderBaseConstPtr> holders;
-        std::unique_lock<std::shared_mutex> k(_objectMutex);
-        holders.reserve( _object->objects.size() );
-        for (TLSObjects::iterator it = _object->objects.begin(); it != _object->objects.end(); ++it) {
-            TLSHolderBaseConstPtr p = (*it).lock();
-            if (p) {
-                holders.push_back( std::move(p) );
-            }
-        }
-        std::shared_ptr<T> retval = copyTLSFromSpawnerThreadInternal<T>(holders, holder, curThread, foundThread);
-
-
-        return retval;
-    }
-} // AppTLS::copyTLSFromSpawnerThread
-
-template <typename T>
-std::shared_ptr<T>
-AppTLS::copyTLSFromSpawnerThreadInternal(const std::vector<TLSHolderBaseConstPtr>& holders,
-                                         const TLSHolderBase* holder,
-                                         const QThread* curThread,
-                                         const QThread* spawnerThread)
-{
-    //Private - should be locked
-    // _objectMutex must be locked for writing by the caller; holders are the live holders of _object->objects
-
-    std::shared_ptr<T> tls;
-
-    //This is a spawned thread and the first time we need the TLS for this thread, copy the whole TLS on all objects
-    for (const TLSHolderBaseConstPtr& p : holders) {
-        const TLSHolder<T>* foundHolder = 0;
-        if (p.get() == holder) {
-            //This is the object from which it has been required to create the TLS data, copy
-            //the TLS data from the spawner thread and mark it to 'tls'.
-            foundHolder = dynamic_cast<const TLSHolder<T>*>( p.get() );
-            if (foundHolder) {
-                tls = foundHolder->copyAndReturnNewTLS(spawnerThread, curThread);
-            }
-        }
-
-        if (!foundHolder) {
-            //Copy anyway
-            p->copyTLS(spawnerThread, curThread);
-        }
-    }
-
-    return tls;
 }
 
 NATRON_NAMESPACE_EXIT

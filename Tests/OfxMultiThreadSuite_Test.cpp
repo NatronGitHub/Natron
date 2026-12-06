@@ -54,6 +54,7 @@
 #include <ofxMultiThread.h>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/OfxHost.h"
 
 NATRON_NAMESPACE_USING
@@ -139,6 +140,27 @@ waitAtBarrier(unsigned int /*threadIndex*/,
             return;
         }
         std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+}
+
+// the thread functions of multiThread(), and those that ran outside an OpenGLParallelWork scope, whose renders could
+// use OpenGL (#1927)
+struct OpenGLCalls
+{
+    std::atomic<int> calls{0};
+    std::atomic<int> openGLAllowed{0};
+};
+
+void
+countOpenGLAllowed(unsigned int /*threadIndex*/,
+                   unsigned int /*threadMax*/,
+                   void* customArg)
+{
+    OpenGLCalls* calls = static_cast<OpenGLCalls*>(customArg);
+
+    ++calls->calls;
+    if ( !OpenGLParallelWork::isRunning() ) {
+        ++calls->openGLAllowed;
     }
 }
 }
@@ -314,4 +336,42 @@ TEST(OfxMultiThreadSuite, ThreadFunctionsRunAtTheSameTime)
     EXPECT_EQ(nCPUs, barrier.arrived);
     EXPECT_EQ(0u, barrier.timedOut) << "the thread functions did not all run at the same time (" << nCPUs << " launched, "
                                     << nPoolThreads << " threads in the pool)";
+}
+
+// Every thread function runs on the CPU (in an OpenGLParallelWork scope, #1927), on a thread of the pool, on the
+// calling thread and on a thread of its own: with the useThreadPool setting off, they all run on threads of their own,
+// which skipped the scope (they did not share the wrapper of the other ones).
+TEST(OfxMultiThreadSuite, ThreadFunctionsRunOnTheCPU)
+{
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+
+    ASSERT_TRUE(suite != 0);
+
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+    appPTR->setNThreadsPerEffect(2);
+    const bool useThreadPool = appPTR->getUseThreadPool();
+
+    unsigned int nCPUs = 0;
+    EXPECT_EQ( kOfxStatOK, suite->multiThreadNumCPUs(&nCPUs) );
+    OpenGLCalls pool;
+    OpenGLCalls ownThreads;
+    if (nCPUs == 2) {
+        appPTR->setUseThreadPool(true);
+        EXPECT_EQ( kOfxStatOK, suite->multiThread(countOpenGLAllowed, 2, &pool) );
+        appPTR->setUseThreadPool(false);
+        EXPECT_EQ( kOfxStatOK, suite->multiThread(countOpenGLAllowed, 2, &ownThreads) );
+    }
+
+    appPTR->setUseThreadPool(useThreadPool);
+    appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+
+    if (nCPUs != 2) {
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool has no free thread";
+    }
+    EXPECT_EQ(2, pool.calls);
+    EXPECT_EQ(0, pool.openGLAllowed) << "thread pool";
+    EXPECT_EQ(2, ownThreads.calls);
+    EXPECT_EQ(0, ownThreads.openGLAllowed) << "threads of their own";
 }

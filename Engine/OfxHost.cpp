@@ -93,7 +93,6 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include <ofxhParam.h>
 
 #include <tuttle/ofxReadWrite.h>
-#include <ofxhPluginCache.h>
 #include <ofxhParametricParam.h> //our version of parametric param suite support
 
 #include "Global/GlobalDefines.h"
@@ -119,7 +118,6 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/OfxMemory.h"
-#include "Engine/ParallelRenderArgs.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -1598,8 +1596,9 @@ private:
     QSemaphore* _semaphore;
 };
 
-// tlsCopied, if not null, is released once this spawned thread has copied the thread-local storage of the spawner
-// thread (at once, not when it first needs it): multiThread() waits for it before the spawner runs a thread function
+// A thread function, on spawnerThread (the last one, see multiThread()) or on another thread, which copies the
+// thread-local storage of spawnerThread at once (not when it first needs it) and cleans it up at the end. tlsCopied, if
+// not null, is released once that copy is made: multiThread() waits for it before the spawner runs a thread function
 // itself, which may change that storage (e.g. clipGetImage), else the copy would race with it (#2208).
 static OfxStatus
 threadFunctionWrapper(OfxThreadFunctionV1 func,
@@ -1619,16 +1618,9 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
     assert(threadIndex < threadMax);
     OfxHost::OfxHostDataTLSPtr tls = appPTR->getOFXHost()->getTLSData();
 
-    QThread* spawnedThread = QThread::currentThread();
-    if (spawnedThread != spawnerThread) {
-        if (tlsCopied) {
-            appPTR->getAppTLS()->copyTLS(spawnerThread, spawnedThread);
-        } else {
-            appPTR->getAppTLS()->softCopy(spawnerThread, spawnedThread);
-        }
-    }
+    const CopiedTLS_RAII copiedTLS(spawnerThread); // the copy may throw
     copied.release();
-    // pushed after the copy (which may throw), and popped below: nothing but the try block in between
+    // pushed after the copy, and popped below: nothing but the try block in between
     tls->threadIndexes.push_back( (int)threadIndex );
 
     OfxStatus ret = kOfxStatOK;
@@ -1649,10 +1641,6 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
 
     ///reset back the index otherwise it could mess up the indexes if the same thread is re-used
     tls->threadIndexes.pop_back();
-
-    if (spawnedThread != spawnerThread) {
-        appPTR->getAppTLS()->cleanupTLSForThread();
-    }
 
     return ret;
 }
@@ -1686,40 +1674,14 @@ public:
 
     void run() OVERRIDE
     {
-#ifdef DEBUG
-        boost_adaptbx::floating_point::exception_trapping trap(boost_adaptbx::floating_point::exception_trapping::division_by_zero |
-                                                               boost_adaptbx::floating_point::exception_trapping::invalid |
-                                                               boost_adaptbx::floating_point::exception_trapping::overflow);
-#endif
         // first: the thread was created (see started())
         _started = true;
-        // as in threadFunctionWrapper(): released in all cases
-        SemaphoreReleaser copied(_tlsCopied);
-       assert(_threadIndex < _threadMax);
-        OfxHost::OfxHostDataTLSPtr tls = appPTR->getOFXHost()->getTLSData();
-        tls->threadIndexes.push_back( (int)_threadIndex );
-
-        if (_tlsCopied) {
-            appPTR->getAppTLS()->copyTLS(_spawnerThread, this);
-        } else {
-            appPTR->getAppTLS()->softCopy(_spawnerThread, this);
-        }
-        copied.release();
-
         assert(*_stat == kOfxStatFailed);
         try {
-            SpawnedThreadEffect_RAII spawnedEffect(tls, _effect);
-            _func(_threadIndex, _threadMax, _customArg);
-            *_stat = kOfxStatOK;
-        } catch (const std::bad_alloc & ba) {
-            *_stat = kOfxStatErrMemory;
+            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _customArg, _tlsCopied);
         } catch (...) {
+            *_stat = kOfxStatErrMemory; // the wrapper catches the exceptions of func: the copy of the storage failed
         }
-
-        ///reset back the index otherwise it could mess up the indexes if the same thread is re-used
-        tls->threadIndexes.pop_back();
-
-        appPTR->getAppTLS()->cleanupTLSForThread();
     }
 
 private:
@@ -1835,6 +1797,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     // the effect whose action called multiThread(), for the thread functions (see SpawnedThreadEffect_RAII)
     OfxImageEffectInstance* const effect = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
     bool useThreadPool = appPTR->getUseThreadPool();
+    std::vector<OfxStatus> status(nThreads, kOfxStatFailed); // the return status of each thread function
 
     if (useThreadPool) {
         // The thread functions run at the same time: they may wait for each other (e.g. at a barrier). The last one
@@ -1845,7 +1808,6 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         // another one returns.
         assert(nThreads >= 2);
         const unsigned int last = nThreads - 1;
-        std::vector<OfxStatus> status(nThreads, kOfxStatFailed); // the return status of each thread function
         QSemaphore poolFunctionsDone; // released by each thread function run by the pool
         QSemaphore tlsCopied; // released by each launched thread once it copied the storage of this thread
         int poolFunctions = 0;
@@ -1877,10 +1839,9 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
                     }
                 }
             }
-            // This thread runs the last one once the launched threads have copied its thread-local storage, which the
-            // thread function may change (e.g. clipGetImage): copied lazily, at their first use, that would race
-            // with it. (Spawned and spawner are the same thread here: the wrapper neither copies nor cleans up its
-            // storage.)
+            // This thread runs the last one once the launched threads have copied its thread-local storage
+            // (threadFunctionWrapper()), which the thread function may change (e.g. clipGetImage) (#2208). (Spawned and
+            // spawner are the same thread here: the wrapper neither copies nor cleans up its storage.)
             tlsCopied.acquire( poolFunctions + (int)threads.size() );
             status[last] = threadFunctionWrapper(func, last, nThreads, spawnerThread, effect, customArg);
         } catch (...) {
@@ -1898,59 +1859,35 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         if (launchStatus != kOfxStatOK) {
             return launchStatus;
         }
-
-        for (std::vector<OfxStatus>::const_iterator it = status.begin(); it != status.end(); ++it) {
-            OfxStatus stat = *it;
-            if (stat != kOfxStatOK) {
-                return stat;
-            }
-        }
     } else {
-        QVector<OfxStatus> status(nThreads); // vector for the return status of each thread
-        status.fill(kOfxStatFailed); // by default, a thread fails
-        {
-            // at most maxConcurrentThread should be running at the same time
-            QVector<OfxThread*> threads(nThreads);
+        // one new thread per thread function, all at the same time (nThreads <= maxConcurrentThread, see above)
+        std::vector<std::unique_ptr<OfxThread> > threads;
+        try {
+            // all created before any starts: if one can't be, none runs
+            threads.reserve(nThreads);
             for (unsigned int i = 0; i < nThreads; ++i) {
-                threads[i] = new OfxThread(func, i, nThreads, spawnerThread, effect, customArg, &status[i]);
+                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, customArg, &status[i]) );
             }
-            unsigned int i = 0; // index of next thread to launch
-            unsigned int running = 0; // number of running threads
-            unsigned int j = 0; // index of first running thread. all threads before this one are finished running
-            while (j < nThreads) {
-                // have no more than maxConcurrentThread threads launched at the same time
-                int threadsStarted = 0;
-                while (i < nThreads && running < maxConcurrentThread) {
-                    threads[i]->start();
-                    ++i;
-                    ++running;
-                    ++threadsStarted;
-                }
-
-                ///We just started threadsStarted threads
-                appPTR->fetchAndAddNRunningThreads(threadsStarted);
-
-                // now we've got at most maxConcurrentThread running. wait for each thread and launch a new one
-                threads[j]->wait();
-                assert( !threads[j]->isRunning() );
-                assert( threads[j]->isFinished() );
-                delete threads[j];
-                ++j;
-                --running;
-
-                ///We just stopped 1 thread
-                appPTR->fetchAndAddNRunningThreads(-1);
-            }
-            assert(running == 0);
+        } catch (const std::bad_alloc &) {
+            return kOfxStatErrMemory;
         }
-        // check the return status of each thread, return the first error found
-        for (QVector<OfxStatus>::const_iterator it = status.begin(); it != status.end(); ++it) {
-            OfxStatus stat = *it;
-            if (stat != kOfxStatOK) {
-                return stat;
-            }
+        for (const std::unique_ptr<OfxThread>& thread : threads) {
+            thread->start();
         }
+        appPTR->fetchAndAddNRunningThreads( (int)nThreads );
+        // a thread that the system could not create returns at once, and its status stays kOfxStatFailed
+        for (const std::unique_ptr<OfxThread>& thread : threads) {
+            thread->wait();
+        }
+        appPTR->fetchAndAddNRunningThreads( -(int)nThreads );
     } // useThreadPool
+
+    // the first error, if any
+    for (std::vector<OfxStatus>::const_iterator it = status.begin(); it != status.end(); ++it) {
+        if (*it != kOfxStatOK) {
+            return *it;
+        }
+    }
 
     return kOfxStatOK;
 } // multiThread
