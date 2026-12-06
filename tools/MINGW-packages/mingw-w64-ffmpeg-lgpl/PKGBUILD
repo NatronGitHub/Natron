@@ -4,7 +4,7 @@
 # FFmpeg for openfx-io in COMMERCIAL builds, LGPL-2.1-or-later (#1302): MSYS2 has
 # no LGPL FFmpeg (its ffmpeg is GPLv3). The same version and configuration as
 # natron_ffmpeg-gpl2 without --enable-gpl and the GPL libraries (x264, x265,
-# Xvid, vid.stab), and as Natron's macOS COMMERCIAL build
+# Xvid), and as Natron's macOS COMMERCIAL build
 # (tools/MacPorts/multimedia/ffmpeg, subport ffmpeg-lgpl). No --enable-version3
 # and no --enable-nonfree either. H.264 can still be encoded with openh264
 # (BSD-2-Clause). Installed in the private prefix ${MINGW_PREFIX}/ffmpeg-lgpl,
@@ -14,7 +14,7 @@ _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-lgpl"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-lgpl"
 pkgver=9.0.2
-pkgrel=2
+pkgrel=3
 pkgdesc="Complete solution to record, convert and stream audio and video, LGPL build for Natron (COMMERCIAL builds) (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -24,7 +24,6 @@ options=('staticlibs' 'strip')
 depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-bzip2"
          "${MINGW_PACKAGE_PREFIX}-dav1d"
-         "${MINGW_PACKAGE_PREFIX}-harfbuzz"
          "${MINGW_PACKAGE_PREFIX}-lame"
          "${MINGW_PACKAGE_PREFIX}-lcms2"
          "${MINGW_PACKAGE_PREFIX}-libmodplug"
@@ -39,7 +38,6 @@ depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-opus"
          "${MINGW_PACKAGE_PREFIX}-snappy"
          "${MINGW_PACKAGE_PREFIX}-speex"
-         "${MINGW_PACKAGE_PREFIX}-svt-av1"
          "${MINGW_PACKAGE_PREFIX}-xz"
          "${MINGW_PACKAGE_PREFIX}-zlib")
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
@@ -73,6 +71,9 @@ build() {
   mkdir -p "${srcdir}/build-${MINGW_CHOST}"
   cd "${srcdir}/build-${MINGW_CHOST}"
 
+  # The same options as Natron's macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Linux
+  # (tools/jenkins/include/scripts/pkg/ffmpeg.sh) FFmpeg, apart from the threads and the hardware
+  # codecs: --disable-autodetect, so that only these libraries are used. Keep the three in step.
   ../${_realname}-${pkgver}/configure \
     --prefix=${MINGW_PREFIX}/ffmpeg-lgpl \
     --target-os=mingw32 \
@@ -86,31 +87,37 @@ build() {
     --enable-static \
     --enable-pic \
     --enable-runtime-cpudetect \
+    --disable-autodetect \
+    --enable-w32threads \
+    --enable-dxva2 \
+    --enable-d3d11va \
     --enable-avfilter \
     --enable-swscale \
     --enable-swresample \
-    --enable-dxva2 \
-    --enable-d3d11va \
+    --enable-zlib \
+    --enable-bzlib \
+    --enable-lzma \
     --enable-lcms2 \
     --enable-libaom \
     --enable-libdav1d \
-    --enable-libharfbuzz \
-    --enable-libmodplug \
-    --enable-libmp3lame \
+    --enable-libvpx \
     --enable-libopenh264 \
     --enable-libopenjpeg \
-    --enable-libopus \
-    --enable-librsvg \
-    --enable-libsnappy \
-    --enable-libsoxr \
-    --enable-libspeex \
-    --enable-libsvtav1 \
     --enable-libtheora \
-    --enable-libvorbis \
-    --enable-libvpx \
+    --enable-libsnappy \
     --enable-libwebp \
-    --enable-lzma \
-    --enable-zlib \
+    --enable-librsvg \
+    --enable-libmp3lame \
+    --enable-libopus \
+    --enable-libvorbis \
+    --enable-libspeex \
+    --enable-libsoxr \
+    --enable-libmodplug \
+    --disable-iconv \
+    --disable-libvmaf \
+    --disable-libplacebo \
+    --disable-opencl \
+    --disable-vulkan \
     --disable-libass \
     --disable-libbluray \
     --disable-gnutls \
@@ -119,12 +126,7 @@ build() {
     --disable-libfreetype \
     --disable-libfribidi \
     --disable-sdl2 \
-    --disable-iconv \
     --disable-libzimg \
-    --disable-libvmaf \
-    --disable-libplacebo \
-    --disable-opencl \
-    --disable-vulkan \
     --logfile=config.log
 
   make

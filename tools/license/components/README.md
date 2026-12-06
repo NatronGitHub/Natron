@@ -56,11 +56,11 @@ Natron binaries include components from the following libraries:
 * Snappy (3-clause BSD) https://github.com/google/snappy (used by openfx-io via FFmpeg)
 * libaom (2-clause BSD, with the Alliance for Open Media Patent License 1.0) https://aomedia.googlesource.com/aom/ (used by openfx-io via FFmpeg and libheif)
 * dav1d (2-clause BSD) https://code.videolan.org/videolan/dav1d (used by openfx-io via FFmpeg and libheif)
-* SVT-AV1 (3-clause Clear BSD, with the Alliance for Open Media Patent License 1.0) https://gitlab.com/AOMediaCodec/SVT-AV1 (used by openfx-io via FFmpeg and libheif)
+* SVT-AV1 (3-clause Clear BSD, with the Alliance for Open Media Patent License 1.0) https://gitlab.com/AOMediaCodec/SVT-AV1 (used by openfx-io via libheif, macOS and Windows binaries)
 * rav1e (2-clause BSD, with the Alliance for Open Media Patent License 1.0) https://github.com/xiph/rav1e (used by openfx-io via libheif, Windows binaries)
 * libvpx (3-clause BSD, with a patent grant) https://chromium.googlesource.com/webm/libvpx (used by openfx-io via FFmpeg)
 * Xvid (GPL 2.0 or later) https://www.xvid.com (used by openfx-io via FFmpeg)
-* vid.stab (GPL 2.0 or later; its versions after 1.1.2 are LGPL 2.1 or later) https://github.com/georgmartius/vid.stab (used by openfx-io via FFmpeg)
+* vid.stab (GPL 2.0 or later; its versions after 1.1.2 are LGPL 2.1 or later) https://github.com/georgmartius/vid.stab (used by openfx-io via FFmpeg in the packages built from an older SDK)
 * libsoxr (LGPL 2.1 or later) https://sourceforge.net/projects/soxr/ (used by openfx-io via FFmpeg)
 
 ### Image formats
