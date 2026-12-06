@@ -32,17 +32,6 @@ DARK = srgb8(0.1)
 BRIGHT = srgb8(0.9)
 
 
-def items():
-    """The items of the base layer, as BezierCurve or StrokeItem objects (getChildren() gives ItemBase objects)."""
-    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
-
-
-def red_at(px, py):
-    app.getViewer("Viewer1").redraw()
-    wait_idle()
-    return NatronGuiTest.getDisplayedPixel("Viewer1", px, py)[0]
-
-
 def effect_tool():
     """The tool of the effect tool button of the viewer toolbar (its current action), if that button is down."""
     QtWidgets = qt_modules()[2]
@@ -53,8 +42,8 @@ def effect_tool():
     return None
 
 
-check_close(red_at(cx - 10, cy), DARK, 3, "the dark side before painting")
-check_close(red_at(cx + 10, cy), BRIGHT, 3, "the bright side before painting")
+check_close(displayed_red(cx - 10, cy), DARK, 3, "the dark side before painting")
+check_close(displayed_red(cx + 10, cy), BRIGHT, 3, "the bright side before painting")
 
 for _ in range(4):
     if effect_tool() == "Smear Tool":
@@ -68,11 +57,11 @@ print("brush size %g" % size)
 # a horizontal smear from 4 brush sizes left of the edge to 4 right of it
 NatronGuiTest.drag("Viewer1", cx - 4 * size, cy, cx + 4 * size, cy, steps=40)
 wait_idle()
-smears = [i for i in items() if i.getScriptName().startswith("Smear")]
-check(len(smears) == 1, "a Smear drag made %r" % [i.getScriptName() for i in items()])
-smeared = red_at(cx + size / 4., cy)
+smears = [i for i in roto_items(context) if i.getScriptName().startswith("Smear")]
+check(len(smears) == 1, "a Smear drag made %r" % [i.getScriptName() for i in roto_items(context)])
+smeared = displayed_red(cx + size / 4., cy)
 print("displayed right of the edge, on the stroke: %d (dark %d, bright %d)" % (smeared, DARK, BRIGHT))
 check(smeared < BRIGHT - 20, "the smear did not drag the dark colour: %d right of the edge" % smeared)
-check_close(red_at(cx - size, cy), DARK, 3, "the dark side, on the stroke")
-check_close(red_at(cx + 6 * size, cy), BRIGHT, 3, "the bright side, past the end of the stroke")
-check_close(red_at(cx + size / 4., cy + 2 * size), BRIGHT, 3, "the bright side, away from the stroke")
+check_close(displayed_red(cx - size, cy), DARK, 3, "the dark side, on the stroke")
+check_close(displayed_red(cx + 6 * size, cy), BRIGHT, 3, "the bright side, past the end of the stroke")
+check_close(displayed_red(cx + size / 4., cy + 2 * size), BRIGHT, 3, "the bright side, away from the stroke")

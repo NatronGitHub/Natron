@@ -32,13 +32,6 @@ def contains_node(rect, node):
     return rect.contains(QtCore.QRectF(x, y, w, h))
 
 
-def dot(name, x, y):
-    n = app.createNode(DOT)
-    n.setScriptName(name)
-    n.setPosition(x, y)
-    return n
-
-
 # Ctrl+G groups the selected nodes, Ctrl+Alt+G expands the selected group; undo/redo of both
 a = dot("A", 0, 0)
 b = dot("B", 0, 150)

@@ -8,11 +8,6 @@ from natrontest import *
 require_plugin(GENERATOR)
 
 
-def input_name(node, i):
-    inp = node.getInput(i)
-    return None if inp is None else inp.getScriptName()
-
-
 def new_nodes(known):
     names = set(n.getScriptName() for n in known)
     return [n for n in app.getChildren() if n.getScriptName() not in names]

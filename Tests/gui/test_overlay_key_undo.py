@@ -38,11 +38,6 @@ def press(key):
     wait_idle()
 
 
-def undo():
-    NatronGuiTest.sendKey("Viewer1", "Ctrl+Z")
-    wait_idle()
-
-
 check(values() == (0.0, 0.0), "initial x, y: %r" % (values(),))
 
 # x then y, then y then x: one undo step per key press in both orders
@@ -51,12 +46,12 @@ for keys, after_first in (("ET", (1.0, 0.0)), ("TE", (0.0, 1.0))):
         press(key)
     print("after %s: %r" % (" then ".join(keys), values()))
     check(values() == (1.0, 1.0), "after %s, x, y are %r instead of (1, 1)" % (" then ".join(keys), values()))
-    undo()
+    undo("Viewer1")
     print("after one undo: %r" % (values(),))
     check(values() == after_first,
           "after %s and one undo, x, y are %r instead of %r: the two edits were one undo step"
           % (" then ".join(keys), values(), after_first))
-    undo()
+    undo("Viewer1")
     print("after two undos: %r" % (values(),))
     check(values() == (0.0, 0.0), "after %s and two undos, x, y are %r instead of (0, 0)" % (" then ".join(keys), values()))
 
@@ -65,7 +60,7 @@ press("E")
 press("E")
 print("after E then E: %r" % (values(),))
 check(values() == (2.0, 0.0), "after E then E, x, y are %r instead of (2, 0)" % (values(),))
-undo()
+undo("Viewer1")
 print("after one undo: %r" % (values(),))
 check(values() == (0.0, 0.0),
       "after E then E and one undo, x, y are %r instead of (0, 0): the two edits of x were two undo steps"

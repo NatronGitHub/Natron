@@ -20,14 +20,8 @@ cx, cy = rod_center(const)
 TOL = 3
 
 
-def red_at(px, py):
-    v.redraw()
-    wait_idle()
-    return NatronGuiTest.getDisplayedPixel("Viewer1", px, py)[0]
-
-
 def check_red(px, py, expected, what):
-    got = red_at(px, py)
+    got = displayed_red(px, py)
     print("%s: displayed red %d at (%g, %g), expected %d" % (what, got, px, py, expected))
     check_close(got, expected, TOL, what)
 

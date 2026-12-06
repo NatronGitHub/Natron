@@ -26,11 +26,6 @@ cx, cy = rod_center(gen)
 TOL = max(2.0, 2.5 / app.getViewer("Viewer1").getZoom())
 
 
-def items():
-    """The items of the base layer, as BezierCurve or StrokeItem objects (getChildren() gives ItemBase objects)."""
-    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
-
-
 def click_at(px, py, modifiers=""):
     NatronGuiTest.penEvent("Viewer1", "move", px, py, "none", modifiers)
     NatronGuiTest.penEvent("Viewer1", "press", px, py, "left", modifiers)
@@ -73,8 +68,8 @@ print("alpha displayed without shape: %d" % outside)
 SQUARE = [(cx - 100, cy - 100), (cx + 100, cy - 100), (cx + 100, cy + 100), (cx - 100, cy + 100)]
 for p in SQUARE:
     click_at(*p)
-check(len(items()) == 1, "4 clicks with the Bezier tool made %d items" % len(items()))
-curve = items()[0]
+check(len(roto_items(context)) == 1, "4 clicks with the Bezier tool made %d items" % len(roto_items(context)))
+curve = roto_items(context)[0]
 # each point is an undo step
 undo("Viewer1")
 check_points(points(curve), SQUARE[:3], "undo of the 4th point")
@@ -91,12 +86,13 @@ check(alpha_at(cx + 300, cy) == outside, "outside the shape: %d, without shape: 
 
 # undo the close: the shape is open again (and not rendered); redo closes it
 undo("Viewer1")
-check(len(items()) == 1 and not items()[0].isCurveFinished(),
-      "undo of the close: %r" % [i.isCurveFinished() for i in items()])
+check(len(roto_items(context)) == 1 and not roto_items(context)[0].isCurveFinished(),
+      "undo of the close: %r" % [i.isCurveFinished() for i in roto_items(context)])
 check(alpha_at(cx, cy) == outside, "the open shape is still rendered after the undo of the close")
 redo("Viewer1")
-check(len(items()) == 1 and items()[0].isCurveFinished(), "redo of the close did not close the shape")
-curve = items()[0]
+shapes = roto_items(context)
+check(len(shapes) == 1 and shapes[0].isCurveFinished(), "redo of the close did not close the shape")
+curve = roto_items(context)[0]
 check(alpha_at(cx, cy) == 255, "the shape is not rendered after redo")
 
 # after closing, the tool is the selection tool: click the second point to select it, then drag it
@@ -116,13 +112,13 @@ check_points(points(curve), moved, "after redo of the drag")
 NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
 NatronGuiTest.sendKey("Viewer1", "Backspace")
 wait_idle()
-check(len(items()) == 0, "Ctrl+A, Backspace left %d items" % len(items()))
+check(len(roto_items(context)) == 0, "Ctrl+A, Backspace left %d items" % len(roto_items(context)))
 check(alpha_at(cx, cy) == outside, "the deleted shape is still rendered")
 undo("Viewer1")
-check(len(items()) == 1, "undo of the deletion: %d items" % len(items()))
+check(len(roto_items(context)) == 1, "undo of the deletion: %d items" % len(roto_items(context)))
 check(alpha_at(cx, cy) == 255, "the shape is not rendered after the undo of its deletion")
 redo("Viewer1")
-check(len(items()) == 0, "redo of the deletion: %d items" % len(items()))
+check(len(roto_items(context)) == 0, "redo of the deletion: %d items" % len(roto_items(context)))
 
 # V: the shape tools (Bezier, then Ellipse, then Rectangle); a drag draws the shape
 NatronGuiTest.sendKey("Viewer1", "V")
@@ -130,8 +126,8 @@ NatronGuiTest.sendKey("Viewer1", "V")
 wait_idle()
 NatronGuiTest.drag("Viewer1", cx - 100, cy - 50, cx + 100, cy + 50, steps=6)
 wait_idle()
-check(len(items()) == 1, "a drag with the Ellipse tool made %d items" % len(items()))
-ellipse = items()[0]
+check(len(roto_items(context)) == 1, "a drag with the Ellipse tool made %d items" % len(roto_items(context)))
+ellipse = roto_items(context)[0]
 check(ellipse.isCurveFinished(), "the ellipse is not closed")
 check(ellipse.getNumControlPoints() == 4, "the ellipse has %d control points" % ellipse.getNumControlPoints())
 xs = [p[0] for p in points(ellipse)]
@@ -143,17 +139,17 @@ check_close(min(ys), cy - 50, TOL, "the ellipse's bottom")
 check_close(max(ys), cy + 50, TOL, "the ellipse's top")
 check(alpha_at(cx, cy) == 255, "the inside of the ellipse is not opaque")
 undo("Viewer1")
-check(len(items()) == 0, "undo of the ellipse: %d items" % len(items()))
+check(len(roto_items(context)) == 0, "undo of the ellipse: %d items" % len(roto_items(context)))
 check(alpha_at(cx, cy) == outside, "the ellipse is still rendered after its undo")
 redo("Viewer1")
-check(len(items()) == 1, "redo of the ellipse: %d items" % len(items()))
-check_points(points(items()[0]), points(ellipse), "the ellipse after redo")
+check(len(roto_items(context)) == 1, "redo of the ellipse: %d items" % len(roto_items(context)))
+check_points(points(roto_items(context)[0]), points(ellipse), "the ellipse after redo")
 check(alpha_at(cx, cy) == 255, "the ellipse is not rendered after its redo")
 # delete it, for the rectangle
 NatronGuiTest.sendKey("Viewer1", "Ctrl+A")
 NatronGuiTest.sendKey("Viewer1", "Backspace")
 wait_idle()
-check(len(items()) == 0, "the ellipse was not deleted: %d items" % len(items()))
+check(len(roto_items(context)) == 0, "the ellipse was not deleted: %d items" % len(roto_items(context)))
 
 # V selects the last shape tool (the Ellipse), and V again the next one, the Rectangle
 NatronGuiTest.sendKey("Viewer1", "V")
@@ -161,8 +157,8 @@ NatronGuiTest.sendKey("Viewer1", "V")
 wait_idle()
 NatronGuiTest.drag("Viewer1", cx - 80, cy - 60, cx + 80, cy + 60, steps=6)
 wait_idle()
-check(len(items()) == 1, "a drag with the Rectangle tool made %d items" % len(items()))
-rect = items()[0]
+check(len(roto_items(context)) == 1, "a drag with the Rectangle tool made %d items" % len(roto_items(context)))
+rect = roto_items(context)[0]
 print("rectangle points: %r" % (points(rect),))
 check(rect.getNumControlPoints() == 4,
       "the rectangle has %d control points" % rect.getNumControlPoints())
@@ -173,6 +169,6 @@ for got, exp in zip(corners, expected):
     check_close(got[1], exp[1], TOL, "a rectangle corner y")
 check(alpha_at(cx, cy) == 255, "the inside of the rectangle is not opaque")
 undo("Viewer1")
-check(len(items()) == 0, "undo of the rectangle: %d items" % len(items()))
+check(len(roto_items(context)) == 0, "undo of the rectangle: %d items" % len(roto_items(context)))
 redo("Viewer1")
-check(len(items()) == 1, "redo of the rectangle: %d items" % len(items()))
+check(len(roto_items(context)) == 1, "redo of the rectangle: %d items" % len(roto_items(context)))

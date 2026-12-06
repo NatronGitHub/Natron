@@ -331,7 +331,9 @@ invalidate the wrappers of its children, which then raise "Internal C++ object a
 ``param_widgets()`` the fields of a parameter in the open settings panels, ``set_field()`` types in a field
 and presses *Return*, ``context_menu()`` chooses an item of the right-click menu of a widget,
 ``click_page()`` shows a page of a settings panel, and ``undo()`` and ``redo()`` press the shortcuts of
-*Edit > Undo* and *Edit > Redo* in a panel or in the node graph.
+*Edit > Undo* and *Edit > Redo* in a panel or in the node graph. ``dot()`` creates a named Dot,
+``input_name()`` gives the node connected to an input, ``roto_items()`` the items of a Roto context, and
+``displayed_red()`` the red value that a viewer displays at a point.
 
 The functional tests of the main panels:
 
