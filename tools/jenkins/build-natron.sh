@@ -291,7 +291,6 @@ if [ "$PKGOS" = "OSX" ]; then
     cp -a "$CMAKE_APP_CONTENTS/Resources/." "$RES_DIR/"
     cp -a "$CMAKE_APP_CONTENTS/Plugins/PyPlugs" "$TMP_BINARIES_PATH/PyPlugs"
     cp "$CMAKE_APP_CONTENTS/Plugins/natron_convert_project.py" "$TMP_BINARIES_PATH/"
-    cp LICENSE.txt "$TMP_BINARIES_PATH/docs/natron/"
     cp Gui/Resources/Images/splashscreen.* "$TMP_BINARIES_PATH/"
 else
     cp -a "$CMAKE_INSTALL_DIR/bin/." "$TMP_BINARIES_PATH/bin/"

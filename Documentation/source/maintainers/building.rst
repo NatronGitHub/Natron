@@ -194,14 +194,15 @@ installer script rebuilds the bundle from the executables, ``Info.plist`` and
   ``Resources/OpenColorIO-Configs``, ``Resources/pixmaps`` (Linux PNG or
   Windows ICO icons), ``Resources/stylesheets/mainstyle.qss``,
   ``Plugins/PyPlugs``, the ``natron_convert_project`` Python module in
-  ``Plugins/`` (always on the Python path) and ``docs/natron/LICENSE.txt``. On
-  macOS, the same inside ``Natron.app/Contents``: the executables in ``MacOS/``,
-  everything else in ``Resources/`` and ``Plugins/``. Installed binaries only get
-  relative RPATHs: ``$ORIGIN/../lib`` on Linux; ``@loader_path/../Frameworks``
-  and the PySide/Shiboken directories in the bundled Python framework on
-  macOS. The installer scripts still add the third-party libraries, Qt,
-  Python, the OpenFX plug-ins, and on macOS the DMG background
-  (``Gui/Resources/Images/splashscreen.*``).
+  ``Plugins/`` (always on the Python path), and the GPL 2.0 and GPL 3.0 texts
+  (``docs/natron/LICENSE.txt`` and ``LICENSE-GPL-3.0.txt``). On macOS, the same
+  inside ``Natron.app/Contents``: the executables in ``MacOS/``, everything
+  else, the two licence texts included, in ``Resources/`` and ``Plugins/``.
+  Installed binaries only get relative RPATHs: ``$ORIGIN/../lib`` on Linux;
+  ``@loader_path/../Frameworks`` and the PySide/Shiboken directories in the
+  bundled Python framework on macOS. The installer scripts still add the
+  third-party libraries, Qt, Python, the OpenFX plug-ins, and on macOS the DMG
+  background (``Gui/Resources/Images/splashscreen.*``).
 
 Each destination can be overridden: ``NATRON_INSTALL_BUNDLEDIR``,
 ``NATRON_INSTALL_BINDIR``, ``NATRON_INSTALL_RESOURCESDIR``,

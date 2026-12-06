@@ -23,7 +23,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
          "${MINGW_PACKAGE_PREFIX}-jasper")
 options=('staticlibs' 'strip')
 # LibRaw 0.19+ dropped the GPL demosaic packs: patch-libraw-0.22.3-gpl-demosaic-packs.diff restores them
-# (from https://github.com/devernay/LibRaw/commit/56970694). Only the GPL2 pack is built (no GPL3 in Natron).
+# (from https://github.com/devernay/LibRaw/commit/56970694). Only the GPL2 pack is built: the GPL3 (AMaZE) pack is left out for now.
 # The old LibRaw_force-openmp/obsolete-macros/wsock32 patches are no longer needed with 0.22.3.
 source=("https://www.libraw.org/data/${_realname}-${pkgver}.tar.gz"
         "https://www.libraw.org/data/${_realname}-demosaic-pack-GPL2-0.18.8.tar.gz"
