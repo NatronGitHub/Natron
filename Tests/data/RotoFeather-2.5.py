@@ -3,11 +3,10 @@
 # 0 and fall-off 1. Run it with the official Natron 2.5.0 release, from this directory, then save the project in the
 # text format:
 #   NatronRenderer --no-settings -t RotoFeather-2.5.py
-# The committed file was saved by RB-2.6 before the Fall-off curve parameter, in the text format, and then edited:
-# its header says 2.5.0 (version, git branch and commit) and its project paths are neutral. It has the selection that
-# 2.5.0 writes (2.5.0's Roto.createBezier() selects the new shape; RB-2.6's doesn't since #2389). The Project
-# and Roto serialization versions are those of 2.5.0, but the node and knob serializations are RB-2.6's, which 2.5.0
-# never wrote. Until a file that 2.5.0 writes replaces it, it tests the version rule, not the reading of 2.5.0 files.
+# The committed file is that save, by the official Natron 2.5.0 release (macOS, tags/v2.5.0, 53ee17e344), with only its
+# machine-specific project paths (OCIO and Project) replaced by neutral ones. It has the selection that 2.5.0 writes:
+# 2.5.0's Roto.createBezier() selects the new shape. 2.5.0's NatronRenderer crashes when it quits, after the save:
+# the file is complete, and the crash is harmless.
 import os
 a = app1
 roto = a.createNode('fr.inria.built-in.Roto')

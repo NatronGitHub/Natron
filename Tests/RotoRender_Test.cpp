@@ -1061,8 +1061,8 @@ TEST_F(RotoRenderTest, NewShapeHasLinearFallOffCurve)
 }
 
 // #2394: a project saved by Natron 2.5 (Tests/data/RotoFeather-2.5.ntp: the square with its feather points 50 px
-// outward) opens with the Natron 2.5 fall-off curve, and renders the ramp it was made with; the same project saved by
-// a development version of 2.6, before the fall-off curve existed, gets the default, Linear.
+// outward) opens with the Natron 2.5 fall-off curve, and renders the ramp it was made with; the same file with a 2.6
+// header (as a development version of 2.6 saved it, before the fall-off curve existed) gets the default, Linear.
 TEST_F(RotoRenderTest, ProjectWithoutFallOffCurve)
 {
     QTemporaryDir tmpDir;
