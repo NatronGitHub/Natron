@@ -4,15 +4,17 @@
 # FFmpeg for openfx-io, GPL-2.0-or-later: --enable-gpl without --enable-version3
 # (MSYS2's own ffmpeg is GPLv3). The same version and configuration as Natron's
 # macOS build (tools/MacPorts/multimedia/ffmpeg, variants +gpl2 +natronmini):
-# no ass, bluray, network TLS, fontconfig, freetype, fribidi, SDL2, iconv, zimg
-# or VMAF. Installed in the private prefix ${MINGW_PREFIX}/ffmpeg-gpl2, so that
+# no ass, bluray, network TLS, fontconfig, freetype, fribidi, SDL2, iconv, zimg,
+# VMAF or zvbi (its PDC and packet 8/30 decoders are GPL-2.0-only, which can't be
+# combined with the LGPL-3 libheif in openfx-io; openfx-io decodes no teletext).
+# Installed in the private prefix ${MINGW_PREFIX}/ffmpeg-gpl2, so that
 # it doesn't clash with MSYS2's ffmpeg.
 
 _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-gpl2"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2"
 pkgver=9.0.2
-pkgrel=2
+pkgrel=3
 pkgdesc="Complete solution to record, convert and stream audio and video, GPLv2 build for Natron (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -43,8 +45,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-x265"
          "${MINGW_PACKAGE_PREFIX}-xvidcore"
          "${MINGW_PACKAGE_PREFIX}-xz"
-         "${MINGW_PACKAGE_PREFIX}-zlib"
-         "${MINGW_PACKAGE_PREFIX}-zvbi")
+         "${MINGW_PACKAGE_PREFIX}-zlib")
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkgconf"
              "${MINGW_PACKAGE_PREFIX}-nasm")
@@ -117,7 +118,6 @@ build() {
     --enable-libx264 \
     --enable-libx265 \
     --enable-libxvid \
-    --enable-libzvbi \
     --enable-lzma \
     --enable-zlib \
     --disable-libass \

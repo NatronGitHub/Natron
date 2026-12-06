@@ -61,7 +61,6 @@ Natron binaries include components from the following libraries:
 * libvpx (3-clause BSD, with a patent grant) https://chromium.googlesource.com/webm/libvpx (used by openfx-io via FFmpeg)
 * Xvid (GPL 2.0 or later) https://www.xvid.com (used by openfx-io via FFmpeg)
 * vid.stab (GPL 2.0 or later; its versions after 1.1.2 are LGPL 2.1 or later) https://github.com/georgmartius/vid.stab (used by openfx-io via FFmpeg)
-* zvbi (GPL 2.0 or later; parts under the LGPL 2.0 or later, MIT and BSD licences) https://github.com/zapping-vbi/zvbi (used by openfx-io via FFmpeg)
 * libsoxr (LGPL 2.1 or later) https://sourceforge.net/projects/soxr/ (used by openfx-io via FFmpeg)
 
 ### Image formats

@@ -97,7 +97,6 @@
         <file alias="LICENSE-winpthreads.txt">../tools/license/components/LICENSE-winpthreads.txt</file>
         <file alias="LICENSE-zlib.txt">../tools/license/components/LICENSE-zlib.txt</file>
         <file alias="LICENSE-zstd.txt">../tools/license/components/LICENSE-zstd.txt</file>
-        <file alias="LICENSE-zvbi.txt">../tools/license/components/LICENSE-zvbi.txt</file>
         <file>Resources/Fonts/DroidSans-Bold.ttf</file>
         <file>Resources/Fonts/DroidSans.ttf</file>
         <file>Resources/Images/GroupingIcons/Set1/color_grouping_1.png</file>
