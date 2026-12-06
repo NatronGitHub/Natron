@@ -38,9 +38,14 @@
 #2013 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Value BayMax*
 #2013 */{outputA}/#*/Value BayMax*
 
+# The default of the layer menu (channels) of two nodes of the BayMax projects 21 and 22: the export writes the
+# option at the saved default index, a layer that the menu doesn't have yet when the .py loads
+#2538 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
+#2538 /Project/NodesCollection/{ZRemap_Normalize_Z}/{Invert1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
+
 # Kept by design (#2014 is closed, the Developers Guide says so: python-projects.rst): PyPlug instances
 # get the installed PyPlug's parameter definitions. (The defaults of plug-in parameters that the .ntp saved
-# are written since #2010.)
+# are written since #2010, the layer menus above aside.)
 #2014 /Project/NodesCollection/{Glow1}/* TestGlow*test.ntp
 #2014 /Project/NodesCollection/{LightWrap}/* BayMax*
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
