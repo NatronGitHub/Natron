@@ -277,7 +277,8 @@ public:
      * between beginUndoGroup() and endUndoGroup() are recorded, and become one undo step on the undo stack of
      * the node graph when the outermost group ends (see PythonUndoGroupCommand). Groups nest. In background
      * mode, nothing is recorded. endUndoGroup() returns false if no group is open. Only on the main thread:
-     * elsewhere they return false and the record functions do nothing.
+     * elsewhere they return false and the record functions do nothing. While an UndoGroupsSuspender lives, the
+     * groups stay open but record nothing.
      **/
     bool beginUndoGroup(const std::string& text); // false if not called from the main thread
     bool endUndoGroup();
@@ -291,8 +292,9 @@ public:
 
     /**
      * @brief Called by the Python API before it changes a knob, the inputs of a node, or after it creates a
-     * node, while an undo group is open (they do nothing otherwise). deleteNodeInUndoGroup() deactivates
-     * the node and returns true when a group records it; the caller destroys the node otherwise.
+     * node, while an undo group is open and not suspended (UndoGroupsSuspender; they do nothing otherwise).
+     * deleteNodeInUndoGroup() deactivates the node and returns true when a group records it; the caller destroys
+     * the node otherwise.
      **/
     void recordKnobForUndoGroup(const KnobIPtr& knob);
     // What the Python API changed in a knob (recordKnobSetByProjectScript()), as bits
@@ -309,6 +311,21 @@ public:
     void recordInputsForUndoGroup(const NodePtr& node);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);
+
+    /**
+     * @brief While an object of this class lives (on the main thread), the undo groups record nothing: the graph
+     * edits that the *Later() functions of the Python API (Effect.destroyLater(), ...) queued to the main thread are
+     * not those of the script that has a group open when they are made, and a queued deletion destroys the node, as
+     * outside a group (#2527).
+     **/
+    class UndoGroupsSuspender
+    {
+    public:
+        UndoGroupsSuspender();
+        ~UndoGroupsSuspender();
+        UndoGroupsSuspender(const UndoGroupsSuspender&) = delete;
+        UndoGroupsSuspender& operator=(const UndoGroupsSuspender&) = delete;
+    };
 
 protected:
 
