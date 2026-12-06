@@ -451,9 +451,9 @@ are the same in every workflow:
   (``workflow_dispatch``), never pull requests, tags or other branches;
 - only with Natron-Tests ``master`` (not a ``natron_tests_ref`` under test);
 - a package is published only if it was built and its Natron-Tests job
-  passed (Linux: on Rocky Linux 9 and on the latest Ubuntu; Windows: failures
-  that aren't known failures are only warnings, listed in ``-tests.txt``),
-  and always with its test results, so the results on the release are always
+  passed (Linux: on Rocky Linux 9 and on the latest Ubuntu; Windows: x86_64
+  and arm64): every test passed or is a known failure. A package is always
+  published with its test results, so the results on the release are always
   those of the package there. A run that fails leaves the previous assets;
 - all or nothing per workflow: a matrix job passes only if every
   architecture passed, so both Linux archives always match
@@ -569,9 +569,10 @@ on a fresh runner that never had MSYS2 (``windows-latest``, or
 the portable zip with Windows' own ``tar`` into a new folder
 (``C:\nt\<name>``) and
 runs ``runTests.sh`` with the runner's Git Bash against the unzipped
-``NatronRenderer.exe``. A known failure that passes (``UNEXPECTED PASS``) fails the
-job; other failures are only warnings, because the Windows known-failure
-list has not been validated on 2.6.
+``NatronRenderer.exe``. As on Linux, the job fails, and nothing is published,
+if a test fails that isn't a known failure, or if a known failure passes
+(``UNEXPECTED PASS``): ``.github/workflows/check_natron_tests.sh`` judges
+the results.
 
 macOS
 -----
