@@ -42,13 +42,13 @@ This directory contains various tools to help building and maintaining Natron.
 
 - **MINGW-packages**
 
-  Natron's own MSYS2 packages, built in the UCRT64 environment, for the plug-ins and the Windows installer: only what MSYS2 doesn't provide in the form Natron needs (FFmpeg built GPLv2 and LGPL, LibRaw with and without the GPL demosaic packs, OpenImageIO built against that LibRaw, LGPL builds of libheif and libtiff for COMMERCIAL builds, SeExpr, a static ImageMagick 7, OSMesa, patched FreeType and Qt 5 qtbase that replace MSYS2's, and the build-deps meta-packages). The Inno Setup script of the installer is in `jenkins/include/natron-setup`. See [MINGW-packages/README.md](MINGW-packages/README.md) for the list, and for how to rebuild and publish the package repository.
+  Natron's own MSYS2 packages, built in the UCRT64 environment, for the plug-ins and the Windows installer: only what MSYS2 doesn't provide in the form Natron needs (FFmpeg built GPL 2.0 or later and LGPL, LibRaw with and without the GPL demosaic packs, OpenImageIO built against that LibRaw, LGPL builds of libheif and libtiff for COMMERCIAL builds, SeExpr, a static ImageMagick 7, OSMesa, patched FreeType and Qt 5 qtbase that replace MSYS2's, and the build-deps meta-packages). The Inno Setup script of the installer is in `jenkins/include/natron-setup`. See [MINGW-packages/README.md](MINGW-packages/README.md) for the list, and for how to rebuild and publish the package repository.
 
   The `check.sh` script reports the packages whose upstream PKGBUILD changed, supposing that `../../../MINGW-packages` contains a clone of [msys2/MINGW-packages](https://github.com/msys2/MINGW-packages).
 
 - **license**
 
-  This directory contains license files for Natron and all its dependencies (including the plugins dependencies). The main Natron distribution is GPL2, so please make sure that no dependencies is GPL3. Natron could be distributed with another licence (LGPL or commercial), if the code owners allow it, but in this case GPL2 components can not be used (for example, only LGPL versions of ffmpeg and libraw may be used, and poppler can not be used).
+  This directory contains license files for Natron and all its dependencies (including the plugins dependencies). Natron and its plug-ins are licensed under the GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0, so they are distributed under the GPL 3.0 as a whole (for example libheif, OpenSSL 3, and GNU Readline on Linux); every bundled GPL component must allow the GPL 3.0 (GPL 2.0 or later, or GPL 3.0). Natron could be distributed with another licence (LGPL or commercial), if the code owners allow it: the COMMERCIAL builds leave out the GPL components (they use the LGPL versions of FFmpeg and LibRaw, and no poppler).
   
   These files are included by `Gui/GuiResources.qrc` in the Natron sources, and are available through the About window in Natron.
   

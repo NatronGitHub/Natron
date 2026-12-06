@@ -27,6 +27,11 @@
   #error NatronSource must be the portable tree (ISCC /DNatronSource=<tree>, see build-Windows-installer.sh)
 #endif
 #define Src NatronSource
+; The licence page: Natron's licence notice followed by the GPL 2.0 and the GPL 3.0 (ISCC
+; /DNatronLicense=<file>, written by build-Windows-installer.sh)
+#ifndef NatronLicense
+  #error NatronLicense must be the licence text of the licence page (ISCC /DNatronLicense=<file>, see build-Windows-installer.sh)
+#endif
 #define MyAppPublisher "The Natron developers"
 #define MyAppURL "https://natrongithub.github.io"
 #define MyAppURLSupport "https://github.com/NatronGitHub/Natron/issues"
@@ -53,7 +58,7 @@ DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 PrivilegesRequiredOverridesAllowed=dialog
 ChangesAssociations=yes
-LicenseFile=LICENSE.txt
+LicenseFile={#NatronLicense}
 OutputDir=output
 OutputBaseFilename=Setup
 SetupIconFile=natronIcon256_windows.ico

@@ -106,7 +106,8 @@ if(NATRON_INSTALL_LAYOUT STREQUAL "PORTABLE" AND APPLE)
     set(_bindir "Natron.app/Contents/MacOS")
     set(_resourcesdir "Natron.app/Contents/Resources")
     set(_pyplugsdir "Natron.app/Contents/Plugins/PyPlugs")
-    set(_docdir "")
+    # the licence texts ship inside the signed bundle, with the other resources
+    set(_docdir "Natron.app/Contents/Resources")
     # tools/jenkins/build-OSX-installer.sh runs Tests from Natron.app/Contents/MacOS (and removes
     # it before signing), and its relative rpaths only resolve from there.
     set(_testsdir "Natron.app/Contents/MacOS")
@@ -146,7 +147,7 @@ set(NATRON_INSTALL_BINDIR "${_bindir}" CACHE STRING "install directory of Natron
 set(NATRON_INSTALL_RESOURCESDIR "${_resourcesdir}" CACHE STRING "install directory of the resources (stylesheets, fonts, pixmaps); empty: none")
 set(NATRON_INSTALL_PYPLUGSDIR "${_pyplugsdir}" CACHE STRING "install directory of the bundled PyPlugs; empty: none")
 set(NATRON_INSTALL_OCIODIR "${_ociodir}" CACHE STRING "install directory of the OpenColorIO configs; empty: none (macOS: they are in Natron.app)")
-set(NATRON_INSTALL_DOCDIR "${_docdir}" CACHE STRING "install directory of LICENSE.txt; empty: none")
+set(NATRON_INSTALL_DOCDIR "${_docdir}" CACHE STRING "install directory of LICENSE.txt and LICENSE-GPL-3.0.txt; empty: none")
 set(NATRON_INSTALL_TESTSDIR "${_testsdir}" CACHE STRING "install directory of Tests (cmake --install <build> --component Tests)")
 # The defaults above depend on NATRON_INSTALL_LAYOUT: when it changes, reset the ones the user didn't set.
 if(DEFINED _NATRON_INSTALL_LAYOUT_USED AND NOT _NATRON_INSTALL_LAYOUT_USED STREQUAL NATRON_INSTALL_LAYOUT)

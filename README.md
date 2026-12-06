@@ -1,10 +1,10 @@
 # Natron
 
-[![GPL2 License](http://img.shields.io/:license-gpl2-blue.svg?)](https://github.com/NatronGitHub/Natron/blob/master/LICENSE.txt) [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v1.4%20adopted-ff69b4.svg)](CODE_OF_CONDUCT.md) [![CI](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml/badge.svg?branch=RB-2.6)](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml) [![Documentation Status](https://readthedocs.org/projects/natron/badge/?version=rb-2.6)](https://natron.readthedocs.io/en/rb-2.6/) [![Packaging status](https://repology.org/badge/tiny-repos/natron.svg)](https://repology.org/project/natron/badges) [![OpenHub](https://www.openhub.net/p/natron/widgets/project_thin_badge?format=gif&ref=Thin+badge)](https://www.openhub.net/p/Natron)
+[![License: GPL 2.0 or later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](https://github.com/NatronGitHub/Natron/blob/master/LICENSE.txt) [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v1.4%20adopted-ff69b4.svg)](CODE_OF_CONDUCT.md) [![CI](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml/badge.svg?branch=RB-2.6)](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml) [![Documentation Status](https://readthedocs.org/projects/natron/badge/?version=rb-2.6)](https://natron.readthedocs.io/en/rb-2.6/) [![Packaging status](https://repology.org/badge/tiny-repos/natron.svg)](https://repology.org/project/natron/badges) [![OpenHub](https://www.openhub.net/p/natron/widgets/project_thin_badge?format=gif&ref=Thin+badge)](https://www.openhub.net/p/Natron)
 
 ---
 
-Natron is a free, open-source (GPLv2 license) video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
+Natron is a free, open-source video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. Its source code is licensed under the GNU GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0, so they are distributed under the GPL 3.0 as a whole. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
 
 - Website: https://natrongithub.github.io
 - Source code: https://github.com/NatronGitHub/Natron

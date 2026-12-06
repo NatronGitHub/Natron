@@ -8,7 +8,7 @@
      <project_license>GPL-2.0-or-later</project_license>
      <description>
          <p>
-             Natron is a free open-source (GPLv2 license) video compositing software,
+             Natron is a free open-source (GPL 2.0 or later) video compositing software,
              similar in functionality to Adobe After Effects, Nuke by The Foundry, or Blackmagic Fusion.
          </p>
      </description>

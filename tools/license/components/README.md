@@ -11,9 +11,9 @@ Natron binaries include components from the following libraries:
 * GLAD (MIT) http://glad.dav1d.de/
 * GLFW (libpng/zlib license) http://www.glfw.org/
 * openfx (Modified BSD) https://github.com/ofxa/openfx
-* openfx-io (GPLv2) https://github.com/NatronGitHub/openfx-io
-* openfx-misc (GPLv2) https://github.com/NatronGitHub/openfx-misc
-* openfx-arena (GPLv2) https://github.com/NatronGitHub/openfx-arena
+* openfx-io (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-io
+* openfx-misc (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-misc
+* openfx-arena (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-arena
 * openfx-gmic (CeCILL-C, LGPL-like) https://github.com/NatronGitHub/openfx-gmic
 * Eigen 3 (MPL 2.0) https://libeigen.gitlab.io/
 * Ceres Solver (New BSD; two headers from Abseil under the Apache License 2.0) http://ceres-solver.org/

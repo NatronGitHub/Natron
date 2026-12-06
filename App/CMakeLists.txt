@@ -209,7 +209,8 @@ if(NATRON_INSTALL_PYPLUGSDIR)
     install(FILES ../tools/natron_convert_project.py DESTINATION "${_natron_pymodulesdir}")
 endif()
 if(NATRON_INSTALL_DOCDIR)
-    install(FILES ../LICENSE.txt DESTINATION "${NATRON_INSTALL_DOCDIR}")
+    # the source code is GPL 2.0 or later, the binary packages GPL 3.0 as a whole: both texts
+    install(FILES ../LICENSE.txt ../tools/license/components/LICENSE-GPL-3.0.txt DESTINATION "${NATRON_INSTALL_DOCDIR}")
 endif()
 
 if(NATRON_INSTALL_LAYOUT STREQUAL "FHS")
