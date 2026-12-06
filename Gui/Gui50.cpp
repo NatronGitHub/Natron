@@ -840,8 +840,10 @@ Gui::renderAllViewers(bool canAbort)
 {
     assert( QThread::currentThread() == qApp->thread() );
     for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
-        if ( (*it)->isVisible() ) {
-            (*it)->getInternalNode()->renderCurrentFrame(canAbort);
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        // no viewer node: it was destroyed (the project was closed at quit)
+        if ( viewer && (*it)->isVisible() ) {
+            viewer->renderCurrentFrame(canAbort);
         }
     }
 }
@@ -851,8 +853,10 @@ Gui::abortAllViewers()
 {
     assert( QThread::currentThread() == qApp->thread() );
     for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
-        if ( (*it)->isVisible() ) {
-            (*it)->getInternalNode()->getNode()->abortAnyProcessing_non_blocking();
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        // no viewer node: it was destroyed (the project was closed at quit)
+        if ( viewer && (*it)->isVisible() ) {
+            viewer->getNode()->abortAnyProcessing_non_blocking();
         }
     }
 }
