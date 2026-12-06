@@ -560,13 +560,15 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    user opts in, because they take the keyboard and mouse. The Linux job of ``.github/workflows/ci.yml``
    sets ``NATRON_TEST_INTERACTIVE=1``.
 
-.. function:: holdQuitAfterGuiClosing(seconds)
+.. function:: holdQuitAfterGuiClosing(seconds, afterProjectReset=False)
 
-   When Natron quits at the end of the test, process the events for *seconds* once the main window is closing,
-   before the project is closed. The timers of the panels (e.g. the one that a stop of the playback arms in the
-   viewer) then fire while the window is closing, as they may on a slow machine, where this window is longer:
-   ``test_exit_after_playback_stop`` uses it to check that Natron still exits cleanly. Outside a test, or with 0
-   (the default), the quit does not wait.
+   When Natron quits at the end of the test, process the events for *seconds* (at most 60) once the main window
+   is closing: before the project is closed, or, if *afterProjectReset* is ``True``, after it, once its nodes are
+   destroyed and right before Natron processes the remaining events. The quit itself takes a few milliseconds, and
+   a timer of a panel that was armed just before it (e.g. the one that a stop of the playback arms in the viewer)
+   can fire in it; the hold makes the timers fire there. ``test_exit_after_playback_stop`` and
+   ``test_exit_after_playback_stop_reset`` use it to check that Natron still exits cleanly. Outside a test, or with
+   0 (the default), the quit does not wait.
 
 .. function:: skip(reason)
 
