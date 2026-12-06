@@ -3014,6 +3014,28 @@ AppInstance::closeUndoGroups(const std::string& reason,
     }
 }
 
+// The UndoGroupsSuspender objects alive (main thread only)
+static int undoGroupsSuspended = 0;
+
+AppInstance::UndoGroupsSuspender::UndoGroupsSuspender()
+{
+    assert( isMainThread() );
+    ++undoGroupsSuspended;
+}
+
+AppInstance::UndoGroupsSuspender::~UndoGroupsSuspender()
+{
+    assert( isMainThread() );
+    --undoGroupsSuspended;
+}
+
+// The undo group that records the Python edits now, if any
+static PythonUndoGroupCommand*
+recordingUndoGroup(const std::shared_ptr<PythonUndoGroupCommand>& undoGroup)
+{
+    return ( undoGroup && isMainThread() && (undoGroupsSuspended == 0) ) ? undoGroup.get() : nullptr;
+}
+
 int
 AppInstance::getUndoGroupDepth() const
 {
@@ -3023,8 +3045,8 @@ AppInstance::getUndoGroupDepth() const
 void
 AppInstance::recordKnobForUndoGroup(const KnobIPtr& knob)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordKnob(knob);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordKnob(knob);
     }
 }
 
@@ -3041,16 +3063,16 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
 void
 AppInstance::recordInputsForUndoGroup(const NodePtr& node)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordInputs(node);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordInputs(node);
     }
 }
 
 void
 AppInstance::recordNodeCreatedForUndoGroup(const NodePtr& node)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordNodeCreated(node);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordNodeCreated(node);
     }
 }
 
@@ -3058,10 +3080,11 @@ bool
 AppInstance::deleteNodeInUndoGroup(const NodePtr& node,
                                    bool autoReconnect)
 {
-    if ( !_imp->undoGroup || !isMainThread() ) {
+    PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup);
+    if (!group) {
         return false;
     }
-    _imp->undoGroup->deleteNode(node, autoReconnect);
+    group->deleteNode(node, autoReconnect);
 
     return true;
 }

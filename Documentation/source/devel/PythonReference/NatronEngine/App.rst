@@ -915,8 +915,16 @@ inform the user of various information, warnings or errors.
     Not recorded: the changes that a plug-in makes by itself in reaction to an edit (e.g. a Read node's
     format after its file name changes), which happen again or not when the edit is undone or redone;
     the label, position and colour of the nodes (:meth:`Effect.setLabel()<NatronEngine.Effect.setLabel>`,
-    ``setPosition()``, ``setColor()``). A node deleted in a group keeps its script name taken, so a node
-    created afterwards with the same name gets another one, as after a deletion in the node graph.
+    ``setPosition()``, ``setColor()``); the edits that
+    :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>` and the other *Later()* functions of
+    :class:`Effect<NatronEngine.Effect>` queue to the main thread, and those of the callbacks that these
+    edits run (see :class:`Effect<NatronEngine.Effect>`). A *Later()* function that the script calls in its
+    group is queued, and so not recorded, when other queued edits wait or, for *destroyLater()*, while a
+    render callback of the node runs; the script cannot tell beforehand, so in a group it calls the
+    function that the *Later()* one stands for (:meth:`Effect.destroy()<NatronEngine.Effect.destroy>`,
+    :meth:`Effect.connectInput()<NatronEngine.Effect.connectInput>`...). A node deleted in a group keeps
+    its script name taken, so a node created afterwards with the same name gets another one, as after a
+    deletion in the node graph.
 
     A group that a script leaves open (a :meth:`beginUndoGroup()<NatronEngine.App.beginUndoGroup>`
     without :meth:`endUndoGroup()<NatronEngine.App.endUndoGroup>`) is ended, with a warning, when the

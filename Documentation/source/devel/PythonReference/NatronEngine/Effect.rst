@@ -137,9 +137,13 @@ callback that called them has returned. They raise :class:`RuntimeError` at once
 deleted meanwhile, prints its error (in the Script Editor in the GUI), and the next ones are still made; the edit of
 a node that was freed meanwhile, e.g. with its Group, or of a project that closes, is dropped. On the main thread
 outside a render callback, when no queued edit waits, each one is the function it queues: it makes the edit at once
-and raises its errors; otherwise it is queued after the others. If the main thread has an undo group open when it
-makes a queued edit (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), the edit is part of it, as with
-the function it queues.
+and raises its errors; otherwise it is queued after the others. A queued edit is never part of an undo group
+(:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), even one that the main thread has open when it makes
+the edit: a queued deletion destroys the node, as outside a group, and undoing the group does not undo the other
+queued edits, except on a node whose inputs the script also changed in the group: undo restores that node's inputs
+as they were before the group, which drops a queued connection to it (redo brings it back). Nor are the edits of
+the callbacks that a queued edit runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion), even in an
+undo group of their own: they make no undo step.
 
 .. versionchanged:: 2.6
    These functions raise :class:`RuntimeError` off the main thread. Before, they edited the graph on the calling
@@ -341,14 +345,14 @@ still render through the node until it is deleted, and a render that is already 
 ends: in a script, the frames left in the :func:`App.render()<NatronEngine.App.render>` whose callback scheduled
 the deletion still go through the node.
 
-The main thread deletes the node, as *destroy()* does, once it runs its events and both the callback that called
-*destroyLater()* and the render callbacks of the node have returned: the node is never deleted under them. In the GUI,
-that is almost at once. In NatronRenderer, the main thread runs its events only while a script waits in
-:func:`App.waitForRenders()<NatronEngine.App.waitForRenders>` (:func:`App.render()<NatronEngine.App.render>` blocks
-it): a deletion still pending when the script ends is not done, and the node is freed with the project when Natron
-quits, so a project saved before that still has the node. As with *destroy()*, the node is freed once its own renders
-have stopped (in the GUI, a Write node that is still rendering stops), and if the main thread has an undo group open
-when it deletes the node (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), the deletion is part of it.
+The main thread deletes the node, as *destroy()* does outside an undo group, once it runs its events and both the
+callback that called *destroyLater()* and the render callbacks of the node have returned: the node is never deleted
+under them. In the GUI, that is almost at once. In NatronRenderer, the main thread runs its events only while a
+script waits in :func:`App.waitForRenders()<NatronEngine.App.waitForRenders>`
+(:func:`App.render()<NatronEngine.App.render>` blocks it): a deletion still pending when the script ends is not done,
+and the node is freed with the project when Natron quits, so a project saved before that still has the node. As with
+*destroy()*, the node is freed once its own renders have stopped (in the GUI, a Write node that is still rendering
+stops).
 
 Until the node is deleted, it is still in the project and its functions work. Calling *destroyLater()* again, or
 *destroy()*, does nothing then. A node that was freed meanwhile, e.g. with its project, is not deleted again.
