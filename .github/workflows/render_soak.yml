@@ -81,11 +81,11 @@ jobs:
             exit 1
           fi
       - name: Checkout the soak scripts
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           path: soak
       - name: Checkout Natron-Tests
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           path: Natron-Tests
@@ -136,7 +136,7 @@ jobs:
 
       - name: Checkout the Natron to build (source)
         if: env.NATRON_BUILD == 'source'
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.NATRON_REF }}
           submodules: recursive
@@ -174,7 +174,7 @@ jobs:
 
       - name: Upload the soak logs
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: render soak ubuntu-24.04
           path: |
@@ -203,11 +203,11 @@ jobs:
         shell: bash
         run: git config --global core.autocrlf false
       - name: Checkout the soak scripts
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           path: soak
       - name: Checkout Natron-Tests
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           path: Natron-Tests
@@ -289,7 +289,7 @@ jobs:
 
       - name: Checkout the Natron to build (source)
         if: env.NATRON_BUILD == 'source'
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.NATRON_REF }}
           submodules: recursive
@@ -338,7 +338,7 @@ jobs:
 
       - name: Upload the soak logs
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: render soak windows-latest
           path: |

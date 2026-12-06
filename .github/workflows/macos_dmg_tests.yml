@@ -42,11 +42,11 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           ref: ${{ inputs.natron_tests_ref }}
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the DMG
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/dmg
@@ -106,7 +106,7 @@ jobs:
 
       - name: Upload the test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: ${{ inputs.results }}

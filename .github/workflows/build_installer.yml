@@ -96,7 +96,7 @@ jobs:
 
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -115,7 +115,7 @@ jobs:
 
       - name: Download the package repository of a "Build pacman repo" run
         if: inputs.pacman_repo_run_id != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: natron_package_repo${{ matrix.repo_suffix }}-${{ steps.repo.outputs.version }}
           run-id: ${{ inputs.pacman_repo_run_id }}
@@ -254,7 +254,7 @@ jobs:
 
       - name: Upload the comparison
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name:  compare-${{ steps.build.outputs.INSTALLER_NAME }}
           path:  ${{ github.workspace }}/compare
@@ -268,7 +268,7 @@ jobs:
       - name: Upload the portable zip
         # the zip itself (stored, not compressed again), which natron-tests unzips and tests: the
         # artifact is a zip that holds the portable zip
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name:  ${{ steps.build.outputs.INSTALLER_NAME }}
           path:  ${{ steps.build.outputs.INSTALLER_ZIP }}
@@ -277,7 +277,7 @@ jobs:
 
       - name: Upload the installer
         # <name>-Setup.exe, a download of its own (already compressed)
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name:  ${{ steps.build.outputs.INSTALLER_NAME }}-Setup
           path:  ${{ steps.build.outputs.SETUP_EXE }}
@@ -488,7 +488,7 @@ jobs:
 
     steps:
       - name: Download the portable zip
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           # the portable zip (not the -Setup, -tests or -unit_tests_failures artifacts)
           pattern: Natron-*-Windows-${{ matrix.arch }}
@@ -500,7 +500,7 @@ jobs:
         run: git config --global core.autocrlf false
 
       - name: Check out Natron-Tests
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           # the commit of the build key
@@ -579,7 +579,7 @@ jobs:
 
       - name: Check out Natron's headless tests
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: natron-src
           sparse-checkout: Tests/gui
@@ -598,7 +598,7 @@ jobs:
 
       - name: Upload test results
         if: ${{ !cancelled() && steps.natron_tests.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name:  ${{ env.NAME }}-tests
           path: |
@@ -609,7 +609,7 @@ jobs:
 
       - name: Upload test failures
         if: ${{ !cancelled() && steps.natron_tests.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name:  ${{ env.NAME }}-unit_tests_failures
           path:  results/${{ env.NAME }}-unit_tests_failures.zip
@@ -668,12 +668,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: .github/workflows/attach_to_prerelease.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           # the portable zips and the installers (win-installer's Natron-<version>-Windows-<arch> and
           # -Setup artifacts) and the test results (natron-tests' -tests and -unit_tests_failures
@@ -716,7 +716,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -725,7 +725,7 @@ jobs:
             .github/workflows/publish_weekly.sh
             tools/MINGW-packages/windows_pacman_repo_version.txt
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           # as the release job: the zips, the installers and the test results, not compare-*
           pattern: Natron-*-Windows-*

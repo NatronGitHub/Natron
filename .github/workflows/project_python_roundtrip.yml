@@ -65,19 +65,19 @@ jobs:
       if: matrix.os == 'Windows'
       run: git config --global core.autocrlf false
 
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
         path: Natron
 
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         repository: NatronGitHub/Natron-Tests
         ref: master
         path: Natron-Tests
         persist-credentials: false
 
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
 
@@ -139,7 +139,7 @@ jobs:
 
     # The zips of the BayMax and Spaceship assets: SourceForge is slow (about 30 minutes for both)
     # and sometimes flaky. They never change (Natron 2.3.12 examples).
-    - uses: actions/cache/restore@v4
+    - uses: actions/cache/restore@v6
       id: assets_cache
       with:
         path: assets
@@ -169,7 +169,7 @@ jobs:
         echo "complete=${complete}" >> "${GITHUB_OUTPUT}"
 
     # saved only with both zips, so that a failed download is tried again next time
-    - uses: actions/cache/save@v4
+    - uses: actions/cache/save@v6
       if: steps.assets_cache.outputs.cache-hit != 'true' && steps.assets.outputs.complete == 'true'
       with:
         path: assets
@@ -198,7 +198,7 @@ jobs:
         grep -E '^(\*\*\* [0-9]+ passed|  /|  not used|FAIL|SKIP|[0-9]+ allowlist)' ../results/roundtrip.log | sed -n '1,400p'
         exit ${status}
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: python-roundtrip-${{ matrix.os }}

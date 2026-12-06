@@ -110,7 +110,7 @@ jobs:
         run: |
           [ -n "${PATTERN//[[:space:]]}" ] || { echo "::error::weekly_release.yml needs pattern (the PREFIXes)"; exit 1; }
           [ -n "${ARTIFACTS//[[:space:]]}" ] || { echo "::error::weekly_release.yml needs artifacts (e.g. pkg-*)"; exit 1; }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron
           ref: ${{ inputs.script_ref }}
@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/workflows/sdk_release.sh
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: ${{ inputs.artifacts }}
           path: weekly

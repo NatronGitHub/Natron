@@ -60,7 +60,7 @@ jobs:
           exit 1
 
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -116,7 +116,7 @@ jobs:
       - name: Restore the patched qt5-base package
         id: qt5-base-cache
         if: inputs.patched_qt
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: qt5-base-pkg
           key: qt5-base-clangarm64-${{ hashFiles('tools/MINGW-packages/mingw-w64-qt5-base/**') }}-${{ steps.qt5-base-deps.outputs.versions }}
@@ -133,7 +133,7 @@ jobs:
 
       - name: Save the patched qt5-base package
         if: inputs.patched_qt && steps.qt5-base-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: qt5-base-pkg
           key: ${{ steps.qt5-base-cache.outputs.cache-primary-key }}
@@ -168,7 +168,7 @@ jobs:
           ls build/Tests/OfxPlugins/NatronTestPlugin.ofx.bundle/Contents/Win-arm64/
 
       - name: Checkout openfx-io
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/openfx-io
           ref: ${{ inputs.openfx_io_ref }}
@@ -210,7 +210,7 @@ jobs:
 
       - name: Upload the test log
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: windows-arm64-clangarm64-qt${{ inputs.qt }}-${{ inputs.config }}-test-logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log

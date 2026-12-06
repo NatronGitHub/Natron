@@ -97,7 +97,7 @@ jobs:
           python-version: '3.12'
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Unit tests of the Python tools (tools/utils)
@@ -190,7 +190,7 @@ jobs:
       - name: Restore ccache
         id: ccache
         if: matrix.config == 'Fast'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.os }}-gcc-${{ matrix.config }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
@@ -219,7 +219,7 @@ jobs:
       - name: Save ccache
         # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
         if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
@@ -248,7 +248,7 @@ jobs:
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.os }} ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
@@ -287,7 +287,7 @@ jobs:
         config: ${{ fromJSON((github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.build != 'fast')) && '["Debug","Release"]' || '["Fast"]') }}
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -355,7 +355,7 @@ jobs:
       - name: Restore ccache
         id: ccache
         if: matrix.config == 'Fast'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.os }}-ucrt64-gcc-${{ matrix.config }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
@@ -384,7 +384,7 @@ jobs:
       - name: Save ccache
         # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
         if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
@@ -419,7 +419,7 @@ jobs:
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.os }} ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
@@ -467,13 +467,13 @@ jobs:
       CI_CONFIG: ${{ matrix.config }}
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Restore MacPorts from cache
         id: macports-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/macports-cache
           key: macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-${{ hashFiles('tools/MacPorts/*/*/Portfile', 'tools/MacPorts/*/*/files/**') }}-${{ env.MACPORTS_PORTS }}
@@ -574,7 +574,7 @@ jobs:
 
       - name: Upload MacPorts cache
         if: steps.macports-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/macports-cache
           key: ${{ steps.macports-cache.outputs.cache-primary-key }}
@@ -624,7 +624,7 @@ jobs:
 
       - name: Upload macOS Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: macos-15 ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log

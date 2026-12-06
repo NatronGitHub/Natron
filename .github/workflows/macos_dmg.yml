@@ -142,7 +142,7 @@ jobs:
       SDK_RUN_ID: ${{ needs.sdk-1.outputs.sdk_run_id || needs.sdk-2.outputs.sdk_run_id || needs.sdk-3.outputs.sdk_run_id || needs.sdk-4.outputs.sdk_run_id }}
       SDK_TOOL: ${{ github.workspace }}/.github/workflows/macos_sdk.sh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download the SDK
         env:
@@ -204,7 +204,7 @@ jobs:
           tools/tart/check-system-libs.sh "$DMG_DIR/$DMG_NAME.dmg"
 
       - name: Upload the DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: Natron-macOS-${{ inputs.arch }}-dmg
@@ -215,7 +215,7 @@ jobs:
       - name: Upload the minos list
         # also when the minos check fails: it lists the files (and so the ports) built for a newer macOS
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: Natron-macOS-${{ inputs.arch }}-minos
@@ -226,7 +226,7 @@ jobs:
 
       - name: Upload the build log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           overwrite: true
           name: Natron-macOS-${{ inputs.arch }}-build-logs
@@ -257,7 +257,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
