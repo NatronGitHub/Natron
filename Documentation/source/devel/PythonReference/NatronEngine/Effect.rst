@@ -95,6 +95,35 @@ then :func:`disconnectInput(inputNumber)<NatronEngine.Effect.disconnectInput>` f
 
 If you need to destroy permanently the Effect, just call :func:`destroy() <NatronEngine.Effect.destroy()>`.
 
+The functions that edit the graph must be called from the main thread, since the renders read the graph on other
+threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python thread, they raise
+:class:`RuntimeError` ("... must be called from the main thread"). They are
+:func:`destroy()<NatronEngine.Effect.destroy>`, :func:`connectInput()<NatronEngine.Effect.connectInput>`,
+:func:`disconnectInput()<NatronEngine.Effect.disconnectInput>`,
+:func:`setScriptName()<NatronEngine.Effect.setScriptName>`, :func:`setLabel()<NatronEngine.Effect.setLabel>`,
+:func:`setCloneOf()<NatronEngine.Effect.setCloneOf>`, :func:`setPosition()<NatronEngine.Effect.setPosition>`,
+:func:`setSize()<NatronEngine.Effect.setSize>`, :func:`setColor()<NatronEngine.Effect.setColor>`,
+:func:`setPagesOrder()<NatronEngine.Effect.setPagesOrder>`,
+:func:`setSubGraphEditable()<NatronEngine.Effect.setSubGraphEditable>`,
+:func:`addUserPlane()<NatronEngine.Effect.addUserPlane>`, the functions that create or remove
+:doc:`user parameters<UserParamHolder>`, and :func:`App.createNode()<NatronEngine.App.createNode>`,
+:func:`App.createReader()<NatronEngine.App.createReader>` and
+:func:`App.createWriter()<NatronEngine.App.createWriter>`, and in the GUI
+:func:`GuiApp.pasteNodes()<NatronGui.GuiApp.pasteNodes>`,
+:func:`GuiApp.copySelectedNodes()<NatronGui.GuiApp.copySelectedNodes>` and the functions that change the selection
+(:func:`GuiApp.selectNode()<NatronGui.GuiApp.selectNode>`, :func:`GuiApp.deselectNode()<NatronGui.GuiApp.deselectNode>`,
+:func:`GuiApp.setSelection()<NatronGui.GuiApp.setSelection>`,
+:func:`GuiApp.selectAllNodes()<NatronGui.GuiApp.selectAllNodes>` and
+:func:`GuiApp.clearSelection()<NatronGui.GuiApp.clearSelection>`). Reading the graph, and setting the values of
+parameters, work on any thread. Linking parameters, setting their expressions
+(:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`, :func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`,
+*setExpression()*...) and changing the options of a choice parameter are not refused off the main thread, but they
+change what the renders read: call them from the main thread.
+
+.. versionchanged:: 2.6
+   These functions raise :class:`RuntimeError` off the main thread. Before, they edited the graph on the calling
+   thread, under the renders.
+
 A node deleted in the node graph, or destroyed in an undo group (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`),
 is kept so that undo can restore it. Until then, it refuses every change: each function of its Effect, of its
 :doc:`parameters<Param>`, and of its Roto items and tracks raises :class:`RuntimeError` ("Node Blur1 was deleted").
