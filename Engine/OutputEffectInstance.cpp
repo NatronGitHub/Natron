@@ -56,7 +56,6 @@
 #include "Engine/Log.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
-#include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"

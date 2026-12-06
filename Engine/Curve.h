@@ -437,7 +437,8 @@ private:
     /// recompute the derivatives of the keyframes that are not Free or Broken (see refreshAutomaticDerivatives())
     void refreshAutomaticDerivatives_internal();
     /// the same, after a change of the keyframes between tmin and tmax (added, removed, moved or changed): only the
-    /// derivatives that the change can affect are recomputed, which gives the same result
+    /// derivatives that the change can affect are recomputed, which gives the same result as a full refresh if the
+    /// other derivatives were up to date (not those of a curve loaded from a project of an older version)
     void refreshAutomaticDerivatives_internal(double tmin, double tmax);
     KeyFrameSet::iterator setKeyFrameValueAndTimeNoUpdate(double value, double time, KeyFrameSet::iterator k) WARN_UNUSED_RETURN;
 

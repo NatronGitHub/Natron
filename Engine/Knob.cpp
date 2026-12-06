@@ -31,7 +31,6 @@
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
-#include <atomic>
 #include <cctype> // isspace
 #include <set>
 #include <cstring> // memcpy

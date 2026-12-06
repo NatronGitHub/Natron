@@ -41,7 +41,6 @@
 #include "Engine/BezierCP.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/RotoStrokeItem.h"
-#include "Engine/KnobTypes.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoUndoCommand.h"
