@@ -1133,6 +1133,7 @@ referenceNodeHash(const NodePtr& node,
     }
     Hash64_appendQString( &hash, QString::fromUtf8( node->getScriptName().c_str() ) );
     hash.append( node->getApp()->getProject()->getProjectCreationTime() );
+    hash.append( static_cast<U64>( node->getApp()->getProject()->getAlphaToColor() ) );
     hash.computeHash();
 
     return hash.value();

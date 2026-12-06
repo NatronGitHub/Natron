@@ -417,6 +417,13 @@ enum ImagePremultiplicationEnum
     eImagePremultiplicationUnPremultiplied,
 };
 
+// The color channels of an alpha-only image converted to RGB or RGBA (Image::convertToFormat())
+enum AlphaToColorEnum
+{
+    eAlphaToColorBlack = 0, // R, G and B are 0, as in the reference host (Natron 2.6)
+    eAlphaToColorCopyAlpha, // R, G and B are the alpha (Natron 2.5 and earlier)
+};
+
 enum ImageFieldingOrderEnum
 {
     eImageFieldingOrderNone, // no fielding

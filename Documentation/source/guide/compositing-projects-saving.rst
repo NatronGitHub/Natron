@@ -52,6 +52,24 @@ Which format to choose:
   **Text** or **Python script**.
 - Otherwise, keep the **Binary** default.
 
+Projects of Natron 2.5
+----------------------
+
+Natron 2.6 opens the projects saved by Natron 2.5 and earlier. Where these
+changed in 2.6, they keep the look they had:
+
+- **Alpha-only images in color inputs** keep the alpha in red, green and
+  blue (see :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>`
+  in the project settings), also when Natron 2.6 saves the project again.
+- **Roto feathers** keep the Natron 2.5 fall-off curve, and **RotoPaint
+  strokes** the Natron 2.5 brush (see :doc:`compositing-rotopaint`), also when
+  Natron 2.6 saves the project again, except for the shapes that a PyPlug
+  makes: these get the Natron 2.6 render once Natron 2.6 saves the project.
+
+Plug-ins that changed their output in 2.6 (for example after a library
+upgrade) may render these projects differently; use Natron 2.5 to get the old
+results.
+
 Auto-saves
 ----------
 
@@ -76,4 +94,6 @@ to convert a binary project to the text format::
     NatronRenderer -t -c "import natron_convert_project as c; c.convert_and_quit('in.ntp', 'out.ntp', 'text')"
 
 It also converts to and from Python projects (``'python'``) and to binary
-(``'binary'``). It refuses a project that loads with errors. See :ref:`natron-convert-project` for the details.
+(``'binary'``). It refuses a project that loads with errors. A converted
+project of Natron 2.5 keeps its look, as when Natron 2.6 saves it (see
+*Projects of Natron 2.5* above). See :ref:`natron-convert-project` for the details.

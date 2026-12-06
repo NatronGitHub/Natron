@@ -247,6 +247,7 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                                             Image & dstImg,
                                             bool copyBitmap,
                                             bool useAlpha0,
+                                            AlphaToColorEnum alphaToColor,
                                             ViewerColorSpaceEnum srcColorSpace,
                                             ViewerColorSpaceEnum dstColorSpace,
                                             int channelForAlpha)
@@ -360,15 +361,17 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
                     if (srcNComps == 1) {
                         // An alpha-only image has no colour (or XY) channel: they are 0, and its alpha is the alpha
                         // of an RGBA image. An alpha-only A merged over B gives a black matte, as in the reference
-                        // host.
+                        // host. Natron 2.5 and earlier copied the alpha into every channel (eAlphaToColorCopyAlpha).
+                        const DSTPIX pix = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
+#                     ifdef DEBUG_NAN
+                        assert( !std::isnan(pix) ); // check for NaN
+#                     endif
+                        const DSTPIX color = (alphaToColor == eAlphaToColorCopyAlpha) ? pix : DSTPIX(0);
                         for (int k = 0; k < dstNComps; ++k) {
-                            dstPixels[k] = 0;
+                            dstPixels[k] = color;
                         }
                         if (dstNComps == 4) {
-                            dstPixels[3] = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
-#                         ifdef DEBUG_NAN
-                            assert( !std::isnan(dstPixels[3]) ); // check for NaN
-#                         endif
+                            dstPixels[3] = pix;
                         }
                     } else {
                         ///In this case we've XY, RGB or RGBA input and outputs
@@ -481,13 +484,14 @@ Image::convertToFormatInternalForUnpremult(const RectI & renderWindow,
                                            ViewerColorSpaceEnum srcColorSpace,
                                            ViewerColorSpaceEnum dstColorSpace,
                                            bool useAlpha0,
+                                           AlphaToColorEnum alphaToColor,
                                            bool copyBitmap,
                                            int channelForAlpha)
 {
     if ( (srcColorSpace == eViewerColorSpaceLinear) && (dstColorSpace == eViewerColorSpaceLinear) ) {
-        convertToFormatInternalForColorSpace<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, requiresUnpremult, false>(renderWindow, srcImg, dstImg, copyBitmap, useAlpha0, srcColorSpace, dstColorSpace, channelForAlpha);
+        convertToFormatInternalForColorSpace<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, requiresUnpremult, false>(renderWindow, srcImg, dstImg, copyBitmap, useAlpha0, alphaToColor, srcColorSpace, dstColorSpace, channelForAlpha);
     } else {
-        convertToFormatInternalForColorSpace<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, requiresUnpremult, true>(renderWindow, srcImg, dstImg, copyBitmap, useAlpha0, srcColorSpace, dstColorSpace, channelForAlpha);
+        convertToFormatInternalForColorSpace<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, requiresUnpremult, true>(renderWindow, srcImg, dstImg, copyBitmap, useAlpha0, alphaToColor, srcColorSpace, dstColorSpace, channelForAlpha);
     }
 }
 
@@ -500,13 +504,14 @@ Image::convertToFormatInternal(const RectI & renderWindow,
                                ViewerColorSpaceEnum dstColorSpace,
                                int channelForAlpha,
                                bool useAlpha0,
+                               AlphaToColorEnum alphaToColor,
                                bool copyBitmap,
                                bool requiresUnpremult)
 {
     if (requiresUnpremult) {
-        convertToFormatInternalForUnpremult<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, true>(renderWindow, srcImg, dstImg, srcColorSpace, dstColorSpace, useAlpha0, copyBitmap, channelForAlpha);
+        convertToFormatInternalForUnpremult<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, true>(renderWindow, srcImg, dstImg, srcColorSpace, dstColorSpace, useAlpha0, alphaToColor, copyBitmap, channelForAlpha);
     } else {
-        convertToFormatInternalForUnpremult<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, false>(renderWindow, srcImg, dstImg, srcColorSpace, dstColorSpace, useAlpha0, copyBitmap, channelForAlpha);
+        convertToFormatInternalForUnpremult<SRCPIX, DSTPIX, srcMaxValue, dstMaxValue, srcNComps, dstNComps, false>(renderWindow, srcImg, dstImg, srcColorSpace, dstColorSpace, useAlpha0, alphaToColor, copyBitmap, channelForAlpha);
     }
 }
 
@@ -519,6 +524,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                        ViewerColorSpaceEnum dstColorSpace,
                                        int channelForAlpha,
                                        bool useAlpha0,
+                                       AlphaToColorEnum alphaToColor,
                                        bool copyBitmap,
                                        bool requiresUnpremult)
 {
@@ -540,6 +546,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -549,6 +556,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -558,6 +566,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -574,6 +583,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -583,6 +593,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -592,6 +603,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -608,6 +620,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -617,6 +630,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -626,6 +640,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -642,6 +657,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -651,6 +667,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     /*requiresUnpremult=*/ false);
             break;
@@ -660,6 +677,7 @@ Image::convertToFormatInternalForDepth(const RectI & renderWindow,
                                                                                     dstColorSpace,
                                                                                     channelForAlpha,
                                                                                     useAlpha0,
+                                                                                    alphaToColor,
                                                                                     copyBitmap,
                                                                                     requiresUnpremult);       // only case where requiresUnpremult seems to be useful
             break;
@@ -679,6 +697,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                              ViewerColorSpaceEnum dstColorSpace,
                              int channelForAlpha,
                              bool useAlpha0,
+                             AlphaToColorEnum alphaToColor,
                              bool copyBitmap,
                              bool requiresUnpremult,
                              Image* dstImg) const
@@ -784,6 +803,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                         dstColorSpace,
                                                                                         channelForAlpha,
                                                                                         useAlpha0,
+                                                                                        alphaToColor,
                                                                                         copyBitmap, requiresUnpremult);
                 break;
             case eImageBitDepthShort:
@@ -792,6 +812,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                            dstColorSpace,
                                                                                            channelForAlpha,
                                                                                            useAlpha0,
+                                                                                           alphaToColor,
                                                                                            copyBitmap, requiresUnpremult);
                 break;
             case eImageBitDepthHalf:
@@ -802,6 +823,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                               dstColorSpace,
                                                                               channelForAlpha,
                                                                               useAlpha0,
+                                                                              alphaToColor,
                                                                               copyBitmap, requiresUnpremult);
 
                 break;
@@ -818,6 +840,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                            dstColorSpace,
                                                                                            channelForAlpha,
                                                                                            useAlpha0,
+                                                                                           alphaToColor,
                                                                                            copyBitmap, requiresUnpremult);
 
                 break;
@@ -827,6 +850,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                               dstColorSpace,
                                                                                               channelForAlpha,
                                                                                               useAlpha0,
+                                                                                              alphaToColor,
                                                                                               copyBitmap, requiresUnpremult);
 
                 break;
@@ -838,6 +862,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                  dstColorSpace,
                                                                                  channelForAlpha,
                                                                                  useAlpha0,
+                                                                                 alphaToColor,
                                                                                  copyBitmap, requiresUnpremult);
                 break;
             case eImageBitDepthNone:
@@ -855,6 +880,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                               dstColorSpace,
                                                                               channelForAlpha,
                                                                               useAlpha0,
+                                                                              alphaToColor,
                                                                               copyBitmap, requiresUnpremult);
                 break;
             case eImageBitDepthShort:
@@ -863,6 +889,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                                  dstColorSpace,
                                                                                  channelForAlpha,
                                                                                  useAlpha0,
+                                                                                 alphaToColor,
                                                                                  copyBitmap, requiresUnpremult);
 
                 break;
@@ -874,6 +901,7 @@ Image::convertToFormatCommon(const RectI & renderWindow,
                                                                     dstColorSpace,
                                                                     channelForAlpha,
                                                                     useAlpha0,
+                                                                    alphaToColor,
                                                                     copyBitmap, requiresUnpremult);
                 break;
             case eImageBitDepthNone:
@@ -895,10 +923,11 @@ Image::convertToFormat(const RectI & renderWindow,
                        int channelForAlpha,
                        bool copyBitmap,
                        bool requiresUnpremult,
+                       AlphaToColorEnum alphaToColor,
                        Image* dstImg) const
 {
     // OpenGL textures are always RGBA anyway
-    convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, false, copyBitmap, requiresUnpremult, dstImg);
+    convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, false, alphaToColor, copyBitmap, requiresUnpremult, dstImg);
 } // convertToFormat
 
 void
@@ -908,9 +937,10 @@ Image::convertToFormatAlpha0(const RectI & renderWindow,
                              int channelForAlpha,
                              bool copyBitmap,
                              bool requiresUnpremult,
+                             AlphaToColorEnum alphaToColor,
                              Image* dstImg) const
 {
-    convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, true, copyBitmap, requiresUnpremult, dstImg);
+    convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, true, alphaToColor, copyBitmap, requiresUnpremult, dstImg);
 }
 
 NATRON_NAMESPACE_EXIT

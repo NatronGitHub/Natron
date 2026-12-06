@@ -188,6 +188,14 @@ public:
      **/
     bool isLoadingProjectOlderThan26() const;
 
+    /**
+     * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA
+     * (Image::convertToFormat()): black, or the alpha as in Natron 2.5 and earlier, in a project saved by them (the
+     * "Natron 2.5 Alpha to Color" project setting). The live value: render code reads it from its render args
+     * (EffectInstance::getAlphaToColorOfRender()).
+     **/
+    AlphaToColorEnum getAlphaToColor() const;
+
     bool isLoadingProjectInternal() const;
 
     /**

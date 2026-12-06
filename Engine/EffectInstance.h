@@ -726,6 +726,10 @@ public:
 
     ParallelRenderArgsPtr getParallelRenderArgsTLS() const;
 
+    // The color channels of an alpha-only image converted to RGB or RGBA in the current render: those of its render
+    // args (ParallelRenderArgs::alphaToColor), else the project's (Project::getAlphaToColor())
+    AlphaToColorEnum getAlphaToColorOfRender() const;
+
     //Implem in ParallelRenderArgs.cpp
     static StatusEnum getInputsRoIsFunctor(bool useTransforms,
                                            double time,
@@ -2317,6 +2321,7 @@ private:
                                                                  const ImagePlaneDesc& targetComponents,
                                                                  ImageBitDepthEnum targetDepth,
                                                                  bool useAlpha0ForRGBToRGBAConversion,
+                                                                 AlphaToColorEnum alphaToColor,
                                                                  ImagePremultiplicationEnum outputPremult,
                                                                  int channelForAlpha);
 

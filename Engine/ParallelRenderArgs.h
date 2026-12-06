@@ -137,6 +137,10 @@ public:
     ///Current OpenGL support: it might change during instanceChanged action
     PluginOpenGLRenderSupport currentOpenglSupport;
 
+    ///The color channels of an alpha-only image converted to RGB or RGBA, from the project when the render started
+    ///(Project::getAlphaToColor())
+    AlphaToColorEnum alphaToColor;
+
     /// is this a render due to user interaction ? Generally this is true when rendering because
     /// of a user parameter tweek or timeline seek, or more generally by calling RenderEngine::renderCurrentFrame
     bool isRenderResponseToUserInteraction : 1;
@@ -314,6 +318,9 @@ protected:
     /// the OpenGL context of the frame (declared first: released after the thread-local storage is reset)
     std::unique_ptr<OpenGLFrameLease> _openGLLease;
 
+    /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
+    AlphaToColorEnum getAlphaToColor() const { return _alphaToColor; }
+
 public:
 
     /// When the nodes of the tree other than its root get their render args
@@ -343,6 +350,7 @@ private:
     FrameOrderRenderPtr _frameOrderRender;
     bool _isFrameRender;
     bool _doNanHandling;
+    AlphaToColorEnum _alphaToColor; //< the project's, when the render started (ParallelRenderArgs::alphaToColor)
 
     // eTreeSetupWhenUsed: the render args the root got in the constructor, before the tree was known (no OpenGL
     // context, nothing upstream needing OpenGL), completed by setUpTree(); null with eTreeSetupNow

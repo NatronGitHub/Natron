@@ -139,7 +139,10 @@ rendered (see the worked example in :ref:`maint-rendering`).
 
 The node hash (``Node::computeHashInternal`` in ``Engine/Node.cpp``) is
 computed from the node's :term:`knobs age`, the hashes of its inputs, its script
-name, and the project creation time. The knobs age is a counter, not a hash of
+name, the project creation time, and the project's conversion of alpha-only
+images to color (``Project::getAlphaToColor()``, the "Natron 2.5 Alpha to Color"
+project setting): two loads of the same project that differ only in that
+setting have the same saved knobs ages. The knobs age is a counter, not a hash of
 the knob values: every significant change of a knob increments it
 (``Node::incrementKnobsAge``), so the node hash changes and every downstream
 hash changes with it. This is how invalidation stays correct without explicit

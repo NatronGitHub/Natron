@@ -164,6 +164,7 @@ EffectInstance::convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
                                              const ImagePlaneDesc& targetComponents,
                                              ImageBitDepthEnum targetDepth,
                                              bool useAlpha0ForRGBToRGBAConversion,
+                                             AlphaToColorEnum alphaToColor,
                                              ImagePremultiplicationEnum outputPremult,
                                              int channelForAlpha)
 {
@@ -196,12 +197,12 @@ EffectInstance::convertPlanesFormatsIfNeeded(const AppInstancePtr& app,
             inputImage->convertToFormatAlpha0( clippedRoi,
                                                app->getDefaultColorSpaceForBitDepth( inputImage->getBitDepth() ),
                                                app->getDefaultColorSpaceForBitDepth(targetDepth),
-                                               channelForAlpha, false, unPremultIfNeeded, tmp.get() );
+                                               channelForAlpha, false, unPremultIfNeeded, alphaToColor, tmp.get() );
         } else {
             inputImage->convertToFormat( clippedRoi,
                                          app->getDefaultColorSpaceForBitDepth( inputImage->getBitDepth() ),
                                          app->getDefaultColorSpaceForBitDepth(targetDepth),
-                                         channelForAlpha, false, unPremultIfNeeded, tmp.get() );
+                                         channelForAlpha, false, unPremultIfNeeded, alphaToColor, tmp.get() );
         }
 
         return tmp;
@@ -695,6 +696,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         frameArgs->view = args.view;
         frameArgs->isSequentialRender = false;
         frameArgs->isRenderResponseToUserInteraction = true;
+        frameArgs->alphaToColor = getApp()->getProject()->getAlphaToColor();
         ownFrameArgs = std::make_unique<Implementation::ScopedFrameArgs>(tls, frameArgs);
     } else {
         //The hash must not have changed if we did a pre-pass.
@@ -1021,6 +1023,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                         std::map<ImagePlaneDesc, ImagePtr> convertedPlanes;
                         AppInstancePtr app = getApp();
                         bool useAlpha0ForRGBToRGBAConversion = args.caller ? args.caller->getNode()->usesAlpha0ToConvertFromRGBToRGBA() : false;
+                        const AlphaToColorEnum alphaToColor = getAlphaToColorOfRender();
                         std::list<ImagePlaneDesc>::const_iterator compIt = args.components.begin();
 
                         for (std::map<ImagePlaneDesc, ImagePtr>::iterator it = outputPlanes->begin(); it != outputPlanes->end(); ++it, ++compIt) {
@@ -1032,7 +1035,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                 premult = eImagePremultiplicationOpaque;
                             }
 
-                            ImagePtr tmp = convertPlanesFormatsIfNeeded(app, it->second, args.roi, *compIt, inputArgs->bitdepth, useAlpha0ForRGBToRGBAConversion, premult, -1);
+                            ImagePtr tmp = convertPlanesFormatsIfNeeded(app, it->second, args.roi, *compIt, inputArgs->bitdepth, useAlpha0ForRGBToRGBAConversion, alphaToColor, premult, -1);
                             assert(tmp);
                             convertedPlanes[it->first] = tmp;
                         }
@@ -2316,6 +2319,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     ////////////////// Make sure all planes rendered have the requested  format ///////////////////////////
 
     bool useAlpha0ForRGBToRGBAConversion = args.caller ? args.caller->getNode()->usesAlpha0ToConvertFromRGBToRGBA() : false;
+    // the conversion of an alpha-only plane to color (Project::getAlphaToColor())
+    const AlphaToColorEnum alphaToColor = getAlphaToColorOfRender();
 
     // If the caller is not multiplanar, for the color plane we remap it to the components metadata obtained from the metadata pass, otherwise we stick to returning
     //bool callerIsMultiplanar = args.caller ? args.caller->isMultiPlanar() : false;
@@ -2371,7 +2376,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         ///The image might need to be converted to fit the original requested format
         if (comp) {
             const RectI downscaledOriginalRoI = originalRoI.toNewMipmapLevel(originalRoIMipmapLevel, args.mipmapLevel, par, rod);
-            it->second.downscaleImage = convertPlanesFormatsIfNeeded(getApp(), it->second.downscaleImage, downscaledOriginalRoI, *comp, args.bitdepth, useAlpha0ForRGBToRGBAConversion, planesToRender->outputPremult, -1);
+            it->second.downscaleImage = convertPlanesFormatsIfNeeded(getApp(), it->second.downscaleImage, downscaledOriginalRoI, *comp, args.bitdepth, useAlpha0ForRGBToRGBAConversion, alphaToColor, planesToRender->outputPremult, -1);
             assert(it->second.downscaleImage->getComponents() == *comp && it->second.downscaleImage->getBitDepth() == args.bitdepth);
 
             outputPlanes->insert( std::make_pair(*comp, it->second.downscaleImage) );
