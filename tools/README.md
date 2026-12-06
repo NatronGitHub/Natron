@@ -42,7 +42,7 @@ This directory contains various tools to help building and maintaining Natron.
 
 - **MINGW-packages**
 
-  Natron's own MSYS2 packages, built in the UCRT64 environment, for the plug-ins and the Windows installer: only what MSYS2 doesn't provide in the form Natron needs (FFmpeg built GPLv2, LibRaw with and without the GPL demosaic packs, OpenImageIO built against that LibRaw, SeExpr, a static ImageMagick 7, OSMesa, the Inno Setup installer and the build-deps meta-packages). See [MINGW-packages/README.md](MINGW-packages/README.md) for the list, and for how to rebuild and publish the package repository.
+  Natron's own MSYS2 packages, built in the UCRT64 environment, for the plug-ins and the Windows installer: only what MSYS2 doesn't provide in the form Natron needs (FFmpeg built GPLv2 and LGPL, LibRaw with and without the GPL demosaic packs, OpenImageIO built against that LibRaw, LGPL builds of libheif and libtiff for COMMERCIAL builds, SeExpr, a static ImageMagick 7, OSMesa, patched FreeType and Qt 5 qtbase that replace MSYS2's, and the build-deps meta-packages). The Inno Setup script of the installer is in `jenkins/include/natron-setup`. See [MINGW-packages/README.md](MINGW-packages/README.md) for the list, and for how to rebuild and publish the package repository.
 
   The `check.sh` script reports the packages whose upstream PKGBUILD changed, supposing that `../../../MINGW-packages` contains a clone of [msys2/MINGW-packages](https://github.com/msys2/MINGW-packages).
 

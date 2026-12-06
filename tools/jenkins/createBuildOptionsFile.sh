@@ -60,7 +60,7 @@ OPENFX_ARENA_GIT_BRANCH=""
 OPENFX_GMIC_GIT_BRANCH=""
 
 
-# Set by checkout-natron.sh
+# Set by launchBuildMain.sh
 NATRON_GIT_COMMIT=""
 
 NATRON_VERSION_MAJOR=""
