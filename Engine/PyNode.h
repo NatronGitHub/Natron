@@ -267,6 +267,19 @@ public:
     void destroyLater(bool autoReconnect = true);
 
     /**
+     * @brief connectInput(), disconnectInput(), setScriptName() and setLabel(), from any thread. They raise
+     * RuntimeError at once if this node or the input was destroyed. On the main thread, outside a render callback,
+     * when no queued edit waits, they make the edit at once (and raise its errors). Otherwise they queue it, as
+     * destroyLater() does: the main thread makes it once it runs its events and the render callback that called
+     * this has returned, in the order of the calls, and prints its errors (a failed connection or renaming, a node
+     * deleted meanwhile). The edit of a node freed meanwhile, or of a project that closes, is dropped.
+     **/
+    void connectInputLater(int inputNumber, const Effect* input);
+    void disconnectInputLater(int inputNumber);
+    void setScriptNameLater(const QString& scriptName);
+    void setLabelLater(const QString& label);
+
+    /**
      * @brief Returns the maximum number of inputs that can be connected to the node.
      **/
     int getMaxInputCount() const;

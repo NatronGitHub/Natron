@@ -20,9 +20,11 @@ Functions
 - def :meth:`beginChanges<NatronEngine.Effect.beginChanges>` ()
 - def :meth:`canConnectInput<NatronEngine.Effect.canConnectInput>` (inputNumber, node)
 - def :meth:`connectInput<NatronEngine.Effect.connectInput>` (inputNumber, input)
+- def :meth:`connectInputLater<NatronEngine.Effect.connectInputLater>` (inputNumber, input)
 - def :meth:`destroy<NatronEngine.Effect.destroy>` ([autoReconnect=true])
 - def :meth:`destroyLater<NatronEngine.Effect.destroyLater>` ([autoReconnect=true])
 - def :meth:`disconnectInput<NatronEngine.Effect.disconnectInput>` (inputNumber)
+- def :meth:`disconnectInputLater<NatronEngine.Effect.disconnectInputLater>` (inputNumber)
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb)
 - def :meth:`getAvailableLayers<NatronEngine.Effect.getAvailableLayers>` (inputNb, time[, view=0])
 - def :meth:`getBitDepth<NatronEngine.Effect.getBitDepth>` ()
@@ -58,8 +60,10 @@ Functions
 - def :meth:`setCloneOf<NatronEngine.Effect.setCloneOf>` (original)
 - def :meth:`setColor<NatronEngine.Effect.setColor>` (r, g, b)
 - def :meth:`setLabel<NatronEngine.Effect.setLabel>` (name)
+- def :meth:`setLabelLater<NatronEngine.Effect.setLabelLater>` (name)
 - def :meth:`setPosition<NatronEngine.Effect.setPosition>` (x, y)
 - def :meth:`setScriptName<NatronEngine.Effect.setScriptName>` (scriptName)
+- def :meth:`setScriptNameLater<NatronEngine.Effect.setScriptNameLater>` (scriptName)
 - def :meth:`setSize<NatronEngine.Effect.setSize>` (w, h)
 - def :meth:`setSubGraphEditable<NatronEngine.Effect.setSubGraphEditable>` (editable)
 - def :meth:`setPagesOrder<NatronEngine.Effect.setPagesOrder>` (pages)
@@ -95,6 +99,8 @@ then :func:`disconnectInput(inputNumber)<NatronEngine.Effect.disconnectInput>` f
 
 If you need to destroy permanently the Effect, just call :func:`destroy() <NatronEngine.Effect.destroy()>`.
 
+.. _effectGraphEdits:
+
 The functions that edit the graph must be called from the main thread, since the renders read the graph on other
 threads: in a render callback (*beforeFrameRender*, *afterFrameRender*...) or a Python thread, they raise
 :class:`RuntimeError` ("... must be called from the main thread"). They are
@@ -119,6 +125,21 @@ parameters, work on any thread. Linking parameters, setting their expressions
 (:func:`Param.slaveTo()<NatronEngine.Param.slaveTo>`, :func:`Param.setAsAlias()<NatronEngine.Param.setAsAlias>`,
 *setExpression()*...) and changing the options of a choice parameter are not refused off the main thread, but they
 change what the renders read: call them from the main thread.
+From a render callback, use the functions that queue the edit to the main thread:
+:func:`destroyLater()<NatronEngine.Effect.destroyLater>`,
+:func:`connectInputLater()<NatronEngine.Effect.connectInputLater>`,
+:func:`disconnectInputLater()<NatronEngine.Effect.disconnectInputLater>`,
+:func:`setScriptNameLater()<NatronEngine.Effect.setScriptNameLater>` and
+:func:`setLabelLater()<NatronEngine.Effect.setLabelLater>`. The main thread makes the queued edits in the order of
+the calls, once it runs its events (see :func:`destroyLater()<NatronEngine.Effect.destroyLater>` for when) and the
+callback that called them has returned. They raise :class:`RuntimeError` at once if the node, or the input of
+*connectInputLater()*, was destroyed; otherwise they return nothing. A queued edit that fails, e.g. on a node that was
+deleted meanwhile, prints its error (in the Script Editor in the GUI), and the next ones are still made; the edit of
+a node that was freed meanwhile, e.g. with its Group, or of a project that closes, is dropped. On the main thread
+outside a render callback, when no queued edit waits, each one is the function it queues: it makes the edit at once
+and raises its errors; otherwise it is queued after the others. If the main thread has an undo group open when it
+makes a queued edit (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), the edit is part of it, as with
+the function it queues.
 
 .. versionchanged:: 2.6
    These functions raise :class:`RuntimeError` off the main thread. Before, they edited the graph on the calling
@@ -261,6 +282,18 @@ to determine if a connection is possible.
 
 
 
+
+.. method:: Effect.connectInputLater(inputNumber, input)
+
+    :param inputNumber: :class:`int`
+    :param input: :class:`Effect<NatronEngine.Effect>`
+
+As :func:`connectInput()<NatronEngine.Effect.connectInput>`, from any thread, also in a render callback: the main
+thread connects the input later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
+if the edit fails then, its error is printed.
+
+.. versionadded:: 2.6
+
 .. method:: Effect.destroy([autoReconnect=true])
 
 
@@ -295,7 +328,9 @@ render callback (*beforeFrameRender*, *afterFrameRender*...) or in a Python thre
     :param autoReconnect: :class:`bool`
 
 Removes this Effect from the current project definitively, as :func:`destroy()<NatronEngine.Effect.destroy>`
-does, from any thread. On the main thread, outside a render callback, it is *destroy()*.
+does, from any thread. On the main thread, outside a render callback, it is *destroy()*, unless edits queued by
+the functions that edit the graph later still wait (see :ref:`the functions that edit the graph<effectGraphEdits>`):
+the deletion is then queued after them.
 
 On another thread, such as in a render callback, in a render callback that runs on the main thread, or on the main
 thread while a render callback of the node runs on another thread, it only schedules the deletion and returns at
@@ -335,6 +370,17 @@ For example, a Write node that deletes itself after its last frame::
 
 Removes any input Effect connected to the given *inputNumber* of this node.
 
+
+
+.. method:: Effect.disconnectInputLater(inputNumber)
+
+    :param inputNumber: :class:`int`
+
+As :func:`disconnectInput()<NatronEngine.Effect.disconnectInput>`, from any thread, also in a render callback: the main
+thread disconnects the input later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
+if the edit fails then, its error is printed.
+
+.. versionadded:: 2.6
 
 .. method:: Effect.getAvailableLayers(inputNb)
 
@@ -690,6 +736,17 @@ See :ref:`this<autoVar>` section for an explanation of the difference between th
 
 
 
+
+.. method:: Effect.setLabelLater(name)
+
+    :param name: :class:`str`
+
+As :func:`setLabel()<NatronEngine.Effect.setLabel>`, from any thread, also in a render callback: the main
+thread sets the label later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
+if the edit fails then, its error is printed.
+
+.. versionadded:: 2.6
+
 .. method:: Effect.setPosition(x, y)
 
 
@@ -733,6 +790,17 @@ but using app1.Blur1 would report the following error::
 
 
 
+
+
+.. method:: Effect.setScriptNameLater(scriptName)
+
+    :param scriptName: :class:`str`
+
+As :func:`setScriptName()<NatronEngine.Effect.setScriptName>`, from any thread, also in a render callback: the main
+thread renames the node later (see :ref:`the functions that edit the graph<effectGraphEdits>`). It returns nothing;
+if the edit fails then, its error is printed.
+
+.. versionadded:: 2.6
 
 .. method:: Effect.setSize(w, h)
 

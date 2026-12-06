@@ -27,6 +27,11 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
+#include <iostream>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -368,67 +373,291 @@ Effect::destroy(bool autoReconnect)
     destroyEffectNode(node, autoReconnect);
 }
 
-// The deletion that Effect.destroyLater() queued, on the main thread. callback: the render callback that called
-// destroyLater(), if any (it expires when the callback returns).
-static void
-runQueuedDestroy(const NodeWPtr& weakNode,
-                 const std::weak_ptr<int>& callback,
-                 bool autoReconnect)
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The graph edits that Effect.destroyLater() and the other *Later() functions queued to the main thread (#2495,
+// #2515), made in the order of the calls
+struct QueuedEdit
 {
-    const NodePtr pending = weakNode.lock();
+    // The render callback that queued the edit, if any: it expires when the callback returns
+    std::weak_ptr<int> callback;
+    // Makes the edit, on the main thread (queued: true, see editOnMainThread()). Returns false if it can't be made
+    // yet: it is then tried again later, and the edits queued after it wait.
+    std::function<bool(bool queued)> edit;
+};
 
-    if (!pending) {
-        return;
-    }
-    if ( !callback.expired() || pending->isRenderCallbackRunning() ) {
-        // The render callback that called destroyLater(), or a render callback of the node, has not returned yet (in
-        // the GUI, the main thread runs its events meanwhile): try again soon
-        QTimer::singleShot(10, qApp, [weakNode, callback, autoReconnect]() {
-            runQueuedDestroy(weakNode, callback, autoReconnect);
-        });
+std::mutex queuedEditsMutex;
+std::list<QueuedEdit> queuedEdits;
+// runQueuedEdits() is posted to the main thread or waits for a timer
+bool queuedEditsScheduled = false;
 
-        return;
-    }
-    // The node may be gone meanwhile: deleted by the user, or freed with its project or its Group. A project that
-    // closes frees its nodes (only reached when the close runs events, e.g. while it waits for a save).
-    const AppInstancePtr app = pending->getApp();
-    const bool closing = app && app->getProject() && app->getProject()->isProjectClosing();
-    if ( !pending->isDeleted() && pending->getEffectInstance() && !closing ) {
-        destroyEffectNode(pending, autoReconnect);
-    }
-    pending->unmarkDestroyPending();
+void runQueuedEdits();
+
+// Called with queuedEditsMutex held
+void
+scheduleQueuedEditsLater()
+{
+    QTimer::singleShot(10, qApp, []() {
+        runQueuedEdits();
+    });
 }
+
+// On the main thread
+void
+runQueuedEdits()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    for (;;) {
+        QueuedEdit next;
+        {
+            std::lock_guard<std::mutex> l(queuedEditsMutex);
+            if ( queuedEdits.empty() ) {
+                queuedEditsScheduled = false;
+
+                return;
+            }
+            if ( !queuedEdits.front().callback.expired() ) {
+                // The render callback that queued it has not returned yet (in the GUI, the main thread runs its
+                // events meanwhile): try again soon
+                scheduleQueuedEditsLater();
+
+                return;
+            }
+            // out of the list while it runs: the edit may run events that run this again
+            next = queuedEdits.front();
+            queuedEdits.pop_front();
+        }
+        bool done = true;
+        try {
+            done = next.edit(true);
+        } catch (const std::exception& e) {
+            // nobody gets it: print it, and go on with the next edits
+            std::cerr << "Natron: a queued graph edit failed: " << e.what() << std::endl;
+        } catch (...) {
+            std::cerr << "Natron: a queued graph edit failed" << std::endl;
+        }
+        if (!done) {
+            std::lock_guard<std::mutex> l(queuedEditsMutex);
+            queuedEdits.push_front(next);
+            scheduleQueuedEditsLater();
+
+            return;
+        }
+    }
+}
+
+// True if no queued edit waits: an edit made at once then comes after the ones queued before it
+bool
+noQueuedEdit()
+{
+    std::lock_guard<std::mutex> l(queuedEditsMutex);
+
+    return queuedEdits.empty();
+}
+
+// True if a queued edit of node must not be made: the node was freed meanwhile (e.g. with its project or its Group),
+// or its project is closing and frees its nodes (only reached when the close runs events, e.g. while it waits for a
+// save)
+bool
+nodeGoneOrClosing(const NodePtr& node)
+{
+    if (!node) {
+        return true;
+    }
+    const AppInstancePtr app = node->getApp();
+
+    return app && app->getProject() && app->getProject()->isProjectClosing();
+}
+
+// Makes edit on the main thread: at once on the main thread outside a render callback when no queued edit waits (its
+// errors are raised), else queued, to be made in the order of the calls once the main thread runs its events and the
+// render callback that calls this has returned (its errors are printed). A render callback never waits for the main
+// thread here: the main thread may be waiting for the render in App.render().
+void
+editOnMainThread(const std::function<bool(bool queued)>& edit,
+                 bool canEditNow = true)
+{
+    const std::weak_ptr<int> callback = Node::RenderCallbackScope::runningCallbackOfThread();
+
+    if ( canEditNow && callback.expired() && ( QThread::currentThread() == qApp->thread() ) && noQueuedEdit() &&
+         edit(false) ) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(queuedEditsMutex);
+    queuedEdits.push_back( QueuedEdit{callback, edit} );
+    if (!queuedEditsScheduled) {
+        queuedEditsScheduled = true;
+        QMetaObject::invokeMethod(qApp, []() {
+            runQueuedEdits();
+        }, Qt::QueuedConnection);
+    }
+}
+
+// Runs body, an edit through the Python API: called by the script (queued: false), its errors are raised; queued,
+// it takes the GIL, and its errors are printed (in the Script Editor, in the GUI), since nobody gets them
+template <typename Body>
+bool
+runPythonEdit(bool queued,
+              Body body)
+{
+    if (!queued) {
+        body();
+
+        return true;
+    }
+    PythonGILLocker pgl;
+    body();
+    if ( PyErr_Occurred() ) {
+        PyErr_Print();
+    }
+
+    return true;
+}
+
+// Prints the error of a queued edit that fails without an exception (e.g. connectInput() returns False)
+void
+reportQueuedEditFailure(const NodePtr& node,
+                        const QString& message)
+{
+    const AppInstancePtr app = node->getApp();
+    const QString name = QString::fromUtf8( node->getFullyQualifiedName().c_str() );
+    const std::string text = QString::fromUtf8("%1: %2").arg(name, message).toStdString();
+
+    if (app) {
+        app->appendToScriptEditor(text);
+    } else {
+        std::cerr << text << std::endl;
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
 Effect::destroyLater(bool autoReconnect)
 {
     NodePtr node = getInternalNode();
-    if ( !node || node->isDeleted() ) {
+    if ( !node || node->isDeleted() || node->isDestroyPending() ) {
         return;
     }
-    // the render callback that calls this, if any: the deletion waits until it returns
-    const std::weak_ptr<int> callback = Node::RenderCallbackScope::runningCallbackOfThread();
     const bool mainThread = QThread::currentThread() == qApp->thread();
-    if ( mainThread && callback.expired() && !node->isRenderCallbackRunning() ) {
+    const bool inCallback = !Node::RenderCallbackScope::runningCallbackOfThread().expired();
+    if ( mainThread && !inCallback && !node->isRenderCallbackRunning() && noQueuedEdit() ) {
         // destroy() never frees the node under the code that uses it (a callback of the node, a render): it waits
-        if ( !node->isDestroyPending() ) {
-            destroyEffectNode(node, autoReconnect);
-        }
+        destroyEffectNode(node, autoReconnect);
 
-        return;
-    }
-    // A deletion is already queued (a second destroyLater())
-    if ( !node->markDestroyPending() ) {
         return;
     }
     // From now on, no render of the node itself starts (see Node::markDestroyPending()). The main thread deletes it
     // once it runs its events (in NatronRenderer, only in App.waitForRenders()), the callback that called this and
-    // the render callbacks of the node have returned, and destroyNode() waits for the renders of the node. This
-    // never waits for the main thread: it may be waiting for the render in App.render().
+    // the render callbacks of the node have returned, and destroyNode() waits for the renders of the node.
+    if ( !node->markDestroyPending() ) {
+        return;
+    }
     const NodeWPtr weakNode = node;
-    QMetaObject::invokeMethod(qApp, [weakNode, callback, autoReconnect]() {
-        runQueuedDestroy(weakNode, callback, autoReconnect);
-    }, Qt::QueuedConnection);
+    editOnMainThread([weakNode, autoReconnect](bool /*queued*/) {
+        const NodePtr pending = weakNode.lock();
+        if (!pending) {
+            return true;
+        }
+        if ( pending->isRenderCallbackRunning() ) {
+            return false;
+        }
+        // The node may be gone meanwhile: deleted by the user, or freed with its project or its Group
+        if ( !pending->isDeleted() && pending->getEffectInstance() && !nodeGoneOrClosing(pending) ) {
+            try {
+                destroyEffectNode(pending, autoReconnect);
+            } catch (...) {
+                pending->unmarkDestroyPending();
+                throw;
+            }
+        }
+        pending->unmarkDestroyPending();
+
+        return true;
+    }, false);
+}
+
+void
+Effect::connectInputLater(int inputNumber,
+                          const Effect* input)
+{
+    if ( raiseIfEffectDeleted(this) || ( input && raiseIfEffectDeleted(input) ) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+    const NodeWPtr weakInput = input ? input->getInternalNode() : NodePtr();
+    const bool hasInput = input != nullptr;
+
+    editOnMainThread([weakNode, weakInput, hasInput, inputNumber](bool queued) {
+        const NodePtr node = weakNode.lock();
+        const NodePtr inputNode = weakInput.lock();
+        if ( nodeGoneOrClosing(node) || ( hasInput && !inputNode ) ) {
+            return true; // freed meanwhile: dropped
+        }
+
+        return runPythonEdit(queued, [&]() {
+            Effect effect(node);
+            const std::unique_ptr<Effect> inputEffect = inputNode ? std::make_unique<Effect>(inputNode) : nullptr;
+            if ( !effect.connectInput( inputNumber, inputEffect.get() ) && !PyErr_Occurred() ) {
+                reportQueuedEditFailure( node, QString::fromUtf8("Effect.connectInputLater(): could not connect "
+                                                                 "input %1").arg(inputNumber) );
+            }
+        });
+    });
+}
+
+void
+Effect::disconnectInputLater(int inputNumber)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, inputNumber](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            Effect(node).disconnectInput(inputNumber);
+        });
+    });
+}
+
+void
+Effect::setScriptNameLater(const QString& scriptName)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, scriptName](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            if ( !Effect(node).setScriptName(scriptName) && !PyErr_Occurred() ) {
+                reportQueuedEditFailure( node, QString::fromUtf8("Effect.setScriptNameLater(): could not rename the "
+                                                                 "node %1").arg(scriptName) );
+            }
+        });
+    });
+}
+
+void
+Effect::setLabelLater(const QString& label)
+{
+    if ( raiseIfEffectDeleted(this) ) {
+        return;
+    }
+    const NodeWPtr weakNode = getInternalNode();
+
+    editOnMainThread([weakNode, label](bool queued) {
+        const NodePtr node = weakNode.lock();
+
+        return nodeGoneOrClosing(node) || runPythonEdit(queued, [&]() {
+            Effect(node).setLabel(label);
+        });
+    });
 }
 
 int
@@ -470,7 +699,7 @@ Effect::connectInput(int inputNumber,
                      const Effect* input)
 {
     // the renders read the graph (#2515)
-    if ( raiseIfNotMainThread("Effect.connectInput()") ) {
+    if ( raiseIfNotMainThread("Effect.connectInput()", "Effect.connectInputLater()") ) {
         return {};
     }
     if ( raiseIfEffectDeleted(this) ) {
@@ -492,7 +721,7 @@ void
 Effect::disconnectInput(int inputNumber)
 {
     // the renders read the graph (#2515)
-    if ( raiseIfNotMainThread("Effect.disconnectInput()") ) {
+    if ( raiseIfNotMainThread("Effect.disconnectInput()", "Effect.disconnectInputLater()") ) {
         return;
     }
     if ( raiseIfEffectDeleted(this) ) {
@@ -674,7 +903,7 @@ bool
 Effect::setScriptName(const QString& scriptName)
 {
     // the renders read the graph (#2515)
-    if ( raiseIfNotMainThread("Effect.setScriptName()") ) {
+    if ( raiseIfNotMainThread("Effect.setScriptName()", "Effect.setScriptNameLater()") ) {
         return {};
     }
     if ( raiseIfEffectDeleted(this) ) {
@@ -703,7 +932,7 @@ void
 Effect::setLabel(const QString& name)
 {
     // the renders read the graph (#2515)
-    if ( raiseIfNotMainThread("Effect.setLabel()") ) {
+    if ( raiseIfNotMainThread("Effect.setLabel()", "Effect.setLabelLater()") ) {
         return;
     }
     if ( raiseIfEffectDeleted(this) ) {
