@@ -163,7 +163,7 @@ jobs:
           else
             rm -f "$zip"
             complete=false
-            echo "::warning::could not download or extract $name.zip: the $dir projects are checked without their images"
+            echo "::warning::could not download or extract $name.zip: the $dir projects are checked without their images, which the allowlist does not cover: their differences fail the job"
           fi
         done
         echo "complete=${complete}" >> "${GITHUB_OUTPUT}"
