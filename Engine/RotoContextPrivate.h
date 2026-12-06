@@ -241,7 +241,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushCenterParam "cloneCenter"
 #define kRotoBrushCenterParamLabel "Center"
-#define kRotoBrushCenterParamHint ""
+#define kRotoBrushCenterParamHint "The centre of the rotation, scale and skew of the clone transform. A new stroke has it at the centre of the format of the RotoPaint node: the format of its input, or the project format without an input."
 
 #define kRotoBrushFilterParam "cloneFilter"
 #define kRotoBrushFilterParamLabel "Filter"

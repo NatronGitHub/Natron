@@ -74,7 +74,8 @@ public:
 
     // The values of a new stroke (made in the viewer or by Python, not loaded, pasted or duplicated) that differ from
     // the defaults of its parameters: a Clone or Reveal stroke extends the edges of its source (#2417), with Black
-    // Outside off, when its Transform plug-in has Extend Edges. Call after createNodes().
+    // Outside off, when its Transform plug-in has Extend Edges, and its clone transform is centred on the format of
+    // the RotoPaint node (#2492). Call after createNodes().
     void setNewStrokeDefaults();
 
     bool isEmpty() const;

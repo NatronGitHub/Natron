@@ -40,6 +40,7 @@
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/CoonsRegularization.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/FeatherPoint.h"
 #include "Engine/Format.h"
 #include "Engine/Hash64.h"
@@ -48,6 +49,7 @@
 #include "Engine/Interpolation.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/Project.h"
 #include "Engine/RenderStats.h"
 #include "Engine/RotoContextPrivate.h"
 #include "Engine/RotoDrawableItemSerialization.h"
@@ -122,14 +124,38 @@ RotoStrokeItem::getBrushType() const
 void
 RotoStrokeItem::setNewStrokeDefaults()
 {
+    if ( (_imp->type != eRotoStrokeTypeClone) && (_imp->type != eRotoStrokeTypeReveal) ) {
+        return;
+    }
     const NodePtr transform = getEffectNode();
-    if ( ( (_imp->type == eRotoStrokeTypeClone) || (_imp->type == eRotoStrokeTypeReveal) ) && transform &&
-         transform->getKnobByName("extendEdges") ) {
+    if ( transform && transform->getKnobByName("extendEdges") ) {
         KnobBoolPtr blackOutside = std::dynamic_pointer_cast<KnobBool>( getKnobByName(kRotoBrushBlackOutsideParam) );
         if (blackOutside) {
             blackOutside->setValue(false);
         }
     }
+
+    // The clone transform rotates and scales the source about the centre of the format of the RotoPaint node (that of
+    // its input, the project's without one), as in the reference host (#2492), not about the origin (the default of
+    // the parameter)
+    KnobDoublePtr cloneCenter = std::dynamic_pointer_cast<KnobDouble>( getKnobByName(kRotoBrushCenterParam) );
+    const RotoContextPtr context = getContext();
+    const NodePtr rotoPaint = context ? context->getNode() : NodePtr();
+    if (!cloneCenter || !rotoPaint) {
+        return;
+    }
+    const EffectInstancePtr effect = rotoPaint->getEffectInstance();
+    RectD format;
+    const RectI outputFormat = effect ? effect->getOutputFormat() : RectI();
+    if ( !outputFormat.isNull() ) {
+        format = outputFormat.toCanonical_noClipping( 0, effect->getAspectRatio(-1) );
+    } else {
+        Format projectFormat;
+        rotoPaint->getApp()->getProject()->getProjectDefaultFormat(&projectFormat);
+        format = projectFormat.toCanonicalFormat();
+    }
+    cloneCenter->setValues( (format.x1 + format.x2) / 2., (format.y1 + format.y2) / 2., ViewSpec::all(),
+                            eValueChangedReasonNatronInternalEdited );
 }
 
 // The margin of the bounding box of a stroke around its dabs, in pixels: it encloses the pixel around a dab that a dab
