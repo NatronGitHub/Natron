@@ -79,6 +79,15 @@ raiseIfHolderDeleted(const UserParamHolder* holder)
     return effect && raiseIfEffectDeleted(effect);
 }
 
+// Creating or removing a user parameter edits the node that other threads (the renders) use: on the main thread
+// only (#2515). function: the name of the Python function, for the error.
+static bool
+raiseIfHolderCantChange(const UserParamHolder* holder,
+                        const char* function)
+{
+    return raiseIfNotMainThread(function) || raiseIfHolderDeleted(holder);
+}
+
 ImageLayer::ImageLayer(const QString& layerName,
                        const QString& componentsPrettyName,
                        const QStringList& componentsName)
@@ -353,10 +362,7 @@ Effect::destroy(bool autoReconnect)
         return;
     }
     // Deleting a node is a main-thread operation, and other threads (the renders) may be using it (#2495)
-    if ( QThread::currentThread() != qApp->thread() ) {
-        PyErr_SetString(PyExc_RuntimeError, "Effect.destroy() must be called from the main thread: "
-                                            "call Effect.destroyLater() from a render callback or another thread");
-
+    if ( raiseIfNotMainThread("Effect.destroy()", "Effect.destroyLater()") ) {
         return;
     }
     destroyEffectNode(node, autoReconnect);
@@ -463,6 +469,10 @@ bool
 Effect::connectInput(int inputNumber,
                      const Effect* input)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.connectInput()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -481,6 +491,10 @@ Effect::connectInput(int inputNumber,
 void
 Effect::disconnectInput(int inputNumber)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.disconnectInput()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -582,6 +596,10 @@ Effect::getContainerGroup() const
 bool
 Effect::setCloneOf(const Effect* original)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setCloneOf()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) || ( original && raiseIfEffectDeleted(original) ) ) {
         return {};
     }
@@ -655,6 +673,10 @@ Effect::getScriptName() const
 bool
 Effect::setScriptName(const QString& scriptName)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setScriptName()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -680,6 +702,10 @@ Effect::getLabel() const
 void
 Effect::setLabel(const QString& name)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setLabel()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -860,6 +886,10 @@ void
 Effect::setPosition(double x,
                     double y)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setPosition()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -880,6 +910,10 @@ void
 Effect::setSize(double w,
                 double h)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSize()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -913,6 +947,10 @@ Effect::setColor(double r,
                  double g,
                  double b)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setColor()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -952,7 +990,7 @@ IntParam*
 UserParamHolder::createIntParam(const QString& name,
                                 const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createIntParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 1);
@@ -973,7 +1011,7 @@ Int2DParam*
 UserParamHolder::createInt2DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createInt2DParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 2);
@@ -994,7 +1032,7 @@ Int3DParam*
 UserParamHolder::createInt3DParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createInt3DParam()") ) {
         return {};
     }
     KnobIntPtr knob = _holder->createIntKnob(name.toStdString(), label.toStdString(), 3);
@@ -1015,7 +1053,7 @@ DoubleParam*
 UserParamHolder::createDoubleParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDoubleParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 1);
@@ -1036,7 +1074,7 @@ Double2DParam*
 UserParamHolder::createDouble2DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDouble2DParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 2);
@@ -1057,7 +1095,7 @@ Double3DParam*
 UserParamHolder::createDouble3DParam(const QString& name,
                                      const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createDouble3DParam()") ) {
         return {};
     }
     KnobDoublePtr knob = _holder->createDoubleKnob(name.toStdString(), label.toStdString(), 3);
@@ -1078,7 +1116,7 @@ BooleanParam*
 UserParamHolder::createBooleanParam(const QString& name,
                                     const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createBooleanParam()") ) {
         return {};
     }
     KnobBoolPtr knob = _holder->createBoolKnob( name.toStdString(), label.toStdString() );
@@ -1100,7 +1138,7 @@ UserParamHolder::createChoiceParam(const QString& name,
                                    const QString& label,
                                    int dimension)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createChoiceParam()") ) {
         return {};
     }
     if ( (dimension < 1) || (dimension > 2) ) {
@@ -1127,7 +1165,7 @@ UserParamHolder::createColorParam(const QString& name,
                                   const QString& label,
                                   bool useAlpha)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createColorParam()") ) {
         return {};
     }
     KnobColorPtr knob = _holder->createColorKnob(name.toStdString(), label.toStdString(), useAlpha ? 4 : 3);
@@ -1148,7 +1186,7 @@ StringParam*
 UserParamHolder::createStringParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createStringParam()") ) {
         return {};
     }
     KnobStringPtr knob = _holder->createStringKnob( name.toStdString(), label.toStdString() );
@@ -1169,7 +1207,7 @@ FileParam*
 UserParamHolder::createFileParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createFileParam()") ) {
         return {};
     }
     KnobFilePtr knob = _holder->createFileKnob( name.toStdString(), label.toStdString() );
@@ -1190,7 +1228,7 @@ OutputFileParam*
 UserParamHolder::createOutputFileParam(const QString& name,
                                        const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createOutputFileParam()") ) {
         return {};
     }
     KnobOutputFilePtr knob = _holder->createOuptutFileKnob( name.toStdString(), label.toStdString() );
@@ -1211,7 +1249,7 @@ PathParam*
 UserParamHolder::createPathParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createPathParam()") ) {
         return {};
     }
     KnobPathPtr knob = _holder->createPathKnob( name.toStdString(), label.toStdString() );
@@ -1232,7 +1270,7 @@ ButtonParam*
 UserParamHolder::createButtonParam(const QString& name,
                                    const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createButtonParam()") ) {
         return {};
     }
     KnobButtonPtr knob = _holder->createButtonKnob( name.toStdString(), label.toStdString() );
@@ -1253,7 +1291,7 @@ SeparatorParam*
 UserParamHolder::createSeparatorParam(const QString& name,
                                       const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createSeparatorParam()") ) {
         return {};
     }
     KnobSeparatorPtr knob = _holder->createSeparatorKnob( name.toStdString(), label.toStdString() );
@@ -1274,7 +1312,7 @@ GroupParam*
 UserParamHolder::createGroupParam(const QString& name,
                                   const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createGroupParam()") ) {
         return {};
     }
     KnobGroupPtr knob = _holder->createGroupKnob( name.toStdString(), label.toStdString() );
@@ -1295,7 +1333,7 @@ PageParam*
 UserParamHolder::createPageParam(const QString& name,
                                  const QString& label)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createPageParam()") ) {
         return {};
     }
     if (!_holder) {
@@ -1316,7 +1354,7 @@ UserParamHolder::createParametricParam(const QString& name,
                                        const QString& label,
                                        int nbCurves)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "createParametricParam()") ) {
         return {};
     }
     KnobParametricPtr knob = _holder->createParametricKnob(name.toStdString(), label.toStdString(), nbCurves);
@@ -1336,7 +1374,7 @@ UserParamHolder::createParametricParam(const QString& name,
 bool
 UserParamHolder::removeParam(Param* param)
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "removeParam()") ) {
         return {};
     }
     if (!param) {
@@ -1370,7 +1408,7 @@ Effect::getUserPageParam() const
 void
 UserParamHolder::refreshUserParamsGUI()
 {
-    if ( raiseIfHolderDeleted(this) ) {
+    if ( raiseIfHolderCantChange(this, "refreshUserParamsGUI()") ) {
         return;
     }
     _holder->recreateUserKnobs(false);
@@ -1432,6 +1470,10 @@ Effect::getRegionOfDefinition(double time,
 void
 Effect::setSubGraphEditable(bool editable)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setSubGraphEditable()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -1445,6 +1487,10 @@ bool
 Effect::addUserPlane(const QString& planeName,
                      const QStringList& channels)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.addUserPlane()") ) {
+        return {};
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return {};
     }
@@ -1575,6 +1621,10 @@ Effect::getPremult() const
 void
 Effect::setPagesOrder(const QStringList& pages)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setPagesOrder()") ) {
+        return;
+    }
     if ( raiseIfEffectDeleted(this) ) {
         return;
     }
@@ -1593,6 +1643,10 @@ Effect::setConvertedPyPlugInfo(const QString& pluginID,
                                const QString& description,
                                const QString& iconFilePath)
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.setConvertedPyPlugInfo()") ) {
+        return;
+    }
     NodePtr node = getInternalNode();
     if ( raiseIfNodeDeleted( node.get() ) ) {
         return;

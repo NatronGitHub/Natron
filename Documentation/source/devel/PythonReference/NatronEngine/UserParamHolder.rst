@@ -14,6 +14,13 @@ This is an abstract class that serves as a base interface for all objects that c
 user parameters.
 See :ref:`userParams.details`
 
+The functions that create or remove user parameters, and
+:func:`refreshUserParamsGUI()<NatronEngine.UserParamHolder.refreshUserParamsGUI>`, must be called from the main
+thread: in a render callback or a Python thread, they raise :class:`RuntimeError`.
+
+.. versionchanged:: 2.6
+   They raise :class:`RuntimeError` off the main thread. Before, they edited the node on the calling thread.
+
 Functions
 ^^^^^^^^^
 

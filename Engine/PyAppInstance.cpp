@@ -168,6 +168,10 @@ App::createNode(const QString& pluginID,
                 Group* group,
                 const NodeCreationPropertyMap& props) const
 {
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("App.createNode()") ) {
+        return NULL;
+    }
     NodeCollectionPtr collection = getCollectionFromGroup(group);
 
     if (!collection) {
@@ -207,6 +211,9 @@ App::createReader(const QString& filename,
                   Group* group,
                   const NodeCreationPropertyMap& props) const
 {
+    if ( raiseIfNotMainThread("App.createReader()") ) {
+        return NULL;
+    }
     if ( !checkProjectPathIsSet(getInternalApp(), filename) ) {
         return NULL;
     }
@@ -234,6 +241,9 @@ App::createWriter(const QString& filename,
                   Group* group,
                   const NodeCreationPropertyMap& props) const
 {
+    if ( raiseIfNotMainThread("App.createWriter()") ) {
+        return NULL;
+    }
     if ( !checkProjectPathIsSet(getInternalApp(), filename) ) {
         return NULL;
     }
@@ -553,13 +563,7 @@ App::projectLoadedWithErrors() const
 static bool
 checkMainThread(const char* function)
 {
-    if ( QThread::currentThread() != qApp->thread() ) {
-        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread", function);
-
-        return false;
-    }
-
-    return true;
+    return !raiseIfNotMainThread(function);
 }
 
 App*
