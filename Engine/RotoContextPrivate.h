@@ -196,10 +196,10 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushNatron25Param "natron25Brush"
 #define kRotoBrushNatron25ParamLabel "Natron 2.5 brush"
 #define kRotoBrushNatron25ParamHint \
-    "Paints the selected stroke(s) as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits and hard " \
-    "dabs without antialiasing, dabs closer together where the pressure makes them smaller, the visible portion " \
-    "counted in the points evaluated along the stroke, and a Blur stroke that fades to black near the edges of " \
-    "the image.\n" \
+    "Paints the stroke as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits, hard dabs without " \
+    "antialiasing whose opacity the pressure does not alter, dabs closer together where the pressure makes them " \
+    "smaller, the visible portion counted in the points evaluated along the stroke, and a Blur stroke that fades to " \
+    "black near the edges of the image.\n" \
     "Projects saved by Natron 2.5 and earlier open with it checked, so that their strokes render as they did; new " \
     "strokes (also those made by Python scripts) have it unchecked."
 
@@ -1202,6 +1202,9 @@ public:
         natron25Brush->setHintToolTip( tr(kRotoBrushNatron25ParamHint) );
         natron25Brush->setAnimationEnabled(false);
         natron25Brush->setDefaultValue(false);
+        // hidden: set when a project of Natron 2.5 or earlier loads (RotoDrawableItem::load()), saved, and settable
+        // from Python; the RotoPaint node has no copy of it (#2510)
+        natron25Brush->setSecretByDefault(true);
         knobs.push_back(natron25Brush);
 
 
@@ -2018,18 +2021,6 @@ public:
             strokePage->addKnob(buildUp);
             buildUpKnob = buildUp;
 
-            KnobBoolPtr natron25Brush = AppManager::createKnob<KnobBool>( effect.get(), tr(kRotoBrushNatron25ParamLabel) );
-            natron25Brush->setName(kRotoBrushNatron25Param);
-            natron25Brush->setHintToolTip( tr(kRotoBrushNatron25ParamHint) );
-            natron25Brush->setAnimationEnabled(false);
-            natron25Brush->setDefaultValue(false);
-            natron25Brush->setAddNewLine(true);
-            natron25Brush->setDefaultAllDimensionsEnabled(false);
-            natron25Brush->setIsPersistent(false);
-            knobs.push_back(natron25Brush);
-            strokeKnobs.push_back(natron25Brush);
-            strokePage->addKnob(natron25Brush);
-
             KnobDoublePtr visiblePortion = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoBrushVisiblePortionParamLabel), 2, true);
             visiblePortion->setName(kRotoBrushVisiblePortionParam);
             visiblePortion->setHintToolTip( tr(kRotoBrushVisiblePortionParamHint) );
@@ -2374,6 +2365,10 @@ public:
                           bool doBuildUp,
                           const std::vector<std::pair<double, double> >& opacityStops,
                           double opacity);
+    // Paints the strokes of the item (a paint stroke with the Natron 2.5 brush, an open shape with the Natron 2.5
+    // fall-off curve) in cairo, as Natron 2.5 did: when the pressure alters the opacity, it scales the soft dabs only,
+    // and a hard dab has the opacity of the stroke (#2510). distToNext is the distance to the next dab at the start;
+    // returns it at the end.
     static double renderStroke(cairo_t* cr,
                                std::vector<cairo_pattern_t*>& dotPatterns,
                                const std::list<std::list<std::pair<Point, double> > >& strokes,

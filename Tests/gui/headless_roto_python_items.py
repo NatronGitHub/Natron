@@ -110,7 +110,7 @@ def check_pressure_opacity(app, outdir):
     stroke.getParam("buildUp").set(False)  # the dabs don't add up: the stroke has the opacity of one dab
     got = pixel(app, node, outdir, "pressure", (150, 100))
     want = tuple(0.25 + 0.75 * b for b in BG)
-    # the brush is drawn in 8 bits
+    # a new stroke has the brush of the reference host, in floating point: the tolerance is only slack
     check(near(got, want, 2. / 255), "pressure 0.25 gave %r, expected %r" % (got, want))
 
 
