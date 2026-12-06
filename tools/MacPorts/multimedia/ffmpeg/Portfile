@@ -18,7 +18,7 @@ conflicts           ffmpeg-devel
 
 # Please increase the revision of mpv whenever ffmpeg's version is updated.
 version             9.0.2
-revision            5
+revision            6
 epoch               1
 
 license             LGPL-2.1+
@@ -71,6 +71,9 @@ depends_build-append \
                     path:bin/pkg-config:pkgconfig \
                     port:texinfo
 
+# Natron: no zvbi (no --enable-libzvbi below): its PDC and packet 8/30 decoders are GPL-2.0-only,
+# which can't be combined with the LGPL-3 libheif in openfx-io, and openfx-io never decodes
+# teletext (maintainer's decision, 2026-12-06)
 depends_lib-append \
                     port:bzip2 \
                     path:lib/pkgconfig/cairo.pc:cairo \
@@ -104,8 +107,7 @@ depends_lib-append \
                     port:webp \
                     port:xz \
                     port:zimg \
-                    port:zlib \
-                    port:zvbi
+                    port:zlib
 
 patchfiles-append   patch-libavcodec-audiotoolboxenc.c.diff
 
@@ -162,7 +164,7 @@ compiler.blacklist-append \
 
 # Natron: subport ffmpeg-lgpl, the FFmpeg of COMMERCIAL Natron builds (#1302): the same version
 # and configuration as "ffmpeg +gpl2 +highbitdepth +natronmini", without +gpl2 (no x264, x265, Xvid
-# or vid.stab) and without libzvbi, so LGPL-2.1+. It is installed in ${prefix}/libexec/ffmpeg-lgpl, with no links in
+# or vid.stab), so LGPL-2.1+. It is installed in ${prefix}/libexec/ffmpeg-lgpl, with no links in
 # ${prefix}/bin, so that it can be installed next to ffmpeg. tools/jenkins/common.sh uses it when
 # NATRON_LICENSE=COMMERCIAL.
 subport ffmpeg-lgpl {
@@ -268,22 +270,11 @@ configure.args-append \
                     --enable-libvpx \
                     --enable-libwebp \
                     --enable-libzimg \
-                    --enable-libzvbi \
                     --enable-lzma \
                     --enable-pthreads \
                     --enable-shared \
                     --enable-swscale \
                     --enable-zlib
-
-# Natron: ffmpeg-lgpl has no teletext (after the configure.args above, which enable libzvbi):
-# libzvbi is GPL-2+ and is kept out of COMMERCIAL builds (maintainer's decision, 2026-11-20)
-if {${subport} eq "ffmpeg-lgpl"} {
-    depends_lib-delete \
-                    port:zvbi
-    configure.args-replace \
-                    --enable-libzvbi \
-                    --disable-libzvbi
-}
 
 post-extract {
     # fix file perms; tarball contents deny group and world read
