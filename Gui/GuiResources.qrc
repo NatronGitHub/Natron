@@ -5,7 +5,6 @@
         <file alias="LICENSE.txt">../LICENSE.txt</file>
         <file alias="LICENSE_SHORT.txt">../LICENSE_SHORT.txt</file>
         <file alias="LICENSE-README.md">../tools/license/components/README.md</file>
-        <file alias="LICENSE-AGPL-3.0.txt">../tools/license/components/LICENSE-AGPL-3.0.txt</file>
         <file alias="LICENSE-Apache-2.0.txt">../tools/license/components/LICENSE-Apache-2.0.txt</file>
         <file alias="LICENSE-Boost.txt">../tools/license/components/LICENSE-Boost.txt</file>
         <file alias="LICENSE-Brotli.txt">../tools/license/components/LICENSE-Brotli.txt</file>
