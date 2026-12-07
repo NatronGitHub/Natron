@@ -84,6 +84,30 @@ libmv/tracking/retrack_region_tracker.cc (yy1 was initialized from *x2 instead
 of *y2). Upstream has the same fix (Blender d31abfef2cb, 2021), and that file
 is no longer bundled (Natron does not use RetrackRegionTracker).
 
+Checking the bundle
+-------------------
+This script, run from libs/libmv with git and patch, downloads intern/libmv
+from Blender at the bundled commit (a shallow, sparse fetch of about 5 MB),
+copies the files listed in files.txt and the ChangeLog, applies the patches,
+and compares the result with the bundle. It prints "identical" when the
+bundled files are exactly Blender's with the patches applied.
+
+    commit=a288aaadb12f7fe01a3d76c62530d94f5b831c61
+    tmp=$(mktemp -d) && git -C "$tmp" init -q blender &&
+    git -C "$tmp/blender" fetch -q --depth 1 --filter=blob:none \
+        https://projects.blender.org/blender/blender.git "$commit" &&
+    git -C "$tmp/blender" sparse-checkout set --no-cone /intern/libmv/ &&
+    git -C "$tmp/blender" checkout -q FETCH_HEAD &&
+    (cd "$tmp/blender/intern/libmv" &&
+        tar cf - ChangeLog $(cat "$OLDPWD/files.txt")) |
+        (mkdir "$tmp/libmv" && cd "$tmp/libmv" && tar xf -) &&
+    for p in patches/*.patch; do
+        patch -s -p1 -d "$tmp/libmv" < "$p" || break
+    done &&
+    diff -r "$tmp/libmv" . -x CMakeLists.txt -x README.Natron -x files.txt \
+        -x mkfiles.sh -x update.sh -x patches && echo identical
+    rm -rf "$tmp"
+
 Build
 -----
 CMakeLists.txt reads files.txt and builds the static library mv from its .cc
