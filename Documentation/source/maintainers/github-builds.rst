@@ -116,7 +116,10 @@ through its pull request. In addition:
   Docs builds the documentation (``.readthedocs.yaml``, see
   :ref:`maint-building-manual`).
 - A new push to a pull request cancels its previous run (``concurrency``);
-  runs for pushes to a branch or a tag are never cancelled.
+  runs for pushes to a branch or a tag are never cancelled once they run.
+  The group also holds the event type: a group keeps only its newest
+  waiting run, so a push to a branch would otherwise replace the weekly or
+  a manual run that waits for the previous push run to finish.
 - The workflow runs with read-only ``permissions`` (``contents: read``).
 
 Build configurations
@@ -463,10 +466,13 @@ are the same in every workflow:
   ``msystem`` (UCRT64) publishes only x86_64, and arm64 keeps its older
   assets, whose ``-commit.txt`` gives their run.
 
-Each workflow publishes one run at a time (a ``concurrency`` group per
-workflow). ``gh release upload --clobber`` deletes an asset and then uploads
-its replacement, so a publish that fails or is cancelled can leave an asset
-missing until the next run, and a download during a publish may fail.
+Each workflow publishes one run at a time (the publish job's ``concurrency``
+group, one per workflow). The runs themselves are grouped per workflow, event
+and ref, so a weekly run and a manual run can build at the same time; the
+second to finish waits for the first to publish. ``gh release upload
+--clobber`` deletes an asset and then uploads its replacement, so a publish
+that fails or is cancelled can leave an asset missing until the next run, and
+a download during a publish may fail.
 
 A ``macos_arm64.yml`` run with the ``dmg`` input (a DMG built elsewhere,
 e.g. in a ``tools/tart`` VM) builds nothing and never publishes to
@@ -677,7 +683,7 @@ and runners:
    needing it, so publishing doesn't wait for a job queued for want of a
    runner; its late result, if any, is ignored. The run itself stays open
    until that job runs or GitHub drops it (up to 24 hours), which only delays
-   a manual run on the same ref (``concurrency``).
+   the next run of the same event on the same ref (``concurrency``).
 4. **release**: on pre-release tags only, if ``macos15`` passed, the DMG and
    the test results are attached to the GitHub pre-release.
 5. **natron_testing**: on RB-2.6, weekly and by hand, if ``macos15`` passed,
