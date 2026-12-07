@@ -407,7 +407,11 @@ publish weekly packages or SDKs.
 - **Release names:** a repository's dated weekly assets go on its
   ``natron_testing`` rolling pre-release, which a repository without one
   creates under that name. Natron is the exception: its dated assets go on
-  ``natron-weekly``, and ``natron_testing`` keeps the stable names.
+  ``natron-weekly``, and ``natron_testing`` keeps the stable names. The
+  first publication creates a missing release, its tag at the head of the
+  default branch; if that fails, the job stops and prints the
+  ``gh release create`` command that creates it by hand, with the same title
+  and notes.
 - **Dated assets** are named
   ``<Package>-<branch>-<OS>-<arch>-<YYYYMMDD>-<shortsha>.<ext>``, the date
   being the UTC date of the build, for example

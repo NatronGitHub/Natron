@@ -46,7 +46,9 @@ name: Weekly release
 # them (sdk_release.sh ids), last; with "stable", the same files again under the stable names;
 # then deletes the builds of each PREFIX older than "days", except the "keep" newest
 # (sdk_release.sh prune). Only dated names (id_regex) are ever deleted: the stable names never
-# match it.
+# match it. A missing release is created on the first publication, its tag at the head of the
+# default branch; if GitHub refuses it, the job stops before uploading anything and prints the
+# "gh release create" command that creates it by hand.
 on:
   workflow_call:
     inputs:
