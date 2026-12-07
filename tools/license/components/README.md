@@ -15,7 +15,7 @@ Natron binaries include components from the following libraries:
 * openfx-misc (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-misc
 * openfx-arena (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-arena
 * openfx-gmic (CeCILL-C, LGPL-like) https://github.com/NatronGitHub/openfx-gmic
-* Eigen 3 (MPL 2.0) https://libeigen.gitlab.io/
+* Eigen (MPL 2.0; the bfloat16 code under the Apache License 2.0, the Intel MKL/BLAS/LAPACKE/PARDISO bindings and AlignedBox::transform under the BSD 3-Clause License, the half-float conversions under a BSD-style notice, and the COLAMD ordering and SparseLU code under the permissive COLAMD and SuperLU notices) https://libeigen.gitlab.io/
 * Ceres Solver (New BSD; two headers from Abseil under the Apache License 2.0) http://ceres-solver.org/
 * libmv (MIT) https://projects.blender.org/blender/blender/src/branch/main/intern/libmv
 * openMVG (MPL 2.0) http://imagine.enpc.fr/~moulonp/openMVG/

@@ -288,7 +288,8 @@ void AbsoluteOrientation(const Mat3X &X,
 
   // Find the unit quaternion q that maximizes qNq. It is the eigenvector
   // corresponding to the largest eigenvalue.
-  Vec4 q = N.jacobiSvd(Eigen::ComputeFullU).matrixU().col(0);
+  Eigen::JacobiSVD<Mat4> svd(N, Eigen::ComputeFullU);
+  Vec4 q = svd.matrixU().col(0);
 
   // Retrieve the 3x3 rotation matrix.
   Vec4 qq = q.array() * q.array();
