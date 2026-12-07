@@ -431,6 +431,8 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
             effect->tryConcatenateTransforms( time, /*draftRender=*/false, view, nodeRequest->mappedScale, fvRequest->globalData.transforms.get() );
         }
 
+        fvRequest->globalData.ownTransformRepeatedEdgesInput = effect->getOwnTransformRepeatedEdgesInput(time, nodeRequest->mappedScale, view);
+
         ///Get the frame/views needed for this frame/view
         fvRequest->globalData.frameViewsNeeded = effect->getFramesNeeded_public(nodeRequest->nodeHash, time, view, mappedLevel);
     } // if (foundFrameView != nodeRequest->frames.end()) {
@@ -511,12 +513,18 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
     FrameViewPerRequestData fvPerRequestData;
     effect->getRegionsOfInterest_public(time, nodeRequest->mappedScale, fvRequest->globalData.rod, canonicalRenderWindow, view, &fvPerRequestData.inputsRoi);
 
+    // The effect's own transform repeats the edges of an input that isn't folded (a folded one is clamped by
+    // transformInputRois() below): the host clamps its RoI to the input's edge where it misses it (#2564)
+    effect->clampOwnTransformInputRoI(fvRequest->globalData.ownTransformRepeatedEdgesInput,
+                                      useTransforms ? fvRequest->globalData.transforms : InputMatrixMapPtr(),
+                                      time, nodeRequest->mappedScale, view, &fvPerRequestData.inputsRoi);
+
 
     ///Transform Rois and get the reroutes map
     if (useTransforms) {
         if (fvRequest->globalData.transforms) {
             fvRequest->globalData.reroutesMap.reset( new std::map<int, EffectInstancePtr>() );
-            transformInputRois( effect.get(), fvRequest->globalData.transforms, par, nodeRequest->mappedScale, &fvPerRequestData.inputsRoi, fvRequest->globalData.reroutesMap.get() );
+            transformInputRois( effect.get(), fvRequest->globalData.transforms, par, nodeRequest->mappedScale, time, view, &fvPerRequestData.inputsRoi, fvRequest->globalData.reroutesMap.get() );
         }
     }
 
