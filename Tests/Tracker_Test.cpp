@@ -25,6 +25,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <vector>
 #include <cmath>
 #include <cstdlib>
@@ -538,4 +539,128 @@ TEST(ModelSearch, HomographyNPoints)
     }
 
     testHomography(rng, x1);
+}
+
+// The 7-point fundamental-matrix solver keeps the real roots of a cubic: one or three. Regression test of
+// https://github.com/NatronGitHub/Natron/issues/2575 (a cubic with one real root aborted Debug builds).
+TEST(ModelSearch, FundamentalCubicRoots)
+{
+    Robust::Vec3 sol;
+
+    // x^3 - 1: one real root
+    ASSERT_EQ( Robust::FundamentalSolver::SolvePolynomial(Robust::Vec4(1., 0., 0., -1.), &sol), 1 );
+    EXPECT_NEAR(sol(0), 1., 1e-12);
+
+    // x^3 + x - 2: one real root, 1, with a negative cube root argument (r - sqrt(Delta) < 0)
+    ASSERT_EQ( Robust::FundamentalSolver::SolvePolynomial(Robust::Vec4(1., 0., 1., -2.), &sol), 1 );
+    EXPECT_NEAR(sol(0), 1., 1e-12);
+
+    // (x - 1)(x - 2)(x - 3) = x^3 - 6x^2 + 11x - 6: three real roots
+    ASSERT_EQ( Robust::FundamentalSolver::SolvePolynomial(Robust::Vec4(1., -6., 11., -6.), &sol), 3 );
+    std::sort( sol.data(), sol.data() + 3 );
+    EXPECT_NEAR(sol(0), 1., 1e-9);
+    EXPECT_NEAR(sol(1), 2., 1e-9);
+    EXPECT_NEAR(sol(2), 3., 1e-9);
+}
+
+static Robust::Mat3
+crossProductMatrix(const Robust::Vec3& t)
+{
+    Robust::Mat3 m;
+
+    m << 0., -t(2), t(1),
+        t(2), 0., -t(0),
+        -t(1), t(0), 0.;
+
+    return m;
+}
+
+// The fundamental matrix of two views of a 3D scene, from known cameras: the model search must
+// find it (up to scale) in pixel coordinates, and reject the outliers. Regression test of
+// https://github.com/NatronGitHub/Natron/issues/2575 (the model was returned in normalized
+// coordinates, and its error was a squared distance). The two images have different, non-square
+// sizes, so that a width/height or first/second image mix-up in the normalization shows.
+TEST(ModelSearch, FundamentalNPoints)
+{
+    const int w1 = 640;
+    const int h1 = 480;
+    const int w2 = 720;
+    const int h2 = 576;
+    const int n = 200;
+    const double outliersProp = 0.2;
+    RandomNumberGenerator rng(kDefaultSeed);
+
+    // Same intrinsics in both views; the second camera is rotated by 0.1 rad around the y axis and moved.
+    Robust::Mat3 K;
+    K << 400., 0., 250.,
+        0., 400., 250.,
+        0., 0., 1.;
+    const double angle = 0.1;
+    Robust::Mat3 R;
+    R << std::cos(angle), 0., std::sin(angle),
+        0., 1., 0.,
+        -std::sin(angle), 0., std::cos(angle);
+    const Robust::Vec3 t(-30., 5., 2.);
+    // x2^T F x1 = 0 with F = K^-T [t]x R K^-1
+    const Robust::Mat3 Kinv = K.inverse();
+    const Robust::Mat3 F = Kinv.transpose() * crossProductMatrix(t) * R * Kinv;
+
+    std::vector<Point> x1(n), x2(n);
+    std::vector<bool> isOutlier(n, false);
+    int nbOutliers = 0;
+    for (int i = 0; i < n; ++i) {
+        // a point at a depth of 200 to 400 in front of the first camera
+        const Robust::Vec3 X( (rng() % 1000) / 10. - 50., (rng() % 1000) / 10. - 50., 200. + (rng() % 1000) / 5. );
+        const Robust::Vec3 p1 = K * X;
+        const Robust::Vec3 p2 = K * (R * X + t);
+        x1[i].x = p1(0) / p1(2);
+        x1[i].y = p1(1) / p1(2);
+        x2[i].x = p2(0) / p2(2);
+        x2[i].y = p2(1) / p2(2);
+        // As in computeHomography(), outliers are more likely at the end, for PROSAC.
+        const double prob = (outliersProp * i) / (double)n;
+        if ( (rng() % 100) <= (prob * 100) ) {
+            // move x2 100 pixels away from the epipolar line of x1
+            const Robust::Vec3 l2 = F * Robust::Vec3(x1[i].x, x1[i].y, 1.);
+            const double norm = std::sqrt( l2(0) * l2(0) + l2(1) * l2(1) );
+            x2[i].x += 100. * l2(0) / norm;
+            x2[i].y += 100. * l2(1) / norm;
+            isOutlier[i] = true;
+            ++nbOutliers;
+        }
+    }
+    ASSERT_GT(nbOutliers, 0);
+
+    Robust::Mat3 foundModel;
+    InliersVec inliers;
+    try {
+        runProsacForModel<Robust::FundamentalSolver>(x1, x2, w1, h1, w2, h2, &foundModel, &inliers);
+    } catch (...) {
+        ASSERT_TRUE(false);
+    }
+    ASSERT_EQ( (int)inliers.size(), n );
+    for (int i = 0; i < n; ++i) {
+        EXPECT_EQ(inliers[i], !isOutlier[i]) << "point " << i;
+    }
+
+    // F is defined up to scale (and sign): compare the unit-norm matrices.
+    const Robust::Mat3 expected = F / F.norm();
+    Robust::Mat3 found = foundModel / foundModel.norm();
+    if (found.cwiseProduct(expected).sum() < 0.) {
+        found = -found;
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            EXPECT_NEAR(expected(i, j), found(i, j), 1e-6);
+        }
+    }
+
+    // The inliers satisfy the epipolar constraint of the found model in pixel coordinates.
+    for (int i = 0; i < n; ++i) {
+        if (!isOutlier[i]) {
+            const Robust::Vec2 a(x1[i].x, x1[i].y);
+            const Robust::Vec2 b(x2[i].x, x2[i].y);
+            EXPECT_NEAR(Robust::FundamentalSolver::Error(foundModel, a, b), 0., 1e-8) << "point " << i;
+        }
+    }
 }
