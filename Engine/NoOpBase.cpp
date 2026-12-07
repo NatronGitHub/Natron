@@ -87,7 +87,8 @@ NoOpBase::getTransform(double /*time*/,
                        bool /*draftRender*/,
                        ViewIdx /*view*/,
                        EffectInstancePtr* inputToTransform,
-                       Transform::Matrix3x3* transform)
+                       Transform::Matrix3x3* transform,
+                       int* /*transformEdges*/) // none: stays 0
 {
     *inputToTransform = getInput(0);
     if (!*inputToTransform) {

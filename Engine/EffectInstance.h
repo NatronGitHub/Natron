@@ -1026,12 +1026,16 @@ protected:
         return eStatusOK;
     }
 
+    // transformEdges: set to the edge handling of the transform (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h:
+    // 0 none, 1 black outside, 2 extend edges) when it returns eStatusOK. It is never null (getTransform_public() passes
+    // a local), and it is 0 on entry
     virtual StatusEnum getTransform(double /*time*/,
                                     const RenderScale & /*renderScale*/,
                                     bool /*draftRender*/,
                                     ViewIdx /*view*/,
                                     EffectInstancePtr* /*inputToTransform*/,
-                                    Transform::Matrix3x3* /*transform*/) WARN_UNUSED_RETURN
+                                    Transform::Matrix3x3* /*transform*/,
+                                    int* /*transformEdges*/) WARN_UNUSED_RETURN
     {
         return eStatusReplyDefault;
     }
@@ -1040,12 +1044,14 @@ public:
 
 
     StatusEnum render_public(const RenderActionArgs & args) WARN_UNUSED_RETURN;
+    // transformEdges, if not null: the edge handling of the transform (see getTransform())
     StatusEnum getTransform_public(double time,
                                    const RenderScale & renderScale,
                                    bool draftRender,
                                    ViewIdx view,
                                    EffectInstancePtr* inputToTransform,
-                                   Transform::Matrix3x3* transform) WARN_UNUSED_RETURN;
+                                   Transform::Matrix3x3* transform,
+                                   int* transformEdges = nullptr) WARN_UNUSED_RETURN;
 
 protected:
 /**
@@ -1104,6 +1110,10 @@ public:
      * @param roiPixel If non NULL will be set to the render window used to render the image, that is, either the
      * region of interest of this effect on the input effect we want to render or the optionalBounds if set, but
      * converted to pixel coordinates
+     * @param transform If non NULL will be set to the folded transform of the input (see tryConcatenateTransforms()),
+     * or to NULL
+     * @param transformEdges If non NULL will be set to the edge handling of that folded transform
+     * (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h), or to 0
      */
     ImagePtr getImage(int inputNb,
                                       const double time,
@@ -1116,7 +1126,8 @@ public:
                                       const StorageModeEnum returnStorage,
                                       const ImageBitDepthEnum* textureDepth,
                                       RectI* roiPixel,
-                                      Transform::Matrix3x3Ptr* transform = 0) WARN_UNUSED_RETURN;
+                                      Transform::Matrix3x3Ptr* transform = 0,
+                                      int* transformEdges = nullptr) WARN_UNUSED_RETURN;
     virtual void aboutToRestoreDefaultValues() OVERRIDE FINAL;
     virtual bool shouldCacheOutput(bool isFrameVaryingOrAnimated, double time, ViewIdx view, int visitsCount) const;
 

@@ -84,6 +84,7 @@
 #define kNatronTestPluginMaskIdentityNoTiles "net.natron.test.MaskIdentityNoTiles"
 #define kNatronTestPluginInOrder "net.natron.test.InOrder"
 #define kNatronTestPluginActionStatus "net.natron.test.ActionStatus"
+#define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
 
 namespace NatronTestPlugin {
 using NatronTest::createNode;

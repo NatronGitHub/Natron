@@ -114,6 +114,7 @@ set(Tests_SOURCES
     OfxSuiteStatus_Test.cpp
     OfxSyncPrivateData_Test.cpp
     OfxTestPlugin_Test.cpp
+    OfxTransformEdges_Test.cpp
     OfxViewParams_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp

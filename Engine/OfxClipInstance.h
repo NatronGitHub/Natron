@@ -374,6 +374,7 @@ public:
                             AccessEnum accessMode,
                             const RectI& renderWindow,
                             const Transform::Matrix3x3Ptr& mat,
+                            int transformEdges, // kNatronOfxImageEffectPropTransformEdges, with mat
                             const std::string& components,
                             int nComps,
                             double par);
@@ -398,11 +399,12 @@ public:
                        OfxImageCommon::AccessEnum accessMode,
                        const RectI& renderWindow,
                        const Transform::Matrix3x3Ptr& mat,
+                       int transformEdges,
                        const std::string& components,
                        int nComps,
                       double par)
         : OFX::Host::ImageEffect::Image()
-        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, components, nComps, par)
+        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, transformEdges, components, nComps, par)
     {
     }
 };

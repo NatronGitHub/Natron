@@ -553,7 +553,10 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
 
 5. **Transform concatenation.** If the preference is enabled, consecutive
    transform nodes are merged (``tryConcatenateTransforms``), so the image is
-   resampled only once. Then the RoI is computed: if the effect supports
+   resampled only once. The image also gets the edge handling of the folded
+   node closest to the source whose edge handling isn't "none"
+   (``kNatronOfxImageEffectPropTransformEdges``: Black Outside or Extend
+   Edges), which the receiving plug-in may apply instead of its own. Then the RoI is computed: if the effect supports
    tiles, the requested RoI is clipped to the image bounds; otherwise the RoI
    becomes the full image bounds.
 

@@ -300,7 +300,8 @@ public:
                                     bool draftRender,
                                     ViewIdx view,
                                     EffectInstancePtr* inputToTransform,
-                                    Transform::Matrix3x3* transform) OVERRIDE FINAL WARN_UNUSED_RETURN;
+                                    Transform::Matrix3x3* transform,
+                                    int* transformEdges) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool isHostMaskingEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool isHostMixingEnabled() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
