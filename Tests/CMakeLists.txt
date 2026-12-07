@@ -179,10 +179,9 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         COMPILE_OPTIONS "-ffast-math"
         COMPILE_DEFINITIONS NATRON_TESTS_FAST_MATH_TU)
 endif()
-# openMVG and mv first, for the order of the SYSTEM include directories (see Engine/CMakeLists.txt)
+# mv first, for the order of the SYSTEM include directories (see Engine/CMakeLists.txt)
 target_link_libraries(Tests
     PRIVATE
-        openMVG
         mv
         NatronEngine
         qhttpserver

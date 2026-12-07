@@ -146,7 +146,7 @@ parametric parameters of ``libs/OpenFX_extensions``.
    :alt: Natron links NatronGui; NatronGui and NatronRenderer link
          NatronEngine; NatronEngine links HostSupport (built from
          libs/OpenFX/HostSupport), embeds Python, and links the bundled ceres,
-         libmv, openMVG, md4c and libtess; NatronGui also links qhttpserver;
+         libmv, md4c and libtess; NatronGui also links qhttpserver;
          natron-python links only Python. NatronGui implements the interfaces
          that NatronEngine declares in its *I.h headers.
    :caption: Layers and executables. Solid arrows: "links". Dotted arrow:
@@ -163,7 +163,7 @@ parametric parameters of ``libs/OpenFX_extensions``.
        HostSupport["libs/OpenFX/HostSupport<br/>HostSupport (OfxHost)"]
        Python(["Python"])
        subgraph bundled ["Bundled libraries (libs/)"]
-           EngineLibs["ceres, libmv, openMVG,<br/>md4c, libtess"]
+           EngineLibs["ceres, libmv,<br/>md4c, libtess"]
            qhttpserver["qhttpserver"]
        end
 

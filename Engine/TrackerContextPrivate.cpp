@@ -40,6 +40,18 @@
 #include "Engine/TrackerNode.h"
 #include "Engine/TrackerContext.h"
 
+// clang-format off
+#if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
+GCC_DIAG_OFF(maybe-uninitialized)
+#endif
+GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
+#include "Engine/Prosac.h"
+GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
+#if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
+GCC_DIAG_ON(maybe-uninitialized)
+#endif
+// clang-format on
+
 
 #ifdef DEBUG
 //#define TRACKER_GENERATE_DATA_SEQUENTIALLY
@@ -1555,20 +1567,20 @@ applyHomography(const Point& p,
     return Transform::toEuclidean( Transform::matApply( h, euclideanToHomogenous(p) ), &ret->x, &ret->y );
 }
 
-using namespace openMVG::robust;
+using namespace Robust;
 static void
 throwProsacError(ProsacReturnCodeEnum c,
                  int nMinSamples)
 {
     switch (c) {
-    case openMVG::robust::eProsacReturnCodeFoundModel:
+    case Robust::eProsacReturnCodeFoundModel:
         break;
-    case openMVG::robust::eProsacReturnCodeInliersIsMinSamples:
+    case Robust::eProsacReturnCodeInliersIsMinSamples:
         break;
-    case openMVG::robust::eProsacReturnCodeNoModelFound:
+    case Robust::eProsacReturnCodeNoModelFound:
         throw std::runtime_error("Could not find a model for the given correspondences.");
         break;
-    case openMVG::robust::eProsacReturnCodeNotEnoughPoints: {
+    case Robust::eProsacReturnCodeNotEnoughPoints: {
         std::stringstream ss;
         ss << "This model requires a minimum of ";
         ss << nMinSamples;
@@ -1576,10 +1588,10 @@ throwProsacError(ProsacReturnCodeEnum c,
         throw std::runtime_error( ss.str() );
         break;
     }
-    case openMVG::robust::eProsacReturnCodeMaxIterationsFromProportionParamReached:
+    case Robust::eProsacReturnCodeMaxIterationsFromProportionParamReached:
         throw std::runtime_error("Maximum iterations computed from outliers proportion reached");
         break;
-    case openMVG::robust::eProsacReturnCodeMaxIterationsParamReached:
+    case Robust::eProsacReturnCodeMaxIterationsParamReached:
         throw std::runtime_error("Maximum solver iterations reached");
         break;
     }
@@ -1614,7 +1626,7 @@ searchForModel(const bool dataSetIsManual,
     typedef ProsacKernelAdaptor<MODELTYPE> KernelType;
 
     assert( x1.size() == x2.size() );
-    openMVG::Mat M1( 2, x1.size() ), M2( 2, x2.size() );
+    Robust::Mat M1( 2, x1.size() ), M2( 2, x2.size() );
     for (std::size_t i = 0; i < x1.size(); ++i) {
         M1(0, i) = x1[i].x;
         M1(1, i) = x1[i].y;
@@ -1660,9 +1672,9 @@ TrackerContextPrivate::computeTranslationFromNPoints(const bool dataSetIsManual,
                                                      Point* translation,
                                                      double *RMS)
 {
-    openMVG::Vec2 model = openMVG::Vec2::Zero();
+    Robust::Vec2 model = Robust::Vec2::Zero();
 
-    searchForModel<openMVG::robust::Translation2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    searchForModel<Robust::Translation2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
     translation->x = model(0);
     translation->y = model(1);
 }
@@ -1681,10 +1693,10 @@ TrackerContextPrivate::computeSimilarityFromNPoints(const bool dataSetIsManual,
                                                     double* scale,
                                                     double *RMS)
 {
-    openMVG::Vec4 model = openMVG::Vec4::Zero();
+    Robust::Vec4 model = Robust::Vec4::Zero();
 
-    searchForModel<openMVG::robust::Similarity2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
-    openMVG::robust::Similarity2DSolver::rtsFromVec4(model, &translation->x, &translation->y, scale, rotate);
+    searchForModel<Robust::Similarity2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    Robust::Similarity2DSolver::rtsFromVec4(model, &translation->x, &translation->y, scale, rotate);
     *rotate = Transform::toDegrees(*rotate);
 }
 
@@ -1700,13 +1712,13 @@ TrackerContextPrivate::computeHomographyFromNPoints(const bool dataSetIsManual,
                                                     Transform::Matrix3x3* homog,
                                                     double *RMS)
 {
-    openMVG::Mat3 model = openMVG::Mat3::Zero();
+    Robust::Mat3 model = Robust::Mat3::Zero();
 
 #ifdef DEBUG
     std::vector<bool> inliers;
 #endif
 
-    searchForModel<openMVG::robust::Homography2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS
+    searchForModel<Robust::Homography2DSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS
 #ifdef DEBUG
                                                         , &inliers
 #endif
@@ -1744,9 +1756,9 @@ TrackerContextPrivate::computeFundamentalFromNPoints(const bool dataSetIsManual,
                                                      Transform::Matrix3x3* fundamental,
                                                      double *RMS)
 {
-    openMVG::Mat3 model = openMVG::Mat3::Zero();
+    Robust::Mat3 model = Robust::Mat3::Zero();
 
-    searchForModel<openMVG::robust::FundamentalSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
+    searchForModel<Robust::FundamentalSolver>(dataSetIsManual, robustModel, x1, x2, w1, h1, w2, h2, &model, RMS);
 
     *fundamental = Transform::Matrix3x3( model(0, 0), model(0, 1), model(0, 2),
                                          model(1, 0), model(1, 1), model(1, 2),

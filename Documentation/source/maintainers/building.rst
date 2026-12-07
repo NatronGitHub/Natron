@@ -39,13 +39,12 @@ The module dependency graph comes from the targets' link dependencies (each
 parentheses). In short::
 
     mv (libs/libmv)             → ceres
-    openMVG (libs/openMVG)      → ceres
-    NatronEngine (Engine)       → ceres mv openMVG tess md4c
+    NatronEngine (Engine)       → ceres mv tess md4c
                                   HostSupport HostSupportOpenGL
     NatronRenderer (Renderer)   → NatronEngine
     NatronGui (Gui)             → NatronEngine qhttpserver
     Natron (App)                → NatronGui
-    Tests                       → NatronEngine mv openMVG qhttpserver
+    Tests                       → NatronEngine mv qhttpserver
     NatronTestPlugin (Tests)    → openfx::Api (the OFX headers) and OpenGL
     NatronPython (PythonBin)    → Python only
 
@@ -53,7 +52,7 @@ parentheses). In short::
 and ``OfxHostOpenGL`` targets, built from ``libs/OpenFX/HostSupport``.
 
 So the build order is: the bundled libraries first (``ceres``, ``mv``,
-``openMVG``, ``qhttpserver``, ``md4c``, ``tess``) and ``HostSupport``, then
+``qhttpserver``, ``md4c``, ``tess``) and ``HostSupport``, then
 ``NatronEngine``, then ``NatronRenderer``, ``NatronGui`` and ``Tests``, then
 ``Natron``. ``NatronPython`` (the ``natron-python`` executable) and the OpenFX
 test plug-in ``NatronTestPlugin`` (built from ``Tests/OfxTestPlugin``, which
@@ -63,7 +62,7 @@ Third-party dependencies
 ------------------------
 
 Some dependencies are **bundled** in ``libs/`` and built from source as part of
-the project: ``ceres``, ``openMVG`` and ``libmv`` (the tracker), ``Eigen3``
+the project: ``ceres`` and ``libmv`` (the tracker), ``Eigen3``
 (headers), ``md4c`` (CommonMark Markdown → HTML for node docs and tooltips),
 ``libtess`` (polygon tessellation for roto), ``qhttpserver`` (the internal
 documentation web server) and ``SequenceParsing`` (image sequence detection). ``-DNATRON_SYSTEM_LIBS=ON``
