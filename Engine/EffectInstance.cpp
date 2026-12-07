@@ -5486,7 +5486,7 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
     // but the masks (the General context, #2471). The spec's General default covers RGBA and Alpha only ("RGBA if any
     // of the inputs is RGBA", "otherwise A if the effect has any inputs", ofxClipPreferences.rst); Alpha and colour
     // make RGBA as in HostSupport's default clip preferences and the Support library's
-    // getDefaultOutputClipComponents(), which count the masks too. Natron doesn't use HostSupport's
+    // getDefaultOutputClipComponents(), which leave the masks out too. Natron doesn't use HostSupport's
     // setDefaultClipPreferences().
     const std::vector<int> tiedInputs = getInputsWithOutputComponents();
     int tiedComponents = 0;

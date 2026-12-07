@@ -402,7 +402,7 @@ OfxHost::setProperties()
 
     // keyboard modifiers in the interact actions (ofxNatron.h extension 13): HostSupport then
     // declares kNatronOfxInteractPropKeyModifiers in the inArgs of the actions of the interacts
-    // whose supportsKeyModifiers() returns true (OfxOverlayInteract).
+    // whose supportsKeyModifiers() returns true (OfxOverlayInteract and OfxParamOverlayInteract).
     _properties.setIntProperty(kNatronOfxInteractHostPropSupportsKeyModifiers, 1);
 
     // interact cursors (NatronGitHub/openfx#4): the CSS cursor names Natron can display,
