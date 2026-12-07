@@ -17,7 +17,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 def log_windows():
     """The visible Project Errors Log windows (Natron::LogWindow)."""
-    return [w for w in QtWidgets.QApplication.topLevelWidgets()
+    return [w for w in top_level_widgets()
             if w.metaObject().className().endswith("LogWindow") and w.isVisible()]
 
 

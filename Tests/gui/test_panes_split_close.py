@@ -81,7 +81,7 @@ close_items = []
 
 
 def close_item_state(title, text, cls):
-    menus = [w for w in QtWidgets.QApplication.topLevelWidgets() if w.inherits("QMenu") and w.isVisible()]
+    menus = [w for w in top_level_widgets() if w.inherits("QMenu") and w.isVisible()]
     for menu in menus:
         close_items.extend(a.isEnabled() for a in menu.actions() if a.text() == "Close pane")
         menu.close()

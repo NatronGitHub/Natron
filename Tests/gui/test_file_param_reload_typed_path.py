@@ -8,7 +8,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 def param_widgets(param_name, class_name):
     """The widgets of a parameter in the open settings panels, by their paramName property and class."""
-    return [w for w in QtWidgets.QApplication.allWidgets()
+    return [w for w in all_widgets()
             if w.property("paramName") == param_name and w.metaObject().className() == class_name]
 
 

@@ -19,7 +19,7 @@ wait_idle()
 def text_areas():
     """The input and the output text areas of the Script Editor."""
     found = {}
-    for w in QtWidgets.QApplication.allWidgets():
+    for w in all_widgets():
         name = w.metaObject().className()
         if name in ("Natron::InputScriptTextEdit", "Natron::OutputScriptTextEdit"):
             check(name not in found, "two %s widgets" % name)
@@ -132,7 +132,7 @@ check(QtGui.QFontInfo(QtWidgets.QApplication.font()).pointSize() == interface_si
 # a context menu exists only while it is open: create the standard one of each text area (its parent is the text area)
 menus = [w.createStandardContextMenu() for w in text_areas().values()]
 checked = {"QScrollBar": 0, "QMenu": 0}
-for w in QtWidgets.QApplication.allWidgets():
+for w in all_widgets():
     parent = w.parentWidget()
     in_editor = False
     while parent is not None:

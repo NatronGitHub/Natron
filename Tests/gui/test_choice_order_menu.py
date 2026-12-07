@@ -15,7 +15,7 @@ require_plugin(CHOICE_ORDER)
 
 def find_combobox(param_name):
     """The menu of a Choice parameter in the open settings panels, by its paramName property."""
-    boxes = [w for w in QtWidgets.QApplication.allWidgets()
+    boxes = [w for w in all_widgets()
              if w.property("paramName") == param_name
              and w.metaObject().className() == "Natron::ComboBox"]  # KnobComboBox has no Q_OBJECT
     check(len(boxes) == 1, "%d menus for %s" % (len(boxes), param_name))

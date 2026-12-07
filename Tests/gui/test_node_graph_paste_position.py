@@ -14,7 +14,7 @@ import NatronGuiTest
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
-graphs = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::NodeGraph"]
+graphs = [w for w in all_widgets() if w.metaObject().className() == "Natron::NodeGraph"]
 check(len(graphs) == 1, "found %d node graphs" % len(graphs))
 graph_name = graphs[0].objectName()
 

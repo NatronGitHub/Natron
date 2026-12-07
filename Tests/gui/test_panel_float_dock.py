@@ -18,7 +18,7 @@ properties = pane_of(PROPERTIES_LABEL)[0]
 
 
 def panel(node_name=name):
-    panels = [w for w in QtWidgets.QApplication.allWidgets()
+    panels = [w for w in all_widgets()
               if class_name(w) == "Natron::NodeSettingsPanel" and w.objectName() == node_name]
     check(len(panels) == 1, "found %d settings panels of %s" % (len(panels), node_name))
     return panels[0]
@@ -26,7 +26,7 @@ def panel(node_name=name):
 
 def docked_panels():
     """The node names of the settings panels shown in the main window."""
-    return sorted(w.objectName() for w in QtWidgets.QApplication.allWidgets()
+    return sorted(w.objectName() for w in all_widgets()
                   if class_name(w) == "Natron::NodeSettingsPanel" and w.isVisible() and win(w) is main_window())
 
 
@@ -34,7 +34,7 @@ def panel_buttons():
     """The minimize, float and close buttons of the header of the panel (its last three buttons)."""
     p = panel()
     # from QApplication.allWidgets(): with PySide2, findChildren() may return wrappers of deleted widgets
-    buttons = [b for b in QtWidgets.QApplication.allWidgets()
+    buttons = [b for b in all_widgets()
                if isinstance(b, QtWidgets.QAbstractButton) and p.isAncestorOf(b) and b.isVisible()
                and b.mapTo(p, QtCore.QPoint(0, 0)).y() < 40]
     buttons.sort(key=lambda b: b.mapTo(p, QtCore.QPoint(0, 0)).x())

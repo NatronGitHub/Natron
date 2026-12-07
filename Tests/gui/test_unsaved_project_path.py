@@ -18,7 +18,7 @@ PATH = "[Project]/out.exr"
 
 def find_line_edit(param_name):
     """The text field of a file parameter in the open settings panels, by its paramName property."""
-    edits = [w for w in QtWidgets.QApplication.allWidgets()
+    edits = [w for w in all_widgets()
              if w.property("paramName") == param_name and isinstance(w, QtWidgets.QLineEdit)]
     check(len(edits) == 1, "%d text fields for %s" % (len(edits), param_name))
     return edits[0]

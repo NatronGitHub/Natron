@@ -23,7 +23,7 @@ for i in range(1, 12):
 check(graphPane is not None, "no pane with the Node Graph")
 graphPane.removeTab(graphIndex)
 wait_idle()
-graphs = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "nodeGraph"]
+graphs = [w for w in all_widgets() if w.objectName() == "nodeGraph"]
 check(len(graphs) == 1, "%d node graphs" % len(graphs))
 parent = graphs[0].parentWidget()
 parentClass = parent.metaObject().className() if parent is not None else None

@@ -11,7 +11,7 @@ for n in app.getChildren():
 wait_idle()
 check(not app.getChildren(), "the project still has nodes")
 
-editors = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::ScriptEditor"]
+editors = [w for w in all_widgets() if w.metaObject().className() == "Natron::ScriptEditor"]
 check(len(editors) == 1, "%d Script Editors" % len(editors))
 editor = editors[0]
 inputs = [w for w in editor.findChildren(QtWidgets.QWidget) if w.metaObject().className() == "Natron::InputScriptTextEdit"]

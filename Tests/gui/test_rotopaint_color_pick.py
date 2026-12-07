@@ -52,7 +52,7 @@ check(strokes() == 0, "RotoPaint has %d items before the test" % strokes())
 
 # arm the picker of the rgbFrom parameter: click the color swatch next to its fields
 # (found through allWidgets(), not parentWidget(), whose temporary wrapper invalidates its children's in PySide2)
-widgets = QtWidgets.QApplication.allWidgets()
+widgets = all_widgets()
 holders = [w for w in widgets if w.property("paramName") == "rgbFrom"]
 pickers = [w for w in widgets if w.metaObject().className().endswith("ColorPickerLabel")
            and any(h.isAncestorOf(w) for h in holders)]

@@ -20,14 +20,14 @@ require_plugin("net.sf.openfx.RotoPlugin")
 
 def tool_buttons():
     """The tool buttons of all the viewer interfaces that exist, shown or not."""
-    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className().endswith("ViewerToolButton")]
+    return [w for w in all_widgets() if w.metaObject().className().endswith("ViewerToolButton")]
 
 
 def toolbars():
     """The toolbars of the viewer interfaces (found through allWidgets(), not parentWidget(), whose temporary
     wrapper invalidates its children's in PySide2)."""
     buttons = tool_buttons()
-    return [w for w in QtWidgets.QApplication.allWidgets()
+    return [w for w in all_widgets()
             if isinstance(w, QtWidgets.QToolBar) and any(w.isAncestorOf(b) for b in buttons)]
 
 
@@ -39,9 +39,9 @@ def shown_toolbars():
 def shown_interface_labels():
     """The node labels of the rows of parameters shown in the viewers, sorted."""
     names = set(r.getLabel() for r in rotos)
-    rows = [w for w in QtWidgets.QApplication.allWidgets()
+    rows = [w for w in all_widgets()
             if w.metaObject().className().endswith("ColoredFrame") and not w.isHidden()]
-    labels = [w for w in QtWidgets.QApplication.allWidgets()
+    labels = [w for w in all_widgets()
               if w.metaObject().className().endswith("Label") and w.text() in names]
     return sorted(label.text() for label in labels for row in rows if row.isAncestorOf(label))
 
