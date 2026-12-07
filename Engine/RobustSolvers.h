@@ -485,8 +485,7 @@ struct FundamentalSolver {
             }
         }
 
-        (*sol).resize(nbSol);
-
+        // sol is a fixed-size vector: only its first nbSol elements are set
         return nbSol;
     }
 
@@ -503,7 +502,6 @@ struct FundamentalSolver {
         Vec3 sol;
         int nbSol = SolvePolynomial(coeffs, &sol);
 
-        assert((int)sol.size() == nbSol);
         F->resize(nbSol);
 
         // Funamental matrix computation
@@ -736,9 +734,12 @@ struct FundamentalSolver {
         return std::min(1., inlierThreshold * (width + height) / width / height);
     }
 
+    /// The Sampson distance, which approximates the distance to the epipolar lines: a distance,
+    /// as the errors of the other solvers, since it is compared with InlierThreshold() and
+    /// sigma_MAD (SampsonError() is its square).
     static double Error(const Model &model, const Vec2 &x1, const Vec2 &x2)
     {
-        return SampsonError(model, x1, x2);
+        return std::sqrt(SampsonError(model, x1, x2));
     }
 
     static void Normalize(Mat* x1, Mat* x2, int w1, int h1, int w2, int h2)
@@ -748,7 +749,15 @@ struct FundamentalSolver {
 
     static void Unnormalize(Model* model, int w1, int h1)
     {
-        Mat3ModelNormalizer::Unnormalize(model, w1, h1);
+        // Normalize() maps the points of both images to x' = T x, T being the transform of
+        // Mat3ModelNormalizer::Normalize() for the first image: x2'^T F' x1' = 0 is
+        // x2^T (T^T F' T) x1 = 0. (Mat3ModelNormalizer::Unnormalize() is for homographies,
+        // which transform as T^-1 H' T.)
+        Mat3 T;
+        T << 2. / w1, 0., -(w1 - 1.) / w1,
+        0., -2. / w1, (h1 - 1.) / w1,
+        0., 0., 1.;
+        *model = T.transpose() * (*model) * T;
     }
 
 };

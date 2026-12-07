@@ -212,7 +212,7 @@ public:
 
     static std::size_t MaximumModels()
     {
-        return Solver::MinimumSamples();
+        return Solver::MaximumModels();
     }
 
 
