@@ -57,8 +57,10 @@ permissions:
   contents: read
 
 concurrency:
-  # macOS runners are scarce: one run at a time per ref (a newer pending run replaces an older one)
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # macOS runners are scarce: one run at a time per ref and event (a newer pending run replaces an
+  # older one). With the event in the group (#2497), a manual run can't replace a waiting weekly
+  # run, nor the reverse; the weekly and a manual run may then share the runners.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
