@@ -19,7 +19,7 @@ project settings from its script name, or ``None`` if there is none::
 The script names of the project settings, by tab of the panel:
 
 - *Settings*: ``projectPaths``, ``outputFormat``, ``newFormat``, ``autoPreviews``, ``frameRange``,
-  ``lockRange``, ``frameRate``, ``gpuRendering``;
+  ``lockRange``, ``frameRate``, ``gpuRendering``, ``natron25AlphaToColor``;
 - *Views*: ``viewsList``, ``setupForStereo``;
 - *Layers*: ``defaultLayers``, which is not available from Python (``getProjectParam()`` returns
   ``None``): add a layer with ``app.addProjectLayer()`` instead (see :ref:`projectSettings-layers`);

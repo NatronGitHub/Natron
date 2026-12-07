@@ -1004,6 +1004,10 @@ Node::computeHashInternal()
         qint64 creationTime =  getApp()->getProject()->getProjectCreationTime();
         _imp->hash.append(creationTime);
 
+        // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
+        // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
+        _imp->hash.append( static_cast<U64>( getApp()->getProject()->getAlphaToColor() ) );
+
         _imp->hash.computeHash();
 
         newHash = _imp->hash.value();

@@ -138,6 +138,7 @@ public:
     KnobChoicePtr colorSpace32f;
     KnobDoublePtr frameRate;
     KnobChoicePtr gpuSupport;
+    KnobBoolPtr natron25AlphaToColor; //< alpha-only images converted to color as Natron 2.5 did (getAlphaToColor())
     KnobIntPtr frameRange;
     KnobBoolPtr lockFrameRange;
     KnobStringPtr natronVersion;

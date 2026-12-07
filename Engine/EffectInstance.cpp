@@ -384,6 +384,14 @@ EffectInstance::getParallelRenderArgsTLS() const
     return tls->frameArgs.back();
 }
 
+AlphaToColorEnum
+EffectInstance::getAlphaToColorOfRender() const
+{
+    const ParallelRenderArgsPtr args = getParallelRenderArgsTLS();
+
+    return args ? args->alphaToColor : getApp()->getProject()->getAlphaToColor();
+}
+
 U64
 EffectInstance::getHash() const
 {
@@ -1054,7 +1062,7 @@ EffectInstance::getImage(int inputNb,
         }
 
         if (mapToClipPrefs) {
-            inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), eImagePremultiplicationPremultiplied, channelForMask);
+            inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), getAlphaToColorOfRender(), eImagePremultiplicationPremultiplied, channelForMask);
         }
 
         return inputImg;
@@ -1146,7 +1154,7 @@ EffectInstance::getImage(int inputNb,
 
 
     if (mapToClipPrefs) {
-        inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), outputPremult, channelForMask);
+        inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), getAlphaToColorOfRender(), outputPremult, channelForMask);
     }
 
 #ifdef DEBUG
@@ -2135,6 +2143,7 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
             maskImage = (maskChannel == -1) ? ImagePtr() : EffectInstance::convertPlanesFormatsIfNeeded(_publicInterface->getApp(), maskImage, maskRect,
                                                                                        ImagePlaneDesc::getAlphaComponents(), maskImage->getBitDepth(),
                                                                                        false /*useAlpha0ForRGBToRGBAConversion*/,
+                                                                                       eAlphaToColorBlack /*to alpha: unused*/,
                                                                                        eImagePremultiplicationOpaque, maskChannel);
         }
     }
@@ -2385,7 +2394,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
                             ViewerColorSpaceEnum colorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( idIt->second->getBitDepth() );
                             ViewerColorSpaceEnum dstColorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() );
-                            idIt->second->convertToFormat( idIt->second->getBounds(), colorspace, dstColorspace, 3, false, false, sourceImage.get() );
+                            idIt->second->convertToFormat( idIt->second->getBounds(), colorspace, dstColorspace, 3, false, false, _publicInterface->getAlphaToColorOfRender(), sourceImage.get() );
                         } else {
                             sourceImage = idIt->second;
                         }
@@ -2415,7 +2424,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                             ViewerColorSpaceEnum colorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( idIt->second->getBitDepth() );
                             ViewerColorSpaceEnum dstColorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() );
                             const RectI convertWindow = idIt->second->getBounds().intersect(downscaledRectToRender);
-                            idIt->second->convertToFormat( convertWindow, colorspace, dstColorspace, 3, false, false, it->second.downscaleImage.get() );
+                            idIt->second->convertToFormat( convertWindow, colorspace, dstColorspace, 3, false, false, _publicInterface->getAlphaToColorOfRender(), it->second.downscaleImage.get() );
                         } else {
                             it->second.downscaleImage->pasteFrom(*(idIt->second), downscaledRectToRender, false);
                         }
@@ -2602,7 +2611,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     it->second.tmpImage->convertToFormat( it->second.tmpImage->getBounds(),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.renderMappedImage->getBitDepth() ),
-                                                          -1, false, unPremultRequired, it->second.renderMappedImage.get() );
+                                                          -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), it->second.renderMappedImage.get() );
                 } else {
                     it->second.renderMappedImage->pasteFrom(*(it->second.tmpImage), it->second.tmpImage->getBounds(), false);
                 }
@@ -2669,7 +2678,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     it->second.tmpImage->convertToFormat( renderMappedRectToRender,
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() ),
-                                                          -1, false, unPremultRequired, tmp.get() );
+                                                          -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), tmp.get() );
                     tmp->downscaleMipmap( it->second.tmpImage->getRoD(),
                                           renderMappedRectToRender, 0, mipmapLevel, false, it->second.downscaleImage.get() );
                     it->second.fullscaleImage->pasteFrom(*tmp, renderMappedRectToRender, false);
@@ -2701,7 +2710,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                         it->second.tmpImage->convertToFormat( it->second.tmpImage->getBounds(),
                                                               _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                               _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.downscaleImage->getBitDepth() ),
-                                                              -1, false, unPremultRequired, it->second.downscaleImage.get() );
+                                                              -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), it->second.downscaleImage.get() );
                     } else {
                         /*
                          * No conversion required, copy to output

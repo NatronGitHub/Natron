@@ -573,6 +573,7 @@ private:
                                         ViewerColorSpaceEnum dstColorSpace,
                                         int channelForAlpha,
                                         bool useAlpha0,
+                                        AlphaToColorEnum alphaToColor,
                                         bool copyBitmap,
                                         bool requiresUnpremult);
 
@@ -585,6 +586,7 @@ private:
                                                     ViewerColorSpaceEnum srcColorSpace,
                                                     ViewerColorSpaceEnum dstColorSpace,
                                                     bool useAlpha0,
+                                                    AlphaToColorEnum alphaToColor,
                                                     bool copyBitmap,
                                                     int channelForAlpha);
 
@@ -596,6 +598,7 @@ private:
                                                      Image & dstImg,
                                                      bool copyBitmap,
                                                      bool useAlpha0,
+                                                     AlphaToColorEnum alphaToColor,
                                                      ViewerColorSpaceEnum srcColorSpace,
                                                      ViewerColorSpaceEnum dstColorSpace,
                                                      int channelForAlpha);
@@ -609,6 +612,7 @@ private:
                                                 ViewerColorSpaceEnum dstColorSpace,
                                                 int channelForAlpha,
                                                 bool useAlpha0,
+                                                AlphaToColorEnum alphaToColor,
                                                 bool copyBitmap,
                                                 bool requiresUnpremult);
 
@@ -783,7 +787,8 @@ public:
      * 2) RGBA to alpha
      * 3) RGB to RGBA
      * 4) RGB to alpha
-     * 5) alpha to RGB or RGBA: an alpha-only image has no colour channel, so R, G and B are 0 (RGBA gets the alpha)
+     * 5) alpha to RGB or RGBA: an alpha-only image has no color channel, so R, G and B are 0 (RGBA gets the alpha), or
+     *    the alpha with eAlphaToColorCopyAlpha, as in Natron 2.5 and earlier (see Project::getAlphaToColor())
      *
      * Also this function converts to the output bit depth.
      *
@@ -804,6 +809,8 @@ public:
      * @param requiresUnpremult If true, if a component conversion from RGBA to RGB happens
      * the RGB channels will be divided by the alpha channel when copied to the output image.
      *
+     * @param alphaToColor The R, G and B of case 5).
+     *
      * Note that this function is mainly used for the following conversion:
      * RGBA --> Alpha
      * or bit depth conversion
@@ -815,6 +822,7 @@ public:
                          int channelForAlpha,
                          bool copyBitMap,
                          bool requiresUnpremult,
+                         AlphaToColorEnum alphaToColor,
                          Image* dstImg) const;
 
     void convertToFormatAlpha0(const RectI & renderWindow,
@@ -823,6 +831,7 @@ public:
                                int channelForAlpha,
                                bool copyBitMap,
                                bool requiresUnpremult,
+                               AlphaToColorEnum alphaToColor,
                                Image* dstImg) const;
 
 private:
@@ -833,6 +842,7 @@ private:
                                ViewerColorSpaceEnum dstColorSpace,
                                int channelForAlpha,
                                bool useAlpha0,
+                               AlphaToColorEnum alphaToColor,
                                bool copyBitMap,
                                bool requiresUnpremult,
                                Image* dstImg) const;
