@@ -557,7 +557,7 @@ jobs:
             echo "::error::Natron-Tests was checked out with CRLF line endings"; exit 1
           fi
           # the unzipped Natron must start, with nothing but Windows on PATH (otherwise every test
-          # would fail, which is only a warning)
+          # would fail, and the reason would be hidden in the counts)
           timeout -k 10 600 env PATH="$(cygpath -u -S):$(cygpath -u -W)" "${APP}/bin/NatronRenderer.exe" -v < /dev/null || { echo "::error::the unzipped NatronRenderer -v failed"; exit 1; }
           # (OCIO: a Windows path, as Natron reads it; KNOWN_FAILURES_ARCH: Git Bash sets no
           # MSYSTEM_CARCH, and may run emulated on ARM64)
@@ -578,11 +578,15 @@ jobs:
           if [ ! -f "${OUT}/${NAME}-tests.txt" ]; then tail -n 50 "${OUT}/${NAME}-tests.log"; fi
 
       - name: Check out Natron's headless tests
+        # and check_natron_tests.sh, for "Check the Natron-Tests results"
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         uses: actions/checkout@v7
         with:
           path: natron-src
-          sparse-checkout: Tests/gui
+          sparse-checkout: |
+            Tests/gui
+            .github/workflows/check_natron_tests.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: JPEG XL round trip with the unzipped NatronRenderer (#980)
@@ -630,30 +634,25 @@ jobs:
 
       - name: Check the Natron-Tests results
         # Last, so that every other check and upload runs first; not if Natron-Tests could not
-        # start (that step failed already). runTests.sh doesn't fail the step when a test fails. A
-        # known failure that passed (UNEXPECTED PASS) fails the job: Natron-Tests' known_failures/
-        # lists must be updated. Other failures are only warnings, as long as the Windows known
-        # failures aren't checked against a 2.6 run (#1629).
+        # start (that step failed already). runTests.sh doesn't fail the step when a test fails:
+        # check_natron_tests.sh fails the job, as tools/docker/natron-test.sh does on Linux, if a
+        # test failed that isn't a known failure, or if a known failure passed (UNEXPECTED PASS:
+        # Natron-Tests' known_failures/ lists must be updated). Then nothing is published.
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         run: |
           RESULTS="results/${NAME}-tests.txt"
           SUMMARY="results/${NAME}-tests-summary.txt"
           # summary.txt is written last: without it, runTests.sh did not finish (killed by its
           # timeout, for example) and result.txt has the raw PASS/FAIL lines, known failures included
-          if [ ! -f "${SUMMARY}" ]; then echo "::error::no Natron-Tests summary (${SUMMARY}): Natron-Tests did not finish"; exit 1; fi
-          {
-            echo "## Natron-Tests (${{ matrix.msystem }}, portable zip)"
-            echo '```'
-            cat "${SUMMARY}"
-            echo '```'
-          } >> $GITHUB_STEP_SUMMARY
-          sed -n -e 's/ : FAIL$//p' "${RESULTS}" | while IFS= read -r t; do
-            echo "::warning::Natron-Tests: $t failed and isn't a known failure"
-          done
-          sed -n -e 's/ : UNEXPECTED PASS$//p' "${RESULTS}" | while IFS= read -r t; do
-            echo "::error::Natron-Tests: $t is a known failure that passed (UNEXPECTED PASS): remove it from Natron-Tests' known_failures/"
-          done
-          if grep -q '^UNEXPECTED PASS: [1-9]' "${SUMMARY}"; then exit 1; fi
+          if [ -f "${SUMMARY}" ]; then
+            {
+              echo "## Natron-Tests (${{ matrix.msystem }}, portable zip)"
+              echo '```'
+              cat "${SUMMARY}"
+              echo '```'
+            } >> $GITHUB_STEP_SUMMARY
+          fi
+          bash natron-src/.github/workflows/check_natron_tests.sh "${RESULTS}" "${SUMMARY}"
 
   # pre-release tags only (v*-alpha*, -beta*, -rc*, -RC*, as linux_packages.yml and macos_x86_64.yml):
   # attach the installer, the portable zip and the test results to the GitHub pre-release
@@ -699,10 +698,9 @@ jobs:
   # .sha256). A package is published only if its tests passed, and always with its test results,
   # so that the results on the release are those of the package there. As in linux_packages.yml,
   # all or nothing: the result of a matrix job is success only if every architecture succeeded
-  # (built, installed with Setup.exe, Natron-Tests finished with no unexpected pass; other
-  # failures are only warnings, see "Check the Natron-Tests results", and are listed in
-  # -tests.txt), with Natron-Tests master (not a natron_tests_ref under test). The release notes
-  # are never changed.
+  # (built, installed with Setup.exe, and every Natron-Tests test passed or is a known failure,
+  # see "Check the Natron-Tests results"), with Natron-Tests master (not a natron_tests_ref under
+  # test). The release notes are never changed.
   natron_testing:
     name: Publish to natron_testing
     needs: [key, win-installer, natron-tests]
