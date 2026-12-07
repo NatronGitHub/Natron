@@ -698,3 +698,103 @@ TEST(ModelSearch, FundamentalNPointsSeeds)
         testFundamental(seed);
     }
 }
+
+// PROSAC's stopping rule counts the samples without replacement: with 6 inliers out of 8 points, a sample
+// of 4 is all inliers with probability 6*5*4*3 / (8*7*6*5) = 0.214, not (6/8)^4 = 0.316, so 20 samples
+// are needed for a 0.99 confidence, not 13. For a large n, both give the same count.
+// https://github.com/NatronGitHub/Natron/issues/2575
+TEST(ModelSearch, ProsacStoppingRule)
+{
+    EXPECT_EQ(Robust::niter_RANSAC(0.99, 6., 8, 4), 20);
+    EXPECT_EQ(Robust::niter_RANSAC(0.99, 50000., 100000, 4), 72);
+    EXPECT_EQ(Robust::niter_RANSAC(0.99, 8., 8, 4), 1);        // no outlier: one sample
+    EXPECT_EQ(Robust::niter_RANSAC(0.99, 3., 8, 4, 500), 500); // fewer inliers than a sample: the bound
+    EXPECT_EQ(Robust::niter_RANSAC(0.99, 6., 8, 4, 10), 10);
+
+    // Non-randomness (eq. (7) of the PROSAC paper): the n - m points outside the sample are inliers to a
+    // wrong model with probability beta, B(n - m, beta): Imin = ceil(4 + 3 + sqrt(1.5 * 2.706)) = 10.
+    EXPECT_EQ(Robust::Prosac_Imin(4, 10, 0.5), 10);
+}
+
+// A kernel that counts the samples prosac() draws: prosac() calls ComputeModelFromMinimumSamples(samples, ...)
+// once per sample.
+template <typename SOLVER>
+class SampleCountingKernel
+    : public ProsacKernelAdaptor<SOLVER>
+{
+public:
+    typedef ProsacKernelAdaptor<SOLVER> Base;
+    using Base::Base;
+    using Base::ComputeModelFromMinimumSamples;
+
+    void ComputeModelFromMinimumSamples(const std::vector<std::size_t> &samples,
+                                        std::vector<typename Base::Model> *models) const
+    {
+        ++nbSamples;
+        Base::ComputeModelFromMinimumSamples(samples, models);
+    }
+
+    mutable int nbSamples = 0;
+};
+
+// prosac() stops at its iteration limits and says which one it reached: exactly iMaxIter samples
+// (MaxIterationsParamReached), or, with no iMaxIter (any value <= 0), exactly T_N, the count derived from
+// maxOutliersProportion (MaxIterationsFromProportionParamReached). The correspondences are random, so
+// that no model reaches the expected number of inliers before the limit. With few points, where the
+// expected inliers are fewer than a sample, T_N stays finite: on degenerate data (every point of the
+// second image the same), prosac() draws T_N samples and finds no model, instead of looping about
+// 2^31 times. https://github.com/NatronGitHub/Natron/issues/2575
+TEST(ModelSearch, ProsacIterationLimits)
+{
+    typedef SampleCountingKernel<Robust::Homography2DSolver> KernelType;
+    RandomNumberGenerator rng(kDefaultSeed);
+    const int n = 100;
+    Robust::Mat M1(2, n), M2(2, n);
+
+    for (int i = 0; i < n; ++i) {
+        M1(0, i) = rng() % 500;
+        M1(1, i) = rng() % 500;
+        M2(0, i) = rng() % 500;
+        M2(1, i) = rng() % 500;
+    }
+
+    Robust::Mat3 model;
+    {
+        // maxOutliersProportion = 1 gives T_N = INT_MAX: only iMaxIter stops the search
+        KernelType kernel(M1, 500, 500, M2, 500, 500);
+        kernel.maxOutliersProportion = 1.;
+        kernel.iMaxIter = 5;
+        EXPECT_EQ(prosac(kernel, &model), Robust::eProsacReturnCodeMaxIterationsParamReached);
+        EXPECT_EQ(kernel.nbSamples, 5);
+    }
+
+    // no iMaxIter: T_N stops the search (half of the points are expected to be inliers)
+    const int noMaxIter[] = {-1, 0, -2};
+
+    for (int iMaxIter : noMaxIter) {
+        SCOPED_TRACE(iMaxIter);
+        KernelType kernel(M1, 500, 500, M2, 500, 500);
+        kernel.maxOutliersProportion = 0.5;
+        kernel.iMaxIter = iMaxIter;
+        EXPECT_EQ(prosac(kernel, &model), Robust::eProsacReturnCodeMaxIterationsFromProportionParamReached);
+        EXPECT_EQ(kernel.nbSamples, Robust::niter_RANSAC(kernel.probability, 50., n, 4));
+    }
+
+    {
+        // 10 points, every second-image point the same: no homography; with the default
+        // maxOutliersProportion (0.8), 2 inliers are expected, fewer than a sample of 4, so T_N counts 4
+        const int nDeg = 10;
+        Robust::Mat D1(2, nDeg), D2(2, nDeg);
+
+        for (int i = 0; i < nDeg; ++i) {
+            D1(0, i) = rng() % 500;
+            D1(1, i) = rng() % 500;
+            D2(0, i) = 100.;
+            D2(1, i) = 200.;
+        }
+
+        KernelType kernel(D1, 500, 500, D2, 500, 500);
+        EXPECT_EQ(prosac(kernel, &model), Robust::eProsacReturnCodeNoModelFound);
+        EXPECT_EQ(kernel.nbSamples, Robust::niter_RANSAC(kernel.probability, 4., nDeg, 4));
+    }
+}
