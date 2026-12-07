@@ -1016,17 +1016,40 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 std::map<ImagePlaneDesc, ImagePtr> identityPlanes;
                 RenderRoIRetCode ret =  inputEffectIdentity->renderRoI(*inputArgs, &identityPlanes);
                 if (ret == eRenderRoIRetCodeOk) {
-                    outputPlanes->insert( identityPlanes.begin(), identityPlanes.end() );
-
-                    if (fetchUserSelectedComponentsUpstream) {
-                        // We fetched potentially different components, so convert them to the format requested
-                        std::map<ImagePlaneDesc, ImagePtr> convertedPlanes;
+                    if (!fetchUserSelectedComponentsUpstream) {
+                        outputPlanes->insert( identityPlanes.begin(), identityPlanes.end() );
+                    } else {
+                        // We fetched potentially different components, so convert them to the format requested.
+                        // Only the planes of the identity input are converted, each to the plane that was asked
+                        // for it: outputPlanes may already hold planes that pass through this node (fetched
+                        // above), and it is sorted by plane, not in the order of args.components.
+                        std::list<ImagePlaneDesc> askedOfThisNode;
+                        for (std::list<ImagePlaneDesc>::const_iterator it = args.components.begin(); it != args.components.end(); ++it) {
+                            if ( ImagePlaneDesc::findEquivalentLayer( *it, outputComponents.begin(), outputComponents.end() ) != outputComponents.end() ) {
+                                askedOfThisNode.push_back(*it);
+                            }
+                        }
                         AppInstancePtr app = getApp();
                         bool useAlpha0ForRGBToRGBAConversion = args.caller ? args.caller->getNode()->usesAlpha0ToConvertFromRGBToRGBA() : false;
                         const AlphaToColorEnum alphaToColor = getAlphaToColorOfRender();
-                        std::list<ImagePlaneDesc>::const_iterator compIt = args.components.begin();
+                        std::list<ImagePlaneDesc>::const_iterator compIt = askedOfThisNode.begin();
 
-                        for (std::map<ImagePlaneDesc, ImagePtr>::iterator it = outputPlanes->begin(); it != outputPlanes->end(); ++it, ++compIt) {
+                        for (std::map<ImagePlaneDesc, ImagePtr>::iterator it = identityPlanes.begin(); it != identityPlanes.end(); ++it) {
+                            if ( askedOfThisNode.empty() ) {
+                                outputPlanes->insert(*it);
+                                continue;
+                            }
+                            // the plane asked that is the one fetched if there is one, else the next one asked
+                            std::list<ImagePlaneDesc>::const_iterator target = ImagePlaneDesc::findEquivalentLayer( it->first, askedOfThisNode.begin(), askedOfThisNode.end() );
+                            if ( target == askedOfThisNode.end() ) {
+                                target = compIt;
+                                if ( target == askedOfThisNode.end() ) {
+                                    --target;
+                                }
+                            }
+                            if ( compIt != askedOfThisNode.end() ) {
+                                ++compIt;
+                            }
                             ImagePremultiplicationEnum premult;
                             const ImagePlaneDesc & outComp = outputComponents.front();
                             if ( outComp.isColorPlane() ) {
@@ -1035,11 +1058,10 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                 premult = eImagePremultiplicationOpaque;
                             }
 
-                            ImagePtr tmp = convertPlanesFormatsIfNeeded(app, it->second, args.roi, *compIt, inputArgs->bitdepth, useAlpha0ForRGBToRGBAConversion, alphaToColor, premult, -1);
+                            ImagePtr tmp = convertPlanesFormatsIfNeeded(app, it->second, args.roi, *target, inputArgs->bitdepth, useAlpha0ForRGBToRGBAConversion, alphaToColor, premult, -1);
                             assert(tmp);
-                            convertedPlanes[it->first] = tmp;
+                            (*outputPlanes)[it->first] = tmp;
                         }
-                        *outputPlanes = convertedPlanes;
                     }
                 } else {
                     return ret;
