@@ -45,6 +45,8 @@
 #include <QtConcurrentMap> // QtConcurrent
 #include <QtConcurrentRun> // QtConcurrent
 
+#include <ofxNatron.h>
+
 #include "Global/QtCompat.h"
 
 #include "Engine/AbortableRenderInfo.h"
@@ -1741,12 +1743,15 @@ EffectInstance::tryConcatenateTransforms(double time,
     Transform::Matrix3x3 thisNodeTransform;
     EffectInstancePtr inputToTransform;
     bool getTransformSucceeded = false;
+    int thisNodeEdges = kNatronOfxImageEffectPropTransformEdgesNone; // this effect's own edge handling, as a transform
 
-    if (canTransform) {
+    if (canTransform || canApplyTransform) {
         /*
-         * If getting the transform does not succeed, then this effect is treated as any other ones.
+         * If getting the transform does not succeed, then this effect is treated as any other ones. An effect that
+         * only applies transforms (canApplyTransform: a masked Transform or CornerPin of openfx-supportext) isn't
+         * folded itself; its transform action gives its own edge handling (#2564).
          */
-        StatusEnum stat = getTransform_public(time, scale, draftRender, view, &inputToTransform, &thisNodeTransform);
+        StatusEnum stat = getTransform_public(time, scale, draftRender, view, &inputToTransform, &thisNodeTransform, &thisNodeEdges);
         if (stat == eStatusOK) {
             getTransformSucceeded = true;
         }
@@ -1833,6 +1838,14 @@ EffectInstance::tryConcatenateTransforms(double time,
                     *im.cat = Transform::matMul(*im.cat, *it2);
                     ++it2;
                 }
+                // a folded value other than 0 replaces this effect's own edge handling (0 there: neither Black Outside
+                // nor Extend Edges, its edge pixels repeat), which its transform action gives. An effect that only
+                // applies transforms (a masked Transform) is folded into whether or not that action succeeds: if it
+                // fails (a blur, no inverse), its edge handling isn't known and counts as repeating
+                const bool ownEdgesRepeat = getTransformSucceeded ?
+                                            (thisNodeEdges != kNatronOfxImageEffectPropTransformEdgesBlackOutside) : !canTransform;
+                im.repeatsEdges = (im.transformEdges == kNatronOfxImageEffectPropTransformEdgesExtend) ||
+                                  ( (im.transformEdges == kNatronOfxImageEffectPropTransformEdgesNone) && ownEdgesRepeat );
 
                 inputTransforms->insert( std::make_pair(*it, im) );
             }
@@ -1911,10 +1924,120 @@ EffectInstance::allocateImagePlane(const ImageKey & key,
 } // EffectInstance::allocateImagePlane
 
 void
+EffectInstance::clampRoIToSourceEdges(const EffectInstancePtr& source,
+                                      double time,
+                                      const RenderScale & scale,
+                                      ViewIdx view,
+                                      RectD* roi)
+{
+    if ( !source || roi->isNull() ) {
+        return; // a null RoI needs no pixels
+    }
+    // A render repeating the edges reads the source's edge pixels where the RoI misses the source's RoD or reaches into
+    // its edge strip, and the intersection with the RoD alone would give no pixels, or too few, there.
+    RectD srcRoD;
+    if ( (source->getRegionOfDefinition_public(source->getRenderHash(), time, scale, view, &srcRoD, nullptr) == eStatusFailed) ||
+         srcRoD.isNull() ) {
+        return;
+    }
+    // The strip is 2 source pixels thick on each axis, as openfx-supportext's own clamp (ofxsTransformRoIToNearestEdge),
+    // which this one replaces on Natron: there, a field line (2 canonical rows) on a fielded render, and a whole source
+    // pixel in x wherever the RoD's edge is, without relying on the host rounding the RoI outward. Natron renders
+    // frames only (kOfxImageFieldNone), where these 2 rows hold an edge line of each field of a fielded source.
+    const auto scalePt = scale.toOfxPointD();
+    const double stripX = 2. * source->getAspectRatio(-1) / scalePt.x; // in canonical coordinates
+    const double stripY = 2. / scalePt.y;
+    clampRoIToRoDEdges(srcRoD, stripX, stripY, roi);
+}
+
+void
+EffectInstance::clampRoIToRoDEdges(const RectD& srcRoD,
+                                   double stripX,
+                                   double stripY,
+                                   RectD* roi)
+{
+    // openfx-supportext's ofxsTransformRoIToNearestEdge, on each side. The low side of an axis, [lo, hi] the RoI and
+    // [e1, e2] the RoD along it: where the RoI's near end is before the edge plus the strip (clipped to the RoD), the
+    // RoI gets that strip added. An RoI that misses the RoD on that side, or only touches it, starts at the edge; one
+    // that reaches beyond the edge keeps its near end (the host clips it). A larger RoI starts no later, so it gets the
+    // strip too, and never gives fewer pixels once clipped to the RoD. The high side is the low side of -x.
+    const auto low = [](double e1, double e2, double size, double* lo, double* hi) {
+        const double strip = (std::min)(e1 + size, e2);
+        if (*lo < strip) {
+            *lo = (*hi <= e1) ? e1 : (std::min)(*lo, e1);
+            *hi = (std::max)(*hi, strip);
+        }
+    };
+    const auto high = [&low](double e1, double e2, double size, double* lo, double* hi) {
+        double l = -*hi, h = -*lo;
+        low(-e2, -e1, size, &l, &h);
+        *lo = -h;
+        *hi = -l;
+    };
+    low(srcRoD.x1, srcRoD.x2, stripX, &roi->x1, &roi->x2);
+    high(srcRoD.x1, srcRoD.x2, stripX, &roi->x1, &roi->x2);
+    low(srcRoD.y1, srcRoD.y2, stripY, &roi->y1, &roi->y2);
+    high(srcRoD.y1, srcRoD.y2, stripY, &roi->y1, &roi->y2);
+}
+
+int
+EffectInstance::getOwnTransformRepeatedEdgesInput(double time,
+                                                  const RenderScale & scale,
+                                                  ViewIdx view)
+{
+    // an effect that can transform, or that only applies transforms on some of its inputs (tryConcatenateTransforms())
+    const bool canTransform = getNode()->getCurrentCanTransform();
+    std::list<int> inputsHoldingTransform;
+    if ( !canTransform && !getInputsHoldingTransform(&inputsHoldingTransform) ) {
+        return -1;
+    }
+    EffectInstancePtr inputToTransform;
+    Transform::Matrix3x3 transform;
+    int edges = kNatronOfxImageEffectPropTransformEdgesNone;
+    const bool succeeded = (getTransform_public(time, scale, /*draftRender=*/false, view, &inputToTransform, &transform, &edges) == eStatusOK) &&
+                           inputToTransform;
+    if ( succeeded && (edges == kNatronOfxImageEffectPropTransformEdgesBlackOutside) ) {
+        return -1;
+    }
+    if (canTransform) {
+        return succeeded ? getInputNumber( inputToTransform.get() ) : -1;
+    }
+    // an effect that only applies transforms: the input of its transform action, or if that action fails (its edge
+    // handling isn't known, and counts as repeating) its first input that holds transforms
+    if (succeeded) {
+        const int input = getInputNumber( inputToTransform.get() );
+
+        return ( std::find(inputsHoldingTransform.begin(), inputsHoldingTransform.end(), input) != inputsHoldingTransform.end() ) ? input : -1;
+    }
+
+    return inputsHoldingTransform.empty() ? -1 : inputsHoldingTransform.front();
+}
+
+void
+EffectInstance::clampOwnTransformInputRoI(int ownInput,
+                                          const InputMatrixMapPtr& foldedTransforms,
+                                          double time,
+                                          const RenderScale & scale,
+                                          ViewIdx view,
+                                          RoIMap* inputsRoi)
+{
+    if ( (ownInput < 0) || ( foldedTransforms && foldedTransforms->count(ownInput) ) ) {
+        return;
+    }
+    const EffectInstancePtr input = getInput(ownInput);
+    const RoIMap::iterator foundRoI = input ? inputsRoi->find(input) : inputsRoi->end();
+    if ( foundRoI != inputsRoi->end() ) {
+        clampRoIToSourceEdges(input, time, scale, view, &foundRoI->second);
+    }
+}
+
+void
 EffectInstance::transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr & inputTransforms,
                                    double par,
                                    const RenderScale & scale,
+                                   double time,
+                                   ViewIdx view,
                                    RoIMap* inputsRoi,
                                    std::map<int, EffectInstancePtr>* reroutesMap)
 {
@@ -1950,9 +2073,26 @@ EffectInstance::transformInputRois(const EffectInstance* self,
         invertTransform = Transform::matMul(Transform::matMul(pixelToCanonical, invertTransform), canonicalToPixel);
         Transform::transformRegionFromRoD(foundRoI->second, invertTransform, transformedRenderWindow);
 
+        const EffectInstancePtr source = it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom);
+        if ( it->second.repeatsEdges && source && !foundRoI->second.isNull() ) {
+            // the receiver repeats the edges of the source: here in the request pass, so that the source, and its own
+            // inputs through its RoI, are requested and rendered for the strip. A null RoI needs no pixels (its mapped
+            // box need not be null)
+            clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
+        }
+
         //Replace the original RoI by the transformed RoI
         inputsRoi->erase(foundRoI);
-        inputsRoi->insert( std::make_pair(it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom), transformedRenderWindow) );
+        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
+        std::pair<RoIMap::iterator, bool> inserted = inputsRoi->insert( std::make_pair(source, transformedRenderWindow) );
+        if ( !inserted.second && !transformedRenderWindow.isNull() ) {
+            RectD& existing = inserted.first->second;
+            if ( existing.isNull() ) {
+                existing = transformedRenderWindow;
+            } else {
+                existing.merge(transformedRenderWindow);
+            }
+        }
         reroutesMap->insert( std::make_pair(it->first, it->second.newInputEffect) );
     }
 }
@@ -1976,7 +2116,10 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
                                         RoIMap* inputsRoi)
 {
     if (!request) {
+        // without a request pass (an analysis render, such as the tracker's), the RoIs come from here
         getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
+        clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
+                                  useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
     }
 #ifdef DEBUG
     if ( !inputsRoi->empty() && framesNeeded.empty() && !isReader() && !isRotoPaintNode() ) {

@@ -66,6 +66,16 @@ struct InputMatrix
     // the edge handling of the folded transforms (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h): the value
     // of the folded node closest to the source that isn't 0 (none), or 0
     int transformEdges = 0;
+    // whether the effect that receives the folded transform repeats the edges of the source: the folded value is
+    // Extend Edges, or it is 0 and that effect's transform action succeeds with an edge handling that isn't Black
+    // Outside, or it is 0 and that effect only applies transforms (a masked Transform) and its transform action fails
+    // (its edge handling isn't known). Its region of interest, mapped by the inverse of the folded matrix, is then
+    // clamped into the source instead of intersected with it (EffectInstance::transformInputRois(), in the request pass;
+    // EffectInstance::clampRoIToSourceEdges()), so that a region that misses the source still
+    // gets the edge pixels it repeats. A transform that doesn't report its edge handling (openfx-supportext before
+    // the edge-handling extension) reads as 0, so it counts as repeating even with Black Outside: its output is the
+    // same, at the cost of rendering that strip
+    bool repeatsEdges = false;
 };
 
 typedef std::map<int, InputMatrix> InputMatrixMap;
@@ -244,6 +254,10 @@ struct FrameViewRequestGlobalData
     ///Set when the first request is made, set on first request
     RectD rod;
     bool isProjectFormat;
+
+    ///The input whose edges the effect's own transform repeats, or -1 (EffectInstance::getOwnTransformRepeatedEdgesInput()),
+    ///set on first request
+    int ownTransformRepeatedEdgesInput = -1;
 
     //Identity data, set on first request
     bool isIdentity;

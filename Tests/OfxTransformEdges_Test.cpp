@@ -25,6 +25,11 @@
 // as the identity, with no edge handling. With nothing folded, the image has neither the matrix nor the edge
 // handling. The host descriptor says that Natron does this
 // (kNatronOfxImageEffectHostPropSupportsTransformEdges).
+// When the receiver repeats the edges of the folded source (a folded Extend Edges, or a folded value of 0 and the
+// receiver's own edge handling isn't Black Outside), its region of interest, mapped by the inverse of the folded matrix,
+// is clamped into the source's region of definition in the request pass instead of being intersected with it: a region
+// that misses the source still gets its edge pixels, the corner when it misses on both axes, rendered from the
+// source's own inputs (#2564).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -34,6 +39,7 @@
 
 #include "Global/Macros.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -42,6 +48,8 @@
 #include <ofxNatron.h>
 #include <ofxhImageEffect.h>
 
+#include "Engine/EffectInstance.h"
+#include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -99,6 +107,35 @@ renderChain(const std::vector<int>& chain,
     *edges = NatronTestPlugin::counter("TransformEdges.render.edges");
     *tx = NatronTestPlugin::counter("TransformEdges.render.tx");
 }
+
+// Renders copy, an EdgeCopy node whose source is the Generator (0.5 everywhere in bounds), from the cache, and counts
+// the pixels on the border of bounds that aren't 0.5 (all of them if the render fails): an edge strip that was rendered
+// and cached without its source
+int
+edgePixelsThatArentTheSource(const NodePtr& copy,
+                             const RectI& bounds)
+{
+    ImagePtr image = NatronTestPlugin::renderFrame(copy, 1.);
+    const int border = 2 * (bounds.width() + bounds.height()) - 4;
+    if ( !image || !image->getBounds().contains(bounds) ) {
+        return border;
+    }
+    Image::ReadAccess acc( image.get() );
+    int n = 0;
+    for (int y = bounds.y1; y < bounds.y2; ++y) {
+        for (int x = bounds.x1; x < bounds.x2; ++x) {
+            if ( (x != bounds.x1) && (x != bounds.x2 - 1) && (y != bounds.y1) && (y != bounds.y2 - 1) ) {
+                continue; // the edges are where a strip could have been rendered
+            }
+            const float* p = (const float*)acc.pixelAt(x, y);
+            if ( !p || (p[0] != 0.5f) ) {
+                ++n;
+            }
+        }
+    }
+
+    return n;
+}
 }
 
 // The host sets kNatronOfxImageEffectHostPropSupportsTransformEdges (ofxNatron.h), for
@@ -107,6 +144,68 @@ TEST(OfxTransformEdges, HostDescriptor)
 {
     ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
     EXPECT_EQ( 1, OFX::Host::ImageEffect::gImageEffectHost->getProperties().getIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges) );
+}
+
+// The edge clamp's rule is that of openfx-supportext's ofxsTransformRoIToNearestEdge (openfx-supportext#363), which it
+// replaces on Natron: on each side of each axis, where the RoI's near end is before the edge plus the strip (clipped to
+// the RoD), the RoI gets the strip added. Along x with a strip 2 thick, then the same along y, the other axis left
+// alone. The cases marked "side", and "overlapping by less than the strip" (which only the clip to the RoD separates),
+// failed with the earlier rule, which worked per axis and on one side only, from the RoI's far end
+// (https://github.com/NatronGitHub/Natron/issues/2564).
+TEST(OfxTransformEdges, ClampRule)
+{
+    struct Case
+    {
+        const char* name;
+        double e1, e2; // the RoD along the axis
+        double lo, hi; // the RoI
+        double lo2, hi2; // the clamped RoI
+    };
+    const Case cases[] = {
+        { "side: near end inside the low strip", 0., 100., 1., 50., 0., 50. },
+        { "side: near end inside the high strip", 0., 100., 50., 99., 50., 100. },
+        { "side: both strips of a small RoD", 0., 3., 1., 2., 0., 3. },
+        { "side: both strips of a large RoD", 0., 100., 1., 99., 0., 100. },
+        { "missing the RoD below", 0., 100., -300., -200., 0., 2. },
+        { "missing the RoD above", 0., 100., 200., 300., 98., 100. },
+        { "touching the low edge", 0., 100., -10., 0., 0., 2. },
+        { "overlapping by less than the strip", 0., 100., -10., 1., -10., 2. }, // the host clips the part beyond the edge
+        { "reaching beyond both edges", 0., 100., -10., 110., -10., 110. },
+        { "inside, away from the strips", 0., 100., 2., 98., 2., 98. },
+        { "a RoD thinner than the strip", 0., 1., 5., 6., 0., 1. },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        RectD roi(c.lo, 10., c.hi, 20.);
+        EffectInstance::clampRoIToRoDEdges(RectD(c.e1, 0., c.e2, 30.), 2., 2., &roi);
+        EXPECT_EQ( c.lo2, roi.x1 );
+        EXPECT_EQ( c.hi2, roi.x2 );
+        EXPECT_EQ( 10., roi.y1 );
+        EXPECT_EQ( 20., roi.y2 );
+        roi = RectD(10., c.lo, 20., c.hi);
+        EffectInstance::clampRoIToRoDEdges(RectD(0., c.e1, 30., c.e2), 2., 2., &roi);
+        EXPECT_EQ( 10., roi.x1 );
+        EXPECT_EQ( 20., roi.x2 );
+        EXPECT_EQ( c.lo2, roi.y1 );
+        EXPECT_EQ( c.hi2, roi.y2 );
+    }
+    // a larger RoI never gives fewer pixels once clipped to the RoD
+    const RectD rod(0., 0., 10., 10.);
+    for (double lo = -3.; lo <= 12.; lo += 0.5) {
+        for (double hi = lo + 0.5; hi <= 13.; hi += 0.5) {
+            for (double hi2 = hi; hi2 <= 13.; hi2 += 0.5) {
+                RectD small(lo, 0., hi, 10.), large(lo, 0., hi2, 10.);
+                EffectInstance::clampRoIToRoDEdges(rod, 2., 2., &small);
+                EffectInstance::clampRoIToRoDEdges(rod, 2., 2., &large);
+                small = small.intersect(rod);
+                large = large.intersect(rod);
+                if ( small.isNull() ) {
+                    continue;
+                }
+                EXPECT_TRUE( (large.x1 <= small.x1) && (large.x2 >= small.x2) ) << "[" << lo << ", " << hi << "] in [" << lo << ", " << hi2 << "]";
+            }
+        }
+    }
 }
 
 // Chains of one to three folded nodes, with Black Outside or Extend Edges on the first node, on a later one, and on
@@ -157,5 +256,263 @@ TEST(OfxTransformEdges, ClosestToTheSourceWins)
         renderChain(c.chain, &edges, &tx);
         EXPECT_EQ(c.edges, edges);
         EXPECT_EQ(c.tx, tx) << "the folded matrix";
+    }
+}
+
+// A Generator, optionally an EdgeCopy filter (it supports tiles and copies its source), then a TransformEdges node A
+// that translates by (tx, ty) with edges, then the receiver, a TransformEdges node that doesn't move with its own edges
+// (receiverEdges). A is folded into the image of the receiver, whose region of interest is its region of definition,
+// that of the Generator. With a large translation, that region maps entirely outside the source (left of it, or right
+// of it with a negative translation, and below or above it with ty): it is clamped into the source if the receiver
+// repeats edges, and gets nothing otherwise. With a translation by 1 it overlaps the source, and ends inside the strip
+// at its other edge: it gets that strip too if the receiver repeats edges, and is intersected otherwise. The receiver's
+// source pixel is the Generator's 0.5: with EdgeCopy, the request pass asked for the strip upstream too. EdgeCopy,
+// rendered on its own afterwards from the cache, has no black strip. Regression test of
+// https://github.com/NatronGitHub/Natron/issues/2564.
+TEST(OfxTransformEdges, RepeatedEdgesGetTheEdgePixels)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges, kNatronTestPluginEdgeCopy }) ) {
+        return;
+    }
+    const double kFar = 100000.;
+    // a translation by the source's width (or height) less 1, with this sign: the region overlaps the source by one
+    // pixel, less than the strip, which it is extended to (its union with it)
+    const double kUnder = 1e6;
+    // the receiver's source bounds on an axis: all of the source's, its first or its last 2 pixels (clamped: the strip is
+    // 2 pixels thick, as openfx-supportext's), or all but the last (the overlap of a translation by 1)
+    enum Axis { kAll, kFirst, kLast, kCut };
+    struct Case
+    {
+        const char* name;
+        int edges; // A's
+        double tx, ty; // A's translation
+        int receiverEdges;
+        bool copy; // an EdgeCopy node between the Generator and A
+        bool source; // whether the receiver gets source pixels
+        Axis x, y; // if so, its bounds
+    };
+    const Case cases[] = {
+        // the receiver repeats edges: clamped
+        { "folded extend", kExtend, kFar, 0., kBlackOutside, false, true, kFirst, kAll },
+        { "folded extend, corner", kExtend, kFar, kFar, kBlackOutside, false, true, kFirst, kFirst },
+        { "folded extend, other corner", kExtend, -kFar, -kFar, kBlackOutside, false, true, kLast, kLast },
+        { "folded none, receiver none", kNone, kFar, kFar, kNone, false, true, kFirst, kFirst },
+        { "folded none, receiver extend", kNone, kFar, 0., kExtend, false, true, kFirst, kAll },
+        // the same, with a source that has an input
+        { "folded extend, through a filter", kExtend, kFar, 0., kBlackOutside, true, true, kFirst, kAll },
+        { "folded none, receiver none, corner, through a filter", kNone, -kFar, kFar, kNone, true, true, kLast, kFirst },
+        // black edges: nothing, as before
+        { "folded black outside", kBlackOutside, kFar, kFar, kNone, false, false, kAll, kAll },
+        { "folded none, receiver black outside", kNone, kFar, kFar, kBlackOutside, false, false, kAll, kAll },
+        // an overlap by less than the strip: extended to it
+        { "folded extend, overlap under the strip", kExtend, kUnder, 0., kBlackOutside, false, true, kFirst, kAll },
+        { "folded none, receiver none, overlap under the strip, other corner", kNone, -kUnder, -kUnder, kNone, false, true, kLast, kLast },
+        // an overlap whose end is inside the strip at the other edge (a translation by 1): it gets that strip too, the
+        // whole source (a larger region never gets fewer pixels); with black edges it is intersected, as before
+        { "folded extend, overlap", kExtend, 1., 0., kBlackOutside, false, true, kAll, kAll },
+        { "folded black outside, overlap", kBlackOutside, 1., 0., kNone, false, true, kCut, kAll },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr copy = c.copy ? nodes.create(kNatronTestPluginEdgeCopy) : NodePtr();
+        NodePtr a = nodes.create(kNatronTestPluginTransformEdges);
+        NodePtr receiver = nodes.create(kNatronTestPluginTransformEdges);
+        ASSERT_TRUE( generator && a && receiver && (copy || !c.copy) );
+        KnobIntPtr edges = std::dynamic_pointer_cast<KnobInt>( a->getKnobByName("edges") );
+        KnobDoublePtr tx = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("tx") );
+        KnobDoublePtr ty = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("ty") );
+        KnobIntPtr receiverEdges = std::dynamic_pointer_cast<KnobInt>( receiver->getKnobByName("edges") );
+        KnobDoublePtr receiverTx = std::dynamic_pointer_cast<KnobDouble>( receiver->getKnobByName("tx") );
+        ASSERT_TRUE(edges && tx && ty && receiverEdges && receiverTx) << "no edges, tx or ty parameter";
+        edges->setValue(c.edges);
+        receiverEdges->setValue(c.receiverEdges);
+        receiverTx->setValue(0.);
+        const ProjectPtr project = generator->getApp()->getProject();
+        if (copy) {
+            ASSERT_TRUE( project->connectNodes(0, generator, copy) );
+        }
+        ASSERT_TRUE( project->connectNodes(0, copy ? copy : generator, a) );
+        ASSERT_TRUE( project->connectNodes(0, a, receiver) );
+
+        RectD rod;
+        EffectInstancePtr source = generator->getEffectInstance();
+        ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+        const RectI bounds = rod.toPixelEnclosing(0, 1.);
+        ASSERT_FALSE( bounds.isNull() );
+        ASSERT_LT(bounds.width(), kFar);
+        ASSERT_LT(bounds.height(), kFar);
+        const auto translation = [&](double t, int size) { return (std::abs(t) == kUnder) ? std::copysign(size - 1., t) : t; };
+        const double txValue = translation(c.tx, bounds.width());
+        tx->setValue(txValue);
+        ty->setValue( translation(c.ty, bounds.height()) );
+
+        appPTR->clearAllCaches();
+        NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+        NatronTestPlugin::setCounter("TransformEdges.render.tx", -2);
+        NatronTestPlugin::setCounter("TransformEdges.render.pixel", -1);
+        for (const char* side : { "x1", "y1", "x2", "y2" }) {
+            NatronTestPlugin::setCounter(std::string("TransformEdges.render.") + side, -1000000);
+        }
+        ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1.) ) ) << "the render failed";
+        EXPECT_EQ( c.source ? 0 : 1, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+        if (c.source) {
+            EXPECT_EQ( (int)std::lround(txValue), NatronTestPlugin::counter("TransformEdges.render.tx") ) << "A isn't folded";
+            const auto first = [](Axis axis, int lo, int hi) { return (axis == kLast) ? hi - 2 : lo; };
+            const auto last = [](Axis axis, int lo, int hi) { return (axis == kFirst) ? lo + 2 : (axis == kCut) ? hi - 1 : hi; };
+            EXPECT_EQ( first(c.x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x1") );
+            EXPECT_EQ( last(c.x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x2") );
+            EXPECT_EQ( first(c.y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y1") );
+            EXPECT_EQ( last(c.y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y2") );
+            EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") ) << "the source pixel isn't the Generator's 0.5";
+        }
+        if (copy) {
+            // EdgeCopy on its own, without clearing the cache: what the receiver's render left there must be its source
+            EXPECT_EQ( 0, edgePixelsThatArentTheSource(copy, bounds) ) << "edge pixels of the filter that aren't its source";
+        }
+    }
+}
+
+// The receiver's own transform, with nothing folded into it: a TransformEdges node with its own region of interest
+// ("roi" on: its transform's inverse, not clamped to the edge, as openfx-supportext's Transform on a host that sets
+// kNatronOfxImageEffectHostPropSupportsTransformEdges) on the Generator, optionally through an EdgeCopy filter. Where
+// that region misses the source and the receiver's own edge value isn't Black Outside, the request pass clamps it to the
+// source's edge there, as for a folded transform; so does a render without a request pass (an analysis render, like
+// the tracker's). A rotated chain whose receiver has its own region of interest is checked too, with the rotation
+// folded: with a request pass, the folded source's edge is clamped; without one, the receiver gets the source's whole
+// region of definition, as before this change. A receiver that only applies transforms (TransformEdgesApplies, as a
+// masked Transform: Natron folds into it but not it) is clamped the same way, folded or not; with its own Black Outside
+// and a folded value of 0, it gets nothing. Regression test of https://github.com/NatronGitHub/Natron/issues/2564.
+TEST(OfxTransformEdges, OwnRoIGetsTheEdgePixels)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginTransformEdges, kNatronTestPluginTransformEdgesApplies,
+                                                kNatronTestPluginEdgeCopy }) ) {
+        return;
+    }
+    const double kFar = 100000.;
+    const double kUnder = 1e6; // as in RepeatedEdgesGetTheEdgePixels: a translation by the width less 1, with this sign
+    // the receiver's source bounds on an axis, as in RepeatedEdgesGetTheEdgePixels (the strip is 2 pixels thick)
+    enum Axis { kAll, kFirst, kLast, kCut };
+    struct Case
+    {
+        const char* name;
+        int edges; // the receiver's
+        double rotate, tx; // the receiver's transform
+        double foldedRotate; // if not 0, a folded TransformEdges node rotates by this before the receiver
+        int foldedEdges; // that node's edge value
+        bool copy; // an EdgeCopy node right after the Generator
+        bool applies; // the receiver is a TransformEdgesApplies (it can't transform, but applies transforms)
+        bool noAction; // the receiver's transform action fails ("fold" off), as a blurred masked Transform's
+        bool source; // whether the receiver gets source pixels
+        Axis x, y; // if so, its bounds
+    };
+    const Case cases[] = {
+        // the receiver repeats edges: clamped
+        { "none, translated", kNone, 0., kFar, 0., kNone, false, false, false, true, kFirst, kAll },
+        { "none, rotated", kNone, 45., kFar, 0., kNone, false, false, false, true, kFirst, kLast },
+        { "extend, rotated, through a filter", kExtend, 45., kFar, 0., kNone, true, false, false, true, kFirst, kLast },
+        { "none, rotated the other way, through a filter", kNone, -45., -kFar, 0., kNone, true, false, false, true, kLast, kLast },
+        // black edges: nothing, as before
+        { "black outside", kBlackOutside, 45., kFar, 0., kNone, false, false, false, false, kAll, kAll },
+        // an overlap by less than the strip: extended to it
+        { "none, overlap under the strip", kNone, 0., kUnder, 0., kNone, false, false, false, true, kFirst, kAll },
+        { "applies only, none, overlap under the strip", kNone, 0., -kUnder, 0., kNone, false, true, false, true, kLast, kAll },
+        // an overlap whose end is inside the strip at the other edge: it gets that strip too (as in
+        // RepeatedEdgesGetTheEdgePixels)
+        { "none, overlap", kNone, 0., 1., 0., kNone, false, false, false, true, kAll, kAll },
+        // a folded rotation, the receiver's own region of interest translated far: clamped by the folded path
+        { "folded rotation, none", kNone, 0., kFar, 45., kNone, true, false, false, true, kFirst, kLast },
+        // a receiver that only applies transforms (a masked Transform)
+        { "applies only, none, rotated", kNone, 45., kFar, 0., kNone, false, true, false, true, kFirst, kLast },
+        { "applies only, black outside", kBlackOutside, 45., kFar, 0., kNone, false, true, false, false, kAll, kAll },
+        { "applies only, folded rotation, black outside", kBlackOutside, 0., kFar, 45., kNone, false, true, false, false, kAll, kAll },
+        { "applies only, folded rotation, none", kNone, 0., kFar, 45., kNone, true, true, false, true, kFirst, kLast },
+        { "applies only, folded rotation, folded extend, black outside", kBlackOutside, 0., kFar, 45., kExtend, false, true, false,
+          true, kFirst, kLast },
+        // its transform action fails: its edge handling isn't known, and counts as repeating
+        { "applies only, no transform action, rotated", kNone, 45., kFar, 0., kNone, false, true, true, true, kFirst, kLast },
+        { "applies only, no transform action, folded rotation", kNone, 0., kFar, 45., kNone, false, true, true, true, kFirst, kLast },
+    };
+    for (const bool requestPass : { true, false }) {
+        for (const Case& c : cases) {
+            SCOPED_TRACE( std::string(c.name) + (requestPass ? "" : ", without a request pass") );
+            NatronTest::NodeScope nodes;
+            NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+            NodePtr copy = c.copy ? nodes.create(kNatronTestPluginEdgeCopy) : NodePtr();
+            NodePtr folded = (c.foldedRotate != 0.) ? nodes.create(kNatronTestPluginTransformEdges) : NodePtr();
+            NodePtr receiver = nodes.create(c.applies ? kNatronTestPluginTransformEdgesApplies : kNatronTestPluginTransformEdges);
+            ASSERT_TRUE( generator && receiver && (copy || !c.copy) && ( folded || (c.foldedRotate == 0.) ) );
+            const auto setValue = [](const NodePtr& node, const char* name, double value) {
+                KnobIPtr knob = node->getKnobByName(name);
+                KnobDoublePtr d = std::dynamic_pointer_cast<KnobDouble>(knob);
+                KnobIntPtr i = std::dynamic_pointer_cast<KnobInt>(knob);
+                KnobBoolPtr b = std::dynamic_pointer_cast<KnobBool>(knob);
+                ASSERT_TRUE(d || i || b) << "no parameter " << name;
+                if (d) {
+                    d->setValue(value);
+                } else if (i) {
+                    i->setValue( (int)value );
+                } else {
+                    b->setValue(value != 0.);
+                }
+            };
+            setValue(receiver, "edges", c.edges);
+            setValue(receiver, "rotate", c.rotate);
+            setValue(receiver, "roi", 1.);
+            if (c.noAction) {
+                setValue(receiver, "fold", 0.);
+            }
+            if (folded) {
+                setValue(folded, "edges", c.foldedEdges);
+                setValue(folded, "rotate", c.foldedRotate);
+                setValue(folded, "tx", 0.);
+            }
+            const ProjectPtr project = generator->getApp()->getProject();
+            NodePtr previous = generator;
+            for (const NodePtr& node : { copy, folded, receiver }) {
+                if (node) {
+                    ASSERT_TRUE( project->connectNodes(0, previous, node) );
+                    previous = node;
+                }
+            }
+
+            RectD rod;
+            EffectInstancePtr source = generator->getEffectInstance();
+            ASSERT_NE( eStatusFailed, source->getRegionOfDefinition_public(generator->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, 0) );
+            const RectI bounds = rod.toPixelEnclosing(0, 1.);
+            ASSERT_FALSE( bounds.isNull() );
+            ASSERT_LT(bounds.width() + bounds.height(), kFar / 2);
+            setValue(receiver, "tx", (std::abs(c.tx) == kUnder) ? std::copysign(bounds.width() - 1., c.tx) : c.tx);
+
+            appPTR->clearAllCaches();
+            NatronTestPlugin::setCounter("TransformEdges.render.noSource", 0);
+            NatronTestPlugin::setCounter("TransformEdges.render.tx", -2);
+            NatronTestPlugin::setCounter("TransformEdges.render.pixel", -1);
+            for (const char* side : { "x1", "y1", "x2", "y2" }) {
+                NatronTestPlugin::setCounter(std::string("TransformEdges.render.") + side, -1000000);
+            }
+            ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(receiver, 1., true, AbortableRenderInfoPtr(), nullptr, 0, requestPass) ) )
+                << "the render failed";
+            // folded, without a request pass: the source's whole region of definition, as before this change
+            const bool getsSource = c.source || (folded && !requestPass);
+            EXPECT_EQ( getsSource ? 0 : 1, NatronTestPlugin::counter("TransformEdges.render.noSource") );
+            if (getsSource) {
+                // no matrix on the image when nothing is folded (-1), the folded node's translation (0) otherwise
+                EXPECT_EQ( folded ? 0 : -1, NatronTestPlugin::counter("TransformEdges.render.tx") ) << "what is folded";
+                const auto first = [](Axis axis, int lo, int hi) { return (axis == kLast) ? hi - 2 : lo; };
+                const auto last = [](Axis axis, int lo, int hi) { return (axis == kFirst) ? lo + 2 : (axis == kCut) ? hi - 1 : hi; };
+                const Axis x = (folded && !requestPass) ? kAll : c.x;
+                const Axis y = (folded && !requestPass) ? kAll : c.y;
+                EXPECT_EQ( first(x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x1") );
+                EXPECT_EQ( last(x, bounds.x1, bounds.x2), NatronTestPlugin::counter("TransformEdges.render.x2") );
+                EXPECT_EQ( first(y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y1") );
+                EXPECT_EQ( last(y, bounds.y1, bounds.y2), NatronTestPlugin::counter("TransformEdges.render.y2") );
+                EXPECT_EQ( 500, NatronTestPlugin::counter("TransformEdges.render.pixel") ) << "the source pixel isn't the Generator's 0.5";
+            }
+            if (copy) {
+                EXPECT_EQ( 0, edgePixelsThatArentTheSource(copy, bounds) ) << "edge pixels of the filter that aren't its source";
+            }
+        }
     }
 }
