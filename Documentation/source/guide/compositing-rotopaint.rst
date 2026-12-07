@@ -217,10 +217,14 @@ which you can change later in the **Stroke** tab of the Properties panel.
 - **Auto-connect Viewer**: connect the Viewer directly to the RotoPaint node
   when a paint tool is used.
 
-The **Stroke** tab also has **Natron 2.5 brush**, which paints the stroke as
-Natron 2.5 and earlier did. Projects saved by Natron 2.5 and earlier open with
-it checked, so that their strokes render as they did; new strokes have it
-unchecked.
+Paint strokes of projects made with Natron 2.5 and earlier keep the brush they
+were painted with. A few of them render differently:
+
+- Smear strokes now smear (in Natron 2.5 they had no visible effect).
+- A solid stroke with a blending mode such as *multiply* now changes the image
+  only inside the stroke.
+- A Clone or Reveal stroke that scales its source down gets the *Exact*
+  **Downscale Filtering**.
 
 In the Viewer, the brush is drawn as a circle around the cursor. Hold
 :kbd:`Shift` and drag to change the brush size, and :kbd:`Ctrl+Shift`
