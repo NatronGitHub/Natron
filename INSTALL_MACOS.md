@@ -170,7 +170,7 @@ The `clt` step of `tools/tart/provision.sh` does this inside the VM, and checks 
 
 If Apple stops offering the Command Line Tools 15.3 through `softwareupdate`, download "Command Line Tools for Xcode 15.3" from <https://developer.apple.com/download/all/> (this needs an Apple ID), copy the `.dmg` into the VM, and install it: `hdiutil attach Command_Line_Tools_for_Xcode_15.3.dmg`, then `sudo installer -pkg "/Volumes/Command Line Developer Tools/Command Line Tools.pkg" -target /`. The version is set by `NATRON_MACOS_CLT_VERSION` in `tools/jenkins/macos-release.sh`.
 
-The release scripts build Natron and the plug-ins with this Apple clang (`tools/jenkins/compiler-common.sh`), as long as it supports the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and links with MacPorts' `libomp` (section 5): Natron's `CMakeLists.txt` and the plug-ins (`OFX_LIBOMP_ROOT`, passed by `build-plugins.sh`) find it, as in "Developing with the MacPorts SDK". Apple clang's driver has no `-fopenmp` (only `-Xpreprocessor -fopenmp`) and Xcode ships no OpenMP runtime: `NATRON_MACOS_CLANG=macports` uses a MacPorts clang instead (section 5). Apple clang also builds the ports whose Portfile selects it.
+The release scripts build Natron and the plug-ins with this Apple clang (`tools/jenkins/compiler-common.sh`), as long as it supports the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and links with MacPorts' `libomp` (section 5): the plug-ins (`OFX_LIBOMP_ROOT`, passed by `build-plugins.sh`) find it (Natron itself uses no OpenMP), as in "Developing with the MacPorts SDK". Apple clang's driver has no `-fopenmp` (only `-Xpreprocessor -fopenmp`) and Xcode ships no OpenMP runtime: `NATRON_MACOS_CLANG=macports` uses a MacPorts clang instead (section 5). Apple clang also builds the ports whose Portfile selects it.
 
 On a Mac (not needed in the VM), under *System Settings › Privacy & Security › Developer Tools* (*System Preferences › Security & Privacy › Privacy › Developer Tools* before macOS 13), enable your terminal application. This avoids Gatekeeper scans on every freshly built binary.
 
@@ -262,7 +262,7 @@ Don't use a MacPorts or Homebrew LLVM (`LLVM_SYSTEM=1`) for release builds: the 
 
 #### 5. Compiler
 
-Natron and the plug-ins are compiled with Apple clang and MacPorts' OpenMP runtime, `libomp`:
+Natron and the plug-ins are compiled with Apple clang, and the plug-ins use MacPorts' OpenMP runtime, `libomp`:
 
 ```Shell
 sudo port -v -N install libomp
@@ -661,7 +661,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNATRON_BUILD_TESTS=ON \
 cmake --build build -j$(sysctl -n hw.ncpu)
 ```
 
-The application is then `build/App/Natron.app`. The release scripts add the options of the official builds: `-DNATRON_BUILD_CONFIG=SNAPSHOT` (or `ALPHA`, `BETA`, `RC`, `STABLE`), `-DNATRON_USE_OPENMP=ON` (with MacPorts' `libomp`), `-DNATRON_NO_ASSERTIONS=ON` and `-DNATRON_INSTALL_LAYOUT=PORTABLE` (see `Documentation/source/maintainers/building.rst`).
+The application is then `build/App/Natron.app`. The release scripts add the options of the official builds: `-DNATRON_BUILD_CONFIG=SNAPSHOT` (or `ALPHA`, `BETA`, `RC`, `STABLE`), `-DNATRON_NO_ASSERTIONS=ON` and `-DNATRON_INSTALL_LAYOUT=PORTABLE` (see `Documentation/source/maintainers/building.rst`).
 
 The OCIO configuration comes from the OpenColorIO-Configs download (see [Download OpenColorIO-Configs](#download-opencolorio-configs) below). To run a development build, or the [Natron-Tests](https://github.com/NatronGitHub/Natron-Tests) suite (`runTests.sh <path to NatronRenderer>`), set the environment that the packaged application normally provides (the CMake build generates `fonts.conf` in the build directory, from `Gui/Resources/etc/fonts/fonts.conf.in`), and `NATRON_DISK_CACHE_PATH` to a private directory for test runs (the default disk cache is shared by every build of the version):
 

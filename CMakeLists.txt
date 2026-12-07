@@ -175,32 +175,7 @@ set(NATRON_BUILD_NUMBER "0" CACHE STRING
 set(NATRON_CUSTOM_BUILD_USER_NAME "" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
 
-# Build options: OpenMP, assertions, fast math, sanitizers, coverage.
-# OpenMP is on by default with GCC (except on macOS) and with MSYS2's clang, but not with clang on
-# Linux or FreeBSD.
-if(NOT APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    set(_natron_openmp_default ON)
-elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    # win32-clang-g++: MSYS2's clang environments (CLANGARM64, #1494) have LLVM's libomp
-    # (llvm-openmp), as the GCC environments have libgomp.
-    set(_natron_openmp_default ON)
-else()
-    set(_natron_openmp_default OFF)
-endif()
-# An explicit -DNATRON_USE_OPENMP=ON fails if OpenMP is missing; the default only warns. Whether it
-# was explicit is known only when the option isn't in the cache yet: later, it is there anyway (in a
-# build directory configured before this entry existed, the option counts as explicit: to go back
-# to the default, cmake -U NATRON_USE_OPENMP, which also re-records whether it is explicit).
-if(NOT DEFINED CACHE{NATRON_USE_OPENMP} OR NOT DEFINED CACHE{_NATRON_OPENMP_EXPLICIT})
-    if(DEFINED NATRON_USE_OPENMP)
-        set(_NATRON_OPENMP_EXPLICIT ON CACHE INTERNAL "NATRON_USE_OPENMP was given when it entered the cache")
-    else()
-        set(_NATRON_OPENMP_EXPLICIT OFF CACHE INTERNAL "NATRON_USE_OPENMP was given when it entered the cache")
-    endif()
-endif()
-option(NATRON_USE_OPENMP
-    "use OpenMP in the bundled openMVG (tracker; the bundled Ceres uses C++ threads); with Apple clang, needs libomp (MacPorts: found automatically, else set OpenMP_ROOT)"
-    ${_natron_openmp_default})
+# Build options: assertions, fast math, sanitizers, coverage.
 option(NATRON_NO_ASSERTIONS
     "define NDEBUG, QT_NO_DEBUG, QT_NO_DEBUG_OUTPUT and QT_NO_WARNING_OUTPUT in every configuration, as the installers do"
     OFF)
@@ -419,23 +394,6 @@ if(NATRON_COVERAGE)
     endif()
     add_compile_options(--coverage)
     add_link_options(--coverage)
-endif()
-
-if(NATRON_USE_OPENMP)
-    # With Apple clang, FindOpenMP needs omp.h and libomp, which MacPorts installs
-    # in non-standard subdirectories (sudo port install libomp).
-    if(APPLE AND NOT DEFINED OpenMP_ROOT AND NOT DEFINED ENV{OpenMP_ROOT}
-       AND EXISTS "/opt/local/lib/libomp/libomp.dylib")
-        set(OpenMP_ROOT "/opt/local/include/libomp;/opt/local/lib/libomp")
-    endif()
-    find_package(OpenMP COMPONENTS CXX)
-    if(NOT OpenMP_CXX_FOUND AND _NATRON_OPENMP_EXPLICIT)
-        message(FATAL_ERROR "NATRON_USE_OPENMP is ON but OpenMP was not found. "
-            "Install libomp (or your compiler's OpenMP runtime) and set OpenMP_ROOT to its prefix, or configure with -DNATRON_USE_OPENMP=OFF.")
-    elseif(NOT OpenMP_CXX_FOUND)
-        message(WARNING "OpenMP was not found: building openMVG without it (NATRON_USE_OPENMP=OFF)")
-        set(NATRON_USE_OPENMP OFF CACHE BOOL "" FORCE)
-    endif()
 endif()
 
 # Bundled third-party code (libs/*) is

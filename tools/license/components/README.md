@@ -22,7 +22,7 @@ Natron binaries include components from the following libraries:
 * qhttpserver (BSD) https://github.com/nikhilm/qhttpserver
 * md4c (MIT) https://github.com/mity/md4c
 * libtess (SGI Free Software License B, X11-like) ftp://ftp.freedesktop.org/pub/mesa/glu/
-* LLVM runtimes (Apache 2.0 with LLVM Exceptions) https://llvm.org (the OpenMP runtime libomp, used by Natron and the plug-ins on macOS and Windows arm64; libc++ and libunwind, Windows arm64 binaries)
+* LLVM runtimes (Apache 2.0 with LLVM Exceptions) https://llvm.org (the OpenMP runtime libomp, used by the plug-ins on macOS and Windows arm64; libc++ and libunwind, Windows arm64 binaries)
 
 # Additional dependencies
 

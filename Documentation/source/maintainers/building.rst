@@ -230,7 +230,7 @@ CMake build options
 -------------------
 
 These cache variables select the build options. Their defaults give a plain developer build; the installers
-(``tools/jenkins/build-natron.sh``) turn on the release flavour, OpenMP and
+(``tools/jenkins/build-natron.sh``) turn on the release flavour and
 ``NATRON_NO_ASSERTIONS``, but not ``NATRON_FAST_MATH``: the release builds use
 ``-O3`` without fast math.
 
@@ -250,16 +250,6 @@ These cache variables select the build options. Their defaults give a plain deve
    ``Global/Macros.h`` turns into a string, so the name can't contain a comma,
    a quote, a backslash, a parenthesis, ``;``, ``#``, ``//`` or ``/*``:
    CMake stops with an error.
-``NATRON_USE_OPENMP`` (``ON`` with GCC except on macOS and with MSYS2's clang, ``OFF`` otherwise)
-   Compile the bundled openMVG, which the tracker uses, with OpenMP
-   (``OPENMVG_USE_OPENMP``, ``OpenMP::OpenMP_CXX``). The bundled Ceres uses
-   C++ threads.
-   Apple clang has no OpenMP runtime: install MacPorts' ``libomp``, which is
-   found automatically in ``/opt/local/include/libomp`` and
-   ``/opt/local/lib/libomp``. For another libomp, set ``OpenMP_ROOT`` to its
-   prefix (e.g. ``-DOpenMP_ROOT=$(brew --prefix libomp)``).
-   When OpenMP is not found, the default only gives a warning and builds
-   without it; an explicit ``-DNATRON_USE_OPENMP=ON`` stops the configure.
 ``NATRON_NO_ASSERTIONS`` (``OFF``)
    Define ``NDEBUG``, ``QT_NO_DEBUG``, ``QT_NO_DEBUG_OUTPUT`` and
    ``QT_NO_WARNING_OUTPUT`` in every configuration, which removes
@@ -293,8 +283,7 @@ checkout without one is an error.
 
 - it configures with ``-DNATRON_INSTALL_LAYOUT=PORTABLE``, the release flavour
   (``NATRON_BUILD_CONFIG``, ``NATRON_BUILD_NUMBER``,
-  ``NATRON_CUSTOM_BUILD_USER_NAME``), ``NATRON_USE_OPENMP`` (``OFF`` only
-  with ``COMPILER=clang``, e.g. Apple clang without MacPorts' ``libomp``), ``NATRON_NO_ASSERTIONS`` (except for ``COMPILE_TYPE=debug``),
+  ``NATRON_CUSTOM_BUILD_USER_NAME``), ``NATRON_NO_ASSERTIONS`` (except for ``COMPILE_TYPE=debug``),
   the OpenColorIO configs it downloaded, and the compilers, Qt and Python
   chosen by ``common.sh`` and ``compiler-common.sh``. ``COMPILE_TYPE``
   ``release``, ``relwithdebinfo`` and ``debug`` become the ``Release``,
