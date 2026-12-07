@@ -38,7 +38,6 @@
 ^librav1e                                                          ; rav1e ; LICENSE-rav1e.txt
 ^libvpx                                                            ; libvpx ; LICENSE-libvpx.txt
 ^(lib)?xvidcore                                                    ; Xvid ; LICENSE-GPL-2.0.txt
-^libvidstab                                                        ; vid.stab ; LICENSE-GPL-2.0.txt
 # (no libzvbi: its GPL-2.0-only parts can't be combined with the LGPL-3 libheif, so no package
 # may bundle it, and an unlisted library fails the check)
 ^libsoxr                                                           ; libsoxr ; LICENSE-LGPL-2.1.txt
