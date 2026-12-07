@@ -52,6 +52,7 @@
 
 #include <limits>
 #include <numeric>
+#include <random>
 #include <cassert>
 #include <algorithm>
 #include <vector>
@@ -187,7 +188,10 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
 {
     assert(bestModel);
 
-    const int N = (int)std::min(kernel.NumSamples(), (std::size_t)RAND_MAX);
+    const int N = (int)std::min(kernel.NumSamples(), (std::size_t)std::numeric_limits<int>::max());
+
+    // Per-call engine with a fixed seed: each solve is reproducible and thread-safe.
+    std::mt19937 rng(2575u);
 
     // For us, the draw set is the same as the verification set
     const int N_draw = N;
@@ -277,10 +281,10 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
         if (t > T_n_prime) {
             // during the finishing stage (n== n_star && t > T_n_prime), draw a standard RANSAC sample
             // The sample contains m points selected from U_n at random
-            deal(n, m, sample);
+            deal(n, m, sample, rng);
         }  else {
             // The sample contains m-1 points selected from U_{n−1} at random and u_n
-            deal(n - 1, m - 1, sample);
+            deal(n - 1, m - 1, sample, rng);
             sample[m - 1] = n - 1;
         }
 
