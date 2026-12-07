@@ -156,6 +156,7 @@ set(Tests_SOURCES
     StrUtilsFormat_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
+    RobustSampling_Test.cpp
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
     TransformDownscaleFiltering_Test.cpp
