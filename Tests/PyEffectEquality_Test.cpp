@@ -161,7 +161,9 @@ TEST(PyEffect, DestroyedNode)
 // functions passed the freed EffectInstance to the deleted-node check, and most others read the null node after the
 // check, which only caught a deleted node (#2371). So do the Roto and Tracker objects of a destroyed node (createBezier()
 // crashed), and App.render() of a destroyed node (it printed "Invalid write node"). destroy() still does nothing, and
-// == still works.
+// == still works. The getters that return an enum raise the RuntimeError itself: with PySide6, whose enums are Python
+// enums, converting the result while the error was set raised SystemError, with the RuntimeError as its cause (#2589).
+// PySide2 does not call Python to convert an enum, so this test only fails without the fix with PySide6.
 TEST(PyEffect, DestroyedNodeRaises)
 {
     // RotoPaint needs openfx-misc's Roto and Merge; the Tracker creates internal Transform and CornerPin nodes
@@ -176,9 +178,13 @@ TEST(PyEffect, DestroyedNodeRaises)
         "dead = " + app_ + ".createNode('fr.inria.built-in.Group')\n"
         "other = " + app_ + ".createNode('fr.inria.built-in.Dot')\n"
         "deadParam = dead.createIntParam('natronTestDeadParam', 'P')\n"
+        "deadCurve = dead.createParametricParam('natronTestDeadCurve', 'C', 1)\n"
         "roto = " + app_ + ".createNode('fr.inria.built-in.RotoPaint')\n"
         "rotoContext = roto.getRotoContext()\n"
         "layer = rotoContext.getBaseLayer()\n"
+        "bezier = rotoContext.createBezier(0, 0, 1)\n"
+        "import NatronEngine\n"
+        "stroke = rotoContext.createStroke(NatronEngine.Natron.RotoStrokeType.eRotoStrokeTypeSolid)\n"
         "tracker = " + app_ + ".createNode('fr.inria.built-in.Tracker')\n"
         "trackerContext = tracker.getTrackerContext()\n"
         "dead.destroy()\n"
@@ -255,9 +261,12 @@ TEST(PyEffect, DestroyedNodeRaises)
         "    'getNode': lambda: dead.getNode('Output1'),\n"
         "    'getChildren': lambda: dead.getChildren(),\n"
         "    'createNode(group)': lambda: " + app_ + ".createNode('fr.inria.built-in.Dot', -1, dead),\n"
+        "    'Bezier.getCompositingOperator': lambda: bezier.getCompositingOperator(),\n"
+        "    'Bezier.getKeyframeInterpolation': lambda: bezier.getKeyframeInterpolation(0),\n"
         "    'Roto.createBezier': lambda: rotoContext.createBezier(0, 0, 1),\n"
         "    'Roto.createLayer': lambda: rotoContext.createLayer(),\n"
         "    'Roto.getBaseLayer': lambda: rotoContext.getBaseLayer(),\n"
+        "    'Stroke.getBrushType': lambda: stroke.getBrushType(),\n"
         "    'Layer.getChildren': lambda: layer.getChildren(),\n"
         "    'Tracker.createTrack': lambda: trackerContext.createTrack(),\n"
         "    'Tracker.getAllTracks': lambda: trackerContext.getAllTracks(),\n"
@@ -265,29 +274,38 @@ TEST(PyEffect, DestroyedNodeRaises)
         "    'App.render(list)': lambda: " + app_ + ".render([(dead, 1, 1, 1)]),\n"
         "}\n"
         "wrong = []\n"
-        "for name, call in sorted(calls.items()):\n"
+        "def check(name, call, message):\n"
         "    try:\n"
         "        call()\n"
         "        wrong.append(name + ': no exception')\n"
-        "    except RuntimeError as e:\n"
-        "        if str(e) != 'The node was destroyed':\n"
-        "            wrong.append(name + ': ' + str(e))\n"
+        "    except Exception as e:\n"
+        "        # only the RuntimeError: no SystemError caused by it\n"
+        "        if type(e) is not RuntimeError or e.__cause__ is not None or not str(e).startswith(message):\n"
+        "            wrong.append(name + ': ' + type(e).__name__ + ': ' + str(e))\n"
+        "for name, call in sorted(calls.items()):\n"
+        "    check(name, call, 'The node was destroyed')\n"
         "# Param.getParent() of a parameter of a destroyed node, or removed by removeParam(), returned None\n"
         "removed = other.createIntParam('natronTestRemoved', 'R')\n"
         "assert other.removeParam(removed)\n"
-        "for name, param in (('getParent(destroyed)', deadParam), ('getParent(removed)', removed)):\n"
-        "    try:\n"
-        "        param.getParent()\n"
-        "        wrong.append(name + ': no exception')\n"
-        "    except RuntimeError as e:\n"
-        "        if not str(e).startswith('The parameter was deleted'):\n"
-        "            wrong.append(name + ': ' + str(e))\n"
+        "paramCalls = {\n"
+        "    'getParent(destroyed)': lambda: deadParam.getParent(),\n"
+        "    'getParent(removed)': lambda: removed.getParent(),\n"
+        "    'getInterpolationAtTime': lambda: deadParam.getInterpolationAtTime(0),\n"
+        "    'addControlPoint': lambda: deadCurve.addControlPoint(0, 0.5, 0.5),\n"
+        "    'addControlPoint(derivatives)': lambda: deadCurve.addControlPoint(0, 0.5, 0.5, 0, 0),\n"
+        "    'setNthControlPoint': lambda: deadCurve.setNthControlPoint(0, 0, 0.5, 0.5, 0, 0),\n"
+        "    'setNthControlPointInterpolation': lambda: deadCurve.setNthControlPointInterpolation(0, 0, NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeLinear),\n"
+        "    'deleteControlPoint': lambda: deadCurve.deleteControlPoint(0, 0),\n"
+        "    'deleteAllControlPoints': lambda: deadCurve.deleteAllControlPoints(0),\n"
+        "}\n"
+        "for name, call in sorted(paramCalls.items()):\n"
+        "    check(name, call, 'The parameter was deleted')\n"
         "assert not wrong, wrong\n"
         "dead.destroy()\n"
         "assert dead == dead and dead != other\n"
         "other.destroy()\n"
-        "del deadParam, removed, param, dead, other, roto, rotoContext, layer, tracker, trackerContext\n"
-        "del calls, wrong, name, call\n";
+        "del deadParam, deadCurve, removed, dead, other, roto, rotoContext, layer, bezier, stroke, tracker, trackerContext\n"
+        "del calls, paramCalls, wrong, check, name, call\n";
     std::string err, output;
     bool ok = NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output);
     EXPECT_TRUE(ok) << err;

@@ -90,6 +90,22 @@
     </object-type>
     
     <object-type name="PyViewer">
+        <!-- the template is in typesystem_engine.xml -->
+        <modify-function signature="getPlaybackMode()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getCompositingOperator()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getChannels()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getImage(RectD*,std::vector&lt;float&gt;*,int,const RectD*)const">
             <modify-argument index="return">
                 <replace-type modified-type="PyObject"/>
