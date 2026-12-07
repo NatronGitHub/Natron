@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <optional>
 #include <cstdarg>
 #include <cstdint> // std::uint64_t
 #include <memory>
@@ -50,6 +51,7 @@ CLANG_DIAG_OFF(deprecated-register) //'register' storage class specifier is depr
 #include <QFile>
 #include <QFileInfo>
 #include <QMutex>
+#include <QSemaphore>
 #include <QThreadPool>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -62,7 +64,6 @@ CLANG_DIAG_ON(deprecated-register)
 #ifdef OFX_SUPPORTS_MULTITHREAD
 #include <QThread>
 #include <QThreadStorage>
-#include <QtConcurrentMap> // QtConcurrent
 #endif
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -92,7 +93,6 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include <ofxhParam.h>
 
 #include <tuttle/ofxReadWrite.h>
-#include <ofxhPluginCache.h>
 #include <ofxhParametricParam.h> //our version of parametric param suite support
 
 #include "Global/GlobalDefines.h"
@@ -106,6 +106,8 @@ CLANG_DIAG_ON(unknown-pragmas)
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
@@ -370,13 +372,13 @@ OfxHost::setProperties()
     _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1 );
     _properties.setIntProperty(kOfxImageEffectInstancePropSequentialRender, 2); // OFX 1.2
 #ifdef OFX_SUPPORTS_OPENGLRENDER
-    // all host properties should be static and not depend on the settings, or the plugin cache may be wrong
-    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "true"); // OFX 1.3
-    //if (appPTR->getCurrentSettings()->isOpenGLRenderingEnabled()) {
-    //    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "true"); // OFX 1.3
-    //} else {
-    //    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported, "false"); // OFX 1.3
-    //}
+    // "true" only if the startup probe found an OpenGL renderer (before the plug-in scan): then a plug-in that needs
+    // OpenGL fails kOfxActionDescribe ("Effects that cannot run without OpenGL support should examine this in
+    // kOfxActionDescribe action and return a kOfxStatErrMissingHostFeature status flag if it is not set to "true"",
+    // ofxGPURender.h). It doesn't depend on the settings: the plug-in cache, which keeps the descriptions, has one
+    // file per value (getCacheFilePath()).
+    _properties.setStringProperty( kOfxImageEffectPropOpenGLRenderSupported,
+                                   appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? "true" : "false" ); // OFX 1.3
 #endif
     _properties.setIntProperty(kOfxImageEffectPropRenderQualityDraft, 1); // OFX 1.4
     _properties.setStringProperty(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginBottomLeft); // OFX 1.4
@@ -863,7 +865,9 @@ OfxHost::createOfxEffect(NodePtr node,
     assert(plugin && desc && ctx != eContextNone);
 
 
-    AbstractOfxEffectInstancePtr hostSideEffect( new OfxEffectInstance(node) );
+    // destroyed on the main thread if its last reference drops on another thread (#2240) or on a thread that holds an
+    // OpenGL context (#2133)
+    AbstractOfxEffectInstancePtr hostSideEffect( new OfxEffectInstance(node), GPUContextPool::EffectDeleter() );
     NodeSerializationPtr serialization = args.getProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization);
     std::string fixedName = args.getProperty<std::string>(kCreateNodeArgsPropNodeInitialName);
 
@@ -906,10 +910,14 @@ static QString
 getCacheFilePath()
 {
     QString ofxCachePath = getOFXCacheDirPath() + QLatin1Char('/');
+    // the plug-ins are described with or without OpenGL rendering (kOfxImageEffectPropOpenGLRenderSupported, see
+    // setProperties()): one cache per case, e.g. when the GPU is gone
     QString ofxCacheFilePath = ofxCachePath + QString::fromUtf8("OFXCache_") +
                                QString::fromUtf8(NATRON_VERSION_STRING) + QString::fromUtf8("_") +
                                QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) + QString::fromUtf8("_") +
-                               QString::number(NATRON_BUILD_NUMBER) + QString::fromUtf8(".xml");
+                               QString::number(NATRON_BUILD_NUMBER) +
+                               ( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? QString() : QString::fromUtf8("_nogl") ) +
+                               QString::fromUtf8(".xml");
 
     return ofxCacheFilePath;
 }
@@ -1557,14 +1565,52 @@ public:
 ///We think this is because Furnace must keep an internal thread-local state that becomes then dirty
 ///if we re-use the same thread.
 
+/**
+ * @brief Releases a semaphore once: when release() is called, or else when it is destroyed (also if an exception is
+ * thrown before). Null: does nothing.
+ **/
+class SemaphoreReleaser
+{
+public:
+    explicit SemaphoreReleaser(QSemaphore* semaphore)
+        : _semaphore(semaphore)
+    {
+    }
+
+    ~SemaphoreReleaser()
+    {
+        release();
+    }
+
+    SemaphoreReleaser(const SemaphoreReleaser&) = delete;
+    SemaphoreReleaser& operator=(const SemaphoreReleaser&) = delete;
+
+    void release()
+    {
+        if (_semaphore) {
+            _semaphore->release();
+            _semaphore = nullptr;
+        }
+    }
+
+private:
+    QSemaphore* _semaphore;
+};
+
+// A thread function, on spawnerThread (the last one, see multiThread()) or on another thread, which copies the
+// thread-local storage of spawnerThread at once (not when it first needs it) and cleans it up at the end. tlsCopied, if
+// not null, is released once that copy is made: multiThread() waits for it before the spawner runs a thread function
+// itself, which may change that storage (e.g. clipGetImage), else the copy would race with it (#2208).
 static OfxStatus
 threadFunctionWrapper(OfxThreadFunctionV1 func,
                       unsigned int threadIndex,
                       unsigned int threadMax,
                       QThread* spawnerThread,
                       OfxImageEffectInstance* effect,
-                      void *customArg)
+                      void *customArg,
+                      QSemaphore* tlsCopied = nullptr)
 {
+    SemaphoreReleaser copied(tlsCopied);
 #ifdef DEBUG
     boost_adaptbx::floating_point::exception_trapping trap(boost_adaptbx::floating_point::exception_trapping::division_by_zero |
                                                            boost_adaptbx::floating_point::exception_trapping::invalid |
@@ -1572,12 +1618,11 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
 #endif
     assert(threadIndex < threadMax);
     OfxHost::OfxHostDataTLSPtr tls = appPTR->getOFXHost()->getTLSData();
-    tls->threadIndexes.push_back( (int)threadIndex );
 
-    QThread* spawnedThread = QThread::currentThread();
-    if (spawnedThread != spawnerThread) {
-        appPTR->getAppTLS()->softCopy(spawnerThread, spawnedThread);
-    }
+    const CopiedTLS_RAII copiedTLS(spawnerThread); // the copy may throw
+    copied.release();
+    // pushed after the copy, and popped below: nothing but the try block in between
+    tls->threadIndexes.push_back( (int)threadIndex );
 
     OfxStatus ret = kOfxStatOK;
     try {
@@ -1586,6 +1631,8 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
         SpawnedThreadEffect_RAII spawnedEffect(tls, effect);
+        // what the thread function renders (clipGetImage) is on the CPU (#1927)
+        const OpenGLParallelWork parallelWork;
         func(threadIndex, threadMax, customArg);
     } catch (const std::bad_alloc & ba) {
         ret =  kOfxStatErrMemory;
@@ -1595,10 +1642,6 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
 
     ///reset back the index otherwise it could mess up the indexes if the same thread is re-used
     tls->threadIndexes.pop_back();
-
-    if (spawnedThread != spawnerThread) {
-        appPTR->getAppTLS()->cleanupTLSForThread();
-    }
 
     return ret;
 }
@@ -1614,7 +1657,8 @@ public:
               QThread* spawnerThread,
               OfxImageEffectInstance* effect,
               void *customArg,
-              OfxStatus *stat)
+              OfxStatus *stat,
+              QSemaphore* tlsCopied = nullptr)
         : QThread()
         , AbortableThread(this)
         , _func(func)
@@ -1624,37 +1668,21 @@ public:
         , _effect(effect)
         , _customArg(customArg)
         , _stat(stat)
+        , _tlsCopied(tlsCopied)
     {
         setThreadName("Multi-thread suite");
     }
 
     void run() OVERRIDE
     {
-#ifdef DEBUG
-        boost_adaptbx::floating_point::exception_trapping trap(boost_adaptbx::floating_point::exception_trapping::division_by_zero |
-                                                               boost_adaptbx::floating_point::exception_trapping::invalid |
-                                                               boost_adaptbx::floating_point::exception_trapping::overflow);
-#endif
-       assert(_threadIndex < _threadMax);
-        OfxHost::OfxHostDataTLSPtr tls = appPTR->getOFXHost()->getTLSData();
-        tls->threadIndexes.push_back( (int)_threadIndex );
-
-        appPTR->getAppTLS()->softCopy(_spawnerThread, this);
-
+        // first: the thread was created (see started())
+        _started = true;
         assert(*_stat == kOfxStatFailed);
         try {
-            SpawnedThreadEffect_RAII spawnedEffect(tls, _effect);
-            _func(_threadIndex, _threadMax, _customArg);
-            *_stat = kOfxStatOK;
-        } catch (const std::bad_alloc & ba) {
-            *_stat = kOfxStatErrMemory;
+            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _customArg, _tlsCopied);
         } catch (...) {
+            *_stat = kOfxStatErrMemory; // the wrapper catches the exceptions of func: the copy of the storage failed
         }
-
-        ///reset back the index otherwise it could mess up the indexes if the same thread is re-used
-        tls->threadIndexes.pop_back();
-
-        appPTR->getAppTLS()->cleanupTLSForThread();
     }
 
 private:
@@ -1665,6 +1693,16 @@ private:
     OfxImageEffectInstance* _effect;
     void *_customArg;
     OfxStatus *_stat;
+    QSemaphore* _tlsCopied; // see threadFunctionWrapper()
+    std::atomic<bool> _started{false}; // set first in run()
+
+public:
+    /// true once run() started. After start(), !isRunning() && !started() means that the system could not create the
+    /// thread: Qt then leaves isFinished() false on Unix but sets it on Windows, and run() never runs.
+    bool started() const
+    {
+        return _started;
+    }
 };
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
@@ -1696,26 +1734,47 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
         return kOfxStatErrExists;
     }
 
+    // The spawned threads copy the thread-local storage of this thread: the render args of the whole tree first
+    ParallelRenderArgsSetter::setUpPendingTree();
+
     unsigned int maxConcurrentThread;
     OfxStatus st = multiThreadNumCPUS(&maxConcurrentThread);
     if (st != kOfxStatOK) {
         return st;
     }
 
-    // from the documentation:
-    // "nThreads can be more than the value returned by multiThreadNumCPUs, however
-    // the threads will be limited to the number of CPUs returned by multiThreadNumCPUs."
+    // "nThreads can be more than the value returned by multiThreadNumCPUs, however the threads will be limited to
+    // the number of CPUs returned by multiThreadNumCPUs", and "Each thread will call 'func' passing in the index of
+    // the thread and the number of threads actually launched" (ofxMultiThread.h, OFX 1.5.1): launch at most that
+    // many, each told how many were launched (#2148). The serial path below then runs one function, told 1, and the
+    // other paths run all of them at the same time (#2208), so thread functions that wait for each other (a barrier)
+    // return.
+    nThreads = std::min(nThreads, maxConcurrentThread);
 
-    if ( (nThreads == 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
-        // Run the thread functions one after the other in the calling thread. Inside func(i, ...),
-        // multiThreadIndex() must give i ("the same as the threadIndex argument passed to the
-        // OfxThreadFunctionV1", ofxMultiThread.h) and multiThreadIsSpawnedThread() 1, as in the
-        // spawned threads: push the index as threadFunctionWrapper() does.
+    // A plug-in that needs OpenGL upstream of the effect in the frame: only the frame's thread may render it, so the
+    // thread functions run on this thread, and what they render may use OpenGL (#1927). The thread functions also run
+    // on this thread when only one CPU is available or multi-threading is off (#2148). One thread function then, with
+    // nThreads 1 (#2131, #2148): "Each thread will call 'func' passing in the index of the thread and the number of
+    // threads actually launched", and "the threads will be limited to the number of CPUs returned by
+    // multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1), which gives 1 then. Thread functions that wait for each
+    // other (a barrier) would never return if they ran one after the other.
+    const bool upstreamNeedsOpenGL = callerUpstreamNeedsOpenGL();
+    // (nThreads 0: no thread function runs, kOfxStatOK)
+    if ( upstreamNeedsOpenGL || (nThreads <= 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
+        nThreads = std::min(nThreads, 1u);
+        // Run the thread function in the calling thread. Inside func(0, ...), multiThreadIndex() must give 0 ("the
+        // same as the threadIndex argument passed to the OfxThreadFunctionV1", ofxMultiThread.h) and
+        // multiThreadIsSpawnedThread() 1, as in the spawned threads: push the index as threadFunctionWrapper() does.
         OfxHostDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
         for (unsigned int i = 0; i < nThreads; ++i) {
             tls->threadIndexes.push_back( (int)i );
             OfxStatus stat = kOfxStatOK;
             try {
+                // as in the spawned threads, the CPU, unless OpenGL is needed upstream (see above)
+                std::optional<OpenGLParallelWork> parallelWork;
+                if (!upstreamNeedsOpenGL) {
+                    parallelWork.emplace();
+                }
                 func(i, nThreads, customArg);
             } catch (const std::bad_alloc &) {
                 stat = kOfxStatErrMemory;
@@ -1739,78 +1798,113 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     // the effect whose action called multiThread(), for the thread functions (see SpawnedThreadEffect_RAII)
     OfxImageEffectInstance* const effect = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
     bool useThreadPool = appPTR->getUseThreadPool();
+    std::vector<OfxStatus> status(nThreads, kOfxStatFailed); // the return status of each thread function
 
     if (useThreadPool) {
-        std::vector<uint32_t> threadIndexes(nThreads);
-        for (uint32_t i = 0; i < nThreads; ++i) {
-            threadIndexes[i] = i;
-        }
-
-        /// DON'T set the maximum thread count, this is a global application setting, and see the documentation excerpt above
-        //QThreadPool::globalInstance()->setMaxThreadCount(nThreads);
-        std::function<OfxStatus (const uint32_t&)> process = [&](const uint32_t tid) {
-            return threadFunctionWrapper(func, tid, nThreads, spawnerThread, effect, customArg);
-        };
-        QFuture<OfxStatus> future = QtConcurrent::mapped( threadIndexes, process );
-        future.waitForFinished();
-        ///DON'T reset back to the original value the maximum thread count
-        //QThreadPool::globalInstance()->setMaxThreadCount(QThread::idealThreadCount());
-
-        for (QFuture<OfxStatus>::const_iterator it = future.begin(); it != future.end(); ++it) {
-            OfxStatus stat = *it;
-            if (stat != kOfxStatOK) {
-                return stat;
+        // The thread functions run at the same time: they may wait for each other (e.g. at a barrier). The last one
+        // runs on this thread, which waits for the others anyway (multiThreadNumCPUs counts it). Each other one runs
+        // on a thread of the global pool if one is free when it is launched, else on a thread of its own: the pool may
+        // have fewer free threads than multiThreadNumCPUs gave, e.g. when this thread is itself a thread of the pool,
+        // which keeps its slot while it waits (#2208). Queued on the pool, a thread function would only start when
+        // another one returns.
+        assert(nThreads >= 2);
+        const unsigned int last = nThreads - 1;
+        QSemaphore poolFunctionsDone; // released by each thread function run by the pool
+        QSemaphore tlsCopied; // released by each launched thread once it copied the storage of this thread
+        int poolFunctions = 0;
+        std::vector<std::unique_ptr<OfxThread> > threads; // the threads of their own
+        OfxStatus launchStatus = kOfxStatOK;
+        try {
+            threads.reserve(last);
+            for (unsigned int i = 0; i < last; ++i) {
+                const bool inPool = QThreadPool::globalInstance()->tryStart([&, i]() {
+                    // released in all cases: multiThread() waits for it (E.6)
+                    try {
+                        status[i] = threadFunctionWrapper(func, i, nThreads, spawnerThread, effect, customArg, &tlsCopied);
+                    } catch (...) {
+                        status[i] = kOfxStatErrMemory; // the wrapper catches the exceptions of func
+                    }
+                    poolFunctionsDone.release();
+                });
+                if (inPool) {
+                    ++poolFunctions;
+                } else {
+                    threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, customArg, &status[i], &tlsCopied) );
+                    threads.back()->start();
+                    if ( !threads.back()->isRunning() && !threads.back()->started() ) {
+                        // the system could not create the thread: its function never runs, and its status stays
+                        // kOfxStatFailed (multiThread() returns it); not waited for, neither its copy of the storage
+                        threads.pop_back();
+                    } else {
+                        appPTR->fetchAndAddNRunningThreads(1);
+                    }
+                }
             }
+            // This thread runs the last one once the launched threads have copied its thread-local storage
+            // (threadFunctionWrapper()), which the thread function may change (e.g. clipGetImage) (#2208). (Spawned and
+            // spawner are the same thread here: the wrapper neither copies nor cleans up its storage.)
+            tlsCopied.acquire( poolFunctions + (int)threads.size() );
+            status[last] = threadFunctionWrapper(func, last, nThreads, spawnerThread, effect, customArg);
+        } catch (...) {
+            // Out of memory while launching them (or any other failure): the thread functions launched so far still
+            // run, and are waited for below. One that waits for all nThreads (a barrier) then never returns:
+            // accepted, the render can't go on without memory anyway.
+            launchStatus = kOfxStatErrMemory;
+        }
+        // the thread functions use the local variables of this function: wait for all of them
+        poolFunctionsDone.acquire(poolFunctions);
+        for (const std::unique_ptr<OfxThread>& thread : threads) {
+            thread->wait();
+            appPTR->fetchAndAddNRunningThreads(-1);
+        }
+        if (launchStatus != kOfxStatOK) {
+            return launchStatus;
         }
     } else {
-        QVector<OfxStatus> status(nThreads); // vector for the return status of each thread
-        status.fill(kOfxStatFailed); // by default, a thread fails
-        {
-            // at most maxConcurrentThread should be running at the same time
-            QVector<OfxThread*> threads(nThreads);
+        // one new thread per thread function, all at the same time (nThreads <= maxConcurrentThread, see above)
+        std::vector<std::unique_ptr<OfxThread> > threads;
+        try {
+            // all created before any starts: if one can't be, none runs
+            threads.reserve(nThreads);
             for (unsigned int i = 0; i < nThreads; ++i) {
-                threads[i] = new OfxThread(func, i, nThreads, spawnerThread, effect, customArg, &status[i]);
+                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, customArg, &status[i]) );
             }
-            unsigned int i = 0; // index of next thread to launch
-            unsigned int running = 0; // number of running threads
-            unsigned int j = 0; // index of first running thread. all threads before this one are finished running
-            while (j < nThreads) {
-                // have no more than maxConcurrentThread threads launched at the same time
-                int threadsStarted = 0;
-                while (i < nThreads && running < maxConcurrentThread) {
-                    threads[i]->start();
-                    ++i;
-                    ++running;
-                    ++threadsStarted;
-                }
-
-                ///We just started threadsStarted threads
-                appPTR->fetchAndAddNRunningThreads(threadsStarted);
-
-                // now we've got at most maxConcurrentThread running. wait for each thread and launch a new one
-                threads[j]->wait();
-                assert( !threads[j]->isRunning() );
-                assert( threads[j]->isFinished() );
-                delete threads[j];
-                ++j;
-                --running;
-
-                ///We just stopped 1 thread
-                appPTR->fetchAndAddNRunningThreads(-1);
-            }
-            assert(running == 0);
+        } catch (const std::bad_alloc &) {
+            return kOfxStatErrMemory;
         }
-        // check the return status of each thread, return the first error found
-        for (QVector<OfxStatus>::const_iterator it = status.begin(); it != status.end(); ++it) {
-            OfxStatus stat = *it;
-            if (stat != kOfxStatOK) {
-                return stat;
-            }
+        for (const std::unique_ptr<OfxThread>& thread : threads) {
+            thread->start();
         }
+        appPTR->fetchAndAddNRunningThreads( (int)nThreads );
+        // a thread that the system could not create returns at once, and its status stays kOfxStatFailed
+        for (const std::unique_ptr<OfxThread>& thread : threads) {
+            thread->wait();
+        }
+        appPTR->fetchAndAddNRunningThreads( -(int)nThreads );
     } // useThreadPool
+
+    // the first error, if any
+    for (std::vector<OfxStatus>::const_iterator it = status.begin(); it != status.end(); ++it) {
+        if (*it != kOfxStatOK) {
+            return *it;
+        }
+    }
 
     return kOfxStatOK;
 } // multiThread
+
+bool
+OfxHost::callerUpstreamNeedsOpenGL() const
+{
+    // known once the render args of the tree are set up, also when the caller is the root
+    ParallelRenderArgsSetter::setUpPendingTree();
+
+    OfxImageEffectInstance* caller = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
+    OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
+    ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+
+    return frameArgs && frameArgs->upstreamNeedsOpenGL;
+}
 
 // Function which indicates the number of CPUs available for SMP processing
 //  This value may be less than the actual number of CPUs on a machine, as the host may reserve other CPUs for itself.
@@ -1825,7 +1919,8 @@ OfxHost::multiThreadNumCPUS(unsigned int *nCPUs) const
     int nThreadsToRender, nThreadsPerEffect;
     appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
 
-    if (nThreadsToRender == -1) {
+    if ( (nThreadsToRender == -1) || callerUpstreamNeedsOpenGL() ) {
+        // (multiThread() runs one thread function, on the calling thread, when a plug-in upstream needs OpenGL, #2131)
         *nCPUs = 1;
     } else {
         // activeThreadCount may be negative (for example if releaseThread() is called)

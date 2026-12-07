@@ -28,7 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
+#include <map>
 #include <set>
 
 CLANG_DIAG_OFF(deprecated)
@@ -49,6 +51,11 @@ NATRON_NAMESPACE_ENTER
 
 
 struct NodeCollectionPrivate;
+
+// name if isUsed(name) is false, else name without its "_<number>" suffix if that is free, else with the smallest free
+// suffix from "_2": the script-name that a node created with a given name gets (Node::initNodeScriptName(), in
+// NodeName.cpp)
+std::string availableScriptName(const std::string& name, const std::function<bool(const std::string&)>& isUsed);
 
 class NodeCollection
 {
@@ -112,6 +119,16 @@ public:
     bool setViewerWithoutGuiData(const std::string& scriptName, const NodeGuiSerialization& data);
     // copies, named after their Viewer in the collection (see Node::getFullyQualifiedName())
     std::list<NodeGuiSerializationPtr> getViewersWithoutGuiData() const;
+    // A Viewer that a script creates without a GUI (App.createNode(), see AppInstance::createNodeInternal()), kept
+    // as those of a project file: the Viewer of this version of Natron, named as a node of the collection would be
+    // (availableScriptName(), or "Viewer1", "Viewer2"... if name is empty), among its nodes and kept Viewers.
+    // Returns its name.
+    std::string createViewerWithoutGui(const std::string& name);
+    // Group.setViewerWithoutGui(): sets the inputs of the kept Viewer named scriptName (the script name of a node of
+    // the collection, by input index), and its position if hasPosition. False if the collection keeps no Viewer
+    // named scriptName (with a GUI, there are none).
+    bool setViewerWithoutGui(const std::string& scriptName, const std::map<int, std::string>& inputs,
+                             bool hasPosition, double x, double y);
 
 private:
 
@@ -131,6 +148,29 @@ public:
      * This function throws a runtime exception with the error message in case of error.
      **/
     void checkNodeName(const Node* node, const std::string& baseName, bool appendDigit, bool errorIfExists, std::string* nodeName);
+
+    /**
+     * @brief Whether an activated node of the collection other than except has the script-name name. MT-safe.
+     **/
+    bool isScriptNameUsed(const std::string& name, const Node* except) const;
+
+    /**
+     * @brief The number of nodes whose script-names the lookups of a name (isScriptNameUsed(), getNodeByName()...)
+     * read since the start, in every collection, for the tests that check that creating a node costs the same
+     * whatever the number of nodes.
+     **/
+    static unsigned long long getNameReadsCount();
+
+    /**
+     * @brief The script-name of node, a node of the collection, changed (Node::setNameInternal()). MT-safe.
+     **/
+    void onNodeScriptNameChanged(const Node* node);
+
+    /**
+     * @brief The script-name of a node of the collection may be given to a new node: the node was deactivated
+     * (Node::deactivate(), after notifyNodeDeactivated()). MT-safe.
+     **/
+    void onNodeNameFreed();
 
     /**
      * @brief Returns true if there is one or more nodes in the collection.
@@ -167,11 +207,6 @@ public:
      * @brief Attempts to connect automatically selected and created together, depending on their role (output / filter / input).
      **/
     bool autoConnectNodes(const NodePtr& selected, const NodePtr& created);
-
-    /**
-     * @brief Returns true if a node has the give name n in the group. This is not called recursively on subgroups.
-     **/
-    bool checkIfNodeNameExists(const std::string & n, const Node* caller) const;
 
     /**
      * @brief Returns true if a node has the give label n in the group. This is not called recursively on subgroups.
@@ -243,12 +278,6 @@ public:
      * @brief Get all Writers in the group and sub groups
      **/
     void getWriters(std::list<OutputEffectInstance*>* writers) const;
-
-    /**
-     * @brief Checks if a node in the project already has this cacheID, or if a destroyed node had it
-     * (see AppManager::retireCacheID())
-     **/
-    bool isCacheIDAlreadyTaken(const std::string& name) const;
 
 public:
 

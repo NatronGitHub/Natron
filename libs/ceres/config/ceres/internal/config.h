@@ -28,7 +28,7 @@
 //
 // Natron: hand-written equivalent of the config.h that Ceres' CMake build
 // generates from cmake/config.h.in, for the configuration in which Natron
-// builds the bundled Ceres (libs/ceres/CMakeLists.txt and ceres.pro):
+// builds the bundled Ceres (libs/ceres/CMakeLists.txt):
 // no LAPACK, no sparse linear algebra (SuiteSparse, Accelerate, Eigen sparse),
 // no CUDA, no METIS, and only the dynamic Schur eliminator
 // (SCHUR_SPECIALIZATIONS=OFF). That is the configuration of the Ceres 1.11

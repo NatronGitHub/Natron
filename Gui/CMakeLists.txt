@@ -17,9 +17,9 @@
 # along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
 # ***** END LICENSE BLOCK *****
 
-file(GLOB NatronEngine_HEADERS ../Engine/*.h)
-file(GLOB NatronGui_HEADERS *.h)
-file(GLOB NatronGui_SOURCES *.cpp)
+file(GLOB NatronEngine_HEADERS CONFIGURE_DEPENDS ../Engine/*.h)
+file(GLOB NatronGui_HEADERS CONFIGURE_DEPENDS *.h)
+file(GLOB NatronGui_SOURCES CONFIGURE_DEPENDS *.cpp)
 
 set(PYGUI_OUT ${CMAKE_CURRENT_BINARY_DIR}/Qt${QT_VERSION_MAJOR})
 set(PYGUI_INCLUDE_DIRS . .. ../Engine ../Global ../libs/OpenFX/include)
@@ -49,7 +49,7 @@ set_property(SOURCE ${PyGui_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${NATRON_BI
 add_custom_command(OUTPUT ${PyGui_SOURCES}
     COMMAND $<TARGET_FILE:${SHIBOKEN_EXE}> ${shiboken_args}
     COMMAND ${Python3_EXECUTABLE} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml ${PYGUI_OUT}
-    DEPENDS ${SHIBOKEN_EXE} ${PYGUI_HEADER} NatronEngine ${NatronGui_HEADERS} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml
+    DEPENDS ${SHIBOKEN_EXE} ${PYGUI_HEADER} ../Global/ShibokenClangCompat.h NatronEngine ${NatronGui_HEADERS} ../tools/utils/sourceCleanup.py typesystem_natronGui.xml
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(APPLE)
@@ -78,7 +78,7 @@ target_link_libraries(NatronGui
         qhttpserver
 )
 if(APPLE)
-    # QtMac.mm and TaskBarMac.mm use AppKit (global.pri links it into every qmake target)
+    # QtMac.mm and TaskBarMac.mm use AppKit
     target_link_libraries(NatronGui PRIVATE "-framework AppKit")
 endif()
 if(NATRON_USE_OPENMP)

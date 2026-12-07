@@ -28,6 +28,7 @@
 
 #include <cassert>
 #include <stdexcept>
+#include <utility>
 
 #include <QDebug>
 #include <QTimer>
@@ -1003,6 +1004,67 @@ ViewerTab::ViewerTab(const std::list<NodeGuiPtr> & existingNodesContext,
     /*frame seeker*/
     _imp->timeLineGui = new TimeLineGui(node, timeline, getGui(), this);
     _imp->timeLineGui->setObjectName( QString::fromUtf8("TimeLine") );
+    // stable names of the controls of the viewer (PySide, stylesheets, GUI tests), the same in every viewer tab
+    // (Documentation/source/devel/python-gui.rst)
+    {
+        const std::pair<QWidget*, const char*> controls[] = {
+            { _imp->layerChoice, "viewerLayer" },
+            { _imp->alphaChannelChoice, "viewerAlphaChannel" },
+            { _imp->viewerChannels, "viewerChannels" },
+            { _imp->zoomCombobox, "viewerZoom" },
+            { _imp->clipToProjectFormatButton, "viewerClipToFormat" },
+            { _imp->enableViewerRoI, "viewerRoI" },
+            { _imp->activateRenderScale, "viewerProxy" },
+            { _imp->renderScaleCombo, "viewerProxyLevel" },
+            { _imp->refreshButton, "viewerRefresh" },
+            { _imp->pauseButton, "viewerPause" },
+            { _imp->firstInputImage, "viewerInputA" },
+            { _imp->compositingOperator, "viewerCompositing" },
+            { _imp->secondInputImage, "viewerInputB" },
+            { _imp->toggleGainButton, "viewerGainToggle" },
+            { _imp->gainBox, "viewerGain" },
+            { _imp->gainSlider, "viewerGainSlider" },
+            { _imp->toggleGammaButton, "viewerGammaToggle" },
+            { _imp->gammaBox, "viewerGamma" },
+            { _imp->gammaSlider, "viewerGammaSlider" },
+            { _imp->viewerColorSpace, "viewerColorSpace" },
+            { _imp->checkerboardButton, "viewerCheckerboard" },
+            { _imp->pickerButton, "viewerPicker" },
+            { _imp->infoWidget[0], "viewerInfoA" },
+            { _imp->infoWidget[1], "viewerInfoB" },
+            { _imp->currentFrameBox, "viewerCurrentFrame" },
+            { _imp->firstFrame_Button, "viewerFirstFrame" },
+            { _imp->previousKeyFrame_Button, "viewerPreviousKeyFrame" },
+            { _imp->previousFrame_Button, "viewerPreviousFrame" },
+            { _imp->play_Backward_Button, "viewerPlayBackward" },
+            { _imp->play_Forward_Button, "viewerPlayForward" },
+            { _imp->nextFrame_Button, "viewerNextFrame" },
+            { _imp->nextKeyFrame_Button, "viewerNextKeyFrame" },
+            { _imp->lastFrame_Button, "viewerLastFrame" },
+            { _imp->incrementSpinBox, "viewerFrameIncrement" },
+            { _imp->playBackInputSpinbox, "viewerPlaybackIn" },
+            { _imp->playBackOutputSpinbox, "viewerPlaybackOut" },
+            { _imp->fpsBox, "viewerFps" },
+            { _imp->syncViewerButton, "viewerSync" },
+            { _imp->centerViewerButton, "viewerFit" },
+            { _imp->fullFrameProcessingButton, "viewerFullFrame" },
+            { _imp->autoContrast, "viewerAutoContrast" },
+            { _imp->viewsComboBox, "viewerViews" },
+            { _imp->previousIncrement_Button, "viewerPreviousIncrement" },
+            { _imp->nextIncrement_Button, "viewerNextIncrement" },
+            { _imp->playBackInputButton, "viewerSetPlaybackIn" },
+            { _imp->playBackOutputButton, "viewerSetPlaybackOut" },
+            { _imp->playbackMode_Button, "viewerPlaybackMode" },
+            { _imp->tripleSyncButton, "viewerTripleSync" },
+            { _imp->canEditFpsBox, "viewerFpsEdit" },
+            { _imp->canEditFpsLabel, "viewerFpsLabel" },
+            { _imp->timeFormat, "viewerTimeFormat" },
+            { _imp->turboButton, "viewerTurbo" },
+        };
+        for (const std::pair<QWidget*, const char*>& c : controls) {
+            c.first->setObjectName( QString::fromUtf8(c.second) );
+        }
+    }
     QObject::connect( _imp->timeLineGui, SIGNAL(boundariesChanged(SequenceTime,SequenceTime)),
                       this, SLOT(onTimelineBoundariesChanged(SequenceTime,SequenceTime)) );
     QObject::connect( gui->getApp()->getProject().get(), SIGNAL(frameRangeChanged(int,int)), _imp->timeLineGui, SLOT(onProjectFrameRangeChanged(int,int)) );

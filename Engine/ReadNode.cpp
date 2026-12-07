@@ -92,7 +92,6 @@ NATRON_NAMESPACE_ENTER
 #define kParamFrameRate "frameRate"
 #define kParamCustomFps "customFps"
 #define kParamInputSpaceSet "ocioInputSpaceSet"
-#define kParamExistingInstance "ParamExistingInstance"
 
 //Generic OCIO
 #define kOCIOParamConfigFile "ocioConfigFile"
@@ -142,7 +141,7 @@ static GenericKnob genericReaderKnobNames[] =
     {kParamFrameRate, true}, // keep: don't change useful params behind the user's back
     {kParamCustomFps, true}, // if custom fps was checked, don't uncheck it
     {kParamInputSpaceSet, true},
-    {kParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
+    {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericReaderPlugin::inputFileChanged()
 
     {kOCIOParamConfigFile, true},
     {kNatronReadNodeOCIOParamInputSpace, false},
@@ -352,6 +351,15 @@ ReadNode::getEmbeddedReader() const
     return _imp->embeddedPlugin;
 }
 
+bool
+ReadNode::hasPlaceholderReader() const
+{
+    // the decoder of a file sets the Decoder ID (setDefaultPluginIDForFile(), createReadNode())
+    const KnobStringPtr pluginID = _imp->pluginIDStringKnob.lock();
+
+    return pluginID && pluginID->getValue().empty();
+}
+
 void
 ReadNode::setEmbeddedReader(const NodePtr& node)
 {
@@ -444,7 +452,7 @@ ReadNodePrivate::cloneGenericKnobs()
                         //    filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         //    id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                         //}
-                        isChoice->choiceRestoration(choiceSerialized, optionID, id);
+                        isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
                     }
                 } else {
                     (*it2)->clone( serializedKnob.get() );
@@ -473,7 +481,7 @@ ReadNodePrivate::modifiedGenericKnobs() const
         // not ParamExistingInstance, which createDefaultReadNode() sets on the placeholder decoder: the first decoder
         // must guess its parameters (components, premultiplication, colorspace) from its file, also from a file that
         // doesn't exist yet, the next time the file changes (see GenericReaderPlugin::changedFilename() in openfx-io)
-        if ( (*it)->isDeclaredByPlugin() && ( (*it)->getName() != kParamExistingInstance ) &&
+        if ( (*it)->isDeclaredByPlugin() && ( (*it)->getName() != kOfxIOParamExistingInstance ) &&
              isGenericKnob( (*it)->getName(), &mustSerializeKnob ) && mustSerializeKnob && (*it)->hasModifications() ) {
             serialized.push_back( std::make_shared<KnobSerialization>(*it) );
         }
@@ -570,7 +578,7 @@ ReadNodePrivate::createDefaultReadNode()
     args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
 
     // This will avoid throwing errors when creating the reader
-    args.addParamDefaultValue<bool>("ParamExistingInstance", true);
+    args.addParamDefaultValue<bool>(kOfxIOParamExistingInstance, true);
 
 
     NodePtr node  = _publicInterface->getApp()->createNode(args);
@@ -1544,7 +1552,7 @@ ReadNode::beginSequenceRender(double first,
                               bool draftMode,
                               ViewIdx view,
                               bool isOpenGLRender,
-                              const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                              void* glContextData)
 {
     NodePtr p = getEmbeddedReader();
     if (p) {
@@ -1565,7 +1573,7 @@ ReadNode::endSequenceRender(double first,
                             bool draftMode,
                             ViewIdx view,
                             bool isOpenGLRender,
-                            const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                            void* glContextData)
 {
     NodePtr p = getEmbeddedReader();
     if (p) {

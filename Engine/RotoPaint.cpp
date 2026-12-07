@@ -34,13 +34,13 @@
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeMetadata.h"
+#include "Engine/Project.h"
 #include "Engine/MergingEnum.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Bezier.h"
 #include "Engine/BezierCP.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/RotoStrokeItem.h"
-#include "Engine/KnobTypes.h"
 #include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoPoint.h"
 #include "Engine/RotoUndoCommand.h"
@@ -183,6 +183,25 @@ RotoPaint::addSupportedBitDepth(std::list<ImageBitDepthEnum>* depths) const
     depths->push_back(eImageBitDepthFloat);
 }
 
+// What the Premultiply of a Roto or RotoPaint node multiplies the red, green and blue of its output by (#2418)
+#define kRotoPaintParamPremultiplyBy "premultiplyBy"
+#define kRotoPaintParamPremultiplyByLabel "Premultiply by"
+#define kRotoPaintParamPremultiplyByHint \
+    "What Premultiply multiplies the red, green and blue channels of the output by.\n" \
+    "Projects saved by Natron 2.5 and earlier open with Output alpha, which they were made with; new nodes use Shapes, also " \
+    "those of PyPlugs made with Natron 2.5 when they are added to a project."
+#define kRotoPaintParamPremultiplyByOptionShapes "shapes", "Shapes", \
+    "The alpha that the shapes and paint strokes draw over a transparent image: outside them, the " \
+    "colour is black (the alpha of the output is unchanged)."
+#define kRotoPaintParamPremultiplyByOptionOutputAlpha "outputAlpha", "Output alpha", \
+    "The alpha of the output, the background's included, as Natron 2.5 and earlier did."
+
+enum RotoPaintPremultiplyByEnum
+{
+    eRotoPaintPremultiplyByShapes = 0,
+    eRotoPaintPremultiplyByOutputAlpha
+};
+
 void
 RotoPaint::initializeKnobs()
 {
@@ -209,6 +228,8 @@ RotoPaint::initializeKnobs()
         enabled->setAddNewLine(i == 3);
         enabled->setDefaultValue(defaultValues[i]);
         enabled->setHintToolTip( tr("Enable drawing onto this channel") );
+        // with only A checked and no colour input, the output is alpha-only (getPreferredMetadata())
+        enabled->setIsMetadataSlave(true);
         generalPage->addKnob(enabled);
         _imp->enabledKnobs[i] = enabled;
     }
@@ -216,8 +237,10 @@ RotoPaint::initializeKnobs()
 
     KnobBoolPtr premultKnob = AppManager::createKnob<KnobBool>(this, tr("Premultiply"), 1, false);
     premultKnob->setName("premultiply");
-    premultKnob->setHintToolTip( tr("When checked, the red, green and blue channels of the output are premultiplied by the alpha channel.\n"
-                                    "This will result in the pixels outside of the shapes and paint strokes being black and transparent.\n"
+    premultKnob->setHintToolTip( tr("When checked, the red, green and blue channels of the output are multiplied by the alpha that the shapes "
+                                    "and paint strokes draw over a transparent image (see Premultiply by).\n"
+                                    "The pixels outside of the shapes and paint strokes are then black; the alpha of the output is unchanged "
+                                    "(that of the background outside them).\n"
                                     "This should only be used if all the inputs are Opaque or UnPremultiplied, and only the Alpha channel "
                                     "is selected to be drawn by this node.") );
     premultKnob->setDefaultValue(false);
@@ -225,6 +248,32 @@ RotoPaint::initializeKnobs()
     premultKnob->setIsMetadataSlave(true);
     _imp->premultKnob = premultKnob;
     generalPage->addKnob(premultKnob);
+
+    KnobChoicePtr premultByKnob = AppManager::createKnob<KnobChoice>( this, tr(kRotoPaintParamPremultiplyByLabel) );
+    premultByKnob->setName(kRotoPaintParamPremultiplyBy);
+    premultByKnob->setHintToolTip( tr(kRotoPaintParamPremultiplyByHint) );
+    {
+        std::vector<ChoiceOption> options;
+        assert(options.size() == eRotoPaintPremultiplyByShapes);
+        options.push_back( ChoiceOption(kRotoPaintParamPremultiplyByOptionShapes) );
+        assert(options.size() == eRotoPaintPremultiplyByOutputAlpha);
+        options.push_back( ChoiceOption(kRotoPaintParamPremultiplyByOptionOutputAlpha) );
+        premultByKnob->populateChoices(options);
+    }
+    premultByKnob->setDefaultValue( (int)eRotoPaintPremultiplyByShapes );
+    premultByKnob->setAnimationEnabled(false);
+    generalPage->addKnob(premultByKnob);
+    _imp->premultByKnob = premultByKnob;
+    // A node made while a project saved by Natron 2.5 or earlier loads (also by its PyPlugs) premultiplies as Natron
+    // 2.5 did, by the output alpha, unless the project saved the parameter
+    {
+        const AppInstancePtr app = getApp();
+        if ( app && app->getProject()->isLoadingProjectOlderThan26() ) {
+            premultByKnob->setValue( (int)eRotoPaintPremultiplyByOutputAlpha );
+            // a modification, which the project saves (the changes made while the knobs are made are not counted)
+            premultByKnob->computeHasModifications();
+        }
+    }
 
     RotoContextPtr context = getNode()->getRotoContext();
     assert(context);
@@ -1355,7 +1404,16 @@ RotoPaint::refreshExtraStateAfterTimeChanged(bool isPlayback,
 StatusEnum
 RotoPaint::getPreferredMetadata(NodeMetadata& metadata)
 {
-    metadata.setNComps( -1, 4 );
+    // Only A drawn, and no colour input (no Bg, or an alpha-only Bg): the output is alpha-only, as in the
+    // reference host. Merged over a plate, it gives a black matte (an alpha-only image has no colour, see
+    // Image::convertToFormat()).
+    bool drawsColour = false;
+    for (int i = 0; i < 3; ++i) {
+        drawsColour |= _imp->enabledKnobs[i].lock()->getValue();
+    }
+    const EffectInstancePtr bg = getInput(0);
+    const bool alphaOnly = !drawsColour && ( !bg || (bg->getMetadataNComps(-1) == 1) );
+    metadata.setNComps( -1, alphaOnly ? 1 : 4 );
     metadata.setComponentsType(-1, kNatronColorPlaneID);
     /*KnobBoolPtr premultKnob = _imp->premultKnob.lock();
        assert(premultKnob);
@@ -1398,6 +1456,12 @@ RotoPaint::getRegionOfDefinition(U64 hash,
 {
     StatusEnum st = EffectInstance::getRegionOfDefinition(hash, time, scale, view, rod);
 
+    if (st == eStatusFailed) {
+        // the RoD of an input failed (e.g. a Read whose file is missing): so does this one, as for the other
+        // effects (#1602). The shapes' RoD alone would be cached as a success, and the node rendered without
+        // its input (#2165).
+        return st;
+    }
     if (st != eStatusOK) {
         rod->x1 = rod->y1 = rod->x2 = rod->y2 = 0.;
     }
@@ -1405,7 +1469,9 @@ RotoPaint::getRegionOfDefinition(U64 hash,
     getNode()->getRotoContext()->getMaskRegionOfDefinition(time, view, &maskRod);
     if ( rod->isNull() ) {
         *rod = maskRod;
-    } else {
+    } else if ( !maskRod.isNull() ) {
+        // Without shapes or strokes, maskRod is empty, at the origin: merging it would add the origin to the RoD,
+        // larger than the image of the input that the node passes through (#2073)
         rod->merge(maskRod);
     }
 
@@ -1460,12 +1526,27 @@ RotoPaint::isIdentity(double time,
 {
     *inputView = view;
     NodePtr node = getNode();
-    EffectInstancePtr maskInput = getInput(ROTOPAINT_MASK_INPUT_INDEX);
+    std::list<RotoDrawableItemPtr> items = node->getRotoContext()->getCurvesByRenderOrder();
+    if ( items.empty() ) {
+        // the output does not depend on the mask, which is not asked for (it may fail, #2194)
+        *inputNb = 0;
+        *inputTime = time;
+
+        return true;
+    }
+
+    // a disabled mask is not applied (see EffectInstance::Implementation::renderHandler()), nor asked for by the
+    // render (#2194)
+    EffectInstancePtr maskInput = isMaskEnabled(ROTOPAINT_MASK_INPUT_INDEX) ? getInput(ROTOPAINT_MASK_INPUT_INDEX) : EffectInstancePtr();
     if (maskInput) {
         RectD maskRod;
         bool isProjectFormat;
         StatusEnum s = maskInput->getRegionOfDefinition_public(maskInput->getRenderHash(), time, scale, view, &maskRod, &isProjectFormat);
-        Q_UNUSED(s);
+        if (s == eStatusFailed) {
+            // not an identity, so that the render asks for the mask and fails, instead of rendering as if the mask
+            // were black, as for the OFX effects (#1656, #2194)
+            return false;
+        }
         const RectI maskPixelRod = maskRod.toPixelEnclosing(scale, getAspectRatio(ROTOPAINT_MASK_INPUT_INDEX));
         if ( !maskPixelRod.intersects(roi) ) {
             *inputTime = time;
@@ -1475,16 +1556,108 @@ RotoPaint::isIdentity(double time,
         }
     }
 
-    std::list<RotoDrawableItemPtr> items = node->getRotoContext()->getCurvesByRenderOrder();
-    if ( items.empty() ) {
-        *inputNb = 0;
-        *inputTime = time;
-
-        return true;
-    }
-
     return false;
 }
+
+// The alpha that the items draw over a transparent image, after an item of alpha a with the operator op over the alpha
+// m of the items below it (Premultiply by the shapes, #2418). As in the reference host, over the alpha below for over
+// and for its blending modes (minus, plus, exclusion..., as its renders show); the operators that the reference host
+// doesn't have, with the alpha of the Merge plug-in: those that take alpha away (copy, in, mask, out, stencil, atop,
+// xor, matte, conjoint-over) and disjoint-over.
+static float
+matteAfterItem(MergingFunctionEnum op,
+               float a,
+               float m)
+{
+    switch (op) {
+    case eMergeCopy:
+        return a;
+    case eMergeIn:
+    case eMergeMask:
+        return a * m;
+    case eMergeOut:
+        return a * (1.f - m);
+    case eMergeStencil:
+        return m * (1.f - a);
+    case eMergeATop:
+        return m;
+    case eMergeXOR:
+        return a + m - 2.f * a * m;
+    case eMergeMatte:
+        return a * a + m * (1.f - a);
+    case eMergeConjointOver:
+        return std::max(a, m);
+    case eMergeDisjointOver:
+        return std::min(a + m, 1.f);
+    default:
+        return a + m * (1.f - a);
+    }
+}
+
+// Premultiply by the shapes (#2418): multiplies the red, green and blue of the RGBA image over roi by the alpha that the
+// activated items draw over a transparent image (their alpha, with their opacity and feather, from the bottom one up,
+// each shape or solid stroke with its operator, matteAfterItem()), as the reference host does; the alpha is unchanged.
+// The other paint strokes go over the items below, whatever they do to the image (an eraser, a clone, a blur...), as in
+// the reference host. Without any item, the colour is black.
+static void
+premultiplyImageByShapes(Image& image,
+                         const RectI& roi,
+                         const std::list<RotoDrawableItemPtr>& items,
+                         double time,
+                         ViewIdx view,
+                         unsigned int mipmapLevel)
+{
+    const int width = roi.width();
+    std::vector<float> matte( (std::size_t)width * roi.height(), 0.f );
+
+    for (const RotoDrawableItemPtr& item : items) {
+        if ( !item->isActivated(time) ) {
+            continue;
+        }
+        // a shape or a solid stroke with its operator; the other strokes (eraser, clone, reveal, blur, smear,
+        // dodge, burn) over, as in the reference host, whose renders count them as coverage
+        const RotoStrokeItem* stroke = dynamic_cast<const RotoStrokeItem*>( item.get() );
+        const MergingFunctionEnum op = ( stroke && (stroke->getBrushType() != eRotoStrokeTypeSolid) ) ? eMergeOver :
+                                       (MergingFunctionEnum)item->getCompositingOperator();
+        const ImagePtr mask = item->renderMaskFromStroke(ImagePlaneDesc::getAlphaComponents(), time, view, eImageBitDepthFloat, mipmapLevel, RectD());
+        // the alpha of the item: its only channel, or its fourth (the cache may give the RGBA mask of the item)
+        const int nComps = mask ? (int)mask->getComponentsCount() : 0;
+        if ( ( (nComps != 1) && (nComps != 4) ) || (mask->getBitDepth() != eImageBitDepthFloat) ) {
+            continue;
+        }
+        const int alpha = nComps - 1;
+        // the item's alpha over roi (0 outside its bounds: the operators that cut the alpha below cut it there too)
+        std::vector<float> itemAlpha( matte.size(), 0.f );
+        const RectI area = mask->getBounds().intersect(roi);
+        if ( !area.isNull() ) {
+            Image::ReadAccess acc = mask->getReadRights();
+            for (int y = area.y1; y < area.y2; ++y) {
+                const float* src = (const float*)acc.pixelAt(area.x1, y);
+                float* dst = &itemAlpha[(std::size_t)(y - roi.y1) * width + (area.x1 - roi.x1)];
+                for (int x = area.x1; x < area.x2; ++x, src += nComps, ++dst) {
+                    *dst = std::min(std::max(src[alpha], 0.f), 1.f);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < matte.size(); ++i) {
+            matte[i] = std::min( std::max(matteAfterItem(op, itemAlpha[i], matte[i]), 0.f), 1.f );
+        }
+    }
+    assert(image.getComponentsCount() == 4 && image.getBitDepth() == eImageBitDepthFloat);
+    Image::WriteAccess acc = image.getWriteRights();
+    for (int y = roi.y1; y < roi.y2; ++y) {
+        float* pix = (float*)acc.pixelAt(roi.x1, y);
+        if (!pix) {
+            continue;
+        }
+        const float* m = &matte[(std::size_t)(y - roi.y1) * width];
+        for (int x = 0; x < width; ++x, pix += 4) {
+            for (int c = 0; c < 3; ++c) {
+                pix[c] *= m[x];
+            }
+        }
+    }
+} // premultiplyImageByShapes
 
 StatusEnum
 RotoPaint::render(const RenderActionArgs& args)
@@ -1502,6 +1675,19 @@ RotoPaint::render(const RenderActionArgs& args)
     KnobBoolPtr premultKnob = _imp->premultKnob.lock();
     assert(premultKnob);
     bool premultiply = premultKnob->getValueAtTime(args.time);
+    KnobChoicePtr premultByKnob = _imp->premultByKnob.lock();
+    const bool premultiplyByShapes = premultByKnob && (premultByKnob->getValue() == (int)eRotoPaintPremultiplyByShapes);
+    // premultiplies the RGBA plane, by the shapes (#2418) or by its alpha (Natron 2.5)
+    const auto premultiplyPlane = [&](Image& plane) {
+        if ( plane.getComponents() != ImagePlaneDesc::getRGBAComponents() ) {
+            return;
+        }
+        if (premultiplyByShapes) {
+            premultiplyImageByShapes(plane, args.roi, items, args.time, args.view, args.mappedScale.toMipmapLevel());
+        } else {
+            plane.premultImage(args.roi);
+        }
+    };
 
     if ( items.empty() ) {
         RectI bgImgRoI;
@@ -1520,8 +1706,8 @@ RotoPaint::render(const RenderActionArgs& args)
                 }
 
 
-                if ( premultiply && ( plane->second->getComponents() == ImagePlaneDesc::getRGBAComponents() ) ) {
-                    plane->second->premultImage(args.roi);
+                if (premultiply) {
+                    premultiplyPlane(*plane->second);
                 }
             } else {
                 plane->second->fillZero(args.roi);
@@ -1663,8 +1849,8 @@ RotoPaint::render(const RenderActionArgs& args)
                 plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
             }
             plane->second->copyUnProcessedChannels(args.roi, outputPremult, bgImg ? bgImg->getPremultiplication() : eImagePremultiplicationOpaque, copyChannels, bgImg, false);
-            if ( premultiply && ( plane->second->getComponents() == ImagePlaneDesc::getRGBAComponents() ) ) {
-                plane->second->premultImage(args.roi);
+            if (premultiply) {
+                premultiplyPlane(*plane->second);
             }
         }
     } // RenderingFlagSetter
@@ -2268,6 +2454,8 @@ RotoPaint::onOverlayPenDown(double time,
                             PenType pen,
                             KeyboardModifiers /*modifiers*/)
 {
+    // the hit tests of the event read the box of the selected points: it is computed once
+    SelectedCpsBBoxScope bboxScope(*_imp->ui);
     NodePtr node = getNode();
 
     std::pair<double, double> pixelScale;
@@ -2391,8 +2579,13 @@ RotoPaint::onOverlayPenDown(double time,
 
 
         if (nearbyBezier) {
-            ///check if the user clicked nearby the cross hair of the selection rectangle in which case
-            ///we drag all the control points selected
+            // The handles and the crosshair of the selected points' box are drawn over the curve of their shape: they
+            // come before it, else the selected points cannot be moved together when the crosshair is on that curve
+            // (#833). The curves of the other shapes, a click that adds a point (Ctrl+Alt) and the menu still go to
+            // the curve.
+            const EventStateEnum bboxState = _imp->ui->boxComesBeforeCurve(nearbyBezier, pen) ?
+                                             _imp->ui->isMouseInteractingWithCPSBbox(pos, cpSelectionTolerance, pixelScale) :
+                                             eEventStateNone;
             if (nearbyCP.first) {
                 _imp->ui->handleControlPointSelection(nearbyCP);
                 _imp->ui->handleBezierSelection(nearbyBezier);
@@ -2411,6 +2604,9 @@ RotoPaint::onOverlayPenDown(double time,
                     _imp->ui->handleBezierSelection(nearbyBezier);
                 }
                 _imp->ui->state = eEventStateDraggingFeatherBar;
+                didSomething = true;
+            } else if (bboxState != eEventStateNone) {
+                _imp->ui->state = bboxState;
                 didSomething = true;
             } else {
                 bool found = false;
@@ -2550,7 +2746,8 @@ RotoPaint::onOverlayPenDown(double time,
         }
         break;
     case eRotoToolCuspPoints:
-        if ( nearbyCP.first && getNode()->getRotoContext()->isAutoKeyingEnabled() ) {
+        // as Smooth Points: with auto-keying off, the point is changed without a keyframe
+        if (nearbyCP.first) {
             std::list<SmoothCuspUndoCommand::SmoothCuspCurveData> datas;
             SmoothCuspUndoCommand::SmoothCuspCurveData data;
             data.curve = nearbyBezier;
@@ -2716,6 +2913,8 @@ RotoPaint::onOverlayPenMotion(double time,
                               double timestamp,
                               KeyboardModifiers /*modifiers*/)
 {
+    // the hit tests of the event read the box of the selected points: it is computed once
+    SelectedCpsBBoxScope bboxScope(*_imp->ui);
     std::pair<double, double> pixelScale;
 
     getCurrentViewportForOverlays()->getPixelScale(pixelScale.first, pixelScale.second);
@@ -2774,6 +2973,9 @@ RotoPaint::onOverlayPenMotion(double time,
             newState = eHoverStateBboxTopRight;
         } else if ( _imp->ui->isNearbyBBoxTopLeft(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxTopLeft;
+        } else if ( _imp->ui->isNearbySelectedCpsCrossHair(pos) ) {
+            // a click there drags the crosshair, not a middle handle (isMouseInteractingWithCPSBbox())
+            newState = eHoverStateNothing;
         } else if ( _imp->ui->isNearbyBBoxMidTop(pos, bboxTol, pixelScale) ) {
             newState = eHoverStateBboxMidTop;
         } else if ( _imp->ui->isNearbyBBoxMidRight(pos, bboxTol, pixelScale) ) {
@@ -2818,31 +3020,34 @@ RotoPaint::onOverlayPenMotion(double time,
                 }
             }
         }
+        // the curve, the feather bar and the box under the pointer, in the order of onOverlayPenDown() (#833)
+        BezierPtr nearbyBezier;
         if ( !cursorSet && (_imp->ui->state != eEventStateDraggingControlPoint) && (_imp->ui->state != eEventStateDraggingSelectedControlPoints) && (_imp->ui->state != eEventStateDraggingLeftTangent) &&
              ( _imp->ui->state != eEventStateDraggingRightTangent) ) {
             double bezierSelectionTolerance = kBezierSelectionTolerance * pixelScale.first;
             double nearbyBezierT;
             int nearbyBezierCPIndex;
             bool isFeather;
-            BezierPtr nearbyBezier =
-                context->isNearbyBezier(pos.x(), pos.y(), bezierSelectionTolerance, &nearbyBezierCPIndex, &nearbyBezierT, &isFeather);
+            nearbyBezier = context->isNearbyBezier(pos.x(), pos.y(), bezierSelectionTolerance, &nearbyBezierCPIndex, &nearbyBezierT, &isFeather);
             if (isFeather && !featherVisible) {
                 nearbyBezier.reset();
             }
-            if (nearbyBezier) {
-                setCurrentCursor(eCursorPointingHand);
-                cursorSet = true;
-            }
         }
-
-        bool clickAnywhere = _imp->ui->isBboxClickAnywhereEnabled();
-
-        if ( !cursorSet && (_imp->ui->selectedCps.size() > 1) ) {
-            if ( ( clickAnywhere && _imp->ui->isWithinSelectedCpsBBox(pos) ) ||
-                 ( !clickAnywhere && _imp->ui->isNearbySelectedCpsCrossHair(pos) ) ) {
+        // a click takes a feather bar before the box with these tools
+        const bool featherBarFirst = featherVisible &&
+                                     ( (_imp->ui->selectedTool == eRotoToolSelectAll) || (_imp->ui->selectedTool == eRotoToolSelectFeatherPoints) ) &&
+                                     _imp->ui->isNearbyFeatherBar(time, pixelScale, pos).first;
+        if ( !cursorSet && (_imp->ui->selectedCps.size() > 1) && !featherBarFirst &&
+             ( !nearbyBezier || _imp->ui->boxComesBeforeCurve(nearbyBezier, ePenTypeLMB) ) ) {
+            const bool clickAnywhere = _imp->ui->isBboxClickAnywhereEnabled();
+            if ( ( clickAnywhere && _imp->ui->isWithinSelectedCpsBBox(pos) ) || _imp->ui->isNearbySelectedCpsCrossHair(pos) ) {
                 setCurrentCursor(eCursorSizeAll);
                 cursorSet = true;
             }
+        }
+        if (!cursorSet && nearbyBezier) {
+            setCurrentCursor(eCursorPointingHand);
+            cursorSet = true;
         }
 
         SelectedCP nearbyFeatherBar;
@@ -3007,7 +3212,7 @@ RotoPaint::onOverlayPenMotion(double time,
             }
         }
 
-        const QRectF& bbox = _imp->ui->selectedCpsBbox;
+        const QRectF bbox = _imp->ui->getSelectedCpsBBox();
 
         switch (type) {
         case TransformUndoCommand::eTransformMidBottom:
@@ -3382,6 +3587,8 @@ RotoPaint::onSelectionChanged(int reason)
 {
     if ( (RotoItem::SelectionReasonEnum)reason != RotoItem::eSelectionReasonOverlayInteract ) {
         _imp->ui->selectedItems = getNode()->getRotoContext()->getSelectedCurves();
+        // e.g. a shape removed from Python
+        _imp->ui->deselectPointsOfUnselectedShapes();
         redrawOverlayInteract();
     }
 }

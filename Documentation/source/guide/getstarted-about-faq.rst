@@ -15,7 +15,7 @@ What operating systems are supported by Natron?
 
 Natron 2.6 runs on:
 
-* Windows 10 or later, 64-bit (x86-64);
+* Windows 10 or later, 64-bit (x86-64), and Windows 11 on Arm (ARM64, a preview);
 * macOS 14 (Sonoma) or later, on Apple Silicon (arm64) and Intel (x86-64) Macs;
 * 64-bit Linux (x86-64 or aarch64) with glibc 2.34 or later, for example RHEL, Rocky Linux or AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later versions.
 
@@ -45,7 +45,7 @@ All the nodes bundled with Natron, except a few built-in ones such as Roto, Trac
 Can I use commercial and proprietary plug-ins within Natron?
 ************************************************************
 
-Yes. Natron can load any OpenFX plug-in, open-source or not. Commercial plug-ins are mostly tested by their vendors in other hosts, so some of them may not work fully in Natron: try the demo version first.
+Yes. Natron can load any OpenFX plug-in, open-source or not. Commercial plug-ins are mostly tested by their vendors in other hosts, so some of them may not work fully in Natron: try the demo version first. :ref:`openfx-software` lists some of them.
 
 
 Is my graphics card supported?
@@ -58,4 +58,4 @@ Natron needs a graphics card with OpenGL 2.0 and a few extensions (see :ref:`sys
 If your graphics card or driver is not supported, Natron can use a software OpenGL renderer. It is much slower.
 
 * On Linux, set the environment variable ``LIBGL_ALWAYS_SOFTWARE=1`` before starting Natron. This uses Mesa's software renderer.
-* On Windows, select the *OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)* component in the installer (``Setup.exe``) or, with the portable zip, copy ``bin\mesa\opengl32.dll`` to ``bin\``.
+* On Windows on x86-64, select the *OpenGL Software Renderer (FOR LEGACY HARDWARE ONLY)* component in the installer (``Setup.exe``) or, with the portable zip, copy ``bin\mesa\opengl32.dll`` to ``bin\``. The Windows on Arm (ARM64) builds do not include a software renderer yet.

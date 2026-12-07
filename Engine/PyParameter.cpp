@@ -26,11 +26,14 @@
 #include "PyParameter.h"
 
 #include <cassert>
+#include <iostream>
 #include <stdexcept>
+#include <string>
 
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
+#include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobSerialization.h"
@@ -39,6 +42,22 @@
 
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// While a Python project's script runs, records that the Python API changes a knob (what: its value, default or
+// state, AppInstance::KnobSetByScriptEnum): the decoder of a Read node keeps what the script set when it reads its
+// file (AppInstance::runPythonProjectScript())
+template <typename K>
+static void
+recordSetByProjectScript(const std::shared_ptr<K>& knob,
+                         AppInstance::KnobSetByScriptEnum what)
+{
+    KnobHolder* holder = knob ? knob->getHolder() : 0;
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+
+    if (app) {
+        app->recordKnobSetByProjectScript(knob, what);
+    }
+}
 
 // While an undo group is open (App.beginUndoGroup()), records the state of a knob before the Python API
 // changes it, so that the group can undo the change (see PythonUndoGroupCommand).
@@ -49,6 +68,7 @@ recordForUndoGroup(const std::shared_ptr<K>& knob)
     if (!knob) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptValue);
     KnobHolder* holder = knob->getHolder();
     AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
     // (recordKnobForUndoGroup() does nothing off the main thread, e.g. in a render callback)
@@ -62,15 +82,63 @@ recordForUndoGroup(const std::shared_ptr<K>& knob)
 // instead of returning 0, "" or False, or doing nothing (#1615). This sets the Python error and returns the null
 // knob: the caller then returns a dummy value, which the binding drops, since it checks PyErr_Occurred() after the
 // call (the code injected by typesystem_engine.xml must check it too).
+// identity: getScriptName() and getLabel(), which answer for the parameters of a deleted node too, as Effect's do.
 template <typename K>
 static std::shared_ptr<K>
-knobOrRaise(std::shared_ptr<K> knob)
+knobOrRaise(std::shared_ptr<K> knob,
+            bool identity = false)
 {
     if (!knob) {
         PyErr_SetString(PyExc_RuntimeError, "The parameter was deleted: its node was destroyed, or removeParam() removed it");
+
+        return knob;
+    }
+    // the parameters of a deleted node (kept for undo) refuse every use, as the node does
+    EffectInstance* effect = identity ? 0 : dynamic_cast<EffectInstance*>( knob->getHolder() );
+    if ( effect && raiseIfNodeDeleted( effect->getNode().get() ) ) {
+        return std::shared_ptr<K>();
     }
 
     return knob;
+}
+
+// Whether the knob has the dimension. The knobs assert the dimensions that C++ gives them, or throw an exception that
+// can't go through the Python bindings (they don't translate C++ exceptions): Python can give any dimension. Out of
+// range, the Python API does nothing and returns 0 or False, as getValue(dimension) and setValue(value, dimension)
+// do (#1743).
+template <typename K>
+static bool
+hasDimension(const std::shared_ptr<K>& knob,
+             int dimension)
+{
+    return knob && (dimension >= 0) && ( dimension < knob->getDimension() );
+}
+
+// Where the parameter is, for the messages: "app2", or "the preferences" for an application-global parameter. Its
+// holder is not null (see KnobI::areOfDifferentApps()).
+static std::string
+appOfKnob(const KnobI* knob)
+{
+    const AppInstancePtr app = knob->getHolder()->getApp();
+
+    return app ? "app" + std::to_string(app->getAppID() + 1) : std::string("the preferences");
+}
+
+// Whether the two parameters are in the projects of two different application instances, or in a project and in the
+// preferences, which cannot be linked (see KnobI::areOfDifferentApps()): then this sets a ValueError, which the binding
+// raises.
+static bool
+raiseIfOfDifferentApps(const KnobI* thisKnob,
+                       const KnobI* otherKnob)
+{
+    if ( !KnobI::areOfDifferentApps(thisKnob, otherKnob) ) {
+        return false;
+    }
+    const std::string message = "Cannot link parameters of different projects: this parameter is in "
+                                + appOfKnob(thisKnob) + ", the other one in " + appOfKnob(otherKnob);
+    PyErr_SetString( PyExc_ValueError, message.c_str() );
+
+    return true;
 }
 
 Param::Param(const KnobIPtr& knob)
@@ -113,7 +181,7 @@ Param::getNumDimensions() const
 QString
 Param::getScriptName() const
 {
-    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+    KnobIPtr knob = knobOrRaise(getInternalKnob(), true /*identity*/);
 
     if (!knob) {
         return QString();
@@ -124,7 +192,7 @@ Param::getScriptName() const
 QString
 Param::getLabel() const
 {
-    KnobIPtr knob = knobOrRaise( getInternalKnob() );
+    KnobIPtr knob = knobOrRaise(getInternalKnob(), true /*identity*/);
 
     if (!knob) {
         return QString();
@@ -184,6 +252,7 @@ Param::setVisible(bool visible)
     if (!knob) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptState);
     knob->setSecret(!visible);
 }
 
@@ -203,7 +272,7 @@ Param::getIsEnabled(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     return knob->isEnabled(dimension);
@@ -215,9 +284,10 @@ Param::setEnabled(bool enabled,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptState);
     knob->setEnabled(dimension, enabled);
 }
 
@@ -307,6 +377,8 @@ Param::setAnimationEnabled(bool e)
         return;
     }
     knob->setAnimationEnabled(e);
+    // a parameter that doesn't animate has no keyframes (#2341)
+    knob->dropKeyFramesIfNotAnimating();
 }
 
 bool
@@ -364,8 +436,14 @@ Param::copy(Param* other,
     if ( !thisKnob || !otherKnob || !thisKnob->isTypeCompatible(otherKnob) ) {
         return false;
     }
+    // -1: all the dimensions that both have
+    if ( (dimension != -1) && ( !hasDimension(thisKnob, dimension) || !hasDimension(otherKnob, dimension) ) ) {
+        return false;
+    }
     recordForUndoGroup(thisKnob);
     thisKnob->cloneAndUpdateGui(otherKnob.get(), dimension);
+    // the keyframes of other are not copied into a parameter that doesn't animate (#2341)
+    thisKnob->dropKeyFramesIfNotAnimating();
 
     return true;
 }
@@ -387,6 +465,9 @@ Param::slaveTo(Param* other,
     if ( (thisDimension < 0) || ( thisDimension >= thisKnob->getDimension() ) || (otherDimension < 0) || ( otherDimension >= otherKnob->getDimension() ) ) {
         return false;
     }
+    if ( raiseIfOfDifferentApps( thisKnob.get(), otherKnob.get() ) ) {
+        return false;
+    }
 
     recordForUndoGroup(thisKnob);
     return thisKnob->slaveTo(thisDimension, otherKnob, otherDimension);
@@ -397,7 +478,7 @@ Param::unslave(int dimension)
 {
     KnobIPtr thisKnob = knobOrRaise( _knob.lock() );
 
-    if (!thisKnob) {
+    if ( !hasDimension(thisKnob, dimension) ) {
         return;
     }
     recordForUndoGroup(thisKnob);
@@ -462,7 +543,7 @@ Param::curve(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getRawCurveValueAt(time, ViewSpec::current(), dimension);
@@ -478,6 +559,9 @@ Param::setAsAlias(Param* other)
     KnobIPtr thisKnob = knobOrRaise( getInternalKnob() );
     if ( !otherKnob || !thisKnob || ( otherKnob->typeName() != thisKnob->typeName() ) ||
          ( otherKnob->getDimension() != thisKnob->getDimension() ) ) {
+        return false;
+    }
+    if ( raiseIfOfDifferentApps( thisKnob.get(), otherKnob.get() ) ) {
         return false;
     }
     // the alias is a link of each dimension (getMaster()), which an undo group restores
@@ -511,7 +595,7 @@ AnimatedParam::getIsAnimated(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     return knob->isAnimated( dimension, ViewSpec::current() );
@@ -522,7 +606,7 @@ AnimatedParam::getNumKeys(int dimension) const
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getKeyFramesCount(ViewSpec::current(), dimension);
@@ -534,8 +618,8 @@ AnimatedParam::getKeyIndex(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
-        return 0;
+    if ( !hasDimension(knob, dimension) ) {
+        return -1; // as for a time without a keyframe
     }
     return knob->getKeyFrameIndex(ViewSpec::current(), dimension, time);
 }
@@ -547,7 +631,7 @@ AnimatedParam::getKeyTime(int index,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         *time = 0.;
         return false;
     }
@@ -560,7 +644,7 @@ AnimatedParam::deleteValueAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -572,7 +656,7 @@ AnimatedParam::removeAnimation(int dimension)
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -585,8 +669,9 @@ AnimatedParam::getDerivativeAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if ( !knob || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
-        return 0.; // as getValue(dimension): the std::invalid_argument of the knob can't go through Python
+    // a string is constant: its knob throws std::invalid_argument, which can't go through Python
+    if ( !hasDimension(knob, dimension) || dynamic_cast<const KnobStringBase*>( knob.get() ) ) {
+        return 0.;
     }
     return knob->getDerivativeAtTime(time, ViewSpec::current(), dimension);
 }
@@ -598,8 +683,9 @@ AnimatedParam::getIntegrateFromTimeToTime(double time1,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if ( !knob || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
-        return 0.; // as getValue(dimension): the std::invalid_argument of the knob can't go through Python
+    // a string is constant: its knob throws std::invalid_argument, which can't go through Python
+    if ( !hasDimension(knob, dimension) || dynamic_cast<const KnobStringBase*>( knob.get() ) ) {
+        return 0.;
     }
     return knob->getIntegrateFromTimeToTime(time1, time2, ViewSpec::current(), dimension);
 }
@@ -622,7 +708,7 @@ AnimatedParam::setInterpolationAtTime(double time,
 {
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return false;
     }
     KeyFrame newKey;
@@ -659,7 +745,7 @@ AnimatedParam::setDerivativesAtTime(double time,
     KnobIPtr knob = knobOrRaise( getInternalKnob() );
 
     // False, not an exception, for a dimension that does not exist; int, bool and choice curves are constant
-    if ( !knob || !dynamic_cast<KnobDoubleBase*>( knob.get() ) || (dimension < 0) || ( dimension >= knob->getDimension() ) ) {
+    if ( !hasDimension(knob, dimension) || !dynamic_cast<KnobDoubleBase*>( knob.get() ) ) {
         return false;
     }
     recordForUndoGroup(knob);
@@ -759,8 +845,9 @@ QString
 AnimatedParam::getExpression(int dimension,
                              bool* hasRetVariable) const
 {
+    *hasRetVariable = false;
     KnobIPtr thisKnob = knobOrRaise( _knob.lock() );
-    if (!thisKnob) {
+    if ( !hasDimension(thisKnob, dimension) ) {
         return QString();
     }
     QString ret = QString::fromUtf8( thisKnob->getExpression(dimension).c_str() );
@@ -1003,9 +1090,10 @@ IntParam::setDefaultValue(int value,
                           int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1033,7 +1121,7 @@ void
 IntParam::restoreDefaultValue(int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -1045,7 +1133,7 @@ IntParam::setMinimum(int minimum,
                      int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1055,7 +1143,7 @@ int
 IntParam::getMinimum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getMinimum(dimension);
@@ -1066,7 +1154,7 @@ IntParam::setMaximum(int maximum,
                      int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1076,7 +1164,7 @@ int
 IntParam::getMaximum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getMaximum(dimension);
@@ -1087,7 +1175,7 @@ IntParam::setDisplayMinimum(int minimum,
                             int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1097,7 +1185,7 @@ int
 IntParam::getDisplayMinimum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1108,7 +1196,7 @@ IntParam::setDisplayMaximum(int maximum,
                             int dimension)
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDisplayMaximum(maximum, dimension);
@@ -1118,7 +1206,7 @@ int
 IntParam::getDisplayMaximum(int dimension) const
 {
     KnobIntPtr knob = knobOrRaise( _intKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0;
     }
     return knob->getDisplayMaximum(dimension);
@@ -1384,10 +1472,11 @@ DoubleParam::setDefaultValue(double value,
                              int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
-    return knob->setDefaultValueWithoutApplying(value, dimension);
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
+    knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
 double
@@ -1400,11 +1489,11 @@ void
 DoubleParam::restoreDefaultValue(int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
-    return knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
+    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
 }
 
 void
@@ -1412,7 +1501,7 @@ DoubleParam::setMinimum(double minimum,
                         int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1422,7 +1511,7 @@ double
 DoubleParam::getMinimum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMinimum(dimension);
@@ -1433,7 +1522,7 @@ DoubleParam::setMaximum(double maximum,
                         int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1443,7 +1532,7 @@ double
 DoubleParam::getMaximum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMaximum(dimension);
@@ -1454,7 +1543,7 @@ DoubleParam::setDisplayMinimum(double minimum,
                                int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1464,7 +1553,7 @@ double
 DoubleParam::getDisplayMinimum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1475,7 +1564,7 @@ DoubleParam::setDisplayMaximum(double maximum,
                                int dimension)
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     return knob->setDisplayMaximum(maximum, dimension);
@@ -1485,7 +1574,7 @@ double
 DoubleParam::getDisplayMaximum(int dimension) const
 {
     KnobDoublePtr knob = knobOrRaise( _doubleKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
@@ -1650,9 +1739,10 @@ ColorParam::setDefaultValue(double value,
                             int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
@@ -1666,7 +1756,7 @@ void
 ColorParam::restoreDefaultValue(int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
@@ -1678,7 +1768,7 @@ ColorParam::setMinimum(double minimum,
                        int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setMinimum(minimum, dimension);
@@ -1688,7 +1778,7 @@ double
 ColorParam::getMinimum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMinimum(dimension);
@@ -1699,7 +1789,7 @@ ColorParam::setMaximum(double maximum,
                        int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setMaximum(maximum, dimension);
@@ -1709,7 +1799,7 @@ double
 ColorParam::getMaximum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getMaximum(dimension);
@@ -1720,7 +1810,7 @@ ColorParam::setDisplayMinimum(double minimum,
                               int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if ( !knob || !knob->isUserKnob() ) {
+    if ( !hasDimension(knob, dimension) || !knob->isUserKnob() ) {
         return;
     }
     knob->setDisplayMinimum(minimum, dimension);
@@ -1730,7 +1820,7 @@ double
 ColorParam::getDisplayMinimum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMinimum(dimension);
@@ -1741,7 +1831,7 @@ ColorParam::setDisplayMaximum(double maximum,
                               int dimension)
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     knob->setDisplayMaximum(maximum, dimension);
@@ -1751,7 +1841,7 @@ double
 ColorParam::getDisplayMaximum(int dimension) const
 {
     KnobColorPtr knob = knobOrRaise( _colorKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return 0.;
     }
     return knob->getDisplayMaximum(dimension);
@@ -1826,7 +1916,8 @@ ChoiceParam::set(int x,
 }
 
 void
-ChoiceParam::set(const QString& label)
+ChoiceParam::set(const QString& label,
+                 int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
@@ -1843,11 +1934,14 @@ ChoiceParam::set(const QString& label)
         filterKnobChoiceOptionCompat(std::string(), -1, -1, -1, -1, -1, knob->getName(), &choiceID);
     }
     recordForUndoGroup(knob);
-    KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, 0);
+    KnobHelper::ValueChangedReturnCodeEnum s = knob->setValueFromID(choiceID, dimension);
 
     Q_UNUSED(s);
-    if ( app && app->isCreatingPythonGroup() &&
-         (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) &&
+    // (the active entry is the one of the first dimension)
+    if ( app && app->isCreatingPythonGroup() && (dimension == 0) &&
+         ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationMatch) ||
+           // a menu without option IDs, which the plug-in may build later (e.g. from its inputs): fixed until then
+           (knob->getOptionRestoration() == KnobChoice::eOptionRestorationSavedIndex) ) &&
          ( KnobChoice::choiceMatch(choiceID, knob->getEntries_mt_safe(), 0) < 0 ) ) {
         // A PyPlug or a Python project file: the option may not exist yet, e.g. a layer of an input that is
         // connected later. Keep it, as the .ntp loader does (KnobChoice::choiceRestoration()): it is
@@ -1855,27 +1949,36 @@ ChoiceParam::set(const QString& label)
         // StrChoice param are fixed by the plug-in: an option that it removed leaves the value unchanged.
         knob->setActiveEntry( ChoiceOption(choiceID) );
     }
+    if ( (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) && !knob->hasOption_mt_safe(choiceID) ) {
+        // a StrChoice param matches the exact enum: say that an enum that it doesn't have changed nothing, naming
+        // the value (not the active entry, which may be an option that the plug-in removed, #2072)
+        const int value = knob->getValue();
+        const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe(); // (one read: getEntry() throws)
+        const ChoiceOption used = ( (value >= 0) && ( value < (int)entries.size() ) ) ? entries[value] : ChoiceOption();
+        knob->warnMissingOption(choiceID, KnobChoice::eMissingOptionUnchanged, used);
+    }
 }
 
 int
-ChoiceParam::getValue() const
+ChoiceParam::getValue(int dimension) const
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return 0;
     }
-    return knob->getValue(0);
+    return knob->getValue(dimension);
 }
 
 void
-ChoiceParam::setValue(int value)
+ChoiceParam::setValue(int value,
+                      int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValue(value, ViewSpec::current(), 0);
+    knob->setValue(value, ViewSpec::current(), dimension);
 }
 
 void
@@ -1885,35 +1988,39 @@ ChoiceParam::setValue(const QString& label)
 }
 
 int
-ChoiceParam::getValueAtTime(double time) const
+ChoiceParam::getValueAtTime(double time,
+                            int dimension) const
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return 0;
     }
-    return knob->getValueAtTime(time, 0);
+    return knob->getValueAtTime(time, dimension);
 }
 
 void
 ChoiceParam::setValueAtTime(int value,
-                            double time)
+                            double time,
+                            int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
     if (!knob) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->setValueAtTime(time, value, ViewSpec::current(), 0);
+    knob->setValueAtTime(time, value, ViewSpec::current(), dimension);
 }
 
 void
-ChoiceParam::setDefaultValue(int value)
+ChoiceParam::setDefaultValue(int value,
+                             int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
-    knob->setDefaultValueWithoutApplying(value, 0);
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
+    knob->setDefaultValueWithoutApplying(value, dimension);
 }
 
 void
@@ -1923,28 +2030,45 @@ ChoiceParam::setDefaultValue(const QString& value)
     if (!knob) {
         return;
     }
-    knob->setDefaultValueFromIDWithoutApplying( value.toStdString() );
+    // An option that the menu doesn't have (e.g. a colorspace of another OCIO config, in a Python project): the
+    // default is unchanged, as ChoiceParam.set() keeps the value. The C++ exception must not go through the Python
+    // interpreter, which would stop the script (the whole project, while a Python project loads).
+    try {
+        recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
+        knob->setDefaultValueFromIDWithoutApplying( value.toStdString() );
+    } catch (const std::runtime_error&) {
+        KnobHolder* holder = knob->getHolder();
+        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+        std::string name = knob->getName();
+        EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
+        if ( effect && effect->getNode() ) {
+            name = effect->getNode()->getFullyQualifiedName() + '.' + name;
+        }
+        const std::string message = QString::fromUtf8("setDefaultValue(): %1 has no option %2, its default is unchanged")
+                                    .arg( QString::fromUtf8( name.c_str() ), value ).toStdString();
+        if (app) {
+            app->appendPlainTextToScriptEditor(message);
+        } else {
+            std::cerr << message << std::endl;
+        }
+    }
 }
 
 int
-ChoiceParam::getDefaultValue() const
+ChoiceParam::getDefaultValue(int dimension) const
 {
-    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
-        return 0;
-    }
-    return knob->getDefaultValues_mt_safe()[0];
+    return defaultValueOf<int>(knobOrRaise( _choiceKnob.lock() ), dimension);
 }
 
 void
-ChoiceParam::restoreDefaultValue()
+ChoiceParam::restoreDefaultValue(int dimension)
 {
     KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
-    if (!knob) {
+    if ( !hasDimension(knob, dimension) ) {
         return;
     }
     recordForUndoGroup(knob);
-    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(0);
+    knob->resetToDefaultValueWithoutSecretNessAndEnabledNess(dimension);
 }
 
 void
@@ -2149,6 +2273,7 @@ BooleanParam::setDefaultValue(bool value)
         return;
     }
 
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value, 0);
 }
 
@@ -2342,6 +2467,7 @@ StringParamBase::setDefaultValue(const QString& value)
         return;
     }
 
+    recordSetByProjectScript(knob, AppInstance::eKnobSetByScriptDefault);
     knob->setDefaultValueWithoutApplying(value.toStdString(), 0);
 }
 
@@ -2773,7 +2899,7 @@ ParametricParam::setCurveColor(int dimension,
                                double b)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return;
     }
     param->setCurveColor(dimension, r, g, b);
@@ -2783,12 +2909,13 @@ void
 ParametricParam::getCurveColor(int dimension,
                                ColorTuple& ret) const
 {
+    ret.r = ret.g = ret.b = 0.;
+    ret.a = 1.;
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return;
     }
     param->getCurveColor(dimension, &ret.r, &ret.g, &ret.b);
-    ret.a = 1.;
 }
 
 StatusEnum
@@ -2798,7 +2925,7 @@ ParametricParam::addControlPoint(int dimension,
                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2814,7 +2941,7 @@ ParametricParam::addControlPoint(int dimension,
                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2826,7 +2953,7 @@ ParametricParam::getValue(int dimension,
                           double parametricPosition) const
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return 0.;
     }
     double ret;
@@ -2843,7 +2970,7 @@ int
 ParametricParam::getNControlPoints(int dimension) const
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return 0;
     }
     int ret;
@@ -2864,8 +2991,10 @@ ParametricParam::getNthControlPoint(int dimension,
                                     double *leftDerivative,
                                     double *rightDerivative) const
 {
+    // 0 if it fails (the binding returns them)
+    *key = *value = *leftDerivative = *rightDerivative = 0.;
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     return param->getNthControlPoint(dimension, nthCtl, key, value, leftDerivative, rightDerivative);
@@ -2880,7 +3009,7 @@ ParametricParam::setNthControlPoint(int dimension,
                                     double rightDerivative)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2893,7 +3022,7 @@ ParametricParam::setNthControlPointInterpolation(int dimension,
                                                  KeyframeTypeEnum interpolation)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     return param->setNthControlPointInterpolation(eValueChangedReasonNatronInternalEdited, dimension, nThCtl, interpolation);
@@ -2904,7 +3033,7 @@ ParametricParam::deleteControlPoint(int dimension,
                                     int nthCtl)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);
@@ -2915,7 +3044,7 @@ StatusEnum
 ParametricParam::deleteAllControlPoints(int dimension)
 {
     KnobParametricPtr param = knobOrRaise( _parametricKnob.lock() );
-    if (!param) {
+    if ( !hasDimension(param, dimension) ) {
         return eStatusFailed;
     }
     recordForUndoGroup(param);

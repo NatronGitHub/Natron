@@ -53,7 +53,7 @@
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -72,13 +72,7 @@ bool
 canRunTest(const char* pluginID,
            bool needsOpenGL)
 {
-    if ( !NatronTestPlugin::isAvailable(pluginID) ) {
-        NatronTestPlugin::reportMissing(pluginID);
-
-        return false;
-    }
-
-    return !needsOpenGL || NatronTest::requireOpenGLRendering();
+    return NatronTestPlugin::requireTestPlugins({ pluginID }) && ( !needsOpenGL || NatronTest::requireOpenGLRendering() );
 }
 
 using NatronTest::createNode;

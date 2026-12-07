@@ -26,6 +26,8 @@ For example::
     }
     blur = app.createNode("net.sf.cimg.CImgBlur", -1, app, props)
 
+See :ref:`creatingNode-properties` for an introduction.
+
 NodeCreationProperty is the base class of the four types below. Don't create it
 directly: a plain ``NodeCreationProperty()`` holds no value, and createNode silently ignores it.
 

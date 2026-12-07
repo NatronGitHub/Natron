@@ -33,18 +33,23 @@ is ignored (see IGNORED_TAGS, IGNORED_PATHS and _normalize_value()). Every
 other difference fails, unless the allowlist has it: each entry names the
 issue that tracks the loss (see ntp_python_roundtrip_allowlist.txt).
 
-A project that doesn't load, or loads with errors (a missing plug-in, for
-example), is skipped, with the reason. A Python project that doesn't load is
-the difference "/(PythonProjectLoad)".
+A .ntp whose nodes need a missing plug-in is skipped: they are deleted
+(App.loadProject() with eMissingPluginsActionDelete), so it loads with
+errors. A project that doesn't load fails, a Python project with a missing
+plug-in included. A Python project P.py that doesn't load (step 3) is the
+difference "/(PythonProjectLoad)".
 
 Without a project (or with --builtin): the built-in corpus, which needs no
-OpenFX plug-in: the project that run_project_python_test.py builds (as text
-.ntp and as Python), and the projects of Tests/data.
+OpenFX plug-in other than Natron's test plug-ins (Tests/OfxTestPlugin, see
+--ofx-path; without them, Tests/data/ViewParams-2.5.ntp is skipped): the
+project of run_project_python_test.py, built by natronprojectpython.py (as
+text .ntp and as Python), and the projects of Tests/data.
 
 Options:
   --debugger         run NatronRenderer under natron-lldb.sh (or set
                      NATRON_TEST_WRAPPER, see natronrunner.py)
   --builtin          also check the built-in corpus
+  --ofx-path DIR     add DIR to OFX_PLUGIN_PATH (the test plug-ins)
   --projects-from FILE  also check the projects listed in FILE, one per line
   --allowlist FILE   the allowlist (default: ntp_python_roundtrip_allowlist.txt
                      next to this script)
@@ -73,8 +78,8 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
+import natronprojectpython
 import natronrunner
-import run_project_python_test
 
 TIMEOUT = 600  # seconds, for each run of NatronRenderer (BayMax takes the longest)
 DATA_DIR = os.path.join(os.path.dirname(natronrunner.HERE), "data")
@@ -94,7 +99,9 @@ from NatronEngine import natron
 
 status = 1
 try:
-    project = natron.getInstance(0).loadProject(os.environ["RT_INPUT"])
+    # without the plug-in of a node, the load would fail: delete the node, which is a load error
+    project = natron.getInstance(0).loadProject(
+        os.environ["RT_INPUT"], NatronEngine.Natron.MissingPluginsActionEnum.eMissingPluginsActionDelete)
     if project is None:
         raise RuntimeError("app.loadProject() failed")
     if project.projectLoadedWithErrors():
@@ -446,15 +453,15 @@ def check_project(project, label, next_to_project, renderer, env, script, work_d
 
 
 def _builtin_corpus(renderer, env, tmp_dir):
-    """Builds the project of run_project_python_test.py; returns the built-in corpus.
+    """Builds the project of natronprojectpython.py; returns the built-in corpus.
 
     Returns:
       [(path, label, False)], or None if the project could not be built.
     """
     built_dir = os.path.join(tmp_dir, "built")
     os.mkdir(built_dir)
-    files = run_project_python_test.write_test_files(built_dir, env)
-    if not run_project_python_test.run_renderer(renderer + ["-t", files["build"]], env):
+    files = natronprojectpython.write_test_files(built_dir, env)
+    if not natronprojectpython.run_renderer(renderer + ["-t", files["build"]], env):
         return None
     corpus = [(files["textntp"], "ProjectPythonTest.ntp", False), (files["first"], "ProjectPythonTest.py", False)]
     for name in sorted(os.listdir(DATA_DIR)):
@@ -470,6 +477,7 @@ def _parse_args(argv):
     parser.add_argument("projects", nargs="*")
     parser.add_argument("--debugger", action="store_true")
     parser.add_argument("--builtin", action="store_true")
+    parser.add_argument("--ofx-path", default="")
     parser.add_argument("--projects-from")
     parser.add_argument("--allowlist", default=DEFAULT_ALLOWLIST)
     parser.add_argument("--next-to-project", action="store_true")
@@ -494,6 +502,9 @@ def main(argv):
     tmp_dir = os.path.realpath(tempfile.mkdtemp(prefix="natron-ntp-python-roundtrip-"))
     try:
         env = natronrunner.natron_env(tmp_dir)
+        if options.ofx_path:
+            env["OFX_PLUGIN_PATH"] = os.pathsep.join(
+                [options.ofx_path] + [p for p in env.get("OFX_PLUGIN_PATH", "").split(os.pathsep) if p])
         script = os.path.join(tmp_dir, "save.py")
         with open(script, "w", encoding="utf-8") as f:
             f.write(SAVE)
@@ -505,7 +516,7 @@ def main(argv):
         if options.builtin or not projects:
             corpus = _builtin_corpus(renderer, env, tmp_dir)
             if corpus is None:
-                print("FAILED: could not build the project of run_project_python_test.py")
+                print("FAILED: could not build the project of natronprojectpython.py")
                 return 1
         corpus += [(os.path.abspath(p), p, options.next_to_project) for p in projects]
         # one disk cache (and OpenFX plug-in cache) per job: concurrent Natrons must not share one (#1569)

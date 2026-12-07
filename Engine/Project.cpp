@@ -41,6 +41,8 @@
 #include <cstdlib> // strtoul
 #include <cerrno> // errno
 #include <cassert>
+#include <cmath> // isfinite
+#include <cctype> // isalpha, isalnum
 #include <cstring> // memcmp
 #include <stdexcept>
 
@@ -83,6 +85,7 @@
 #include "Engine/FormatSerialization.h"
 #include "Engine/Hash64.h"
 #include "Engine/KnobFile.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/OfxEffectInstance.h"
@@ -91,6 +94,10 @@
 #include "Engine/ProjectGuiSerialization.h"
 #include "Engine/ProjectPrivate.h"
 #include "Engine/ProjectSerialization.h"
+#include "Engine/ReadNode.h"
+#include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
+#include "Engine/WriteNode.h"
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
 #include "Engine/RotoLayer.h"
@@ -513,20 +520,34 @@ Project::setFileLoadedWithErrors()
     _imp->fileLoadedWithErrors = true;
 }
 
+void
+Project::forgetLoadedAutoSave()
+{
+    QMutexLocker k(&_imp->projectLock);
+
+    // the auto-save that the failed load used (loadProjectImpl()) is not this project's: removeLastAutosave() (the
+    // next auto-save, quitting, discarding) must not delete it, it may be the user's crash recovery
+    if ( !_imp->lastAutoSaveFilePath.isEmpty() ) {
+        _imp->autoSavesWrittenBySession.erase( QDir::cleanPath(_imp->lastAutoSaveFilePath) );
+    }
+    _imp->lastAutoSaveFilePath.clear();
+}
+
 bool
 Project::loadProject(const QString & path,
                      const QString & name,
                      bool isUntitledAutosave,
-                     bool attemptToLoadAutosave)
+                     bool attemptToLoadAutosave,
+                     const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
-    return loadProjectImpl(path, name, isUntitledAutosave, attemptToLoadAutosave, false);
+    return loadProjectImpl(path, name, isUntitledAutosave, attemptToLoadAutosave, false, missingPluginsAction);
 }
 
 bool
 Project::restoreAutoSave(const QString & path,
                          const QString & autoSaveName)
 {
-    return loadProjectImpl(path, autoSaveName, false, false, true);
+    return loadProjectImpl(path, autoSaveName, false, false, true, std::nullopt);
 }
 
 bool
@@ -534,10 +555,13 @@ Project::loadProjectImpl(const QString & path,
                          const QString & name,
                          bool isUntitledAutosave,
                          bool attemptToLoadAutosave,
-                         bool isNamedAutoSave)
+                         bool isNamedAutoSave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     reset(false, true);
     _imp->autoSaveDisabled = false;
+    // read by ProjectPrivate::restoreFromSerialization()
+    _imp->missingPluginsAction = missingPluginsAction;
 
     try {
         QString realPath = path;
@@ -596,8 +620,14 @@ Project::loadProjectImpl(const QString & path,
             }
         }
 
-        bool mustSave = false;
         NodesRestoreStatus status;
+        // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
+        // longer has (#2072): with a GUI, the log is shown when the load wrote one (#2210). Not in background mode,
+        // where showErrorLog() prints the whole log: the knob warnings of the load are printed when they are written
+        // (reportKnobSerializationWarning(), KnobChoice), and would be printed twice.
+        std::list<LogEntry> log;
+        appPTR->getErrorLog_mt_safe(&log);
+        const std::size_t logSize = log.size();
         if ( isPythonProjectFile(realPath + realName) ) {
             // a project saved in eProjectFileFormatPython (its auto-saves are binary)
             loadPythonProjectInternal(realPath, realName);
@@ -606,16 +636,38 @@ Project::loadProjectImpl(const QString & path,
             throw std::invalid_argument( tr("%1 is not a %2 project file: it doesn't start with the \"%3\" header.")
                                          .arg( realPath + realName, QString::fromUtf8(NATRON_APPLICATION_NAME), QString::fromUtf8(NATRON_PROJECT_PYTHON_MAGIC) ).toStdString() );
         } else {
-            status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave, &mustSave);
+            status = loadProjectInternal(realPath, realName, isAutoSave, isUntitledAutosave);
         }
-        if (status.showErrorLog) {
+        log.clear();
+        appPTR->getErrorLog_mt_safe(&log);
+        if ( status.showErrorLog || ( !getApp()->isBackground() && (log.size() > logSize) ) ) {
             appPTR->showErrorLog();
-        } else if (mustSave && !status.dataLost) {
-            // the PyPlugs were updated: save them, unless that would also drop what could not be loaded
-            saveProject(realPath, realName, 0);
         }
-    } catch (const std::exception & e) {
+    } catch (const MissingPluginsError & e) {
+        // the project does not load: nothing of it is kept
+        reset(false, true);
+        forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        if ( e.isListShown() ) {
+            // the user cancelled the load in the dialog that lists the nodes
+            std::cerr << tr("Project loader").toStdString() << ": " << e.what() << std::endl;
+        } else {
+            Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
+        }
+        if ( !getApp()->isBackground() ) {
+            CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
+            args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+            args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+            getApp()->createNode(args);
+        }
+
+        return false;
+    } catch (const std::exception & e) {
+        forgetLoadedAutoSave();
+        setFileLoadedWithErrors();
+        // the nodes loaded so far stay: without the keyframes that the PyPlugs of the load set on other nodes, as
+        // after a load that succeeds (loadProjectInternal())
+        dropKeyFramesOfNonAnimatingKnobs();
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Error while loading project: %1").arg( QString::fromUtf8( e.what() ) ).toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -626,7 +678,9 @@ Project::loadProjectImpl(const QString & path,
 
         return false;
     } catch (...) {
+        forgetLoadedAutoSave();
         setFileLoadedWithErrors();
+        dropKeyFramesOfNonAnimatingKnobs(); // as above
         Dialogs::errorDialog( tr("Project loader").toStdString(), tr("Unknown error while loading project.").toStdString() );
         if ( !getApp()->isBackground() ) {
             CreateNodeArgs args(PLUGINID_NATRON_VIEWER, shared_from_this() );
@@ -647,8 +701,7 @@ NodesRestoreStatus
 Project::loadProjectInternal(const QString & path,
                              const QString & name,
                              bool isAutoSave,
-                             bool isUntitledAutosave,
-                             bool* mustSave)
+                             bool isUntitledAutosave)
 {
     FlagSetter loadingProjectRAII(true, &_imp->isLoadingProject, &_imp->isLoadingProjectMutex);
     QString filePath = path + name;
@@ -694,7 +747,9 @@ Project::loadProjectInternal(const QString & path,
             iArchive >> boost::serialization::make_nvp("Project", projectSerializationObj);
             // an untitled project has no folder yet: [Project] keeps its saved value instead of becoming the
             // auto-saves folder (#1900)
-            ret = load(projectSerializationObj, name, isUntitledAutosave ? QString() : path, mustSave);
+            ret = load(projectSerializationObj, name, isUntitledAutosave ? QString() : path);
+            // the keyframes that the PyPlugs created by the load set on other nodes (AppInstance::createNodeFromPythonModule())
+            dropKeyFramesOfNonAnimatingKnobs();
         } // __raii_loadingProjectInternal__
 
         hasGuiData = !bgProject;
@@ -787,6 +842,9 @@ Project::loadProjectInternal(const QString & path,
         }
     } catch (const ProjectTooRecentError &) {
         // not a damaged file
+        throw;
+    } catch (const MissingPluginsError &) {
+        // nor this
         throw;
     } catch (const std::exception &e) {
         const ProjectBeingLoadedInfo& pInfo = getApp()->getProjectBeingLoadedInfo();
@@ -1915,7 +1973,9 @@ Project::initializeKnobs()
     _imp->gpuSupport->setAnimationEnabled(false);
     _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that if the OpenGL Rendering parameter in the Preferences/GPU Rendering is set to disabled then GPU rendering will not be activated regardless of that value.") );
     _imp->gpuSupport->setEvaluateOnChange(false);
-    _imp->gpuSupport->setAllDimensionsEnabled(appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    // enabled by the OpenGL Rendering preference, by default: the state isn't project data, which an .ntp would save
+    // as a change (KnobHelper::hasModificationsForSerialization()) (#2005)
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
     page->addKnob(_imp->gpuSupport);
 
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );
@@ -2164,6 +2224,95 @@ Project::initializeKnobs()
     Q_EMIT knobsInitialized();
 } // initializeKnobs
 
+// A format spec, "name widthxheight [pixel aspect ratio]": what App.addFormat() reads, and the label of the formats
+// in the outputFormat menu (ProjectPrivate::generateStringFromFormat()), which the Python project exporter writes.
+// Spaces are allowed around the x, and in the name, which is kept exactly (the New Format dialog allows any name).
+struct ParsedFormatSpec
+{
+    Format format;
+    QString error; // why the spec is invalid; empty if it is valid
+};
+
+static ParsedFormatSpec
+parseFormatSpec(const QString& spec)
+{
+    ParsedFormatSpec ret;
+    const QString str = spec.trimmed();
+
+    if ( str.isEmpty() ) {
+        ret.error = QString::fromUtf8("the spec is empty");
+
+        return ret;
+    }
+    const int foundX = str.lastIndexOf( QLatin1Char('x') );
+    if (foundX == -1) {
+        ret.error = QString::fromUtf8("no \"x\" between the width and the height");
+
+        return ret;
+    }
+    // the width is the word before the x (spaces allowed between them), the name is what comes before it
+    int widthEnd = foundX;
+    while ( widthEnd > 0 && str[widthEnd - 1].isSpace() ) {
+        --widthEnd;
+    }
+    int widthStart = widthEnd;
+    while ( widthStart > 0 && !str[widthStart - 1].isSpace() ) {
+        --widthStart;
+    }
+    const QString widthStr = str.mid(widthStart, widthEnd - widthStart);
+    const QString name = str.left(widthStart).trimmed();
+    static const QRegularExpression spaces( QString::fromUtf8("\\s+") );
+    const QStringList right = str.mid(foundX + 1).split(spaces, Qt::SkipEmptyParts);
+    bool widthOk = false;
+    const int width = widthStr.toInt(&widthOk);
+    static const QRegularExpression digit( QString::fromUtf8("\\d") );
+    if ( !widthOk && !str.mid(foundX + 1).contains(digit) ) {
+        // e.g. "Box" or "Max HD": the x is in the name, there is no size
+        ret.error = QString::fromUtf8("no size \"widthxheight\"");
+
+        return ret;
+    }
+    if ( widthStr.isEmpty() ) {
+        ret.error = QString::fromUtf8("no width before the x");
+
+        return ret;
+    }
+    if ( right.isEmpty() ) {
+        ret.error = QString::fromUtf8("no height after the x");
+
+        return ret;
+    }
+    if ( !widthOk || (width <= 0) ) {
+        ret.error = QString::fromUtf8("the width \"%1\" is not a positive integer").arg(widthStr);
+
+        return ret;
+    }
+    bool ok = false;
+    const int height = right.first().toInt(&ok);
+    if ( !ok || (height <= 0) ) {
+        ret.error = QString::fromUtf8("the height \"%1\" is not a positive integer").arg( right.first() );
+
+        return ret;
+    }
+    double par = 1.;
+    if (right.size() > 1) {
+        par = right[1].toDouble(&ok);
+        if ( !ok || !(par > 0.) || !std::isfinite(par) ) {
+            ret.error = QString::fromUtf8("the pixel aspect ratio \"%1\" is not a positive number").arg(right[1]);
+
+            return ret;
+        }
+    }
+    if (right.size() > 2) {
+        ret.error = QString::fromUtf8("unexpected \"%1\" after the pixel aspect ratio").arg( right.mid(2).join( QLatin1Char(' ') ) );
+
+        return ret;
+    }
+    ret.format = Format(0, 0, width, height, name.toStdString(), par);
+
+    return ret;
+} // parseFormatSpec
+
 // don't return a reference to a mutex-protected object!
 void
 Project::getProjectDefaultFormat(Format *f) const
@@ -2174,8 +2323,9 @@ Project::getProjectDefaultFormat(Format *f) const
     // use the label here, because the id does not contain the format specifications.
     // see ProjectPrivate::generateStringFromFormat()
 //#pragma message WARN("TODO: can't we store the format somewhere instead of parsing the label???")
-    if ( !formatSpec.label.empty() ) {
-        ProjectPrivate::generateFormatFromString(QString::fromUtf8( formatSpec.label.c_str() ), f);
+    const ParsedFormatSpec parsed = parseFormatSpec( QString::fromUtf8( formatSpec.label.c_str() ) );
+    if ( parsed.error.isEmpty() ) {
+        *f = parsed.format;
     } else {
         _imp->findFormat(_imp->formatKnob->getValue(), f);
     }
@@ -2333,10 +2483,23 @@ Project::isGPURenderingEnabledInProject() const
 std::list<ImagePlaneDesc>
 Project::getProjectDefaultLayers() const
 {
+    // This is called several times per node each time the layer menus of the nodes are refreshed (e.g. on
+    // all the nodes downstream of a parameter that changes the metadata): decode the table only when the
+    // value of the parameter is not the one decoded last.
+    const std::string encodedTable = _imp->defaultLayersList->getValue();
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        // the initial entry is right too: the empty value decodes to no layers
+        if (_imp->defaultLayersCacheKey == encodedTable) {
+            return _imp->defaultLayersCache;
+        }
+    }
+
     std::list<ImagePlaneDesc> ret;
     std::list<std::vector<std::string> > table;
 
-    _imp->defaultLayersList->getTable(&table);
+    ++_imp->defaultLayersDecodeCount;
+    _imp->defaultLayersList->decodeFromKnobTableFormat(encodedTable, &table);
     for (std::list<std::vector<std::string> >::iterator it = table.begin();
          it != table.end(); ++it) {
 
@@ -2383,7 +2546,19 @@ Project::getProjectDefaultLayers() const
         }
     }
 
+    {
+        QMutexLocker k(&_imp->defaultLayersCacheMutex);
+        _imp->defaultLayersCacheKey = encodedTable;
+        _imp->defaultLayersCache = ret;
+    }
+
     return ret;
+}
+
+unsigned int
+Project::takeDefaultLayersDecodeCountForTesting() const
+{
+    return _imp->defaultLayersDecodeCount.exchange(0);
 }
 
 void
@@ -2559,10 +2734,15 @@ Project::save(ProjectSerialization* serializationObject) const
 NodesRestoreStatus
 Project::load(const ProjectSerialization & obj,
               const QString& name,
-              const QString& path,
-              bool* mustSave)
+              const QString& path)
 {
-    return _imp->restoreFromSerialization(obj, name, path, mustSave);
+    const NodesRestoreStatus status = _imp->restoreFromSerialization(obj, name, path);
+
+    // the state that the file has, which an older Natron saved, came from the preferences of the computer that saved
+    // it (#2005)
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+
+    return status;
 }
 
 void
@@ -2709,7 +2889,7 @@ Project::onKnobValueChanged(KnobI* knob,
 void
 Project::refreshOpenGLRenderingFlagOnNodes()
 {
-    _imp->gpuSupport->setAllDimensionsEnabled(appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
 
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;
@@ -2725,6 +2905,133 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+bool
+Project::isLoadingProjectOlderThan26() const
+{
+    const AppInstancePtr app = getApp();
+
+    if ( !app || !isLoadingProject() ) {
+        return false;
+    }
+    const ProjectBeingLoadedInfo& project = app->getProjectBeingLoadedInfo();
+
+    return NATRON_VERSION_ENCODE(project.vMajor, project.vMinor, 0) < NATRON_VERSION_ENCODE(2, 6, 0);
+}
+
+// The knobs of the Roto items of a node, which have no holder: they are not the node's. RotoContext::getLayers() lists
+// every layer, sub-layers included, whatever its activation (getCurvesByRenderOrder() skips the deactivated layers):
+// the drawable items of each layer are its direct children.
+static void
+dropKeyFramesOfNonAnimatingRotoItemKnobs(const NodePtr& node)
+{
+    const RotoContextPtr roto = node->getRotoContext();
+    if (!roto) {
+        return;
+    }
+    const std::list<RotoLayerPtr> layers = roto->getLayers();
+    for (std::list<RotoLayerPtr>::const_iterator layer = layers.begin(); layer != layers.end(); ++layer) {
+        const std::list<RotoItemPtr> items = (*layer)->getItems_mt_safe();
+        for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+            const RotoDrawableItemPtr isDrawable = std::dynamic_pointer_cast<RotoDrawableItem>(*it);
+            if (isDrawable) {
+                const std::list<KnobIPtr>& knobs = isDrawable->getKnobs();
+                for (std::list<KnobIPtr>::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                    (*k)->dropKeyFramesIfNotAnimating();
+                }
+            }
+        }
+    }
+}
+
+// the windows of all the projects (Project::anyProjectKeepsKeysOfNonAnimatingKnobs())
+static std::atomic<int> gKeepingKeysOfNonAnimatingKnobs{0};
+
+bool
+Project::keepsKeysOfNonAnimatingKnobs() const
+{
+    return _imp->keepingKeysOfNonAnimatingKnobs > 0;
+}
+
+bool
+Project::anyProjectKeepsKeysOfNonAnimatingKnobs()
+{
+    return gKeepingKeysOfNonAnimatingKnobs > 0;
+}
+
+Project::KeepKeysOfNonAnimatingKnobs_RAII::KeepKeysOfNonAnimatingKnobs_RAII(const ProjectPtr& project)
+    : _project(project)
+{
+    if (_project) {
+        ++_project->_imp->keepingKeysOfNonAnimatingKnobs;
+        ++gKeepingKeysOfNonAnimatingKnobs;
+    }
+}
+
+Project::KeepKeysOfNonAnimatingKnobs_RAII::~KeepKeysOfNonAnimatingKnobs_RAII()
+{
+    if (!_project) {
+        return;
+    }
+    --_project->_imp->keepingKeysOfNonAnimatingKnobs;
+    if (--gKeepingKeysOfNonAnimatingKnobs > 0) {
+        return;
+    }
+    // The last window closed. The knobs without a holder (the Roto items') used any project's window: a script that
+    // set those of another app's project kept their keyframes, which that project's loader doesn't drop, also on the
+    // Roto node's knobs to which a selected item's knobs are linked: drop every project, except one whose .ntp nodes
+    // are being restored (isLoadingProjectInternal()), which loadProjectInternal() drops right after load() returns (a
+    // PyPlug created by that restoration drops only its own nodes, see AppInstance::createNodeFromPythonModule()). The
+    // rest of an .ntp load, e.g. its afterProjectLoad callback, is not covered by that drop. A copy of the list of
+    // apps, which keeps them alive and stays valid if one is created or removed meanwhile. A destructor must not throw
+    // (C.36, C.37).
+    try {
+        const AppInstanceVec apps = appPTR->getAppInstances();
+        for (AppInstanceVec::const_iterator app = apps.begin(); app != apps.end(); ++app) {
+            const ProjectPtr project = (*app)->getProject();
+            if ( !project->isLoadingProjectInternal() ) {
+                project->dropKeyFramesOfNonAnimatingKnobs();
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Dropping the keyframes of the Roto items that don't animate: " << e.what() << std::endl;
+    } catch (...) {
+        std::cerr << "Dropping the keyframes of the Roto items that don't animate: unknown error" << std::endl;
+    }
+}
+
+static void
+dropKeyFramesOfNonAnimatingKnobs(const KnobsVec& knobs)
+{
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        (*it)->dropKeyFramesIfNotAnimating();
+    }
+}
+
+void
+Project::dropKeyFramesOfNonAnimatingKnobs(const NodesList& nodes)
+{
+    for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( (*it)->getKnobs() );
+        const EffectInstancePtr effect = (*it)->getEffectInstance();
+        ReadNode* isRead = dynamic_cast<ReadNode*>( effect.get() );
+        WriteNode* isWrite = dynamic_cast<WriteNode*>( effect.get() );
+        const NodePtr embedded = isRead ? isRead->getEmbeddedReader() : ( isWrite ? isWrite->getEmbeddedWriter() : NodePtr() );
+        if (embedded) {
+            NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( embedded->getKnobs() );
+        }
+        dropKeyFramesOfNonAnimatingRotoItemKnobs(*it);
+    }
+}
+
+void
+Project::dropKeyFramesOfNonAnimatingKnobs()
+{
+    NodesList nodes;
+    getNodes_recursive(nodes, false);
+    dropKeyFramesOfNonAnimatingKnobs(nodes);
+    NATRON_NAMESPACE::dropKeyFramesOfNonAnimatingKnobs( getKnobs() );
 }
 
 bool
@@ -3061,6 +3368,8 @@ Project::reset(bool aboutToQuit, bool blocking)
     // the undo groups of a script that did not end them: the edits of this project are not undoable any more
     if ( getApp() ) {
         getApp()->closeUndoGroups("the project is closed", false);
+        // the nodes of the closed project need no instanceChanged any more (#1100)
+        getApp()->discardInputsConnectedInNodeTree();
     }
     // a save waiting for the auto-save (see saveProject_imp()) must not save the new project
     ++_imp->resetCount;
@@ -3202,6 +3511,11 @@ Project::doResetEnd(bool aboutToQuit)
         onOCIOConfigPathChanged(appPTR->getOCIOConfigPath(), true);
 
         endChanges(true);
+
+        // A new project starts at its first frame, not at the frame where the closed project left the timeline
+        // (#2355). A project being loaded then goes to the frame saved with it (restoreFromSerialization(), the
+        // app.timelineSetTime() line of a Python project).
+        _imp->timeline->seekFrame(_imp->frameRange->getValue(0), false, nullptr, eTimelineChangeReasonOtherSeek);
     }
 
     {
@@ -3745,9 +4059,29 @@ Project::fixFilePath(const std::string& projectPathName,
     }
 }
 
+// A URI ("scheme://...", e.g. a built-in OpenColorIO config, ocio://default, #1261) is not a path
+static bool
+isUri(const std::string& str)
+{
+    // the scheme: a letter, then letters, digits, '+', '-' or '.' (RFC 3986), at least two characters, so that a
+    // Windows drive ("C://dir") is not a scheme
+    if ( str.empty() || !std::isalpha( static_cast<unsigned char>(str[0]) ) ) {
+        return false;
+    }
+    std::size_t i = 1;
+    while ( i < str.size() && ( std::isalnum( static_cast<unsigned char>(str[i]) ) || str[i] == '+' || str[i] == '-' || str[i] == '.' ) ) {
+        ++i;
+    }
+
+    return i >= 2 && str.compare(i, 3, "://") == 0;
+}
+
 bool
 Project::isRelative(const std::string& str)
 {
+    if ( isUri(str) ) {
+        return false;
+    }
 #ifdef __NATRON_WIN32__
 
     return ( str.empty() || ( !str.empty() && (str[0] != '/')
@@ -3766,7 +4100,7 @@ Project::canonicalizePath(std::string& str)
 
     expandVariable(envvar, str);
 
-    if ( !str.empty() ) {
+    if ( !str.empty() && !isUri(str) ) {
         ///Now check if the string is relative
 
         if ( isRelative(str) ) {
@@ -3811,6 +4145,9 @@ Project::simplifyPath(std::string& str)
 void
 Project::makeRelativeToProject(std::string& str)
 {
+    if ( isUri(str) ) {
+        return; // not a path
+    }
     std::map<std::string, std::string> envvar;
 
     getEnvironmentVariables(envvar);
@@ -3869,7 +4206,11 @@ Project::onOCIOConfigPathChanged(const std::string& path,
         bool found = false;
         for (std::list<std::vector<std::string> >::iterator it = table.begin(); it != table.end(); ++it) {
             if ( (*it)[0] == NATRON_OCIO_ENV_VAR_NAME ) {
-                (*it)[1] = path;
+                // An empty path: the config has no folder (a built-in OpenColorIO config, ocio://..., #1261), or none
+                // was loaded. Keep the project's own folder, which its [OCIO]/... paths need.
+                if ( !path.empty() ) {
+                    (*it)[1] = path;
+                }
                 found = true;
                 break;
             }
@@ -4154,20 +4495,27 @@ Project::extractTreesFromNodes(const NodesList& nodes,
     }
 }
 
+
 bool
-Project::addFormat(const std::string& formatSpec)
+Project::addFormat(const std::string& formatSpec,
+                   std::string* error)
 {
-    Format f;
+    const QString spec = QString::fromUtf8( formatSpec.c_str() );
+    const ParsedFormatSpec parsed = parseFormatSpec(spec);
 
-    if ( ProjectPrivate::generateFormatFromString(QString::fromUtf8( formatSpec.c_str() ), &f) ) {
-        QMutexLocker k(&_imp->formatMutex);
-        bool existed;
-        tryAddProjectFormat(f, &existed);
+    if ( !parsed.error.isEmpty() ) {
+        if (error) {
+            *error = QString::fromUtf8("invalid format spec \"%1\": %2; expected \"name widthxheight [pixel aspect ratio]\", "
+                                       "e.g. \"HD 1920x1080 1\"").arg(spec, parsed.error).toStdString();
+        }
 
-        return true;
-    } else {
         return false;
     }
+    QMutexLocker k(&_imp->formatMutex);
+    bool existed;
+    tryAddProjectFormat(parsed.format, &existed);
+
+    return true;
 }
 
 void

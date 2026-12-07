@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <map>
 
 #include "Engine/EngineFwd.h"
 
@@ -64,6 +65,19 @@ public:
      * @brief Get all nodes in the project's root.
      **/
     std::list<Effect*> getChildren() const;
+
+    /**
+     * @brief Without a GUI (NatronRenderer), App.createNode() of a Viewer keeps a Viewer without creating it, and
+     * returns None: sets the inputs (by input index, the script-names of nodes of this group) and the position of the
+     * kept Viewer named name, which a project saved from Python sets when the Viewer is None. False if the group
+     * keeps no Viewer of that name (with a GUI, it has none).
+     **/
+    bool setViewerWithoutGui(const QString& name, const std::map<int, QString>& inputs);
+    bool setViewerWithoutGui(const QString& name, const std::map<int, QString>& inputs, double x, double y);
+
+private:
+
+    bool setViewerWithoutGuiInternal(const QString& name, const std::map<int, QString>& inputs, bool hasPosition, double x, double y);
 };
 
 NATRON_PYTHON_NAMESPACE_EXIT

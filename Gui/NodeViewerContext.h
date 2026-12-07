@@ -63,7 +63,18 @@ public:
         return NodeViewerContextPtr( new NodeViewerContext(node, viewer) );
     }
 
+    /**
+     * @brief Connects the context to the node and to the viewer. The widgets (the toolbar and the row of
+     * parameters) are not created here but by createWidgetsIfNeeded(): a project may have many nodes with a
+     * viewer interface and several viewers, and most of these interfaces are never shown.
+     **/
     void createGui();
+
+    /**
+     * @brief Creates the widgets of the viewer interface, hidden, if this was not done yet.
+     * To call before the toolbar or the container widget is used.
+     **/
+    void createWidgetsIfNeeded();
 
     virtual ~NodeViewerContext();
 

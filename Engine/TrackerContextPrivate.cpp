@@ -652,6 +652,19 @@ TrackerContextPrivate::TrackerContextPrivate(TrackerContext* publicInterface,
         KnobBoolPtr blackOutsideKnob = createDuplicateKnob<KnobBool>(kTransformParamBlackOutside, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         blackOutsideKnob->setSecret(true);
         blackOutside = blackOutsideKnob;
+        // Downscale Filtering, with the default of the plug-ins (Exact): the internal nodes are not saved, so without
+        // it they would filter with no control (#2211). The plug-ins have the Choice, or the Prefilter Downscaling
+        // Boolean in the versions before it (#2315), or neither before Transform 1.1 and CornerPin 2.1.
+        for (const char* name : { kTransformParamDownscaleFiltering, kTransformParamPrefilter }) {
+            KnobIPtr transformKnob = tNode->getKnobByName(name);
+            KnobIPtr cornerPinKnob = cNode ? cNode->getKnobByName(name) : KnobIPtr();
+            if ( transformKnob && cornerPinKnob && (transformKnob->typeName() == cornerPinKnob->typeName()) ) {
+                KnobIPtr downscaleKnob = createDuplicateKnob<KnobI>(name, tNode, effect, transformPage, KnobGroupPtr(), cNode);
+                downscaleKnob->setSecret(true);
+                downscaleFiltering = downscaleKnob;
+                break;
+            }
+        }
         KnobDoublePtr motionBlurKnob = createDuplicateKnob<KnobDouble>(kTransformParamMotionBlur, tNode, effect, transformPage, KnobGroupPtr(), cNode);
         motionBlurKnob->setSecret(true);
         motionBlur = motionBlurKnob;
@@ -1445,9 +1458,14 @@ TrackerContextPrivate::refreshVisibilityFromTransformTypeInternal(TrackerTransfo
     skewX.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     skewY.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
     skewOrder.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    filter.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    clamp.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
-    blackOutside.lock()->setSecret(transformType == eTrackerTransformNodeCornerPin || motionType == eTrackerMotionTypeNone);
+    // The filtering parameters drive both the internal Transform and CornerPin: shown in both modes
+    filter.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    clamp.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    blackOutside.lock()->setSecret(motionType == eTrackerMotionTypeNone);
+    KnobIPtr downscaleKnob = downscaleFiltering.lock();
+    if (downscaleKnob) {
+        downscaleKnob->setSecret(motionType == eTrackerMotionTypeNone);
+    }
 
     invertTransform.lock()->setSecret(motionType == eTrackerMotionTypeNone);
     motionBlur.lock()->setSecret(motionType == eTrackerMotionTypeNone);

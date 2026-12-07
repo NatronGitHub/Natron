@@ -66,6 +66,25 @@ def natron_env(out_dir, **variables):
     return env
 
 
+def with_cache_dir(cmd, env):
+    """cmd with "--cache-dir <NATRON_DISK_CACHE_PATH of env>" after the Natron program (#2276).
+
+    Each Natron run of a driver has a private disk cache folder (see natron_env()), given on the command line:
+    Natron then keeps the cache version of that folder in it, never in the user's preferences, where it would
+    make an installed Natron of another cache version clear its disk caches. The program is the first element
+    whose name starts with "Natron" (Natron, NatronRenderer), after the wrapper if there is one. A command that
+    already has --cache-dir, has no such program, or an environment without NATRON_DISK_CACHE_PATH (e.g. a test
+    of the "Disk cache path" preference) is returned unchanged.
+    """
+    folder = env.get("NATRON_DISK_CACHE_PATH")
+    if not folder or "--cache-dir" in cmd:
+        return cmd
+    for i, arg in enumerate(cmd):
+        if os.path.basename(arg).startswith("Natron"):
+            return cmd[:i + 1] + ["--cache-dir", folder] + cmd[i + 1:]
+    return cmd
+
+
 def descendants(pid):
     """The pids of all the descendants of pid (needs pgrep, else none)."""
     try:
@@ -126,8 +145,10 @@ def run(cmd, env, timeout, stdin=None):
     The output is stdout and stderr, decoded, with "\\n" line ends. stdin is the path of a file to read
     stdin from (natron-lldb.sh reads it from NATRON_LLDB_STDIN), or None for the null device. The
     command runs in its own process group: on a timeout, it is killed with its wrapper and its
-    descendants, at most 10 s later.
+    descendants, at most 10 s later. The private disk cache folder of env is given with --cache-dir
+    (see with_cache_dir()).
     """
+    cmd = with_cache_dir(cmd, env)
     print("Running: " + " ".join(cmd) + (" < " + stdin if stdin else ""))
     sys.stdout.flush()
     if stdin:
@@ -258,3 +279,9 @@ def replace_first(data, old, new, after=None):
     if index == -1:
         raise ValueError("%r not found in the test project" % old)
     return data[:index] + new + data[index + len(old):]
+
+
+def viewer_lines(path):
+    """The lines of the Python project path that name Viewer1 (the Viewer of the GUI test projects), stripped."""
+    with open(path, encoding="utf-8") as f:
+        return [line.strip() for line in f if "Viewer1" in line]

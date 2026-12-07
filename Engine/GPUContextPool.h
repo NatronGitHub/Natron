@@ -29,66 +29,318 @@
 
 #include "Global/Macros.h"
 
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <ofxhOpenGLContext.h>
+#include <ofxhOpenGLRender.h>
+
 #include "Engine/EngineFwd.h"
 
 NATRON_NAMESPACE_ENTER
 
-// If set, multiple frame renders may use the same GPU context instead of locking it for the whole render of a frame.
-#define NATRON_RENDER_SHARED_CONTEXT
+/*
+ * Natron's OpenGL rendering on openfx HostSupport (openfx::HostSupportOpenGL, #1984):
+ * - the renderers are listed once, at startup, before the OFX plug-in scan (GPUContextPool::probe());
+ * - each enabled renderer (Preferences > GPU Rendering) is a device with its own
+ *   OFX::Host::OpenGL::ContextPool of at most "No. of OpenGL Contexts" contexts;
+ * - a frame render takes one context for its whole tree when it starts, before any render lock
+ *   (OpenGLFrameLease, in ParallelRenderArgsSetter), so the context comes first in the lock order;
+ * - only the frame's thread renders with OpenGL: the renders of the tiles and of the multi-thread suite
+ *   threads are on the CPU (OpenGLParallelWork, #1927);
+ * - one OpenGL render of an instance at a time per context, in a RenderSession (OpenGLRenderScope),
+ *   which attaches the instance, uploads the inputs, sets the output texture and reads it back into
+ *   the output image: the images between nodes are always in RAM (an OpenGL render isn't cached).
+ * See Documentation/source/maintainers/rendering.rst, "GPU renders".
+ */
+
+/// An OpenGL renderer that a backend of HostSupport can create contexts on (OFX::Host::OpenGL::RendererInfo)
+struct OpenGLRendererInfo
+{
+    std::string backend;        ///< OFX::Host::OpenGL::backendName(): "egl-device", "cgl", "wgl", ...
+    int id = -1;                ///< RendererInfo::id: the renderer of the backend, -1 for its default
+    std::string vendorName, rendererName, glVersionString, glslVersionString;
+    int maxTextureSize = 0;
+    std::int64_t maxMemBytes = 0; ///< dedicated video memory, 0 if unknown
+    bool software = false;      ///< no hardware acceleration (llvmpipe, Apple Software Renderer, ...)
+
+    /// the stable identity stored in the settings: "backend:id:vendor renderer"
+    std::string key() const;
+    /// the name shown to the user, which Natron 2.5 stored as its choice of renderer: "vendor renderer version"
+    std::string label() const;
+};
+
+/// The choice of renderers, without any OpenGL call (for the tests)
+namespace OpenGLRenderers {
+/// The renderers Natron may render on, from those listRenderers() gave: the hardware ones first (in their
+/// order), then the software ones if allowSoftware; a renderer listed by several backends (same vendor,
+/// renderer and version) only once, from the first backend that lists it.
+std::vector<OpenGLRendererInfo> usable(const std::vector<OpenGLRendererInfo>& listed, bool allowSoftware);
+
+/// The indices in usable of the enabled devices, from the stored keys (OpenGLRendererInfo::key()): a key
+/// matches its renderer, else a renderer of the same backend and name (its id changed), else a renderer
+/// whose label() is the key (the choice of Natron 2.5). The keys that match nothing go to *missing. With
+/// no key, or no key that matches, the default device: the first usable renderer. Empty if usable is.
+std::vector<int> enabled(const std::vector<OpenGLRendererInfo>& usable,
+                         const std::vector<std::string>& stored,
+                         std::vector<std::string>* missing);
+
+/// Why no renderer is usable (usable() is empty), for the user (#2151): none was listed; only software renderers
+/// were listed, which allowSoftware (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1) would accept; or the listed ones don't
+/// meet the requirements of Natron's OpenGL rendering.
+std::string noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed, bool allowSoftware);
+
+/// NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1: render with a software renderer (e.g. Mesa's llvmpipe on the
+/// Linux CI, #2083). Otherwise the software renderers are refused (Hooks::acceptSoftware false).
+bool softwareAllowed();
+} // namespace OpenGLRenderers
 
 struct GPUContextPoolPrivate;
 class GPUContextPool
 {
 public:
-
     GPUContextPool();
-
     ~GPUContextPool();
 
+    GPUContextPool(const GPUContextPool&) = delete;
+    GPUContextPool& operator=(const GPUContextPool&) = delete;
 
-    //////////////////////////////// OpenGL related /////////////////////////////////
-
-    /**
-     * @brief Attaches one of the OpenGL context in the pool to a specific frame render.
-     * The context will not be available to other renders until releaseGLContextFromRender() is called
-     * for on the same thread that called this function.
-     * This function is blocking and the calling thread will wait until one context is made available
-     * in the pool again.
-     * If a context is already attached on the thread, this function returns immediately
-     * After returning this function, the context must be made current before
-     * OpenGL calls can be made.
-     * If during the render, other threads are participating and needs to make the context current, they
-     * may call makeContextCurrent with the context returned from this function.
-     *
-     * @param renderUniqueAbortInfo These are the infos that uniquely identify the render attached to the context
-     **/
-    OSGLContextPtr attachGLContextToRender(bool checkIfGLLoaded = true);
+    /// the hooks given to HostSupport: Natron's log, and the floating-point exceptions masked around driver calls
+    const OFX::Host::OpenGL::Hooks& hooks() const;
 
     /**
-     * @brief Releases the given OpenGL context from a render. After this call the context may be re-used
-     * by other threads waiting in attachContextToThread().
-     * This function MUST be call when a render is finished and the argument passed should be the context returned
-     * from the function attachGLContextToRender().
+     * @brief Lists the renderers and creates a context on the default one (once, at startup, before the
+     * OFX plug-in scan). False, with the reason in *error, if there is no usable renderer: then Natron
+     * renders without OpenGL and the pool is never asked for a context.
      **/
-    void releaseGLContextFromRender(const OSGLContextPtr& context);
+    bool probe(std::string* error);
+    /// the usable renderers (OpenGLRenderers::usable()), in the order of the Preferences
+    const std::vector<OpenGLRendererInfo>& renderers() const;
+
+    /// Sets the devices that render (indices in renderers()) and the number of contexts of each.
+    /// The devices already created keep their contexts; the others are created when first needed.
+    void setDevices(const std::vector<int>& enabled, int maxContextsPerDevice);
+    std::vector<int> devices() const;
+
+    /// A context for the frame render key, on one of the devices: one with a free context, from the next device
+    /// (round-robin); else, if wait, waits on the next device until a context is released or abort() returns true
+    /// (checked when wake() is called). nullptr if none (aborted, none free without wait, or none can be created).
+    /// Each non-null result needs a release(key, *device).
+    OFX::Host::OpenGL::Context* acquire(const void* key, int* device, bool wait,
+                                        const std::function<bool()>& abort = {});
+    void release(const void* key, int device);
+    /// wakes the frame renders waiting for a context, so that they check their abort (AbortableRenderInfo)
+    void wake();
+    /// the number of contexts of all the devices
+    int maxContexts() const;
 
     /**
-     * @brief Returns the max texture size, i.e: the value returned by glGetIntegerv(GL_MAX_TEXTURE_SIZE,&v)
-     * This does not call glGetIntegerv and does not require a context to be bound.
+     * @brief Keeps instance (a render clone being destroyed, e.g. on a parameter change in the main thread) until it
+     * is detached from its context (kOfxActionOpenGLContextDetached): detaching it now would wait, on the main
+     * thread, for the render thread that holds the context. The next frame render that takes that context, which
+     * holds no context then and is its only user, detaches it (detachDeferred()); at exit, clear() does.
      **/
-    int getCurrentOpenGLRendererMaxTextureSize() const;
-
-    ////////////////////////////////////////////////////////////////
+    void deferDetach(const EffectInstance* mainInstance, const EffectInstancePtr& instance);
+    /// detaches the deferred clones of context (on the thread of a frame render that just took it), and has them
+    /// destroyed on the main thread (destroyDetached())
+    void detachDeferred(const OFX::Host::OpenGL::Context* context) noexcept;
+    /// detaches (on this thread, the main one) and destroys the deferred clones of mainInstance, before it is
+    /// destroyed: they share its parameters (#1801)
+    void detachDeferredClonesOf(const EffectInstance* mainInstance);
+    /// destroys the render clones detached by render threads, and the effects of destroyLater() (main thread; at
+    /// exit, before the plug-ins are unloaded). The main instance of each clone outlives it, even if its last
+    /// reference drops meanwhile, e.g. in a dialog that a clone's kOfxActionDestroyInstance opens (#2133). Returns
+    /// whether effects are left (a nested call left them, and the next call, posted, destroys them).
+    bool destroyDetached();
 
     /**
-     * @brief Clear all created contexts
+     * @brief The deleter of the effects (OFX and built-in) and of the OFX render clones: an effect is destroyed on the
+     * main thread.
+     * - kOfxActionDestroyInstance is a main-thread action: "The only actions that can be called on a render thread
+     *   are..." the render, sequence render, identity, frames needed, RoD and RoI actions (ofxThreadSafety.rst, OFX
+     *   1.5.1 and openfx main), and an effect is a QObject of the main thread. Its last reference may still drop on a
+     *   render thread: a node deleted while a tile of a downstream render holds its effect (its regions of interest,
+     *   identity input or transform concatenations), which the tile releases when it ends (#2240).
+     * - An effect attached to an OpenGL context can only be detached (kOfxActionOpenGLContextDetached) on a thread
+     *   that holds no context, or only that one: a thread that holds or reserves a context waits for no other one
+     *   (HostSupport's Attachment::detach() fails at once, and the plug-in's OpenGL resources would leak until quit),
+     *   and the render clones of a main instance may be attached to any context (#2133).
+     * So an effect whose last reference drops on another thread than the main one, or on a thread that holds,
+     * reserves or leases a context (OpenGLFrameLease), is destroyed by destroyDetached() on the main thread, when its
+     * event loop runs; the others now.
      **/
+    struct EffectDeleter
+    {
+        void operator()(EffectInstance* effect) const noexcept;
+
+        bool* ownerFailed = nullptr; ///< set by destroyLater() while it makes the new owner
+    };
+
+    /// Destroys the contexts (at exit, once no instance is attached to them)
     void clear();
 
 private:
-
+    /// destroyDetached() later, on the main thread
+    void postDestroyDetached();
+    /// If this is not the main thread, or if it holds, reserves or leases a context, owns effect (its last reference
+    /// dropped) for destroyDetached(), and returns true; false: the caller destroys it now
+    bool destroyLater(EffectInstance* effect) noexcept;
 
     std::unique_ptr<GPUContextPoolPrivate> _imp;
+};
+
+/**
+ * @brief The OpenGL context of a frame render, held for the whole frame (option A of #1984), from before
+ * its first render lock to its end. A frame render nested on the same thread reuses the thread's lease.
+ * Never waited for while the thread holds a render lock (asserted in debug builds).
+ **/
+class OpenGLFrameLease
+{
+public:
+    /// Takes a context if needed (a node of the frame's tree may render with OpenGL). Only the render of a frame by
+    /// a render thread (isFrameRender, not on the main thread, no render lock held) waits for one, with abortInfo
+    /// checked; the others take a free one or none (the CPU).
+    OpenGLFrameLease(bool needed, bool isFrameRender, const AbortableRenderInfoPtr& abortInfo);
+    ~OpenGLFrameLease();
+
+    OpenGLFrameLease(const OpenGLFrameLease&) = delete;
+    OpenGLFrameLease& operator=(const OpenGLFrameLease&) = delete;
+
+    /// the frame's context, nullptr if none
+    OFX::Host::OpenGL::Context* context() const { return _context; }
+    /// The context a render on the calling thread uses: the frame's, on the frame's thread outside a parallel work
+    /// (OpenGLParallelWork); nullptr on another thread (it renders on the CPU, #1927)
+    OFX::Host::OpenGL::Context* contextForThisThread() const;
+    int device() const { return _device; }
+    std::thread::id owner() const { return _owner; }
+
+    /// A plug-in that needs OpenGL got no context in the frame render of this thread (all were used by other frames,
+    /// and this render could not wait): its render failed, and so do the renders of the nodes downstream, for this
+    /// render only. None of them is the node's error (no persistent message, like isUpstreamOfRefusedGPUWait()).
+    static void setNeededRenderGotNoContext();
+    static bool neededRenderGotNoContext();
+    /// the context of the frame render of this thread (also during its parallel work), nullptr if none
+    static OFX::Host::OpenGL::Context* contextOfThisThread();
+
+private:
+    OFX::Host::OpenGL::Context* _context = nullptr;
+    int _device = -1;
+    std::thread::id _owner;
+    bool _acquired = false;              ///< the lease is this object's (not an outer one's)
+    bool _neededRenderGotNoContext = false;
+    OpenGLFrameLease* _previous = nullptr;
+    static thread_local OpenGLFrameLease* tCurrent;
+};
+
+/**
+ * @brief A tile of an eRenderSafetyFullySafeFrame effect rendered in parallel, or a thread function of the OFX
+ * multi-thread suite: the renders it reaches don't use OpenGL, on whatever thread it runs (the frame's thread may run
+ * a tile too), so that the result doesn't depend on the threads (#1927). An effect with a plug-in that needs OpenGL
+ * upstream of it in the frame (ParallelRenderArgs::upstreamNeedsOpenGL) renders its tiles and its thread functions
+ * on the frame's thread, one after the other, outside such a scope.
+ **/
+class OpenGLParallelWork
+{
+public:
+    OpenGLParallelWork() { ++tDepth; }
+    ~OpenGLParallelWork() { --tDepth; }
+
+    OpenGLParallelWork(const OpenGLParallelWork&) = delete;
+    OpenGLParallelWork& operator=(const OpenGLParallelWork&) = delete;
+
+    static bool isRunning() { return tDepth > 0; }
+
+private:
+    static thread_local int tDepth;
+};
+
+/**
+ * @brief On the main thread, the OpenGL context current for Qt (a viewer's, see AppManager::saveOpenGLContext()) is
+ * made current again at the end of the scope: HostSupport's contexts leave none current after they are used there
+ * (detaching an instance, a render on the main thread).
+ **/
+class MainThreadOpenGLGuard
+{
+public:
+    MainThreadOpenGLGuard();
+    ~MainThreadOpenGLGuard();
+
+    MainThreadOpenGLGuard(const MainThreadOpenGLGuard&) = delete;
+    MainThreadOpenGLGuard& operator=(const MainThreadOpenGLGuard&) = delete;
+
+private:
+    std::function<void()> _restore;
+};
+
+/**
+ * @brief One OpenGL render of an instance (its Begin/Render/EndSequenceRender actions): the context current
+ * on this thread and HostSupport's RenderSession, which attaches the instance. The innermost one of the
+ * thread is current() (for OfxClipInstance::loadTexture()).
+ **/
+class OpenGLRenderScope
+{
+public:
+    OpenGLRenderScope(OFX::Host::OpenGL::Attachment& attachment, OFX::Host::OpenGL::Context& context);
+    ~OpenGLRenderScope();
+
+    OpenGLRenderScope(const OpenGLRenderScope&) = delete;
+    OpenGLRenderScope& operator=(const OpenGLRenderScope&) = delete;
+
+    /// the context is current and the instance attached: render with OpenGL
+    bool ok() const;
+    /// the kOfxActionOpenGLContextAttached status (kOfxStatFailed if the context couldn't be made current)
+    OfxStatus status() const;
+    OFX::Host::OpenGL::RenderSession& session() { return *_session; }
+    void* contextData() const { return _session ? _session->contextData() : nullptr; }
+
+    /**
+     * @brief Sets the output of the render action, then Natron's projection for third-party plug-ins: an
+     * orthographic projection of the render window and the modelview identity. glFinish() first if
+     * finishFirst (Node::isGLFinishRequiredBeforeRender()).
+     **/
+    void setOutput(OFX::Host::ImageEffect::Image& image, const OfxRectI& renderWindow, bool finishFirst);
+
+    /// RenderSession::loadTexture() (clipLoadTexture), which suspends the context while it fetches the image
+    OFX::Host::ImageEffect::Texture* loadTexture(OFX::Host::ImageEffect::ClipInstance& clip, OfxTime time, const char* format,
+                                                 const OfxRectD* region);
+
+    /// the context couldn't be made current again after a fetch (Fetch): render again on the CPU
+    bool contextLost() const { return _lost; }
+
+    /**
+     * @brief A CPU image fetched during the render action (clipGetImage in an OpenGL render), which may render
+     * upstream: the context is suspended meanwhile (CurrentContext::suspend(), reserved to this render), as
+     * RenderSession::loadTexture() does. Nothing if the scope is fetching already (inside loadTexture()).
+     **/
+    class Fetch
+    {
+    public:
+        explicit Fetch(OpenGLRenderScope* scope);
+        ~Fetch();
+
+        Fetch(const Fetch&) = delete;
+        Fetch& operator=(const Fetch&) = delete;
+
+    private:
+        OpenGLRenderScope* _scope;
+    };
+
+    /// the innermost render scope of the calling thread, nullptr if none
+    static OpenGLRenderScope* current();
+
+private:
+    MainThreadOpenGLGuard _mainThreadContext; // (first: restored last)
+    OFX::Host::OpenGL::CurrentContext _current;
+    std::optional<OFX::Host::OpenGL::RenderSession> _session;
+    OpenGLRenderScope* _previous;
+    bool _fetching = false; ///< in loadTexture() or a Fetch
+    bool _lost = false;
+    static thread_local OpenGLRenderScope* tCurrent;
 };
 
 NATRON_NAMESPACE_EXIT

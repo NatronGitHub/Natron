@@ -358,12 +358,17 @@ Image::convertToFormatInternalForColorSpace(const RectI & renderWindow,
 #                 endif
                 } else { // if (dstNComps == 1) {
                     if (srcNComps == 1) {
-                        DSTPIX pix = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
-#                     ifdef DEBUG_NAN
-                        assert(  !std::isnan(pix) ); // check for NaN
-#                     endif
+                        // An alpha-only image has no colour (or XY) channel: they are 0, and its alpha is the alpha
+                        // of an RGBA image. An alpha-only A merged over B gives a black matte, as in the reference
+                        // host.
                         for (int k = 0; k < dstNComps; ++k) {
-                            dstPixels[k] = pix;
+                            dstPixels[k] = 0;
+                        }
+                        if (dstNComps == 4) {
+                            dstPixels[3] = convertPixelDepth<SRCPIX, DSTPIX>(srcPixels[0]);
+#                         ifdef DEBUG_NAN
+                            assert( !std::isnan(dstPixels[3]) ); // check for NaN
+#                         endif
                         }
                     } else {
                         ///In this case we've XY, RGB or RGBA input and outputs
@@ -893,7 +898,6 @@ Image::convertToFormat(const RectI & renderWindow,
                        Image* dstImg) const
 {
     // OpenGL textures are always RGBA anyway
-    assert(getStorageMode() != eStorageModeGLTex);
     convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, false, copyBitmap, requiresUnpremult, dstImg);
 } // convertToFormat
 
@@ -906,7 +910,6 @@ Image::convertToFormatAlpha0(const RectI & renderWindow,
                              bool requiresUnpremult,
                              Image* dstImg) const
 {
-    assert(getStorageMode() != eStorageModeGLTex);
     convertToFormatCommon(renderWindow, srcColorSpace, dstColorSpace, channelForAlpha, true, copyBitmap, requiresUnpremult, dstImg);
 }
 

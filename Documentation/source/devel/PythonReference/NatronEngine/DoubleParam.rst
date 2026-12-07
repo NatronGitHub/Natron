@@ -185,7 +185,13 @@ value will be interpolated using the *interpolation* chosen by the user for the 
     :param dimension: :class:`int`
 
 
-Returns the value of this parameter at the given *dimension* at the given *time*.
+Removes the animation and the expression of the given *dimension* of this parameter, and sets
+its value to the default value.
+
+A *dimension* that the parameter doesn't have is ignored.
+
+.. versionchanged:: 2.6
+   A *dimension* out of range is ignored (it could crash Natron).
 
 
 
@@ -222,6 +228,11 @@ then this function will automatically add a keyframe at the timeline's current t
     :param dimension: :class:`int`
 
 Set the default *value* for this parameter at the given *dimension*.
+
+A *dimension* that the parameter doesn't have is ignored.
+
+.. versionchanged:: 2.6
+   A *dimension* out of range is ignored (it could crash Natron).
 
 
 

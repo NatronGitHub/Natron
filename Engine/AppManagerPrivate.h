@@ -49,14 +49,6 @@
 #include <QTemporaryDir>
 
 
-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-#include "Engine/OSGLContext_wayland.h"
-#include "Engine/OSGLContext_x11.h"
-#elif defined(Q_OS_WIN32)
-#include "Engine/OSGLContext_win.h"
-#elif defined(Q_OS_DARWIN)
-#include "Engine/OSGLContext_mac.h"
-#endif
 
 #include "Engine/AppManager.h"
 #include "Engine/Cache.h"
@@ -106,10 +98,15 @@ public:
     ImageCachePtr _nodeCache; //< Images cache
     ImageCachePtr _diskCache; //< Images disk cache (used by DiskCache nodes)
     FrameEntryCachePtr _viewerCache; //< Viewer textures cache
-    mutable QMutex retiredCacheIDsMutex;
-    std::set<std::string> retiredCacheIDs; // protected by retiredCacheIDsMutex, see AppManager::retireCacheID()
+    // The cache IDs of the live nodes of all the projects, and those of the destroyed nodes that no node may get,
+    // protected by cacheIDsMutex (see AppManager::reserveCacheID())
+    QMutex cacheIDsMutex;
+    std::set<std::string> liveCacheIDs;
+    std::set<std::string> retiredCacheIDs;
     mutable QMutex diskCachesLocationMutex;
     QString diskCachesLocation;
+    // --cache-dir (#2276): set before the first refreshDiskCacheLocation()
+    QString cacheDirOption;
     // The file that tells the other Natron processes that this one uses the disk caches in diskCachesLocation
     // (see AppManager::isDiskCacheUsedByAnotherProcess()), protected by diskCachesLocationMutex
     std::unique_ptr<QFile> diskCachesInstanceFile;
@@ -128,9 +125,11 @@ public:
     //if this app is background, see the ProcessInputChannel def
     bool _loaded; //< true when the first instance is completely loaded.
     bool dialogsDisabled; //< --no-dialogs was given
+    std::optional<MissingPluginsActionEnum> missingPluginsAction; //< --missing-plugins
     std::atomic<bool> quitRequested; //< natron.quit() was called
     std::atomic<int> requestedExitCode; //< the exit code given to natron.quit()
     std::atomic<bool> backgroundRenderFailed; //< a render failed in background mode
+    bool interpreterScriptFailed; //< the script of the -t option is missing or raised an exception
     std::atomic<int> nestedEventLoops; //< see AppManager::NestedEventLoopRAII
     bool pythonInterpreterRunning; //< Py_Main() of the -t option is running
     QString _binaryPath; //< the path to the application's binary
@@ -192,6 +191,13 @@ public:
     // Copy of the setting knob for faster access from OfxImage constructor
     bool pluginsUseInputImageCopyToRender;
 
+    // The directories added by natron.appendToNatronPath() (e.g. in init.py): searched for PyPlugs in this session
+    // only, after the "PyPlugs search path" of the preferences (#1271)
+    QStringList sessionPyPlugsPaths;
+    QStringList pyPlugsPathsAddedAfterStartup; // those of sessionPyPlugsPaths that the next start won't have
+    bool pyPlugsSearched = false; // loadPythonGroups() has collected the PyPlugs (guarded by sessionPyPlugsPathsMutex)
+    mutable QMutex sessionPyPlugsPathsMutex;
+
     // True if we can use OpenGL
     struct OpenGLRequirementsData
     {
@@ -210,19 +216,10 @@ public:
     bool hasInitializedOpenGLFunctions;
     mutable QMutex openGLFunctionsMutex;
 
-    bool onWayland;
-
-#ifdef Q_OS_WIN32
-    std::unique_ptr<OSGLContext_wgl_data> wglInfo;
-#endif
-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-    std::unique_ptr<OSGLContext_egl_data> eglInfo;
-
-    std::unique_ptr<OSGLContext_glx_data> glxInfo;
-#endif
+    AppManager::OpenGLFunctionLoader openGLFunctionLoader;
+    AppManager::OpenGLContextSaver openGLContextSaver;
 
     std::unique_ptr<GPUContextPool> renderingContextPool;
-    std::list<OpenGLRendererInfo> openGLRenderers;
     std::unique_ptr<QCoreApplication> _qApp;
 
 public:
@@ -253,12 +250,11 @@ public:
 
     void declareSettingsToPython();
 
-    void initGl(bool checkRenderingReq);
+    /// loads glad from the current context (the viewer's OpenGL), and checks the viewer's requirements
+    void initGl();
 
-    void initGLAPISpecific();
-
-    // If the Wayland/EGL off-screen context failed, switch to X11/GLX. Returns false if not possible.
-    bool fallBackToGLX(const char* reason);
+    /// lists the OpenGL renderers and checks the rendering requirements (once, at startup, before the plug-in scan)
+    void probeOpenGLRendering();
 
     void tearDownGL();
 

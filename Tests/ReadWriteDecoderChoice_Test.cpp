@@ -20,7 +20,8 @@
 // the openfx-io plug-ins and PNG files (ReadPNG and WritePNG, or ReadOIIO and WriteOIIO): a choice that
 // isn't the default plug-in of the file extension is kept when the project is saved and loaded (#1783). The
 // parameters of a Read node set before its first file name are kept when that file creates its decoder (#1784). A Python
-// project loads when its ReadOIIO node has a layer that its file does not have (#2099).
+// project loads when its ReadOIIO node has a layer that its file does not have (#2099), and keeps the defaults that
+// the decoder or the encoder set for its file (#2010).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,6 +32,7 @@
 #include "Global/Macros.h"
 
 #include <string>
+#include <vector>
 
 #include <QtCore/QFile>
 #include <QtCore/QTemporaryDir>
@@ -51,11 +53,17 @@
 #include "Engine/ReadNode.h"
 #include "Engine/WriteNode.h"
 
+#include "OfxTestPlugin.h"
 #include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
 namespace {
+// a movie of 10 frames at 30 fps, 16x16, opaque (Tests/data), made by (one command line)
+//   ffmpeg -f lavfi -i "color=c=0x808080:s=16x16:r=30" -frames:v 10 -c:v mpeg4 -q:v 2 -pix_fmt yuv420p
+//          -map_metadata -1 -fflags +bitexact -flags:v +bitexact ReadFrameRate-30fps-10frames.mp4
+const char kMovie[] = "ReadFrameRate-30fps-10frames.mp4";
+
 // a 1x1 RGBA PNG image
 const char kPNG[] =
     "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00"
@@ -152,6 +160,30 @@ nonDefaultPluginForPNG(bool reader)
 
     return std::string();
 }
+
+// The directory of the committed test files (Tests/data), or an empty string if it isn't there
+QString
+dataDir()
+{
+#ifdef NATRON_TESTS_DATA_DIR
+    const QString d = QString::fromUtf8(NATRON_TESTS_DATA_DIR) + QLatin1Char('/');
+    if ( QFile::exists( d + QString::fromUtf8(kMovie) ) ) {
+        return d;
+    }
+#endif
+
+    return QString();
+}
+
+// The project formats, the Python one last
+const struct
+{
+    ProjectFileFormatEnum format;
+    const char* name;
+} kFormats[] = {
+    { eProjectFileFormatText, "ReadParameters.ntp" },
+    { eProjectFileFormatPython, "ReadParameters.py" },
+};
 } // anonymous namespace
 
 // A decoder or encoder chosen in the menu that isn't the default one of the file extension is the one
@@ -332,10 +364,10 @@ TEST(ReadWriteDecoderChoice, ReadGuessesFromItsFirstFile)
 }
 
 // A Python project whose ReadOIIO node has an output layer that its file doesn't have (an RGBA file saved
-// with "Color.RGB", as in the TestImageTGA project of Natron-Tests) loads, with the layer of the file: once the
-// script has run, ReadOIIO reads its file and sets its layer under a lock that its getClipComponents takes, and
-// the change was evaluated at once, inside the action: the clip preferences of the WriteOIIO node below asked for the
-// components of the Read node, which deadlocked (#2099).
+// with "Color.RGB", as in the TestImageTGA project of Natron-Tests) loads: once the script has run, ReadOIIO reads
+// its file and sets its layer under a lock that its getClipComponents takes, and the change was evaluated at once,
+// inside the action: the clip preferences of the WriteOIIO node below asked for the components of the Read node,
+// which deadlocked (#2099). It keeps the saved layer, as an .ntp does (#2010).
 TEST(ReadWriteDecoderChoice, PythonProjectWithALayerNotInTheFileLoads)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
@@ -390,5 +422,445 @@ TEST(ReadWriteDecoderChoice, PythonProjectWithALayerNotInTheFileLoads)
     }
     read = project->getNodeByName(readName);
     EXPECT_EQ( PLUGINID_OFX_READOIIO, embeddedPluginID(read) );
-    EXPECT_EQ( "Color.RGBA", pluginIDKnobValue(read, "outputLayerChoice") );
+    EXPECT_EQ( "Color.RGB", pluginIDKnobValue(read, "outputLayerChoice") );
+}
+
+// The defaults that a decoder sets from its file when the user picks it (GenericReader: First Frame, Last Frame
+// and Starting Time; the OCIO input colorspace), set here as it sets them: an .ntp restores them, and a Python
+// project gave the decoder's own defaults back (#2010).
+TEST(ReadWriteDecoderChoice, DecoderDefaultsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* name;
+    } formats[] = {
+        { eProjectFileFormatText, "DecoderDefaults.ntp" },
+        { eProjectFileFormatPython, "DecoderDefaults.py" },
+    };
+    const char* const frameNames[] = { "firstFrame", "lastFrame", "startingTime" };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr read = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + "input.png" );
+        ASSERT_TRUE(read);
+        int frameDefaults[3];
+        for (int i = 0; i < 3; ++i) {
+            KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( read->getKnobByName(frameNames[i]) );
+            ASSERT_TRUE(knob) << frameNames[i];
+            frameDefaults[i] = knob->getDefaultValue(0) + 7;
+            knob->setDefaultValueWithoutApplying(frameDefaults[i], 0);
+        }
+        KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        ASSERT_TRUE(colorspace);
+        const std::string colorspaceDefault = colorspace->getDefaultValue(0) + "_default";
+        colorspace->setDefaultValueWithoutApplying(colorspaceDefault, 0);
+        colorspace.reset();
+        const std::string readName = read->getScriptName();
+        read.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        read = project->getNodeByName(readName);
+        ASSERT_TRUE(read);
+        for (int i = 0; i < 3; ++i) {
+            KnobIntPtr knob = std::dynamic_pointer_cast<KnobInt>( read->getKnobByName(frameNames[i]) );
+            ASSERT_TRUE(knob) << frameNames[i];
+            EXPECT_EQ( frameDefaults[i], knob->getDefaultValue(0) ) << frameNames[i];
+        }
+        colorspace = std::dynamic_pointer_cast<KnobString>( read->getKnobByName(kNatronReadNodeOCIOParamInputSpace) );
+        ASSERT_TRUE(colorspace);
+        EXPECT_EQ( colorspaceDefault, colorspace->getDefaultValue(0) );
+    }
+}
+
+// The defaults that an encoder sets for its file (WriteFFmpeg: quality, GOP size; WriteOIIO: quality), set here
+// as it sets them: an .ntp restores them, and a Python project gave the encoder's own defaults back (#2010).
+TEST(ReadWriteDecoderChoice, EncoderDefaultsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* name;
+    } formats[] = {
+        { eProjectFileFormatText, "EncoderDefaults.ntp" },
+        { eProjectFileFormatPython, "EncoderDefaults.py" },
+    };
+    for (const auto& f : formats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr write = createIONode( PLUGINID_NATRON_WRITE, dir.toStdString() + "output.jpg" );
+        ASSERT_TRUE(write);
+        KnobChoicePtr encoderMenu = std::dynamic_pointer_cast<KnobChoice>( write->getKnobByName(kNatronWriteNodeParamEncodingPluginChoice) );
+        ASSERT_TRUE(encoderMenu);
+        encoderMenu->setValueFromID(PLUGINID_OFX_WRITEOIIO, 0);
+        encoderMenu.reset();
+        ASSERT_EQ( PLUGINID_OFX_WRITEOIIO, embeddedPluginID(write) );
+        KnobIntPtr quality = std::dynamic_pointer_cast<KnobInt>( write->getKnobByName("quality") );
+        ASSERT_TRUE(quality);
+        const int qualityDefault = quality->getDefaultValue(0) - 7;
+        quality->setDefaultValueWithoutApplying(qualityDefault, 0);
+        quality.reset();
+        const std::string writeName = write->getScriptName();
+        write.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        write = project->getNodeByName(writeName);
+        ASSERT_TRUE(write);
+        quality = std::dynamic_pointer_cast<KnobInt>( write->getKnobByName("quality") );
+        ASSERT_TRUE(quality);
+        EXPECT_EQ( qualityDefault, quality->getDefaultValue(0) );
+    }
+}
+
+// The parameters of a Read node and its decoder, in a saved project: a Python project's Read reads its file again
+// once the script has run, and its decoder set its parameters for the file, where the .ntp loader restores the saved
+// ones after the decoder is created (#2010, #2006): a frame rate and a premultiplication that are not the file's, a
+// label with a font. The Python project gives the values that the .ntp gives. The enabled state that an older Natron
+// saved (Time Offset, Proxy Scale of a still image) is not kept: it is the one that the decoder sets (#2408).
+TEST(ReadWriteDecoderChoice, ReadParametersAreKeptAfterTheFileIsRead)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
+        return;
+    }
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
+    // the values that the .ntp gives (the first format)
+    std::string ntpPremult, ntpLabel;
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr still = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + "input.png" );
+        NodePtr movie = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + kMovie );
+        ASSERT_TRUE(still && movie);
+        ASSERT_EQ( PLUGINID_OFX_READFFMPEG, embeddedPluginID(movie) );
+        for (const char* name : { "timeOffset", "customProxyScale" }) {
+            KnobIPtr knob = still->getKnobByName(name);
+            ASSERT_TRUE(knob) << name;
+            ASSERT_FALSE( knob->isEnabled(0) ) << name; // for a still image
+            knob->setEnabled(0, true);
+        }
+        KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( movie->getKnobByName("frameRate") );
+        KnobChoicePtr premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("outputPremult") );
+        KnobStringPtr label = std::dynamic_pointer_cast<KnobString>( movie->getKnobByName(kUserLabelKnobName) );
+        ASSERT_TRUE(frameRate && premult && label);
+        ASSERT_EQ( 30., frameRate->getValue() );
+        const int filePremult = premult->getValue();
+        ASSERT_GT(premult->getNumEntries(), 1);
+        frameRate->setValue(25.);
+        premult->setValue( (filePremult == 0) ? 1 : 0 );
+        label->setValue("<font color=\"#ff0000\">my read</font>");
+        frameRate.reset();
+        premult.reset();
+        label.reset();
+        const std::string stillName = still->getScriptName();
+        const std::string movieName = movie->getScriptName();
+        still.reset();
+        movie.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        still = project->getNodeByName(stillName);
+        movie = project->getNodeByName(movieName);
+        ASSERT_TRUE(still && movie);
+        for (const char* name : { "timeOffset", "customProxyScale" }) {
+            KnobIPtr knob = still->getKnobByName(name);
+            ASSERT_TRUE(knob) << name;
+            EXPECT_FALSE( knob->isEnabled(0) ) << name; // for a still image, as the decoder sets it
+        }
+        frameRate = std::dynamic_pointer_cast<KnobDouble>( movie->getKnobByName("frameRate") );
+        premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("outputPremult") );
+        label = std::dynamic_pointer_cast<KnobString>( movie->getKnobByName(kUserLabelKnobName) );
+        ASSERT_TRUE(frameRate && premult && label);
+        EXPECT_EQ( 25., frameRate->getValue() );
+        EXPECT_NE( std::string::npos, label->getValue().find("my read") );
+        if (f.format == eProjectFileFormatText) {
+            ntpPremult = premult->getActiveEntry().id;
+            ntpLabel = label->getValue();
+        } else {
+            EXPECT_EQ( ntpPremult, premult->getActiveEntry().id );
+            EXPECT_EQ( ntpLabel, label->getValue() );
+        }
+    }
+}
+
+// A Python project written by hand, as the Python project documentation shows (App.createReader(), and a few
+// parameters): the decoders read their files once the script has run, and the Reads get the frame range, the frame
+// rate and the premultiplication of their files, as a Read created by the user. They had those of no file, and the
+// sequence of frames 5 to 7 rendered nothing ("Cannot load frame"): it read frame 0 (#2010). A parameter whose
+// value the script sets keeps the default that the file gives (First Frame 6, default 5, not the default of no
+// file), and the colorspace menu shows the colorspace that the script set (not the file's).
+TEST(ReadWriteDecoderChoice, HandWrittenPythonProjectReadsItsFiles)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
+        return;
+    }
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    for (int frame = 5; frame <= 7; ++frame) {
+        ASSERT_TRUE( writePNG( dir + QString::fromUtf8("seq.%1.png").arg(frame, 4, 10, QLatin1Char('0')) ) );
+    }
+    ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
+    // The colorspace that the script sets: one of the OCIO config's that is neither the movie's nor the Read's default,
+    // XYZ if the config has it (blender); the package builds run the tests with nuke-default, which has none (#2427).
+    std::string colorspaceName, colorspaceEntry;
+    {
+        project->resetProject();
+        NodePtr probe = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + kMovie );
+        ASSERT_TRUE(probe);
+        KnobChoicePtr menu = std::dynamic_pointer_cast<KnobChoice>( probe->getKnobByName("ocioInputSpaceIndex") );
+        KnobStringPtr movieColorspace = std::dynamic_pointer_cast<KnobString>( probe->getKnobByName("ocioInputSpace") );
+        ASSERT_TRUE(menu && movieColorspace);
+        const std::vector<ChoiceOption> entries = menu->getEntries_mt_safe();
+        const int movieIndex = menu->getValue();
+        const int defaultIndex = menu->getDefaultValue(0);
+        for (int i = 0; i < static_cast<int>( entries.size() ); ++i) {
+            // the id is "family/name" if the colorspace has a family: skip the ids where the name can't be told
+            // from the family (more than one '/')
+            const std::string& id = entries[i].id;
+            const std::size_t slash = id.find('/');
+            if ( (i == movieIndex) || (i == defaultIndex) || ( (slash != std::string::npos) && (id.find('/', slash + 1) != std::string::npos) ) ) {
+                continue;
+            }
+            const std::string csname = (slash == std::string::npos) ? id : id.substr(slash + 1);
+            if ( colorspaceEntry.empty() || (csname == "XYZ") ) {
+                colorspaceName = csname;
+                colorspaceEntry = id;
+            }
+        }
+        ASSERT_FALSE( colorspaceEntry.empty() ) << "the OCIO config has no colorspace that the test can set";
+        ASSERT_NE( movieColorspace->getValue(), colorspaceName );
+    }
+    const QString name = QString::fromUtf8("HandWritten.py");
+    const std::string script =
+        "# -*- coding: utf-8 -*-\n"
+        "# Natron Project\n"
+        "\n"
+        "def createProject(app):\n"
+        "    sequence = app.createReader(\"" + dir.toStdString() + "seq.####.png\")\n"
+        "    sequence.setScriptName(\"Sequence\")\n"
+        "    later = app.createReader(\"" + dir.toStdString() + "seq.####.png\")\n"
+        "    later.setScriptName(\"Later\")\n"
+        "    later.getParam(\"firstFrame\").setValue(6)\n"
+        "    movie = app.createReader(\"" + dir.toStdString() + kMovie + "\")\n"
+        "    movie.setScriptName(\"Movie\")\n"
+        "    movie.getParam(\"ocioInputSpace\").setValue(\"" + colorspaceName + "\")\n"
+        "\n"
+        "if __name__ == \"__main__\":\n"
+        "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + name, QByteArray::fromStdString(script) ) );
+
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr sequence = project->getNodeByName("Sequence");
+    NodePtr later = project->getNodeByName("Later");
+    NodePtr movie = project->getNodeByName("Movie");
+    ASSERT_TRUE(sequence && later && movie);
+    // the values and the defaults
+    const struct
+    {
+        NodePtr node;
+        int first, last, firstDefault, lastDefault;
+    } ranges[] = {
+        { sequence, 5, 7, 5, 7 },
+        { later, 6, 7, 5, 7 },
+        { movie, 1, 10, 1, 10 },
+    };
+    for (const auto& r : ranges) {
+        SCOPED_TRACE( r.node->getScriptName() );
+        KnobIntPtr first = std::dynamic_pointer_cast<KnobInt>( r.node->getKnobByName("firstFrame") );
+        KnobIntPtr last = std::dynamic_pointer_cast<KnobInt>( r.node->getKnobByName("lastFrame") );
+        ASSERT_TRUE(first && last);
+        EXPECT_EQ( r.first, first->getValue() );
+        EXPECT_EQ( r.last, last->getValue() );
+        EXPECT_EQ( r.firstDefault, first->getDefaultValue(0) );
+        EXPECT_EQ( r.lastDefault, last->getDefaultValue(0) );
+    }
+    KnobChoicePtr colorspaceMenu = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("ocioInputSpaceIndex") );
+    KnobStringPtr colorspace = std::dynamic_pointer_cast<KnobString>( movie->getKnobByName("ocioInputSpace") );
+    ASSERT_TRUE(colorspaceMenu && colorspace);
+    EXPECT_EQ( colorspaceName, colorspace->getValue() );
+    EXPECT_EQ( colorspaceEntry, colorspaceMenu->getActiveEntry().id );
+    KnobDoublePtr frameRate = std::dynamic_pointer_cast<KnobDouble>( movie->getKnobByName("frameRate") );
+    KnobChoicePtr premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("outputPremult") );
+    ASSERT_TRUE(frameRate && premult);
+    EXPECT_EQ( 30., frameRate->getValue() );
+    EXPECT_EQ( "opaque", premult->getActiveEntry().id );
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(sequence, 6.) );
+}
+
+// The Python project loader takes a Read whose script sets the decoder's ParamExistingInstance (GenericReader,
+// openfx-io: whether the decoder made its guesses from its file, which an .ntp saves and a saved Python project always
+// writes) for a Read of a saved project, whose decoder doesn't guess again (AppInstance::runPythonProjectScript()). The
+// marker must stay a persistent boolean of the decoders, or saved projects silently load as projects written by hand.
+TEST(ReadWriteDecoderChoice, DecodersHaveTheGuessMarker)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
+        return;
+    }
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( writePNG( dir + QString::fromUtf8("input.png") ) );
+    ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
+    for (const std::string& file : { std::string("input.png"), std::string(kMovie) }) {
+        SCOPED_TRACE(file);
+        NodePtr read = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + file );
+        ASSERT_TRUE(read);
+        ReadNode* isRead = dynamic_cast<ReadNode*>( read->getEffectInstance().get() );
+        ASSERT_TRUE(isRead);
+        NodePtr decoder = isRead->getEmbeddedReader();
+        ASSERT_TRUE(decoder);
+        KnobBoolPtr marker = std::dynamic_pointer_cast<KnobBool>( decoder->getKnobByName("ParamExistingInstance") );
+        ASSERT_TRUE(marker) << decoder->getPluginID();
+        EXPECT_TRUE( marker->getIsPersistent() ) << decoder->getPluginID();
+        EXPECT_TRUE( marker->getValue() ) << decoder->getPluginID(); // a Read given its file guessed
+    }
+}
+
+// A saved project whose decoder never made its guesses from its file (ParamExistingInstance false, e.g. the Read of an
+// older project): the decoder must not guess at load, as it doesn't when an .ntp loads, and keeps the saved
+// premultiplication of the file (a guess sets it from the file, opaque) (#2010)
+TEST(ReadWriteDecoderChoice, SavedReadThatNeverGuessedDoesNotGuess)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READFFMPEG }, "openfx-io") ) {
+        return;
+    }
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( QFile::copy( dataDir() + QString::fromUtf8(kMovie), dir + QString::fromUtf8(kMovie) ) );
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.name);
+        project->resetProject();
+        NodePtr movie = createIONode( PLUGINID_NATRON_READ, dir.toStdString() + kMovie );
+        ASSERT_TRUE(movie);
+        KnobBoolPtr marker = std::dynamic_pointer_cast<KnobBool>( movie->getKnobByName("ParamExistingInstance") );
+        KnobChoicePtr premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("filePremult") );
+        ASSERT_TRUE(marker && premult);
+        ASSERT_EQ( "opaque", premult->getActiveEntry().id ); // guessed from the file
+        // as if it had never guessed: the default marker, and a premultiplication that is not the file's
+        marker->setValue(false);
+        premult->setValue( (premult->getValue() == 0) ? 1 : 0 );
+        const std::string savedPremult = premult->getActiveEntry().id;
+        ASSERT_NE( "opaque", savedPremult );
+        marker.reset();
+        premult.reset();
+        const std::string name = movie->getScriptName();
+        movie.reset();
+
+        QString savedPath;
+        ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8(f.name), &savedPath, f.format ) );
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(f.name) ) );
+        movie = project->getNodeByName(name);
+        ASSERT_TRUE(movie);
+        marker = std::dynamic_pointer_cast<KnobBool>( movie->getKnobByName("ParamExistingInstance") );
+        premult = std::dynamic_pointer_cast<KnobChoice>( movie->getKnobByName("filePremult") );
+        ASSERT_TRUE(marker && premult);
+        EXPECT_FALSE( marker->getValue() );
+        EXPECT_EQ( savedPremult, premult->getActiveEntry().id );
+    }
+}
+
+// A Python project written by hand that creates a Read with App.createNode(), then sets its file: the Read handles no
+// change while the script runs, so it had only the placeholder decoder of a Read without a file once the script had
+// run, which read nothing (frames 0 to 0, no decoder ID). It gets the decoder of its file, as when the user sets it.
+TEST(ReadWriteDecoderChoice, HandWrittenReadWhoseFileIsSetLaterGetsItsDecoder)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO }, "openfx-io") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    for (int frame = 5; frame <= 7; ++frame) {
+        ASSERT_TRUE( writePNG( dir + QString::fromUtf8("seq.%1.png").arg(frame, 4, 10, QLatin1Char('0')) ) );
+    }
+    const QString name = QString::fromUtf8("FileSetLater.py");
+    const std::string script =
+        "# -*- coding: utf-8 -*-\n"
+        "# Natron Project\n"
+        "\n"
+        "def createProject(app):\n"
+        "    read = app.createNode(\"" + std::string(PLUGINID_NATRON_READ) + "\")\n"
+        "    read.setScriptName(\"Sequence\")\n"
+        "    read.getParam(\"filename\").setValue(\"" + dir.toStdString() + "seq.####.png\")\n"
+        "\n"
+        "if __name__ == \"__main__\":\n"
+        "    createProject(app)\n";
+    ASSERT_TRUE( NatronTest::writeFile( dir + name, QByteArray::fromStdString(script) ) );
+
+    project->resetProject();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr sequence = project->getNodeByName("Sequence");
+    ASSERT_TRUE(sequence);
+    ReadNode* isRead = dynamic_cast<ReadNode*>( sequence->getEffectInstance().get() );
+    ASSERT_TRUE(isRead);
+    EXPECT_FALSE( isRead->hasPlaceholderReader() );
+    EXPECT_NE( std::string(), pluginIDKnobValue(sequence, kNatronReadNodeParamDecodingPluginID) );
+    KnobIntPtr first = std::dynamic_pointer_cast<KnobInt>( sequence->getKnobByName("firstFrame") );
+    KnobIntPtr last = std::dynamic_pointer_cast<KnobInt>( sequence->getKnobByName("lastFrame") );
+    ASSERT_TRUE(first && last);
+    EXPECT_EQ( 5, first->getValue() );
+    EXPECT_EQ( 7, last->getValue() );
+    EXPECT_TRUE( NatronTestPlugin::renderFrame(sequence, 6.) );
 }

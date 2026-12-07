@@ -18,7 +18,9 @@
 
 // The render args of a frame (ParallelRenderArgs), which the effects of a render keep on the thread-local storage
 // while it lasts (#1846): renderRoI() called without them sets up its own, and must remove them when it returns, and a
-// DiskCache node asks its input for its frame range with the hash of the input in the render.
+// DiskCache node asks its input for its frame range with the hash of the input in the render. A setter whose tree is set
+// up when it is used (ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed, #1845) gives the same render args as one that sets
+// them up at once.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -31,17 +33,20 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
+#include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
+#include "Engine/RotoContext.h"
 #include "Engine/TimeLine.h"
 
 #include "OfxTestPlugin.h"
@@ -54,6 +59,34 @@ bool
 canRunTest()
 {
     return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator });
+}
+
+// The render args of a setter of a render at time on the tree of root, set up at once or when used
+std::unique_ptr<ParallelRenderArgsSetter>
+makeRenderArgs(const NodePtr& root,
+               double time,
+               ParallelRenderArgsSetter::TreeSetupEnum treeSetup)
+{
+    return std::make_unique<ParallelRenderArgsSetter>( time, ViewIdx(0),
+                                                       true, // isRenderUserInteraction
+                                                       false, // isSequential
+                                                       AbortableRenderInfo::create(false, 0),
+                                                       root, // tree root
+                                                       0, // texture index
+                                                       root->getApp()->getTimeLine().get(),
+                                                       NodePtr(), // rotoPaint node
+                                                       false, // isAnalysis
+                                                       false, // isDraft
+                                                       RenderStatsPtr(),
+                                                       FrameOrderRenderPtr(),
+                                                       false, // isFrameRender
+                                                       treeSetup );
+}
+
+ParallelRenderArgsPtr
+renderArgs(const NodePtr& node)
+{
+    return node->getEffectInstance()->getParallelRenderArgsTLS();
 }
 
 // renderRoI() on the effect of node, without any render args on this thread (no ParallelRenderArgsSetter, no request
@@ -159,4 +192,132 @@ TEST(RenderSetup, DiskCacheInputFrameRangeUsesTheRenderHash)
     diskCacheEffect->getFrameRange_public(diskCacheEffect->getRenderHash(), &first, &last, true /*bypasscache*/);
     EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.getTimeDomain") - timeDomainsBefore )
         << "the frame range of the input was computed again, for its hash outside the render";
+}
+
+// A setter whose tree is set up when used gives render args to its root only, and to the rest of the tree, the same
+// as a setter that sets them up at once, when the thread first uses the thread-local storage of another effect.
+TEST(RenderSetup, TreeSetUpWhenUsedGivesTheSameRenderArgs)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ProjectResetScope projectReset;
+    NatronTest::NodeScope scope;
+    const NodePtr generator = scope.create(kNatronTestPluginGenerator);
+    const NodePtr dot1 = scope.create(PLUGINID_NATRON_DOT);
+    const NodePtr dot2 = scope.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(generator && dot1 && dot2);
+    ASSERT_TRUE( Project::connectNodes(0, generator, dot1) );
+    ASSERT_TRUE( Project::connectNodes(0, dot1, dot2) );
+    const std::vector<NodePtr> tree = { dot2, dot1, generator };
+
+    std::vector<ParallelRenderArgsPtr> atOnce;
+    {
+        const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+        std::unique_ptr<ParallelRenderArgsSetter> setter = makeRenderArgs(dot2, 3., ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupNow);
+        EXPECT_EQ( 3ULL, ParallelRenderArgsSetter::getNodesSetUpCount() - before );
+        for (const NodePtr& node : tree) {
+            atOnce.push_back( renderArgs(node) );
+            ASSERT_TRUE( bool( atOnce.back() ) );
+        }
+    }
+    {
+        const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+        std::unique_ptr<ParallelRenderArgsSetter> setter = makeRenderArgs(dot2, 3., ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed);
+        EXPECT_EQ( 1ULL, ParallelRenderArgsSetter::getNodesSetUpCount() - before ) << "only the root";
+        const ParallelRenderArgsPtr rootArgs = renderArgs(dot2);
+        ASSERT_TRUE( bool(rootArgs) );
+        EXPECT_EQ( 1ULL, ParallelRenderArgsSetter::getNodesSetUpCount() - before ) << "the root's own render args";
+        // the OpenGL lease of the frame, known with the tree: the root gets it when the tree is set up, before
+        // anything reads it (getThreadLocalOpenGLFrameLease(), a render)
+        EXPECT_FALSE(rootArgs->openGLLease);
+        // the first use of another effect sets up the tree
+        ASSERT_TRUE( bool( renderArgs(dot1) ) );
+        EXPECT_EQ( 3ULL, ParallelRenderArgsSetter::getNodesSetUpCount() - before );
+        EXPECT_EQ( rootArgs, renderArgs(dot2) ) << "the root's render args were completed, not replaced";
+        for (std::size_t i = 0; i < tree.size(); ++i) {
+            const ParallelRenderArgsPtr args = renderArgs(tree[i]);
+            ASSERT_TRUE( bool(args) ) << tree[i]->getScriptName_mt_safe();
+            EXPECT_EQ(atOnce[i]->time, args->time);
+            EXPECT_EQ(atOnce[i]->view, args->view);
+            EXPECT_EQ(atOnce[i]->nodeHash, args->nodeHash);
+            EXPECT_EQ(atOnce[i]->visitsCount, args->visitsCount);
+            EXPECT_EQ(atOnce[i]->treeRoot, args->treeRoot);
+            EXPECT_EQ( bool(atOnce[i]->isRenderResponseToUserInteraction), bool(args->isRenderResponseToUserInteraction) );
+            EXPECT_EQ( bool(atOnce[i]->isSequentialRender), bool(args->isSequentialRender) );
+            EXPECT_EQ(atOnce[i]->currentThreadSafety, args->currentThreadSafety);
+            EXPECT_EQ( bool(atOnce[i]->tilesSupported), bool(args->tilesSupported) );
+            // a lease of the frame's OpenGL context (each setter has its own), and the OpenGL state upstream
+            EXPECT_EQ( bool(atOnce[i]->openGLLease), bool(args->openGLLease) );
+            EXPECT_EQ(atOnce[i]->upstreamNeedsOpenGL, args->upstreamNeedsOpenGL);
+        }
+    }
+    for (const NodePtr& node : tree) {
+        EXPECT_FALSE( bool( renderArgs(node) ) ) << "the render args of " << node->getScriptName_mt_safe() << " stayed";
+    }
+}
+
+// A setter created while the tree of another one is not set up yet sets up that tree first, so that the render args
+// of every node are removed in the order they were set: those of the newer setter first.
+TEST(RenderSetup, SetterAfterAPendingOneStacksAboveIt)
+{
+    if ( !canRunTest() ) {
+        return;
+    }
+    NatronTest::ProjectResetScope projectReset;
+    NatronTest::NodeScope scope;
+    const NodePtr generator = scope.create(kNatronTestPluginGenerator);
+    const NodePtr dot = scope.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE(generator && dot);
+    ASSERT_TRUE( Project::connectNodes(0, generator, dot) );
+    {
+        std::unique_ptr<ParallelRenderArgsSetter> pending = makeRenderArgs(dot, 3., ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed);
+        {
+            // the render of the generator during an action of the dot
+            std::unique_ptr<ParallelRenderArgsSetter> inner = makeRenderArgs(generator, 7., ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupNow);
+            ASSERT_TRUE( bool( renderArgs(generator) ) );
+            EXPECT_EQ( 7., renderArgs(generator)->time );
+            EXPECT_EQ( 3., renderArgs(dot)->time );
+        }
+        ASSERT_TRUE( bool( renderArgs(generator) ) ) << "the tree of the pending setter was not set up";
+        EXPECT_EQ( 3., renderArgs(generator)->time );
+        EXPECT_EQ( 3., renderArgs(dot)->time );
+    }
+    EXPECT_FALSE( bool( renderArgs(generator) ) );
+    EXPECT_FALSE( bool( renderArgs(dot) ) );
+}
+
+// A RotoPaint root gives render args to its internal nodes with its own: a setter whose tree is set up when used
+// sets up its tree at once, so that the internal nodes also get the OpenGL context of the frame (#1845, #1984).
+TEST(RenderSetup, RotoPaintRootSetsUpItsTreeAtOnce)
+{
+    if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::ProjectResetScope projectReset;
+    NatronTest::NodeScope scope;
+    const NodePtr generator = scope.create(kNatronTestPluginGenerator);
+    const NodePtr rotoPaint = scope.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE(generator && rotoPaint);
+    ASSERT_TRUE( Project::connectNodes(0, generator, rotoPaint) );
+    RotoContextPtr roto = rotoPaint->getRotoContext();
+    ASSERT_TRUE( bool(roto) );
+    // a shape, which gets its internal nodes (its effect and merge nodes)
+    BezierPtr shape = roto->makeBezier(2., 2., "Bezier", 1., false);
+    ASSERT_TRUE( bool(shape) );
+    shape->addControlPoint(10., 2., 1.);
+    shape->addControlPoint(10., 10., 1.);
+    shape->setCurveFinished(true);
+    NodesList internalNodes;
+    roto->getRotoPaintTreeNodes(&internalNodes);
+    ASSERT_FALSE( internalNodes.empty() ) << "no internal node to check";
+
+    const unsigned long long before = ParallelRenderArgsSetter::getNodesSetUpCount();
+    std::unique_ptr<ParallelRenderArgsSetter> setter = makeRenderArgs(rotoPaint, 3., ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed);
+    EXPECT_EQ( 2ULL, ParallelRenderArgsSetter::getNodesSetUpCount() - before ) << "the RotoPaint node and the generator";
+    for (const NodePtr& node : internalNodes) {
+        const ParallelRenderArgsPtr args = renderArgs(node);
+        ASSERT_TRUE( bool(args) ) << node->getScriptName_mt_safe();
+        EXPECT_TRUE( bool(args->openGLLease) ) << node->getScriptName_mt_safe() << " has no OpenGL lease";
+    }
 }

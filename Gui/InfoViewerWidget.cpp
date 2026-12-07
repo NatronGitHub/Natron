@@ -157,6 +157,14 @@ InfoViewerWidget::InfoViewerWidget(const QString & description,
         hvl_lastOption->setMinimumWidth(width);
     }
 
+    // stable names (PySide, GUI tests)
+    imageFormat->setObjectName( QString::fromUtf8("infoImageFormat") );
+    resolution->setObjectName( QString::fromUtf8("infoResolution") );
+    coordDispWindow->setObjectName( QString::fromUtf8("infoBoundingBox") );
+    coordMouse->setObjectName( QString::fromUtf8("infoMouse") );
+    rgbaValues->setObjectName( QString::fromUtf8("infoRGBA") );
+    hvl_lastOption->setObjectName( QString::fromUtf8("infoHSVL") );
+
     layout->addWidget(descriptionLabel);
     layout->addWidget(imageFormat);
     layout->addWidget(resolution);

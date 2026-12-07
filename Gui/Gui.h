@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <optional>
+
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
 #include <QtGlobal> // for Q_OS_*
@@ -417,7 +419,9 @@ public:
 
     void checkNumberOfNonFloatingPanes();
 
-    AppInstancePtr openProject(const std::string& filename) WARN_UNUSED_RETURN;
+    // missingPluginsAction: see Project::loadProject()
+    AppInstancePtr openProject(const std::string& filename,
+                               const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt) WARN_UNUSED_RETURN;
 
     bool isGUIFrozen() const;
 
@@ -691,7 +695,8 @@ private:
 
     void setCurrentPanelFocus(PanelWidget* widget);
 
-    AppInstancePtr openProjectInternal(const std::string & absoluteFileName, bool attemptToLoadAutosave) WARN_UNUSED_RETURN;
+    AppInstancePtr openProjectInternal(const std::string & absoluteFileName, bool attemptToLoadAutosave,
+                                       const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt) WARN_UNUSED_RETURN;
 
     void setupUi();
 

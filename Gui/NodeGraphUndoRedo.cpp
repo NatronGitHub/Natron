@@ -74,6 +74,8 @@ MoveMultipleNodesCommand::MoveMultipleNodesCommand(const NodesGuiList & nodes,
     , _dy(dy)
 {
     assert( !nodes.empty() );
+    // the text of Edit > Undo and of App.getUndoHistory() from the push on, not from the first undo
+    setText( tr("Move node(s)") );
 }
 
 void
@@ -84,7 +86,6 @@ MoveMultipleNodesCommand::move(double dx,
         QPointF pos = (*it)->getPos_mt_safe();
         (*it)->setPosition(pos.x() + dx, pos.y() + dy);
     }
-    setText( tr("Move node(s)") );
 }
 
 void
@@ -114,6 +115,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
         _nodes.push_back(*it);
     }
+    setText( tr("Add node(s)") );
 }
 
 AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
@@ -126,6 +128,7 @@ AddMultipleNodesCommand::AddMultipleNodesCommand(NodeGraph* graph,
     , _isUndone(false)
 {
     _nodes.push_back(node);
+    setText( tr("Add node") );
 }
 
 AddMultipleNodesCommand::~AddMultipleNodesCommand()
@@ -138,20 +141,20 @@ AddMultipleNodesCommand::~AddMultipleNodesCommand()
             }
         }
     }
-    setText( tr("Add node") );
 }
 
 void
 AddMultipleNodesCommand::undo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     _isUndone = true;
     std::list<ViewerInstance*> viewersToRefresh;
 
 
     for (std::list<NodeGuiWPtr>::const_iterator it = _nodes.begin(); it != _nodes.end(); ++it) {
         NodeGuiPtr node = it->lock();
-        std::list<ViewerInstance* > viewers;
-        node->getNode()->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
@@ -178,6 +181,8 @@ AddMultipleNodesCommand::undo()
 void
 AddMultipleNodesCommand::redo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     _isUndone = false;
     std::list<ViewerInstance*> viewersToRefresh;
     std::list<NodeGuiPtr> nodes;
@@ -201,8 +206,7 @@ AddMultipleNodesCommand::redo()
     _graph->getGui()->getApp()->triggerAutoSave();
 
     for (std::list<NodeGuiPtr> ::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        std::list<ViewerInstance* > viewers;
-        (*it)->getNode()->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = (*it)->getNode()->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
@@ -272,6 +276,8 @@ RemoveMultipleNodesCommand::~RemoveMultipleNodesCommand()
 void
 RemoveMultipleNodesCommand::undo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::list<ViewerInstance*> viewersToRefresh;
     std::list<SequenceTime> allKeysToAdd;
     std::list<NodeToRemove>::iterator next = _nodes.begin();
@@ -295,8 +301,7 @@ RemoveMultipleNodesCommand::undo()
         if ( node->isSettingsPanelVisible() ) {
             node->getNode()->showKeyframesOnTimeline( next == _nodes.end() );
         }
-        std::list<ViewerInstance* > viewers;
-        node->getNode()->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
@@ -324,6 +329,8 @@ RemoveMultipleNodesCommand::undo()
 void
 RemoveMultipleNodesCommand::redo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     _isRedone = true;
 
     std::list<ViewerInstance*> viewersToRefresh;
@@ -337,8 +344,7 @@ RemoveMultipleNodesCommand::redo()
         NodeGuiPtr node = it->node.lock();
         ///Make a copy before calling deactivate which will modify the list
         NodesWList outputs = node->getNode()->getGuiOutputs();
-        std::list<ViewerInstance* > viewers;
-        node->getNode()->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getNode()->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
             std::list<ViewerInstance*>::iterator foundViewer = std::find(viewersToRefresh.begin(), viewersToRefresh.end(), *it2);
             if ( foundViewer == viewersToRefresh.end() ) {
@@ -623,8 +629,7 @@ InsertNodeCommand::redo()
     newSrcInternal->endInputEdition(false);
     dstInternal->endInputEdition(false);
 
-    std::list<ViewerInstance* > viewers;
-    dstInternal->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = dstInternal->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
         (*it2)->renderCurrentFrame(true);
     }
@@ -1379,6 +1384,8 @@ ExtractNodeUndoRedoCommand::~ExtractNodeUndoRedoCommand()
 void
 ExtractNodeUndoRedoCommand::undo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::set<ViewerInstance* > viewers;
 
     for (std::list<ExtractedTree>::iterator it = _trees.begin(); it != _trees.end(); ++it) {
@@ -1419,8 +1426,7 @@ ExtractNodeUndoRedoCommand::undo()
             node->refreshPosition(curPos.x() - 200, curPos.y(), true);
         }
 
-        std::list<ViewerInstance* > tmp;
-        output->getNode()->hasViewersConnected(&tmp);
+        std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
         for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
@@ -1437,12 +1443,13 @@ ExtractNodeUndoRedoCommand::undo()
 void
 ExtractNodeUndoRedoCommand::redo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::set<ViewerInstance* > viewers;
 
     for (std::list<ExtractedTree>::iterator it = _trees.begin(); it != _trees.end(); ++it) {
-        std::list<ViewerInstance* > tmp;
         NodeGuiPtr output = it->output.node.lock();
-        output->getNode()->hasViewersConnected(&tmp);
+        std::list<ViewerInstance* > tmp = output->getNode()->getConnectedViewers();
 
         for (std::list<ViewerInstance* >::iterator it2 = tmp.begin(); it2 != tmp.end(); ++it2) {
             viewers.insert(*it2);
@@ -1545,6 +1552,8 @@ GroupFromSelectionCommand::~GroupFromSelectionCommand()
 void
 GroupFromSelectionCommand::undo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::list<NodeGuiPtr> nodesToSelect;
 
     for (OutputLinks::iterator it = _outputLinks.begin(); it != _outputLinks.end(); ++it) {
@@ -1575,8 +1584,7 @@ GroupFromSelectionCommand::undo()
         if (node) {
             node->getNode()->activate(NodesList(), true, false);
             nodesToSelect.push_back(node);
-            std::list<ViewerInstance*> connectedViewers;
-            node->getNode()->hasViewersConnected(&connectedViewers);
+            std::list<ViewerInstance*> connectedViewers = node->getNode()->getConnectedViewers();
             viewers.insert( connectedViewers.begin(), connectedViewers.end() );
         }
     }
@@ -1593,6 +1601,8 @@ GroupFromSelectionCommand::undo()
 void
 GroupFromSelectionCommand::redo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     // The group position will be at the centroid of all selected nodes
     QPointF groupPosition;
 
@@ -2098,6 +2108,8 @@ InlineGroupCommand::~InlineGroupCommand()
 void
 InlineGroupCommand::undo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::set<ViewerInstance*> viewers;
     std::list<NodeGuiPtr> nodesToSelect;
 
@@ -2115,8 +2127,7 @@ InlineGroupCommand::undo()
                 }
             }
             groupNode->getNode()->activate(NodesList(), true, false);
-            std::list<ViewerInstance*> connectedViewers;
-            groupNode->getNode()->hasViewersConnected(&connectedViewers);
+            std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
             for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }
@@ -2134,14 +2145,15 @@ InlineGroupCommand::undo()
 void
 InlineGroupCommand::redo()
 {
+    // connects and disconnects nodes that are deleted (kept for undo) at that time
+    const Node::DeletedNodeChangesAllowed_RAII restoring;
     std::set<ViewerInstance*> viewers;
     std::list<NodeGuiPtr> nodesToSelect;
 
     for (std::list<InlinedGroup>::iterator it = _groupNodes.begin(); it != _groupNodes.end(); ++it) {
         NodeGuiPtr groupNode = it->group.lock();
         if (groupNode) {
-            std::list<ViewerInstance*> connectedViewers;
-            groupNode->getNode()->hasViewersConnected(&connectedViewers);
+            std::list<ViewerInstance*> connectedViewers = groupNode->getNode()->getConnectedViewers();
             for (std::list<ViewerInstance*>::iterator it2 = connectedViewers.begin(); it2 != connectedViewers.end(); ++it2) {
                 viewers.insert(*it2);
             }

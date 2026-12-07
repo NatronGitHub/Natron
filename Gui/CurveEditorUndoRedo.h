@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <map>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -368,7 +369,10 @@ private:
     virtual bool mergeWith(const QUndoCommand * command) OVERRIDE FINAL;
 
 
-    void transformKeys(const Transform::Matrix3x3& matrix);
+    // undo (redo after an undo): the curves of the parameters get back their keyframes before (after) the
+    // transform, as applying the inverse transform (or the merged transforms of a drag) is not exact; the other
+    // curves (Bezier, parametric) get the transform
+    void transformKeys(const Transform::Matrix3x3& matrix, bool undo);
 
 private:
     bool _firstRedoCalled;
@@ -376,6 +380,11 @@ private:
     SelectedKeys _keys;
     CurveWidget* _widget;
     Transform::Matrix3x3 _matrix, _invMatrix;
+    std::map<CurveGuiPtr, CurvePtr> _oldCurves; // the curves of the parameters before the transform
+    std::list<std::pair<KeyPtr, KeyFrame> > _oldKeys; // the selected keyframes before the transform
+    // after the transform (saved at the first undo), so that a redo gives them back exactly too
+    std::map<CurveGuiPtr, CurvePtr> _newCurves;
+    std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
 };
 
 NATRON_NAMESPACE_EXIT

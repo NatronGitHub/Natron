@@ -81,6 +81,7 @@ protected:
     static QString getHelpThisNodeVariable();
     static QString getHelpThisGroupVariable();
     static QString getHelpThisParamVariable();
+    static QString getHelpThisAppVariable();
     static QString getHelpDimensionVariable();
     static QString getHelpPart2();
     virtual QString getCustomHelp() = 0;

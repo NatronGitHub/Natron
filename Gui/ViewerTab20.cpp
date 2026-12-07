@@ -44,6 +44,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
+#include "Engine/OfxEffectInstance.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/TimeLine.h"
@@ -56,6 +57,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h" // isKeybind
 #include "Gui/GuiAppInstance.h"
+#include "Gui/HostOverlay.h"
 #include "Gui/KnobUndoCommand.h" // MultipleKnobEditsUndoCommand::beginOverlayGesture()
 #include "Gui/NodeGui.h"
 #include "Gui/QtEnumConvert.h"
@@ -116,29 +118,24 @@ ViewerTab::drawOverlays(double time,
     ///Draw overlays in reverse order of appearance so that the first (top) panel is drawn on top of everything else
     for (NodesList::reverse_iterator it = nodes.rbegin(); it != nodes.rend(); ++it) {
         NodeGuiPtr nodeUi = std::dynamic_pointer_cast<NodeGui>( (*it)->getNodeGui() );
+        // the time of this node's overlay: that of the viewer, unless a node in between retimes it (not that of the
+        // overlay drawn before it, #2299)
+        double nodeTime = time;
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
         if (!nodeUi) {
             continue;
         }
-        double transformedTime;
-        bool ok = _imp->getTimeTransform(time, view, *it, getInternalNode(), &transformedTime);
+        bool ok = _imp->getTimeTransform(time, view, *it, getInternalNode(), &nodeTime);
         if (!ok && appPTR->getCurrentSettings()->viewerOverlaysPath()) {
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
         }
-        bool overlayDeemed = false;
-        if (ok) {
-            if (time != transformedTime) {
-                //when retimed, modify the overlay color so it looks deemed to indicate that the user
-                //cannot modify it
-                overlayDeemed = true;
-            }
-            time = transformedTime;
-        }
-        nodeUi->setOverlayLocked(overlayDeemed);
+        //when retimed, modify the overlay color so it looks deemed to indicate that the user
+        //cannot modify it
+        nodeUi->setOverlayLocked(nodeTime != time);
 
         Transform::Matrix3x3 mat(1, 0, 0, 0, 1, 0, 0, 0, 1);
-        ok = _imp->getOverlayTransform(time, view, *it, getInternalNode(), &mat);
+        ok = _imp->getOverlayTransform(nodeTime, view, *it, getInternalNode(), &mat);
         GLfloat oldMat[16];
         if (ok) {
             //Ok we've got a transform here, apply it to the OpenGL model view matrix
@@ -156,7 +153,14 @@ ViewerTab::drawOverlays(double time,
             EffectInstancePtr effect = (*it)->getEffectInstance();
             assert(effect);
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
-            effect->drawOverlay_public(time, renderScale, view);
+            const bool testMode = appPTR->isTestMode();
+            if ( testMode && nodeUi && nodeUi->getHostOverlay() ) {
+                nodeUi->getHostOverlay()->clearDrawnParams();
+            }
+            effect->drawOverlay_public(nodeTime, renderScale, view);
+            if (testMode) {
+                recordDrawnOverlays(*it, nodeUi, nodeTime);
+            }
         }
 
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
@@ -167,6 +171,50 @@ ViewerTab::drawOverlays(double time,
 #endif
     }
 } // ViewerTab::drawOverlays
+
+// What EffectInstance::drawOverlay_public() drew for node: the overlay of the effect, then the handles that the host
+// overlay recorded
+void
+ViewerTab::recordDrawnOverlays(const NodePtr& node,
+                               const NodeGuiPtr& nodeUi,
+                               double time) const
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    const std::string name = node->getFullyQualifiedName();
+
+    // drawOverlay_public() calls drawOverlay() if the effect has an overlay or a host overlay; the overlay of a Roto
+    // or RotoPaint node (its shapes and strokes) is drawn that way, without hasOverlay()
+    if ( effect->hasOverlay() || ( node->getRotoContext() && node->hasHostOverlay() ) ) {
+        DrawnOverlay o;
+        o.node = name;
+        o.kind = std::dynamic_pointer_cast<OfxEffectInstance>(effect) ? "ofx" : "node";
+        o.time = time;
+        _imp->drawnOverlays.push_back(o);
+    }
+    if ( nodeUi && nodeUi->getHostOverlay() ) {
+        const std::list<std::string>& params = nodeUi->getHostOverlay()->getDrawnParams();
+        for (std::list<std::string>::const_iterator it = params.begin(); it != params.end(); ++it) {
+            DrawnOverlay o;
+            o.node = name;
+            o.kind = "host";
+            o.param = *it;
+            o.time = time;
+            _imp->drawnOverlays.push_back(o);
+        }
+    }
+}
+
+const std::list<ViewerTab::DrawnOverlay>&
+ViewerTab::getDrawnOverlays() const
+{
+    return _imp->drawnOverlays;
+}
+
+void
+ViewerTab::clearDrawnOverlays()
+{
+    _imp->drawnOverlays.clear();
+}
 
 bool
 ViewerTab::notifyOverlaysPenDown_internal(const NodePtr& node,
@@ -280,13 +328,17 @@ ViewerTab::notifyOverlaysPenDown(const RenderScale & renderScale,
 
     ViewIdx view = getCurrentView();
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        double transformedTime;
-        bool ok = _imp->getTimeTransform(timestamp, view, *it, getInternalNode(), &transformedTime);
+#ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
+        // (whether the node is upstream does not depend on the time; the time of the event is
+        // notifyOverlaysPenDown_internal()'s, and timestamp, the time of the pen event, is not retimed, #2299)
+        double nodeTime;
+        bool ok = _imp->getTimeTransform(getGui()->getApp()->getTimeLine()->currentFrame(), view, *it, getInternalNode(), &nodeTime);
         if (!ok && appPTR->getCurrentSettings()->viewerOverlaysPath()) {
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
         }
-        if ( notifyOverlaysPenDown_internal(*it, renderScale, pen, viewportPos, pos, pressure, transformedTime, modifiers) ) {
+#endif
+        if ( notifyOverlaysPenDown_internal(*it, renderScale, pen, viewportPos, pos, pressure, timestamp, modifiers) ) {
             return true;
         }
     }
@@ -326,7 +378,10 @@ ViewerTab::notifyOverlaysPenDoubleClick(const RenderScale & renderScale,
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
         }
-        time = transformedTime;
+        // a retimed overlay can't be edited, as for the other events (#2299)
+        if (time != transformedTime) {
+            continue;
+        }
 
         Transform::Matrix3x3 mat(1, 0, 0, 0, 1, 0, 0, 0, 1);
         ok = _imp->getOverlayTransform(time, view, *it, getInternalNode(), &mat);
@@ -341,8 +396,8 @@ ViewerTab::notifyOverlaysPenDoubleClick(const RenderScale & renderScale,
                 p.z = 1;
                 p = Transform::matApply(mat, p);
                 if (p.z < 0) {
-                    // the transformed position has a negative z, don't send it
-                    return false;
+                    // the transformed position has a negative z, don't send it (to this overlay only)
+                    continue;
                 }
                 transformPos.rx() = p.x / p.z;
                 transformPos.ry() = p.y / p.z;
@@ -657,16 +712,13 @@ ViewerTab::notifyOverlaysPenUp(const RenderScale & renderScale,
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
         }
-        if (ok) {
-            /*
-             * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
-             * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
-             * that interact is not editable when it is retimed.
-             */
-            if (time != transformedTime) {
-                return false;
-            }
-            time = transformedTime;
+        /*
+         * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
+         * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
+         * that interact is not editable when it is retimed. The other overlays still get the event (#2299).
+         */
+        if (time != transformedTime) {
+            continue;
         }
 
         Transform::Matrix3x3 mat(1, 0, 0, 0, 1, 0, 0, 0, 1);
@@ -911,16 +963,13 @@ ViewerTab::notifyOverlaysKeyUp(const RenderScale & renderScale,
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
         }
-        if (ok) {
-            /*
-             * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
-             * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
-             * that interact is not editable when it is retimed.
-             */
-            if (time != transformedTime) {
-                return false;
-            }
-            time = transformedTime;
+        /*
+         * Do not allow interaction with retimed interacts otherwise the user may end up modifying keyframes at unexpected
+         * (or invalid for floating point) frames, which may be confusing. Rather we indicate with the overlay color hint
+         * that interact is not editable when it is retimed. The other overlays still get the event (#2299).
+         */
+        if (time != transformedTime) {
+            continue;
         }
 #endif
 
@@ -1071,22 +1120,20 @@ ViewerTab::notifyOverlaysFocusGained(const RenderScale & renderScale)
         EffectInstancePtr effect = (*it)->getEffectInstance();
         assert(effect);
 
+        double nodeTime = time;
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
-        double transformedTime;
-        bool ok = _imp->getTimeTransform(time, ViewIdx(0), *it, getInternalNode(), &transformedTime);
+        // (the viewer's time if the node is not upstream; not that of the previous node, #2299)
+        bool ok = _imp->getTimeTransform(time, ViewIdx(0), *it, getInternalNode(), &nodeTime);
         if (!ok && appPTR->getCurrentSettings()->viewerOverlaysPath()) {
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
-        }
-        if (ok) {
-            time = transformedTime;
         }
 #endif
 
         bool isInActiveViewerUI = _imp->hasInactiveNodeViewerContext(*it);
         if (!isInActiveViewerUI) {
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
-            bool didSmthing = effect->onOverlayFocusGained_public(time, renderScale, view);
+            bool didSmthing = effect->onOverlayFocusGained_public(nodeTime, renderScale, view);
             if (didSmthing) {
                 ret = true;
             }
@@ -1127,15 +1174,13 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
     NodesList nodes;
     getGui()->getNodesEntitledForOverlays(nodes);
     for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        double nodeTime = time;
 #ifdef NATRON_TRANSFORM_AFFECTS_OVERLAYS
-        double transformedTime;
-        bool ok = _imp->getTimeTransform(time, ViewIdx(0), *it, getInternalNode(), &transformedTime);
+        // (the viewer's time if the node is not upstream; not that of the previous node, #2299)
+        bool ok = _imp->getTimeTransform(time, ViewIdx(0), *it, getInternalNode(), &nodeTime);
         if (!ok && appPTR->getCurrentSettings()->viewerOverlaysPath()) {
             // overlay is not visible in current viewer, even though its parameter panel is open.
             continue;
-        }
-        if (ok) {
-            time = transformedTime;
         }
 #endif
         bool isInActiveViewerUI = _imp->hasInactiveNodeViewerContext(*it);
@@ -1144,7 +1189,7 @@ ViewerTab::notifyOverlaysFocusLost(const RenderScale & renderScale)
             assert(effect);
 
             effect->setCurrentViewportForOverlays_public(_imp->viewer);
-            bool didSmthing = effect->onOverlayFocusLost_public(time, renderScale, view);
+            bool didSmthing = effect->onOverlayFocusLost_public(nodeTime, renderScale, view);
             if (didSmthing) {
                 ret = true;
             }

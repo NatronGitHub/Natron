@@ -143,6 +143,21 @@ General options
    project enables GPU rendering), or ``foreground`` (only when not using NatronRenderer and when
    rendering runs in the foreground). This is a shortcut for the ``enableOpenGLRendering`` setting.
 
+.. option:: --missing-plugins <fail|delete|placeholder>
+
+   What to do when a project has nodes whose plug-in is missing or unsupported on this machine
+   (not installed, or it needs OpenGL rendering, which is not available): ``fail`` (the default:
+   the project does not load, the error lists these nodes, and NatronRenderer exits with status
+   1), ``delete`` (they are deleted, and the rest of the project is loaded), or ``placeholder``
+   (each one is a placeholder node, which keeps the parameters and the connections of the node,
+   so that saving the project keeps them, and always fails to render). It also applies to the
+   projects that a script loads with :meth:`app.loadProject()<NatronEngine.App.loadProject>`
+   without its *missingPlugins* argument. Without this option, Natron (with a GUI) asks, with a
+   dialog that lists these nodes and offers the placeholders, the deletion, or not to load the
+   project.
+
+   .. versionadded:: 2.6
+
 .. option:: --clear-cache
 
    Clear the image cache on startup.
@@ -150,6 +165,21 @@ General options
 .. option:: --clear-openfx-cache
 
    Clear the OpenFX plug-ins cache on startup, so that all OpenFX plug-ins are loaded again.
+
+.. option:: --cache-dir <folder>
+
+   Put the disk caches (the cached images and the OpenFX plug-ins cache) in *folder*, which is
+   created if needed. This is the command-line form of the ``NATRON_DISK_CACHE_PATH`` environment
+   variable, and it takes precedence over it, which takes precedence over the *Disk cache path*
+   preference. The cache version of the default folder is in the preferences, which the installed
+   Natron versions share; the cache version of any other folder is kept in a file of that folder
+   (``NatronCacheVersion.txt``), so that the caches of a folder are cleared only when the version
+   that last used *that folder* was different. The file is written at the first start that uses the
+   folder; a folder without it (e.g. used by an earlier version) keeps its caches, whose files are
+   checked against their own version when they are restored. Natron does not start if the folder of
+   ``--cache-dir`` can't be created. Tests and scripts give a folder of their own with
+   :option:`--no-settings` and ``--cache-dir``, so that they never make an installed Natron clear
+   its disk caches.
 
 .. option:: --export-docs <directory>
 
@@ -324,12 +354,15 @@ In background mode, Natron does the following, in this order:
 6. apply the :option:`-w` and :option:`-o` options, then the :option:`-i` file names;
 7. render (in interpreter mode, read commands from the standard input instead).
 
+.. _cl-exit-status:
+
 Exit status
 -----------
 
 NatronRenderer exits with status 0 when it succeeds (and after :option:`-h` or :option:`-v`),
 and with status 1 when the command line is wrong, when the project can't be loaded
-(for example when a node given to :option:`-w` or :option:`-i` doesn't exist), or when a
+(for example when a node given to :option:`-w` or :option:`-i` doesn't exist, or when a node's
+plug-in is missing, see :option:`--missing-plugins`), or when a
 Python script raises an exception: Natron prints the error, and the Write nodes (those given
 with :option:`-w`, or all the Write nodes of the graph) are not rendered. Renders that the
 script started itself with :func:`app.render()<NatronEngine.App.render>` before the error
@@ -342,10 +375,14 @@ have already run. This applies to:
 
 A script can also call ``sys.exit(status)`` to exit with its own status.
 Up to Natron 2.5, a Python error in these scripts did not set status 1, and the Write nodes
-were still rendered (`issue #1276 <https://github.com/NatronGitHub/Natron/issues/1276>`_).
+were still rendered.
 
-In interpreter mode (:option:`-t`), a Python error in the script is printed, and the
-interpreter still starts, so that the error can be inspected.
+In interpreter mode (:option:`-t`), a Python error in the script or in the :option:`--onload` script,
+or a script that doesn't exist, is printed, and the interpreter still starts, so that the error can be
+inspected. NatronRenderer then exits with status 1, unless ``natron.quit(status)`` is called, or the
+commands read at the prompt fail with another status. Up to Natron 2.5, it exited with status 0.
+An :option:`--onload` script that doesn't exist is an error of the command line: NatronRenderer exits
+with status 1 at once, without starting the interpreter.
 
 NatronRenderer also exits with status 1 when the render of a Write node fails, for example
 when the output file can't be written, or when a movie writer can't open its file or rejects
@@ -359,9 +396,11 @@ renders that a script starts with :func:`app.render()<NatronEngine.App.render>`:
 - In a script, ``natron.quit(status)`` and ``sys.exit(status)`` take precedence: the script
   chooses the status, also 0, and the renders that they stop are not failures.
 - A render that is stopped while a frame is being rendered may count as failed, for example
-  when a render callback calls :func:`app.closeProject()<NatronEngine.App.closeProject>` or
-  :func:`app.resetProject()<NatronEngine.App.resetProject>`, or when a render run in a
-  separate process is cancelled from the GUI.
+  when a render run in a separate process is cancelled from the GUI. A render callback can't close
+  the project: it runs on a render thread, where
+  :func:`app.closeProject()<NatronEngine.App.closeProject>` and
+  :func:`app.resetProject()<NatronEngine.App.resetProject>` raise :class:`RuntimeError`, which
+  fails the render as any exception in a render callback does.
 - A render also fails when a node upstream reports an error, for example a Read node whose
   file doesn't exist, with "On missing frame: Error" (the default). With "On missing frame:
   Black", the missing frames are rendered black and the render succeeds.
@@ -486,8 +525,8 @@ with the following changes to the script::
 Example: converting a project between the binary, text and Python formats
 --------------------------------------------------------------------------
 
-Projects are saved in a binary format, in a text (XML) format that Natron 2.5 and earlier
-can read (both are ``.ntp`` files, see :meth:`App.getProjectFormat<NatronEngine.App.getProjectFormat>`),
+Projects are saved in a binary format, in a human-readable text (XML) format (both are
+``.ntp`` files, see :meth:`App.getProjectFormat<NatronEngine.App.getProjectFormat>`),
 or as a Python script (a ``.py`` file, see :ref:`pythonProjects`). The
 ``natron_convert_project`` Python module, installed in the ``Plugins`` directory of Natron
 (``Natron.app/Contents/Plugins`` on macOS, ``/usr/share/Natron/Plugins`` in a Linux
@@ -496,7 +535,7 @@ without rendering anything::
 
     NatronRenderer -t -c "import natron_convert_project as c; c.convert_and_quit('/path/to/in.ntp', '/path/to/out.ntp', 'text')"
 
-``convert_and_quit(src, dst=None, to="text", discard_gui=False)`` saves ``src`` in the format
+``convert_and_quit(src, dst=None, to="text")`` saves ``src`` in the format
 ``to`` (``"text"``, ``"binary"`` or ``"python"``) as ``dst``, then quits. ``dst`` must have the
 extension of the format (``.ntp`` for text and binary, ``.py`` for Python): a mismatch is
 refused. Without ``dst``, the project is saved as ``src`` with that extension: ``src`` itself if
@@ -509,10 +548,8 @@ arguments, raises an exception instead, and doesn't quit; end the script with
 converted if it loads with errors (see :meth:`App.projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>`).
 NatronRenderer keeps the GUI data of the project (see
 :meth:`App.projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>`) that the destination
-format can hold, except its Viewer nodes in a conversion to or from the Python format (which has
-no viewer settings or window layout): a project with Viewers is not converted to or from the
-Python format, unless ``discard_gui=True``; convert those projects with *Save Project As..* in
-Natron. The module finds the Viewers in the project file, by their plug-in ID.
+format can hold (the Python format has no viewer settings or window layout), and the Viewer
+nodes, with their positions and inputs.
 
 The Python format doesn't save everything (see the limitations in :ref:`pythonProjects`). A
 Python project is converted by running it, which builds the project, then saving that project:

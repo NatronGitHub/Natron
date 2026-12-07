@@ -26,8 +26,11 @@
 #include "NodeGui.h"
 
 #include <cassert>
-#include <algorithm> // min, max
+#include <algorithm> // min, max, sort, unique
+#include <cmath> // floor
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -405,11 +408,15 @@ NodeGui::ensurePanelCreated(bool minimized, bool hideUnmodified)
         QObject::connect( _settingsPanel, SIGNAL(maximized()), this, SLOT(onSettingsPanelMaximized()) );
         QObject::connect( _settingsPanel, SIGNAL(colorChanged(QColor)), this, SLOT(onSettingsPanelColorChanged(QColor)) );
 
-        _graph->getGui()->setNodeViewerInterface(thisShared);
-    }
+        // a panel created closed shows its viewer interface when it is opened (onSettingsPanelClosed())
+        if ( isSettingsPanelVisible() ) {
+            _graph->getGui()->setNodeViewerInterface(thisShared);
+        }
 
-    gui->addNodeGuiToCurveEditor(thisShared);
-    gui->addNodeGuiToDopeSheetEditor(thisShared);
+        // only with a panel: a node without one (a Dot) has no parameter to show there (getKnobs() asserts)
+        gui->addNodeGuiToCurveEditor(thisShared);
+        gui->addNodeGuiToDopeSheetEditor(thisShared);
+    }
 
     //Ensure panel for all children if multi-instance
 
@@ -1031,10 +1038,11 @@ NodeGui::resize(int width,
 
 void
 NodeGui::refreshPositionEnd(double x,
-                            double y)
+                            double y,
+                            bool restack)
 {
     setPos(x, y);
-    if (_graph) {
+    if (_graph && restack) {
         QRectF bbox = mapRectToScene( boundingRect() );
         const NodesGuiList & allNodes = _graph->getAllActiveNodes();
 
@@ -1063,7 +1071,8 @@ void
 NodeGui::refreshPosition(double x,
                          double y,
                          bool skipMagnet,
-                         const QPointF & mouseScenePos)
+                         const QPointF & mouseScenePos,
+                         bool restack)
 {
     if (appPTR->getCurrentSettings()->isSnapToNodeEnabled() && !skipMagnet) {
         QSize size = getSize();
@@ -1095,7 +1104,7 @@ NodeGui::refreshPosition(double x,
                 QPointF newPos = ( mapToParent( mapFromScene(mouseScenePos) ) );
                 newPos.rx() -= size.width() / 2;
                 newPos.ry() -= size.height() / 2;
-                refreshPositionEnd( newPos.x(), newPos.y() );
+                refreshPositionEnd( newPos.x(), newPos.y(), restack );
 
                 return;
             } else if ( _magnecEnabled.x() && !_magnecEnabled.y() ) {
@@ -1195,7 +1204,7 @@ NodeGui::refreshPosition(double x,
         }
     }
 
-    refreshPositionEnd(x, y);
+    refreshPositionEnd(x, y, restack);
 } // refreshPosition
 
 void
@@ -1218,12 +1227,72 @@ NodeGui::setAboveItem(QGraphicsItem* item)
 
 void
 NodeGui::changePosition(double dx,
-                        double dy)
+                        double dy,
+                        bool restack)
 {
     QPointF p = pos();
 
-    refreshPosition(p.x() + dx, p.y() + dy, true);
+    refreshPosition(p.x() + dx, p.y() + dy, true, QPointF(), restack);
 }
+
+// static
+void
+NodeGui::stackAboveOverlappedNodes(const std::vector<NodeGui*>& moved)
+{
+    if ( moved.empty() || !moved.front()->_graph ) {
+        return;
+    }
+    // The nodes of the graph by the cells of a grid that their bounding boxes overlap, with their index in the list of
+    // the nodes of the graph: each moved node is compared with the nodes of its cells, in the order of that list, as
+    // refreshPositionEnd() does with every node (which is quadratic when many nodes move)
+    const double kCellSize = 256.;
+    const auto cellsOf = [kCellSize](const QRectF& r,
+                                     int* x1,
+                                     int* y1,
+                                     int* x2,
+                                     int* y2) {
+        *x1 = (int)std::floor(r.left() / kCellSize);
+        *y1 = (int)std::floor(r.top() / kCellSize);
+        *x2 = (int)std::floor(r.right() / kCellSize);
+        *y2 = (int)std::floor(r.bottom() / kCellSize);
+    };
+    std::map<std::pair<int, int>, std::vector<std::pair<std::size_t, NodeGui*> > > grid;
+    const NodesGuiList& allNodes = moved.front()->_graph->getAllActiveNodes();
+    std::size_t index = 0;
+    for (NodesGuiList::const_iterator it = allNodes.begin(); it != allNodes.end(); ++it, ++index) {
+        if ( !(*it)->isVisible() || dynamic_cast<BackdropGui*>( it->get() ) ) {
+            continue; // setAboveItem() ignores backdrops
+        }
+        int x1, y1, x2, y2;
+        cellsOf(it->get()->mapRectToScene( it->get()->boundingRect() ), &x1, &y1, &x2, &y2);
+        for (int cx = x1; cx <= x2; ++cx) {
+            for (int cy = y1; cy <= y2; ++cy) {
+                grid[std::make_pair(cx, cy)].push_back( std::make_pair( index, it->get() ) );
+            }
+        }
+    }
+    for (std::vector<NodeGui*>::const_iterator m = moved.begin(); m != moved.end(); ++m) {
+        const QRectF bbox = (*m)->mapRectToScene( (*m)->boundingRect() );
+        int x1, y1, x2, y2;
+        cellsOf(bbox, &x1, &y1, &x2, &y2);
+        std::vector<std::pair<std::size_t, NodeGui*> > candidates;
+        for (int cx = x1; cx <= x2; ++cx) {
+            for (int cy = y1; cy <= y2; ++cy) {
+                std::map<std::pair<int, int>, std::vector<std::pair<std::size_t, NodeGui*> > >::const_iterator found = grid.find( std::make_pair(cx, cy) );
+                if ( found != grid.end() ) {
+                    candidates.insert( candidates.end(), found->second.begin(), found->second.end() );
+                }
+            }
+        }
+        std::sort( candidates.begin(), candidates.end() );
+        candidates.erase( std::unique( candidates.begin(), candidates.end() ), candidates.end() );
+        for (std::vector<std::pair<std::size_t, NodeGui*> >::const_iterator c = candidates.begin(); c != candidates.end(); ++c) {
+            if ( (c->second != *m) && c->second->intersects(bbox) ) {
+                (*m)->setAboveItem(c->second);
+            }
+        }
+    }
+} // NodeGui::stackAboveOverlappedNodes
 
 void
 NodeGui::refreshDashedStateOfEdges()
@@ -1964,8 +2033,12 @@ NodeGui::showGui()
         if (_panelOpenedBeforeDeactivate) {
             setVisibleSettingsPanel(true);
         }
-        NodeGuiPtr thisShared = shared_from_this();
-        _graph->getGui()->setNodeViewerInterface(thisShared);
+        // The viewer interface is shown only with the settings panel: a node whose panel is closed or minimized
+        // would take the place of the one whose panel is open
+        if ( isSettingsPanelVisible() ) {
+            NodeGuiPtr thisShared = shared_from_this();
+            _graph->getGui()->setNodeViewerInterface(thisShared);
+        }
         // Opening the settings panel again above calls beginEditKnobs() (see onSettingsPanelClosed()). A
         // minimized panel was not closed by hideGui(): it is still open, so begin editing again too.
         if ( _settingsPanel && !_settingsPanel->isClosed() ) {
@@ -2007,8 +2080,7 @@ NodeGui::activate(bool triggerRender)
     //_graph->getGui()->getCurveEditor()->addNode(shared_from_this());
 
     if (!isMultiInstanceChild && triggerRender) {
-        std::list<ViewerInstance* > viewers;
-        node->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
         }
@@ -2095,7 +2167,7 @@ NodeGui::deactivate(bool triggerRender)
     if (!isMultiInstanceChild && triggerRender) {
         std::list<ViewerInstance* > viewers;
         if (node) {
-            node->hasViewersConnected(&viewers);
+            viewers = node->getConnectedViewers();
         }
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
@@ -2382,18 +2454,54 @@ NodeGui::refreshRenderingIndicator()
     }
 }
 
+// The moves of moveBelowPositionRecursively() and moveAbovePositionRecursively(): a node that intersects the rectangle
+// moves by dy, and the nodes next to it (next()) are then moved out of its new bounding box, depth first, in the order
+// of the recursion
+//     void move(n, r) { if (n intersects r) { n moves by dy(r); for (m : next(n)) move(m, bounding box of n); } }
+// without its stack frame per node, which would overflow the stack on a deep graph. A node reached through several
+// paths is moved out of each of their boxes in turn, as by the recursion. The moved nodes are put above the nodes
+// they overlap once they are all moved (NodeGui::stackAboveOverlappedNodes()): each move compared the node with every
+// node of the graph, which took 11 s for 10000 Dot nodes moved below a new one.
+template <typename Next, typename Dy>
+static void
+moveOutOfRect(NodeGui* node,
+              const QRectF& r,
+              Next next,
+              Dy dy)
+{
+    std::vector<std::pair<NodeGui*, QRectF> > toMove(1, std::make_pair(node, r)); // last first
+    std::vector<NodeGui*> moved; // put above the nodes they overlap once they are all moved
+
+    while ( !toMove.empty() ) {
+        const std::pair<NodeGui*, QRectF> item = toMove.back();
+        toMove.pop_back();
+        NodeGui* const n = item.first;
+        if ( !item.second.intersects( n->mapToScene( n->boundingRect() ).boundingRect() ) ) {
+            continue;
+        }
+        n->changePosition(0, dy(item.second), false /*restack*/);
+        moved.push_back(n);
+        const QRectF sceneRect = n->mapToScene( n->boundingRect() ).boundingRect();
+        const std::vector<NodeGui*> nextNodes = next(n);
+        for (std::vector<NodeGui*>::const_reverse_iterator it = nextNodes.rbegin(); it != nextNodes.rend(); ++it) {
+            toMove.push_back( std::make_pair(*it, sceneRect) );
+        }
+    }
+    NodeGui::stackAboveOverlappedNodes(moved);
+}
+
 void
 NodeGui::moveBelowPositionRecursively(const QRectF & r)
 {
-    QRectF sceneRect = mapToScene( boundingRect() ).boundingRect();
-
-    NodePtr node = getNode();
-
-    if (!node) {
+    if ( !getNode() ) {
         return;
     }
-    if ( r.intersects(sceneRect) ) {
-        changePosition(0, r.height() + NodeGui::DEFAULT_OFFSET_BETWEEN_NODES);
+    const auto outputs = [](NodeGui* n) {
+        std::vector<NodeGui*> guis;
+        NodePtr node = n->getNode();
+        if (!node) {
+            return guis;
+        }
         const NodesWList & outputs = node->getGuiOutputs();
         for (NodesWList::const_iterator it = outputs.begin(); it != outputs.end(); ++it) {
             NodePtr output = it->lock();
@@ -2406,26 +2514,36 @@ NodeGui::moveBelowPositionRecursively(const QRectF & r)
             }
             NodeGui* gui = dynamic_cast<NodeGui*>( outputGuiI.get() );
             assert(gui);
-            sceneRect = mapToScene( boundingRect() ).boundingRect();
-            gui->moveBelowPositionRecursively(sceneRect);
+            if (gui) {
+                guis.push_back(gui);
+            }
         }
-    }
+
+        return guis;
+    };
+
+    moveOutOfRect(this, r, outputs, [](const QRectF& rect) {
+        return rect.height() + NodeGui::DEFAULT_OFFSET_BETWEEN_NODES;
+    });
 }
 
 void
 NodeGui::moveAbovePositionRecursively(const QRectF & r)
 {
-    QRectF sceneRect = mapToScene( boundingRect() ).boundingRect();
-
-    if ( r.intersects(sceneRect) ) {
-        changePosition(0, -r.height() - NodeGui::DEFAULT_OFFSET_BETWEEN_NODES);
-        for (U32 i = 0; i < _inputEdges.size(); ++i) {
-            if ( _inputEdges[i]->hasSource() ) {
-                sceneRect = mapToScene( boundingRect() ).boundingRect();
-                _inputEdges[i]->getSource()->moveAbovePositionRecursively(sceneRect);
+    const auto inputs = [](NodeGui* n) {
+        std::vector<NodeGui*> guis;
+        for (U32 i = 0; i < n->_inputEdges.size(); ++i) {
+            if ( n->_inputEdges[i]->hasSource() ) {
+                guis.push_back( n->_inputEdges[i]->getSource().get() );
             }
         }
-    }
+
+        return guis;
+    };
+
+    moveOutOfRect(this, r, inputs, [](const QRectF& rect) {
+        return -rect.height() - NodeGui::DEFAULT_OFFSET_BETWEEN_NODES;
+    });
 }
 
 QPointF
@@ -3293,8 +3411,7 @@ NodeGui::onSwitchInputActionTriggered()
 
     if (node && node->getNInputs() >= 2) {
         node->switchInput0And1();
-        std::list<ViewerInstance* > viewers;
-        node->hasViewersConnected(&viewers);
+        std::list<ViewerInstance* > viewers = node->getConnectedViewers();
         for (std::list<ViewerInstance* >::iterator it = viewers.begin(); it != viewers.end(); ++it) {
             (*it)->renderCurrentFrame(true);
         }

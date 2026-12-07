@@ -13,11 +13,17 @@ OpenFX repositories built with it: `openfx
 <https://github.com/NatronGitHub/openfx-gmic>`_. Unless a rule says otherwise,
 it applies to all of these repositories; `Differences between the
 repositories`_ lists the exceptions. Other chapters have the details:
-:doc:`contributing` (branches, tests, the CHANGELOG), :doc:`github-builds`
-(the CI and the packages) and :doc:`issue-triage`.
+:doc:`contributing` (branches, tests, the CHANGELOG) and :doc:`github-builds`
+(the CI and the packages).
 
 The project has a single maintainer, so most of these rules exist to save
 review time and CI runs, and to keep the release branches mergeable.
+
+**The rules live here.** Read the section that a task touches before acting.
+A maintainer decision that changes a rule is recorded here, in a
+documentation pull request, with its date in `History of the rule
+decisions`_; any other copy of the rule (a checklist, a script's comment) is
+updated with it.
 
 .. contents::
    :local:
@@ -51,8 +57,7 @@ Branches, Qt 5 and Qt 6 (Natron)
 - **Every Qt 5-only section needs its Qt 6 counterpart**, and the other way
   round: a change in code under ``QT_VERSION < QT_VERSION_CHECK(6, 0, 0)`` (or
   the Qt 5 side of an ``#if``/``#else``), CMake code under ``NOT NATRON_QT6``,
-  qmake-only settings, PySide2-only code, typesystem entries or patches, a Qt
-  5-only CI job or an ``aqua/qt5`` port comes, in the same commit, with the
+  PySide2-only code, typesystem entries or patches, a Qt 5-only CI job or an ``aqua/qt5`` port comes, in the same commit, with the
   equivalent change on the Qt 6 side, or with a hard failure there
   (``#error "TODO(Qt6): port <commit> <summary>"``; in CMake,
   ``message(FATAL_ERROR "TODO(Qt6): …")``). Reviewers check every
@@ -63,13 +68,12 @@ Branches, Qt 5 and Qt 6 (Natron)
 Build system: CMake replaces qmake
 ----------------------------------
 
-- **Everything moves to CMake** (#1181): every build, CI job and installer
-  script, for Natron and the plug-ins. qmake is removed on RB-2.7 first.
-- **On RB-2.6, qmake stays** (``NATRON_BUILD_SYSTEM=qmake`` in
-  ``tools/jenkins``; CMake is the default) until each CMake-built installer has
-  been shown to be equivalent. Until then, **keep the source lists in sync**
-  between the ``*.pro``/``*.pri`` files and ``CMakeLists.txt``; CI checks it
-  (``tools/utils/checkQmakeSources.py``).
+- **Everything is built with CMake**: every build, CI job and
+  installer script, for Natron and the plug-ins.
+- **Natron has no qmake build** (decided 2026-12-01):
+  no ``*.pro`` or ``*.pri`` file, and the release scripts in ``tools/jenkins``
+  have no qmake path. A new source or test file goes into ``CMakeLists.txt``
+  only.
 - **Natron builds the plug-ins with CMake only** (decided 2026-11-28): its
   release scripts have no Makefile fallback, and openfx-supportext,
   openfx-misc, openfx-io, openfx-arena and openfx-gmic remove their Makefiles
@@ -110,7 +114,9 @@ Code (Natron)
 - **Style:** astyle, enforced by ``.git-hooks/pre-commit`` (see
   :doc:`building`).
 - **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
-  ``index.rst`` (except to add a guide to its table of contents).
+  ``index.rst`` (except to add a guide to its table of contents), and don't
+  cite issues or pull requests, here or in the user-facing files at each
+  repository's root (see `Descriptions and the CHANGELOG`_).
 - **OpenFX:** see `OpenFX specification and ABI`_.
 
 Code (plug-ins)
@@ -230,13 +236,19 @@ The workflows are described in :doc:`github-builds`; the rules are:
   24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
-  a macOS job that was cancelled or got no runner.
+  a macOS job that was cancelled or got no runner (the package runs'
+  exception: `Runner shortages`_ below).
 - **Green CI means Linux and Windows passed**, judged by the latest run of each
   job. A Windows job that didn't run for lack of a runner counts as green if
   Linux passed: still queued after 3 hours, or cancelled or timed out before
   its first build step (within 2 minutes of starting). A job cancelled because
   a newer run superseded it (``concurrency``) doesn't count: judge the newer
   run. A job that ran and failed is red.
+- **In the package workflows (weekly, on demand, pre-release tags), the macOS
+  DMGs are also tested on macOS 15,** besides the latest runner: that test
+  blocks publishing when it runs and fails (known failures excepted), but not
+  when it gets no runner (none assigned after 2.5 to 3 hours, or the job
+  ended without one).
 - **Test locally before every push, but only what the change affects:** build
   the changed targets and run the tests that cover the changed code (and,
   where CI lacks them, the GUI tests, plug-ins or Natron-Tests it touches);
@@ -244,27 +256,28 @@ The workflows are described in :doc:`github-builds`; the rules are:
   is checked through RB-2.7. The full suite on every platform is GitHub CI's
   job. Push a test together with its fix, not before it.
 - **Everything else is weekly, never nightly,** or run by hand: extra C++
-  standards, Qt 6, Debug builds, other compilers and OS versions. The plug-in
-  repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday
-  (openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for its
-  artifact links). Natron's and openfx-gmic's weekly runs are never skipped.
-  In the other repositories, a weekly run may be skipped only if the default
-  branch's head is the commit that the last scheduled run (passed or failed,
-  not cancelled) tested, and never for jobs that build against a moving
-  upstream or a rolling toolchain.
+  standards, Qt 6, Debug builds, other compilers and OS versions, and the
+  packages. When a weekly run builds, and what it keeps, is in
+  :ref:`maint-weekly-runs`.
 - **Dispatch the weekly-only jobs when they matter:** when a pull request
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
+- **Watching a run:** one watcher per run, polling at most every 5 minutes,
+  and every wait has a deadline (``timeout``). Wait on a process id or a file,
+  never on ``pgrep -f`` with a pattern that also matches the waiting shell
+  itself.
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
-  dependency cache per OS. User-facing artifacts are kept at least 14 days.
+  dependency cache per OS. Workflow artifacts (not published on a release)
+  are kept at least 14 days; published weekly assets follow the retention
+  below.
 - **Pre-release packages** (macOS DMG, Linux portable archive, Windows
   installer and portable zip) are built weekly, on demand and on pre-release tags, never on
-  pull requests. Only Natron attaches them to a GitHub pre-release; the plug-in
-  repositories only upload CI artifacts. Each Natron pre-release tag is also
+  pull requests. Only Natron attaches them to a pre-release tag; the plug-in
+  repositories publish their weekly builds on their ``natron_testing``
+  release. Each Natron pre-release tag is also
   created on the plug-in repositories, and every package workflow builds the
-  plug-ins at that tag (not yet on macOS and Windows, #2051; see
-  :doc:`github-builds`).
+  plug-ins at that tag (see :doc:`github-builds`).
 - **macOS deployment target:** CI builds, which aren't shipped, target the
   runner's macOS; only the release builds target macOS 14.0. Natron 2.6
   supports macOS 14 and later, arm64 and x86_64.
@@ -272,13 +285,13 @@ The workflows are described in :doc:`github-builds`; the rules are:
   supports the C++17 that Natron and the plug-ins use (Apple clang 15, from
   Xcode 15 or its Command Line Tools, or later, at the macOS 14.0 target; the
   Qt 6 builds also need its C++20) and has no blocking bug that a newer clang
-  fixes; a MacPorts clang only otherwise (#1134). MacPorts builds some of its
+  fixes; a MacPorts clang only otherwise. MacPorts builds some of its
   own ports with its own clang, ``-fopenmp`` ones included; that's fine, since
   both link with the same system libc++ and are ABI-compatible. The minimum
   versions, the parts of C++17 that need more, and why our code isn't built
   with MacPorts' clang 22 are in :ref:`maint-macos-compiler`.
 - **Windows toolchains:** Natron, openfx-io and openfx-arena are never built
-  with MSVC: MSYS2 UCRT64, and MSYS2 CLANGARM64 for native ARM64 (#1494).
+  with MSVC: MSYS2 UCRT64, and MSYS2 CLANGARM64 for native ARM64.
   openfx, openfx-misc (without OSMesa) and openfx-gmic may use MSVC or UCRT64
   per pull request (one fast C++17 build); their weekly runs use MSVC for
   x86-64 and Arm64X (or, if Arm64X isn't possible, Arm64EC and AArch64).
@@ -290,6 +303,153 @@ The workflows are described in :doc:`github-builds`; the rules are:
   builds never drop their GPLv3 components.
 - **No crash reporter in 2.6 releases** (no Breakpad); one comes back only with
   Sentry.
+
+Runner shortages
+~~~~~~~~~~~~~~~~
+
+GitHub publishes no availability signal for its hosted runners: its status
+page stayed "operational" during a shortage of macOS arm64 runners.
+
+- **Package, weekly and release jobs that never got a runner are retried on a
+  bounded schedule.** Such a job has the annotation "The job was not acquired
+  by Runner of type hosted even after multiple attempts" and ran no step.
+  Re-run it with ``gh run rerun <run> --failed`` at 02:00 and 14:00 UTC, at
+  most 6 times (3 days), and stop as soon as the job runs or its output is
+  published. One scheduler per run, never a tight loop.
+- **After the sixth failure,** tell the maintainer, who chooses between a
+  local build and waiting.
+- This is the only exception to "never re-run a macOS job". Pull-request runs
+  are not retried: there, a job that got no runner counts as green when
+  Linux passed (see "Green CI" above).
+
+.. _maint-weekly-runs:
+
+Weekly runs, build keys and retention
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These rules hold in every repository: Natron, openfx, openfx-supportext,
+openfx-io, openfx-misc, openfx-arena, openfx-gmic and osmesa-install. They
+were agreed on 2026-11-30.
+
+- **Status:** Natron follows these rules (its workflows, the
+  ``sdk_release.sh`` script and the reusable ``weekly_key.yml`` and
+  ``weekly_release.yml``: see :doc:`github-builds`). Each other repository
+  switches when it calls them; until then it keeps its current weekly runs and
+  artifacts: a weekly run is skipped only if the default branch's head is
+  the commit that the last scheduled run tested, and never for jobs that
+  build against a moving upstream or use a rolling toolchain;
+  openfx-gmic's weekly runs are never skipped; artifacts are kept at least
+  14 days.
+- **When:** scheduled runs are weekly, never nightly. The plug-in
+  repositories and openfx run on Saturday (03:17 UTC), Natron on Sunday, so
+  that Natron's weekly packages use Saturday's plug-in builds. On top of that
+  come manual runs (``workflow_dispatch``) and pre-release and release tags.
+  openfx-misc's weekly workflow keeps its file name, ``nightly.yml``, for its
+  artifact and badge links, and its ``smoketest.sh`` keeps its command line
+  and environment variables, which SupportExt's pull-request CI uses.
+- **What a weekly run covers:** the repository's packages on every platform
+  and architecture it ships, its tests on them, and Natron-Tests on the
+  packages that Natron-Tests can exercise.
+- **Publishing:** packages are published only if their tests passed, and
+  always together with their test results. A failed run leaves the previously
+  published assets in place.
+- **On failure:** the run is red, and its job summary names the failing step
+  and test. File (or update) an issue in the repository where the cause is,
+  with ``type:bug`` and the run's link, and link it from the repository whose
+  weekly broke. Known failures go into Natron-Tests' known-failure lists
+  (`Natron-Tests known failures`_). Never re-run a macOS job (except a job
+  that got no runner, see `Runner shortages`_); green is judged as for pull
+  requests (see above).
+
+**The build key.** Every weekly run computes a build key: a SHA-256 over a
+sorted list of ``name=value`` lines, one per input. Its inputs:
+
+- the repository's own commit (``self``) and its submodules
+  (``submodule.<path>``);
+- the SDK and OSMesa keys of the jobs that use them (``sdk.<platform>-<arch>``,
+  ``osmesa``);
+- pinned libraries that are not in the SDK, with a hash of their patch files,
+  and downloaded or patched pinned sources (``lib.<name>``);
+- the workflow file and the scripts it runs (``workflow``);
+- for Natron, also the commits of the plug-ins it packages, the Windows
+  package repository version and the Natron-Tests commit that the published
+  results depend on.
+
+Rolling toolchains are never inputs: MSYS2 packages, MacPorts binary
+archives, apt or dnf on ``-latest`` images, runner image versions, MSVC and
+Xcode.
+
+- **Only fully pinned jobs skip.** A job that uses a pinned container image or
+  SDK archive and pinned sources, and installs nothing rolling at run time,
+  skips its weekly when the key is unchanged, that is, equal to the key
+  recorded with the latest published weekly of that workflow. The job
+  summary then says "unchanged since <date> (<key>)", and the published
+  ``-build-inputs.txt`` lists the inputs.
+- **Rolling jobs rebuild every week,** even with an unchanged key, so that
+  toolchain drift shows up within a week. Today almost every plug-in job is
+  rolling. In Natron, the ``package`` job of the Linux packages (Rocky Linux 9
+  SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
+  packages (dnf, apt); what they do in a week when the ``package`` job skips
+  is not decided yet, and for now they skip too. The
+  Windows packages (MSYS2) always rebuild, and so do the macOS packages (the
+  runner's Xcode and image), unless the job pins its Xcode and runner
+  image.
+- **Each workflow says which of its jobs are pinned,** in a comment.
+- **A manual run or a tag always builds everything.**
+- **The key is recorded on every run,** also by jobs that never skip: as
+  ``-build-key.txt`` and ``-build-inputs.txt`` next to the published package,
+  or, in a repository that publishes nothing (openfx, openfx-supportext,
+  osmesa-install's weekly), as a ``weekly-key`` workflow artifact.
+
+**Releases and retention.** These apply only to the repositories that
+publish weekly packages or SDKs.
+
+- **Release names:** a repository's dated weekly assets go on its
+  ``natron_testing`` rolling pre-release, which a repository without one
+  creates under that name. Natron is the exception: its dated assets go on
+  ``natron-weekly``, and ``natron_testing`` keeps the stable names.
+- **Dated assets** are named
+  ``<Package>-<branch>-<OS>-<arch>-<YYYYMMDD>-<shortsha>.<ext>``, the date
+  being the UTC date of the build, for example
+  ``Natron-RB-2.6-macOS-arm64-20261206-f5b14d4.dmg``. Each comes with its
+  ``.sha256``, ``-build-key.txt``, ``-build-inputs.txt`` and test results.
+- **Stable names** (without date or commit, for example
+  ``Natron-RB-2.6-Linux-x86_64.tar.xz`` or the plug-in builds that Natron's
+  CI downloads) always hold the latest published weekly, and are never
+  pruned.
+- **Retention:** dated assets older than 30 days (by their upload date) are
+  deleted, except the two latest of each platform and architecture, which are
+  always kept. The files of one build (its ``.sha256``, key and test results)
+  are kept or deleted together.
+
+**SDKs.**
+
+- Natron's SDKs (macOS: an archive of ``/opt/local``; Linux: the Rocky Linux 9
+  ``SDK_HOME``; Windows: the MSYS2 package repository zip) are published as
+  release assets with their ``.sha256``, under the same retention.
+- A full SDK is osmesa-install's OSMesa/LLVM archive plus the repository's
+  SDK archive.
+- The plug-in repositories with external dynamic dependencies (openfx-io,
+  openfx-arena) build against Natron's macOS, Linux and Windows SDKs (on
+  Linux, the SDK archive or the matching GHCR image). openfx, openfx-misc and
+  openfx-gmic need no SDK, and build Windows with MSVC. A plug-in repository
+  publishes its own SDK only for libraries that Natron's SDK doesn't have, as
+  an archive of just those prefixes.
+- osmesa-install's archives are pinned releases: they follow osmesa-install's
+  own release policy and are never pruned.
+
+**One shared script.** The key, the upload, the pruning and the SDK lookup
+are done by one script, whose canonical copy is in Natron's
+``.github/workflows/``. The other repositories call it through Natron's
+reusable workflows, pinned to a commit: ``weekly_key.yml`` computes the key
+and records it (read-only, the ``weekly-key`` artifact; a repository that
+publishes nothing passes no ``pattern``, and its key is never "unchanged"),
+``weekly_release.yml`` publishes the ``pkg-*`` artifacts and prunes (the only
+job that needs ``contents: write``; its caller's ``needs`` lists the test
+jobs). They pin a commit of RB-2.6, never one of a pull request (a rebase
+merge rewrites the commit ids), and bump the pin when the script changes, as
+they bump a submodule. They never copy it (see `Build
+system: CMake replaces qmake`_).
 
 Pull requests
 -------------
@@ -312,18 +472,25 @@ The process, for every pull request, code or documentation:
    the final reconciled review, which names the pushed sha (see `Reviews`_).
    If the push started a workflow run on the draft (skipped), wait until it
    has finished, then mark the pull request ready, which runs CI on the
-   rebased head. Check that a real (not skipped) CI run started; if not, undo
-   "ready" and mark it ready once more.
+   rebased head; don't start a CI run by hand before that. Check that a real
+   (not skipped) CI run started; if not, undo "ready" and mark it ready once
+   more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
    draft (step 5).
    Never rebase the RB-2.6 to RB-2.7 forward merge.
 4. **CI passes:** the maintainer reviews it. **Only after the maintainer's
-   approval** is it merged, and only when the reviewers say "merge" on the
-   final head, every finding they raised is fixed or answered, CI passes on
-   that head, and it is rebased on the latest base branch. A pull request that
-   changes after the approval needs the reviewers' re-check, not a new
-   approval. Never enable auto-merge.
+   approval** is it merged: an approval that names the pull request (or a
+   listed set of them), given by the maintainer directly; an approval relayed
+   by someone else doesn't count. A condition ("merge when CI passes") is
+   fine, for the pull requests it names. It is merged only when the reviewers
+   say "merge" on the final head, every finding they raised is fixed or
+   answered, CI passes on that head, and it is rebased on the latest base
+   branch. A pull request that changes after the approval needs the
+   reviewers' re-check, not a new approval. Only the person coordinating the
+   reviews merges. Never enable auto-merge; the administrator override is
+   used only for the approving review that the maintainer's own account can't
+   give (GitHub doesn't let an author approve their own pull request).
 5. **CI fails:** put it back to draft, fix it, and go back to step 2.
 
 Merge methods (Natron): squash a pull request that fixes one issue; rebase (one
@@ -370,8 +537,19 @@ Commits
 - **A short comment in the code** for anything non-obvious: why, not what.
 - **Tool-assisted work is declared.** A commit or pull request written with the
   help of a code-generation tool carries an ``Assisted-by: TOOL/MODEL``
-  trailer (in the pull request, a line at the end of the description), in
-  every repository.
+  trailer, in every repository; in a pull request, the same line ends the
+  description, after the ``### CHANGELOG`` section. Apart from that line,
+  commits, descriptions, comments and the documentation say nothing about
+  the tools or the private exchanges behind them.
+- **One identity:** commit, push and post under the same GitHub account, with
+  its ``users.noreply.github.com`` address as the commit e-mail. Check
+  ``git config user.email`` in the repository and in each submodule you
+  commit in.
+- **Stage files by name,** never with ``git add -A``, ``git commit -a`` or
+  ``git add -f``. Personal files (local notes, editor settings) are listed in
+  ``.git/info/exclude``, never in a committed ``.gitignore``, and never
+  committed. Before a push, ``git diff --name-only <base>..HEAD`` lists only
+  the files the change meant to touch.
 
 Descriptions and the CHANGELOG
 ------------------------------
@@ -380,12 +558,25 @@ Descriptions and the CHANGELOG
   (and an issue body, and a review comment) is short and self-contained: the
   problem in terms of what users see, what changes, what was tested, and what
   the maintainer must decide or check. Link issues instead of restating them;
-  no outside context ("as discussed"). Everything else (file:line details,
-  alternatives, full test matrices, guideline citations) goes
-  in a collapsed ``<details>`` block.
+  no outside context ("as discussed"), no review history and no finding ids.
+  Everything else (file:line details, alternatives, full test matrices,
+  guideline citations) goes in a collapsed ``<details>`` block.
 - **A pull request that fixes several issues** has one "Fixes #a, #b, #c" line
   and a short section per issue. A reference to another repository's issue,
   pull request or commit is a full URL.
+- **The documentation never cites issues or pull requests** (decided
+  2026-12-03, extended 2026-12-04): no ``#NNNN``, ``<repository>#N`` or issue
+  or pull-request link, of any repository, in ``Documentation/`` or in the
+  user-facing files at the root of each repository that this guide covers
+  (README, ``INSTALL*``, CONTRIBUTING, BUGS, and Natron's
+  ``OpenColorIO-Configs-README.md``). Links to the issue tracker itself,
+  releases, documentation pages and external projects stay. The changelog,
+  the code of conduct and the maintainer notes under ``tools/`` are not
+  covered. The documentation says what is true now, re-checked against the
+  code, and what is known not to work; never "not re-audited" or "to be
+  re-checked": re-check instead. Issue numbers go in commits, pull request
+  descriptions and issues. *Why: the linked issues close and the text goes
+  stale.*
 - **Pull requests don't edit the changelog file** (``CHANGELOG.md``, or
   openfx-arena's ``ChangeLog.md``). The description ends with a
   ``### CHANGELOG`` section: its lines, each under its target heading (``New
@@ -400,24 +591,26 @@ Reviews
 -------
 
 - **The review cycle runs locally.** Reviewers review the branch
-  independently, and write their findings (a verdict line "Reviewer A, round
-  N, at <sha>: merge / merge after fixes / changes needed", then each finding
-  with file:line and the guideline links) in local review files, one per
-  reviewer and round, not on GitHub. The author fixes locally and answers
-  each finding with the commit that fixes it, or the reason it stays as is.
+  independently, read-only in a separate worktree, and write their findings
+  (a verdict line "Reviewer A, round N, at <sha>: merge / merge after fixes /
+  changes needed", then each finding with file:line and the guideline links)
+  in local review files, one per reviewer and round, not on GitHub. The
+  author fixes locally and answers each finding with the commit that fixes
+  it, or the reason it stays as is.
   *Why: posting every round on GitHub hits GitHub's limits on new comments and
   buries the maintainer in notifications.*
 - **Reconcile after each round.** Each reviewer then reads the other
-  reviewers' findings and the author's answers, says briefly whether it
-  agrees, disagrees (with a reason) or has something to add, and may change
-  its verdict. The cycle ends when every reviewer, Reviewer C included, says
+  reviewers' findings and the author's answers, says briefly whether they
+  agree, disagree (with a reason) or have something to add, and may change
+  their verdict. The cycle ends when every reviewer, Reviewer C included, says
   "merge" on the same head.
 - **Every fix is reviewed.** Every fix commit, including small follow-ups made
   after the reviewers' last verdict, is reviewed by Reviewers A and B, and a
   third reviewer, Reviewer C, then reconciles: reads the other reviewers'
   findings and the author's answers, checks each fix and gives the final
   verdict. A pull request is never marked ready on a head that its reviewers
-  have not reviewed (a rebase without conflicts excepted).
+  have not reviewed (a rebase without conflicts excepted). A re-review reads
+  the new commits and the answers; the reviewers don't rebuild for it.
 - **One push, one comment per cycle.** All the changes of a cycle go up in one
   push, and the cycle ends with one pull-request comment titled **"Final
   reconciled review at <sha>"** (the pushed sha): one line per reviewer with
@@ -446,6 +639,22 @@ Reviews
   ``type:bug`` for a bug, ``decision-needed`` for anything that needs the
   maintainer's input (a question or a decision); the final reconciled review
   links it.
+- **Weekly code review, after the weekly runs,** in every repository. It
+  starts on Sundays at 07:43 (Paris time) and waits until the repository's
+  weekly runs have finished, polling at most every 15 minutes, until 15:00 at
+  the latest; past that, it reviews without the late run and says so. It
+  covers every commit on the default branch since the last weekly review
+  (whose last reviewed commit is in the latest comment of the repository's
+  open ``week-review`` issue) up to the commit that the weekly built, and the
+  weekly's results as well as the code: failures, skips and expected
+  failures with their reasons, warnings, runtimes that look wrong, and
+  golden and benchmark changes, each traced to its commit. It looks for
+  duplication, documentation, clarity, over-engineering and organization,
+  and for the bugs found on the way. The result is week-review draft pull
+  requests, reviewed by Reviewers A, B and C; an issue for each weekly
+  failure, in the repository where its cause is; and a comment on the
+  ``week-review`` issue with the range, the weekly runs, the pull requests
+  and the last reviewed commit. It doesn't disturb the weekly runs.
 - **On week-review pull requests, Reviewer C also reviews correctness.** A
   week-review pull request is a cleanup from reviewing a past period's code
   (duplication, over-engineering, clarity, readability), with the bugs found
@@ -494,11 +703,17 @@ Issues
 - **Work by descending priority.** Triage all open issues again (both labels)
   whenever ``prio:high`` (the important ones) or ``difficulty:easy`` (the
   low-hanging fruit) becomes empty. Triage changes labels only.
-- **Upstream bugs** are filed upstream only with the maintainer's agreement,
-  with a minimal reproduction (openfx-gmic: a ``gmic`` command line).
-  openfx-io drafts them first in an issue labelled ``upstream`` and
-  ``prio:low``, and files nothing upstream before the 2.6 release.
-- See :doc:`issue-triage` for Natron's open issues.
+- **Upstream bugs** are drafted first in an issue labelled ``upstream`` and
+  ``prio:low``, with a minimal reproduction (openfx-gmic: a ``gmic`` command
+  line), and filed upstream only with the maintainer's agreement. openfx-io
+  files nothing upstream before the 2.6 release.
+- **Deferred and queued work goes into an issue,** as a checklist, never only
+  into a local file. *Why: others see it, and it outlives the machine.*
+- **The labels are the triage:** Natron's open issues by priority are the
+  `prio:high <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Ahigh>`__,
+  `prio:normal <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Anormal>`__
+  and `prio:low <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Aprio%3Alow>`__
+  queries. :doc:`issue-triage` explains the method.
 
 Tests
 -----
@@ -518,9 +733,8 @@ These rules apply to the unit and script tests of every repository (Natron's
   not a test: it stays at the suite root or in ``common/``. Script- and
   data-driven suites split their case files, not their driver. Natron:
   ``Tests/functional/`` and ``Tests/regression/`` (each with ``gui/`` for the
-  Python GUI drivers), ``Tests/common/`` and ``Tests/plugins/`` (being
-  introduced by #2052: until then, all tests are in ``Tests/`` and
-  ``Tests/gui/``); the
+  Python GUI drivers), ``Tests/common/`` and ``Tests/plugins/`` (which
+  don't exist yet: today all tests are in ``Tests/`` and ``Tests/gui/``); the
   ``TestsFunctional`` and ``TestsRegression`` programs are linked from one
   object library, and special programs (the cache tests, software OpenGL) keep
   their own binaries.
@@ -560,12 +774,11 @@ These rules apply to the unit and script tests of every repository (Natron's
   notice. A sample whose licence doesn't allow redistribution isn't used.
 - **Tests are built and run through CMake and ctest,** never from hand-written
   Makefiles (openfx's exceptions: `Differences between the repositories`_).
-  While RB-2.6 still supports qmake, the test lists of the ``*.pro`` files and
-  of ``CMakeLists.txt`` stay in sync.
 - **Every CI configuration that runs tests runs the full set,** the weekly-only
   ones (Debug, Qt 6, other compilers) included. Only tests that need what the
   runner lacks are left out (the GUI tests where there is no display), and the
-  configuration says which and why.
+  configuration says which and why. The exception: an opt-in test that needs a
+  download runs in the weekly and manual runs only (decided 2026-12-04).
 - **Contracts are never "trivial":** every public call of Natron's Python API
   stays tested, old ``.ntp`` and ``.py`` projects keep loading (including each
   ``BOOST_CLASS_VERSION`` path), and NatronRenderer's options and exit statuses
@@ -587,7 +800,13 @@ macOS: MacPorts and INSTALL_MACOS.md
 ------------------------------------
 
 - **MacPorts, never Homebrew**, for every macOS build: a Homebrew tool on the
-  ``PATH`` silently pulls in Homebrew headers and libraries.
+  ``PATH`` silently pulls in Homebrew headers and libraries. On a Mac that
+  also has Homebrew, run every build, configure or ``port`` command in a shell
+  set up for MacPorts: ``export
+  PATH=/opt/local/bin:/opt/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin; unset
+  HOMEBREW_PREFIX HOMEBREW_CELLAR HOMEBREW_REPOSITORY``, after which ``which
+  pkg-config`` prints ``/opt/local/bin/pkg-config``. Run ``gh`` and ``git
+  push`` from another shell.
 - **Keep the overlay's three files consistent on every Portfile change**
   (``tools/MacPorts``): ``Portfile`` (what MacPorts uses), ``Portfile.orig``
   (the upstream Portfile it is based on) and ``Portfile.patch`` (Natron's
@@ -601,6 +820,60 @@ macOS: MacPorts and INSTALL_MACOS.md
   variants, pins, compiler, OSMesa/LLVM, Python/Qt, build commands), or when
   running the steps shows a missing, wrong or out-of-order step, and keep
   ``tools/tart/provision.sh`` consistent with it.
+
+Shared build machine
+--------------------
+
+These rules hold on any machine that several people or jobs build on at the
+same time, such as the maintainer's macOS build Mac.
+
+- **Heavy jobs take a build slot.** Every configure, build, long test run or
+  SDK build takes one of the two slots of the machine's build-slot script,
+  and releases it when it ends; each builds with ``-j4`` at most. A job takes
+  a slot only while the load average is below 30, at least 20% of the memory
+  is free and the disk has at least 30 GB free (50 GB for the second slot);
+  otherwise it waits. The container SDK image build may run beside the two
+  slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **Installs are the owner's.** Only the machine's owner uses ``sudo`` and
+  installs or upgrades the ports (see ``INSTALL_MACOS.md``); a job that needs
+  a missing port stops and asks.
+- **Build and run under** ``/tmp``: build trees and test binaries go into the
+  shared scratch directory under ``/tmp``, one ``mktemp -d`` directory per
+  job, never into ``~/Documents`` or a worktree there. *Why: macOS asks for
+  the privacy (TCC) permission of every new binary that touches*
+  ``~/Documents``.
+- **Clean only your own scratch entries,** and only those untouched for 12
+  hours, not open by any process, and holding no uncommitted or unpushed git
+  work. Never delete the whole scratch directory, and never touch the
+  uncommitted files of a main checkout. Scratch work is lost on reboot, and
+  macOS deletes the ``/tmp`` files unused for about three days: push
+  work-in-progress branches early.
+- **Shared tools live outside** ``/tmp``: the shared scripts (the build slot,
+  the GUI idle check, the reference-host wrapper) and the long-lived inputs
+  that many builds use (GoogleTest, OCIO configs) are in one tools directory
+  outside every repository, linked from the scratch directory, so that they
+  survive reboots and the ``/tmp`` cleanup.
+- **Run Natron binaries under the lldb wrapper** (``Tests/gui/natron-lldb.sh``,
+  see :doc:`contributing`): Natron, ``NatronRenderer``, ``Tests``, the OpenFX
+  hosts and test programs, each under ``timeout -s TERM`` (never ``SIGKILL``),
+  and check their exit statuses. *Why: a crash then prints the backtraces of
+  all threads, instead of opening the macOS crash dialog.*
+- **GUI applications** (Natron, other hosts) are launched only with the
+  agreement of the person at the machine, or after 5 minutes without
+  keyboard or mouse input (the idle-check script). Headless runs
+  (``NatronRenderer`` with its input from ``/dev/null``, ``Tests``,
+  ``hostDemo``) are always fine. *Why: a GUI window takes the focus from
+  whoever is typing.*
+- **Reference-host checks:** when a decision depends on what the reference
+  host does, run it through the fixed wrapper script: headless by default,
+  in the host's safe mode (no third-party plug-ins), with an empty home
+  directory and a timeout. A GUI run (for screenshots) needs the
+  maintainer's agreement, like any GUI launch above. It takes no build slot,
+  but waits while the load average is above 30. The non-commercial reference
+  host refuses third-party OpenFX plug-ins, so only its built-in nodes can be
+  compared. Public text about these checks, their results or a decision
+  based on them (issues, pull requests, comments, the documentation) says
+  "the reference host", never its name.
 
 Differences between the repositories
 ------------------------------------
@@ -619,8 +892,9 @@ Differences between the repositories
    * - Merge method
      - Natron: squash for one issue, rebase for several (see `Pull
        requests`_). openfx-io: one commit per pull request (review fixes
-       squashed). openfx-arena: squash. openfx: upstream OpenFX is merged in
-       regularly, with a real merge commit.
+       squashed). openfx-arena: squash. openfx-gmic: squash for one issue,
+       rebase for several. openfx: upstream OpenFX is merged in regularly,
+       with a real merge commit.
    * - CHANGELOG
      - Every pull request has a ``### CHANGELOG`` section. Natron's collection
        also reads those of the plug-in repositories (see
@@ -664,10 +938,8 @@ Differences between the repositories
    * - Labels
      - openfx-arena: ``type:`` and ``area:`` labels, no ``func:``.
    * - Tests
-     - openfx: its pytest suites and check programs run outside ctest until
-       `openfx#394 <https://github.com/NatronGitHub/openfx/pull/394>`_ moves
-       its tests under ctest, with functional/regression and backend labels.
-       After it, only what can't run under ctest stays outside: the
+     - openfx: its tests run under ctest, with functional/regression and
+       backend labels. Only what can't run under ctest stays outside: the
        pip-installed ofxh of ``extended.yml`` (no CMake test tree), the
        Makefile build's ``make-build-test.sh`` (no ctest) and Windows'
        ``openglRenderChecks`` on Mesa (run from the runner's Mesa folder).
@@ -720,7 +992,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
    * - 2026-11-25
      - CHANGELOG lines in the pull request descriptions (it replaced editing
        ``CHANGELOG.md`` in each pull request). Fewer pull requests, more
-       issues fixed in each. Drafts run no CI (#1837; it reversed the
+       issues fixed in each. Drafts run no CI (it reversed the
        2026-11-24 decision that drafts run CI). Each review round is posted on
        the pull request. Rebase before marking ready. Never silence
        deprecation warnings. A plug-in's compatible addition (a new parameter
@@ -729,17 +1001,19 @@ and the rule each one replaced, so that the rules themselves need no dates:
    * - 2026-11-26
      - Week-review pull requests get Reviewer C. The author resolves the
        threads it answered. No duplicate line comments. Once the maintainer
-       has approved a pull request, the coordinating session merges it when
-       the reviewers say "merge", CI passes and it is rebased.
+       has approved a pull request, the person coordinating the reviews
+       merges it when the reviewers say "merge", CI passes and it is
+       rebased.
    * - 2026-11-27
      - A reconcile pass ends each review round.
    * - 2026-11-28
-     - Test rules: functional and regression tests in separate directories
-       (#2052). A declined finding stays open (it replaced resolving every
+     - Test rules: functional and regression tests in separate directories.
+       A declined finding stays open (it replaced resolving every
        answered thread). Marking a pull request ready runs CI on the rebased
        head. The ``Assisted-by`` trailer. openfx moves its tests under ctest.
        A plug-in's new default needs a new major. openfx-arena keeps its
        ReadCDR test sample in git, an exception to the test-assets rule.
+       The weekly code review of each repository's default branch.
    * - 2026-11-29
      - The review cycle runs locally, in review files, and ends with one push
        and one "Final reconciled review" comment (it replaced posting each
@@ -747,5 +1021,37 @@ and the rule each one replaced, so that the rules themselves need no dates:
        by Reviewers A and B, and Reviewer C reconciles. A pull request is
        marked ready only after its push's draft run has finished. Findings
        that a pull request doesn't resolve become issues (``type:bug``, or
-       ``decision-needed`` for anything that needs the maintainer's input)
-       (#2098).
+       ``decision-needed`` for anything that needs the maintainer's input).
+   * - 2026-11-30
+     - Weekly build keys, in every repository: only fully pinned
+       jobs skip an unchanged key, jobs with a rolling toolchain rebuild
+       every week (it replaced "skip only if the head is the one last
+       tested"). Weekly assets and SDKs are kept 30 days, the two latest per
+       platform and architecture always (it replaced "kept at least 14
+       days"). openfx-io and openfx-arena build against Natron's SDKs;
+       openfx, openfx-misc and openfx-gmic need none. One shared script in
+       Natron, called through a pinned reusable workflow. Two heavy jobs at
+       a time on the shared build machine (it replaced one).
+   * - 2026-12-01
+     - The macOS DMGs are also tested on macOS 15, in every run that builds
+       them: blocking when that test runs and fails, not when it gets no
+       runner. Natron is built with CMake only, on RB-2.6 too (it replaced
+       "on RB-2.6, qmake stays, and the source lists of the ``*.pro`` files
+       and ``CMakeLists.txt`` are kept in sync").
+   * - 2026-12-02
+     - Package, weekly and release jobs that got no runner are re-run on a
+       bounded schedule, the only exception to never re-running a macOS job.
+   * - 2026-12-03
+     - The documentation never cites issues or pull requests, and never
+       says that a statement is waiting for a re-check.
+   * - 2026-12-04
+     - An opt-in test that needs a download runs only in the weekly and
+       manual runs. Reference-host checks run headless through a wrapper, in
+       the host's safe mode, and public text never names the host. Scratch
+       entries are cleaned only when stale, by their owner. The shared tools
+       live outside ``/tmp``. The weekly code review runs after the weekly
+       runs, up to the commit they built, and reviews their results too.
+       The rule that the documentation cites no issues also covers the
+       user-facing files at each repository's root (README, ``INSTALL*``,
+       CONTRIBUTING, BUGS); not the changelog, the code of conduct or the
+       maintainer notes under ``tools/``.

@@ -19,7 +19,8 @@ with :meth:`ImageLayer<NatronEngine.ImageLayer.ImageLayer>`, and the OpenFX plan
 the default layers. ``<`` orders layers by plane ID, then channel names, so layers can be
 sorted, and, since equal layers have equal hashes, used as dict keys or set items.
 
-See :ref:`detailed<ImageLayer.details>` description...
+See the :ref:`detailed<ImageLayer.details>` description, and :ref:`projectSettings-layers` for an
+introduction.
 
 Functions
 ^^^^^^^^^
@@ -111,8 +112,7 @@ Member functions description
 
 This static function returns a hash computed from the plane ID and the channel names of
 *layer*, the fields that ``==`` compares, so that equal layers have equal hashes.
-Up to Natron 2.5, it always returned 0
-(`issue #1275 <https://github.com/NatronGitHub/Natron/issues/1275>`_).
+Up to Natron 2.5, it always returned 0.
 
 .. method:: ImageLayer.getNoneComponents()
 

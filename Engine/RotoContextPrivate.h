@@ -42,7 +42,6 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QReadWriteLock>
 #include <QCoreApplication>
 #include <QThread>
-#include <QReadWriteLock>
 #include <QWaitCondition>
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -60,6 +59,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/MergingEnum.h"
 #include "Engine/Node.h"
 #include "Engine/RotoContext.h"
+#include "Engine/RotoDrawableItem.h"
 #include "Engine/RotoPaint.h"
 #include "Engine/Transform.h"
 #include "Engine/ViewIdx.h"
@@ -88,12 +88,28 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoFeatherParam "feather"
 #define kRotoFeatherParamLabel "Feather"
 #define kRotoFeatherHint \
-    "Controls the distance of feather (in pixels) to add around the selected shape(s)"
+    "Controls the distance of feather (in pixels) to add around the selected shape(s). A negative distance puts " \
+    "the feather inside the shape: it is transparent at the shape, and opaque at that distance inside."
 
 #define kRotoFeatherFallOffParam "featherFallOff"
 #define kRotoFeatherFallOffParamLabel "Feather fall-off"
 #define kRotoFeatherFallOffHint \
-    "Controls the rate at which the feather is applied on the selected shape(s)."
+    "Controls the rate at which the feather is applied on the selected shape(s): the exponent of the fall-off " \
+    "curve. Above 1, the feather fades out faster from the shape; below 1, slower."
+
+#define kRotoFeatherFallOffCurveParam "featherFallOffCurve"
+#define kRotoFeatherFallOffCurveParamLabel "Fall-off curve"
+#define kRotoFeatherFallOffCurveHint \
+    "The profile of the feather of the selected shape(s). At the fraction t of the feather (0 at its outer edge, 1 " \
+    "at the shape), the alpha is curve(t) to the power of the feather fall-off.\n" \
+    "Projects saved by Natron 2.5 and earlier open with Natron 2.5, the feather they were made with; new shapes " \
+    "(also those made by Python scripts) use Linear."
+#define kRotoFeatherFallOffCurveLinear "linear", "Linear", "t."
+#define kRotoFeatherFallOffCurveEaseIn "easeIn", "Ease in", "t squared: slow near the outer edge."
+#define kRotoFeatherFallOffCurveEaseOut "easeOut", "Ease out", "1 - (1 - t) squared: slow near the shape."
+#define kRotoFeatherFallOffCurveSmooth "smooth", "Smooth", "3 t^2 - 2 t^3: slow at both ends."
+#define kRotoFeatherFallOffCurveNatron25 "natron25", "Natron 2.5", \
+    "The feather of Natron 2.5 and earlier: about t^2, computed in 8 bits, with rounded corners."
 
 #define kRotoActivatedParam "activated"
 #define kRotoActivatedParamLabel "Activated"
@@ -122,10 +138,12 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoCompOperatorParam "operator"
 #define kRotoCompOperatorParamLabel "Operator"
 #define kRotoCompOperatorHint \
-    "The compositing operator controls how this shape is merged with the shapes that have already been rendered.\n" \
-    "The roto mask is initialised as black and transparent, then each shape is drawn in the selected order, with the selected color and operator.\n" \
-    "Finally, the mask is composed with the source image, if connected, using the 'over' operator.\n" \
-    "See http://cairographics.org/operators/ for a full description of available operators."
+    "The operator that merges this shape (A) with what is under it (B): the Bg input and the shapes drawn before it.\n" \
+    "A blending mode (e.g. multiply, plus, min, overlay) blends B with the color of the shape inside the shape only, " \
+    "mixed by the alpha of the shape (with its opacity and feather): (1 - a) B + a op(B, color), with B as the A " \
+    "input of the operator (minus subtracts the color from B, overlay overlays the color on B). Outside the shape, B " \
+    "is unchanged. The other operators (e.g. over, screen, in, mask) merge the shape, premultiplied by its alpha, with " \
+    "B as the Merge node does."
 
 #define kRotoBrushSourceColor "sourceType"
 #define kRotoBrushSourceColorLabel "Source"
@@ -174,6 +192,16 @@ CLANG_DIAG_ON(uninitialized)
 #define kRotoBrushBuildupParamLabel "Build-up"
 #define kRotoBrushBuildupParamHint "When checked, the paint stroke builds up when painted over itself"
 
+#define kRotoBrushNatron25Param "natron25Brush"
+#define kRotoBrushNatron25ParamLabel "Natron 2.5 brush"
+#define kRotoBrushNatron25ParamHint \
+    "Paints the stroke as Natron 2.5 and earlier did: wider soft dabs computed in 8 bits, hard dabs without " \
+    "antialiasing whose opacity the pressure does not alter, dabs closer together where the pressure makes them " \
+    "smaller, the visible portion counted in the points evaluated along the stroke, and a Blur stroke that fades to " \
+    "black near the edges of the image.\n" \
+    "Projects saved by Natron 2.5 and earlier open with it checked, so that their strokes render as they did; new " \
+    "strokes (also those made by Python scripts) have it unchecked."
+
 #define kRotoBrushTimeOffsetParam "timeOffset"
 #define kRotoBrushTimeOffsetParamLabel "Clone time offset"
 #define kRotoBrushTimeOffsetParamHint "When the Clone tool is used, this determines depending on the time offset mode the source frame to " \
@@ -213,7 +241,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushCenterParam "cloneCenter"
 #define kRotoBrushCenterParamLabel "Center"
-#define kRotoBrushCenterParamHint ""
+#define kRotoBrushCenterParamHint "The centre of the rotation, scale and skew of the clone transform. A new stroke has it at the centre of the format of the RotoPaint node: the format of its input, or the project format without an input."
 
 #define kRotoBrushFilterParam "cloneFilter"
 #define kRotoBrushFilterParamLabel "Filter"
@@ -221,7 +249,26 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushBlackOutsideParam "blackOutside"
 #define kRotoBrushBlackOutsideParamLabel "Black Outside"
-#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black"
+#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black.\n" \
+    "New Clone and Reveal strokes have it unchecked, and extend the edges of their source instead, when the Transform " \
+    "plug-in has Extend Edges; Reset to Default checks it."
+
+#define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
+#define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"
+#define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down, so that the details too small " \
+    "for the output blur instead of aliasing. Impulse and Box are not affected. Off in draft renders."
+
+// The options of Downscale Filtering, those of the Transform plug-in (kParamFilterDownscale in SupportExt's ofxsFilter.h)
+#define kDownscaleFilteringOff "Off"
+#define kDownscaleFilteringOffHint "Supersample with the bilinear filter."
+#define kDownscaleFilteringExact "Exact"
+#define kDownscaleFilteringExactHint "Widen the filter by the inverse of the scale (up to 1/16) in each direction of the source image. " \
+    "Slow when the scale is small, and with motion blur, whose cost is multiplied by the number of samples."
+#define kDownscaleFilteringFeline "Feline"
+#define kDownscaleFilteringFelineHint "Filter the footprint of each output pixel in the source, an ellipse, with an elliptical Gaussian " \
+    "(EWA), approximated by Gaussian samples along its long axis (Feline, McCormack et al. 1999): skews, rotations and " \
+    "perspectives are filtered along the directions they stretch and shrink the image. Where the image is not scaled down, " \
+    "the filter interpolates it."
 
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
@@ -370,6 +417,34 @@ enum RotoPaintItemLifeTimeTypeEnum
 
 
 NATRON_NAMESPACE_ENTER
+
+// Whether a shape or solid stroke with the operator op blends its colour with the tree upstream through its own nodes
+// (RotoDrawableItem::refreshNodesConnections()): the blending modes (Merge::isMaskable()), but plus and exclusion,
+// linear in A, for which merging the premultiplied item gives the same result, also when the items share one Merge
+inline bool
+rotoBlendsColor(MergingFunctionEnum op)
+{
+    return Merge::isMaskable(op) && (op != eMergePlus) && (op != eMergeExclusion);
+}
+
+// The options of the Fall-off curve parameter, in the order of RotoFeatherFallOffCurveEnum
+inline void
+populateFeatherFallOffCurveChoices(KnobChoice* knob)
+{
+    std::vector<ChoiceOption> choices;
+    assert(choices.size() == eRotoFeatherFallOffCurveLinear);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveLinear) );
+    assert(choices.size() == eRotoFeatherFallOffCurveEaseIn);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveEaseIn) );
+    assert(choices.size() == eRotoFeatherFallOffCurveEaseOut);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveEaseOut) );
+    assert(choices.size() == eRotoFeatherFallOffCurveSmooth);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveSmooth) );
+    assert(choices.size() == eRotoFeatherFallOffCurveNatron25);
+    choices.push_back( ChoiceOption(kRotoFeatherFallOffCurveNatron25) );
+    knob->populateChoices(choices);
+    knob->setDefaultValue( (int)eRotoFeatherFallOffCurveLinear );
+}
 
 struct RotoFeatherVertex
 {
@@ -712,6 +787,49 @@ struct RotoDrawableItemPrivate
     Q_DECLARE_TR_FUNCTIONS(RotoDrawableItem)
 
 public:
+    // The option of the Clone Filter that a new stroke gets
+    static constexpr const char* kCloneFilterDefault = "cubic";
+
+    // The options of the Clone Filter of a stroke, which its Transform node gets by index: those of the Transform
+    // plug-in's Filter (SupportExt's ofxsFilter.h). The RotoPaint node's Filter, which is linked to the selected
+    // strokes' Filter by index, has the same ones (#2158, #2232).
+    static std::vector<ChoiceOption> cloneFilterOptions()
+    {
+        std::vector<ChoiceOption> choices;
+
+        choices.push_back(ChoiceOption("impulse", kFilterImpulse, tr(kFilterImpulseHint).toStdString()));
+        choices.push_back(ChoiceOption("box", kFilterBox, tr(kFilterBoxHint).toStdString()));
+        choices.push_back(ChoiceOption("bilinear", kFilterBilinear, tr(kFilterBilinearHint).toStdString()));
+        choices.push_back(ChoiceOption("cubic", kFilterCubic, tr(kFilterCubicHint).toStdString()));
+        choices.push_back(ChoiceOption("keys", kFilterKeys, tr(kFilterKeysHint).toStdString()));
+        choices.push_back(ChoiceOption("simon", kFilterSimon, tr(kFilterSimonHint).toStdString()));
+        choices.push_back(ChoiceOption("rifman", kFilterRifman, tr(kFilterRifmanHint).toStdString()));
+        choices.push_back(ChoiceOption("mitchell", kFilterMitchell, tr(kFilterMitchellHint).toStdString()));
+        choices.push_back(ChoiceOption("parzen", kFilterParzen, tr(kFilterParzenHint).toStdString()));
+        choices.push_back(ChoiceOption("notch", kFilterNotch, tr(kFilterNotchHint).toStdString()));
+
+        return choices;
+    }
+
+    // The option of the Clone Downscale Filtering that a new stroke gets, the default of the Transform plug-in
+    static constexpr const char* kCloneDownscaleFilteringDefault = "exact";
+
+    // The options of the Clone Downscale Filtering of a stroke, which its Transform node gets by index: those of the
+    // Transform plug-in's Downscale Filtering (a Transform that has the Prefilter Downscaling Boolean instead gets
+    // on unless Off). The RotoPaint node's Downscale Filtering, which is linked to the selected strokes' by index, has
+    // the same ones.
+    static std::vector<ChoiceOption> cloneDownscaleFilteringOptions()
+    {
+        std::vector<ChoiceOption> choices;
+
+        choices.push_back(ChoiceOption("off", kDownscaleFilteringOff, tr(kDownscaleFilteringOffHint).toStdString()));
+        choices.push_back(ChoiceOption("exact", kDownscaleFilteringExact, tr(kDownscaleFilteringExactHint).toStdString()));
+        choices.push_back(ChoiceOption("feline", kDownscaleFilteringFeline, tr(kDownscaleFilteringFelineHint).toStdString()));
+
+        return choices;
+    }
+
+public:
     /*
      * The effect node corresponds to the following given the selected tool:
      * Stroke= RotoOFX
@@ -724,8 +842,14 @@ public:
      *
      * Each effect is followed by a merge (except for the ones that use a merge) with the user given operator
      * onto the previous tree upstream of the effectNode.
+     *
+     * When the operator of a shape or solid stroke is a blending mode (rotoBlendsColor()), blendNode, a Merge with
+     * that operator, blends the tree upstream (A) with colorNode, a Constant of the colour of the item (B, opaque),
+     * and the merge copies the result where the item is (it is masked by the item): see
+     * RotoDrawableItem::refreshNodesConnections(). They are created when the item first gets a blending mode.
      */
     NodePtr effectNode;
+    NodePtr colorNode, blendNode;
     NodePtr mergeNode;
     NodePtr timeOffsetNode, frameHoldNode;
     double overlayColor[4]; //< the color the shape overlay should be drawn with, defaults to smooth red
@@ -733,6 +857,7 @@ public:
     KnobDoublePtr feather; //< number of pixels to add to the feather distance (from the feather point), between -100 and 100
     KnobDoublePtr featherFallOff; //< the rate of fall-off for the feather, between 0 and 1,  0.5 meaning the
                                                   //alpha value is half the original value when at half distance from the feather distance
+    KnobChoicePtr featherFallOffCurve; //< the profile of the feather (RotoFeatherFallOffCurveEnum)
     KnobChoicePtr lifeTime;
     KnobBoolPtr activated; //< should the curve be visible/rendered ? (animable)
     KnobIntPtr lifeTimeFrame;
@@ -755,6 +880,7 @@ public:
     KnobDoublePtr brushHardness;
     KnobDoublePtr effectStrength;
     KnobBoolPtr pressureOpacity, pressureSize, pressureHardness, buildUp;
+    KnobBoolPtr natron25Brush; //< paint the stroke as Natron 2.5 did (projects saved by Natron 2.5 and earlier)
     KnobDoublePtr visiblePortion; // [0,1] by default
     KnobDoublePtr cloneTranslate;
     KnobDoublePtr cloneRotate;
@@ -766,6 +892,7 @@ public:
     KnobDoublePtr cloneCenter;
     KnobChoicePtr cloneFilter;
     KnobBoolPtr cloneBlackOutside;
+    KnobChoicePtr cloneDownscaleFiltering;
     KnobChoicePtr sourceColor;
     KnobIntPtr timeOffset;
     KnobChoicePtr timeOffsetMode;
@@ -783,12 +910,15 @@ public:
 
     RotoDrawableItemPrivate(bool isPaintingNode)
         : effectNode()
+        , colorNode()
+        , blendNode()
         , mergeNode()
         , timeOffsetNode()
         , frameHoldNode()
         , opacity()
         , feather()
         , featherFallOff()
+        , featherFallOffCurve()
         , lifeTime()
         , activated()
         , lifeTimeFrame()
@@ -813,6 +943,7 @@ public:
         , pressureSize()
         , pressureHardness()
         , buildUp()
+        , natron25Brush()
         , visiblePortion()
         , cloneTranslate()
         , cloneRotate()
@@ -824,6 +955,7 @@ public:
         , cloneCenter()
         , cloneFilter()
         , cloneBlackOutside()
+        , cloneDownscaleFiltering()
         , sourceColor()
         , timeOffset()
         , timeOffsetMode()
@@ -845,8 +977,7 @@ public:
         feather->setHintToolTip( tr(kRotoFeatherHint) );
         feather->setName(kRotoFeatherParam);
         feather->populate();
-        feather->setMinimum(0);
-        feather->setDisplayMinimum(0);
+        feather->setDisplayMinimum(-100);
         feather->setDisplayMaximum(500);
         feather->setDefaultValue(ROTO_DEFAULT_FEATHER);
         knobs.push_back(feather);
@@ -861,6 +992,13 @@ public:
         featherFallOff->setDisplayMaximum(5.);
         featherFallOff->setDefaultValue(ROTO_DEFAULT_FEATHERFALLOFF);
         knobs.push_back(featherFallOff);
+
+        featherFallOffCurve = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoFeatherFallOffCurveParamLabel), 1, true);
+        featherFallOffCurve->setHintToolTip( tr(kRotoFeatherFallOffCurveHint) );
+        featherFallOffCurve->setName(kRotoFeatherFallOffCurveParam);
+        featherFallOffCurve->populate();
+        populateFeatherFallOffCurveChoices( featherFallOffCurve.get() );
+        knobs.push_back(featherFallOffCurve);
 
 
         lifeTime = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoDrawableItemLifeTimeParamLabel), 1, true);
@@ -1059,6 +1197,17 @@ public:
         buildUp->setDefaultValue(true);
         knobs.push_back(buildUp);
 
+        natron25Brush = std::make_shared<KnobBool>((KnobHolder*)NULL, tr(kRotoBrushNatron25ParamLabel), 1, true);
+        natron25Brush->setName(kRotoBrushNatron25Param);
+        natron25Brush->populate();
+        natron25Brush->setHintToolTip( tr(kRotoBrushNatron25ParamHint) );
+        natron25Brush->setAnimationEnabled(false);
+        natron25Brush->setDefaultValue(false);
+        // hidden: set when a project of Natron 2.5 or earlier loads (RotoDrawableItem::load()), saved, and settable
+        // from Python; the RotoPaint node has no copy of it (#2510)
+        natron25Brush->setSecretByDefault(true);
+        knobs.push_back(natron25Brush);
+
 
         visiblePortion = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoBrushVisiblePortionParamLabel), 2, true);
         visiblePortion->setName(kRotoBrushVisiblePortionParam);
@@ -1135,25 +1284,8 @@ public:
         cloneFilter->setName(kRotoBrushFilterParam);
         cloneFilter->setHintToolTip( tr(kRotoBrushFilterParamHint) );
         cloneFilter->populate();
-        int defVal = 0;
-        {
-            std::vector<ChoiceOption> choices;
-//#pragma message WARN("TODO: better sync with OFX filter param")
-            // must be kept in sync with ofxsFilter.h
-            choices.push_back(ChoiceOption("impulse", kFilterImpulse, tr(kFilterImpulseHint).toStdString()));
-            choices.push_back(ChoiceOption("box", kFilterBox, tr(kFilterBoxHint).toStdString()));
-            choices.push_back(ChoiceOption("bilinear", kFilterBilinear, tr(kFilterBilinearHint).toStdString()));
-            defVal = choices.size(); // cubic
-            choices.push_back(ChoiceOption("cubic", kFilterCubic, tr(kFilterCubicHint).toStdString()));
-            choices.push_back(ChoiceOption("keys", kFilterKeys, tr(kFilterKeysHint).toStdString()));
-            choices.push_back(ChoiceOption("simon", kFilterSimon, tr(kFilterSimonHint).toStdString()));
-            choices.push_back(ChoiceOption("rifman", kFilterRifman, tr(kFilterRifmanHint).toStdString()));
-            choices.push_back(ChoiceOption("mitchell", kFilterMitchell, tr(kFilterMitchellHint).toStdString()));
-            choices.push_back(ChoiceOption("parzen", kFilterParzen, tr(kFilterParzenHint).toStdString()));
-            choices.push_back(ChoiceOption("notch", kFilterNotch, tr(kFilterNotchHint).toStdString()));
-            cloneFilter->populateChoices(choices);
-        }
-        cloneFilter->setDefaultValue(defVal);
+        cloneFilter->populateChoices( cloneFilterOptions() );
+        cloneFilter->setDefaultValueFromID(kCloneFilterDefault);
         knobs.push_back(cloneFilter);
 
 
@@ -1163,6 +1295,15 @@ public:
         cloneBlackOutside->populate();
         cloneBlackOutside->setDefaultValue(true);
         knobs.push_back(cloneBlackOutside);
+
+        // Exact, as in the Transform plug-in (#2211, #2315)
+        cloneDownscaleFiltering = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
+        cloneDownscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
+        cloneDownscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
+        cloneDownscaleFiltering->populate();
+        cloneDownscaleFiltering->populateChoices( cloneDownscaleFilteringOptions() );
+        cloneDownscaleFiltering->setDefaultValueFromID(kCloneDownscaleFilteringDefault);
+        knobs.push_back(cloneDownscaleFiltering);
 
         sourceColor = std::make_shared<KnobChoice>((KnobHolder*)NULL, tr(kRotoBrushSourceColorLabel), 1, true);
         sourceColor->setName(kRotoBrushSourceColor);
@@ -1324,6 +1465,7 @@ public:
     KnobDoubleWPtr opacity;
     KnobDoubleWPtr feather;
     KnobDoubleWPtr featherFallOff;
+    KnobChoiceWPtr featherFallOffCurve;
     KnobChoiceWPtr lifeTime;
     KnobBoolWPtr activated; //<allows one to disable a shape on a specific frame range
     KnobIntWPtr lifeTimeFrame;
@@ -1385,6 +1527,13 @@ public:
 
     ///This keeps track  of the items linked to the context knobs
     std::list<RotoItemPtr> selectedItems;
+    // The selected items that the properties panel edits (RotoContext::selectInternal()), not the items of a selected
+    // layer. Each parameter of one follows the node's parameter of the same name, or keeps its own value, from the
+    // selection or from a script (RotoContext::countItemsFollowing()). Main thread only, like the selection code.
+    std::list<RotoDrawableItemWPtr> panelItems;
+    // Set while the selection code itself changes the node's parameters or the links of the items' parameters to them:
+    // these are not edits (see RotoContext::routeSelectedItemKnobChange() and onNodeKnobEdited()). Main thread only.
+    int changingLinks = 0;
     RotoItemPtr lastInsertedItem;
     RotoItemPtr lastLockedItem;
     mutable QMutex doingNeatRenderMutex;
@@ -1521,8 +1670,7 @@ public:
         KnobDoublePtr featherKnob = AppManager::createKnob<KnobDouble>(effect.get(), tr(kRotoFeatherParamLabel), 1, true);
         featherKnob->setHintToolTip( tr(kRotoFeatherHint) );
         featherKnob->setName(kRotoFeatherParam);
-        featherKnob->setMinimum(0);
-        featherKnob->setDisplayMinimum(0);
+        featherKnob->setDisplayMinimum(-100);
         featherKnob->setDisplayMaximum(500);
         featherKnob->setDefaultValue(ROTO_DEFAULT_FEATHER);
         featherKnob->setDefaultAllDimensionsEnabled(false);
@@ -1546,6 +1694,17 @@ public:
         knobs.push_back(featherFallOffKnob);
         shapeKnobs.push_back(featherFallOffKnob);
         featherFallOff = featherFallOffKnob;
+
+        KnobChoicePtr featherFallOffCurveKnob = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoFeatherFallOffCurveParamLabel), 1, true);
+        featherFallOffCurveKnob->setHintToolTip( tr(kRotoFeatherFallOffCurveHint) );
+        featherFallOffCurveKnob->setName(kRotoFeatherFallOffCurveParam);
+        populateFeatherFallOffCurveChoices( featherFallOffCurveKnob.get() );
+        featherFallOffCurveKnob->setDefaultAllDimensionsEnabled(false);
+        featherFallOffCurveKnob->setIsPersistent(false);
+        shapePage->addKnob(featherFallOffCurveKnob);
+        knobs.push_back(featherFallOffCurveKnob);
+        shapeKnobs.push_back(featherFallOffCurveKnob);
+        featherFallOffCurve = featherFallOffCurveKnob;
 
         {
             KnobChoicePtr sourceType = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushSourceColorLabel), 1, true);
@@ -1672,7 +1831,10 @@ public:
             KnobButtonPtr resetCloneCenter = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCloneCenterParamLabel), 1, true);
             resetCloneCenter->setName(kRotoResetCloneCenterParam);
             resetCloneCenter->setHintToolTip( tr(kRotoResetCloneCenterParamHint) );
-            resetCloneCenter->setAllDimensionsEnabled(false);
+            // disabled without a selected shape (deselectInternal()), also by default, as for the other parameters of the
+            // shapes and as RotoContext::load() does: a new node (e.g. created by a Python project) is saved as a
+            // loaded one, without their state (#2006)
+            resetCloneCenter->setDefaultAllDimensionsEnabled(false);
             clonePage->addKnob(resetCloneCenter);
             cloneKnobs.push_back(resetCloneCenter);
             knobs.push_back(resetCloneCenter);
@@ -1682,7 +1844,7 @@ public:
             KnobButtonPtr resetCloneTransform = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCloneTransformParamLabel), 1, true);
             resetCloneTransform->setName(kRotoResetCloneTransformParam);
             resetCloneTransform->setHintToolTip( tr(kRotoResetCloneTransformParamHint) );
-            resetCloneTransform->setAllDimensionsEnabled(false);
+            resetCloneTransform->setDefaultAllDimensionsEnabled(false);
             clonePage->addKnob(resetCloneTransform);
             cloneKnobs.push_back(resetCloneTransform);
             knobs.push_back(resetCloneTransform);
@@ -1695,20 +1857,9 @@ public:
             KnobChoicePtr filter = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushFilterParamLabel), 1, true);
             filter->setName(kRotoBrushFilterParam);
             filter->setHintToolTip( tr(kRotoBrushFilterParamHint) );
-            {
-                std::vector<ChoiceOption> choices;
-                choices.push_back(ChoiceOption(kFilterImpulse, "", tr(kFilterImpulseHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterBilinear, "", tr(kFilterBilinearHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterCubic, "", tr(kFilterCubicHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterKeys, "", tr(kFilterKeysHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterSimon, "", tr(kFilterSimonHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterRifman, "", tr(kFilterRifmanHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterMitchell, "", tr(kFilterMitchellHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterParzen, "", tr(kFilterParzenHint).toStdString()));
-                choices.push_back(ChoiceOption(kFilterNotch, "", tr(kFilterNotchHint).toStdString()));
-                filter->populateChoices(choices);
-            }
-            filter->setDefaultValue(2);
+            // the same options as the strokes' Filter: they are linked by index (#2158, #2232)
+            filter->populateChoices( RotoDrawableItemPrivate::cloneFilterOptions() );
+            filter->setDefaultValueFromID(RotoDrawableItemPrivate::kCloneFilterDefault);
             filter->setDefaultAllDimensionsEnabled(false);
             filter->setAddNewLine(false);
             clonePage->addKnob(filter);
@@ -1725,6 +1876,17 @@ public:
             knobs.push_back(blackOutside);
             cloneKnobs.push_back(blackOutside);
             cloneBlackOutsideKnob = blackOutside;
+
+            KnobChoicePtr downscaleFiltering = AppManager::createKnob<KnobChoice>(effect.get(), tr(kRotoBrushDownscaleFilteringParamLabel), 1, true);
+            downscaleFiltering->setName(kRotoBrushDownscaleFilteringParam);
+            downscaleFiltering->setHintToolTip( tr(kRotoBrushDownscaleFilteringParamHint) );
+            // the same options as the strokes' Downscale Filtering: they are linked by index
+            downscaleFiltering->populateChoices( RotoDrawableItemPrivate::cloneDownscaleFilteringOptions() );
+            downscaleFiltering->setDefaultValueFromID(RotoDrawableItemPrivate::kCloneDownscaleFilteringDefault);
+            downscaleFiltering->setDefaultAllDimensionsEnabled(false);
+            clonePage->addKnob(downscaleFiltering);
+            knobs.push_back(downscaleFiltering);
+            cloneKnobs.push_back(downscaleFiltering);
 
             KnobIntPtr timeOffset = AppManager::createKnob<KnobInt>(effect.get(), tr(kRotoBrushTimeOffsetParamLabel), 1, true);
             timeOffset->setName(kRotoBrushTimeOffsetParam);
@@ -1983,7 +2145,7 @@ public:
         KnobButtonPtr resetCenter = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetCenterParamLabel), 1, true);
         resetCenter->setName(kRotoResetCenterParam);
         resetCenter->setHintToolTip( tr(kRotoResetCenterParamHint) );
-        resetCenter->setAllDimensionsEnabled(false);
+        resetCenter->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(resetCenter);
         knobs.push_back(resetCenter);
         resetCenterKnob = resetCenter;
@@ -1992,7 +2154,7 @@ public:
         transformInteractive->setName(kRotoTransformInteractive);
         transformInteractive->setHintToolTip(tr(kRotoTransformInteractiveHint));
         transformInteractive->setDefaultValue(true);
-        transformInteractive->setAllDimensionsEnabled(false);
+        transformInteractive->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(transformInteractive);
         knobs.push_back(transformInteractive);
         transformInteractiveKnob = transformInteractive;
@@ -2014,7 +2176,7 @@ public:
         KnobButtonPtr resetTransform = AppManager::createKnob<KnobButton>(effect.get(), tr(kRotoResetTransformParamLabel), 1, true);
         resetTransform->setName(kRotoResetTransformParam);
         resetTransform->setHintToolTip( tr(kRotoResetTransformParamHint) );
-        resetTransform->setAllDimensionsEnabled(false);
+        resetTransform->setDefaultAllDimensionsEnabled(false);
         transformPage->addKnob(resetTransform);
         knobs.push_back(resetTransform);
         resetTransformKnob = resetTransform;
@@ -2211,6 +2373,10 @@ public:
                           bool doBuildUp,
                           const std::vector<std::pair<double, double> >& opacityStops,
                           double opacity);
+    // Paints the strokes of the item (a paint stroke with the Natron 2.5 brush, an open shape with the Natron 2.5
+    // fall-off curve) in cairo, as Natron 2.5 did: when the pressure alters the opacity, it scales the soft dabs only,
+    // and a hard dab has the opacity of the stroke (#2510). distToNext is the distance to the next dab at the start;
+    // returns it at the end.
     static double renderStroke(cairo_t* cr,
                                std::vector<cairo_pattern_t*>& dotPatterns,
                                const std::list<std::list<std::pair<Point, double> > >& strokes,
@@ -2220,7 +2386,23 @@ public:
                                double opacity,
                                double time,
                                unsigned int mipmapLevel);
+    // Paints the strokes of the stroke item with the reference host's brush, in floating point (#2398), into coverage
+    // (bounds.width() x bounds.height() values, from the bottom row). distToNext is the distance to the next dab at the
+    // start; returns it at the end. The strokes with the Natron 2.5 brush are painted by renderStroke().
+    static double renderStrokeCoverage(const std::list<std::list<std::pair<Point, double> > >& strokes,
+                                       double distToNext,
+                                       const RotoDrawableItem* stroke,
+                                       bool doBuildup,
+                                       double opacity,
+                                       double time,
+                                       unsigned int mipmapLevel,
+                                       const RectI& bounds,
+                                       std::vector<float>* coverage);
     static void renderBezier(cairo_t* cr, const Bezier* bezier, double opacity, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel);
+    // Renders the closed shape bezier with a feather computed in floating point (the fall-off curves other than Natron
+    // 2.5, #2394) into coverage: its alpha before the opacity, roi.width() x roi.height() values from the bottom row.
+    // cr is a context on a CAIRO_FORMAT_A8 image of roi, in which the shape is filled.
+    static void renderBezierCoverage(cairo_t* cr, const Bezier* bezier, double time, double startTime, double endTime, double mbFrameStep, unsigned int mipmapLevel, const RectI& roi, std::vector<float>* coverage);
     static void renderFeather_cairo(const std::list<RotoFeatherVertex>& vertices, double shapeColor[3],  double fallOff, cairo_pattern_t * mesh);
     static void renderInternalShape_cairo(const std::list<RotoTriangles>& triangles,
                                           const std::list<RotoTriangleFans>& fans,

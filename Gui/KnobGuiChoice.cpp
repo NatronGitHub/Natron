@@ -207,7 +207,7 @@ KnobComboBox::focusOutEvent(QFocusEvent* e)
 KnobGuiChoice::KnobGuiChoice(KnobIPtr knob,
                              KnobGuiContainerI *container)
     : KnobGui(knob, container)
-    , _comboBox(0)
+    , _comboBoxes()
 {
     KnobChoicePtr k = std::dynamic_pointer_cast<KnobChoice>(knob);
     QObject::connect( k.get(), SIGNAL(populated()), this, SLOT(onEntriesPopulated()) );
@@ -224,30 +224,42 @@ KnobGuiChoice::~KnobGuiChoice()
 void
 KnobGuiChoice::removeSpecificGui()
 {
-    _comboBox->deleteLater();
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->deleteLater();
+    }
+    _comboBoxes.clear();
 }
 
 void
 KnobGuiChoice::createWidget(QHBoxLayout* layout)
 {
-    _comboBox = new KnobComboBox( shared_from_this(), 0, layout->parentWidget() );
     KnobChoicePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    _comboBox->setCascading( knob->isCascading() );
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        KnobComboBox* comboBox = new KnobComboBox( shared_from_this(), i, layout->parentWidget() );
+        comboBox->setCascading( knob->isCascading() );
+        _comboBoxes.push_back(comboBox);
+    }
     onEntriesPopulated();
 
-    QObject::connect( _comboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onCurrentIndexChanged(int)) );
-    QObject::connect( _comboBox, SIGNAL(itemNewSelected()), this, SLOT(onItemNewSelected()) );
-    ///set the copy/link actions in the right click menu
-    enableRightClickMenu(_comboBox, 0);
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        KnobComboBox* comboBox = _comboBoxes[i];
+        QObject::connect( comboBox, static_cast<void (ComboBox::*)(int)>(&ComboBox::currentIndexChanged), this, [this, i](int item) {
+            onCurrentIndexChanged(i, item);
+        } );
+        QObject::connect( comboBox, SIGNAL(itemNewSelected()), this, SLOT(onItemNewSelected()) );
+        ///set the copy/link actions in the right click menu
+        enableRightClickMenu(comboBox, i);
 
-    layout->addWidget(_comboBox);
+        layout->addWidget(comboBox);
+    }
 }
 
 void
-KnobGuiChoice::onCurrentIndexChanged(int i)
+KnobGuiChoice::onCurrentIndexChanged(int dimension,
+                                     int i)
 {
     setWarningValue( KnobGui::eKnobWarningChoiceMenuOutOfDate, QString() );
     KnobChoicePtr knob = _knob.lock();
@@ -258,7 +270,7 @@ KnobGuiChoice::onCurrentIndexChanged(int i)
     if ( (i < 0) || ( i >= (int)_menuEntries.size() ) ) {
         return;
     }
-    pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), knob->getValue(0), _menuEntries[i], 0, false, 0) );
+    pushUndoCommand( new KnobUndoCommand<int>(shared_from_this(), knob->getValue(dimension), _menuEntries[i], dimension, false, 0) );
 }
 
 int
@@ -289,15 +301,19 @@ KnobGuiChoice::onEntryAppended()
 
     for (std::size_t i = _menuEntries.size(); i < order.size(); ++i) {
         const ChoiceOption& option = options[order[i]];
-        if ( knob->getHostCanAddOptions()) {
-            _comboBox->insertItem(_comboBox->count() - 1, QString::fromUtf8(option.label.c_str()), QIcon(), QKeySequence(), QString::fromUtf8(option.tooltip.c_str()));
-        } else {
-            _comboBox->addItem(QString::fromUtf8(option.label.c_str()), QIcon(), QKeySequence(), QString::fromUtf8(option.tooltip.c_str()));
+        for (KnobComboBox* comboBox : _comboBoxes) {
+            if ( knob->getHostCanAddOptions() ) {
+                comboBox->insertItem(comboBox->count() - 1, QString::fromUtf8(option.label.c_str()), QIcon(), QKeySequence(), QString::fromUtf8(option.tooltip.c_str()));
+            } else {
+                comboBox->addItem(QString::fromUtf8(option.label.c_str()), QIcon(), QKeySequence(), QString::fromUtf8(option.tooltip.c_str()));
+            }
         }
         _menuEntries.push_back(order[i]);
     }
 
-    updateGUI(0);
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        updateGUI(i);
+    }
 }
 
 void
@@ -312,7 +328,9 @@ KnobGuiChoice::onEntriesPopulated()
 {
     KnobChoicePtr knob = _knob.lock();
 
-    _comboBox->clear();
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->clear();
+    }
     _menuEntries.clear();
     std::vector<ChoiceOption> entries = knob->getEntries_mt_safe();
     std::vector<int> order = knob->getDisplayOrder_mt_safe();
@@ -327,16 +345,22 @@ KnobGuiChoice::onEntriesPopulated()
     // the entries in their display order (kOfxParamPropChoiceOrder)
     for (int index : order) {
         const ChoiceOption& entry = entries[index];
-        _comboBox->addItem( QString::fromUtf8( entry.label.c_str() ), QIcon(), QKeySequence(), QString::fromUtf8( entry.tooltip.c_str() ) );
+        for (KnobComboBox* comboBox : _comboBoxes) {
+            comboBox->addItem( QString::fromUtf8( entry.label.c_str() ), QIcon(), QKeySequence(), QString::fromUtf8( entry.tooltip.c_str() ) );
+        }
     } // for all entries
     _menuEntries.swap(order);
 
     // the "New" menu is only added to known parameters (e.g. the choice of output channels)
     if (knob->getHostCanAddOptions()) {
-        _comboBox->addItemNew();
+        for (KnobComboBox* comboBox : _comboBoxes) {
+            comboBox->addItemNew();
+        }
     }
-    
-    updateGUI(0);
+
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        updateGUI(i);
+    }
 }
 
 void
@@ -370,16 +394,20 @@ KnobGuiChoice::onItemNewSelected()
 }
 
 void
-KnobGuiChoice::reflectExpressionState(int /*dimension*/,
+KnobGuiChoice::reflectExpressionState(int dimension,
                                       bool hasExpr)
 {
-    _comboBox->setAnimation(3);
+    if ( (dimension < 0) || ( dimension >= (int)_comboBoxes.size() ) ) {
+        return;
+    }
+    KnobComboBox* comboBox = _comboBoxes[dimension];
+    comboBox->setAnimation(3);
     KnobChoicePtr knob = _knob.lock();
     if (!knob) {
         return;
     }
-    bool isEnabled = knob->isEnabled(0);
-    _comboBox->setEnabled_natron(!hasExpr && isEnabled);
+    bool isEnabled = knob->isEnabled(dimension);
+    comboBox->setEnabled_natron(!hasExpr && isEnabled);
 }
 
 void
@@ -387,7 +415,9 @@ KnobGuiChoice::updateToolTip()
 {
     QString tt = toolTip();
 
-    _comboBox->setToolTip( tt );
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->setToolTip( tt );
+    }
 }
 
 // The project only saves the choice ID that was selected and not the associated label.
@@ -412,13 +442,34 @@ static void ensureUnknownChocieIsNotInternalPlaneID(QString& label)
 }
 
 void
-KnobGuiChoice::updateGUI(int /*dimension*/)
+KnobGuiChoice::updateGUI(int dimension)
 {
     ///we don't use setCurrentIndex because the signal emitted by combobox will call onCurrentIndexChanged and
     ///change the internal value of the knob again...
     ///The slot connected to onCurrentIndexChanged is reserved to catch user interaction with the combobox.
     ///This function is called in response to an internal change.
     KnobChoicePtr knob = _knob.lock();
+    if ( _comboBoxes.empty() ) {
+        return;
+    }
+    if (dimension < 0) {
+        // all the dimensions
+        for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+            updateGUI(i);
+        }
+
+        return;
+    }
+    if (dimension > 0) {
+        // the other menus of a view pair (the active entry is the one of the first dimension): an index that is
+        // not an option shows the first one, as the plug-in reads it (KnobChoice::eOptionRestorationIndex)
+        if ( dimension < (int)_comboBoxes.size() ) {
+            _comboBoxes[dimension]->setCurrentIndex_no_emit( menuIndexOfEntry( knob->optionIndexOrFirst( knob->getValue(dimension) ) ) );
+        }
+
+        return;
+    }
+    KnobComboBox* comboBox = _comboBoxes[0];
     ChoiceOption activeEntry = knob->getActiveEntry();
 
     QString activeEntryLabel;
@@ -436,18 +487,22 @@ KnobGuiChoice::updateGUI(int /*dimension*/)
             setWarningValue( KnobGui::eKnobWarningChoiceMenuOutOfDate, QString() );
         }
     }
-    if ( _comboBox->isCascading() || activeEntry.id.empty() ) {
-        _comboBox->setCurrentIndex_no_emit( menuIndexOfEntry( knob->getValue() ) );
+    if ( comboBox->isCascading() || activeEntry.id.empty() ) {
+        comboBox->setCurrentIndex_no_emit( menuIndexOfEntry( knob->getValue() ) );
     } else {
         ensureUnknownChocieIsNotInternalPlaneID(activeEntryLabel);
-        _comboBox->setCurrentText_no_emit( activeEntryLabel );
+        comboBox->setCurrentText_no_emit( activeEntryLabel );
     }
 }
 
 void
-KnobGuiChoice::reflectAnimationLevel(int /*dimension*/,
+KnobGuiChoice::reflectAnimationLevel(int dimension,
                                      AnimationLevelEnum level)
 {
+    if ( (dimension < 0) || ( dimension >= (int)_comboBoxes.size() ) ) {
+        return;
+    }
+    KnobComboBox* comboBox = _comboBoxes[dimension];
     int value;
 
     switch (level) {
@@ -464,43 +519,55 @@ KnobGuiChoice::reflectAnimationLevel(int /*dimension*/,
         value = 0;
         break;
     }
-    if ( value != _comboBox->getAnimation() ) {
-        _comboBox->setAnimation(value);
+    if ( value != comboBox->getAnimation() ) {
+        comboBox->setAnimation(value);
     }
 }
 
 void
 KnobGuiChoice::_hide()
 {
-    _comboBox->hide();
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->hide();
+    }
 }
 
 void
 KnobGuiChoice::_show()
 {
-    _comboBox->show();
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->show();
+    }
 }
 
 void
 KnobGuiChoice::setEnabled()
 {
     KnobChoicePtr knob = _knob.lock();
-    bool b = knob->isEnabled(0) && knob->getExpression(0).empty();
 
-    _comboBox->setEnabled_natron(b);
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        bool b = knob->isEnabled(i) && knob->getExpression(i).empty();
+        _comboBoxes[i]->setEnabled_natron(b);
+    }
 }
 
 void
 KnobGuiChoice::setReadOnly(bool readOnly,
-                           int /*dimension*/)
+                           int dimension)
 {
-    _comboBox->setEnabled_natron(!readOnly);
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        if ( (dimension == -1) || (dimension == i) ) {
+            _comboBoxes[i]->setEnabled_natron(!readOnly);
+        }
+    }
 }
 
 void
 KnobGuiChoice::setDirty(bool dirty)
 {
-    _comboBox->setDirty(dirty);
+    for (KnobComboBox* comboBox : _comboBoxes) {
+        comboBox->setDirty(dirty);
+    }
 }
 
 KnobIPtr
@@ -516,9 +583,9 @@ KnobGuiChoice::reflectModificationsState()
     if (!knob) {
         return;
     }
-    bool hasModif = knob->hasModifications();
-
-    _comboBox->setAltered(!hasModif);
+    for (int i = 0; i < (int)_comboBoxes.size(); ++i) {
+        _comboBoxes[i]->setAltered( !knob->hasModifications(i) );
+    }
 }
 
 NATRON_NAMESPACE_EXIT

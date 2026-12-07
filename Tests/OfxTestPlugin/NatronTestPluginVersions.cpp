@@ -25,6 +25,9 @@
 // Warning: in the processes that load this bundle (the Tests binary and the GUI tests, see
 // Tests/CMakeLists.txt), these are the newest ReadCDR and WritePFM, which read and write nothing: a
 // test that reads .cdr or writes .pfm files through a Read or Write node must use another format.
+// Both also update a parameter in their create instance action, as a plug-in does to update a value that its
+// older versions saved (Tests/ReadWriteVersion_Test.cpp, #2407): kParamUpdated 1 becomes 2. They hide kParamHidden
+// there and when their file changes, as a plug-in hides a parameter that its file doesn't use (#2408).
 
 #include <cstring>
 
@@ -42,10 +45,30 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 
+// the parameter that the create instance action updates (see the comment at the top)
+const char* const kParamUpdated = "natronTestUpdatedOnCreate";
+const char* const kParamHidden = "natronTestHiddenOnCreate";
+
+// hides kParamHidden
+OfxStatus
+hideParam(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    OfxPropertySetHandle props;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, kParamHidden, &param, &props) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+
+    return gPropSuite->propSetInt(props, kOfxParamPropSecret, 0, 1);
+}
+
 OfxStatus
 versionPluginMain(bool isReader,
                   const char* action,
-                  OfxImageEffectHandle effect)
+                  OfxImageEffectHandle effect,
+                  OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         if (!gHost) {
@@ -102,8 +125,37 @@ versionPluginMain(bool isReader,
         }
         gPropSuite->propSetString(props, kOfxParamPropStringMode, 0, kOfxParamStringIsFilePath);
         gPropSuite->propSetInt(props, kOfxParamPropStringFilePathExists, 0, isReader ? 1 : 0);
+        if ( (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamUpdated, &props) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamHidden, &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
 
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
+        // OpenFX allows setting parameters in this action ("Setting Parameters" in the Parameters chapter)
+        OfxParamSetHandle paramSet;
+        OfxParamHandle param;
+        int value = 0;
+        if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+             (gParamSuite->paramGetHandle(paramSet, kParamUpdated, &param, 0) != kOfxStatOK) ||
+             (gParamSuite->paramGetValue(param, &value) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        if ( (value == 1) && (gParamSuite->paramSetValue(param, 2) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+
+        return hideParam(effect);
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        const char* name = 0;
+        if ( inArgs && (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name &&
+             (std::strcmp(name, kOfxImageEffectFileParamName) == 0) ) {
+            return hideParam(effect);
+        }
+
+        return kOfxStatReplyDefault;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         return kOfxStatOK;
@@ -115,19 +167,19 @@ versionPluginMain(bool isReader,
 OfxStatus
 readerMain(const char* action,
            const void* handle,
-           OfxPropertySetHandle /*inArgs*/,
+           OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
-    return versionPluginMain(true, action, (OfxImageEffectHandle)handle);
+    return versionPluginMain(true, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
 writerMain(const char* action,
            const void* handle,
-           OfxPropertySetHandle /*inArgs*/,
+           OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
-    return versionPluginMain(false, action, (OfxImageEffectHandle)handle);
+    return versionPluginMain(false, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 void

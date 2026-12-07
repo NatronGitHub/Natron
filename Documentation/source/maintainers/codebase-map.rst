@@ -49,11 +49,9 @@ Top-level directories
     independent key codes), and utility code (``StrUtils``, ``ProcInfo``,
     ``PythonUtils``, ``FStreamsSupport``).
 
-``HostSupport/``
-    Only the qmake project of Natron's OpenFX **host** support library
-    (``HostSupport.pro``, ``pch.h``). The library — the C++ classes that
-    implement the host side of the OpenFX plug-in contract — is built from
-    ``libs/OpenFX/HostSupport`` plus the parametric parameters of
+``libs/OpenFX/HostSupport``
+    Natron's OpenFX **host** support library: the C++ classes that
+    implement the host side of the OpenFX plug-in contract, built with the parametric parameters of
     ``libs/OpenFX_extensions``. CMake builds openfx's own ``OfxHost`` target
     (``add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)`` in the top-level
     ``CMakeLists.txt``, with Natron's ``OFX_*`` options).
@@ -66,16 +64,16 @@ Top-level directories
     ``qhttpserver`` (internal docs server) and ``SequenceParsing``.
 
 ``Tests/``
-    Google Test unit tests.
+    The Google Test unit tests (``Tests/*_Test.cpp``, built as the ``Tests``
+    executable), the Python drivers of the GUI tests and the headless tests
+    (``Tests/gui/``), the OpenFX test plug-in ``NatronTestPlugin``
+    (``Tests/OfxTestPlugin/``), and the test projects and images
+    (``Tests/data/``). How to run them: :ref:`maint-tests`; the test layout
+    and rules: the "Tests" section of :ref:`maint-guidelines`.
 
 ``Documentation/``
     The Sphinx sources for this manual (see :ref:`maint-contributing` for how the
     manual is organized and built).
-
-``Shiboken/``
-    ``typesystem_widgets.xml``, an empty placeholder typesystem left over from
-    Shiboken 1.2 (PySide 1). The release script still adds this directory to
-    the Shiboken search path; the CMake build doesn't.
 
 ``cmake/``
     CMake helper modules (for example ``PySide2FromPython.cmake``).

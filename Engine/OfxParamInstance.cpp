@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cfloat>
 #include <stdexcept>
+#include <utility> // move
 
 //ofx extension
 #include <nuke/fnPublicOfxExtensions.h>
@@ -64,6 +65,20 @@
 
 NATRON_NAMESPACE_ENTER
 
+// The value a string-valued or bytes parameter returns to the plug-in (paramGetValue, OfxParameterSuiteV1) points
+// into the per-thread string stored: replace it only when the value changed, so that the pointer a plug-in got from
+// an earlier read stays valid when it reads the parameter again (#2183, as #2030 did for kNatronOfxExtraCreatedPlanes).
+// It is per thread, so another thread never replaces it under a plug-in that reads it.
+static const std::string&
+storeReturnedString(std::string& stored,
+                    std::string&& value)
+{
+    if (stored != value) {
+        stored.swap(value);
+    }
+
+    return stored;
+}
 
 struct OfxKeyFrames_compare
 {
@@ -291,7 +306,8 @@ deleteAllKeys(const KnobIPtr& knob,
 // paramCopy(): copy the value of fromParam to toParam, including its animation, offset by dstOffset, and
 // only the keyframes in frameRange if it is not NULL. The parameters are the dimensions
 // [fromStartDim, fromStartDim + nDims) of the knob from and [toStartDim, toStartDim + nDims) of the knob
-// to (see the rectangle parameters of OfxDouble2DInstance); nDims = -1 means all the dimensions.
+// to (see the rectangle parameters of OfxDouble2DInstance and the matrix rows of OfxDouble3DInstance); nDims = -1
+// means all the dimensions.
 static
 OfxStatus
 copyFrom(const OFX::Host::Param::Instance & fromParam,
@@ -329,6 +345,9 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
             to->clone(source, dstOffset, frameRange, toStartDim + i, fromStartDim + i);
         }
     }
+    // "This copies the value of paramFrom to paramTo, including any animation it may have" (paramCopy, ofxParam.h): a
+    // paramTo that doesn't animate gets the value without the keyframes (#2341)
+    to->dropKeyFramesIfNotAnimating();
     double curTime = to->getCurrentTime();
     for (int i = 0; i < nDims; ++i) {
         to->evaluateValueChange(toStartDim + i, curTime, ViewIdx(0),  eValueChangedReasonPluginEdited);
@@ -760,6 +779,7 @@ OfxPushButtonInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -784,6 +804,7 @@ OfxPushButtonInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -913,6 +934,7 @@ OfxIntegerInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -925,6 +947,7 @@ OfxIntegerInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1212,6 +1235,7 @@ OfxDoubleInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -1246,6 +1270,7 @@ OfxDoubleInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1450,6 +1475,7 @@ OfxBooleanInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -1462,6 +1488,7 @@ OfxBooleanInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1645,6 +1672,32 @@ choiceDisplayOrderFromProperties(const OFX::Host::Property::Set& properties)
     return order;
 }
 
+// How a loaded project restores a Choice param (#1876): by its saved option ID if the plug-in gives option IDs
+// (kOfxParamPropChoiceEnum, a Natron extension, which the Support library sets for every option, to the label if
+// the plug-in gives no ID), and by the saved index if it gives none and its options are fixed
+// (KnobChoice::hasFixedOptions()), as OFX asks ("the host should only store the index", ofxParameter.rst). A menu
+// whose options the plug-in sets on the instance, or to which the host adds options
+// (kNatronOfxParamPropChoiceHostCanAddOptions), is known by the text of its options: it keeps the match, and its
+// saved option is found again when the options are set.
+static KnobChoice::OptionRestorationEnum
+choiceOptionRestoration(const OFX::Host::Property::Set& properties,
+                        bool fixedOptions)
+{
+    const bool hasIDs = properties.getDimension(kOfxParamPropChoiceEnum) > 0;
+
+    return (hasIDs || !fixedOptions) ? KnobChoice::eOptionRestorationMatch : KnobChoice::eOptionRestorationSavedIndex;
+}
+
+// whether the options of knob are fixed, and how a loaded project restores it, which depends on it
+static void
+setChoiceFixedOptions(KnobChoice* knob,
+                      const OFX::Host::Property::Set& properties,
+                      bool fixedOptions)
+{
+    knob->setFixedOptions(fixedOptions);
+    knob->setOptionRestoration( choiceOptionRestoration(properties, fixedOptions) );
+}
+
 OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
                                      OFX::Host::Param::Descriptor & descriptor)
     : OfxParamToKnob(node)
@@ -1670,6 +1723,8 @@ OfxChoiceInstance::OfxChoiceInstance(const OfxEffectInstancePtr& node,
     if (canAddOptions) {
         choice->setHostCanAddOptions(true);
     }
+    // the options of the descriptor: fixed until the plug-in sets others on the instance (setOption())
+    setChoiceFixedOptions(choice.get(), properties, !canAddOptions);
     QObject::connect( choice.get(), SIGNAL(populated()), this, SLOT(onChoiceMenuPopulated()) );
     QObject::connect( choice.get(), SIGNAL(entryAppended()), this, SLOT(onChoiceMenuEntryAppended()) );
     QObject::connect( choice.get(), SIGNAL(entriesReset()), this, SLOT(onChoiceMenuReset()) );
@@ -1766,6 +1821,7 @@ OfxChoiceInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -1778,6 +1834,7 @@ OfxChoiceInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -1839,6 +1896,18 @@ OfxChoiceInstance::setOption(int num)
      */
     int dim = getProperties().getDimension(kOfxParamPropChoiceOption);
     KnobChoicePtr knob = _knob.lock();
+    // The plug-in sets other options on the instance (a reset doesn't record who made it; Natron also writes the
+    // options back to the property when the knob is populated, onChoiceMenuPopulated(), which is not the plug-in's):
+    // its options are not fixed. A project loaded before the instance was created restored the menu by its saved
+    // index, among the options of the descriptor: the new options find the saved option instead.
+    const OFX::Host::Property::String* options = getProperties().fetchStringProperty(kOfxParamPropChoiceOption);
+    if ( (dim == 0) || ( options && options->isSetByPlugin() ) ) {
+        knob->restoreSavedOption();
+        setChoiceFixedOptions(knob.get(), getProperties(), false);
+    } else {
+        // the options may have IDs now, or none
+        setChoiceFixedOptions( knob.get(), getProperties(), knob->hasFixedOptions() );
+    }
     if (dim == 0) {
         knob->resetChoices();
         return;
@@ -2061,10 +2130,10 @@ OfxStatus
 OfxStrChoiceInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(tls);
+    std::string str;
+    OfxStatus stat = get(str);
 
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -2077,10 +2146,10 @@ OfxStrChoiceInstance::getV(OfxTime time,
         return kOfxStatErrValue; // as StrChoiceInstance::getV()
     }
     const char **value = va_arg(arg, const char **);
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(time, tls);
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -2094,6 +2163,7 @@ OfxStrChoiceInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -2116,6 +2186,7 @@ OfxStrChoiceInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 void
@@ -2381,6 +2452,7 @@ OfxRGBAInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -2393,6 +2465,7 @@ OfxRGBAInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -2711,6 +2784,7 @@ OfxRGBInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -2723,6 +2797,7 @@ OfxRGBInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3064,7 +3139,11 @@ OfxDouble2DInstance::setDefault()
     if (!knob) {
         return;
     }
-    knob->setDefaultValuesWithoutApplying(def[0], def[1]);
+    // a rectangle's position and size share a knob: its own dimensions (setDefaultValuesWithoutApplying() sets the
+    // first ones)
+    for (int i = 0; i < 2; ++i) {
+        knob->setDefaultValueWithoutApplying(def[i], _startIndex + i);
+    }
 }
 
 // callback which should set enabled state as appropriate
@@ -3077,6 +3156,7 @@ OfxDouble2DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3089,6 +3169,7 @@ OfxDouble2DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3345,6 +3426,7 @@ OfxInteger2DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3357,6 +3439,7 @@ OfxInteger2DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3446,7 +3529,11 @@ OfxInteger2DInstance::setDefault()
     if (!knob) {
         return;
     }
-    knob->setDefaultValuesWithoutApplying(def[0], def[1]);
+    // a rectangle's position and size share a knob: its own dimensions (setDefaultValuesWithoutApplying() sets the
+    // first ones)
+    for (int i = 0; i < 2; ++i) {
+        knob->setDefaultValueWithoutApplying(def[i], _startIndex + i);
+    }
 }
 
 void
@@ -3688,7 +3775,11 @@ OfxDouble3DInstance::setDefault()
     if (!knob) {
         return;
     }
-    knob->setDefaultValuesWithoutApplying(_properties.getDoubleProperty(kOfxParamPropDefault, 0), _properties.getDoubleProperty(kOfxParamPropDefault, 1), _properties.getDoubleProperty(kOfxParamPropDefault, 2));
+    // the rows of a 3x3 matrix share a knob: the row's own dimensions (setDefaultValuesWithoutApplying() sets the
+    // first ones)
+    for (int i = 0; i < 3; ++i) {
+        knob->setDefaultValueWithoutApplying(_properties.getDoubleProperty(kOfxParamPropDefault, i), _startIndex + i);
+    }
 }
 
 // callback which should set enabled state as appropriate
@@ -3701,6 +3792,7 @@ OfxDouble3DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3713,6 +3805,7 @@ OfxDouble3DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -3802,7 +3895,7 @@ OfxDouble3DInstance::isAnimated(int dimension) const
 {
     KnobDoublePtr knob = _knob.lock();
 
-    return knob->isAnimated( dimension, ViewSpec::current() );
+    return knob->isAnimated( dimension + _startIndex, ViewSpec::current() );
 }
 
 bool
@@ -3851,9 +3944,14 @@ OfxDouble3DInstance::copyFrom(const OFX::Host::Param::Instance &instance,
                               OfxTime offset,
                               const OfxRangeD* range)
 {
-    const OfxParamToKnob & other = dynamic_cast<const OfxParamToKnob &>(instance);
+    const OfxDouble3DInstance* other = dynamic_cast<const OfxDouble3DInstance*>(&instance);
 
-    return OfxKeyFrame::copyFrom(instance, *this, other.getKnob(), getKnob(), offset, range);
+    if (!other) {
+        return kOfxStatErrBadHandle;
+    }
+
+    // the knob of a 3x3 matrix parameter (kNatronOfxParamPropDoubleTypeMatrix3x3) holds its three rows
+    return OfxKeyFrame::copyFrom(instance, *this, other->getKnob(), getKnob(), offset, range, other->_startIndex, _startIndex, 3);
 }
 
 ////////////////////////// OfxInteger3DInstance /////////////////////////////////////////////////
@@ -3977,6 +4075,7 @@ OfxInteger3DInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -3989,6 +4088,7 @@ OfxInteger3DInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 
@@ -4116,6 +4216,403 @@ OfxInteger3DInstance::copyFrom(const OFX::Host::Param::Instance &instance,
     return OfxKeyFrame::copyFrom(instance, *this, other.getKnob(), getKnob(), offset, range);
 }
 
+////////////////////////// OfxViewParamInstance /////////////////////////////////////////////////
+
+// the options of the menus of a view param: the views of the project
+static std::vector<ChoiceOption>
+viewOptions(const std::vector<std::string>& views)
+{
+    std::vector<ChoiceOption> options( views.size() );
+
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        options[i].id = views[i];
+    }
+
+    return options;
+}
+
+// the views of the project of the knob's holder (the main view only if there is no project)
+static std::vector<std::string>
+projectViews(const KnobHolder* holder)
+{
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    ProjectPtr project = app ? app->getProject() : ProjectPtr();
+
+    if (!project) {
+        return std::vector<std::string>( 1, std::string("Main") );
+    }
+
+    return project->getProjectViewNames();
+}
+
+void
+OfxParamToKnob::onProjectViewsChanged()
+{
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( getKnob() );
+
+    if ( !knob || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationIndex) ) {
+        return;
+    }
+    const std::vector<ChoiceOption> oldViews = knob->getEntries_mt_safe();
+    const std::vector<std::string> views = projectViews( knob->getHolder() );
+    const int nDims = knob->getDimension();
+    // the knob that holds the values: the param of a group that this one is an alias of (a param picked or
+    // exported to a group, KnobHelper::createDuplicateOnHolder()), which has the same dimensions and gets the
+    // options of this one (KnobChoice::handleSignalSlotsForAliasLink())
+    KnobChoicePtr values = std::dynamic_pointer_cast<KnobChoice>( knob->getAliasMaster() );
+    if ( !values || ( values->getDimension() != nDims ) ) {
+        values = knob;
+    }
+    // the new index of the view chosen in each dimension, -1 if it doesn't change
+    std::vector<int> newIndex(nDims, -1);
+    std::vector<std::string> removed(nDims);
+    for (int i = 0; i < nDims; ++i) {
+        // a dimension driven by keyframes, an expression or another param keeps its indices
+        if ( values->isAnimated(i) || !values->getExpression(i).empty() || values->isSlave(i) ) {
+            continue;
+        }
+        const int index = values->getValue(i);
+        if ( (index < 0) || ( index >= (int)oldViews.size() ) ) {
+            // not a view (read as the main view): it may become one
+            continue;
+        }
+        std::vector<std::string>::const_iterator found = std::find(views.begin(), views.end(), oldViews[index].id);
+        if ( found != views.end() ) {
+            // the same view, wherever it is now
+            newIndex[i] = (int)( found - views.begin() );
+        } else if ( views.size() == oldViews.size() ) {
+            // renamed: the same index
+        } else {
+            // removed: the main view
+            newIndex[i] = 0;
+            removed[i] = oldViews[index].id;
+        }
+    }
+    knob->populateChoices( viewOptions(views) );
+    for (int i = 0; i < nDims; ++i) {
+        if ( (newIndex[i] >= 0) && ( newIndex[i] != values->getValue(i) ) ) {
+            values->setValue(newIndex[i], ViewSpec::all(), i, eValueChangedReasonNatronInternalEdited, NULL);
+        }
+        if ( !removed[i].empty() && !views.empty() ) {
+            knob->warnMissingOption(removed[i], KnobChoice::eMissingOptionUsingMainView, ChoiceOption(views[0]));
+        }
+    }
+}
+
+template <class OFXPARAM>
+OfxViewParamInstance<OFXPARAM>::OfxViewParamInstance(const OfxEffectInstancePtr& node,
+                                                     OFX::Host::Param::Descriptor & descriptor,
+                                                     int dimension)
+    : OfxParamToKnob(node)
+    , OFXPARAM( descriptor, node->effectInstance() )
+{
+    const OFX::Host::Property::Set &properties = this->getProperties();
+    KnobChoicePtr knob = checkIfKnobExistsWithNameOrCreate<KnobChoice>(descriptor.getName(), this, dimension);
+
+    _knob = knob;
+    knob->setOptionRestoration(KnobChoice::eOptionRestorationIndex);
+    knob->populateChoices( viewOptions( projectViews( knob->getHolder() ) ) );
+    knob->blockValueChanges();
+    for (int i = 0; i < dimension; ++i) {
+        knob->setDefaultValue(properties.getIntProperty(kOfxParamPropDefault, i), i);
+        knob->setDimensionName( i, properties.getStringProperty(kOfxParamPropDimensionLabel, i) );
+    }
+    knob->unblockValueChanges();
+
+    EffectInstancePtr holder = getKnobHolder();
+    AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+    if ( app && app->getProject() ) {
+        QObject::connect( app->getProject().get(), SIGNAL(projectViewsChanged()), this, SLOT(onProjectViewsChanged()) );
+    }
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getViews(const OfxTime* time,
+                                         int* views,
+                                         int count)
+{
+    KnobChoicePtr knob = _knob.lock();
+
+    if (!knob) {
+        return kOfxStatErrBadHandle;
+    }
+    for (int i = 0; i < count; ++i) {
+        const int index = time ? knob->getValueAtTime(*time, i) : knob->getValue(i);
+        views[i] = knob->optionIndexOrFirst(index);
+    }
+
+    return kOfxStatOK;
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::setViews(const OfxTime* time,
+                                         const int* views,
+                                         int count)
+{
+    KnobChoicePtr knob = _knob.lock();
+
+    if (!knob) {
+        return kOfxStatErrBadHandle;
+    }
+    if (count == 2) {
+        // a single change (as OfxInteger2DInstance::set())
+        if (time) {
+            knob->setValuesAtTime(*time, views[0], views[1], ViewSpec::current(), eValueChangedReasonPluginEdited);
+        } else {
+            knob->setValues(views[0], views[1], ViewSpec::current(), eValueChangedReasonPluginEdited);
+        }
+    } else if (time) {
+        knob->setValueAtTimeFromPlugin(*time, views[0], ViewSpec::current(), 0);
+    } else {
+        knob->setValueFromPlugin(views[0], ViewSpec::current(), 0);
+    }
+
+    return kOfxStatOK;
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setEnabled()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setAllDimensionsEnabled( this->getEnabled() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setLabel()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setLabel( getParamLabel(this) );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setSecret()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setSecret( this->getSecret() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setHint()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setHintToolTip( this->getHint() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setDefault()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        knob->setDefaultValueWithoutApplying(this->getProperties().getIntProperty(kOfxParamPropDefault, i), i);
+    }
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setEvaluateOnChange()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setEvaluateOnChange( this->getEvaluateOnChange() );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setInViewportSecret()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setInViewerContextSecret( this->getProperties().getIntProperty(kNatronOfxParamPropInViewerContextSecret) );
+}
+
+template <class OFXPARAM>
+void
+OfxViewParamInstance<OFXPARAM>::setInViewportLabel()
+{
+    DYNAMIC_PROPERTY_CHECK();
+    KnobChoicePtr knob = _knob.lock();
+    if (!knob) {
+        return;
+    }
+    knob->setInViewerContextLabel( QString::fromUtf8( this->getProperties().getStringProperty(kNatronOfxParamPropInViewerContextLabel).c_str() ) );
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getNumKeys(unsigned int &nKeys) const
+{
+    return OfxKeyFrame::getNumKeys(_knob.lock().get(), nKeys);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getKeyTime(int nth,
+                                           OfxTime & time) const
+{
+    return OfxKeyFrame::getKeyTime(_knob.lock(), nth, time);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::getKeyIndex(OfxTime time,
+                                            int direction,
+                                            int & index) const
+{
+    return OfxKeyFrame::getKeyIndex(_knob.lock(), time, direction, index);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::deleteKey(OfxTime time)
+{
+    return OfxKeyFrame::deleteKey(_knob.lock(), time);
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::deleteAllKeys()
+{
+    return OfxKeyFrame::deleteAllKeys( _knob.lock() );
+}
+
+template <class OFXPARAM>
+OfxStatus
+OfxViewParamInstance<OFXPARAM>::copyFrom(const OFX::Host::Param::Instance &instance,
+                                         OfxTime offset,
+                                         const OfxRangeD* range)
+{
+    const OfxParamToKnob & other = dynamic_cast<const OfxParamToKnob &>(instance);
+
+    return OfxKeyFrame::copyFrom(instance, *this, other.getKnob(), getKnob(), offset, range);
+}
+
+template <class OFXPARAM>
+KnobIPtr
+OfxViewParamInstance<OFXPARAM>::getKnob() const
+{
+    return _knob.lock();
+}
+
+template class OfxViewParamInstance<OFX::Host::Param::IntegerInstance>;
+template class OfxViewParamInstance<OFX::Host::Param::Integer2DInstance>;
+
+OfxViewChooserInstance::OfxViewChooserInstance(const OfxEffectInstancePtr& node,
+                                               OFX::Host::Param::Descriptor & descriptor)
+    : OfxViewParamInstance<OFX::Host::Param::IntegerInstance>(node, descriptor, 1)
+{
+}
+
+OfxStatus
+OfxViewChooserInstance::get(int & v)
+{
+    return getViews(NULL, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::get(OfxTime time,
+                            int & v)
+{
+    return getViews(&time, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::set(int v)
+{
+    return setViews(NULL, &v, 1);
+}
+
+OfxStatus
+OfxViewChooserInstance::set(OfxTime time,
+                            int v)
+{
+    return setViews(&time, &v, 1);
+}
+
+OfxViewPairInstance::OfxViewPairInstance(const OfxEffectInstancePtr& node,
+                                         OFX::Host::Param::Descriptor & descriptor)
+    : OfxViewParamInstance<OFX::Host::Param::Integer2DInstance>(node, descriptor, 2)
+{
+}
+
+OfxStatus
+OfxViewPairInstance::get(int & v1,
+                         int & v2)
+{
+    int v[2];
+    OfxStatus stat = getViews(NULL, v, 2);
+
+    v1 = v[0];
+    v2 = v[1];
+
+    return stat;
+}
+
+OfxStatus
+OfxViewPairInstance::get(OfxTime time,
+                         int & v1,
+                         int & v2)
+{
+    int v[2];
+    OfxStatus stat = getViews(&time, v, 2);
+
+    v1 = v[0];
+    v2 = v[1];
+
+    return stat;
+}
+
+OfxStatus
+OfxViewPairInstance::set(int v1,
+                         int v2)
+{
+    const int v[2] = { v1, v2 };
+
+    return setViews(NULL, v, 2);
+}
+
+OfxStatus
+OfxViewPairInstance::set(OfxTime time,
+                         int v1,
+                         int v2)
+{
+    const int v[2] = { v1, v2 };
+
+    return setViews(&time, v, 2);
+}
+
 ////////////////////////// OfxGroupInstance /////////////////////////////////////////////////
 
 OfxGroupInstance::OfxGroupInstance(const OfxEffectInstancePtr& node,
@@ -4163,6 +4660,7 @@ OfxGroupInstance::setEnabled()
 {
     DYNAMIC_PROPERTY_CHECK();
     _groupKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+    _groupKnob.lock()->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -4171,6 +4669,7 @@ OfxGroupInstance::setSecret()
 {
     DYNAMIC_PROPERTY_CHECK();
     _groupKnob.lock()->setSecret( getSecret() );
+    _groupKnob.lock()->setStateSetByPlugin();
 }
 
 
@@ -4524,12 +5023,10 @@ OfxStatus
 OfxStringInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    OfxStatus stat;
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
+    std::string str;
+    OfxStatus stat = get(str);
 
-    stat = get(tls);
-
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4539,11 +5036,10 @@ OfxStringInstance::getV(OfxTime time,
                         va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    OfxStatus stat;
-    std::string& tls = _imp->tlsData->getOrCreateTLSData()->str;
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    stat = get( time, tls);
-    *value = tls.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4574,15 +5070,19 @@ OfxStringInstance::setEnabled()
     DYNAMIC_PROPERTY_CHECK();
     if ( _imp->fileKnob.lock() ) {
         _imp->fileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->fileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->outputFileKnob.lock() ) {
         _imp->outputFileKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->outputFileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->stringKnob.lock() ) {
         _imp->stringKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->stringKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->pathKnob.lock() ) {
         _imp->pathKnob.lock()->setAllDimensionsEnabled( getEnabled() );
+        _imp->pathKnob.lock()->setStateSetByPlugin();
     }
 }
 
@@ -4648,15 +5148,19 @@ OfxStringInstance::setSecret()
     DYNAMIC_PROPERTY_CHECK();
     if ( _imp->fileKnob.lock() ) {
         _imp->fileKnob.lock()->setSecret( getSecret() );
+        _imp->fileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->outputFileKnob.lock() ) {
         _imp->outputFileKnob.lock()->setSecret( getSecret() );
+        _imp->outputFileKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->stringKnob.lock() ) {
         _imp->stringKnob.lock()->setSecret( getSecret() );
+        _imp->stringKnob.lock()->setStateSetByPlugin();
     }
     if ( _imp->pathKnob.lock() ) {
         _imp->pathKnob.lock()->setSecret( getSecret() );
+        _imp->pathKnob.lock()->setStateSetByPlugin();
     }
 }
 
@@ -4918,10 +5422,10 @@ OfxStatus
 OfxCustomInstance::getV(va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& s = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get(s);
+    std::string str;
+    OfxStatus stat = get(str);
 
-    *value = s.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -4931,10 +5435,10 @@ OfxCustomInstance::getV(OfxTime time,
                         va_list arg)
 {
     const char **value = va_arg(arg, const char **);
-    std::string& s = _imp->tlsData->getOrCreateTLSData()->str;
-    OfxStatus stat = get( time, s);
+    std::string str;
+    OfxStatus stat = get(time, str);
 
-    *value = s.c_str();
+    *value = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->str, std::move(str) ).c_str();
 
     return stat;
 }
@@ -5147,8 +5651,9 @@ OfxBytesInstance::set(OfxTime /*time*/,
     return set(data, length);
 }
 
-// The data returned to the plug-in is per thread: render threads may read the param at the same time
-// (BytesInstance::getV uses a member of the instance).
+// The data returned to the plug-in is per thread: render threads may read the param at the same time. (It
+// overrides HostSupport's BytesInstance::getV, per thread too since NatronGitHub/openfx#422, to read the knob's
+// value.)
 OfxStatus
 OfxBytesInstance::getAtTime(bool atTime,
                             OfxTime time,
@@ -5162,8 +5667,8 @@ OfxBytesInstance::getAtTime(bool atTime,
         return kOfxStatErrValue;
     }
     KnobBytesPtr knob = _imp->knob.lock();
-    std::string& data = _imp->tlsData->getOrCreateTLSData()->bytes;
-    data = atTime ? knob->getValueAtTime(time) : knob->getValue();
+    std::string bytes = atTime ? knob->getValueAtTime(time) : knob->getValue();
+    const std::string& data = storeReturnedString( _imp->tlsData->getOrCreateTLSData()->bytes, std::move(bytes) );
     value->data = data.empty() ? NULL : (const unsigned char*)data.data();
     value->length = data.size();
 
@@ -5314,6 +5819,7 @@ OfxParametricInstance::setEnabled()
         return;
     }
     knob->setAllDimensionsEnabled( getEnabled() );
+    knob->setStateSetByPlugin();
 }
 
 // callback which should set secret state as appropriate
@@ -5326,6 +5832,7 @@ OfxParametricInstance::setSecret()
         return;
     }
     knob->setSecret( getSecret() );
+    knob->setStateSetByPlugin();
 }
 
 

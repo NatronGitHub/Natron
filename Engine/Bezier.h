@@ -247,7 +247,8 @@ public:
 
 
     /**
-     * @brief Transforms the given point at the given time by the given matrix.
+     * @brief Transforms the given point at the given time by the given matrix, where the viewer shows it: after the
+     * transform of the shape (see getTransformAtTime()), as the box of the selected points does (#178).
      **/
     void transformPoint(const BezierCPPtr & point, double time, Transform::Matrix3x3* matrix);
 

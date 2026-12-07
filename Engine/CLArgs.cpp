@@ -69,6 +69,7 @@ public:
     bool useDefaultSettings;
     bool clearCacheOnLaunch;
     bool clearOpenFXCacheOnLaunch;
+    QString cacheDir; // --cache-dir
     QString ipcPipe;
     std::optional<int> error;
     bool isInterpreterMode;
@@ -76,6 +77,7 @@ public:
     bool rangeSet;
     bool enableRenderStats;
     bool noDialogs;
+    std::optional<MissingPluginsActionEnum> missingPluginsAction; // --missing-plugins
     bool isEmpty;
     mutable QString imageFilename;
     QString exportDocsPath;
@@ -94,6 +96,7 @@ public:
         , useDefaultSettings(false)
         , clearCacheOnLaunch(false)
         , clearOpenFXCacheOnLaunch(false)
+        , cacheDir()
         , ipcPipe()
         , isInterpreterMode(false)
         , frameRanges()
@@ -244,6 +247,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->defaultOnProjectLoadedScript = other._imp->defaultOnProjectLoadedScript;
     _imp->clearCacheOnLaunch = other._imp->clearCacheOnLaunch;
     _imp->clearOpenFXCacheOnLaunch = other._imp->clearOpenFXCacheOnLaunch;
+    _imp->cacheDir = other._imp->cacheDir;
     _imp->writers = other._imp->writers;
     _imp->readers = other._imp->readers;
     _imp->pythonCommands = other._imp->pythonCommands;
@@ -256,6 +260,7 @@ CLArgs::operator=(const CLArgs& other)
     _imp->rangeSet = other._imp->rangeSet;
     _imp->enableRenderStats = other._imp->enableRenderStats;
     _imp->noDialogs = other._imp->noDialogs;
+    _imp->missingPluginsAction = other._imp->missingPluginsAction;
     _imp->isEmpty = other._imp->isEmpty;
     _imp->imageFilename = other._imp->imageFilename;
     _imp->exportDocsPath = other._imp->exportDocsPath;
@@ -314,6 +319,11 @@ CLArgs::printUsage(const std::string& programName)
         "    Clears the image cache on startup.\n"
         "  --clear-openfx-cache\n"
         "    Clears the OpenFX plugins cache on startup.\n"
+        "  --cache-dir <folder>\n"
+        "    Use this folder for the disk caches (the cached images and the OpenFX\n"
+        "    plugins cache), instead of NATRON_DISK_CACHE_PATH or the \"Disk cache\n"
+        "    path\" preference. Outside of the default folder, the cache version is\n"
+        "    kept in a file of the folder, not in the preferences.\n"
         "  --no-settings\n"
         "    When passed on the command-line, the %1 settings will not be restored\n"
         "    from the preferences file on disk so that %1 uses the default ones.\n"
@@ -338,6 +348,15 @@ CLArgs::printUsage(const std::string& programName)
         "    Choice can be one of \"enabled\" (enables OpenGL rendering if available),\n"
         "    \"disabled\" and \"foreground\" (uses OpenGL only\n"
         "    if not using %1Renderer and rendering is running in the foreground)\n"
+        "  --missing-plugins <choice>\n"
+        "    What to do when a project has nodes whose plug-in is missing or\n"
+        "    unsupported on this machine (not installed, or it needs OpenGL\n"
+        "    rendering, which is not available). Choice can be one of \"fail\"\n"
+        "    (the default: the project does not load, and the nodes are listed),\n"
+        "    \"delete\" (they are deleted, the rest of the project is loaded) and\n"
+        "    \"placeholder\" (each one is a placeholder node, which keeps its\n"
+        "    parameters so that saving the project keeps them, and fails to\n"
+        "    render). Without it, %1 (with a GUI) asks.\n"
         "  --test <Python script path>\n"
         "    Run a GUI test script (see the Developers Guide, \"Testing Natron's GUI\n"
         "    from scripts\"), then quit.\n"
@@ -508,6 +527,12 @@ CLArgs::isCacheClearRequestedOnLaunch() const
     return _imp->clearCacheOnLaunch;
 }
 
+const QString&
+CLArgs::getCacheDir() const
+{
+    return _imp->cacheDir;
+}
+
 bool
 CLArgs::isOpenFXCacheClearRequestedOnLaunch() const
 {
@@ -580,6 +605,12 @@ bool
 CLArgs::areDialogsDisabled() const
 {
     return _imp->noDialogs;
+}
+
+const std::optional<MissingPluginsActionEnum>&
+CLArgs::getMissingPluginsAction() const
+{
+    return _imp->missingPluginsAction;
 }
 
 bool
@@ -824,6 +855,26 @@ CLArgsPrivate::parse()
     }
 
     {
+        QStringList::iterator it = hasToken( QString::fromUtf8("cache-dir"), QString() );
+        if ( it != args.end() ) {
+            it = args.erase(it);
+            if ( it == args.end() || it->startsWith( QChar::fromLatin1('-') ) ) {
+                std::cout << tr("--cache-dir specified, you must enter a folder afterwards.").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            cacheDir = *it;
+            it = args.erase(it);
+#ifdef __NATRON_UNIX__
+            cacheDir = AppManager::qt_tildeExpansion(cacheDir);
+#endif
+            // the folder does not have to exist (it is created), but the working directory of the process may change
+            cacheDir = QFileInfo(cacheDir).absoluteFilePath();
+        }
+    }
+
+    {
         QStringList::iterator it = hasToken( QString::fromUtf8("no-settings"), QString() );
         if ( it != args.end() ) {
             it = args.erase(it);
@@ -838,6 +889,27 @@ CLArgsPrivate::parse()
             it = args.erase(it);
 
             noDialogs = true;
+        }
+    }
+
+    {
+        QStringList::iterator it = hasToken( QString::fromUtf8("missing-plugins"), QString() );
+        if ( it != args.end() ) {
+            it = args.erase(it);
+            const QString choice = ( it == args.end() ) ? QString() : *it;
+            if ( choice == QString::fromUtf8("fail") ) {
+                missingPluginsAction = eMissingPluginsActionFail;
+            } else if ( choice == QString::fromUtf8("delete") ) {
+                missingPluginsAction = eMissingPluginsActionDelete;
+            } else if ( choice == QString::fromUtf8("placeholder") ) {
+                missingPluginsAction = eMissingPluginsActionPlaceholder;
+            } else {
+                std::cout << tr("Valid options for --missing-plugins are fail, delete and placeholder").toStdString() << std::endl;
+                error = 1;
+
+                return;
+            }
+            it = args.erase(it);
         }
     }
 
@@ -1264,11 +1336,13 @@ CLArgsPrivate::parse()
     qDebug() << "* Command-line parsing results:";
     qDebug() << "clearCacheOnLaunch:" << clearCacheOnLaunch;
     qDebug() << "clearOpenFXCacheOnLaunch:" << clearOpenFXCacheOnLaunch;
+    qDebug() << "cacheDir:" << cacheDir;
     qDebug() << "useDefaultSettings:" << useDefaultSettings;
     qDebug() << "isBackground:" << isBackground;
     qDebug() << "isInterpreterMode:" << isInterpreterMode;
     qDebug() << "enableRenderStats:" << enableRenderStats;
     qDebug() << "noDialogs:" << noDialogs;
+    qDebug() << "missingPluginsAction:" << ( missingPluginsAction ? (int)*missingPluginsAction : -1 );
     qDebug() << "exportDocsPath:" << exportDocsPath;
     qDebug() << "ipcPipe:" << ipcPipe;
     qDebug() << "defaultOnProjectLoadedScript:" << defaultOnProjectLoadedScript;

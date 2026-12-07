@@ -129,12 +129,6 @@ struct CurvePrivate;
 
 class Curve
 {
-    enum CurveChangedReasonEnum
-    {
-        eCurveChangedReasonDerivativesChanged = 0,
-        eCurveChangedReasonKeyframeChanged = 1
-    };
-
 public:
     struct YRange {
         YRange(double min_, double max_)
@@ -393,6 +387,8 @@ public:
     /**
      * @brief Recompute the derivatives of all the keyframes that are not Free or Broken
      * (used after loading a project that contained NaN derivatives, see #1267).
+     * They are a function of the keyframes (their times, values and interpolations, and the
+     * derivatives of the Free and Broken ones), not of the order in which they were set (#2009).
      **/
     void refreshAutomaticDerivatives();
 
@@ -435,8 +431,15 @@ private:
      * WARNING: The iterator "key" is invalid after this call.
      * The value pointed to by key before this call is now pointed to by the iterator returned by this function.
      **/
-    KeyFrameSet::iterator evaluateCurveChanged(CurveChangedReasonEnum reason, KeyFrameSet::iterator key) WARN_UNUSED_RETURN;
-    KeyFrameSet::iterator refreshDerivatives(CurveChangedReasonEnum reason, KeyFrameSet::iterator key);
+    KeyFrameSet::iterator evaluateCurveChanged(KeyFrameSet::iterator key) WARN_UNUSED_RETURN;
+    /// the same, after key was moved from previousTime
+    KeyFrameSet::iterator evaluateCurveChanged(KeyFrameSet::iterator key, double previousTime) WARN_UNUSED_RETURN;
+    /// recompute the derivatives of the keyframes that are not Free or Broken (see refreshAutomaticDerivatives())
+    void refreshAutomaticDerivatives_internal();
+    /// the same, after a change of the keyframes between tmin and tmax (added, removed, moved or changed): only the
+    /// derivatives that the change can affect are recomputed, which gives the same result as a full refresh if the
+    /// other derivatives were up to date (not those of a curve loaded from a project of an older version)
+    void refreshAutomaticDerivatives_internal(double tmin, double tmax);
     KeyFrameSet::iterator setKeyFrameValueAndTimeNoUpdate(double value, double time, KeyFrameSet::iterator k) WARN_UNUSED_RETURN;
 
     bool mustClamp() const;

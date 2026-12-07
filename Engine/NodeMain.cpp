@@ -32,13 +32,17 @@
 #include "Engine/AppInstance.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/LibraryBinary.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/ReadNode.h"
 #include "Engine/WriteNode.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Project.h"
 #include "Engine/NodeGuiI.h"
+#include "Engine/KnobSerialization.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
+#include "Engine/GPUContextPool.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -103,8 +107,13 @@ Node::load(const CreateNodeArgs& args)
         /*
            We are creating a built-in plug-in
          */
-        _imp->effect.reset( func.second(thisShared) );
+        // destroyed on the main thread, also if its last reference drops on a render thread (#2240)
+        _imp->effect.reset( func.second(thisShared), GPUContextPool::EffectDeleter() );
         assert(_imp->effect);
+        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( _imp->effect.get() ) ) {
+            // its inputs and its knobs follow the node it stands for
+            placeholder->setSavedNode(serialization);
+        }
 
 
 #ifdef NATRON_ENABLE_IO_META_NODES
@@ -138,7 +147,30 @@ Node::load(const CreateNodeArgs& args)
         if (serialization) {
 
             _imp->effect->onKnobsAboutToBeLoaded(serialization);
-            loadKnobs(*serialization);
+            // A Read (Write) node has just created its decoder (encoder) from the serialization there, if it could:
+            // the decoder loaded its knobs, and its create instance action may have changed them (#2407)
+            NodePtr loadedEmbeddedNode;
+            if ( ReadNode* isReader = dynamic_cast<ReadNode*>( _imp->effect.get() ) ) {
+                loadedEmbeddedNode = isReader->getEmbeddedReader();
+            } else if ( WriteNode* isWriter = dynamic_cast<WriteNode*>( _imp->effect.get() ) ) {
+                loadedEmbeddedNode = isWriter->getEmbeddedWriter();
+            }
+            loadKnobs(*serialization, false, loadedEmbeddedNode);
+            // a PyPlug converted to a Group: Export as PyPlug proposes the ID, version, label... of the PyPlug (#1754)
+            if ( !serialization->getConvertedPyPlugID().empty() ) {
+                QMutexLocker k(&_imp->pyPluginInfoMutex);
+                _imp->pyPlugInfo.pyPlugID = serialization->getConvertedPyPlugID();
+                _imp->pyPlugInfo.pyPlugVersion = (int)serialization->getConvertedPyPlugVersion();
+                _imp->pyPlugInfo.pyPlugLabel = serialization->getConvertedPyPlugLabel();
+                _imp->pyPlugInfo.pyPlugDesc = serialization->getConvertedPyPlugDescription();
+                _imp->pyPlugInfo.pyPlugIconFilePath = serialization->getConvertedPyPlugIconFilePath();
+                const QStringList grouping = QString::fromUtf8( serialization->getConvertedPyPlugGrouping().c_str() )
+                                             .split( QLatin1Char('/'), Qt::SkipEmptyParts );
+                _imp->pyPlugInfo.pyPlugGrouping.clear();
+                for (const QString& g : grouping) {
+                    _imp->pyPlugInfo.pyPlugGrouping.push_back( g.toStdString() );
+                }
+            }
         }
         setValuesFromSerialization(args);
 
@@ -652,6 +684,7 @@ Node::Implementation::restoreUserKnobsRecursive(const std::list<KnobSerializatio
 
             knob->setIsPersistent( isRegular->isPersistent() );
             knob->setAnimationEnabled( isRegular->isAnimationEnabled() );
+            knob->dropKeyFramesIfNotAnimating();
             knob->setEvaluateOnChange( isRegular->getEvaluatesOnChange() );
             knob->setName( isRegular->getName() );
             knob->setHintToolTip( isRegular->getHintToolTip() );
@@ -705,6 +738,15 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
+        if ( !knob && (*it)->getKnob() && ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() ) ) {
+            // a Boolean that a Choice replaced (loadChoiceFromReplacedBoolean() loaded its values): its expressions
+            // and links go to the Choice
+            const char* choiceName = filterKnobBooleanReplacedByChoiceCompat( (*it)->getName() );
+            KnobIPtr choice = choiceName ? getKnobByName(choiceName) : KnobIPtr();
+            if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
+                knob = choice;
+            }
+        }
         if (!knob) {
             LogEntry::LogEntryColor c;
             if (getColor(&c.r, &c.g, &c.b)) {
@@ -806,11 +848,23 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
 
     ///Remove all images in the cache associated to this node
     ///This will not remove from the disk cache if the project is closing
-    if ( removeAllImagesFromCache(false) ) {
+    const bool cacheEntriesRemoved = removeAllImagesFromCache(false);
+    {
         // The cleaner threads of the caches remove the entries later: a node created in the meantime must not get
         // this cache ID, else they would remove its entries too (#1848). When the project closes, nothing is removed
-        // (the disk cache keeps its entries for the next time the project is opened): the cache ID is not retired.
-        appPTR->retireCacheID( getCacheID() );
+        // (the disk cache keeps its entries for the next time the project is opened): the cache ID is not retired,
+        // and the node gets it again then (#1855).
+        std::string cacheID;
+        bool reserved;
+        {
+            QMutexLocker l(&_imp->nameMutex);
+            reserved = _imp->cacheIDReserved;
+            _imp->cacheIDReserved = false;
+            cacheID = _imp->cacheID;
+        }
+        if (reserved) {
+            appPTR->releaseCacheID(cacheID, cacheEntriesRemoved);
+        }
     }
 
     if (app) {
@@ -904,6 +958,61 @@ Node::PythonCallbackScope::isRunning()
     return pythonCallbacksRunning > 0;
 }
 
+bool
+Node::markDestroyPending()
+{
+    return !_imp->destroyPending.exchange(true);
+}
+
+void
+Node::unmarkDestroyPending()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    _imp->destroyPending = false;
+}
+
+bool
+Node::isDestroyPending() const
+{
+    return _imp->destroyPending;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+// The innermost RenderCallbackScope of this thread
+thread_local const Node::RenderCallbackScope* renderCallbackOfThread = nullptr;
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+Node::RenderCallbackScope::RenderCallbackScope(const NodePtr& node)
+    : _node(node)
+    , _running( std::make_shared<int>(0) )
+    , _previous(renderCallbackOfThread)
+{
+    if (_node) {
+        ++_node->_imp->renderCallbacksRunning;
+    }
+    renderCallbackOfThread = this;
+}
+
+Node::RenderCallbackScope::~RenderCallbackScope()
+{
+    renderCallbackOfThread = _previous;
+    if (_node) {
+        --_node->_imp->renderCallbacksRunning;
+    }
+}
+
+std::weak_ptr<int>
+Node::RenderCallbackScope::runningCallbackOfThread()
+{
+    return renderCallbackOfThread ? std::weak_ptr<int>(renderCallbackOfThread->_running) : std::weak_ptr<int>();
+}
+
+bool
+Node::isRenderCallbackRunning() const
+{
+    return _imp->renderCallbacksRunning > 0;
+}
+
 void
 Node::destroyNode(bool blockingDestroy, bool autoReconnect)
 {
@@ -995,16 +1104,20 @@ Node::isSupportedComponent(int inputNb,
 }
 
 
+// depth if the plug-in supports it, whatever the order of its supported depths; else float, short or 8 bits, the first
+// that it supports (a plug-in that listed float before 8 bits got float for an 8-bit input)
 ImageBitDepthEnum
 Node::getClosestSupportedBitDepth(ImageBitDepthEnum depth)
 {
+    if ( isSupportedBitDepth(depth) ) {
+        return depth;
+    }
+
     bool foundShort = false;
     bool foundByte = false;
 
     for (std::list<ImageBitDepthEnum>::const_iterator it = _imp->supportedDepths.begin(); it != _imp->supportedDepths.end(); ++it) {
-        if (*it == depth) {
-            return depth;
-        } else if (*it == eImageBitDepthFloat) {
+        if (*it == eImageBitDepthFloat) {
             return eImageBitDepthFloat;
         } else if (*it == eImageBitDepthShort) {
             foundShort = true;

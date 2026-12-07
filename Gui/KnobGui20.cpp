@@ -241,6 +241,12 @@ KnobGui::pasteClipBoard(int targetDimension)
         return;
     }
 
+    if ( (type == eKnobClipBoardTypeCopyLink) && KnobI::areOfDifferentApps( fromKnob.get(), knob.get() ) ) {
+        Dialogs::errorDialog( tr("Paste Link").toStdString(), tr("You can only link parameters of the same project. To overcome this, copy the value or the animation instead.").toStdString() );
+
+        return;
+    }
+
     if ( (cbDim != -1) && (targetDimension == -1) ) {
         Dialogs::errorDialog( tr("Paste").toStdString(), tr("When copy/pasting on all dimensions, original and target parameters must have the same dimension.").toStdString() );
 

@@ -9,10 +9,11 @@ It returns as soon as the tracking has started: the tracking itself runs in a
 separate thread, and writes a keyframe on the ``centerPoint`` parameter of each
 track at each tracked frame.
 
-There is no function to know when the tracking is finished, so a script that needs
-the result has to wait for it. The ``trackRange`` function below starts the
-tracking and waits until each track either has a keyframe on the last frame or has
-failed. To know whether and where a track failed, the script turns on the
+:func:`isTracking()<NatronEngine.Tracker.isTracking>` is True until the tracking is
+finished, so a script that needs the result waits for it. The ``trackRange``
+function below starts the tracking, waits for its end, and then tells the tracks
+that have a keyframe on the last frame from those that failed. To know whether
+and where a track failed, the script turns on the
 *Animate Enabled* (``autoKeyEnabled``) parameter of the Tracker node: Natron then
 sets a keyframe with the value *False* on the ``enabled`` parameter of the track
 at the frame where it failed. The tracking stops when all the tracks have failed.
@@ -44,15 +45,11 @@ at the frame where it failed. The tracking stops when all the tracks have failed
         # track from first to last (included)
         tracker.startTracking(tracks, first, last + 1, True)
 
-        # wait until every track is finished or failed
+        # wait until the tracking is finished
         startTime = time.time()
-        running = list(tracks)
-        while running and time.time() - startTime < timeout:
+        while tracker.isTracking() and time.time() - startTime < timeout:
             time.sleep(0.1)
-            running = [t for t in running
-                       if t.getParam("centerPoint").getKeyIndex(last, 0) < 0
-                       and not hasFailed(t, first, last)]
-        if running:
+        if tracker.isTracking():
             # timeout: stop the tracking
             tracker.stopTracking()
 
@@ -115,7 +112,6 @@ Notes:
 
 .. warning::
 
-   Up to Natron 2.5 (see `issue #1255
-   <https://github.com/NatronGitHub/Natron/issues/1255>`_), ``startTracking`` with
+   Up to Natron 2.5, ``startTracking`` with
    ``forward=False`` does not track anything. To track backward with these versions, use the
    *Track Backward* button of the Tracker node.

@@ -59,6 +59,7 @@ without importing anything.
     StrokeItem
     Track
     Tracker
+    UndoGroup
     UserParamHolder
 
 

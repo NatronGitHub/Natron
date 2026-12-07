@@ -21,8 +21,8 @@ include(FindPkgConfig)
 
 pkg_check_modules(Cairo REQUIRED IMPORTED_TARGET cairo fontconfig)
 
-file(GLOB NatronEngine_HEADERS *.h)
-file(GLOB NatronEngine_SOURCES *.cpp)
+file(GLOB NatronEngine_HEADERS CONFIGURE_DEPENDS *.h)
+file(GLOB NatronEngine_SOURCES CONFIGURE_DEPENDS *.cpp)
 
 set(PYENGINE_OUT ${CMAKE_CURRENT_BINARY_DIR}/Qt${QT_VERSION_MAJOR})
 set(PYENGINE_INCLUDE_DIRS ${PYSIDE_INCLUDE_DIRS} ${PYSIDE_INCLUDE_DIRS}/QtCore)
@@ -45,15 +45,11 @@ set_property(SOURCE ${PyEngine_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${NATRON
 add_custom_command(OUTPUT ${PyEngine_SOURCES}
     COMMAND $<TARGET_FILE:${SHIBOKEN_EXE}> ${shiboken_args}
     COMMAND ${Python3_EXECUTABLE} ../tools/utils/sourceCleanup.py typesystem_engine.xml ${PYENGINE_OUT}
-    DEPENDS ${SHIBOKEN_EXE} ${PYENGINE_HEADER} ${NatronEngine_HEADERS} ../tools/utils/sourceCleanup.py typesystem_engine.xml
+    DEPENDS ${SHIBOKEN_EXE} ${PYENGINE_HEADER} ../Global/ShibokenClangCompat.h ${NatronEngine_HEADERS} ../tools/utils/sourceCleanup.py typesystem_engine.xml
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(UNIX AND NOT APPLE)
     set(XDG_LIBS ${X11_LIBRARIES})
-    if(Wayland_FOUND)
-        set(XDG_LIBS Wayland::Client Wayland::Egl ${XDG_LIBS})
-        set(XDG_DEFS __NATRON_WAYLAND__)
-    endif()
 endif()
 
 
@@ -82,6 +78,7 @@ target_link_libraries(NatronEngine
 target_link_libraries(NatronEngine
     PUBLIC
         HostSupport
+        HostSupportOpenGL
         Boost::headers
         Boost::serialization
         PkgConfig::Cairo
@@ -96,7 +93,7 @@ target_link_libraries(NatronEngine
         # library becomes a crash at run time instead of a link error.
         Python3::Python
         ${XDG_LIBS}
-        # LibraryBinary.cpp, OSGLContext_x11/wayland.cpp and glad use dlopen/dlsym:
+        # LibraryBinary.cpp and glad use dlopen/dlsym:
         # libdl is separate in glibc < 2.34
         ${CMAKE_DL_LIBS}
 )
@@ -106,8 +103,7 @@ if(WIN32)
     target_link_libraries(NatronEngine PRIVATE mpr)
 endif()
 if(APPLE)
-    # Global/ProcInfo.cpp uses CoreFoundation, Engine/OSGLContext_mac.cpp uses CGL
-    # (global.pri links these frameworks into every qmake target).
+    # Global/ProcInfo.cpp uses CoreFoundation; the OpenGL framework is glad's (and HostSupport's CGL backend's)
     target_link_libraries(NatronEngine PRIVATE "-framework CoreFoundation" "-framework OpenGL")
 endif()
 
@@ -128,5 +124,4 @@ set_property(SOURCE ../libs/SequenceParsing/SequenceParsing.cpp
 target_compile_definitions(NatronEngine
     PRIVATE
         QT_NO_KEYWORDS
-        ${XDG_DEFS}
 )

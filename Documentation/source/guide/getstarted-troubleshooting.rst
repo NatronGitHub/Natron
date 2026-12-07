@@ -33,11 +33,25 @@ The best way to have your bug considered for fixing is to first search on the `N
 
 If this bug does not seem to be a known issue, open a `new issue <https://github.com/NatronGitHub/Natron/issues/new>`_ on GitHub, and follow the guidelines to report the bug. The issue title should be as precise as possible ("Natron crash" is *not* a correct title, see existing issues for title examples). If possible, also post a project that exhibits the issue. Make the project as small as possible: remove extra assets or replace them by small JPEG sequences, checkerboards or colorwheels, etc. You can then either attach your project as a zip file to the github issue, or post a link to a file sharing service.
 
+What to include in a bug report
+...............................
+
+Natron has no crash reporter: a crash is only known if you report it. Include:
+
+- The Natron version and the versions of its libraries, from Help → About Natron (Natron → About Natron on macOS), "About" and "Libraries" tabs, and your operating system.
+- The console output. On Windows, use Display → Show/Hide Application Console. On Linux and macOS, start Natron from a terminal and copy what it prints.
+- The messages in Display → Show Project Errors Log..., if any.
+- Whether the bug also happens when Natron is started with default preferences, with ``Natron --no-settings`` (this does not change your saved preferences).
+- For a crash, the crash report or backtrace if you have one (the macOS crash report, or a backtrace from ``gdb`` or ``lldb`` on Linux and macOS).
+
+Third-party OpenFX plug-ins that fail to load
+.............................................
+
+A third-party plug-in that does not appear in the node menus usually fails to load because a library it needs is missing or has the wrong version. Use Cache → Clear Plug-ins Load Cache, or start Natron with ``--clear-openfx-cache``, then start Natron from a terminal (on Windows, open Display → Show/Hide Application Console): the error that prevents the plug-in from loading is printed there.
+
 
 Known Bugs and Workarounds
 --------------------------   
-
-This list is incomplete. The numbers (#…) are the GitHub issue numbers.
 
 There are workarounds for most Natron crashes and hangs. Here are a few worth trying, but of course your mileage may vary or you may find another workaround (which you should describe in the proper `Natron issue <https://github.com/NatronGitHub/Natron/issues>`_).
 
@@ -48,17 +62,7 @@ There are workarounds for most Natron crashes and hangs. Here are a few worth tr
 
 Using individual frames instead of videos for input and output gives a *big* performance boost and will most probably solve your issues, so once you've learned how to decompress/compress any video, this will become your standard workflow. It only needs more disk space.
 
-User Interface bugs
-...................
-
-- Renaming a node often fails `\#664 <https://github.com/NatronGitHub/Natron/issues/664>`_: if the Properties panel does not let you rename a node, select it in the node graph and press N. If that fails too, rename it from the Script Editor, e.g. ``app1.Blur1.setLabel("MyBlur")``.
-
-Roto Node bugs
-..............
-
-- The Roto and RotoPaint mask input does not work `\#367 <https://github.com/NatronGitHub/Natron/issues/367>`_: This feature is not yet implemented.
-- RotoPaint clone tool: the source type does the same thing when set to "background" and to "foreground" `\#629 <https://github.com/NatronGitHub/Natron/issues/629>`_: Use multiple rotopaint nodes.
-
+For the bugs that are known and not fixed yet, see the `open bug reports <https://github.com/NatronGitHub/Natron/issues?q=is%3Aissue+is%3Aopen+label%3Atype%3Abug>`_.
 
 
 OpenGL/GPU Rendering Issues

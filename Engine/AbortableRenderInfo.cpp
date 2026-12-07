@@ -36,6 +36,7 @@
 #include <QDebug>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Node.h"
 #include "Engine/ThreadPool.h"
@@ -130,6 +131,10 @@ AbortableRenderInfo::setAborted()
 
     if (abortedValue > 0) {
         return;
+    }
+    // the frame renders waiting for an OpenGL context check their abort (OpenGLFrameLease)
+    if ( appPTR && appPTR->getGPUContextPool() ) {
+        appPTR->getGPUContextPool()->wake();
     }
     bool callInSeparateThread = false;
     {

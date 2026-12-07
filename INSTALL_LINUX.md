@@ -8,13 +8,14 @@ This file is supposed to guide you step by step to have working (compiling) vers
 * If you are on Fedora or RHEL, see [here](#fedorarhel-based) for specific instructions
 * If you are on Debian or a Debian-based system (such as Ubuntu, Linux Mint, KDE Neon, ElementaryOS etc.) see [here](#debian-based) for details
 * If you are willing to try the complete installation process, the instructions are below
-* Natron is built with **CMake** (see [Build](#build)). The qmake build is deprecated: it still works on RB-2.6, but will be removed in a future release (see [Deprecated: building with qmake](#deprecated-building-with-qmake))
+* Natron is built with **CMake** (see [Build](#build))
 
 0. [Using Docker](#using-docker)
 1. [Dependencies](#dependencies)
   - [Installing the full Natron SDK](#installing-the-full-natron-sdk)
+    - [Getting the prebuilt SDK](#getting-the-prebuilt-sdk)
     - [Environment to use the Natron SDK](#environment-to-use-the-natron-sdk)
-  - [Manually install dependencies](#manually-install-dependencies)
+  - [Manually install dependencies](#installing-dependencies-manually)
     - [Qt5](#qt-515)
     - [Boost](#boost)
     - [Expat](#expat)
@@ -25,10 +26,8 @@ This file is supposed to guide you step by step to have working (compiling) vers
 2. [Configuration](#configuration)
     - [OpenFX](#openfx)
     - [OpenColorIO-Configs](#download-opencolorio-configs)
-    - [config.pri](#configpri) (qmake only, deprecated)
     - [Nodes](#nodes)
 3. [Build](#build)
-    - [Deprecated: building with qmake](#deprecated-building-with-qmake)
 4. [Distribution specific](#distribution-specific)
     - [Arch Linux](#arch-linux)
     - [Debian-based](#debian-based)
@@ -66,7 +65,27 @@ Some packages have Natron-specific patches (in `tools/jenkins/include/patches`).
 
 The SDK may be updated by pulling the last modifications to the script and re-executing it.
 
-The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`. On RB-2.6, `NATRON_BUILD_SYSTEM=qmake` selects the deprecated qmake build instead (see `Documentation/source/maintainers/building.rst`, "Release builds").
+The release scripts (`tools/jenkins/launchBuildMain.sh`) build Natron with CMake, from the SDK; extra CMake options go in `NATRON_EXTRA_CMAKE_FLAGS`.
+
+### Getting the prebuilt SDK
+
+Building the SDK takes many hours. The prebuilt one is two downloads (see "The SDK releases" in `Documentation/source/maintainers/github-builds.rst`):
+
+1. OSMesa and LLVM: `osmesa-install-osmesa-mesa-<Mesa>-llvm-<LLVM>-r<N>-linux-<arch>.tar.xz` from the [osmesa-install releases](https://github.com/devernay/osmesa-install/releases), checked with its `SHA256SUMS`; Natron pins `osmesa-mesa-25.0.7-llvm-19.1.7-r3`. Link it with its `link-flags.txt`, which includes `-lz`: it needs the system's zlib (`libz.so.1`, for Mesa's shader cache, compiled in but off). The Natron SDK archive below has its own OSMesa and LLVM (the same versions, built by `tools/jenkins/include/scripts/pkg/osmesa.sh` in `/opt/Natron-sdk/osmesa` and `/opt/Natron-sdk/llvm`), so this download is only needed for builds outside that SDK.
+2. The Natron SDK: the newest `natron-sdk-linux-<arch>-<hash>.tar.zst` (`<arch>` is `x86_64` or `aarch64`) of the [linux-sdk release](https://github.com/NatronGitHub/Natron/releases/tag/linux-sdk), the `/opt/Natron-sdk` of the SDK image `ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>`. The release keeps the SDKs of the last 30 days, and always the two newest of each arch. The SDK only works at `/opt/Natron-sdk` (its prefix is built into its files), in Rocky Linux 9 (or the image itself, which CI uses):
+
+The commands below use `gh`, which needs a token (`gh auth login`). Without one, download `https://github.com/NatronGitHub/Natron/releases/download/linux-sdk/<asset>` for the archive (or its `.partaa`, `.partab`, ... joined with `cat`) and its `.sha256`, and check it with `sha256sum -c`.
+
+```
+tool=.github/workflows/sdk_release.sh   # in a Natron checkout
+id=$("$tool" -R NatronGitHub/Natron find linux-sdk natron-sdk-linux-x86_64- | head -1 | cut -d' ' -f2)
+"$tool" -R NatronGitHub/Natron download linux-sdk "$id.tar.zst" sdk   # joins the parts, checks the .sha256
+mkdir sdk/root && zstd -dc "sdk/$id.tar.zst" | tar -xf - -C sdk/root
+docker run --rm -it -v "$PWD/sdk/root/opt/Natron-sdk:/opt/Natron-sdk" rockylinux/rockylinux:9 \
+    bash -c '/opt/Natron-sdk/natron-sdk-setup.sh && . /opt/Natron-sdk/natron-sdk-env.sh && exec scl enable gcc-toolset-14 bash'
+```
+
+`natron-sdk-setup.sh` installs the system packages of the image (`natron-sdk-rpms.txt`: `gcc-toolset-14`, the `-devel` packages, ..., with their versions; the current ones if dnf no longer has those), `natron-sdk-env.sh` sets the environment of the image, the build runs under `scl enable gcc-toolset-14` as in CI, and `natron-sdk.txt` gives the hash, the image digest and the commit and run that built it. The container and its packages move: for a reproducible build, use the image `ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>` itself.
 
 ### Runtime requirements of the Linux binaries
 
@@ -76,7 +95,7 @@ The official Linux binaries are built on Rocky Linux 9 with the Natron SDK. They
 - libstdc++ and libgcc_s from GCC 11 or later. On Rocky Linux 9 these are the system ones. Natron is compiled with a newer GCC, from `gcc-toolset`, but the libstdc++ symbols that are newer than GCC 11 are linked statically, from `libstdc++_nonshared.a`, so the binaries only need the system libstdc++.
 - libgomp (OpenMP runtime), from GCC 11 or later. It is a separate package (`libgomp` on RHEL/Rocky, `libgomp1` on Debian/Ubuntu). Most systems have it, but minimal images such as `rockylinux:9-minimal` don't.
 - libGL from GLVND (libGL, libEGL, libGLX, libGLdispatch, libOpenGL), and an OpenGL driver.
-- The X11 client libraries, at least as recent as those of Rocky Linux 9.0 (libX11 1.7.0, libxcb 1.13.1): libX11, libX11-xcb, libXext, libXrender, libXau, libXdmcp and the other libX\* libraries, the core libxcb (libxcb.so.1), libSM and libICE. Qt's X11 platform plug-in (`libqxcb.so`) needs them. As in the [AppImage excludelist](https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist), libX11, libX11-xcb and libxcb must be the system's: a bundled libX11 needs symbols of the matching libxcb, libX11-xcb must match libX11, and the system's Mesa needs symbols of its own libxcb. The other xcb libraries that Qt needs are bundled, from Rocky Linux 9, with their MIT/X11 licences in `docs/licenses/`: the libxcb extension libraries (glx, randr, render, shape, shm, sync, xfixes, xinerama, xinput, xkb), the xcb-util libraries (libxcb-util, libxcb-icccm, libxcb-image, libxcb-keysyms, libxcb-render-util), libxkbcommon and libxkbcommon-x11, since a desktop doesn't always have them all (#2024). libxkbcommon reads the system's keyboard layouts from `/usr/share/X11/xkb`.
+- The X11 client libraries, at least as recent as those of Rocky Linux 9.0 (libX11 1.7.0, libxcb 1.13.1): libX11, libX11-xcb, libXext, libXrender, libXau, libXdmcp and the other libX\* libraries, the core libxcb (libxcb.so.1), libSM and libICE. Qt's X11 platform plug-in (`libqxcb.so`) needs them. As in the [AppImage excludelist](https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist), libX11, libX11-xcb and libxcb must be the system's: a bundled libX11 needs symbols of the matching libxcb, libX11-xcb must match libX11, and the system's Mesa needs symbols of its own libxcb. The other xcb libraries that Qt needs are bundled, from Rocky Linux 9, with their MIT/X11 licences in `docs/licenses/`: the libxcb extension libraries (glx, randr, render, shape, shm, sync, xfixes, xinerama, xinput, xkb), the xcb-util libraries (libxcb-util, libxcb-icccm, libxcb-image, libxcb-keysyms, libxcb-render-util), libxkbcommon and libxkbcommon-x11, since a desktop doesn't always have them all. libxkbcommon reads the system's keyboard layouts from `/usr/share/X11/xkb`.
 - ALSA (libasound), for Qt Multimedia.
 
 Other libraries are not required, but they are never bundled either: when the system has them, they are used from the system, because they must match its drivers or services. A headless render node doesn't need them:
@@ -169,56 +188,22 @@ git submodule update --init --recursive
 ### Download OpenColorIO-Configs
 
 In the past, OCIO configs were a submodule, though due to the size of the repository, we have chosen instead
-to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.5.tar.gz).
+to make a tarball release and let you download it [here](https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz).
 Place it at the root of Natron repository.
 
-***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.5` rename it to `OpenColorIO-Configs`*
+***note:*** *If it is named something like: `OpenColorIO-Configs-Natron-v2.6` rename it to `OpenColorIO-Configs`*
 
 
 ```
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.5.tar.gz
-tar -xvzf Natron-v2.5.tar.gz
-mv OpenColorIO-Configs-Natron-v2.5 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz
+tar -xvzf Natron-v2.6.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
 ```
 
 ***note:*** In order to reclaim disk space, you may keep only the following subfolders : blender\*, natron, nuke-default
 
 ```
 cd OpenColorIO-Configs && rm -v !("blender"|"blender-cycles"|"natron"|"nuke-default") -R
-```
-
-### config.pri
-
-***note:*** *`config.pri` is only used by the deprecated qmake build. The CMake build finds the dependencies itself (with pkg-config and the CMake packages of Qt, Shiboken2 and PySide2), so you can skip this section.*
-
-The `config.pri` is used to define the locations of the dependencies. It is probably the most
-confusing part of the build process.
-
-Create a `config.pri` file next to the `Project.pro` that will tell the .pro file
-where to find those libraries.
-
-You can fill it with the following proposed code to point to the libraries.
-Of course you need to provide valid paths that are valid on your system.
-
-You can find more examples specific to distributions below.
-
-`INCLUDEPATH` is the path to the include files.
-
-`LIBS` is the path to the libs.
-
-`PKGCONFIG` is the pkg-config.
-
-An example configuration for a Qt 5 build might be (`global.pri` finds PySide2 and Shiboken2 with pkg-config):
-
-```
------ copy and paste the following in a terminal -----
-cat > config.pri << EOF
-boost-serialization-lib: LIBS += -lboost_serialization
-boost: LIBS += -lboost_thread -lboost_system
-expat: LIBS += -lexpat
-expat: PKGCONFIG -= expat
-EOF
------ end -----
 ```
 
 ### Nodes
@@ -229,7 +214,7 @@ Natron's nodes are contained in separate repositories. To use the default nodes,
 - [NatronGitHub/openfx-io](https://github.com/NatronGitHub/openfx-io)
 
 
-You'll find installation instructions in the README of both these repositories. Both openfx-misc and openfx-io have submodules as well. Natron builds the plug-ins with CMake only (#1181).
+You'll find installation instructions in the README of both these repositories. Both openfx-misc and openfx-io have submodules as well. Natron builds the plug-ins with CMake only (`tools/jenkins/build-plugins.sh`).
 
 Plugins can be installed in /usr/OFX/Plugins on Linux
 Or in a directory named "Plugins" located in the parent directory where the binary lies, e.g.:
@@ -270,42 +255,7 @@ To run the unit tests, which need the OpenFX IO plug-ins and an OpenColorIO conf
 
 The tests open windows: on a machine without a display, run them under `xvfb-run` (package `xvfb`), as the CI job does: `xvfb-run --auto-servernum ctest -V` (CI also starts the openbox window manager, package `openbox`: from `build/`, `xvfb-run -a ../.github/workflows/with-window-manager.sh ctest -V`).
 
-To install, run `cmake --install build --prefix /usr/local` (or another prefix). The default layout is the usual Unix one (`bin/`, `share/`); `-DNATRON_INSTALL_LAYOUT=PORTABLE` gives the self-contained layout that the release scripts will use once they move to CMake. See the Maintainer Guide (`Documentation/source/maintainers/building.rst`) for details.
-
-## Deprecated: building with qmake
-
-***note:*** *The qmake build is deprecated. It still works on RB-2.6, where the release scripts in `tools/jenkins` use it with `NATRON_BUILD_SYSTEM=qmake` (they build with CMake by default), but it will be removed in a future release (first on RB-2.7, see [#1181](https://github.com/NatronGitHub/Natron/issues/1181)). It needs a [config.pri](#configpri) file.*
-
-To build, go into the Natron directory and type:
-
-```
-qmake -r
-make
-```
-
-If everything has been installed and configured correctly, it should build without errors.
-In case you have many versions of Qt installed qmake can generate errors, you can try for a Qt5 build
-
-```
-QT_SELECT=5 qmake -r
-make
-```
-
-If you want to build in DEBUG mode change the qmake call to this line:
-
-```
-qmake -r CONFIG+=debug
-```
-
-In case for compiling with Clang:
-
-```
-qmake -r -spec linux-clang
-```
-
-Some debug options are available for developers of Natron and you can see them in the
-`global.pri` file. To enable an option just add `CONFIG+=<option>` in the `qmake` call.
-
+To install, run `cmake --install build --prefix /usr/local` (or another prefix). The default layout is the usual Unix one (`bin/`, `share/`); `-DNATRON_INSTALL_LAYOUT=PORTABLE` gives the self-contained layout that the release scripts use. See the Maintainer Guide (`Documentation/source/maintainers/building.rst`) for details.
 
 # Distribution specific
 
@@ -359,43 +309,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j$(nproc)
 ```
 
-The rest of this section is for the deprecated qmake build. Make a build folder:
-
-```
-mkdir build && cd build
-```
-
-At this point, you might need the `config.pri` in case you have to pass some options to the build via the config file. On every operating system and distro this will be different, including for Arch Linux. First, make it by running this command:
-
-```
-touch ../config.pri
-```
-
-Now, open `../config.pri` with any editor and modify it to your preference. For example you can pass options like this:
-
-```
-CONFIG += custombuild
-CONFIG += openmp
-DEFINES += QT_NO_DEBUG_OUTPUT
-```
-
-You're now all set to compile. Use `qmake` to generate a Makefile for final compiling, like this:
-
-```
-qmake -r ../Project.pro PREFIX=/usr BUILD_USER_NAME="Arch Linux" CONFIG+=custombuild CONFIG+=openmp DEFINES+=QT_NO_DEBUG_OUTPUT QMAKE_CFLAGS_RELEASE="${CFLAGS}" QMAKE_CXXFLAGS_RELEASE="${CXXFLAGS}" QMAKE_LFLAGS_RELEASE="${LDFLAGS}"
-
-# or in case you want to use Clang
-
-qmake -r ../Project.pro -spec linux-clang PREFIX=/usr BUILD_USER_NAME="Arch Linux" CONFIG+=custombuild CONFIG+=openmp DEFINES+=QT_NO_DEBUG_OUTPUT QMAKE_CFLAGS_RELEASE="${CFLAGS}" QMAKE_CXXFLAGS_RELEASE="${CXXFLAGS}" QMAKE_LFLAGS_RELEASE="${LDFLAGS}"
-```
-
-Last, compile with `make`:
-
-```
-make
-```
-
-The binaries will be found in the `build/App` folder. In order to launch Natron after compiling, simply do `./App/Natron`, and you can then start using Natron!
+The binaries will be found in the `build/App` folder. In order to launch Natron after compiling, simply do `./build/App/Natron`, and you can then start using Natron!
 
 
 ## Debian-based
@@ -409,11 +323,10 @@ For Ubuntu 24.04 (Python 3.12, Qt 5.15), these are the packages that the Linux C
 sudo apt install build-essential cmake libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
   qt5-qmake qtbase5-dev qtdeclarative5-dev \
   python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
-  libwayland-dev libwayland-client0 libwayland-egl1 \
-  extra-cmake-modules clang libgtest-dev
+  clang libgtest-dev
 ```
 
-(`qt5-qmake` is only needed for the deprecated qmake build. `libgtest-dev` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
+(`qt5-qmake` is needed by Qt 5's CMake files, which refer to it. `libgtest-dev` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
 
 For a Qt 6 build (`-DNATRON_QT6=ON`), replace the Qt 5 and PySide2 packages with the Qt 6 and PySide6 ones. Ubuntu 24.04 has no PySide6/Shiboken6 packages: they start with Ubuntu 26.04. On Ubuntu 26.04 (no `libboost-system-dev` there: Boost.System is header-only since Boost 1.89):
 
@@ -421,8 +334,7 @@ For a Qt 6 build (`-DNATRON_QT6=ON`), replace the Qt 5 and PySide2 packages with
 sudo apt install build-essential cmake libboost-serialization-dev libexpat1-dev libcairo2-dev \
   qt6-base-dev \
   python3-dev libshiboken6-dev shiboken6 libpyside6-dev python3-pyside6.qtwidgets python3-qtpy \
-  libwayland-dev libwayland-client0 libwayland-egl1 \
-  extra-cmake-modules clang libgtest-dev
+  clang libgtest-dev
 ```
 
 For Ubuntu 22.04 using Python 3.10 and Qt 5.15, install the required dependencies (its googletest is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`, see [Build](#build)):
@@ -448,9 +360,9 @@ Get Natron:
 ```
 git clone https://github.com/NatronGitHub/Natron && cd Natron
 git submodule update --init --recursive
-wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.5.tar.gz
-tar xzf Natron-v2.5.tar.gz
-mv OpenColorIO-Configs-Natron-v2.5 OpenColorIO-Configs
+wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v2.6.tar.gz
+tar xzf Natron-v2.6.tar.gz
+mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
 ```
 
 Build:
@@ -484,4 +396,4 @@ Then build with CMake, as described in [Build](#build). On RHEL 9 and derivative
 
 # Generating Python bindings
 
-There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build. The deprecated qmake build cannot run it: `tools/jenkins/build-natron.sh` runs the same steps before qmake (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).
+There is nothing to do by hand: the CMake build runs Shiboken (`shiboken2` with Qt 5, `shiboken6` with Qt 6) on `Engine/typesystem_engine.xml` and `Gui/typesystem_natronGui.xml` during the build. (see the Maintainer Guide, `Documentation/source/maintainers/python-bindings.rst`).

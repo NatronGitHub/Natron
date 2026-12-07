@@ -209,6 +209,8 @@ struct ViewerGL::Implementation
     RectD userRoI; //< in canonical coords
     bool buildUserRoIOnNextPress;
     RectD draggedUserRoI;
+    QPointF userRoIPressPos; //< in canonical coords: the press point of a drag that draws or edits the region of interest
+    RectD userRoIAtPress; //< the region of interest at that press (edge, corner and centre drags)
     ZoomContext zoomCtx; /*!< All zoom related variables are packed into this object. */
     mutable QMutex zoomCtxMutex; /// protectx zoomCtx*
     QMutex clipToDisplayWindowMutex;

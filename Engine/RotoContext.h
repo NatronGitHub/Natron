@@ -54,6 +54,11 @@ CLANG_DIAG_ON(deprecated-declarations)
 
 NATRON_NAMESPACE_ENTER
 
+// The length of the tangents of a circle (or an ellipse) drawn with 4 cubic Bezier segments, the ellipse tools', as a
+// fraction of its radius: 4/3 (sqrt(2) - 1), which puts the middle of each segment on the circle, as the reference
+// host's ellipse has it
+constexpr double kRotoEllipseTangentRatio = 0.55228474983079340;
+
 //Small RAII class that properly destroys the cairo image upon destruction
 class CairoImageWrapper
 {
@@ -163,12 +168,21 @@ public:
      * @brief Make a new bezier curve and append it into the currently selected layer.
      * @param baseName A hint to name the item. It can be something like "Bezier", "Ellipse", "Rectangle" , etc...
      **/
-    BezierPtr makeBezier(double x, double y, const std::string & baseName, double time, bool isOpenBezier);
-    BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time);
-    BezierPtr makeSquare(double x, double y, double initialSize, double time);
+    // selectItem: the new shape becomes the selection, as when it is drawn in the viewer. A selected item's parameters
+    // follow the panel of the node (RotoContext::selectInternal()), so a script that sets them doesn't select it.
+    BezierPtr makeBezier(double x, double y, const std::string & baseName, double time, bool isOpenBezier, bool selectItem = true);
+    /**
+     * @brief Make a circle of the given diameter: (x, y) is its centre if fromCenter, else the top-left corner of the
+     * square that encloses it. Its 4 points have their tangents at kRotoEllipseTangentRatio of the radius.
+     **/
+    BezierPtr makeEllipse(double x, double y, double diameter, bool fromCenter, double time, bool selectItem = true);
+    /// Sets the tangents of the 4 points (top, right, bottom, left) of an ellipse at time: those of a circle, at
+    /// kRotoEllipseTangentRatio of the distance to the next points (on the GUI curves if useGuiCurves)
+    static void setEllipseTangents(const BezierPtr& curve, double time, bool useGuiCurves);
+    BezierPtr makeSquare(double x, double y, double initialSize, double time, bool selectItem = true);
     RotoStrokeItemPtr makeStroke(RotoStrokeType type,
                                                  const std::string& baseName,
-                                                 bool clearSel);
+                                                 bool selectItem);
     std::string generateUniqueName(const std::string& baseName);
 
     /**
@@ -446,7 +460,15 @@ public Q_SLOTS:
 
     void onRippleEditChanged(bool enabled);
 
-    void onSelectedKnobCurveChanged();
+    void onSelectedKnobValueChanged(ViewSpec view, int dimension, int reason);
+    void onSelectedKnobKeyFrameSet(double time, ViewSpec view, int dimension, int reason, bool added);
+    void onSelectedKnobKeyFrameRemoved(double time, ViewSpec view, int dimension, int reason);
+    void onSelectedKnobKeyFrameMoved(ViewSpec view, int dimension, double oldTime, double newTime);
+    void onSelectedKnobAnimationRemoved(ViewSpec view, int dimension);
+    void onSelectedKnobKeyFrameChanged(double time, ViewSpec view, int dimension);
+
+    void onNodeKnobValueChanged(ViewSpec view, int dimension, int reason);
+    void onNodeKnobEdited();
 
     void onLifeTimeKnobValueChanged(ViewSpec, int, int);
 
@@ -457,6 +479,28 @@ private:
 
     void selectInternal(const RotoItemPtr& b, bool slaveKnobs = true);
     void deselectInternal(RotoItemPtr b);
+
+    // The node's parameter of the name of itemKnob, a parameter of an item
+    KnobIPtr getNodeKnobFollowedBy(const KnobIPtr& itemKnob) const;
+
+    // The number of the selected items whose parameter of the name of nodeKnob follows it
+    int countItemsFollowing(const KnobIPtr& nodeKnob) const;
+
+    // Makes every dimension of itemKnob, a parameter of a selected item, follow nodeKnob
+    void linkItemKnob(const KnobIPtr& itemKnob, const KnobIPtr& nodeKnob);
+
+    // Values (keyFrames false) or keyframes (keyFrames true) set on dimension (-1: all) of itemKnob, a parameter of a
+    // selected item: copies them to the node's parameter, or unlinks itemKnob from it
+    void routeSelectedItemKnobChange(const KnobIPtr& itemKnob, int dimension, bool keyFrames);
+
+    // routeSelectedItemKnobChange() for the parameter whose signal called the slot
+    void routeSenderChange(int dimension, bool keyFrames);
+
+    // Links the parameter of the name of nodeKnob of every selected item to it
+    void linkPanelItemsTo(const KnobIPtr& nodeKnob);
+
+    // When one selected item follows the node's parameters, links all of its parameters to them
+    void linkTheOnlyPanelItem();
 
     void removeItemRecursively(const RotoItemPtr& item, RotoItem::SelectionReasonEnum reason);
 

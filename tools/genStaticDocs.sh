@@ -58,7 +58,8 @@ if [ ! -d "$DOC_FOLDER/source/plugins" ]; then
     mkdir -p "$DOC_FOLDER/source/plugins" || exit 1
 fi
 
-OPTS=("--no-settings")
+# the default settings, and the caches in TMP_FOLDER: the cache version of the user's caches is not touched (#2276)
+OPTS=("--no-settings" "--cache-dir" "$TMP_FOLDER/cache")
 if [ -n "${OFX_PLUGIN_PATH:-}" ]; then
     echo "OFX_PLUGIN_PATH=${OFX_PLUGIN_PATH:-}, setting useStdOFXPluginsLocation=False"
     OPTS=(${OPTS[@]+"${OPTS[@]}"} "--setting" "useStdOFXPluginsLocation=False")

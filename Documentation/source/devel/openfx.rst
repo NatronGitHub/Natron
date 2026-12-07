@@ -24,10 +24,13 @@ Natron and OpenFX
 OpenFX version
     Natron implements OpenFX 1.5, and declares it in ``kOfxPropAPIVersion``
     (its own version is in ``kOfxPropVersion``). The reference below describes
-    OpenFX 1.5.1. Natron supports the 1.5 Draw suite and Bytes parameters, but
-    not string choice parameters, color management or GPU rendering (CUDA,
-    Metal, OpenCL). Check the host properties before using them, and keep a
-    fallback.
+    OpenFX 1.5.1. Natron supports the 1.5 Draw suite, Bytes parameters and
+    string choice parameters (not animated), and OpenGL rendering when an
+    OpenGL renderer is available. It doesn't support OpenFX color management,
+    nor CUDA, Metal or OpenCL rendering. Check the
+    host properties before using them, and keep a fallback. The Maintainers
+    Guide's :ref:`ofx-host-conformance` chapter is the reference for what
+    Natron supports.
 
 Where Natron looks for plug-ins
     An OpenFX plug-in is a ``.ofx.bundle`` directory. Natron looks for them,
@@ -76,6 +79,43 @@ Natron extensions
     :doc:`openfx/Reference/ofxForkExtensions` page of the reference lists
     these extensions and those of the other hosts; the header itself
     documents each property.
+
+View parameters (Nuke extension)
+    Natron supports the two parameter types of ``nuke/fnOfxExtensions.h`` that
+    the host draws: ``kFnOfxParamTypeViewChooser``, a 1D int parameter whose
+    value is a view, and ``kFnOfxParamTypeViewPair``, a 2D int parameter whose
+    values are two views. Natron shows a view chooser as a menu of the
+    project's views, and a view pair as two such menus. The plug-in reads and
+    sets the view index with the int calls of the parameter suite
+    (``paramGetValue(param, &view)``, ``paramGetValue(param, &view1,
+    &view2)``); the value is saved, animated and driven by expressions like a
+    choice parameter's. The menus follow the views of the project (**Views**
+    tab of the project settings, see :doc:`/guide/compositing-stereo`): a
+    chosen view keeps its index when it is renamed and gets its new index
+    when other views are added, removed or moved; a chosen view that is
+    removed is replaced by the main view (index 0), with a warning in the log.
+    A parameter that is animated, driven by an expression or linked keeps its
+    indices when the views change. An index that is not a view of the
+    project, e.g. a default of 1 in a single-view project, is kept (Python's
+    ``getValue()`` returns it), and the plug-in reads it, and the menu shows
+    it, as the main view. A project saves the name and the index of the
+    chosen view, and loads them back as it loads an ordinary menu: the view
+    of that name, wherever it is in the project's views (e.g. a node pasted
+    into a project whose views are in another order), else the saved index;
+    a project saved before the names were saved gets the saved index,
+    except for a view parameter exposed on a group in an ``.ntp`` project,
+    which finds the views that it was saved with by name. The plug-in still
+    reads the view index. Hosts that don't support these types refuse them
+    with ``kOfxStatErrUnknown``, and Natron 2.5 and older crash on a
+    parameter type they don't know: define an int parameter (int 2D for a
+    view pair) of the same name instead, whose value is the view index. A project saved
+    with that int parameter, or with a choice parameter of the same name whose
+    option index is the view index (as in Natron 2.5), loads its value as the
+    view index. The C++ support library's
+    ``OFX::ParamSetDescriptor::defineViewChooserParam()`` and
+    ``defineViewPairParam()`` return ``NULL`` on such hosts (without calling
+    ``paramDefine`` on Natron 2.5), so that the plug-in can define its
+    fallback.
 
 Examples
     The plug-ins of `openfx-misc <https://github.com/NatronGitHub/openfx-misc>`_

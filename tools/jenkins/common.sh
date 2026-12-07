@@ -20,6 +20,89 @@
 # see https://stackoverflow.com/a/24067243
 function version_gt() { test "$(printf '%s\n' "$@" | $GSORT -V | head -n 1)" != "$1"; }
 
+# The Tests that the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh) don't run
+# under valgrind, which must fit the whole suite in 30 minutes; all of them run without valgrind in CI
+# (ci.yml) and in the package runs on the other platforms:
+# - DeepGraphRender.VeryDeepChain (a 5000-node graph) takes 7 minutes without valgrind and more than
+#   the whole limit with it; VeryDeepMaskChainLayers and VeryDeepChainOfDisabledNodes (long chains too)
+#   take 20 s without valgrind and 440 s and 400 s with it;
+# - NodeGroup.DeactivateGroupInputDoesNotDeadlockWithRenderThread (2000 deactivate/activate cycles
+#   against a render thread) took from 48 to 743 s with it, depending on how valgrind schedules the threads;
+# - OperationCost.* load and save projects and create nodes several times each, on two sizes: under
+#   valgrind, one load of its 50-filter project takes 10 s.
+NATRON_VALGRIND_GTEST_FILTER="-DeepGraphRender.VeryDeepChain:DeepGraphRender.VeryDeepMaskChainLayers:DeepGraphRender.VeryDeepChainOfDisabledNodes:NodeGroup.DeactivateGroupInputDoesNotDeadlockWithRenderThread:OperationCost.*"
+
+# run_with_backtrace LIMIT COMMAND [ARGS...] (Linux): runs the command with a time limit of LIMIT
+# seconds. If it is still running at the limit, the backtraces of all its threads are printed
+# first, so that a hang can be diagnosed from the log (#2137): with vgdb ("v.info scheduler", the
+# stacks of the program's threads, not valgrind's) if the command runs valgrind, else with gdb
+# ("thread apply all bt"); the debugger then kills it. Without a debugger, or if the debugger fails,
+# timeout stops the command with SIGTERM 180 s after the limit, then SIGKILL 60 s later, and the
+# function waits for that. A hung debugger blocks the function until the job's time limit (it
+# can't run under timeout: it would no longer be an ancestor of the command). Returns the
+# command's exit status, or 124 if it reached the limit (the old "timeout -s KILL" returned 137).
+# COMMAND must exec the program (env and valgrind do): the debugger attaches to timeout's child,
+# so a wrapper that starts the program as a separate process (bash -c, xvfb-run) gets the wrong pid.
+run_with_backtrace() {
+    local limit="$1"
+    shift
+    local valgrind=0 arg hung tpid waited status=0
+    for arg in "$@"; do
+        [ "${arg##*/}" != valgrind ] || valgrind=1
+    done
+    hung=$(mktemp "${TMPDIR:-/tmp}/run_with_backtrace.XXXXXX")
+    (
+        # no xtrace of the polling loop (build-natron.sh runs the tests under set -x)
+        { set +x; } 2> /dev/null
+        "$TIMEOUT" -s TERM -k 60 $((limit + 180)) "$@" &
+        tpid=$!
+        SECONDS=0
+        while [ "$SECONDS" -lt "$limit" ] && kill -0 "$tpid" 2> /dev/null; do
+            sleep 5
+        done
+        # the command is the child of timeout (pgrep is in procps-ng; /proc needs no package)
+        if command -v pgrep > /dev/null 2>&1; then
+            pid=$(pgrep -P "$tpid" | head -n 1)
+        else
+            pid=$(cut -d ' ' -f 1 "/proc/$tpid/task/$tpid/children" 2> /dev/null)
+        fi
+        if [ -z "$pid" ]; then
+            wait "$tpid"
+            exit
+        fi
+        echo "$tpid" > "$hung"
+        echo "*** Still running after $limit s, backtraces of all threads: $*"
+        # gdb and vgdb may only attach to a descendant (Yama ptrace_scope 1, and no CAP_SYS_PTRACE
+        # in a container): they replace this subshell, an ancestor of the command
+        if [ "$valgrind" = 1 ] && command -v vgdb > /dev/null 2>&1; then
+            exec vgdb --pid="$pid" v.info scheduler -c v.kill
+        elif [ "$valgrind" = 0 ] && command -v gdb > /dev/null 2>&1; then
+            exec gdb -q -batch -p "$pid" -ex "set pagination off" -ex "info threads" -ex "thread apply all bt" -ex kill
+        fi
+        if [ "$valgrind" = 1 ]; then
+            echo "*** No backtraces: vgdb (valgrind's gdbserver client) is not installed"
+        else
+            echo "*** No backtraces: gdb is not installed"
+        fi
+        echo "*** timeout stops the command with SIGTERM 180 s after the limit"
+        wait "$tpid"
+    ) || status=$?
+    if [ -s "$hung" ]; then
+        status=124
+        # If the debugger could not attach, or exited before killing the command, the command
+        # still runs (timeout, now orphaned, stops it at the latest 240 s after the limit): wait
+        # for it, at most 300 s (an orphan that nobody reaps stays a zombie).
+        tpid=$(cat "$hung")
+        waited=0
+        while [ "$waited" -lt 300 ] && kill -0 "$tpid" 2> /dev/null; do
+            sleep 5
+            waited=$((waited + 5))
+        done
+    fi
+    rm -f "$hung"
+    return "$status"
+}
+
 # common.sh is sourced multiple times across scripts so it may already have set CWD
 if [ -z "${CWD:-}" ]; then
     CWD="$(pwd)"
@@ -372,7 +455,7 @@ if [ "$PKGOS" = "Windows" ]; then
             (>&2 echo "Info: Setting FFMPEG_PATH=$SDK_HOME/ffmpeg-gpl2")
             FFMPEG_PATH="$SDK_HOME/ffmpeg-gpl2"
         fi
-        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"        
+        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
         LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
@@ -388,7 +471,7 @@ elif [ "$PKGOS" = "Linux" ]; then
             (>&2 echo "Info: Setting FFMPEG_PATH=$SDK_HOME/ffmpeg-gpl2")
             FFMPEG_PATH="$SDK_HOME/ffmpeg-gpl2"
         fi
-        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"
+        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
         LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
@@ -402,8 +485,8 @@ elif [ "$PKGOS" = "OSX" ]; then
         elif [ -d "$CUSTOM_BUILDS_PATH/ffmpeg-gpl2" ]; then
             FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-gpl2"
         fi
-        if [ -d "$CUSTOM_BUILDS_PATH/libraw-gpl2" ]; then
-            LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"
+        if [ -d "$CUSTOM_BUILDS_PATH/libraw-gpl3" ]; then
+            LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
         fi
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         # the MacPorts overlay's subports ffmpeg-lgpl, libraw-lgpl and libheif-lgpl
@@ -490,10 +573,9 @@ export NATRON_TESTS_REQUIRE_OSMESA=1
 
 if [ -n "${LLVM_PREFIX:-}" ]; then
     LLVM_PATH="${LLVM_PREFIX}"
-elif [ "$PKGOS" = "Windows" ] && [ -x "$SDK_HOME/bin/llvm-config.exe" ]; then
-    # MSYS2's llvm, which the osmesa package was built with
-    LLVM_PATH="$SDK_HOME"
 elif [ -d "$SDK_HOME/llvm" ]; then
+    # the LLVM next to OSMesa: Linux SDK, and Windows (the osmesa package has osmesa-install's
+    # LLVM in ${MINGW_PREFIX}/llvm, #2042, #2141), even if MSYS2's llvm is installed
     LLVM_PATH="$SDK_HOME/llvm"
 elif [ -d "/opt/llvm" ]; then
     LLVM_PATH="/opt/llvm"

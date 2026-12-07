@@ -31,7 +31,9 @@
 //   in clipGetImage (or clipLoadTexture in the OpenGL render), or waits for the thread that renders it, and counts
 //   the fetched images in "RenderLock.<label>.fetched". The OpenGL render counts the fetches that returned
 //   kOfxStatErrMemory in "RenderLock.<label>.textureErrMemory" (Natron then renders the frame again on the CPU).
-// The other renders fetch nothing. The OpenGL renders are counted in "RenderLock.<label>.glRenders".
+// The other renders fetch nothing. The OpenGL renders are counted in "RenderLock.<label>.glRenders", and every render
+// action in "RenderLock.<label>.renders.<time>" (the time rounded to an integer), which tells the images that were
+// rendered from those taken from the cache.
 // RenderLockUnsafeGL asks for an empty region of Source in getRegionsOfInterest, so that Natron never renders its
 // input before the action (an OpenGL output is not cached, so a test can't render it before), and fetches the
 // region (0, 0, 8, 8) of Source.
@@ -43,6 +45,7 @@
 // "RenderLock.<label>.concurrent". The images are not written.
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -310,6 +313,7 @@ render(OfxImageEffectHandle effect,
     if (openGLRender) {
         natronTestIncrementCounter("RenderLock." + label + ".glRenders");
     }
+    natronTestIncrementCounter( "RenderLock." + label + ".renders." + std::to_string( std::lround(time) ) );
     if (time >= kFetchOffset) {
         natronTestIncrementCounter( "RenderLock." + label + ( FetchingThread::isCurrent() ? ".renderedByFetcher" : ".renderedElsewhere" ) );
     }

@@ -183,6 +183,7 @@ CurveEditor::CurveEditor(Gui* gui,
     _imp->splitter->setObjectName( QString::fromUtf8("CurveEditorSplitter") );
 
     _imp->curveWidget = new CurveWidget(gui, this, timeline, _imp->splitter);
+    _imp->curveWidget->setObjectName( QString::fromUtf8("CurveEditorCurves") );
     _imp->curveWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     _imp->leftPaneContainer = new QWidget(_imp->splitter);
@@ -205,7 +206,7 @@ CurveEditor::CurveEditor(Gui* gui,
     _imp->leftPaneLayout->addWidget(_imp->filterContainer);
 
     _imp->tree = new CurveEditorTreeWidget(gui, _imp->leftPaneContainer);
-    _imp->tree->setObjectName( QString::fromUtf8("tree") );
+    _imp->tree->setObjectName( QString::fromUtf8("CurveEditorTree") );
     _imp->tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     _imp->tree->setColumnCount(1);
     _imp->tree->header()->close();
@@ -228,9 +229,12 @@ CurveEditor::CurveEditor(Gui* gui,
     _imp->knobLabel = new Label(_imp->expressionContainer);
     _imp->knobLabel->setAltered(true);
     _imp->knobLabel->setText( tr("No curve selected") );
+    _imp->knobLabel->setObjectName( QString::fromUtf8("CurveEditorCurveName") );
     _imp->knobLineEdit = new LineEdit(_imp->expressionContainer);
+    _imp->knobLineEdit->setObjectName( QString::fromUtf8("CurveEditorExpression") );
     QObject::connect( _imp->knobLineEdit, SIGNAL(editingFinished()), this, SLOT(onExprLineEditFinished()) );
     _imp->resultLabel = new Label(_imp->expressionContainer);
+    _imp->resultLabel->setObjectName( QString::fromUtf8("CurveEditorExpressionResult") );
     _imp->resultLabel->setAltered(true);
     _imp->resultLabel->setText( QString::fromUtf8("= ") );
     _imp->knobLineEdit->setReadOnly_NoFocusRect(true);
@@ -618,11 +622,18 @@ NodeCurveEditorElement::setVisible(bool visible)
         //hide the item
         //hiding is a bit more complex because we do not always hide the parent too,it also
         // depends on the item's siblings visibility
-        if (_curveDisplayed) {
+        // the rows of the curves animated when the node was added are shown without setVisible(true)
+        // (createElementsForKnob()): hide a shown row too, e.g. when its animation is removed
+        if ( _curveDisplayed || !_treeItem->isHidden() ) {
             _curveDisplayed = false;
             _treeItem->setHidden(true);
-            checkIfHiddenRecursivly( _treeWidget, _treeItem->parent() );
-            _curve->setVisibleAndRefresh(false);
+            // the rows of a node and of a multi-dimensional parameter have no curve, and a node row no parent
+            if ( _treeItem->parent() ) {
+                checkIfHiddenRecursivly( _treeWidget, _treeItem->parent() );
+            }
+            if (_curve) {
+                _curve->setVisibleAndRefresh(false);
+            }
         }
     }
 }
@@ -1682,6 +1693,10 @@ CurveEditor::setSelectedCurveExpression(const QString& expression)
 
             return;
         }
+    }
+    if ( expr == knob->getExpression(dim) ) {
+        // e.g. the field loses the focus after Return: editingFinished() again, with the same text
+        return;
     }
     pushUndoCommand( new SetExpressionCommand(knob, false, dim, expr) );
 }

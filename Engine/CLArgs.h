@@ -121,6 +121,9 @@ public:
 
     bool isOpenFXCacheClearRequestedOnLaunch() const;
 
+    /// --cache-dir: the folder of the disk caches (absolute), or empty (#2276)
+    const QString& getCacheDir() const;
+
     /*
      * @brief Has a Natron project or Python script been passed to the command line ?
      */
@@ -144,6 +147,12 @@ public:
      * they print their text to stderr and return their default button.
      */
     bool areDialogsDisabled() const;
+
+    /*
+     * @brief The choice of --missing-plugins (none if it wasn't given): what a project load does with the nodes
+     * whose plug-in is missing or unsupported (see Project::loadProject()).
+     */
+    const std::optional<MissingPluginsActionEnum>& getMissingPluginsAction() const;
 
     const QString& getExportDocsPath() const;
 

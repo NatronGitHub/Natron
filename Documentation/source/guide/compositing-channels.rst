@@ -95,13 +95,13 @@ default); **None** is the same as disconnecting the input.
 Nodes that handle several layers themselves, such as Read, Write and
 Shuffle, have their own layer parameters instead:
 
-- the :ref:`Read node <fr.inria.openfx.ReadOIIO>` outputs all the layers of
+- the :ref:`Read node <fr.inria.built-in.Read>` outputs all the layers of
   a multi-layer file, such as an OpenEXR file from a 3D renderer. Its own
   **Output Layer** parameter selects the layer of the file that goes to the
   color channels (see :doc:`compositing-projects-readers`);
-- the :ref:`Write node <fr.inria.openfx.WriteOIIO>` writes the layer
+- the :ref:`Write node <fr.inria.built-in.Write>` writes the layer
   selected by **Layer(s)**, or all of them with **All Planes** (see
-  :doc:`compositing-stereo`);
+  :ref:`Layers and alpha <readers-layers>`);
 - Shuffle builds a layer from channels of its inputs (below).
 
 Moving channels with Shuffle

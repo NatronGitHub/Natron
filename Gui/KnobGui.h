@@ -226,7 +226,8 @@ public:
         if (knob) {
             addedKey = knob->setValueAtTime(time, v, view, dimension, reason, newKey);
         }
-        if ( (knob) && (reason == eValueChangedReasonUserEdited) ) {
+        // a mark for a new key only, as setValue() does: a modified key has one already
+        if ( knob && (reason == eValueChangedReasonUserEdited) && (addedKey == KnobHelper::eValueChangedReturnCodeKeyframeAdded) ) {
             assert(newKey);
             setKeyframeMarkerOnTimeline( newKey->getTime() );
         }

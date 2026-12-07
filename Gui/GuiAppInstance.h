@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <map>
+#include <optional>
 
 #include "Engine/AppInstance.h"
 #include "Engine/ViewIdx.h"
@@ -116,7 +117,8 @@ public:
     // onProjectCreated runs only if the load fails, on the empty project left. Returns the window if the
     // project was loaded, NULL if it was not or if the window could not be created (an error was shown).
     static AppInstancePtr loadProjectInNewWindow(const QString& path, const QString& name, bool isUntitledAutosave,
-                                                 bool attemptToLoadAutosave) WARN_UNUSED_RETURN;
+                                                 bool attemptToLoadAutosave,
+                                                 const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt) WARN_UNUSED_RETURN;
 
 
     //////////
@@ -227,7 +229,13 @@ public Q_SLOTS:
     virtual bool isRenderStatsActionChecked() const OVERRIDE FINAL;
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone) OVERRIDE FINAL WARN_UNUSED_RETURN;
-    virtual AppInstancePtr loadProject(const std::string& filename) OVERRIDE FINAL WARN_UNUSED_RETURN;
+    virtual AppInstancePtr loadProject(const std::string& filename,
+                                       const std::optional<MissingPluginsActionEnum>& missingPluginsAction) OVERRIDE FINAL WARN_UNUSED_RETURN;
+
+    // --missing-plugins, or a dialog that names the nodes and offers placeholders, deletion or Cancel (#2134)
+    virtual MissingPluginsActionEnum chooseMissingPluginsAction(const QString& projectFile,
+                                                                const std::list<MissingPluginNode>& nodes,
+                                                                bool* listShown) OVERRIDE FINAL;
 
     ///Close the current project but keep the window
     virtual bool resetProject()  OVERRIDE FINAL;

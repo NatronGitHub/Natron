@@ -8,10 +8,7 @@ produced** — the MacPorts-based release/packaging build driven by
 ``tools/jenkins/launchBuildMain.sh``. It is the packaging counterpart to
 :ref:`maint-building` (which explains the CMake source build used for
 day-to-day development). ``launchBuildMain.sh`` builds Natron with CMake
-(see :ref:`maint-building`, "Release builds"). On RB-2.6,
-``NATRON_BUILD_SYSTEM=qmake`` selects the deprecated qmake build instead, until
-the CMake-built installers are shown to be equivalent
-(`#1181 <https://github.com/NatronGitHub/Natron/issues/1181>`_).
+(see :ref:`maint-building`, "Release builds").
 
 The full, copy-pasteable dependency setup lives at the repository root in
 ``INSTALL_MACOS.md``. This chapter explains the *workflow* around it: preparing
@@ -31,8 +28,8 @@ used for releases (MacPorts is easier to customize and can build universal
 binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
 the plugins, build Natron, build the installer/DMG, run unit tests, archive
 artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
-openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (#1203,
-#1280; Natron builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
+openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (Natron
+builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
 build them by hand, see "Developing with the MacPorts SDK" in
 ``INSTALL_MACOS.md``.
 
@@ -42,7 +39,7 @@ Prerequisites
 - **MacPorts**, up to date (``sudo port selfupdate``).
 - The **Natron custom-ports overlay** registered in MacPorts (see below).
 - The Xcode or Command Line Tools **clang** with MacPorts' ``libomp``, and a MacPorts
-  clang matching the OS default for the qmake build (see *Compiler selection*).
+  clang matching the OS default for ``NATRON_MACOS_CLANG=macports`` (see *Compiler selection*).
 - **No Homebrew tool on the** ``PATH``: ``which pkg-config qmake cmake python3``
   must not print anything under ``/opt/homebrew`` (or ``/usr/local`` on an
   Intel Mac with Homebrew), or the build silently picks up Homebrew headers and
@@ -73,18 +70,15 @@ The release scripts build Natron and the plug-ins with the system (Xcode or
 Command Line Tools) clang, ``/usr/bin/clang++``, which must support the C++17
 that Natron and the plug-ins use at the macOS 14.0 deployment target (Apple
 clang 15 or later, see `C++17 in Apple clang`_), with OpenMP from MacPorts'
-``libomp`` (#1134). ``tools/jenkins/compiler-common.sh`` checks that it
+``libomp``. ``tools/jenkins/compiler-common.sh`` checks that it
 compiles the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and
 links and runs an OpenMP program with ``libomp`` (``tools/jenkins/omp-probe.cpp``);
 otherwise it warns and falls back to a MacPorts clang if one is installed, else
 to Apple clang without OpenMP for Natron (the plug-ins still get OpenMP if
 ``libomp`` is installed, and their build stops if it is not).
 
-A MacPorts clang (``clang-mp-*``) is used by the deprecated qmake build
-(``NATRON_BUILD_SYSTEM=qmake``), which passes ``-fopenmp`` itself (Apple's
-driver has no ``-fopenmp``, only ``-Xpreprocessor -fopenmp``, and Xcode ships
-no OpenMP runtime); it switches Natron and all the plug-ins to that clang.
-``NATRON_MACOS_CLANG=macports`` forces it too. Both are fallbacks: the release
+A MacPorts clang (``clang-mp-*``) is used with ``NATRON_MACOS_CLANG=macports``,
+for Natron and all the plug-ins, and when Apple clang fails the probe above. Both are fallbacks: the release
 builds use Apple clang.
 
 MacPorts builds some of its own ports with its own clang (``-fopenmp`` ones
@@ -111,22 +105,11 @@ Sanity-check a new OS/compiler combination::
     # expect /usr/lib/libc++.1.dylib and /opt/local/lib/libomp/libomp.dylib
 
 The packaging build compiles Natron and the plug-ins as C++17 for Qt5 and
-C++20 for Qt6, from ``QT_VERSION_MAJOR``, in one of two ways:
-
-- **CMake builds** (Natron's default, ``NATRON_BUILD_SYSTEM=cmake``, and
-  always for the plug-ins): ``build-natron.sh`` and ``build-plugins.sh``
-  drop the ``-std=`` flag from ``$CXX``. Natron's ``CMakeLists.txt`` sets
-  ``CMAKE_CXX_STANDARD`` from ``NATRON_QT6`` (with GNU extensions, i.e.
-  ``-std=gnu++17``/``gnu++20``), and the plug-ins get ``-DOFX_CXX_STANDARD=17``
-  or ``20`` (without GNU extensions).
-- **qmake build of Natron** (``NATRON_BUILD_SYSTEM=qmake``): it compiles with
-  ``$CXX``, whose ``-std=c++17``/``c++20`` comes from ``CXXSTD`` in
-  ``tools/jenkins/compiler-common.sh`` (``gnu++17``/``gnu++20`` on Windows).
-  qmake takes the standard from
-  ``QT_MAJOR_VERSION`` in ``global.pri`` (``CONFIG += c++17`` or ``c++2a``),
-  and Qt's ``default_post.prf`` appends ``-std=gnu++1z`` or ``-std=gnu++2a``
-  after the other flags (``CONFIG += strict_c++`` is not set), so Natron's
-  qmake build uses GNU extensions, like its CMake build.
+C++20 for Qt6, from ``QT_VERSION_MAJOR``, with CMake: ``build-natron.sh``
+and ``build-plugins.sh`` drop the ``-std=`` flag from ``$CXX``. Natron's ``CMakeLists.txt`` sets
+``CMAKE_CXX_STANDARD`` from ``NATRON_QT6`` (with GNU extensions, i.e.
+``-std=gnu++17``/``gnu++20``), and the plug-ins get ``-DOFX_CXX_STANDARD=17``
+or ``20`` (without GNU extensions).
 
 With Apple clang, the CMake builds get OpenMP from MacPorts' ``libomp``:
 Natron's ``CMakeLists.txt`` finds it, and ``build-plugins.sh`` passes
@@ -231,11 +214,19 @@ Minimum macOS version
 
 Natron 2.6 for macOS runs on **macOS 14 (Sonoma) or later** (maintainer
 decision, 2026-11-18), and macOS 14 is the **distribution baseline**
-(2026-11-21): the release is built *on* macOS 14, in the tart SDK image
-``natron-sdk-sonoma`` (made from the stock
-``ghcr.io/cirruslabs/macos-sonoma-base`` image), with only the Command Line
-Tools for Xcode 15.3 (macOS 14.4 SDK, Apple clang 15.0.0) and no Xcode. GitHub
-CI keeps its ``macos-15`` runners, because GitHub has no macOS 14 runners.
+(2026-11-21): the DMGs are built for macOS 14.0. **Every macOS release is
+built on GitHub** (2026-11-28): GitHub has no macOS 14 runners, so the
+arm64 and x86_64 DMGs are built on its pinned ``macos-15`` and
+``macos-15-intel`` runners with Xcode 16.4 (a build runner is at most one
+macOS release above the deployment target, and moves with it), with a
+MacPorts and OSMesa SDK built for macOS 14.0 (``macos_arm64.yml``,
+``macos_x86_64.yml``, see :doc:`github-builds`). ``tools/tart`` is not part of
+the release path: its macOS 14 VMs validated the GitHub-built arm64 DMG once,
+on a clean macOS 14, before the switch, and stay a maintainer tool (the SDK
+image ``natron-sdk-sonoma``, made from the stock
+``ghcr.io/cirruslabs/macos-sonoma-base`` image, builds *on* macOS 14 with only
+the Command Line Tools for Xcode 15.3; ``natron-test.sh`` tests the DMGs of
+each beta, rc and final release on a bare macOS 14).
 Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
 ``otool -l``'s ``LC_BUILD_VERSION``) of 14.0 or older:
 
@@ -245,9 +236,8 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   commands of ``INSTALL_MACOS.md`` set it). Otherwise it exports the build
   Mac's major version (e.g. ``15.0``; major.minor on 10.x), see below. An
   explicit ``MACOSX_DEPLOYMENT_TARGET`` wins.
-  ``compiler-common.sh`` keeps it. qmake gets it as
-  ``QMAKE_MACOSX_DEPLOYMENT_TARGET``, the plug-ins' CMake builds as
-  ``CMAKE_OSX_DEPLOYMENT_TARGET`` (``OFX_DEPLOY_STRICT_MINOS`` then rejects a
+  ``compiler-common.sh`` keeps it. The CMake builds of Natron and the
+  plug-ins get it as ``CMAKE_OSX_DEPLOYMENT_TARGET`` (``OFX_DEPLOY_STRICT_MINOS`` then rejects a
   bundled library that is too new).
 - The bundled libraries, Qt, PySide2 and the Python framework come from
   MacPorts. ``macports.conf`` has ``macosx_deployment_target 14.0``. On macOS
@@ -255,8 +245,9 @@ Every Mach-O file in the ``.dmg`` must have a minimum macOS (``minos`` in
   they were made on) are used. On a newer build macOS, ``buildfromsource
   always`` is needed too (``step_macports_conf`` sets it there), and
   ``qt5-qtwebengine`` then needs a full Xcode to build. ``macosx_sdk_version``
-  keeps its default (the build OS's SDK). The x86_64 DMG is built on GitHub's
-  macOS 15 Intel runner (``.github/workflows/macos_x86_64.yml``), where
+  keeps its default (the build OS's SDK). The arm64 and x86_64 DMGs are built
+  on GitHub's macOS 15 runners (``.github/workflows/macos_arm64.yml`` and
+  ``macos_x86_64.yml``, through ``macos_dmg.yml``), where
   ``provision.sh`` runs with ``BUNDLE_ONLY_REBUILD=1``: the binary archives are
   used, and only the ports whose files go into the ``.dmg`` are rebuilt from
   source (see ``tools/tart/README.md``).
@@ -561,20 +552,25 @@ To run the full suite by hand against a built app::
         FFMPEG="$APP/Contents/MacOS/ffmpeg" COMPARE="$APP/Contents/MacOS/idiff" \
         bash runTests.sh "$APP/Contents/MacOS/NatronRenderer"
 
-**Required before every macOS release:** check that the DMG is
-self-contained by running the suite on a bare macOS 14 with
-``tools/tart/natron-test.sh <dmg>``: it uses a throw-away clone of the stock
-``macos-sonoma-base`` tart image without the Command Line Tools, MacPorts or
-Homebrew, copies in only ``Natron.app`` and the Natron-Tests data, and writes
+**The release DMGs are tested by their GitHub workflows** (see below), on
+the latest macOS. The DMGs of each beta, rc and final release are also
+checked on a bare macOS 14, the oldest supported macOS (see :ref:`maint-github-releases`),
+with ``tools/tart/natron-test.sh <dmg>`` on an Apple Silicon Mac: it uses a
+throw-away clone of the stock ``macos-sonoma-vanilla`` tart image
+(``TEST_BASE_IMAGE``, pinned by digest), without the Command Line Tools,
+MacPorts or Homebrew, copies in only ``Natron.app`` and the Natron-Tests data
+(an export of Natron-Tests ``master`` on GitHub, as in CI, or of the branch,
+tag or commit given with ``-r``; never the host clone's working tree), and writes
 ``<dmg name>-tests.txt`` and ``<dmg name>-unit_tests_failures.zip`` next to the
-DMG. Attach both to the GitHub release, as for v2.5.0
+DMG, named as the release assets of v2.5.0
 (``Natron-2.5.0-macOS12-x86_64-tests.txt`` and
 ``Natron-2.5.0-macOS12-x86_64-unit_tests_failures.zip``). It exits with status
 1 when a test fails that is not a known failure, or when a known failure
-passes, so it can gate the release.
-For the x86_64 DMG, ``.github/workflows/macos_x86_64.yml`` runs the same
-script (``tools/tart/run-natron-tests.sh``) on a fresh macOS 15 Intel runner,
-with Homebrew moved away and no MacPorts, and attaches these files to the
+passes.
+For the DMGs built on GitHub, ``.github/workflows/macos_arm64.yml`` and
+``macos_x86_64.yml`` run the same script (``tools/tart/run-natron-tests.sh``,
+through ``macos_dmg_tests.yml``) on a fresh macOS 26 runner, with Homebrew
+moved away and no MacPorts, and attach these files and the DMG to the
 release on pre-release tags.
 The known failures are listed in Natron-Tests, shared by the three platforms:
 ``known_failures/common.txt``, ``macos.txt``, ``linux.txt``, ``windows.txt``,

@@ -32,6 +32,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -78,6 +79,7 @@
 #define kTransformParamRotate "rotate"
 #define kTransformParamScale "scale"
 #define kTransformParamCenter "center"
+const int kMotionTypeNone = 0; // eTrackerMotionTypeNone
 const int kMotionTypeMatchMove = 2; // eTrackerMotionTypeMatchMove
 const int kTransformTypeTransform = 0; // eTrackerTransformNodeTransform
 const int kTransformTypeCornerPin = 1; // eTrackerTransformNodeCornerPin
@@ -141,6 +143,15 @@ protected:
     std::shared_ptr<K> knob(const std::string& name) const
     {
         return std::dynamic_pointer_cast<K>( _tracker->getKnobByName(name) );
+    }
+
+    // The Downscale Filtering choice of the Tracker, or the Prefilter Downscaling Boolean that older plug-ins have
+    // instead (NULL if the plug-ins have neither)
+    KnobIPtr downscaleFilteringKnob() const
+    {
+        KnobIPtr k = knob<KnobChoice>("downscaleFiltering");
+
+        return k ? k : knob<KnobBool>("prefilter");
     }
 
     // A track moving by (+10, 0) per frame from frame 1 to lastFrame, and a match-move transform solve
@@ -529,4 +540,143 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
         _context->removeMarker(track);
     }
     _context->abortTracking_blocking();
+}
+
+// Filter, Clamp, Black Outside and Downscale Filtering drive the internal Transform and CornerPin: they are shown
+// with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
+TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobChoicePtr motionType = knob<KnobChoice>(kTrackerParamMotionType);
+    KnobChoicePtr transformType = knob<KnobChoice>(kTrackerParamTransformType);
+    ASSERT_TRUE(motionType && transformType);
+    std::vector<KnobIPtr> filtering;
+    for (const char* name : { "filter", "clamp", "black_outside" }) {
+        KnobIPtr k = _tracker->getKnobByName(name);
+        EXPECT_TRUE( bool(k) ) << "no " << name << " on the Tracker";
+        if (k) {
+            filtering.push_back(k);
+        }
+    }
+    // Downscale Filtering, or Prefilter Downscaling in older plug-ins (none before Transform 1.1 and CornerPin 2.1)
+    KnobIPtr downscale = downscaleFilteringKnob();
+    if (downscale) {
+        filtering.push_back(downscale);
+    } else {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+    }
+    motionType->setValue(kMotionTypeMatchMove);
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        transformType->setValue(type);
+        for (const KnobIPtr& k : filtering) {
+            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << (type == kTransformTypeTransform ? "Transform" : "CornerPin") << " mode";
+        }
+    }
+    motionType->setValue(kMotionTypeNone);
+    for (const KnobIPtr& k : filtering) {
+        EXPECT_TRUE( k->getIsSecret() ) << k->getName() << " shown without a motion type";
+    }
+}
+
+// Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Off)
+TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ProjectPtr project = _tracker->getApp()->getProject();
+    animateTrack();
+    _context->solveTransformParams();
+    KnobChoicePtr filter = knob<KnobChoice>("filter");
+    KnobBoolPtr clamp = knob<KnobBool>("clamp");
+    KnobBoolPtr blackOutside = knob<KnobBool>("black_outside");
+    KnobIPtr downscale = downscaleFilteringKnob(); // Transform 1.1 and CornerPin 2.1
+    if (!downscale) {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+    }
+    KnobChoicePtr downscaleChoice = std::dynamic_pointer_cast<KnobChoice>(downscale);
+    KnobBoolPtr downscaleBool = std::dynamic_pointer_cast<KnobBool>(downscale);
+    ASSERT_TRUE(filter && clamp && blackOutside);
+    filter->setValue(0); // Impulse
+    clamp->setValue( !clamp->getValue() );
+    blackOutside->setValue( !blackOutside->getValue() );
+    if (downscaleChoice) {
+        downscaleChoice->setValue(2); // Feline
+    } else if (downscaleBool) {
+        downscaleBool->setValue( !downscaleBool->getValue() );
+    }
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        SCOPED_TRACE(type == kTransformTypeTransform ? "Transform" : "CornerPin");
+        knob<KnobChoice>(kTrackerParamTransformType)->setValue(type);
+        const NodesList before = project->getNodes();
+        _context->exportTrackDataFromExportOptions();
+        NodePtr exported;
+        for (const NodePtr& n : project->getNodes()) {
+            if ( std::find(before.begin(), before.end(), n) == before.end() ) {
+                exported = n;
+            }
+        }
+        ASSERT_TRUE( bool(exported) ) << "no node exported";
+        NatronTest::NodeScope destroyExported;
+        destroyExported.add(exported);
+        KnobChoicePtr exportedFilter = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName("filter") );
+        KnobBoolPtr exportedClamp = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("clamp") );
+        KnobBoolPtr exportedBlackOutside = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("black_outside") );
+        ASSERT_TRUE(exportedFilter && exportedClamp && exportedBlackOutside);
+        EXPECT_EQ( filter->getValue(), exportedFilter->getValue() ) << "filter";
+        EXPECT_EQ( clamp->getValue(), exportedClamp->getValue() ) << "clamp";
+        EXPECT_EQ( blackOutside->getValue(), exportedBlackOutside->getValue() ) << "black_outside";
+        if (downscaleChoice) {
+            KnobChoicePtr exportedDownscale = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleChoice->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+        } else if (downscaleBool) {
+            KnobBoolPtr exportedDownscale = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleBool->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+        }
+    }
+}
+
+// Tracker.isTracking() in Python is True from startTracking(), also before the tracking thread starts (when
+// TrackerContext::isCurrentlyTracking() is still false), until the tracking ends: a script can wait for the end of a
+// tracking (#1256)
+TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    ASSERT_TRUE( _tracker->connectInput(checkerBoard, 0) );
+    // a corner of the checkerboard (64x64 boxes)
+    KnobDoublePtr center = _track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+
+    const std::string script =
+        "import time\n"
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
+        "tracker.startTracking(tracker.getAllTracks(), 1, 4, True)\n"
+        "started = tracker.isTracking()\n"
+        "deadline = time.time() + 60\n"
+        "while tracker.isTracking() and time.time() < deadline:\n"
+        "    time.sleep(0.01)\n"
+        "ended = not tracker.isTracking()\n"
+        "del tracker\n"
+        "assert started, 'isTracking() is False right after startTracking()'\n"
+        "assert ended, 'the tracking did not end'\n"
+        "del started, ended, deadline\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    // frames 2 and 3 tracked (the end frame is not), plus the keyframe at frame 1
+    EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "isTracking() was False before the end of the tracking";
+    EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
+    // the events posted by the tracking
+    QCoreApplication::processEvents();
 }

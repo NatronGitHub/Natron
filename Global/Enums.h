@@ -460,9 +460,18 @@ enum ImageBitDepthEnum
 enum ProjectFileFormatEnum
 {
     eProjectFileFormatNone = -1, // no format yet (a new project, never saved), or not a project file
-    eProjectFileFormatText = 0, // XML text: readable, diffable, and compatible with Natron 2.5 and earlier
+    eProjectFileFormatText = 0, // XML text: readable and diffable (Natron 2.5 cannot open the projects saved by 2.6, #1754)
     eProjectFileFormatBinary = 1, // portable binary (see PortableBinaryArchive.h): faster and smaller, Natron 2.6 and later
     eProjectFileFormatPython = 2, // a Python script that rebuilds the project (see Project::exportToPython()), Natron 2.6 and later
+};
+
+// What a project load does with the nodes whose plug-in is missing or unsupported on this machine (not installed,
+// or it needs OpenGL and no OpenGL renderer is usable): see Project::loadProject().
+enum MissingPluginsActionEnum
+{
+    eMissingPluginsActionFail = 0, // the load fails, with the list of these nodes
+    eMissingPluginsActionDelete, // they are deleted, and the rest of the project is loaded
+    eMissingPluginsActionPlaceholder, // each one is a placeholder node (see PlaceholderNode), which always fails to render
 };
 
 enum SequentialPreferenceEnum
@@ -476,8 +485,7 @@ enum StorageModeEnum
 {
     eStorageModeNone = 0, //< no memory will be allocated
     eStorageModeRAM, //< will be allocated in RAM using malloc or a malloc based implementation (such as std::vector)
-    eStorageModeDisk, //< will be allocated on virtual memory using mmap(). Fall-back on disk is assured by the operating system
-    eStorageModeGLTex //< will be allocated as an OpenGL texture
+    eStorageModeDisk //< will be allocated on virtual memory using mmap(). Fall-back on disk is assured by the operating system
 };
 
 enum OrientationEnum

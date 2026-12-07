@@ -29,7 +29,8 @@ one is saved as text again. Every project must have GUI data
 (App.projectFileHasGuiData()), no load error, and the positions, sizes and
 colours of the original. The text files saved from the .ntp project must have
 its GUI data (the ProjectGui part: the GUI data of the nodes, the window
-layout, the viewer settings, the opened panels) and its Viewer. Last, the .ntp
+layout, the viewer settings, the opened panels) and its Viewer, and the Python
+file saved from it creates the Viewer as the one the GUI saved. Last, the .ntp
 project is edited (a node renamed, one deleted, one moved, one created with
 only a position) and saved: the GUI data and the Viewer's input follow.
 
@@ -255,10 +256,19 @@ def _check_files(tmp_dir):
             if VIEWER_PLUGIN_TAG not in f.read():
                 print("FAILED: %s: no Viewer" % name)
                 ok = False
-    # a Python project has no window layout and no viewer settings
+    # the Python project saved from the .ntp creates its Viewer, as the one
+    # that the GUI saved (#2007, #2241)
+    got = natronrunner.viewer_lines(os.path.join(tmp_dir, "ntp-python.py"))
+    expected = natronrunner.viewer_lines(natronrunner.GUI_TEST_PYTHON_PROJECT)
+    if not expected or got != expected:
+        print("FAILED: ntp-python.py: the Viewer lines are %r, expected %r"
+              % (got, expected))
+        ok = False
+    # a Python project has no window layout and no viewer settings, but its
+    # Viewer has its position (#2241)
     saved = _gui_data(os.path.join(tmp_dir, "py-text.ntp"))
     if saved is None or sorted(saved["NodesGui"]) != sorted(
-            n for n in original["NodesGui"] if n != "Viewer1"):
+            original["NodesGui"]):
         print("FAILED: py-text.ntp: the GUI data of the nodes are %r"
               % (saved and sorted(saved["NodesGui"])))
         ok = False

@@ -20,7 +20,7 @@ examples.
 ------------------------
 
 Derive from the class that matches what the node does (see
-:ref:`maint-architecture` for the full hierarchy):
+:ref:`maint-effect-hierarchy` for the full hierarchy):
 
 - ``EffectInstance`` for a node that renders images (``JoinViewsNode``,
   ``OneViewNode``, ``PrecompNode``);
@@ -89,14 +89,12 @@ menus, like ``RotoSmear``). ``registerBuiltInPlugin`` builds one instance with
 ``BuildEffect`` to read its description, and stores ``BuildEffect`` so that
 ``Node::load`` can create the effect of each new node.
 
-5. Add the files to both builds
--------------------------------
+5. Add the files to the build
+-----------------------------
 
-CMake picks up every ``Engine/*.cpp`` and ``Engine/*.h`` (``file(GLOB …)`` in
-``Engine/CMakeLists.txt``): re-run CMake after adding the files. The qmake build
-lists them one by one: add them to ``SOURCES`` and ``HEADERS`` in
-``Engine/Engine.pro``. CI runs ``tools/utils/checkQmakeSources.py``, which fails
-if the two builds disagree.
+CMake picks up every ``Engine/*.cpp`` and ``Engine/*.h`` (``file(GLOB
+CONFIGURE_DEPENDS …)`` in ``Engine/CMakeLists.txt``): the next build of an
+existing build tree finds the new files, without re-running CMake by hand.
 
 6. Document and test it
 -----------------------
@@ -107,4 +105,4 @@ generated from ``getPluginDescription()`` and the knobs' hints by
 regenerate the pages rather than writing one by hand. Built-in nodes need no
 plug-in to load, so they are easy to use in unit tests (``Tests/``, for
 example ``Tests/KnobSlave_Test.cpp`` uses ``Dot`` nodes); register a new test
-file in both ``Tests/CMakeLists.txt`` and ``Tests/Tests.pro``.
+file in ``Tests/CMakeLists.txt``.

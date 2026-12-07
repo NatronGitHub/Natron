@@ -1,0 +1,7 @@
+// The application manifest (Natron.manifest) of the Windows executables: Natron.rc includes it
+// for Natron and NatronRenderer; natron-python and Tests compile it alone.
+// Resource type 24 is RT_MANIFEST, ID 1 CREATEPROCESS_MANIFEST_RESOURCE_ID (winuser.h, not included
+// so that this file also compiles alone). The language must not be neutral (0): GNU ld drops a
+// neutral-language manifest, MinGW-w64's default one, in favour of a manifest with a language.
+LANGUAGE 0x09, 0x01 // LANG_ENGLISH, SUBLANG_ENGLISH_US
+1 24 "Natron.manifest"

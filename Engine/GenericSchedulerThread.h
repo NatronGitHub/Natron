@@ -191,6 +191,12 @@ public:
     }
 
     /**
+     * @brief Returns true if the scheduler is working, or has a task that it did not start yet. Unlike isWorking(), it
+     * is true as soon as startTask() returns true, until the tasks are done or aborted.
+     **/
+    bool hasTaskQueuedOrActive() const;
+
+    /**
      * @brief Requests the thread to execute the given task. Inherit GenericThreadStartArgs to customize the action.
      * The task is what will be passed to threadLoopOnce().
      * @returns true if the task could be enqueued, false otherwise.
@@ -247,6 +253,18 @@ public Q_SLOTS:
      * @returns true if the thread was running and actively working and we did not post any abort request before, false otherwise
      **/
     bool abortThreadedTask(bool keepOldestRender = true);
+
+    /**
+     * @brief Drops the tasks that are queued and not started yet, also those queued while an abort is processed.
+     * Returns true if there were any.
+     **/
+    bool clearQueuedTasks();
+
+    /**
+     * @brief Returns true if a task is queued and not started yet (unlike hasTaskQueuedOrActive(), not if one is
+     * active only).
+     **/
+    bool hasQueuedTasks() const;
 
     void onWatcherTaskAbortedEmitted();
 

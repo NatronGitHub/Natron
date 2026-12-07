@@ -39,6 +39,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QByteArray>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 
@@ -49,9 +50,11 @@
 #include "Engine/KnobFile.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
+#include "Engine/TimeLine.h"
 #include "Engine/WriteNode.h"
 
 #include "TestUtils.h"
@@ -250,4 +253,69 @@ TEST_F(PrecompLoadTest, WriteNode)
         ASSERT_TRUE( bool(writer) );
         EXPECT_EQ( writer->getPluginID(), std::string(PLUGINID_OFX_WRITEOIIO) );
     }
+}
+
+// A Precomp whose project has a node whose plug-in is missing (#2134): the project loads with a placeholder for that
+// node (see PlaceholderNode), so the rest of the Precomp's project is there, and what reads the node fails to render
+// with a message that names the plug-in. Without --missing-plugins, the Precomp's background app would fail the load.
+TEST_F(PrecompLoadTest, MissingPluginIsAPlaceholder)
+{
+    {
+        NodePtr missing = createNode( PLUGINID_NATRON_DOT, _app->getProject() );
+        NodePtr kept = createNode( PLUGINID_NATRON_DOT, _app->getProject() );
+        ASSERT_TRUE(missing && kept);
+        missing->setScriptName("Missing");
+        kept->setScriptName("Kept");
+        ASSERT_TRUE( kept->connectInput(missing, 0) );
+    }
+    QString savedPath;
+    ASSERT_TRUE( _app->getProject()->saveProject( _dir, QString::fromUtf8("sub.ntp"), &savedPath, eProjectFileFormatText ) );
+    QByteArray contents = NatronTest::readFile( _dir + QString::fromUtf8("sub.ntp") );
+    const QByteArray name("<Plugin_script_name>Missing</Plugin_script_name>");
+    const QByteArray id = QByteArray("<Plugin_id>") + PLUGINID_NATRON_DOT + "</Plugin_id>";
+    const int at = contents.indexOf( id, contents.indexOf(name) );
+    ASSERT_GE(at, 0);
+    contents.replace( at, id.size(), QByteArray("<Plugin_id>net.natron.test.NoSuchPlugin</Plugin_id>") );
+    ASSERT_TRUE( NatronTest::writeFile(_dir + QString::fromUtf8("sub.ntp"), contents) );
+
+    PrecompNodePtr precomp;
+    createPrecomp(&precomp);
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    NodePtr kept = precompProjectNode(precomp, "Kept");
+    NodePtr missing = precompProjectNode(precomp, "Missing");
+    ASSERT_TRUE(kept && missing);
+    EXPECT_EQ( std::string(PLUGINID_NATRON_PLACEHOLDER), missing->getPluginID() );
+    EXPECT_EQ( missing, kept->getInput(0) );
+}
+
+// Loading another project in a Precomp resets the Precomp's project, whose timeline, once a project was loaded, is the
+// one of the app the user works in: the reset, which puts the timeline back at the first frame (#2355), moved it.
+TEST_F(PrecompLoadTest, ReloadKeepsTheFrameOfTheApp)
+{
+    NodePtr dot = createNode( PLUGINID_NATRON_DOT, _app->getProject() );
+    ASSERT_TRUE(dot);
+    saveProject( QString::fromUtf8("sub.ntp") );
+    // another project, to tell that it was loaded
+    dot->setScriptName("Sub2Dot");
+    saveProject( QString::fromUtf8("sub2.ntp") );
+    dot.reset();
+
+    PrecompNodePtr precomp;
+    createPrecomp(&precomp);
+    if ( HasFatalFailure() ) {
+        return;
+    }
+    ASSERT_TRUE( bool( precompProjectNode(precomp, "Dot1") ) );
+    const TimeLinePtr timeline = _app->getTimeLine();
+    timeline->seekFrame(42, false, NULL, eTimelineChangeReasonOtherSeek);
+    NodePtr precompNode = _app->getProject()->getNodeByName(_precompName);
+    ASSERT_TRUE(precompNode);
+    KnobFilePtr file = std::dynamic_pointer_cast<KnobFile>( precompNode->getKnobByName("projectFilename") );
+    ASSERT_TRUE(file);
+    file->setValue( (_dir + QString::fromUtf8("sub2.ntp")).toStdString() );
+    EXPECT_TRUE( bool( precompProjectNode(precomp, "Sub2Dot") ) ) << "sub2.ntp was not loaded";
+    EXPECT_FALSE( bool( precompProjectNode(precomp, "Dot1") ) );
+    EXPECT_EQ( 42, timeline->currentFrame() );
 }

@@ -1,0 +1,457 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2026 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// Functional tests of Natron's OpenGL renderers and contexts on openfx HostSupport (#1984): the choice of renderers
+// (software ones refused by default, #2083; the stored devices; a device that is gone), and the contexts of a frame
+// render (the lease of the frame; a render on another thread never waits for a context).
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <future>
+#include <thread>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "Engine/AbortableRenderInfo.h"
+#include "Engine/AppManager.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/GPUContextPool.h"
+#include "Engine/Settings.h"
+
+#include "TestUtils.h"
+
+#ifdef __NATRON_OSX__
+#include <OpenGL/CGLRenderers.h>
+#endif
+
+NATRON_NAMESPACE_USING
+
+namespace {
+OpenGLRendererInfo
+renderer(const std::string& backend,
+         int id,
+         const std::string& name,
+         bool software = false)
+{
+    OpenGLRendererInfo r;
+    r.backend = backend;
+    r.id = id;
+    r.vendorName = "Vendor";
+    r.rendererName = name;
+    r.glVersionString = "4.1";
+    r.software = software;
+
+    return r;
+}
+
+// sets an environment variable for the lifetime of the object (nullptr: unset)
+class ScopedEnv
+{
+public:
+    ScopedEnv(const char* name,
+              const char* value)
+        : _name(name)
+    {
+        const char* old = std::getenv(name);
+        _had = (old != nullptr);
+        if (old) {
+            _old = old;
+        }
+        set(value);
+    }
+
+    ~ScopedEnv()
+    {
+        set( _had ? _old.c_str() : nullptr );
+    }
+
+    ScopedEnv(const ScopedEnv&) = delete;
+    ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+private:
+    void set(const char* value)
+    {
+        if (value) {
+            qputenv( _name.c_str(), QByteArray(value) );
+        } else {
+            qunsetenv( _name.c_str() );
+        }
+    }
+
+    std::string _name, _old;
+    bool _had = false;
+};
+} // anon namespace
+
+// The software renderers (llvmpipe, the Apple Software Renderer) are refused unless asked for; the hardware ones come
+// first, so that the default device is a GPU.
+TEST(OpenGLRenderers, SoftwareRefusedByDefault)
+{
+    const std::vector<OpenGLRendererInfo> listed = {
+        renderer("egl-device", 0, "llvmpipe", true), renderer("egl-device", 1, "GPU")
+    };
+    std::vector<OpenGLRendererInfo> usable = OpenGLRenderers::usable(listed, false);
+    ASSERT_EQ(1u, usable.size());
+    EXPECT_EQ("GPU", usable[0].rendererName);
+
+    usable = OpenGLRenderers::usable(listed, true);
+    ASSERT_EQ(2u, usable.size());
+    EXPECT_EQ("GPU", usable[0].rendererName);
+    EXPECT_EQ("llvmpipe", usable[1].rendererName);
+}
+
+// Why no renderer is usable, which the GPU Rendering preferences and the plug-ins that need OpenGL say (#2151): not
+// "enable it in the Preferences", whose GPU settings are hidden then, but the reason, with the environment variable
+// that accepts a software renderer when there are only such renderers.
+TEST(OpenGLRenderers, NoUsableRendererReason)
+{
+    const std::string::size_type npos = std::string::npos;
+    EXPECT_NE( npos, OpenGLRenderers::noUsableRendererReason({}, false).find("no OpenGL renderer was found") );
+
+    const std::vector<OpenGLRendererInfo> software = { renderer("egl-device", 0, "llvmpipe", true) };
+    std::string reason = OpenGLRenderers::noUsableRendererReason(software, false);
+    EXPECT_NE( npos, reason.find("software renderers") ) << reason;
+    EXPECT_NE( npos, reason.find("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1") ) << reason;
+    EXPECT_EQ( npos, reason.find("Preferences") ) << reason;
+
+    // accepted, or with a hardware renderer, but they don't meet the requirements
+    reason = OpenGLRenderers::noUsableRendererReason(software, true);
+    EXPECT_NE( npos, reason.find("framebuffer objects") ) << reason;
+    EXPECT_EQ( npos, reason.find("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER") ) << reason;
+    reason = OpenGLRenderers::noUsableRendererReason( { renderer("egl-device", 0, "llvmpipe", true), renderer("egl-device", 1, "GPU") }, false );
+    EXPECT_NE( npos, reason.find("framebuffer objects") ) << reason;
+}
+
+// NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1, and only that value, accepts the software renderers (#2083)
+TEST(OpenGLRenderers, AllowSoftwareRendererEnv)
+{
+    {
+        ScopedEnv env("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER", nullptr);
+        EXPECT_FALSE( OpenGLRenderers::softwareAllowed() );
+    }
+    {
+        ScopedEnv env("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER", "0");
+        EXPECT_FALSE( OpenGLRenderers::softwareAllowed() );
+    }
+    {
+        ScopedEnv env("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER", "1");
+        EXPECT_TRUE( OpenGLRenderers::softwareAllowed() );
+    }
+}
+
+// A renderer that several backends list (e.g. a GPU through an EGL device and through GLX) is listed once, from the
+// first backend
+TEST(OpenGLRenderers, DuplicatesAcrossBackends)
+{
+    const std::vector<OpenGLRendererInfo> usable = OpenGLRenderers::usable( {
+        renderer("egl-device", 0, "GPU"), renderer("glx", -1, "GPU"), renderer("egl-device", 1, "Other GPU")
+    }, false );
+    ASSERT_EQ(2u, usable.size());
+    EXPECT_EQ("egl-device", usable[0].backend);
+    EXPECT_EQ("GPU", usable[0].rendererName);
+    EXPECT_EQ("Other GPU", usable[1].rendererName);
+}
+
+// Two identical GPUs (two EGL devices with the same name) are two devices: only the duplicates across backends go
+TEST(OpenGLRenderers, IdenticalDevicesOfOneBackend)
+{
+    const std::vector<OpenGLRendererInfo> usable = OpenGLRenderers::usable( {
+        renderer("egl-device", 0, "GPU"), renderer("egl-device", 1, "GPU"), renderer("glx", -1, "GPU")
+    }, false );
+    ASSERT_EQ(2u, usable.size());
+    EXPECT_EQ(0, usable[0].id);
+    EXPECT_EQ(1, usable[1].id);
+    // each stored by its id
+    std::vector<std::string> missing;
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { usable[1].key() }, &missing) );
+}
+
+// The devices stored in the Preferences (OpenGLRendererInfo::key()) are enabled again, several at once; without any,
+// the default device (the first one)
+TEST(OpenGLRenderers, StoredChoiceRestored)
+{
+    const std::vector<OpenGLRendererInfo> usable = {
+        renderer("egl-device", 0, "GPU A"), renderer("egl-device", 1, "GPU B"), renderer("egl-device", 2, "GPU C")
+    };
+    std::vector<std::string> missing;
+    EXPECT_EQ( ( std::vector<int>{ 2, 0 } ), OpenGLRenderers::enabled(usable, { usable[2].key(), usable[0].key() }, &missing) );
+    EXPECT_TRUE( missing.empty() );
+    EXPECT_EQ( ( std::vector<int>{ 0 } ), OpenGLRenderers::enabled(usable, {}, &missing) );
+    EXPECT_TRUE( missing.empty() );
+    // a device whose id changed (the devices in another order) is found by its backend and name
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { "egl-device:7:Vendor GPU B" }, &missing) );
+    EXPECT_TRUE( missing.empty() );
+    // Natron 2.5's choice: the label of the renderer
+    EXPECT_EQ( ( std::vector<int>{ 2 } ), OpenGLRenderers::enabled(usable, { usable[2].label() }, &missing) );
+    EXPECT_TRUE( missing.empty() );
+}
+
+// A stored device that is gone (another GPU, a driver update) gives the default device, and is reported (Settings
+// warns about it)
+TEST(OpenGLRenderers, MissingStoredDeviceGivesDefault)
+{
+    const std::vector<OpenGLRendererInfo> usable = { renderer("cgl", 1, "GPU A"), renderer("cgl", 2, "GPU B") };
+    std::vector<std::string> missing;
+    EXPECT_EQ( ( std::vector<int>{ 0 } ), OpenGLRenderers::enabled(usable, { "cgl:9:Vendor Gone GPU" }, &missing) );
+    ASSERT_EQ(1u, missing.size());
+    EXPECT_EQ("cgl:9:Vendor Gone GPU", missing[0]);
+    // with another stored device that is there: only that one
+    missing.clear();
+    EXPECT_EQ( ( std::vector<int>{ 1 } ), OpenGLRenderers::enabled(usable, { "cgl:9:Vendor Gone GPU", usable[1].key() }, &missing) );
+    EXPECT_EQ(1u, missing.size());
+    EXPECT_TRUE( OpenGLRenderers::enabled( {}, { usable[0].key() }, nullptr ).empty() );
+}
+
+// The renderers listed at startup obey the same rule: no software renderer unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
+TEST(OpenGLRenderers, ProbedRenderersAreUsable)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+    ASSERT_FALSE( renderers.empty() );
+    for (const OpenGLRendererInfo& r : renderers) {
+        EXPECT_TRUE( !r.software || OpenGLRenderers::softwareAllowed() ) << r.label();
+        EXPECT_GT(r.maxTextureSize, 0) << r.label();
+    }
+    EXPECT_FALSE( appPTR->getGPUContextPool()->devices().empty() );
+}
+
+namespace {
+// The devices of the pool for the lifetime of the object, with maxContexts contexts each
+class ScopedDevices
+{
+public:
+    explicit ScopedDevices(int maxContexts)
+        : _pool( *appPTR->getGPUContextPool() )
+        , _devices( _pool.devices() )
+        , _max( appPTR->getCurrentSettings()->getMaxOpenGLContexts() )
+    {
+        _pool.setDevices(_devices, maxContexts);
+    }
+
+    ~ScopedDevices()
+    {
+        _pool.setDevices(_devices, _max);
+    }
+
+    ScopedDevices(const ScopedDevices&) = delete;
+    ScopedDevices& operator=(const ScopedDevices&) = delete;
+
+private:
+    GPUContextPool& _pool;
+    std::vector<int> _devices;
+    int _max;
+};
+} // anon namespace
+
+// A frame render holds its context for the whole frame; a frame render nested on the same thread reuses it, and the
+// context goes back to the pool when the outer one ends.
+TEST(OpenGLRenderers, FrameLeaseReusedOnThread)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    ScopedDevices devices(1);
+    OFX::Host::OpenGL::Context* context = nullptr;
+    {
+        OpenGLFrameLease outer(true, false, AbortableRenderInfo::create(false, 0));
+        ASSERT_NE( nullptr, outer.context() );
+        context = outer.context();
+        {
+            OpenGLFrameLease nested(true, false, AbortableRenderInfo::create(false, 0));
+            EXPECT_EQ( context, nested.context() );
+            EXPECT_EQ( context, nested.contextForThisThread() );
+            // not in a tile or a thread function, even on the frame's thread (#1927)
+            const OpenGLParallelWork parallelWork;
+            EXPECT_EQ( nullptr, nested.contextForThisThread() );
+        }
+        // the only context is still the frame's
+        int device = -1;
+        EXPECT_EQ( nullptr, appPTR->getGPUContextPool()->acquire(&context, &device, false) );
+    }
+    // released: the next frame gets it
+    {
+        OpenGLFrameLease next(true, false, AbortableRenderInfo::create(false, 0));
+        EXPECT_EQ( context, next.context() );
+    }
+    // a frame whose tree has no node that renders with OpenGL takes no context
+    OpenGLFrameLease cpuFrame(false, false, AbortableRenderInfo::create(false, 0));
+    EXPECT_EQ( nullptr, cpuFrame.context() );
+    // a frame render nested in it that renders with OpenGL takes the free context, and gives it back when it ends
+    {
+        OpenGLFrameLease nested(true, false, AbortableRenderInfo::create(false, 0));
+        EXPECT_EQ( context, nested.context() );
+    }
+    {
+        OpenGLFrameLease next(true, false, AbortableRenderInfo::create(false, 0));
+        EXPECT_EQ( context, next.context() ) << "the nested frame kept the context";
+    }
+}
+
+// A render on another thread on behalf of a frame (a tile, a thread of the multi-thread suite) gets no context: only
+// the frame's thread renders with OpenGL (#1927), so that such a render never waits for the frame's context, which
+// the frame's thread holds while it waits for that render, and the result doesn't depend on the free contexts.
+TEST(OpenGLRenderers, OtherThreadRendersOnTheCPU)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    ScopedDevices devices(2); // even with a free context
+    OpenGLFrameLease frame(true, false, AbortableRenderInfo::create(false, 0));
+    ASSERT_NE( nullptr, frame.context() );
+    std::future<OFX::Host::OpenGL::Context*> f = std::async(std::launch::async, [&frame]() {
+        return frame.contextForThisThread();
+    });
+    ASSERT_EQ( std::future_status::ready, f.wait_for( std::chrono::seconds(30) ) );
+    EXPECT_EQ( nullptr, f.get() );
+    EXPECT_EQ( frame.context(), frame.contextForThisThread() );
+}
+
+// A frame render that can't wait for a context (the main thread, e.g. the render args of an action or of a project load)
+// returns at once, without one, while all the contexts are leased; a render thread's frame render waits, and stops
+// waiting when its render is aborted (ContextPool's abort callback, woken by AbortableRenderInfo::setAborted())
+TEST(OpenGLRenderers, LeaseNeverWaitsOnTheMainThreadAndHonoursAbort)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    NatronTest::ScopedOpenGLRendering enabler;
+    ScopedDevices devices(1);
+    const AbortableRenderInfoPtr noAbort = AbortableRenderInfo::create(false, 0);
+    // the only context, leased by a frame render on another thread until the test ends
+    std::promise<bool> leased;
+    std::promise<void> done;
+    std::shared_future<void> doneFuture = done.get_future().share();
+    std::thread holder([&leased, doneFuture, noAbort]() {
+        OpenGLFrameLease frame(true, false, noAbort);
+        leased.set_value(frame.context() != nullptr);
+        doneFuture.wait();
+    });
+    struct Join
+    {
+        std::promise<void>& done;
+        std::thread& thread;
+        ~Join() { done.set_value(); thread.join(); }
+    } join{done, holder};
+    ASSERT_TRUE( leased.get_future().get() );
+    {
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        OpenGLFrameLease mainThread(true, true /*isFrameRender*/, noAbort);
+        EXPECT_EQ( nullptr, mainThread.context() );
+        EXPECT_LT( std::chrono::steady_clock::now() - start, std::chrono::seconds(5) );
+    }
+    // a render thread waits, until its render is aborted
+    const AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
+    std::future<OFX::Host::OpenGL::Context*> f = std::async(std::launch::async, [abortInfo]() {
+        OpenGLFrameLease frame(true, true, abortInfo);
+
+        return frame.context();
+    });
+    EXPECT_EQ( std::future_status::timeout, f.wait_for( std::chrono::milliseconds(200) ) ) << "it didn't wait";
+    abortInfo->setAborted();
+    if ( f.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
+        ADD_FAILURE() << "an aborted frame render still waits for an OpenGL context";
+        std::abort(); // the thread can't be stopped
+    }
+    EXPECT_EQ( nullptr, f.get() );
+}
+
+// The choice of Natron 2.5 (chooseOpenGLRenderer, the label of one renderer), read from settings without
+// openGLDevices, enables that device
+TEST(OpenGLRenderers, Natron25ChoiceRestored)
+{
+    if ( !NatronTest::requireOpenGLRendering() ) {
+        return;
+    }
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( settings->getKnobByName("chooseOpenGLRenderer") );
+    KnobStringPtr devicesKnob = std::dynamic_pointer_cast<KnobString>( settings->getKnobByName("openGLDevices") );
+    ASSERT_TRUE(choice);
+    ASSERT_TRUE(devicesKnob);
+    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+    ASSERT_FALSE( renderers.empty() );
+    const int savedChoice = choice->getValue();
+    const std::string savedDevices = devicesKnob->getValue();
+    const std::vector<int> savedPoolDevices = appPTR->getGPUContextPool()->devices();
+
+    // as Settings::restoreKnobsFromSettings() sets it from a 2.5 settings file: the entry whose id is the stored label
+    const int last = (int)renderers.size() - 1;
+    ASSERT_EQ( renderers[last].label(), choice->getEntries_mt_safe()[last].id );
+    choice->setValue(last);
+    devicesKnob->setValue("");
+    settings->restoreOpenGLDevices();
+    EXPECT_EQ( ( std::vector<int>{ last } ), appPTR->getGPUContextPool()->devices() );
+    KnobBoolPtr checkbox = std::dynamic_pointer_cast<KnobBool>( settings->getKnobByName( "openGLDevice" + std::to_string(last) ) );
+    ASSERT_TRUE(checkbox);
+    EXPECT_TRUE( checkbox->getValue() );
+
+    choice->setValue(savedChoice);
+    devicesKnob->setValue(savedDevices);
+    settings->restoreOpenGLDevices();
+    EXPECT_EQ( savedPoolDevices, appPTR->getGPUContextPool()->devices() );
+}
+
+#ifdef __NATRON_OSX__
+// HostSupport's CGL backend makes a context on Apple's software renderer (on a Mac without a hardware-accelerated
+// renderer, e.g. a macOS virtual machine or GitHub's macOS runners, CGL has only that one), flags it software, and
+// honours acceptSoftware: the render side of #2128 (the viewer runs on a context of Qt's, #2171). The renderer is
+// asked for by its ID, so this runs on any Mac. With the hooks of the renders (GPUContextPool), which accept software
+// renderers here only.
+TEST(OpenGLRenderers, CGLSoftwareRendererWithoutAcceleratedRenderer)
+{
+    OFX::Host::OpenGL::Hooks hooks = appPTR->getGPUContextPool()->hooks();
+    hooks.acceptSoftware = true;
+    std::string error;
+    const auto context = OFX::Host::OpenGL::createContext(hooks, {OFX::Host::OpenGL::Backend::CGL}, kCGLRendererGenericFloatID, &error);
+    ASSERT_NE(context, nullptr) << error;
+    EXPECT_TRUE( context->info().software ) << context->info().renderer;
+    // OpenGL 2.0 with VBO and PBO (the requirements of the viewer, AppManagerPrivate::initGl()), as #2152 checked
+    {
+        OFX::Host::OpenGL::CurrentContext current(*context);
+        ASSERT_TRUE( current.ok() );
+        typedef const unsigned char* (*GetStringFunction)(unsigned int);
+        const GetStringFunction getString = reinterpret_cast<GetStringFunction>( context->getProcAddress("glGetString") );
+        ASSERT_NE(getString, nullptr);
+        const unsigned int kGLVersion = 0x1F02, kGLExtensions = 0x1F03;
+        const char* version = reinterpret_cast<const char*>( getString(kGLVersion) );
+        ASSERT_NE(version, nullptr);
+        EXPECT_LE( 2, std::atoi(version) ) << "GL_VERSION: " << version;
+        const char* extensionsString = reinterpret_cast<const char*>( getString(kGLExtensions) );
+        ASSERT_NE(extensionsString, nullptr);
+        const std::string extensions = std::string(" ") + extensionsString + ' ';
+        EXPECT_NE(extensions.find(" GL_ARB_vertex_buffer_object "), std::string::npos);
+        EXPECT_NE(extensions.find(" GL_ARB_pixel_buffer_object "), std::string::npos);
+    }
+    // refused by default
+    hooks.acceptSoftware = false;
+    EXPECT_EQ(OFX::Host::OpenGL::createContext(hooks, {OFX::Host::OpenGL::Backend::CGL}, kCGLRendererGenericFloatID), nullptr);
+}
+#endif // __NATRON_OSX__

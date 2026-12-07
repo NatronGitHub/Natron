@@ -25,10 +25,13 @@
 
 #include "Settings.h"
 
+#include <algorithm>
 #include <cassert>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QSettings>
@@ -50,7 +53,7 @@
 #include "Engine/LibraryBinary.h"
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, isApplication32Bits, printAsRAM
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -208,7 +211,7 @@ Settings::initializeKnobsGeneral()
     _saveAsBinary->setName("saveAsBinary");
     _saveAsBinary->setHintToolTip( tr("The format of new projects, when they are saved for the first time. "
                                       "Binary projects are faster to save and to parse, and smaller, but can only be opened by %1 2.6 and later. "
-                                      "Text (XML) projects can also be opened by %1 2.5 and earlier, and are human-readable and diffable.\n"
+                                      "Text (XML) projects are human-readable and diffable. %1 2.5 and earlier cannot open the projects saved by %1 2.6, in either format.\n"
                                       "A project keeps its format: a project opened from a text file is saved as text, and a binary project as binary. "
                                       "\"Save As...\" can change the format of a project.\n"
                                       "Auto-saves are always binary, but a project restored from an auto-save is saved in its original format.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ) );
@@ -400,9 +403,10 @@ Settings::initializeKnobsRendering()
 }
 
 void
-Settings::populateOpenGLRenderers(const std::list<OpenGLRendererInfo>& renderers)
+Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& renderers)
 {
     if ( renderers.empty() ) {
+        // no OpenGL rendering: the GPU settings are hidden, and the pool is never asked for a context
         _availableOpenGLRenderers->setSecret(true);
         _nOpenGLContexts->setSecret(true);
         _enableOpenGL->setSecret(true);
@@ -412,14 +416,100 @@ Settings::populateOpenGLRenderers(const std::list<OpenGLRendererInfo>& renderers
     _nOpenGLContexts->setSecret(false);
     _enableOpenGL->setSecret(false);
 
-    std::vector<ChoiceOption> entries( renderers.size() );
-    int i = 0;
-    for (std::list<OpenGLRendererInfo>::const_iterator it = renderers.begin(); it != renderers.end(); ++it, ++i) {
-        std::string option = it->vendorName + ' ' + it->rendererName + ' ' + it->glVersionString;
-        entries[i] = ChoiceOption(option);
+    // Natron 2.5's single choice, kept only to read its saved value (restoreOpenGLDevices())
+    std::vector<ChoiceOption> entries;
+    for (const OpenGLRendererInfo& r : renderers) {
+        entries.push_back( ChoiceOption( r.label() ) );
     }
     _availableOpenGLRenderers->populateChoices(entries);
-    _availableOpenGLRenderers->setSecret(renderers.size() == 1);
+    _availableOpenGLRenderers->setSecret(true);
+    // never saved: a Natron 2.5 install sharing these settings keeps its choice
+    _sessionOnlyKnobs.insert( _availableOpenGLRenderers.get() );
+
+    // one checkbox per device: several may render at once (each frame on one of them)
+    for (std::size_t i = 0; i < renderers.size(); ++i) {
+        const OpenGLRendererInfo& r = renderers[i];
+        KnobBoolPtr k = AppManager::createKnob<KnobBool>( this, QString::fromUtf8( r.label().c_str() ) );
+        k->setName( "openGLDevice" + std::to_string(i) );
+        k->setHintToolTip( tr("Render with OpenGL on this device (%1, renderer %2). With several devices, each frame "
+                              "renders on one of them.").arg( QString::fromUtf8( r.backend.c_str() ) ).arg(r.id) );
+        k->setAnimationEnabled(false);
+        k->setSecret(renderers.size() == 1);
+        _gpuPage->addKnob(k);
+        _sessionOnlyKnobs.insert( k.get() ); // _openGLDevices is saved instead
+        _openGLDeviceKnobs.push_back(k);
+    }
+}
+
+void
+Settings::applyOpenGLDevices(const std::vector<int>& enabled)
+{
+    _updatingOpenGLDevices = true;
+    for (std::size_t i = 0; i < _openGLDeviceKnobs.size(); ++i) {
+        _openGLDeviceKnobs[i]->setValue( std::find(enabled.begin(), enabled.end(), (int)i) != enabled.end() );
+    }
+    _updatingOpenGLDevices = false;
+    if ( GPUContextPool* pool = appPTR->getGPUContextPool() ) {
+        pool->setDevices( enabled, getMaxOpenGLContexts() );
+    }
+
+    // the active devices, in the GPU page
+    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+    QString text;
+    for (int d : enabled) {
+        if ( (d < 0) || ( d >= (int)renderers.size() ) ) {
+            continue;
+        }
+        const OpenGLRendererInfo& r = renderers[d];
+        const QString maxMemoryString = (r.maxMemBytes <= 0) ? tr("Unknown") : printAsRAM(r.maxMemBytes);
+        text += (QString::fromUtf8("<p><h2>") +
+                 tr("OpenGL Renderer Infos:") +
+                 QString::fromUtf8("</h2></p><p><b>") +
+                 tr("Vendor:") +
+                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.vendorName.c_str() ) ) +
+                 tr("Renderer:") +
+                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.rendererName.c_str() ) ) +
+                 tr("OpenGL Version:") +
+                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glVersionString.c_str() ) ) +
+                 tr("GLSL Version:") +
+                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glslVersionString.c_str() ) ) +
+                 tr("Max. Memory:") +
+                 QString::fromUtf8("</b> %1</p><p><b>").arg(maxMemoryString) +
+                 tr("Max. Texture Size (px):") +
+                 QString::fromUtf8("</b> %1</p>").arg(r.maxTextureSize));
+    }
+    if ( !text.isEmpty() ) {
+        _openglRendererString->setValue( text.toStdString() );
+    }
+}
+
+void
+Settings::restoreOpenGLDevices()
+{
+    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+    if ( renderers.empty() ) {
+        return;
+    }
+    std::vector<std::string> stored;
+    {
+        const QStringList lines = QString::fromUtf8( _openGLDevices->getValue().c_str() ).split( QLatin1Char('\n'), Qt::SkipEmptyParts );
+        for (const QString& l : lines) {
+            stored.push_back( l.toStdString() );
+        }
+    }
+    if ( stored.empty() && (_availableOpenGLRenderers->getValue() > 0) ) {
+        // Natron 2.5's choice of renderer (its label)
+        stored.push_back( _availableOpenGLRenderers->getActiveEntry().id );
+    }
+    std::vector<std::string> missing;
+    const std::vector<int> enabled = OpenGLRenderers::enabled(renderers, stored, &missing);
+    for (const std::string& m : missing) {
+        const QString message = tr("The OpenGL device \"%1\" chosen in the Preferences is not available: rendering on the default device.")
+                                .arg( QString::fromUtf8( m.c_str() ) );
+        appPTR->writeToErrorLog_mt_safe( tr("OpenGL"), QDateTime::currentDateTime(), message );
+        std::cerr << message.toStdString() << std::endl;
+    }
+    applyOpenGLDevices(enabled);
 }
 
 bool
@@ -438,27 +528,12 @@ Settings::getMaxOpenGLContexts() const
     return _nOpenGLContexts->getValue();
 }
 
-GLRendererID
-Settings::getActiveOpenGLRendererID() const
+void
+Settings::refreshTexturesModeVisibility()
 {
-    if ( _availableOpenGLRenderers->getIsSecret() ) {
-        // We were not able to detect multiple renderers, use default
-        return GLRendererID();
+    if ( _texturesMode && appPTR->isOpenGLLoaded() && !appPTR->isTextureFloatSupported() ) {
+        _texturesMode->setSecret(true);
     }
-    int activeIndex = _availableOpenGLRenderers->getValue();
-    const std::list<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
-    if ( (activeIndex < 0) || ( activeIndex >= (int)renderers.size() ) ) {
-        // Invalid index
-        return GLRendererID();
-    }
-    int i = 0;
-    for (std::list<OpenGLRendererInfo>::const_iterator it = renderers.begin(); it != renderers.end(); ++it, ++i) {
-        if (i == activeIndex) {
-            return it->rendererID;
-        }
-    }
-
-    return GLRendererID();
 }
 
 void
@@ -506,6 +581,14 @@ Settings::initializeKnobsGPU()
     }
     _enableOpenGL->setHintToolTip( tr("Select whether to activate OpenGL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.") );
     _gpuPage->addKnob(_enableOpenGL);
+
+    _openGLDevices = AppManager::createKnob<KnobString>( this, tr("OpenGL devices") );
+    _openGLDevices->setName("openGLDevices");
+    _openGLDevices->setHintToolTip( tr("The OpenGL devices that render, one per line (backend:id:vendor renderer). "
+                                       "Empty: the default device. Set by the device checkboxes below.") );
+    _openGLDevices->setSecret(true);
+    _gpuPage->addKnob(_openGLDevices);
+    // the device checkboxes follow (populateOpenGLRenderers())
 }
 
 void
@@ -685,8 +768,10 @@ Settings::initializeKnobsColorManagement()
         _customOcioConfigFile->setDefaultAllDimensionsEnabled(false);
     }
 
-    _customOcioConfigFile->setHintToolTip( tr("OpenColorIO configuration file (config.ocio) to use when \"%1\" "
-                                              "is selected as the OpenColorIO config.").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
+    _customOcioConfigFile->setHintToolTip( tr("The OpenColorIO configuration used when \"%1\" is selected: the path of a "
+                                              "configuration file (config.ocio), or, if the OpenColorIO plug-ins use "
+                                              "OpenColorIO 2.2 or later, the URI of a built-in configuration, such as "
+                                              "ocio://default (ocio://studio-config-latest needs OpenColorIO 2.3).").arg( QString::fromUtf8(NATRON_CUSTOM_OCIO_CONFIG_NAME) ) );
     _ocioTab->addKnob(_customOcioConfigFile);
 
     _warnOcioConfigKnobChanged = AppManager::createKnob<KnobBool>( this, tr("Warn on OpenColorIO config change") );
@@ -1327,7 +1412,8 @@ Settings::initializeKnobsCaching()
     QString diskCacheTt( tr("WARNING: Changing this parameter requires a restart of the application. \n"
                             "This points to the location where %1 on-disk caches will be. "
                             "This variable should point to your fastest disk. This parameter can be "
-                            "overridden by the value of the environment variable %2.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) ) );
+                            "overridden by the value of the environment variable %2, and by the --cache-dir "
+                            "command-line option.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).arg( QString::fromUtf8(NATRON_DISK_CACHE_PATH_ENV_VAR) ) );
 
     QString diskCacheTt2( tr("If the parameter is left empty or the location set is invalid, "
                              "the default location will be used. The default location is: %1").arg(defaultLocation) );
@@ -2133,53 +2219,22 @@ Settings::restoreSettings(bool useDefault)
         tryLoadOpenColorIOConfig();
     }
 
-    // Restore opengl renderer
+    // Restore the OpenGL devices
     {
-        std::vector<ChoiceOption> availableRenderers = _availableOpenGLRenderers->getEntries_mt_safe();
         QString missingGLError;
-        bool hasGL = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &missingGLError);
-
-        if ( availableRenderers.empty() || !hasGL) {
-            if (missingGLError.isEmpty()) {
+        const bool hasGL = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &missingGLError);
+        if ( appPTR->getOpenGLRenderers().empty() || !hasGL ) {
+            if ( missingGLError.isEmpty() ) {
                 _openglRendererString->setValue( tr("OpenGL rendering disabled: No device meeting %1 requirements could be found.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() );
             } else {
-                _openglRendererString->setValue(missingGLError.toStdString());
+                _openglRendererString->setValue( missingGLError.toStdString() );
             }
-        }
-        int curIndex = _availableOpenGLRenderers->getValue();
-        if ( (curIndex >= 0) && ( curIndex < (int)availableRenderers.size() ) ) {
-            const std::list<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
-            int i = 0;
-            for (std::list<OpenGLRendererInfo>::const_iterator it = renderers.begin(); it != renderers.end(); ++it, ++i) {
-                if (i == curIndex) {
-                    QString maxMemoryString = it->maxMemBytes == 0 ? tr("Unknown") : printAsRAM(it->maxMemBytes);
-                    QString curRenderer = (QString::fromUtf8("<p><h2>") +
-                                           tr("OpenGL Renderer Infos:") +
-                                           QString::fromUtf8("</h2></p><p><b>") +
-                                           tr("Vendor:") +
-                                           QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( it->vendorName.c_str() ) ) +
-                                           tr("Renderer:") +
-                                           QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( it->rendererName.c_str() ) ) +
-                                           tr("OpenGL Version:") +
-                                           QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( it->glVersionString.c_str() ) ) +
-                                           tr("GLSL Version:") +
-                                           QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( it->glslVersionString.c_str() ) ) +
-                                           tr("Max. Memory:") +
-                                           QString::fromUtf8("</b> %1</p><p><b>").arg(maxMemoryString) +
-                                           tr("Max. Texture Size (px):") +
-                                           QString::fromUtf8("</b> %5</p<").arg(it->maxTextureSize));
-                    _openglRendererString->setValue( curRenderer.toStdString() );
-                    break;
-                }
-            }
+        } else {
+            restoreOpenGLDevices();
         }
     }
 
-    if (!appPTR->isTextureFloatSupported()) {
-        if (_texturesMode) {
-            _texturesMode->setSecret(true);
-        }
-    }
+    refreshTexturesModeVisibility();
 
     _settingsExisted = false;
     try {
@@ -2211,6 +2266,14 @@ Settings::restoreSettings(bool useDefault)
     _restoringSettings = false;
 } // restoreSettings
 
+// The built-in configs of OpenColorIO ("ocio://default" since 2.2, "ocio://studio-config-latest" since 2.3) are not
+// files: the plug-ins give the URI to OCIO::Config::CreateFromFile(), which resolves it.
+static bool
+isOcioBuiltinConfigUri(const QString& config)
+{
+    return config.startsWith( QString::fromUtf8("ocio://") );
+}
+
 bool
 Settings::tryLoadOpenColorIOConfig()
 {
@@ -2232,7 +2295,7 @@ Settings::tryLoadOpenColorIOConfig()
         configFile = QString::fromUtf8( file.c_str() );
     }
     if ( !configFile.isEmpty() ) {
-        if ( !QFile::exists(configFile) )  {
+        if ( !isOcioBuiltinConfigUri(configFile) && !QFile::exists(configFile) )  {
             Dialogs::errorDialog( "OpenColorIO", tr("%1: No such file.").arg(configFile).toStdString() );
 
             return false;
@@ -2284,9 +2347,14 @@ Settings::tryLoadOpenColorIOConfig()
     std::string stdConfigFile = configFile.toStdString();
     qputenv( NATRON_OCIO_ENV_VAR_NAME, stdConfigFile.c_str() );
 
-    std::string configPath = SequenceParsing::removePath(stdConfigFile);
-    if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
-        configPath.erase(configPath.size() - 1, 1);
+    std::string configPath;
+    // a built-in config has no folder: the projects keep the value of their [OCIO] path variable
+    // (Project::onOCIOConfigPathChanged())
+    if ( !isOcioBuiltinConfigUri(configFile) ) {
+        configPath = SequenceParsing::removePath(stdConfigFile);
+        if ( !configPath.empty() && (configPath[configPath.size() - 1] == '/') ) {
+            configPath.erase(configPath.size() - 1, 1);
+        }
     }
     appPTR->onOCIOConfigPathChanged(configPath);
 
@@ -2303,8 +2371,10 @@ Settings::onKnobValueChanged(KnobI* k,
     Q_EMIT settingChanged(k);
     bool ret = true;
 
-    if (reason == eValueChangedReasonUserEdited) {
-        _sessionOnlyKnobs.erase(k); // the user chose this value: save it
+    const bool isOpenGLDeviceKnob = std::find_if( _openGLDeviceKnobs.begin(), _openGLDeviceKnobs.end(),
+                                                  [k](const KnobBoolPtr& d) { return d.get() == k; } ) != _openGLDeviceKnobs.end();
+    if ( (reason == eValueChangedReasonUserEdited) && !isOpenGLDeviceKnob ) {
+        _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: _openGLDevices is)
     }
 
     if ( k == _maxViewerDiskCacheGB.get() ) {
@@ -2321,7 +2391,8 @@ Settings::onKnobValueChanged(KnobI* k,
         }
         setCachingLabels();
     } else if ( k == _diskCachePath.get() ) {
-        // The environment variable, if set, takes precedence over the preference (#1265): don't overwrite it
+        // --cache-dir, then the environment variable, take precedence over the preference (#1265, #2276, see
+        // AppManager::chooseDiskCacheLocation()): don't overwrite them
         appPTR->refreshDiskCacheLocation();
     } else if ( k == _wipeDiskCache.get() ) {
         if ( !appPTR->wipeAndCreateDiskCacheStructure() ) {
@@ -2430,6 +2501,28 @@ Settings::onKnobValueChanged(KnobI* k,
         appPTR->reloadScriptEditorFonts();
     } else if ( k == _pluginUseImageCopyForSource.get() ) {
         appPTR->setPluginsUseInputImageCopyToRender( _pluginUseImageCopyForSource->getValue() );
+    } else if ( ( k == _nOpenGLContexts.get() ) && !_restoringSettings ) {
+        if ( GPUContextPool* pool = appPTR->getGPUContextPool() ) {
+            pool->setDevices( pool->devices(), getMaxOpenGLContexts() );
+        }
+    } else if (isOpenGLDeviceKnob) {
+        if (!_updatingOpenGLDevices && !_restoringSettings) {
+            // the checked devices render from now on (each frame on one of them); none checked: the default one
+            const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+            std::vector<int> enabled;
+            std::string keys;
+            for (std::size_t i = 0; i < _openGLDeviceKnobs.size() && i < renderers.size(); ++i) {
+                if ( _openGLDeviceKnobs[i]->getValue() ) {
+                    enabled.push_back( (int)i );
+                    keys += renderers[i].key() + '\n';
+                }
+            }
+            if ( enabled.empty() ) {
+                enabled = OpenGLRenderers::enabled( renderers, std::vector<std::string>(), nullptr );
+            }
+            _openGLDevices->setValue(keys);
+            applyOpenGLDevices(enabled);
+        }
     } else if ( k == _enableOpenGL.get() ) {
         appPTR->refreshOpenGLRenderingFlagOnAllInstances();
         if (!_restoringSettings) {
@@ -2826,22 +2919,43 @@ Settings::makeHTMLDocumentation(bool genHTML) const
 
 void
 Settings::populateSystemFonts(const QSettings& settings,
-                              const std::vector<std::string>& fonts)
+                              const std::vector<std::string>& fonts,
+                              const std::vector<std::string>& scriptEditorFonts,
+                              const std::string& fixedPitchFamily)
 {
     std::vector<ChoiceOption> options(fonts.size());
     for (std::size_t i = 0; i < fonts.size(); ++i) {
         options[i].id = fonts[i];
     }
     _systemFontChoice->populateChoices(options);
-    _scriptEditorFontChoice->populateChoices(options);
+    std::vector<ChoiceOption> scriptEditorOptions(scriptEditorFonts.size());
+    for (std::size_t i = 0; i < scriptEditorFonts.size(); ++i) {
+        scriptEditorOptions[i].id = scriptEditorFonts[i];
+    }
+    _scriptEditorFontChoice->populateChoices(scriptEditorOptions);
 
     for (U32 i = 0; i < fonts.size(); ++i) {
         if (fonts[i] == NATRON_FONT) {
             _systemFontChoice->setDefaultValue(i);
         }
-        if (fonts[i] == NATRON_SCRIPT_FONT) {
-            _scriptEditorFontChoice->setDefaultValue(i);
+    }
+    int scriptFont = -1;
+    int fixedPitchFont = -1;
+    for (U32 i = 0; i < scriptEditorFonts.size(); ++i) {
+        if (scriptEditorFonts[i] == NATRON_SCRIPT_FONT) {
+            scriptFont = i;
         }
+        if ( !fixedPitchFamily.empty() && (scriptEditorFonts[i] == fixedPitchFamily) ) {
+            fixedPitchFont = i;
+        }
+    }
+    // without NATRON_SCRIPT_FONT (most Linux systems), the first family of the list would be the default,
+    // often a proportional font: the fixed-pitch family of the system is used instead
+    if (scriptFont < 0) {
+        scriptFont = fixedPitchFont;
+    }
+    if (scriptFont >= 0) {
+        _scriptEditorFontChoice->setDefaultValue(scriptFont);
     }
     ///Now restore properly the system font choice
     {
@@ -2860,8 +2974,8 @@ Settings::populateSystemFonts(const QSettings& settings,
         QString name = QString::fromUtf8( _scriptEditorFontChoice->getName().c_str() );
         if ( settings.contains(name) ) {
             std::string value = settings.value(name).toString().toStdString();
-            for (U32 i = 0; i < fonts.size(); ++i) {
-                if (fonts[i] == value) {
+            for (U32 i = 0; i < scriptEditorFonts.size(); ++i) {
+                if (scriptEditorFonts[i] == value) {
                     _scriptEditorFontChoice->setValue(i);
                     break;
                 }
@@ -3310,7 +3424,7 @@ Settings::doOCIOStartupCheckIfNeeded()
                 // ignore exceptions
             }
             QString customFile = QString::fromUtf8( file.c_str() );
-            if ( !customFile.isEmpty() && QFile::exists(customFile) ) {
+            if ( !customFile.isEmpty() && ( isOcioBuiltinConfigUri(customFile) || QFile::exists(customFile) ) ) {
                 return;
             }
             if ( customFile.isEmpty() ) {

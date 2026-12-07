@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -58,6 +59,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
@@ -66,6 +68,7 @@
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
 #include "Engine/Transform.h"
+#include "Engine/WriteNode.h"
 
 #include "OfxTestPlugin.h"
 
@@ -534,6 +537,7 @@ renderAndCaptureMessages(const NodePtr& node,
 }
 
 const char kUnknownFailure[] = "Unknown failure reason.";
+const char kUnlicensed[] = "The plug-in ActionStatus is not licensed.";
 
 // the elements of m, row by row
 std::array<double, 9>
@@ -548,6 +552,7 @@ matrixElements(const Transform::Matrix3x3& m)
 // ofxImageEffect.h) "kOfxStatFailed, something wrong, but no error code appropriate, plugin to post message"
 // or kOfxStatErrFatal, but a plug-in may not post a message: Natron then posts "Unknown failure reason.",
 // which it computed but never posted. kOfxStatErrImageFormat and kOfxStatErrMemory keep their own messages.
+// In background mode, the message printed names the node (#2067, https://github.com/NatronGitHub/Natron/issues/2067).
 TEST(OfxActionStatus, RenderFailureMessage)
 {
     if ( !canRunActionStatusTest() ) {
@@ -564,6 +569,8 @@ TEST(OfxActionStatus, RenderFailureMessage)
         { "ErrFatal", kOfxStatErrFatal, kUnknownFailure },
         { "ErrImageFormat", kOfxStatErrImageFormat, "Bad image format was supplied by " NATRON_APPLICATION_NAME "." },
         { "ErrMemory", kOfxStatErrMemory, "Out of memory!" },
+        // #1142 (https://github.com/NatronGitHub/Natron/issues/1142)
+        { "Unlicensed", kOfxStatUnlicensed, kUnlicensed },
     };
 
     for (const Case& c : cases) {
@@ -575,7 +582,74 @@ TEST(OfxActionStatus, RenderFailureMessage)
         const std::string output = renderAndCaptureMessages(node);
         EXPECT_EQ( 1, NatronTestPlugin::counter("ActionStatus.render") - renders ) << c.id;
         EXPECT_NE( std::string::npos, output.find(c.message) ) << c.id << ": " << output;
+        // the printed message names the node and the type of the message (#2067)
+        const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + c.message + "\n";
+        EXPECT_NE( std::string::npos, output.find(line) ) << c.id << ": " << output;
     }
+}
+
+// Regression test for #1142 (https://github.com/NatronGitHub/Natron/issues/1142): kOfxStatUnlicensed (OFX after
+// 1.5.1, openfx main, ofxCore.h: "the plug-in is unlicensed") from kOfxImageEffectActionBeginSequenceRender, which
+// may return it (ofxImageEffect.h), or kOfxActionCreateInstance, fails with a message that says so, not a generic
+// one. (For kOfxImageEffectActionRender, see RenderFailureMessage.)
+TEST(OfxActionStatus, UnlicensedMessage)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
+    }
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr node = createActionStatusNode(nodes);
+        ASSERT_TRUE( bool(node) );
+        CounterScope status("ActionStatus.status.beginSequenceRender", kOfxStatUnlicensed);
+        const int renders = NatronTestPlugin::counter("ActionStatus.render");
+        const std::string output = renderAndCaptureMessages(node);
+        EXPECT_EQ( renders, NatronTestPlugin::counter("ActionStatus.render") ) << "rendered after a failed BeginSequenceRender";
+        const std::string line = "Persistent message: " + node->getScriptName_mt_safe() + " error: " + kUnlicensed + "\n";
+        EXPECT_NE( std::string::npos, output.find(line) ) << output;
+    }
+    {
+        NatronTest::NodeScope nodes;
+        CounterScope status("ActionStatus.status.createInstance", kOfxStatUnlicensed);
+        testing::internal::CaptureStderr();
+        NodePtr node = nodes.create(kNatronTestPluginActionStatus);
+        const std::string output = testing::internal::GetCapturedStderr();
+        EXPECT_FALSE( bool(node) );
+        EXPECT_NE( std::string::npos, output.find(kUnlicensed) ) << output;
+    }
+}
+
+// Regression test for #2067 (https://github.com/NatronGitHub/Natron/issues/2067): in background mode, the printed
+// persistent message of the encoder of a Write node names the Write node, as the GUI shows the message on it, with
+// its label when it differs from its script name.
+TEST(PersistentMessage, NamesTheWriteNodeAndItsLabel)
+{
+    // the encoder of the .natrontestversion files, so that the Write node needs no other plug-in
+    if ( !NatronTestPlugin::requireTestPlugins({ PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( PLUGINID_NATRON_WRITE, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    args.addParamDefaultValue<std::string>( kOfxImageEffectFileParamName, tmpDir.path().toStdString() + "/out.natrontestversion" );
+    NatronTest::NodeScope nodes;
+    NodePtr write = nodes.add( app->createNode(args) );
+    ASSERT_TRUE( bool(write) );
+    WriteNode* writeNode = dynamic_cast<WriteNode*>( write->getEffectInstance().get() );
+    ASSERT_TRUE(writeNode != NULL);
+    NodePtr encoder = writeNode->getEmbeddedWriter();
+    ASSERT_TRUE( bool(encoder) );
+    write->setLabel("My output");
+
+    testing::internal::CaptureStdout();
+    encoder->setPersistentMessage(eMessageTypeError, "cannot write the file");
+    const std::string output = testing::internal::GetCapturedStdout();
+    const std::string line = "Persistent message: " + write->getFullyQualifiedName() + " (My output) error: cannot write the file\n";
+    EXPECT_NE( std::string::npos, output.find(line) ) << output;
 }
 
 // Regression test for #2062: a plug-in may stop a render that the host aborted (abort() returns "1 if the

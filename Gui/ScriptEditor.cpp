@@ -32,7 +32,6 @@
 #include <QUndoStack>
 #include <QUndoCommand>
 #include <QFile>
-#include <QTextStream>
 #include <QTextCursor>
 #include <QThread>
 #include <QApplication>
@@ -256,9 +255,6 @@ ScriptEditor::ScriptEditor(Gui* gui)
 
     _imp->inputEdit = new InputScriptTextEdit(gui, this);
     QObject::connect( _imp->inputEdit, SIGNAL(textChanged()), this, SLOT(onInputScriptTextChanged()) );
-    QFontMetrics fm = _imp->inputEdit->fontMetrics();
-    _imp->inputEdit->setTabStopDistance(fm.horizontalAdvance( QLatin1Char(' ') ) * 4);
-    _imp->outputEdit->setTabStopDistance(fm.horizontalAdvance( QLatin1Char(' ') ) * 4);
 
     _imp->mainLayout->addWidget(_imp->buttonsContainer);
     splitter->addWidget(_imp->outputEdit);
@@ -275,6 +271,9 @@ ScriptEditor::ScriptEditor(Gui* gui)
 
 ScriptEditor::~ScriptEditor()
 {
+    // ~QUndoStack() clears the history, which emits canUndoChanged(): the slots would use _imp, being deleted
+    // (a crash at exit, once a script had run)
+    QObject::disconnect( &_imp->history, 0, this, 0 );
 }
 
 void
@@ -288,14 +287,8 @@ ScriptEditor::reloadHighlighter()
 void
 ScriptEditor::reloadFont()
 {
-    QString fontFamily = QString::fromUtf8( appPTR->getCurrentSettings()->getSEFontFamily().c_str() );
-    int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
-    QFont font(fontFamily, fontSize);
-
-    if ( font.exactMatch() ) {
-        _imp->inputEdit->setFont(font);
-        _imp->outputEdit->setFont(font);
-    }
+    setScriptEditorFont(_imp->inputEdit);
+    setScriptEditorFont(_imp->outputEdit);
 }
 
 void
@@ -330,16 +323,21 @@ ScriptEditor::onClearHistoryClicked()
     _imp->history.clear();
 }
 
+// The history of the scripts that ran: Previous Script (undo) and Next Script (redo) move in it, and the input
+// area shows the script at the new position, history.command( history.index() ): after the last run, Previous
+// shows the last script, then the one before... and Next goes back towards the last one.
 void
 ScriptEditor::onUndoClicked()
 {
     _imp->history.undo();
+    showHistoryScript();
 }
 
 void
 ScriptEditor::onRedoClicked()
 {
     _imp->history.redo();
+    showHistoryScript();
 }
 
 void
@@ -348,9 +346,8 @@ ScriptEditor::sourceScript(const QString& filename)
     QFile file(filename);
 
     if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-        QTextStream ts(&file);
-        QString content = ts.readAll();
-        _imp->inputEdit->setPlainText(content);
+        // the scripts are UTF-8, whatever the locale (a QTextStream reads the locale encoding on Qt 5)
+        _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
         onExecScriptClicked();
     } else {
         Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failed to open ").toStdString() + filename.toStdString() );
@@ -390,9 +387,8 @@ ScriptEditor::onLoadScriptClicked()
         QString fileName( QString::fromUtf8( dialog.selectedFiles().c_str() ) );
         QFile file(fileName);
         if ( file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
-            QTextStream ts(&file);
-            QString content = ts.readAll();
-            _imp->inputEdit->setPlainText(content);
+            // UTF-8, as sourceScript()
+            _imp->inputEdit->setPlainText( NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() ) );
         } else {
             Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failure to open the file").toStdString() );
         }
@@ -415,58 +411,59 @@ ScriptEditor::onSaveScriptClicked()
         QString fileName( QString::fromUtf8( dialog.filesToSave().c_str() ) );
         QFile file(fileName);
         // Truncate: a shorter script saved over a longer file must not keep the old tail
-        if ( file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text) ) {
-            QTextStream ts(&file);
-            ts << _imp->inputEdit->toPlainText();
-        } else {
+        bool saved = file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+        if (saved) {
+            // UTF-8, as sourceScript() reads it, whatever the locale (a QTextStream writes the locale encoding on Qt 5)
+            const QByteArray content = _imp->inputEdit->toPlainText().toUtf8();
+            saved = ( file.write(content) == content.size() );
+        }
+        if (!saved) {
             Dialogs::errorDialog( tr("Operation failed").toStdString(), tr("Failure to save the file").toStdString() );
         }
     }
 }
 
+// A script that ran, in the history of the Script Editor (see ScriptEditor::onUndoClicked())
 class InputScriptCommand
     : public QUndoCommand
 {
     Q_DECLARE_TR_FUNCTIONS(InputScriptCommand)
 
 private:
-    ScriptEditor* _editor;
     QString _script;
-    bool _firstRedoCalled;
 
 public:
 
-    InputScriptCommand(ScriptEditor* editor,
-                       const QString& script);
+    explicit InputScriptCommand(const QString& script)
+        : QUndoCommand()
+        , _script(script)
+    {
+        setText( tr("Execute script") );
+    }
 
-    void redo();
+    const QString& getScript() const
+    {
+        return _script;
+    }
 
-    void undo();
+    // moving in the history does not run the scripts again
+    virtual void redo() OVERRIDE FINAL
+    {
+    }
+
+    virtual void undo() OVERRIDE FINAL
+    {
+    }
 };
 
-InputScriptCommand::InputScriptCommand(ScriptEditor* editor,
-                                       const QString& script)
-    : QUndoCommand()
-    , _editor(editor)
-    , _script(script)
-    , _firstRedoCalled(false)
-{
-    setText( tr("Execute script") );
-}
-
 void
-InputScriptCommand::redo()
+ScriptEditor::showHistoryScript()
 {
-    if (_firstRedoCalled) {
-        _editor->setInputScript(_script);
+    const InputScriptCommand* command = dynamic_cast<const InputScriptCommand*>( _imp->history.command( _imp->history.index() ) );
+
+    if (command) {
+        setInputScript( command->getScript() );
     }
-    _firstRedoCalled = true;
-}
-
-void
-InputScriptCommand::undo()
-{
-    _editor->setInputScript(_script);
 }
 
 void
@@ -510,7 +507,7 @@ ScriptEditor::onExecScriptClicked()
         if (_imp->outputAtBottom) {
             _imp->outputEdit->verticalScrollBar()->setValue( _imp->outputEdit->verticalScrollBar()->maximum() );
         }
-        _imp->history.push( new InputScriptCommand(this, script) );
+        _imp->history.push( new InputScriptCommand(script) );
         //_imp->inputEdit->clear();
     }
 }

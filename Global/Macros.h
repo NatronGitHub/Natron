@@ -190,11 +190,11 @@ namespace Python { }
 #elif defined(NATRON_CONFIG_STABLE)
 #define NATRON_DEVELOPMENT_STATUS NATRON_DEVELOPMENT_RELEASE_STABLE
 #else
-//Fallback on "Devel" builds (most likely built from command line without passing to qmake the appropriate defines)
+//Fallback on "Devel" builds (built without NATRON_BUILD_CONFIG, see CMakeLists.txt)
 #define NATRON_DEVELOPMENT_STATUS NATRON_DEVELOPMENT_DEVEL
 #endif
 
-///For example RC 1, RC 2 etc... This is to be defined from within the qmake call, passing BUILD_NUMBER=X to the command line
+///For example RC 1, RC 2 etc... Defined by CMake from NATRON_BUILD_NUMBER
 //#define NATRON_BUILD_NUMBER 0
 
 
@@ -210,7 +210,7 @@ namespace Python { }
 #endif
 
 ///If set the version of Natron will no longer be displayed in the splashscreen but the name of the user
-///Set this from qmake
+///Set by CMake (NATRON_BUILD_CONFIG=CUSTOM with NATRON_CUSTOM_BUILD_USER_NAME)
 
 #define STRINGIZE_CPP_NAME_(token) # token
 #define STRINGIZE_CPP_NAME(token) STRINGIZE_CPP_NAME_(token)

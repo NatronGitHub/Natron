@@ -26,7 +26,9 @@
 // NULL (its default, "unique to each plug-in instance", ofxCore.h), not the main instance's pointer (#1385).
 // A render clone reports the extra planes of its node (kNatronOfxExtraCreatedPlanes: the project's default planes
 // and the node's user-created ones), as the main instance does: the property is computed by a get hook, which the
-// copied property set didn't have (#2023).
+// copied property set didn't have (#2023). Its values stay valid when the plug-in reads the property again: each
+// read replaced the strings that the previous read had returned (#2030). When the user adds a plane to the node, the
+// next read reports it: the strings are kept only while the planes don't change (#2192).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -39,12 +41,16 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <QtCore/QElapsedTimer>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/ImagePlaneDesc.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 
@@ -83,6 +89,7 @@ TEST(OfxRenderClone, DestroyedBeforeMainInstance)
     const int instanceDataAtCreate = NatronTestPlugin::counter("RenderClone.instanceDataAtCreate");
     const int renderWithExtraPlanes = NatronTestPlugin::counter("RenderClone.renderWithExtraPlanes");
     const int renderWithoutExtraPlanes = NatronTestPlugin::counter("RenderClone.renderWithoutExtraPlanes");
+    const int renderWithMovedExtraPlane = NatronTestPlugin::counter("RenderClone.renderWithMovedExtraPlane");
     const int renderWithProjectInfo = NatronTestPlugin::counter("RenderClone.renderWithProjectInfo");
     const int renderWithoutProjectInfo = NatronTestPlugin::counter("RenderClone.renderWithoutProjectInfo");
     ASSERT_EQ( 0, NatronTestPlugin::counter("RenderClone.live") );
@@ -116,6 +123,8 @@ TEST(OfxRenderClone, DestroyedBeforeMainInstance)
     // both renders, on the main instance and on the clone, saw the extra planes (the project has five by default)
     EXPECT_EQ( renderWithExtraPlanes + 2, NatronTestPlugin::counter("RenderClone.renderWithExtraPlanes") );
     EXPECT_EQ( renderWithoutExtraPlanes, NatronTestPlugin::counter("RenderClone.renderWithoutExtraPlanes") );
+    // and the string of the first extra plane stayed valid while they read the property again
+    EXPECT_EQ( renderWithMovedExtraPlane, NatronTestPlugin::counter("RenderClone.renderWithMovedExtraPlane") );
     // and the project size and frame rate: HostSupport's copy constructor reinstalls their get hooks on the clone
     // (openfx#384), without which the clone read 0
     EXPECT_EQ( renderWithProjectInfo + 2, NatronTestPlugin::counter("RenderClone.renderWithProjectInfo") );
@@ -127,4 +136,39 @@ TEST(OfxRenderClone, DestroyedBeforeMainInstance)
     appPTR->getTopLevelInstance()->getProject()->reset(false /*aboutToQuit*/, true /*blocking*/);
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderClone.live") );
     EXPECT_EQ( destroyedBeforeLater, NatronTestPlugin::counter("RenderClone.destroyedBeforeLater") );
+}
+
+// A plane that the user adds to the node (Node::addUserComponents(), the "New..." entry of the output layer menu)
+// shows up in kNatronOfxExtraCreatedPlanes at the next read, which must not keep the strings of the previous one (#2192).
+TEST(OfxRenderClone, NewUserPlaneInExtraPlanes)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginRenderClone) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginRenderClone);
+
+        return;
+    }
+    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginRenderClone);
+    ASSERT_TRUE( bool(node) );
+    const int renderWithUserPlane = NatronTestPlugin::counter("RenderClone.renderWithUserPlane");
+
+    // two different frames (the plug-in is frame varying), so that the second one is not taken from the cache
+    ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
+    const int planesBefore = NatronTestPlugin::counter("RenderClone.lastExtraPlanes");
+    EXPECT_LT(0, planesBefore); // the project's default planes
+    EXPECT_EQ( renderWithUserPlane, NatronTestPlugin::counter("RenderClone.renderWithUserPlane") );
+
+    // the name the plug-in looks for (Tests/OfxTestPlugin/NatronTestPluginRenderClone.cpp)
+    const std::vector<std::string> channels = { "U", "V" };
+    // adding a plane also selects it as the output layer, which the plug-in doesn't render: select the colour plane again
+    KnobChoicePtr outputLayer = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(kOutputChannelsKnobName) );
+    ASSERT_TRUE( bool(outputLayer) );
+    const int colourPlane = outputLayer->getValue();
+    ASSERT_TRUE( node->addUserComponents( ImagePlaneDesc("RenderCloneUserPlane", "RenderCloneUserPlane", "UV", channels) ) );
+    outputLayer->setValue(colourPlane);
+    ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(node, 2.) ) );
+    EXPECT_EQ( planesBefore + 1, NatronTestPlugin::counter("RenderClone.lastExtraPlanes") );
+    EXPECT_EQ( renderWithUserPlane + 1, NatronTestPlugin::counter("RenderClone.renderWithUserPlane") );
+
+    node.reset();
+    appPTR->getTopLevelInstance()->getProject()->reset(false /*aboutToQuit*/, true /*blocking*/);
 }

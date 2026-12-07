@@ -11,7 +11,7 @@
 #   SDK steps: disk nobrew clt macports macports_conf overlay sync pins osmesa compiler tools libs python_qt
 #              dmgtools rebuild_target fixups
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
-#              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15-intel runner),
+#              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
 #              files go into the DMG (bundled_ports), not the build tools
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
@@ -21,7 +21,7 @@ set -euo pipefail
 # This script changes the machine it runs on: it removes Homebrew and the Command Line Tools,
 # sets the system proxy, rewrites ~/.zprofile and the git configuration. Refuse to run anywhere
 # but in a tart VM driven by natron-sdk.sh/natron-build.sh (vm_start writes /tmp/natron-tart-id),
-# or on a throw-away GitHub-hosted runner (.github/workflows/macos_x86_64_sdk.yml).
+# or on a throw-away GitHub-hosted runner (.github/workflows/macos_sdk.yml).
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
     :
 elif [ "$(sysctl -n kern.hv_vmm_present 2> /dev/null)" != 1 ] ||
@@ -292,7 +292,7 @@ step_macports() {
     if [ -x /opt/local/bin/port ] && [ "$(port version | awk '{print $2}')" = "$MACPORTS_VERSION" ]; then
         port version; return
     fi
-    local mac_major name pkg dl
+    local mac_major name pkg dl sum
     mac_major=$(sw_vers -productVersion | cut -d. -f1)
     case "$mac_major" in
         13) name=Ventura ;; 14) name=Sonoma ;; 15) name=Sequoia ;; 26) name=Tahoe ;; 27) name=GoldenGate ;;
@@ -302,8 +302,10 @@ step_macports() {
     dl=$(mktemp -d /tmp/macports-dl.XXXX)
     curl -fsSL -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
     curl -fsSL -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
-    grep -q "SHA256($pkg)= $(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)" "$dl/chk.txt" ||
-        grep -q "MD5($pkg)= $(md5 -q "$dl/$pkg")" "$dl/chk.txt" || { echo "checksum mismatch for $pkg"; exit 1; }
+    # (chk.txt has whole "SHA2-256(<file>)= <sum>" lines; an empty sum would match a line's prefix)
+    sum=$(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)
+    [ -n "$sum" ] && grep -qxF "SHA2-256($pkg)= $sum" "$dl/chk.txt" ||
+        { echo "checksum mismatch for $pkg"; exit 1; }
     # Developer ID signature of the MacPorts release manager (notarization can't be checked
     # online from a guest without direct internet access)
     pkgutil --check-signature "$dl/$pkg" > "$dl/sig.txt" || true
@@ -399,16 +401,28 @@ step_overlay() {
 # and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
 osmesa_version=25.0.7
 osmesa_llvm_version=19.1.7
+# The osmesa-install commit that built them is in OSMESA_STAMP (#2050): a new pin with the same
+# Mesa and LLVM versions (a new patch) rebuilds them too. The commit is the one of the
+# osmesa-install checkout (in CI, NATRON_OSMESA_INSTALL_COMMIT of tools/jenkins/macos-release.sh),
+# or, for the copy that tart-common.sh syncs into a VM (no .git), its .osmesa-install-commit; with
+# neither, it is not checked.
+OSMESA_STAMP=/opt/osmesa/osmesa-install-commit
+osmesa_commit() {
+    git -C "$OSMESA_SRC" rev-parse HEAD 2> /dev/null || cat "$OSMESA_SRC/.osmesa-install-commit" 2> /dev/null || true
+}
 osmesa_ok() {
+    local commit
+    commit=$(osmesa_commit)
     [ -f /opt/osmesa/lib/libMangledOSMesa32.a ] && [ -x /opt/llvm/bin/llvm-config ] &&
         grep -qx "Version: $osmesa_version" /opt/osmesa/lib/pkgconfig/osmesa.pc &&
         [ "$(/opt/llvm/bin/llvm-config --version)" = "$osmesa_llvm_version" ] &&
+        { [ -z "$commit" ] || [ "$(cat "$OSMESA_STAMP" 2> /dev/null)" = "$commit" ]; } &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, or built for a macOS newer than $macos_target: rebuilding them"
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: rebuilding them"
         sudo rm -rf /opt/osmesa /opt/llvm
     fi
     sudo mkdir -p /opt/osmesa /opt/llvm
@@ -417,6 +431,7 @@ step_osmesa() {
     mkdir -p "$OSMESA_SRC/build"
     (cd "$OSMESA_SRC/build" && env OSMESA_VERSION="$osmesa_version" LLVM_VERSION="$osmesa_llvm_version" LLVM_BUILD=1 \
         PYTHON="/opt/local/bin/python$pyver" MKJOBS="$JOBS" MACOSX_DEPLOYMENT_TARGET="$macos_target" ../osmesa-install.sh)
+    osmesa_commit > "$OSMESA_STAMP"
     osmesa_ok
 }
 
@@ -462,7 +477,7 @@ step_libs() {
     $PORT install cairo -x11
     $PORT install x264 x265
     $PORT install libvpx +highbitdepth
-    $PORT install libraw +gpl2
+    $PORT install libraw +gpl2 +gpl3
     $PORT uninstall ilmbase opencv4 field3d || true
     $PORT install -f openexr
     $PORT install minizip-ng pystring
@@ -828,6 +843,20 @@ step_update() {
         rm -f "$LOGDIR/ffmpeg-novmaf.pending"
         # libvmaf is no longer needed by anything
         $PORT -N uninstall libvmaf 2>/dev/null || true
+    fi
+    # LibRaw's GPL3 demosaic pack (AMaZE): step_libs installs "libraw +gpl2 +gpl3", but step_pins
+    # and "upgrade" keep the installed variants, so reinstall a libraw without +gpl3 (installing
+    # the other variant of the same version activates it in place of the old one). The marker
+    # makes an interrupted reinstall resumable.
+    if [ -f "$LOGDIR/libraw-gpl3.pending" ] || ! port -q installed libraw 2>/dev/null | grep '(active)' | grep -q '+gpl3'; then
+        echo "===== reinstalling libraw +gpl2 +gpl3"
+        touch "$LOGDIR/libraw-gpl3.pending"
+        $PORT install libraw +gpl2 +gpl3
+        if ! port -q installed libraw | grep '(active)' | grep -q '+gpl2+gpl3'; then
+            echo "Error: libraw +gpl2 +gpl3 is not active after its reinstall"
+            exit 1
+        fi
+        rm -f "$LOGDIR/libraw-gpl3.pending"
     fi
     # COMMERCIAL builds: LGPL FFmpeg, LibRaw and libheif (images made before these subports)
     for p in ffmpeg-lgpl libraw-lgpl libheif-lgpl; do

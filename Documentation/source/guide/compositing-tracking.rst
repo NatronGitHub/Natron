@@ -242,6 +242,11 @@ The transform is computed again at the end of every tracking run. With
 whenever a parameter that affects it changes; when it is off, press
 **Compute** after such changes.
 
+**Filter**, **Clamp**, **Black Outside** and **Downscale Filtering** (see
+:doc:`thenodes-common-properties`) set how the transform filters the image.
+They are shown in the Transform tab when **Motion Type** is not None, and are
+copied to the exported node.
+
 The Tracker can apply the transform to its own input, which is how you
 stabilize the tracked image. You can also export the transform to another
 node: in the **Export** section of the Transform tab, press **Export** to
@@ -269,6 +274,8 @@ sign):
 2. In the Transform tab, set **Motion Type** to **Match-Move** and
    **Transform Type** to **CornerPin**, and set the **Reference Frame** to the
    frame where the shape is drawn or the image is placed.
+   The Viewer shows the handles of the transform or of the CornerPin points
+   while the Transform tab of the Tracker's settings panel is the current one.
 3. Check **Disable CornerPin** (called **Disable Transform** when
    **Transform Type** is **Transform**), so that the Viewer shows the input
    unchanged while you edit the CornerPin points.

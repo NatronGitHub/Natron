@@ -163,7 +163,9 @@ public:
         , scriptName()
         , label()
         , cacheID()
+        , cacheIDReserved(false)
         , deactivatedState()
+        , removedFromInputsOutputs(false)
         , nodesDeactivatedWithGroup()
         , activatedMutex()
         , activated(true)
@@ -351,10 +353,16 @@ public:
     ///The cacheID is the first script name that was given to a node
     ///it is then used in the cache to identify images that belong to this node
     ///In order for the cache to be persistent, the cacheID is serialized with the node
-    ///and 2 nodes of a group cannot have the same cacheID. A node is never assigned the cacheID of a node
-    ///destroyed by this process either (see AppManager::retireCacheID()).
-    std::string cacheID;
+    ///and 2 live nodes of this process (in any group or project) cannot have the same cacheID. A node is never
+    ///assigned a retired cacheID either: that of a node destroyed by this process while its project was open
+    ///(see AppManager::reserveCacheID() and AppManager::releaseCacheID()).
+    std::string cacheID; // protected by nameMutex
+    bool cacheIDReserved; // cacheID was given by AppManager::reserveCacheID() and not released yet, protected by nameMutex
     DeactivatedState deactivatedState;
+    // deactivate() removed the node from the outputs of its inputs (always, except for a multi-instance node
+    // deactivated without hiding its GUI): it is not part of the graph until activate() (written by the main thread)
+    // atomic: isDeleted() reads it on any thread (the Python API, in expressions evaluated by renders)
+    std::atomic<bool> removedFromInputsOutputs;
     // For a group: the nodes in it that were active when deactivate() deactivated them with the
     // group, i.e. the nodes that activate() activates again. Main thread only.
     NodesWList nodesDeactivatedWithGroup;
@@ -489,6 +497,10 @@ public:
     bool useAlpha0ToConvertFromRGBToRGBA;
     mutable QMutex isBeingDestroyedMutex;
     bool isBeingDestroyed;
+    // Effect.destroyLater() was called: the main thread deletes the node later (see Node::markDestroyPending())
+    std::atomic<bool> destroyPending{false};
+    // The number of render callbacks of the node that run (Node::RenderCallbackScope)
+    std::atomic<int> renderCallbacksRunning{0};
     NodeRenderWatcherPtr renderWatcher;
     /*
        Used to block render emitions while modifying nodes links

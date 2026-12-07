@@ -15,8 +15,10 @@ press :kbd:`S` with the mouse over the Node Graph.
  :width: 600px
 
 The settings are on the **Settings**, **Views**, **Layers**, **LUT**, **Info**
-and **Python** tabs. This page covers the **Settings** tab. See
-:doc:`compositing-stereo` for the **Views** tab.
+and **Python** tabs. This page covers the **Settings**, **LUT**, **Info** and
+**Python** tabs. See :doc:`compositing-stereo` for the **Views** tab. The
+project file format (binary, text or Python) is not a project setting: it is
+chosen when the project is saved (see :doc:`compositing-projects-saving`).
 
 Natron fills in some settings from the first media you read, with a Read node
 or by dragging files onto the Node Graph:
@@ -27,6 +29,20 @@ or by dragging files onto the Node Graph:
 - the **Frame Range** is set to the range of the first sequence or video, and
   then grows to include the range of each new Read node, unless **Lock Range**
   is checked.
+
+Project Paths
+~~~~~~~~~~~~~
+
+**Project Paths** lists named folders that file paths can use between
+brackets, for example ``[Project]/plates/shot010.####.exr``. Natron sets
+``[Project]`` to the folder of the project file when the project is saved or
+opened, and ``[OCIO]`` to the folder of the OpenColorIO configuration. Click
+**Add...** to add your own path, and **Edit...** to change where it points;
+a path can use another one, for example ``[Shots]`` set to
+``[Project]/shots``. A relative file path is relative to ``[Project]``. With
+these paths, a project and its files can be moved to another folder or another
+computer without breaking the file paths: see
+:doc:`getstarted-environment-fileselect`.
 
 Project Format
 ~~~~~~~~~~~~~~
@@ -45,6 +61,17 @@ If the format you need is not in the menu:
 3. Type a **Name** for the format.
 4. Click **OK**. The new format is selected, and is added to the
    **Project Format** menu.
+
+In the screenshot above, taken with an older version of Natron, this menu is
+labelled **Output Format**.
+
+Auto Previews
+~~~~~~~~~~~~~
+
+When **Auto Previews** is checked, the preview images of the nodes in the Node
+Graph are refreshed automatically when the graph changes. Uncheck it to make
+Natron faster on heavy projects. Its default for new projects is set in
+**Edit > Preferences > Project Setup**.
 
 Frame Range and Frame Rate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -70,3 +97,32 @@ with OpenGL:
 
 If **OpenGL Rendering** is disabled in **Preferences > GPU Rendering**, GPU
 rendering is never used, whatever this setting.
+
+LUT
+~~~
+
+Most nodes process 32-bit floating-point images. When an image is converted to
+another bit depth inside the graph, for example for a node that can only
+process 8-bit or 16-bit images, these LUTs give the colorspace of each bit
+depth: the **8-Bit LUT** for 8-bit images (sRGB by default), the **16-Bit
+LUT** for 16-bit images (Rec.709 by default), and the **32-Bit Floating Point
+LUT** for floating-point images (Linear by default). These LUTs are not the
+color management of the project, which is done by the Read, Write and OCIO
+nodes (see :doc:`compositing-color-management`). Since Natron 2.6, the
+**BT1886** choice really uses BT.1886 (it used to behave as **Linear**), so a
+project that uses it may render differently.
+
+Info
+~~~~
+
+The **Info** tab shows the project name and path, the version of Natron that
+last saved the project (**Saved With**), the original and last authors, and
+the creation and last save dates. Use **Comments** for notes about the
+project, such as its authors or its license.
+
+Python
+~~~~~~
+
+The **Python** tab sets the Python functions that Natron calls after the
+project is loaded, before it is saved, and at other moments. See
+:ref:`callbacks` in the Developers Guide.

@@ -42,6 +42,10 @@ Renders that wrote nothing, or not every frame, with exit status 0 or never fini
   finished. Now: "Wrong signature" in the output, no frame, exit status 1.
 - The same with the "After frame render" callback: exit status 1. The render is aborted after the
   first frame, so WriteGood writes 1 to 3 frames, depending on the render threads.
+- The same with the "Before render" callback: the render went on, and the error was only written to
+  the Script Editor (#2094). Now: "Wrong signature" in the output, no frame, exit status 1.
+- A "Before render" callback that raises: the render was started anyway, after its failure was
+  reported. Now: the exception in the output, no frame, exit status 1 (#2094).
 - -w WriteGood 3-1 (first frame after the last frame): the render never finished. Now: exit status 1.
 - WriteGood with the frames 3 to 1 in its own frame range: nothing written, exit status 0. Now: 1.
 - -w WriteGood -w WriteOff, WriteOff being disabled: WriteOff was skipped, exit status 0. Now: 1.
@@ -62,7 +66,7 @@ import tempfile
 import natronrunner
 
 SKIP_CASE = 78
-TIMEOUT = 90  # seconds for one run; 15 runs (plus 10 s to kill each) stay below the ctest timeout (1600)
+TIMEOUT = 90  # seconds for one run; 17 runs (plus 10 s to kill each) stay below the ctest timeout (1800)
 ERROR_TEXT = "Error while rendering"
 # printed when the sequence render of a writer cannot begin (a movie writer that cannot open its file)
 BEGIN_ERROR_TEXT = "could not start the render of the sequence"
@@ -77,15 +81,22 @@ OUT = os.environ["NATRON_FAILURE_TEST_DIR"]
 WRITERS = os.environ["NATRON_FAILURE_TEST_WRITERS"].split(",")
 FILES = {"WriteGood": "frames/out_###.png", "WriteBad": "blocked/out_###.png", "WriteBadMovie": "blocked/out.mov",
          "WriteOff": "frames/off_###.png", "WriteNoInput": "frames/out_###.png"}
-CALLBACK = os.environ.get("NATRON_FAILURE_TEST_CALLBACK", "")  # beforeFrameRender or afterFrameRender
+CALLBACK = os.environ.get("NATRON_FAILURE_TEST_CALLBACK", "")  # beforeRender, beforeFrameRender or afterFrameRender
+# the function of the callback: wrong_signature (default) or raising (a beforeRender callback that raises)
+CALLBACK_FUNCTION = os.environ.get("NATRON_FAILURE_TEST_CALLBACK_FUNCTION", "wrong_signature")
 
 
 def wrong_signature(frame):
     pass
 
 
+def raising(thisNode, app):
+    raise RuntimeError("beforeRender raised on purpose")
+
+
 # the callbacks are looked up in the main module
 __main__.wrong_signature = wrong_signature
+__main__.raising = raising
 
 ids = natron.getPluginIDs()
 if not any(i.startswith("fr.inria.openfx.ReadPNG") for i in ids) or not any(i.startswith("fr.inria.openfx.WritePNG") for i in ids):
@@ -111,7 +122,7 @@ else:
         if name == "WriteOff":
             write.getParam("disableNode").set(True)
         if CALLBACK:
-            write.getParam(CALLBACK).set("wrong_signature")
+            write.getParam(CALLBACK).set(CALLBACK_FUNCTION)
         if os.environ.get("NATRON_FAILURE_TEST_QUIT") or os.environ.get("NATRON_FAILURE_TEST_RENDER"):
             app.render(write, 1, 3)
     if os.environ.get("NATRON_FAILURE_TEST_QUIT"):
@@ -133,8 +144,9 @@ def render_case(renderer, tmp, case, writers, renderer_args=(), quit_after=False
             natron.quit(0).
         **variables: More environment variables for the script: NATRON_FAILURE_TEST_RENDER (it renders
             the writers with app.render()), NATRON_FAILURE_TEST_CALLBACK (the name of the callback
-            parameter that gets a function with the wrong signature), NATRON_FAILURE_TEST_REVERSED (the
-            frame range of the writers is 3 to 1).
+            parameter that gets a function with the wrong signature), NATRON_FAILURE_TEST_CALLBACK_FUNCTION
+            (raising: that function raises instead), NATRON_FAILURE_TEST_REVERSED (the frame range of the
+            writers is 3 to 1).
 
     Returns:
         A tuple (status, output, frames): the exit status (None after a timeout), the text printed
@@ -154,7 +166,7 @@ def render_case(renderer, tmp, case, writers, renderer_args=(), quit_after=False
                                   NATRON_FAILURE_TEST_WRITERS=",".join(writers),
                                   NATRON_NO_FP_TRAPS=os.environ.get("NATRON_NO_FP_TRAPS"))
     for name in ("NATRON_FAILURE_TEST_QUIT", "NATRON_FAILURE_TEST_RENDER", "NATRON_FAILURE_TEST_CALLBACK",
-                 "NATRON_FAILURE_TEST_REVERSED"):
+                 "NATRON_FAILURE_TEST_CALLBACK_FUNCTION", "NATRON_FAILURE_TEST_REVERSED"):
         env.pop(name, None)
     if quit_after:
         env["NATRON_FAILURE_TEST_QUIT"] = "1"
@@ -230,6 +242,14 @@ def main():
         ok &= check("an afterFrameRender callback with the wrong signature",
                     render_case(renderer, tmp, "after", ["WriteGood"], NATRON_FAILURE_TEST_CALLBACK="afterFrameRender"),
                     1, range(1, 4), False, "Wrong signature of onFrameRendered callback")
+        ok &= check("a beforeRender callback with the wrong signature",
+                    render_case(renderer, tmp, "before_render", ["WriteGood"], NATRON_FAILURE_TEST_CALLBACK="beforeRender"),
+                    1, 0, False, "Wrong signature of beforeRender callback")
+        ok &= check("a beforeRender callback that raises",
+                    render_case(renderer, tmp, "before_render_raises", ["WriteGood"],
+                                NATRON_FAILURE_TEST_CALLBACK="beforeRender",
+                                NATRON_FAILURE_TEST_CALLBACK_FUNCTION="raising"),
+                    1, 0, False, "beforeRender raised on purpose")
         ok &= check("-w WriteGood 3-1",
                     render_case(renderer, tmp, "reversed_cl", ["WriteGood"], ["-w", "WriteGood", "3-1"]),
                     1, 0, False, RANGE_ERROR_TEXT)

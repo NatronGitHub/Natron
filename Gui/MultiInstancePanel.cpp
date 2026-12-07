@@ -1989,8 +1989,7 @@ TrackerPanelV1::onButtonTriggered(KnobButton* button)
 
     EffectInstancePtr effect = getMainInstance()->getEffectInstance();
     assert(effect);
-    std::list<ViewerInstance*> viewers;
-    effect->getNode()->hasViewersConnected(&viewers);
+    std::list<ViewerInstance*> viewers = effect->getNode()->getConnectedViewers();
     ViewerInstance* viewer = 0;
     if ( !viewers.empty() ) {
         viewer = viewers.front();

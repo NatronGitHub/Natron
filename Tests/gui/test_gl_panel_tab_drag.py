@@ -23,7 +23,7 @@ import os
 import tempfile
 
 import NatronGuiTest
-from natrontest import *
+from natronpanes import *
 
 QtCore, QtGui, QtWidgets = qt_modules()
 
@@ -47,51 +47,19 @@ def opengl_widget_class():
 # returns the existing wrapper)
 QOpenGLWidget = opengl_widget_class()
 
-CURVE_EDITOR = "Curve Editor"  # the tab labels
-DOPE_SHEET = "Dope Sheet"
 VIEWER = "Viewer1"
-TAB_BAR_NAME = "dragTabBar"  # given by this test to the tab bar of the dragged tab
 LABEL_RGB = (255, 0, 255)  # the scale colour set by this test (labels, and the Dope Sheet's grid): no other magenta
 VIEWER_TEXT_RGB = (200, 200, 200)  # the colour of the viewer's text (ViewerGL::Implementation::textRenderingColor)
 
 # for each tab: the class of its OpenGL view
 GL_CLASSES = {
-    CURVE_EDITOR: "Natron::CurveWidget",
-    DOPE_SHEET: "Natron::DopeSheetView",
+    CURVE_EDITOR_LABEL: "Natron::CurveWidget",
+    DOPE_SHEET_LABEL: "Natron::DopeSheetView",
     VIEWER: "Natron::ViewerGL",
 }
 
 
-def main_window():
-    wins = [w for w in QtWidgets.QApplication.topLevelWidgets() if w.metaObject().className() == "Natron::Gui"]
-    check(len(wins) == 1, "found %d main windows" % len(wins))
-    return wins[0]
-
-
-def pane_widgets():
-    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::TabWidget"]
-
-
-def pane_widget(name):
-    panes = [w for w in pane_widgets() if w.objectName() == name]
-    check(len(panes) == 1, "found %d panes named %s" % (len(panes), name))
-    return panes[0]
-
-
-def pane_of(label):
-    """The script name of the pane (GuiApp.getTabWidget()) that has the tab label, and the index of the tab."""
-    found = []
-    for name in sorted(w.objectName() for w in pane_widgets()):
-        p = app.getTabWidget(name)
-        if p is not None:
-            labels = [p.getTabLabel(j) for j in range(p.count())]
-            if label in labels:
-                found.append((name, labels.index(label)))
-    check(len(found) == 1, "the %s tab is in %d panes: %r" % (label, len(found), found))
-    return found[0]
-
-
-def show_tab(label):
+def show_tab_label(label):
     """Makes the tab label the current tab of its pane."""
     name, index = pane_of(label)
     app.getTabWidget(name).setCurrentIndex(index)
@@ -111,45 +79,6 @@ def gl_view(label):
         gls = [w for w in gls if w.objectName() == VIEWER]
     check(len(gls) == 1, "found %d %s widgets" % (len(gls), gl_class))
     return gls[0]
-
-
-def tab_bar(label):
-    """The visible tab bar that has the tab label, and the index of that tab; names the tab bar TAB_BAR_NAME.
-
-    Tab bars have no name of their own: the previous one loses the name, so that NatronGuiTest finds
-    the right one.
-    """
-    found = []
-    for w in QtWidgets.QApplication.allWidgets():
-        if w.inherits("QTabBar") and w.isVisible():
-            if w.objectName() == TAB_BAR_NAME:
-                w.setObjectName("")
-            labels = [w.tabText(i) for i in range(w.count())]
-            if label in labels:
-                found.append((w, labels.index(label)))
-    check(len(found) == 1, "found %d visible tab bars with the %s tab" % (len(found), label))
-    bar, index = found[0]
-    bar.setObjectName(TAB_BAR_NAME)
-    return bar, index
-
-
-def drag_tab_to(label, global_pos, steps=20):
-    """Drags the tab label to the global position global_pos (a QPoint), as the user does."""
-    bar, index = tab_bar(label)
-    start = bar.tabRect(index).center()
-    end = bar.mapFromGlobal(global_pos)
-    print("dragging the %s tab from %r to global %r" % (label, (start.x(), start.y()), (global_pos.x(), global_pos.y())))
-    NatronGuiTest.penEvent(TAB_BAR_NAME, "move", start.x(), start.y(), "none")
-    NatronGuiTest.penEvent(TAB_BAR_NAME, "press", start.x(), start.y())
-    # still on the tab, but further than QApplication::startDragDistance(): the tab drag starts
-    # (TabBar::mouseMoveEvent() drags the tab under that move)
-    x0 = start.x() + QtWidgets.QApplication.startDragDistance() + 2
-    NatronGuiTest.penEvent(TAB_BAR_NAME, "move", x0, start.y())
-    for i in range(1, steps + 1):
-        NatronGuiTest.penEvent(TAB_BAR_NAME, "move", x0 + (end.x() - x0) * i / steps,
-                               start.y() + (end.y() - start.y()) * i / steps)
-    NatronGuiTest.penEvent(TAB_BAR_NAME, "release", end.x(), end.y())
-    wait_idle()
 
 
 def framebuffer(gl, what):
@@ -302,27 +231,9 @@ def check_view_drawn(label, what):
     check_text(label, what, rows, scale, lambda p: p == VIEWER_TEXT_RGB, 0)
 
 
-def floating_windows():
-    return [w for w in QtWidgets.QApplication.topLevelWidgets()
-            if w.metaObject().className() == "Natron::FloatingWidget" and w.isVisible()]
-
-
-def free_point(screen, main):
-    """A point of the screen, right of the main window, over no widget of Natron (where a drop floats the tab)."""
-    frame = main.frameGeometry()
-    for x in range(frame.right() + 20, screen.right() - 20, 40):
-        for y in range(screen.top() + 20, screen.bottom() - 100, 80):
-            p = QtCore.QPoint(x, y)
-            if QtWidgets.QApplication.widgetAt(p) is None:
-                return p
-    return None
-
-
 def float_and_dock(label, main, home):
     """Drags the tab label out of the main window main (a floating window), then into the pane named home."""
-    drop_pos = free_point(QtGui.QGuiApplication.primaryScreen().geometry(), main)
-    check(drop_pos is not None, "no free point right of the main window, where the %s could float" % label)
-    drag_tab_to(label, drop_pos)
+    drag_tab_to(label, free_point(main))
     floating = gl_view(label).window()
     check(floating is not main, "the %s tab dropped outside the main window did not float" % label)
     check(floating.metaObject().className() == "Natron::FloatingWidget",
@@ -353,39 +264,37 @@ viewer_node(app).connectInput(0, gen)
 wait_idle()
 
 main = main_window()
-workshop = pane_of(CURVE_EDITOR)[0]  # pane3 in the default layout, with the Node Graph and the Dope Sheet
+workshop = pane_of(CURVE_EDITOR_LABEL)[0]  # pane3 in the default layout, with the Node Graph and the Dope Sheet
 viewer_pane = pane_of(VIEWER)[0]
-check(workshop != viewer_pane, "the %s tab is in the viewer's pane" % CURVE_EDITOR)
-check(pane_of(DOPE_SHEET)[0] == workshop, "the %s tab is not in the pane of the %s" % (DOPE_SHEET, CURVE_EDITOR))
+check(workshop != viewer_pane, "the %s tab is in the viewer's pane" % CURVE_EDITOR_LABEL)
+check(pane_of(DOPE_SHEET_LABEL)[0] == workshop, "the %s tab is not in the pane of the %s" % (DOPE_SHEET_LABEL, CURVE_EDITOR_LABEL))
 
-# room right of the main window, so that the floating windows open on the screen
-screen = QtGui.QGuiApplication.primaryScreen().geometry()
-print("screen %r, main window %r" % (screen.getRect(), main.frameGeometry().getRect()))
-main.setGeometry(screen.x(), screen.y(), screen.width() // 2, screen.height())
-wait_idle()
-print("main window resized to %r" % (main.frameGeometry().getRect(),))
-check(free_point(screen, main) is not None, "no free point right of the main window on the screen")
+# room right of the main window, so that the floating windows open on the screen (free_point() gives the main
+# window the left half of the screen)
+free_point(main)
+print("screen %r, main window %r" % (QtGui.QGuiApplication.primaryScreen().geometry().getRect(),
+                                     main.frameGeometry().getRect()))
 
 # docked, before any drag: the checks pass when the views are drawn right
-for label in (CURVE_EDITOR, DOPE_SHEET, VIEWER):
-    show_tab(label)
+for label in (CURVE_EDITOR_LABEL, DOPE_SHEET_LABEL, VIEWER):
+    show_tab_label(label)
     check_view_drawn(label, "the start")
 
 # 1. the Curve Editor into another pane: the middle of the viewer's pane (the tab is added to it, or to a
 #    new pane next to it if the drop is near the pane's border)
 pane = pane_widget(viewer_pane)
-drag_tab_to(CURVE_EDITOR, pane.mapToGlobal(pane.rect().center()))
-check(pane_of(CURVE_EDITOR)[0] != workshop, "the %s tab is still in %s" % (CURVE_EDITOR, workshop))
-check(gl_view(CURVE_EDITOR).window() is main, "the %s left the main window" % CURVE_EDITOR)
-check_view_drawn(CURVE_EDITOR, "the drag to the viewer's pane")
+drag_tab_to(CURVE_EDITOR_LABEL, pane.mapToGlobal(pane.rect().center()))
+check(pane_of(CURVE_EDITOR_LABEL)[0] != workshop, "the %s tab is still in %s" % (CURVE_EDITOR_LABEL, workshop))
+check(gl_view(CURVE_EDITOR_LABEL).window() is main, "the %s left the main window" % CURVE_EDITOR_LABEL)
+check_view_drawn(CURVE_EDITOR_LABEL, "the drag to the viewer's pane")
 
 # 2. each panel out of the main window, and back into the Node Graph's pane; the viewer last, because
 #    it leaves its pane empty
-for label in (CURVE_EDITOR, DOPE_SHEET, VIEWER):
+for label in (CURVE_EDITOR_LABEL, DOPE_SHEET_LABEL, VIEWER):
     float_and_dock(label, main, workshop)
 
 # Natron is still alive and responsive
 app.getViewer(VIEWER).renderCurrentFrame(True)
 wait_idle()
 check(app.getNode(gen.getScriptName()) is not None, "the project lost its node")
-print("the %s, %s and %s tabs were floated and docked again without a crash" % (CURVE_EDITOR, DOPE_SHEET, VIEWER))
+print("the %s, %s and %s tabs were floated and docked again without a crash" % (CURVE_EDITOR_LABEL, DOPE_SHEET_LABEL, VIEWER))

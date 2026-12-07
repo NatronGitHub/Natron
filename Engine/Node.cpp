@@ -86,7 +86,6 @@
 #include "Engine/OneViewNode.h"
 #include "Engine/OpenGLViewerI.h"
 #include "Engine/Plugin.h"
-#include "Engine/ProjectSerialization.h"
 #include "Engine/PrecompNode.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
@@ -233,7 +232,7 @@ Node::createRotoContextConditionnally()
         // RotoDrawableItem::createNodes()): without them, no shape can be created. Fail here, as the Tracker
         // node does without its internal nodes, so that createNode() returns null (#1828). After the context
         // is created: the destruction of a Roto or RotoPaint node needs it.
-        const char* const requiredIDs[] = { PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE };
+        const char* const requiredIDs[] = { PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_CONSTANT };
         for (const char* id : requiredIDs) {
             try {
                 Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(id), -1, -1, false);
@@ -1148,7 +1147,9 @@ Node::computeHashAfterInputChange()
 
 void
 Node::loadKnobs(const NodeSerialization & serialization,
-                bool updateKnobGui)
+                bool updateKnobGui,
+                const NodePtr& loadedEmbeddedNode,
+                bool overScriptValues)
 {
     ///Only called from the main thread
     assert( QThread::currentThread() == qApp->thread() );
@@ -1163,10 +1164,44 @@ Node::loadKnobs(const NodeSerialization & serialization,
         _imp->createdComponents = serialization.getUserCreatedComponents();
     }
 
+    // The knobs of the decoder (encoder) of a Read (Write) node are knobs of the node too
+    // (OfxImageEffectInstance::newParam()). The decoder loaded them before its create instance action, where the
+    // plug-in may change their values and their hidden and enabled states, which OpenFX allows (e.g. to update a value
+    // saved by an older version, or to hide a parameter for the file): loading them again would undo these changes,
+    // and the plug-in would not know (#2407, #2408).
+    std::unordered_set<const KnobI*> loadedKnobs;
+    if (loadedEmbeddedNode) {
+        for (const KnobIPtr& knob : loadedEmbeddedNode->getKnobs()) {
+            loadedKnobs.insert( knob.get() );
+        }
+    }
     const std::vector<KnobIPtr> & nodeKnobs = getKnobs();
     ///for all knobs of the node
     for (U32 j = 0; j < nodeKnobs.size(); ++j) {
-        loadKnob(nodeKnobs[j], serialization, updateKnobGui);
+        const KnobIPtr& knob = nodeKnobs[j];
+        if ( loadedKnobs.count( knob.get() ) ) {
+            continue;
+        }
+        // The knobs that NodeSerialization saves (the user knobs are restored by restoreUserKnobs())
+        const bool savable = overScriptValues && !knob->isUserKnob() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
+                             !dynamic_cast<KnobPage*>( knob.get() );
+        if ( savable && !knob->getAliasMaster() ) {
+            // the saved expressions and links are restored once all the nodes exist (storeKnobsLinks())
+            for (int d = 0; d < knob->getDimension(); ++d) {
+                if ( knob->isSlave(d) ) {
+                    knob->unSlave(d, false);
+                }
+                if ( !knob->getExpression(d).empty() ) {
+                    knob->clearExpression(d, true);
+                }
+            }
+        }
+        if ( !loadKnob(knob, serialization, updateKnobGui) && savable && knob->getIsPersistent() ) {
+            // not saved: it had its default value, with no expression and no link (NodeSerialization)
+            for (int d = 0; d < knob->getDimension(); ++d) {
+                knob->resetToDefaultValue(d);
+            }
+        }
     }
     ///now restore the roto context if the node has a roto context
     if (serialization.hasRotoContext() && _imp->rotoContext) {
@@ -1223,36 +1258,23 @@ Node::restoreSublabel()
     }
 }
 
-void
+bool
 Node::loadKnob(const KnobIPtr & knob,
                const NodeSerialization & serialization,
                bool /*updateKnobGui*/)
 {
+    return loadKnob( knob, serialization.getKnobsValues(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion() );
+}
 
-    const NodeSerialization::KnobValues& knobsValues = serialization.getKnobsValues();
+bool
+Node::loadKnob(const KnobIPtr & knob,
+               const std::list<KnobSerializationPtr>& knobsValues,
+               int pluginMajorVersion,
+               int pluginMinorVersion)
+{
 
     ///try to find a serialized value for this knob
     const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
-
-    std::string pluginID = getPluginID();
-
-    {
-        // Use the plug-in ID of the encoder/decoder for reader and writer
-        ReadNode* isReadNode = dynamic_cast<ReadNode*>( getEffectInstance().get() );
-        WriteNode* isWriteNode = dynamic_cast<WriteNode*>( getEffectInstance().get() );
-        if (isReadNode) {
-            NodePtr p = isReadNode->getEmbeddedReader();
-            if (p) {
-                pluginID = p->getPluginID();
-            }
-        } else if (isWriteNode) {
-            NodePtr p = isWriteNode->getEmbeddedWriter();
-            if (p) {
-                pluginID = p->getPluginID();
-            }
-        }
-    }
-
 
     KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
     if (isChoice) {
@@ -1279,6 +1301,7 @@ Node::loadKnob(const KnobIPtr & knob,
         }
     }
 
+    bool loaded = false;
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
 
         std::string serializedName = (*it)->getName();
@@ -1302,8 +1325,13 @@ Node::loadKnob(const KnobIPtr & knob,
         //if ( knob->getIsPersistent() ) {
         KnobIPtr serializedKnob = (*it)->getKnob();
 
+        // A view param (an OpenFX view chooser or view pair) saved as an Int param of the same name, its fallback
+        // on hosts without view params (e.g. Natron 2.5): the saved value is the view index
+        const bool intIntoViewParam = isChoice && (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationIndex) &&
+                                      dynamic_cast<KnobInt*>( serializedKnob.get() ) && ( serializedKnob->getDimension() == knob->getDimension() );
+
         // A knob might change its type between versions, do not load it
-        if ( knob->typeName() != serializedKnob->typeName() ) {
+        if ( ( knob->typeName() != serializedKnob->typeName() ) && !intIntoViewParam ) {
             continue;
         }
 
@@ -1319,7 +1347,9 @@ Node::loadKnob(const KnobIPtr & knob,
             knob->cloneDefaultValues( serializedKnob.get() );
         }
 
-        if (isChoice) {
+        if (intIntoViewParam) {
+            isChoice->restoreIndices( serializedKnob.get() );
+        } else if (isChoice) {
             const TypeExtraData* extraData = (*it)->getExtraData();
             const ChoiceExtraData* choiceData = dynamic_cast<const ChoiceExtraData*>(extraData);
             assert(choiceData);
@@ -1332,10 +1362,10 @@ Node::loadKnob(const KnobIPtr & knob,
                     int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     if (id < 0) {
                         // no luck, try the filters
-                        filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
+                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
-                    isChoice->choiceRestoration(choiceSerialized, optionID, id);
+                    isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
                     //if (id >= 0) {
                     //    choiceData->_choiceString = isChoice->getEntry(id).id;
                     //}
@@ -1359,13 +1389,10 @@ Node::loadKnob(const KnobIPtr & knob,
             } else {
                 knob->cloneAndUpdateGui( serializedKnob.get() );
             }
-            knob->setSecret( serializedKnob->getIsSecret() );
-            if ( knob->getDimension() == serializedKnob->getDimension() ) {
-                for (int i = 0; i < knob->getDimension(); ++i) {
-                    knob->setEnabled( i, serializedKnob->isEnabled(i) );
-                }
-            }
+            knob->restoreSecretAndEnabled(*serializedKnob);
         }
+        // after choiceRestoration() too, which also clones the curves
+        knob->dropKeyFramesIfNotAnimating();
 
         if (keepSecret) {
             knob->setSecret(wasSecret);
@@ -1376,10 +1403,25 @@ Node::loadKnob(const KnobIPtr & knob,
         }
 
         //}
+        loaded = true;
         break;
 
     }
 
+    // A Choice that replaced a Boolean, saved by an older version (filterKnobChoiceReplacedBooleanCompat())
+    const char* replacedBoolean = (isChoice && !loaded) ? filterKnobChoiceReplacedBooleanCompat( knob->getName() ) : nullptr;
+    if (replacedBoolean) {
+        for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
+            KnobIPtr serializedKnob = (*it)->getKnob();
+            if ( ( (*it)->getName() == replacedBoolean ) && serializedKnob && ( serializedKnob->typeName() == KnobBool::typeNameStatic() ) ) {
+                loadChoiceFromReplacedBoolean(*isChoice, *serializedKnob);
+                loaded = true;
+                break;
+            }
+        }
+    }
+
+    return loaded;
 } // Node::loadKnob
 
 
@@ -1675,6 +1717,95 @@ Node::isActivated() const
     QMutexLocker l(&_imp->activatedMutex);
 
     return _imp->activated;
+}
+
+bool
+Node::isDeleted() const
+{
+    return _imp->isPartOfProject && _imp->removedFromInputsOutputs && !isActivated();
+}
+
+namespace {
+// see Node::DeletedNodeChangesAllowed_RAII
+thread_local int tDeletedNodeChangesAllowed = 0;
+}
+
+Node::DeletedNodeChangesAllowed_RAII::DeletedNodeChangesAllowed_RAII()
+{
+    ++tDeletedNodeChangesAllowed;
+}
+
+Node::DeletedNodeChangesAllowed_RAII::~DeletedNodeChangesAllowed_RAII()
+{
+    --tDeletedNodeChangesAllowed;
+}
+
+namespace {
+// see Node::CallbackUsesNode_RAII
+thread_local const Node* tNodeOfRunningCallback = nullptr;
+}
+
+Node::CallbackUsesNode_RAII::CallbackUsesNode_RAII(const Node* node)
+    : _previousNode(tNodeOfRunningCallback)
+    , _previousAllowed(tDeletedNodeChangesAllowed)
+{
+    tNodeOfRunningCallback = node;
+    tDeletedNodeChangesAllowed = 0; // user Python: the refusals apply
+}
+
+Node::CallbackUsesNode_RAII::~CallbackUsesNode_RAII()
+{
+    tNodeOfRunningCallback = _previousNode;
+    tDeletedNodeChangesAllowed = _previousAllowed;
+}
+
+bool
+Node::isNodeOfRunningCallback(const Node* node)
+{
+    if (!node || !tNodeOfRunningCallback) {
+        return false;
+    }
+    // The Group that contains n, or null
+    const auto groupNodeOf = [](const Node* n) {
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( n->getGroup() );
+
+        return group ? group->getNode() : NodePtr();
+    };
+    // What is being removed: the callback's node, or the outermost deleted Group that contains it. A Group's
+    // deactivate() deactivates its nodes one by one, whose callbacks read the Group and the other nodes in it (e.g.
+    // the beforeNodeRemoval callback of a PyPlug), and then runs the Group's own callback, which reads its nodes.
+    const Node* removed = tNodeOfRunningCallback;
+    for (NodePtr groupNode = groupNodeOf(removed); groupNode && groupNode->isDeleted(); groupNode = groupNodeOf( groupNode.get() )) {
+        removed = groupNode.get();
+    }
+    // node is removed or inside it, at any depth
+    for (const Node* n = node; n; ) {
+        if (n == removed) {
+            return true;
+        }
+        NodePtr groupNode = groupNodeOf(n);
+        n = groupNode.get();
+    }
+
+    return false;
+}
+
+bool
+Node::refuseChangeIfDeleted(const Node* input) const
+{
+    if (tDeletedNodeChangesAllowed > 0) {
+        return false;
+    }
+    const Node* deleted = isDeleted() ? this : ( ( input && input->isDeleted() ) ? input : 0 );
+    if (!deleted) {
+        return false;
+    }
+    const QString message = tr("Node %1 was deleted: the change of %2 is refused.")
+                            .arg( QString::fromUtf8( deleted->getScriptName_mt_safe().c_str() ) )
+                            .arg( QString::fromUtf8( getScriptName_mt_safe().c_str() ) );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+
+    return true;
 }
 
 std::string
@@ -2712,6 +2843,10 @@ Node::handleFormatKnob(KnobI* knob)
     par->blockValueChanges();
     par->setValue( f.getPixelAspectRatio() );
     par->unblockValueChanges();
+    // a blocked change doesn't update whether the values differ from the defaults, which tells whether a project
+    // saves them: the size set from the format was not saved, in an .ntp nor in a Python project (#2017)
+    size->computeHasModifications();
+    par->computeHasModifications();
 
     _imp->effect->endChanges();
 
@@ -2829,8 +2964,8 @@ Node::getEffectInstance() const
 }
 
 /**
- * @brief Appends to found the effects downstream of root (root included) that are a T for which isFound() is true, in
- * the order of the former recursion
+ * @brief Returns the effects downstream of root (root included) that are a T for which isFound() is true, in the order
+ * of the former recursion
  *     void visit(n) {
  *         if (n is marked) return;
  *         mark n;
@@ -2839,38 +2974,40 @@ Node::getEffectInstance() const
  * without its stack frame per node, which overflowed the stack on every connection in a deep chain (#1950)
  **/
 template <typename T, typename IsFound>
-static void
+static std::list<T*>
 findEffectsDownstream(const Node* root,
-                      std::list<T*>* found,
                       IsFound isFound)
 {
+    std::list<T*> found;
     std::unordered_set<const Node*> visited;
 
-    visitNodesDepthFirst( root, visited, [found, &isFound](const Node* node) {
+    visitNodesDepthFirst( root, visited, [&found, &isFound](const Node* node) {
         NodesList outputs;
         T* effect = dynamic_cast<T*>( node->getEffectInstance().get() );
         if ( effect && isFound(effect) ) {
-            found->push_back(effect);
+            found.push_back(effect);
         } else {
             node->getOutputsWithGroupRedirection(outputs);
         }
 
         return outputs;
     } );
+
+    return found;
 }
 
-void
-Node::hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const
+std::list<OutputEffectInstance*>
+Node::getConnectedOutputNodes() const
 {
-    findEffectsDownstream( this, writers, [](const OutputEffectInstance* writer) {
+    return findEffectsDownstream<OutputEffectInstance>( this, [](const OutputEffectInstance* writer) {
         return writer->isOutput() && !dynamic_cast<const GroupOutput*>(writer);
     } );
 }
 
-void
-Node::hasViewersConnected(std::list<ViewerInstance* >* viewers) const
+std::list<ViewerInstance*>
+Node::getConnectedViewers() const
 {
-    findEffectsDownstream( this, viewers, [](const ViewerInstance*) {
+    return findEffectsDownstream<ViewerInstance>( this, [](const ViewerInstance*) {
         return true;
     } );
 }
@@ -2934,6 +3071,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
     if ( !_imp->effect || !isActivated() ) {
         return;
     }
+    // the nodes connected to this one may be deleted already (a selection deleted at once)
+    const DeletedNodeChangesAllowed_RAII deleting;
     //first tell the gui to clear any persistent message linked to this node
     clearPersistentMessage(false);
 
@@ -2973,6 +3112,10 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 if (!holder) {
                     continue;
                 }
+                // The parent Group's knobs (e.g. a user parameter that is an alias of a knob of this node) keep their
+                // links: undoing the deletion (activate()) gives a working Group back, and the Group's nodes are also
+                // deactivated while it is cleared (project reset, quit), when its knobs can't be unlinked. A project
+                // load that deletes the node for good unlinks them itself (ProjectPrivate::restoreFromSerialization()).
                 if ( ( holder == _imp->effect.get() ) || (holder == isParentGroup) ) {
                     continue;
                 }
@@ -3007,6 +3150,11 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                         ss << tr("in expression.").toStdString();
                         listener->setExpressionInvalid( dim, false, ss.str() );
                     }
+                }
+                // an alias of the knob: unlinked above, with its values, and no longer an alias (which saving would
+                // write, with the name of this node)
+                if (listener->getAliasMaster() == knobs[i]) {
+                    listener->setKnobAsAliasOfThis(knobs[i], false);
                 }
                 isEffect->endChanges(true);
             }
@@ -3067,6 +3215,7 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
                 input->disconnectOutput(false, this);
             }
         }
+        _imp->removedFromInputsOutputs = true;
     }
 
 
@@ -3147,6 +3296,9 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
         QMutexLocker l(&_imp->activatedMutex);
         _imp->activated = false;
     }
+    if (parentCol) {
+        parentCol->onNodeNameFreed(); // its name may be given to a new node
+    }
 
 
     ///If the node is a group, deactivate all nodes within the group. The nodes already deactivated
@@ -3173,6 +3325,8 @@ Node::deactivate(const std::list<NodePtr> & outputsToDisconnect,
 
     AppInstancePtr app = getApp();
     if ( app && !app->getProject()->isProjectClosing() ) {
+        // the callback reads its node, which is out of the graph by now; it can't change it (refusals)
+        const CallbackUsesNode_RAII callbackUsesNode(this);
         _imp->runOnNodeDeleteCB();
     }
 
@@ -3198,6 +3352,8 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     if ( !_imp->effect || isActivated() ) {
         return;
     }
+    // undo restores the inputs and outputs of the node, and of the nodes connected to it, which may be deleted too
+    const DeletedNodeChangesAllowed_RAII restoring;
 
     // Create the plug-in instance of a single-instance OFX plug-in again (see deactivate()), before
     // the inputs and outputs are restored.
@@ -3209,11 +3365,33 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
     ///No need to lock, guiInputs is only written to by the main-thread
     NodePtr thisShared = shared_from_this();
 
-    ///for all inputs, reconnect their output to this node
-    for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
-        NodePtr input = _imp->inputs[i].lock();
-        if (input) {
-            input->connectOutput(false, thisShared);
+    // For all inputs, reconnect their output to this node, if deactivate() disconnected it. An input that would make
+    // a cycle is dropped: while this node was out of the graph, the cycle check of the connections ignored it
+    // (isUpstreamOf()), so that a node downstream of it may have been connected upstream of it, e.g. with a script,
+    // outside of the undo stack, after this node and the nodes between them were deleted.
+    std::vector<std::pair<int, NodePtr> > droppedInputs;
+    if (_imp->removedFromInputsOutputs) {
+        _imp->removedFromInputsOutputs = false;
+        for (std::size_t i = 0; i < _imp->inputs.size(); ++i) {
+            NodePtr input = _imp->inputs[i].lock();
+            if (!input) {
+                continue;
+            }
+            if ( (input.get() != this) && !isUpstreamOf( input.get() ) ) {
+                input->connectOutput(false, thisShared);
+                continue;
+            }
+            {
+                QMutexLocker l(&_imp->inputsMutex);
+                _imp->inputs[i].reset();
+                _imp->guiInputs[i].reset();
+            }
+            const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
+                                    .arg(i)
+                                    .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+            std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
+            droppedInputs.push_back( std::make_pair( (int)i, input ) );
         }
     }
 
@@ -3270,6 +3448,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
         _imp->activated = true; //< flag it true before notifying the GUI because the gui rely on this flag (especially the Viewer)
     }
 
+
     NodeCollectionPtr group = getGroup();
     if (group) {
         group->notifyNodeActivated( shared_from_this() );
@@ -3279,6 +3458,22 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
 
     declareAllPythonAttributes();
     getApp()->recheckInvalidExpressions();
+
+    // A dropped input is disconnected as disconnectInput() does: the GUI removes its edge, the effect is told, the hash
+    // no longer includes the input (images cached with it must not be used), and the Python inputChanged callback is
+    // called, now that the node is in its group and its Python variable is declared again
+    for (std::vector<std::pair<int, NodePtr> >::const_iterator it = droppedInputs.begin(); it != droppedInputs.end(); ++it) {
+        QObject::disconnect( it->second.get(), SIGNAL(labelChanged(QString)), this, SLOT(onInputLabelChanged(QString)) );
+        Q_EMIT inputChanged(it->first);
+        beginInputEdition();
+        onInputChanged(it->first);
+        computeHashAfterInputChange();
+        const std::string inputChangedCB = getInputChangedCallback();
+        if ( !inputChangedCB.empty() ) {
+            _imp->runInputChangedCallback(it->first, inputChangedCB);
+        }
+        endInputEdition(true);
+    }
 
 
     ///If the node is a group, activate the nodes within the group that deactivate() deactivated with it
@@ -3468,7 +3663,8 @@ Node::makePreviewImage(SequenceTime time,
 
     {
         QMutexLocker k(&_imp->isBeingDestroyedMutex);
-        if (_imp->isBeingDestroyed) {
+        // (or about to be: Effect.destroyLater())
+        if (_imp->isBeingDestroyed || _imp->destroyPending) {
             return false;
         }
     }
@@ -3866,6 +4062,21 @@ Node::getPyPlugGrouping(std::list<std::string>* grouping) const
     *grouping = _imp->pyPlugInfo.pyPlugGrouping;
 }
 
+std::string
+Node::getPyPlugGroupingString() const
+{
+    std::string ret;
+
+    for (const std::string& g : _imp->pyPlugInfo.pyPlugGrouping) {
+        if ( !ret.empty() ) {
+            ret += '/';
+        }
+        ret += g;
+    }
+
+    return ret;
+}
+
 
 std::string
 Node::getPyPlugIconFilePath() const
@@ -4040,6 +4251,28 @@ Node::question(const std::string & content) const
     return Dialogs::questionDialog(getLabel_mt_safe(), content, false) == eStandardButtonYes ? eStandardButtonYes : eStandardButtonNo;
 }
 
+// the type of a message, as the background mode prints it
+static const char*
+messageTypeName(MessageTypeEnum type)
+{
+    switch (type) {
+    case eMessageTypeInfo:
+
+        return "info";
+    case eMessageTypeError:
+
+        return "error";
+    case eMessageTypeWarning:
+
+        return "warning";
+    case eMessageTypeQuestion:
+
+        return "question";
+    }
+
+    return "message";
+}
+
 void
 Node::setPersistentMessage(MessageTypeEnum type,
                            const std::string & content)
@@ -4084,7 +4317,21 @@ Node::setPersistentMessage(MessageTypeEnum type,
         }
         Q_EMIT persistentMessageChanged();
     } else {
-        std::cout << "Persistent message: " << content << std::endl;
+        // nothing shows the message on the node: name the node, as the user sees it (#2067)
+        const Node* node = this;
+#ifdef NATRON_ENABLE_IO_META_NODES
+        // the Read or Write node, rather than its decoder or encoder
+        const NodePtr ioContainer = getIOContainer();
+        if (ioContainer) {
+            node = ioContainer.get();
+        }
+#endif
+        std::string name = node->getFullyQualifiedName();
+        const std::string label = node->getLabel_mt_safe();
+        if ( label != node->getScriptName_mt_safe() ) {
+            name += " (" + label + ")";
+        }
+        std::cout << "Persistent message: " << name << ' ' << messageTypeName(type) << ": " << content << std::endl;
     }
 }
 
@@ -5442,9 +5689,14 @@ Node::Implementation::onMaskSelectorChanged(int inputNb,
     int index = channel->getValue();
     KnobBoolPtr enabled = selector.enabled.lock();
 
-    if ( (index == 0) && enabled->isEnabled(0) ) {
-        enabled->setValue(false);
-        enabled->setEnabled(0, false);
+    // "None" disables the mask; another channel enables it, if it was disabled. A disabled mask set to "None" stays
+    // disabled: it was enabled again, e.g. by a Python project, which sets the enabled state of the mask, then its
+    // channel (#2006).
+    if (index == 0) {
+        if ( enabled->isEnabled(0) ) {
+            enabled->setValue(false);
+            enabled->setEnabled(0, false);
+        }
     } else if ( !enabled->isEnabled(0) ) {
         enabled->setEnabled(0, true);
         if ( _publicInterface->getInput(inputNb) ) {
@@ -5926,6 +6178,7 @@ Node::dequeueActions()
 
 
     std::set<int> inputChanges;
+    std::vector<std::pair<NodePtr, NodePtr> > renderInputChanges; // (old, new) render inputs
     {
         QMutexLocker k(&_imp->inputsMutex);
         assert( _imp->guiInputs.size() == _imp->inputs.size() );
@@ -5936,12 +6189,29 @@ Node::dequeueActions()
             if (inp != guiInp) {
                 inputChanges.insert(i);
                 _imp->inputs[i] = guiInp;
+                renderInputChanges.push_back( std::make_pair(inp, guiInp) );
             }
         }
     }
-    {
-        QMutexLocker k(&_imp->outputsMutex);
-        _imp->outputs = _imp->guiOutputs;
+    // The render outputs of a node list the nodes that have it as a render input, once per input, as its GUI outputs
+    // do for the GUI inputs: they change with the render inputs of this node, not when the node itself dequeues (the
+    // cycle check walks them, Node::isUpstreamOf(), #2186). Copying the GUI outputs of this node to its render outputs
+    // dropped an output whose render inputs were not dequeued yet.
+    for (std::vector<std::pair<NodePtr, NodePtr> >::const_iterator it = renderInputChanges.begin(); it != renderInputChanges.end(); ++it) {
+        if (it->first) {
+            QMutexLocker k(&it->first->_imp->outputsMutex);
+            NodesWList& outputs = it->first->_imp->outputs;
+            for (NodesWList::iterator o = outputs.begin(); o != outputs.end(); ++o) {
+                if (o->lock().get() == this) {
+                    outputs.erase(o);
+                    break;
+                }
+            }
+        }
+        if (it->second) {
+            QMutexLocker k(&it->second->_imp->outputsMutex);
+            it->second->_imp->outputs.push_back( shared_from_this() );
+        }
     }
 
     if ( !inputChanges.empty() ) {
@@ -7624,8 +7894,13 @@ Node::refreshChannelSelectors()
         // The default, the 5th entry, is Color.A for an RGBA input only. Until the user or a script
         // chooses an entry, select Color.A by ID when the menu has it, e.g. the 2nd entry of
         // None, Color.A for an alpha-only input, where the 5th entry does not exist and the mask
-        // selected nothing (#1685).
-        if ( !channelKnob->hasModifications() ) {
+        // selected nothing (#1685). The modification flag is computed again first: when the user or
+        // a script chooses an entry, this runs in the handler of that value change, before the knob's
+        // holder computes the flag (KnobHolder::endChanges()), so that the choice was replaced by Color.A.
+        // A channel that a Python project or a PyPlug chose before the mask was connected is kept as the active
+        // entry (ChoiceParam.set()), with the default value: it is selected below, as for an .ntp (#2017).
+        channelKnob->computeHasModifications();
+        if ( !channelKnob->hasModifications() && channelKnob->isActiveEntryPresentInEntries() ) {
             const ChoiceOption alpha = ImagePlaneDesc::getRGBAComponents().getChannelOption(3);
             for (std::size_t c = 0; c < choices.size(); ++c) {
                 if (choices[c].id == alpha.id) {

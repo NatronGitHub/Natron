@@ -27,6 +27,7 @@
 
 #include <QThread>
 
+#include <set>
 #include <sstream>
 
 #include "Engine/AppInstance.h"
@@ -49,6 +50,38 @@ void trimNumber(std::string &baseName)
     }
 }
 
+std::string
+availableScriptName(const std::string& name,
+                    const std::function<bool(const std::string&)>& isUsed)
+{
+    if ( !isUsed(name) ) {
+        return name;
+    }
+    std::string baseName = name;
+    trimNumber(baseName);
+    if ( !isUsed(baseName) ) {
+        return baseName;
+    }
+    for (int no = 2;; ++no) {
+        const std::string candidate = baseName + '_' + std::to_string(no);
+        if ( !isUsed(candidate) ) {
+            return candidate;
+        }
+    }
+}
+
+// Each candidate is looked up in the index of the names of the group (NodeCollection::isScriptNameUsed()): reading
+// the names of all the nodes for each node made the naming of pasted or loaded nodes quadratic (#1743, #2215).
+static std::string
+availableScriptName(const NodeCollection& group,
+                    const Node* node,
+                    const std::string& name)
+{
+    return availableScriptName(name, [&group, node](const std::string& candidate) {
+        return group.isScriptNameUsed(candidate, node);
+    });
+}
+
 void
 Node::initNodeScriptName(const NodeSerialization* serialization, const QString& fixedName)
 {
@@ -66,46 +99,29 @@ Node::initNodeScriptName(const NodeSerialization* serialization, const QString& 
         std::string name = fixedName.toStdString();
         // If the script name is available, use it as is (else we get issue #755).
         // Else look for a similar name by adding a (different) number suffix.
-        if ( group && group->checkIfNodeNameExists(name, this) ) {
-            std::string baseName = name;
-            trimNumber(baseName);
-            int no = 1;
-            do {
-                name = baseName;
-                if (no > 1) {
-                    name += '_';
-                    std::stringstream ss;
-                    ss << no;
-                    name += ss.str();
-                }
-                ++no;
-            } while ( group && group->checkIfNodeNameExists(name, this) );
+        if (group) {
+            name = availableScriptName(*group, this, name);
         }
         //This version of setScriptName will not error if the name is invalid or already taken
         setScriptName_no_error_check(name);
 
     } else if (serialization) {
-        if ( group && !group->isCacheIDAlreadyTaken( serialization->getCacheID() ) ) {
+        // The serialized cache ID keeps the cache entries of the node valid (e.g. those of the disk cache, from the
+        // last time the project was opened), unless another node has it: a copy of a node (pasted, or put into a
+        // group with Ctrl+G), or a node of another project of this process (#1855). setScriptName() below then
+        // gives the node another one.
+        const std::string& serializedCacheID = serialization->getCacheID();
+        if ( group && !serializedCacheID.empty() && appPTR->reserveCacheID(serializedCacheID) ) {
             QMutexLocker k(&_imp->nameMutex);
-            _imp->cacheID = serialization->getCacheID();
+            assert(!_imp->cacheIDReserved);
+            _imp->cacheID = serializedCacheID;
+            _imp->cacheIDReserved = true;
         }
         std::string name = serialization->getNodeScriptName();
         // If the serialized script name is available, use it as is (else we get issue #755).
         // Else look for a similar name by adding a (different) number suffix.
-        if ( group && group->checkIfNodeNameExists(name, this) ) {
-            std::string baseName = name;
-            trimNumber(baseName);
-            int no = 1;
-            do {
-                name = baseName;
-                if (no > 1) {
-                    name += '_';
-                    std::stringstream ss;
-                    ss << no;
-                    name += ss.str();
-                }
-                ++no;
-            } while ( group->checkIfNodeNameExists(name, this) );
+        if (group) {
+            name = availableScriptName(*group, this, name);
         }
 
         //This version of setScriptName will not error if the name is invalid or already taken
@@ -408,21 +424,26 @@ Node::setNameInternal(const std::string& name,
             _imp->label = newName;
         }
     }
+    if (collection) {
+        collection->onNodeScriptNameChanged(this);
+    }
     std::string fullySpecifiedName = getFullyQualifiedName();
 
     if (mustSetCacheID) {
-        std::string baseName = fullySpecifiedName;
+        // Unique in the process, not only in the group: see AppManager::reserveCacheID() (#1855)
         std::string cacheID = fullySpecifiedName;
         int i = 1;
-        while ( getGroup() && getGroup()->isCacheIDAlreadyTaken(cacheID) ) {
+        while ( !appPTR->reserveCacheID(cacheID) ) {
             std::stringstream ss;
-            ss << baseName;
+            ss << fullySpecifiedName;
             ss << i;
             cacheID = ss.str();
             ++i;
         }
         QMutexLocker l(&_imp->nameMutex);
+        assert(!_imp->cacheIDReserved);
         _imp->cacheID = cacheID;
+        _imp->cacheIDReserved = true;
     }
 
     if (collection) {
@@ -470,6 +491,9 @@ Node::setNameInternal(const std::string& name,
 void
 Node::setScriptName(const std::string& name)
 {
+    if ( refuseChangeIfDeleted() ) {
+        throw std::runtime_error( tr("Node %1 was deleted").arg( QString::fromUtf8( getScriptName_mt_safe().c_str() ) ).toStdString() );
+    }
     std::string newName;
 
     if ( getGroup() ) {

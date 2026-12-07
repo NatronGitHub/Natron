@@ -25,6 +25,7 @@
 
 #include "NodePrivate.h"
 
+#include <atomic>
 #include <set>
 #include <unordered_set>
 #include <utility>
@@ -474,6 +475,20 @@ Node::getNInputs() const
     return _imp->effect->getNInputs();
 }
 
+// Removes one entry of node from outputs (the outputs of a node list a node once per input it is connected to)
+static void
+removeOneOutput(NodesWList* outputs,
+                const Node* node)
+{
+    for (NodesWList::iterator it = outputs->begin(); it != outputs->end(); ++it) {
+        if (it->lock().get() == node) {
+            outputs->erase(it);
+
+            return;
+        }
+    }
+}
+
 void
 Node::initializeInputs()
 {
@@ -514,9 +529,11 @@ Node::initializeInputs()
     std::list<ImagePlaneDesc> outputComponents;
     _imp->effect->addAcceptedComponents(-1, &outputComponents);
 
+    InputsV oldGuiInputs;
     {
         QMutexLocker l(&_imp->inputsMutex);
         oldInputs = _imp->inputs;
+        oldGuiInputs = _imp->guiInputs;
 
         std::vector<bool> oldInputsVisibility = _imp->inputsVisibility;
         _imp->inputIsRenderingCounter.resize(inputCount);
@@ -527,7 +544,8 @@ Node::initializeInputs()
         for (int i = 0; i < inputCount; ++i) {
             if ( i < (int)oldInputs.size() ) {
                 _imp->inputs[i] = oldInputs[i];
-                _imp->guiInputs[i] = oldInputs[i];
+                // a connection made during a render stays pending (it was replaced by the render input)
+                _imp->guiInputs[i] = oldGuiInputs[i];
             } else {
                 _imp->inputs[i].reset();
                 _imp->guiInputs[i].reset();
@@ -545,6 +563,23 @@ Node::initializeInputs()
         _imp->outputComponents.swap(outputComponents);
     }
     _imp->inputsInitialized = true;
+
+    // The inputs past the new count are gone: this node is no longer one of their outputs, in the graph of the render
+    // inputs and in that of the GUI inputs (they stayed listed for good, and the cycle check, Node::isUpstreamOf(),
+    // reads them)
+    for (std::size_t i = inputCount; i < oldInputs.size(); ++i) {
+        const NodePtr input = oldInputs[i].lock();
+        if (input) {
+            QMutexLocker k(&input->_imp->outputsMutex);
+            removeOneOutput(&input->_imp->outputs, this);
+        }
+    }
+    for (std::size_t i = inputCount; i < oldGuiInputs.size(); ++i) {
+        const NodePtr input = oldGuiInputs[i].lock();
+        if (input) {
+            input->disconnectOutput(true /*useGuiValues: the GUI outputs only*/, this);
+        }
+    }
 
     Q_EMIT inputsInitialized();
 } // Node::initializeInputs
@@ -645,6 +680,76 @@ Node::hasOutputConnected() const
     return false;
 }
 
+namespace {
+// the nodes visited by the cycle checks of the connections (see Node::getCycleCheckVisitsCount())
+std::atomic<unsigned long long> gCycleCheckVisits(0);
+
+// One of the two walks of Node::isUpstreamOf(): from a node, through its neighbours (inputs or outputs) in both graphs,
+// each node once, looking for target. The nodes for which inGraph() is false are neither visited nor walked through.
+template <typename InGraph>
+struct CycleCheckWalk
+{
+    InGraph inGraph;
+    const Node* target;
+    std::unordered_set<const Node*> visited;
+    std::vector<NodePtr> toVisit; // kept alive until they are visited
+    bool found;
+
+    CycleCheckWalk(InGraph inGraph_,
+                   const Node* target_)
+        : inGraph(inGraph_)
+        , target(target_)
+        , visited()
+        , toVisit()
+        , found(false)
+    {
+    }
+
+    bool done() const
+    {
+        return found || toVisit.empty();
+    }
+
+    // neighbours: the neighbours of the node that was just visited
+    template <typename Neighbours>
+    void add(const Neighbours& neighbours)
+    {
+        for (const auto& weak : neighbours) {
+            NodePtr node = weak.lock();
+            if (!node) {
+                continue;
+            }
+            if (node.get() == target) {
+                found = true;
+
+                return;
+            }
+            if ( inGraph(*node) && visited.insert( node.get() ).second ) {
+                toVisit.push_back( std::move(node) );
+            }
+        }
+    }
+
+    // the next node to visit (toVisit is not empty)
+    NodePtr next()
+    {
+        NodePtr node = std::move( toVisit.back() );
+
+        toVisit.pop_back();
+        gCycleCheckVisits.fetch_add(1, std::memory_order_relaxed);
+
+        return node;
+    }
+};
+} // anon namespace
+
+// static
+unsigned long long
+Node::getCycleCheckVisitsCount()
+{
+    return gCycleCheckVisits.load(std::memory_order_relaxed);
+}
+
 bool
 Node::checkIfConnectingInputIsOk(Node* input) const
 {
@@ -653,55 +758,63 @@ Node::checkIfConnectingInputIsOk(Node* input) const
     if (!input || input == this) {
         return false;
     }
-    bool found;
-    input->isNodeUpstream(this, &found);
 
-    return !found;
+    // input -> this closes a cycle if this is upstream of input
+    return !isUpstreamOf(input);
 }
 
-void
-Node::isNodeUpstream(const Node* input,
-                     bool* ok) const
+bool
+Node::isUpstreamOf(const Node* output) const
 {
     ////Only called by the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
-    if (!input) {
-        *ok = false;
+    // No lock: the inputs and outputs are only written by the main thread, which this runs on.
 
-        return;
-    }
-
-    // No lock: the inputs are only written by the main thread, which this runs on.
-
-    // Each upstream node is visited once (a recursion without the set visits a node once per path to it,
-    // which is exponential on chains of diamonds).
-    *ok = false;
-    std::set<const Node*> visited;
-    std::vector<NodePtr> toVisit; // the inputs to visit, kept alive until they are visited
-    NodePtr current; // keeps the visited node alive
-    const Node* node = this;
+    // Two walks, one node each in turn: upstream of output (through the inputs), looking for this node, and downstream
+    // of this node (through the outputs), looking for output. The first that ends without finding its node shows that
+    // there is no path, so that the cost is that of the shorter walk: connecting a new node at the end of a chain
+    // visits no node (this node has no outputs), where the walk upstream alone visited the whole chain (#2186).
+    //
+    // The inputs of both graphs: the GUI inputs, which a connection made during a render of their node goes to (it
+    // reaches the render inputs when the render ends, #2233), and the render inputs, which may still differ from them
+    // when another node connects (a connection to a node that doesn't render goes to both). A path that mixes them
+    // counts as well (it may not be a path once the renders end: a cautious refusal). The outputs and GUI outputs of a
+    // node list the nodes that have it in their render and GUI inputs, once per input (connectOutput(),
+    // disconnectOutput(), dequeueActions(), initializeInputs()), so that the walk downstream sees the same paths, except
+    // those through a node that deactivate() removed from the outputs of its inputs (a deleted node, kept for undo; not
+    // a multi-instance node deactivated without hiding its GUI, which stays in the graph): such a path doesn't count in
+    // either walk, and activate() checks the inputs it restores. If the walk downstream finds output, the walk upstream
+    // decides alone (a cautious rule, should an output be listed that no longer reads the node).
+    // Each node is visited once (a recursion without the set visits a node once per path to it, which is exponential
+    // on chains of diamonds).
+    // the nodes that deactivate() took out of the graph: see above
+    const auto inGraph = [](const Node& node) {
+        return !node._imp->removedFromInputsOutputs;
+    };
+    CycleCheckWalk<decltype(inGraph)> upstream(inGraph, this);
+    CycleCheckWalk<decltype(inGraph)> downstream(inGraph, output);
+    upstream.add(output->_imp->guiInputs);
+    upstream.add(output->_imp->inputs);
+    downstream.add(_imp->guiOutputs);
+    downstream.add(_imp->outputs);
     for (;;) {
-        for (U32 i = 0; i < node->_imp->inputs.size(); ++i) {
-            NodePtr in = node->_imp->inputs[i].lock();
-            if (!in) {
-                continue;
-            }
-            if (in.get() == input) {
-                *ok = true;
-
-                return;
-            }
-            if ( visited.insert( in.get() ).second ) {
-                toVisit.push_back(in);
-            }
+        if (upstream.found) {
+            return true;
         }
-        if ( toVisit.empty() ) {
-            break;
+        if ( upstream.done() || ( downstream.toVisit.empty() && !downstream.found ) ) {
+            return false;
         }
-        current = toVisit.back();
-        toVisit.pop_back();
-        node = current.get();
+        {
+            const NodePtr node = upstream.next();
+            upstream.add(node->_imp->guiInputs);
+            upstream.add(node->_imp->inputs);
+        }
+        if ( !downstream.done() ) {
+            const NodePtr node = downstream.next();
+            downstream.add(node->_imp->guiOutputs);
+            downstream.add(node->_imp->outputs);
+        }
     }
 }
 
@@ -909,6 +1022,9 @@ Node::connectInput(const NodePtr & input,
     assert(_imp->inputsInitialized);
     assert(input);
 
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
     ///Check for cycles: they are forbidden in the graph
     if ( !checkIfConnectingInputIsOk( input.get() ) ) {
         return false;
@@ -1085,6 +1201,9 @@ bool
 Node::replaceInput(const NodePtr& input,
                    int inputNumber)
 {
+    if ( refuseChangeIfDeleted( input.get() ) ) {
+        return false;
+    }
 
 
     bool useGuiInputs = isNodeRendering();
@@ -1227,6 +1346,9 @@ int
 Node::disconnectInput(int inputNumber)
 {
     assert(_imp->inputsInitialized);
+    if ( refuseChangeIfDeleted() ) {
+        return -1;
+    }
 
     NodePtr inputShared;
     bool useGuiValues = isNodeRendering();
@@ -1364,6 +1486,9 @@ Node::disconnectInputInternal(Node* input, bool useGuiValues)
 int
 Node::disconnectInput(Node* input)
 {
+    if ( refuseChangeIfDeleted() ) {
+        return -1;
+    }
 
     bool useGuiValues = isNodeRendering();
     _imp->effect->abortAnyEvaluation();
@@ -1714,8 +1839,7 @@ Node::endInputEdition(bool triggerRender)
         triggerRender = triggerRender && hasChanged;
 
         if (triggerRender) {
-            std::list<ViewerInstance* > viewers;
-            hasViewersConnected(&viewers);
+            std::list<ViewerInstance* > viewers = getConnectedViewers();
             for (std::list<ViewerInstance* >::iterator it2 = viewers.begin(); it2 != viewers.end(); ++it2) {
                 (*it2)->renderCurrentFrame(true);
             }
@@ -1751,12 +1875,30 @@ Node::onInputChanged(int inputNb,
                                 _imp->effect->isRotoPaintNode();
 
     if (shouldDoInputChanged) {
-        ///When loading a group (or project) just wait until everything is setup to actually compute input
-        ///related data such as clip preferences
-        ///Exception for the Rotopaint node which needs to setup its own graph internally
+        // While a node tree is created (project load, paste, PyPlug instance), the action waits: the input-related
+        // data, such as the clip preferences, are refreshed once the tree is complete. Exception: the RotoPaint node,
+        // which runs it to set up its internal graph.
+
+        /*
+         * The action may fetch an image of the input: "Images may be fetched from an attached clip in the following
+         * situations... in the kOfxActionInstanceChanged and kOfxActionEndInstanceChanged actions with a
+         * kOfxPropChangeReason of kOfxChangeUserEdited" (ofxImageClip.rst, OFX 1.5.1 and openfx main), which is the
+         * reason OfxEffectInstance::onInputChanged() gives. The clip preferences give the components of the image, so
+         * they are those of the new input first: "This should be called once after creation of an instance, each time
+         * an input clip is changed" (kOfxImageEffectActionGetClipPreferences, ofxImageEffect.h) (#2286). This node and
+         * its dirty inputs only: endInputEdition() refreshes this node and the nodes downstream after the action, which
+         * may change the parameters they depend on. Not for the RotoPaint node while a node tree is created (see
+         * above): the tree is refreshed once complete, as in endInputEdition().
+         */
+        if ( !getApp()->isCreatingNodeTree() ) {
+            markAllInputRelatedDataDirty();
+            InputRelatedDataRefresh refresh;
+            refreshInputRelatedDataInternal(refresh);
+        }
 
         /**
-         * The plug-in might call getImage, set a valid thread storage on the tree.
+         * The plug-in might call getImage, set a valid thread storage on the tree. On the tree upstream of this node
+         * only if the action looks upstream: connecting the nodes of a chain one at a time would be quadratic (#1845).
          **/
         double time = getApp()->getTimeLine()->currentFrame();
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
@@ -1777,10 +1919,11 @@ Node::onInputChanged(int inputNb,
                                                   NodePtr(),
                                                   false,
                                                   false,
-                                                  RenderStatsPtr() );
+                                                  RenderStatsPtr(),
+                                                  FrameOrderRenderPtr(),
+                                                  false, // isFrameRender
+                                                  ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
 
-
-        ///Don't do clip preferences while loading a project, they will be refreshed globally once the project is loaded.
         _imp->effect->onInputChanged(inputNb);
         _imp->inputsModified.insert(inputNb);
 
@@ -1868,6 +2011,18 @@ Node::createRenderArgsForInstanceChanged()
                                                        false,
                                                        false,
                                                        RenderStatsPtr() );
+}
+
+void
+Node::forgetSavedChoiceOptions()
+{
+    const KnobsVec& knobs = getKnobs();
+    for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( it->get() );
+        if (isChoice) {
+            isChoice->forgetSavedOption();
+        }
+    }
 }
 
 void
@@ -2006,6 +2161,7 @@ InspectorNode::refreshActiveInputs(int inputNbChanged,
 {
     assert( QThread::currentThread() == qApp->thread() );
     NodePtr inputNode = getRealInput(inputNbChanged);
+    bool showsInputAsB = false;
     {
         QMutexLocker l(&_activeInputsMutex);
         if (!inputNode) {
@@ -2017,23 +2173,23 @@ InspectorNode::refreshActiveInputs(int inputNbChanged,
             }
         } else {
             if ( !isASide && (_activeInputs[0] != -1) ) {
-                ViewerInstance* isViewer = isEffectViewer();
-                if (isViewer) {
-                    OpenGLViewerI* viewerUI = isViewer->getUiContext();
-                    if (viewerUI) {
-                        ViewerCompositingOperatorEnum op = viewerUI->getCompositingOperator();
-                        if (op == eViewerCompositingOperatorNone) {
-                            viewerUI->setCompositingOperator(eViewerCompositingOperatorWipeUnder);
-                        }
-                    }
-                }
                 _activeInputs[1] = inputNbChanged;
+                showsInputAsB = true;
             } else {
                 _activeInputs[0] = inputNbChanged;
                 if (_activeInputs[1] == -1) {
                     _activeInputs[1] = inputNbChanged;
                 }
             }
+        }
+    }
+    if (showsInputAsB) {
+        // a B input is shown with a wipe. Not under _activeInputsMutex: setting the operator shows the B info bar,
+        // which can resize and repaint the viewer at once, and the repaint reads the active inputs.
+        ViewerInstance* isViewer = isEffectViewer();
+        OpenGLViewerI* viewerUI = isViewer ? isViewer->getUiContext() : 0;
+        if ( viewerUI && (viewerUI->getCompositingOperator() == eViewerCompositingOperatorNone) ) {
+            viewerUI->setCompositingOperator(eViewerCompositingOperatorWipeUnder);
         }
     }
     Q_EMIT activeInputsChanged();

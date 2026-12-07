@@ -33,6 +33,7 @@
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/RotoContext.h"
@@ -54,8 +55,28 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _hasTrackerContext(false)
     , _node()
     , _pythonModuleVersion(0)
+    , _convertedPyPlugVersion(0)
 {
     if (n) {
+        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
+            // the node it stands for, as the project file has it, with the name, the connections, the links and the
+            // expressions it has now
+            if ( const NodeSerializationPtr saved = placeholder->getSavedNode() ) {
+                placeholder->refreshSavedLinksAndExpressions();
+                *this = *saved;
+                _node = n;
+                _nodeLabel = n->getLabel_mt_safe();
+                _nodeScriptName = n->getScriptName_mt_safe();
+                _inputs.clear();
+                // the inputs of a project of Natron 1 are by index, those of the plug-in by label: lost
+                if ( serializeInputs && saved->getOldInputs().empty() ) {
+                    n->getInputNames(_inputs);
+                }
+                _oldInputs.clear();
+
+                return;
+            }
+        }
         _node = n;
 
         ///All this code is MT-safe
@@ -138,6 +159,16 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = n->getPluginPythonModule();
             _pythonModuleVersion = n->getMajorVersion();
+        } else if ( !n->isPyPlug() ) {
+            // a PyPlug converted to a Group keeps what Export as PyPlug proposes (#1754)
+            _convertedPyPlugID = n->getPyPlugID();
+            if ( !_convertedPyPlugID.empty() ) {
+                _convertedPyPlugVersion = n->getPyPlugMajorVersion();
+                _convertedPyPlugLabel = n->getPyPlugLabel();
+                _convertedPyPlugDescription = n->getPyPlugDescription();
+                _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
+                _convertedPyPlugGrouping = n->getPyPlugGroupingString();
+            }
         }
 
         _pluginMajorVersion = n->getMajorVersion();

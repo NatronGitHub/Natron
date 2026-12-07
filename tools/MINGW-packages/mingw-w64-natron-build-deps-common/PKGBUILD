@@ -2,7 +2,7 @@
 
 pkgname="${MINGW_PACKAGE_PREFIX}-natron-build-deps-common"
 pkgver=2026.11
-pkgrel=7
+pkgrel=8
 pkgdesc="Minimal package set for building Natron installer for any version of Qt"
 url="https://natrongithub.github.io/"
 arch=("any")
@@ -24,9 +24,10 @@ depends=(
   # Google Test, for Natron's Tests.exe (build-Windows-installer.sh doesn't ship libgtest.dll)
   "${MINGW_PACKAGE_PREFIX}-gtest"
 
-  # openfx-misc deps (llvm-config, used by build-plugins.sh with OSMesa)
+  # openfx-misc deps (OSMesa for Shadertoy). The osmesa package has its own static LLVM
+  # (${MINGW_PREFIX}/llvm, #2042, #2141). No MSYS2 llvm (static libraries and headers): clang
+  # (shiboken) only needs llvm-libs, which it pulls in.
   "${MINGW_PACKAGE_PREFIX}-osmesa"
-  "${MINGW_PACKAGE_PREFIX}-llvm"
   # openfx-io deps (OpenColorIO, OpenEXR and Imath are MSYS2's own)
   "${MINGW_PACKAGE_PREFIX}-natron_openimageio"
   "${MINGW_PACKAGE_PREFIX}-natron_libraw-lgpl"   # for COMMERCIAL builds (common.sh)

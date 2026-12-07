@@ -161,6 +161,21 @@
         %CPPSELF.%FUNCTION_NAME(effects,firstFrames,lastFrames, frameSteps);
     </template>
 
+    <!-- A function that returns an object whose ownership Python takes: the result is converted after the check of the
+         Python error, which a deleted node sets (RuntimeError, see raiseIfNodeDeleted()). The generated conversion of the
+         null result dropped the error. -->
+    <template name="ownedResultOrRaise">
+        %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+        if (PyErr_Occurred()) {
+            return 0;
+        }
+        %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+        if (%0) {
+            Shiboken::Object::getOwnership(%PYARG_0);
+        }
+        return %PYARG_0;
+    </template>
+
     <!--Templates for type conversions used many times-->
     <template name="stdListToPyList">
         PyObject* %out = PyList_New((int) %in.size());
@@ -326,6 +341,7 @@
     <enum-type name="OrientationEnum"/>
     <enum-type name="PlaybackModeEnum"/>
     <enum-type name="ProjectFileFormatEnum"/>
+    <enum-type name="MissingPluginsActionEnum"/>
     <enum-type name="DisplayChannelsEnum"/>
     <enum-type name="RotoStrokeType"/>
     </namespace-type>
@@ -775,10 +791,16 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getChildren()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Effect*&gt; effects = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) effects.size());
                 int idx = 0;
                 for (std::list&lt;Effect*&gt;::iterator it = effects.begin(); it!=effects.end(); ++it,++idx) {
@@ -832,6 +854,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3, %4);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -841,6 +866,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2, %3);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
+                    return 0;
+                }
                 // don't convert the result when an error is set (a refused file name, #1539)
                 if ( !PyErr_Occurred() ) {
                     %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
@@ -853,6 +881,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2, %3);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
+                    return 0;
+                }
                 // don't convert the result when an error is set (a refused file name, #1539)
                 if ( !PyErr_Occurred() ) {
                     %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
@@ -863,11 +894,17 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="undoGroup(QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="renderInternal(bool,std::list&lt;Effect*&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;,std::list&lt;int&gt;)" remove="all"/>
         <modify-function signature="renderInternal(bool,Effect*,int,int,int)" remove="all"/>
@@ -894,6 +931,21 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
+        </modify-function>
+        <modify-function signature="loadProject(QString,Natron::MissingPluginsActionEnum)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1, %2);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -903,6 +955,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -913,95 +968,152 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createInt2DParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createInt3DParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createDoubleParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createDouble2DParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createDouble3DParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createBooleanParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
-        <modify-function signature="createChoiceParam(QString,QString)">
+        <modify-function signature="createChoiceParam(QString,QString,int)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createColorParam(QString,QString,bool)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createStringParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createFileParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createOutputFileParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createPathParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createButtonParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createSeparatorParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createGroupParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createPageParam(QString,QString)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createParametricParam(QString,QString,int)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="refreshUserParamsGUI()">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted, or not on the main thread
+                    return 0;
+                }
             </inject-code>
         </modify-function>
     </object-type>
@@ -1021,6 +1133,9 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getInput(QString)const">
             <inject-documentation format="target">
@@ -1029,10 +1144,24 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getCloneOf()const">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getOutputs()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Effect*&gt; effects = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) effects.size());
                 int idx = 0;
                 for (std::list&lt;Effect*&gt;::iterator it = effects.begin(); it!=effects.end(); ++it,++idx) {
@@ -1048,6 +1177,9 @@
             <inject-code class="target" position="beginning">
                 // convert to the Python type of the group (Effect or App), not to a plain Group
                 Group* group = %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 if (Effect* effect = dynamic_cast&lt;Effect*&gt;(group)) {
                     %PYARG_0 = %CONVERTTOPYTHON[Effect*](effect);
                 } else if (App* app = dynamic_cast&lt;App*&gt;(group)) {
@@ -1066,10 +1198,16 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getParams()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Param*&gt; params = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) params.size());
                 int idx = 0;
                 for (std::list&lt;Param*&gt;::iterator it = params.begin(); it!=params.end(); ++it,++idx) {
@@ -1084,16 +1222,65 @@
         <modify-function signature="destroy(bool)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: not on the main thread, or raised by a callback
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="connectInputLater(int,const Effect*)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1, %2);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="disconnectInputLater(int)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setScriptNameLater(QString)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setLabelLater(QString)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by the edit made at once (on the main thread)
+                    return 0;
+                }
+            </inject-code>
+        </modify-function>
+        <modify-function signature="destroyLater(bool)">
+            <inject-code class="target" position="beginning">
+                %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: raised by a callback (on the main thread)
+                    return 0;
+                }
             </inject-code>
         </modify-function>
         <modify-function signature="setLabel(QString)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
         <modify-function signature="setScriptName(QString)">
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -1110,6 +1297,9 @@
             <inject-code class="target" position="beginning">
                 double x,y;
                 %CPPSELF.%FUNCTION_NAME(&amp;x,&amp;y);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = PyTuple_New(2);
                 PyTuple_SET_ITEM(%PYARG_0, 0, %CONVERTTOPYTHON[double](x));
                 PyTuple_SET_ITEM(%PYARG_0, 1, %CONVERTTOPYTHON[double](y));
@@ -1130,6 +1320,9 @@
             <inject-code class="target" position="beginning">
                 double x,y;
                 %CPPSELF.%FUNCTION_NAME(&amp;x,&amp;y);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = PyTuple_New(2);
                 PyTuple_SET_ITEM(%PYARG_0, 0, %CONVERTTOPYTHON[double](x));
                 PyTuple_SET_ITEM(%PYARG_0, 1, %CONVERTTOPYTHON[double](y));
@@ -1153,6 +1346,9 @@
             <inject-code class="target" position="beginning">
                 double r,g,b;
                 %CPPSELF.%FUNCTION_NAME(&amp;r,&amp;g,&amp;b);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = PyTuple_New(3);
                 PyTuple_SET_ITEM(%PYARG_0, 0, %CONVERTTOPYTHON[double](r));
                 PyTuple_SET_ITEM(%PYARG_0, 1, %CONVERTTOPYTHON[double](g));
@@ -1171,28 +1367,43 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
 
         <modify-function signature="connectInput(int,const Effect*)">
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
         <modify-function signature="disconnectInput(int)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
         <modify-function signature="getRotoContext()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getTrackerContext()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
     </object-type>
 
@@ -1226,6 +1437,9 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
     </object-type>
     <object-type name="AnimatedParam">
@@ -1664,7 +1878,10 @@
                 if ( PyErr_Occurred() ) {
                     return 0; // e.g. the parameter was deleted (#1615)
                 }
-                %PYARG_0 = %CONVERTTOPYTHON[ColorTuple](t);
+                // ColorTuple is an object type: a new one, owned by Python (as ColorParam.get())
+                ColorTuple* result = new ColorTuple(t);
+                %PYARG_0 = %CONVERTTOPYTHON[ColorTuple*](result);
+                Shiboken::Object::getOwnership(%PYARG_0);
                 return %PYARG_0;
             </inject-code>
         </modify-function>
@@ -1685,16 +1902,25 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="setScriptName(QString)">
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
         <modify-function signature="setLabel(QString)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
     </object-type>
@@ -1702,6 +1928,9 @@
         <modify-function signature="getChildren()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;ItemBase*&gt; items = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) items.size());
                 int idx = 0;
                 for (std::list&lt;ItemBase*&gt;::iterator it = items.begin(); it!=items.end(); ++it,++idx) {
@@ -1716,16 +1945,25 @@
         <modify-function signature="addItem(ItemBase*)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
         <modify-function signature="insertItem(int,ItemBase*)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1,%2);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
         <modify-function signature="removeItem(ItemBase*)">
             <inject-code class="target" position="beginning">
                 %CPPSELF.%FUNCTION_NAME(%1);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
             </inject-code>
         </modify-function>
     </object-type>
@@ -1734,31 +1972,49 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getOpacityParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getFeatherDistanceParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getFeatherFallOffParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getColorParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getCompositingOperatorParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getKeyframes(std::list&lt;double&gt;*)const">
             <modify-argument index="1">
@@ -1770,6 +2026,9 @@
             <inject-code class="target" position="beginning">
                 std::list&lt;double&gt; keys;
                 %CPPSELF.%FUNCTION_NAME(&amp;keys);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) keys.size());
                 int idx = 0;
                 for (std::list&lt;double&gt;::iterator it = keys.begin(); it!=keys.end(); ++it,++idx) {
@@ -1803,6 +2062,9 @@
             <inject-code class="target" position="beginning">
                 double x,y,rx,ry,lx,ly;
                 %CPPSELF.%FUNCTION_NAME(%1, %2, &amp;x,&amp;y, &amp;lx,&amp;ly,&amp;rx,&amp;ry);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
 
                 PyObject* ret = PyTuple_New(6);
                 PyTuple_SET_ITEM(ret, 0, %CONVERTTOPYTHON[double](x));
@@ -1839,6 +2101,9 @@
             <inject-code class="target" position="beginning">
                 double x,y,rx,ry,lx,ly;
                 %CPPSELF.%FUNCTION_NAME(%1, %2, &amp;x,&amp;y, &amp;lx,&amp;ly,&amp;rx,&amp;ry);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
 
                 PyObject* ret = PyTuple_New(6);
                 PyTuple_SET_ITEM(ret, 0, %CONVERTTOPYTHON[double](x));
@@ -1863,6 +2128,9 @@
             <inject-code class="target" position="beginning">
                 std::list&lt;std::vector&lt;double&gt; &gt; points;
                 %CPPSELF.%FUNCTION_NAME(%1, &amp;points);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) points.size());
                 int idx = 0;
                 for (std::list&lt;std::vector&lt;double&gt; &gt;::const_iterator it = points.begin(); it != points.end(); ++it, ++idx) {
@@ -1909,6 +2177,9 @@
                     points.push_back(point);
                 }
                 bool cppResult = %CPPSELF.%FUNCTION_NAME(points);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[bool](cppResult);
             </inject-code>
         </modify-function>
@@ -1924,6 +2195,9 @@
             <inject-code class="target" position="beginning">
                 std::list&lt;int&gt; frames;
                 %CPPSELF.%FUNCTION_NAME(&amp;frames);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) frames.size());
                 int idx = 0;
                 for (std::list&lt;int&gt;::const_iterator it = frames.begin(); it != frames.end(); ++it, ++idx) {
@@ -1937,10 +2211,16 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getParams()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Param*&gt; params = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) params.size());
                 int idx = 0;
                 for (std::list&lt;Param*&gt;::iterator it = params.begin(); it!=params.end(); ++it,++idx) {
@@ -1959,16 +2239,25 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createTrack()">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="createTrack(bool)">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getAllTracks(std::list&lt;Track*&gt;*)const">
             <modify-argument index="1">
@@ -1980,6 +2269,9 @@
             <inject-code class="target" position="beginning">
                 std::list&lt;Track*&gt; tracks;
                 %CPPSELF.%FUNCTION_NAME(&amp;tracks);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) tracks.size());
                 int idx = 0;
                 for (std::list&lt;Track*&gt;::iterator it = tracks.begin(); it!=tracks.end(); ++it,++idx) {
@@ -2002,6 +2294,9 @@
             <inject-code class="target" position="beginning">
                 std::list&lt;Track*&gt; tracks;
                 %CPPSELF.%FUNCTION_NAME(&amp;tracks);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) tracks.size());
                 int idx = 0;
                 for (std::list&lt;Track*&gt;::iterator it = tracks.begin(); it!=tracks.end(); ++it,++idx) {
@@ -2019,15 +2314,24 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getItemByName(QString)const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
         <modify-function signature="getSelectedItems()const">
             <inject-code class="target" position="beginning">
                 std::list&lt;ItemBase*&gt; items = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) items.size());
                 int idx = 0;
                 for (std::list&lt;ItemBase*&gt;::iterator it = items.begin(); it!=items.end(); ++it,++idx) {
@@ -2045,6 +2349,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -2054,6 +2361,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -2063,6 +2373,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3,%4,%5);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -2072,6 +2385,9 @@
             </modify-argument>
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3,%4);
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                    return 0;
+                }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
             </inject-code>
         </modify-function>
@@ -2079,6 +2395,9 @@
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
             </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
+            </inject-code>
         </modify-function>
     </object-type>
     

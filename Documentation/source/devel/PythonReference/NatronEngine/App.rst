@@ -43,7 +43,7 @@ Functions
 - def :meth:`setProjectFormat<NatronEngine.App.setProjectFormat>` (format)
 - def :meth:`projectFileHasGuiData<NatronEngine.App.projectFileHasGuiData>` ()
 - def :meth:`projectLoadedWithErrors<NatronEngine.App.projectLoadedWithErrors>` ()
-- def :meth:`loadProject<NatronEngine.App.loadProject>` (filename)
+- def :meth:`loadProject<NatronEngine.App.loadProject>` (filename[, missingPlugins])
 - def :meth:`resetProject<NatronEngine.App.resetProject>` ()
 - def :meth:`closeProject<NatronEngine.App.closeProject>` ()
 - def :meth:`newProject<NatronEngine.App.newProject>` ()
@@ -165,14 +165,17 @@ will be available in the menus.
     :param formatSpec: :class:`str`
 
 Attempts to add a new format to the project's formats list. The *formatSpec* parameter
-must follow this spec: First the name of the format, without any spaces and without any
-non Python compliant characters; followed by a space and then the size of the format, in
-the form *width*x*height*; followed by a space and then the pixel aspect ratio of the
-format. For instance::
+must follow this spec: First the name of the format (it may contain spaces); followed by a
+space and then the size of the format, in the form *width*x*height*; followed by a space and
+then the pixel aspect ratio of the format (optional, 1 by default). For instance::
 
     HD 1920x1080 1
 
-Wrongly formatted format will be omitted and a warning will be printed in the *ScriptEditor*.
+An invalid *formatSpec* adds no format, and a message in the *Script Editor* (the standard output
+in background mode) says what is wrong, e.g. no size, a width or height that is not a positive
+integer, a pixel aspect ratio that is not a positive number, or extra text. A format
+with the same size and pixel aspect ratio as an existing one is not added again. See
+:ref:`projectSettings` for an example.
 
 .. method:: App.createNode(pluginID[, majorVersion=-1[, group=None] [, properties=None]])
 
@@ -188,13 +191,25 @@ Creates a new node instantiating the plug-in specified with the given *pluginID*
 The optional *group* parameter can be used to specify into which :doc:`group<Group>` the node
 should be created, *None* meaning the project's top level.
 
+Without a GUI (NatronRenderer, ``Natron -b``), there are no Viewer nodes: the creation of a Viewer
+(``fr.inria.built-in.Viewer``) returns *None*, and the group keeps the Viewer, which a save of the
+project writes; :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>` sets its
+inputs and position.
+
+It must be called from the main thread, as :func:`createReader()<NatronEngine.App.createReader>` and
+:func:`createWriter()<NatronEngine.App.createWriter>`: in a render callback or a Python thread, they raise
+:class:`RuntimeError` (see :doc:`Effect` for the other graph edits).
+
+.. versionchanged:: 2.6
+   Raises :class:`RuntimeError` off the main thread. Before, it created the node on the calling thread.
+
 In Natron you can call the  following function to get a sequence with all plug-in IDs currently available::
 
     natron.getPluginIDs()
 
 The optional parameter *properties* is a dictionary containing properties that may modify
 the creation of the node, such as hiding the node GUI, disabling auto-connection in the
-NodeGraph, etc...
+NodeGraph, etc. (see :ref:`creatingNode-properties` for an introduction).
 
 The properties are values of type Bool, Int, Float or String and are mapped against a unique
 *key* identifying them.
@@ -202,7 +217,7 @@ The properties are values of type Bool, Int, Float or String and are mapped agai
 Most properties have a default value and don't need to be specified, except the pluginID property.
 
 Below is a list of all the properties available that are recognized by Natron. If you specify
-an unknown property, Natron will print a warning in the Script Editor.
+an unknown property, Natron prints an error and ignores it; the node is still created.
 
 All properties type have been wrapped to Natron types (see :doc:`NodeCreationProperty`):
 
@@ -249,6 +264,7 @@ Here is an example on how to pass properties to the createNode function::
 
   *Description*: Indicates the initial position of the node in the nodegraph.
   By default Natron will position the node according to the state of the interface (current selection, position of the viewport, etc...)
+  Only used in GUI mode: in background mode, use :func:`Effect.setPosition()<NatronEngine.Effect.setPosition>`.
 
 - *Name*: **CreateNodeArgsPropNodeInitialName**
 
@@ -261,6 +277,9 @@ Here is an example on how to pass properties to the createNode function::
   *Description*: Indicates the initial *script-name* of the node
   By default Natron will name the node according to the plug-in label and will add a digit
   afterwards dependending on the current number of instances of that plug-in.
+  If another node of the group has that name, the node gets that name without its
+  ``_<number>`` suffix if it is free, else with the smallest free suffix from ``_2``
+  (``Blur1`` becomes ``Blur1_2``, ``Blur1_2`` becomes ``Blur1``).
 
 - *Name*: **CreateNodeArgsPropNodeInitialParamValues**
 
@@ -308,9 +327,9 @@ Here is an example on how to pass properties to the createNode function::
 
   *Default*: False
 
-  *Description*:  * If True, the node settings panel will not be opened by default when created.
+  *Description*:  * If True, the node settings panel is opened when the node is created.
   If the property CreateNodeArgsPropNoNodeGUI is set to true or CreateNodeArgsPropOutOfProject
-  is set to true, this property has no effet.
+  is set to true, this property has no effect.
 
 
 - *Name*: **CreateNodeArgsPropAutoConnect**
@@ -376,8 +395,8 @@ should be created, *None* meaning the project's top level.
 In case 2 plug-ins can decode the same format, e.g. ReadPSD and ReadOIIO can both
 read .psd files, internally Natron picks the "best" OpenFX plug-in to decode the image sequence/video
 according to the settings in the Preferences of Natron.
-If however you need a specific decoder to decode the file format, you can use
-the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
+If however you need a specific decoder to decode the file format, use
+:func:`createNode()<NatronEngine.App.createNode>` with the exact plug-in ID of the decoder.
 
 If *filename* uses the ``[Project]`` path while the project has never been saved (``[Project]``
 has no value), no node is created and :class:`ValueError` is raised: save the project first.
@@ -390,15 +409,15 @@ has no value), no node is created and :class:`ValueError` is raised: save the pr
     :param group: :class:`Group<NatronEngine.Group>`
     :rtype: :class:`Effect<NatronEngine.Effect>`
 
-Creates a reader to decode the given *filename*.
+Creates a writer to encode the given *filename*.
 The optional *group* parameter can be used to specify into which :doc:`group<Group>` the node
 should be created, *None* meaning the project's top level.
 
 In case 2 plug-ins can encode the same format, e.g. WritePFM and WriteOIIO can both
 write .pfm files, internally Natron picks the "best" OpenFX plug-in to encode the image sequence/video
 according to the settings in the Preferences of Natron.
-If however you need a specific decoder to encode the file format, you can use
-the :func:`getSettings()<NatronEngine.App.createNode>` function with the exact plug-in ID.
+If however you need a specific encoder to encode the file format, use
+:func:`createNode()<NatronEngine.App.createNode>` with the exact plug-in ID of the encoder.
 
 If *filename* uses the ``[Project]`` path while the project has never been saved (``[Project]``
 has no value), no node is created and :class:`ValueError` is raised: save the project first.
@@ -532,7 +551,7 @@ Example::
     print(app.timelineGetTime())  # 10
     print(app.Blur1.size.get())   # the value at frame 10
 
-    .. versionadded:: 2.6
+.. versionadded:: 2.6
 
 
 
@@ -583,8 +602,9 @@ inform the user of various information, warnings or errors.
     *eProjectFileFormatNone*, the file name gives it: ``app.saveProjectAs("comp.py")`` saves a Python
     project): it becomes the format of the project. In GUI mode, a name that doesn't end in *.ntp* gets
     that extension, unless the file is saved as a Python project.
-    To write a file that Natron 2.5 and earlier can read, use
-    *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*.
+    To write a file that a text tool can read, use
+    *NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText*. Natron 2.5 and earlier cannot
+    open the projects saved by Natron 2.6, in any format.
 
     This function returns *True* if it saved successfully, *False* otherwise.
 
@@ -646,7 +666,7 @@ inform the user of various information, warnings or errors.
     Text and binary project files have the *.ntp* extension, Python ones *.py*; the format is
     detected when a project is loaded:
 
-    - *eProjectFileFormatText*: XML text, readable and diffable, which Natron 2.5 and earlier can read.
+    - *eProjectFileFormatText*: XML text, human-readable and diffable.
     - *eProjectFileFormatBinary*: a portable binary format (the same file loads on every operating
       system and processor), faster to load and save, and smaller. Needs Natron 2.6 or later.
     - *eProjectFileFormatPython*: a *.py* script that rebuilds the project, see
@@ -677,7 +697,9 @@ inform the user of various information, warnings or errors.
     set by :meth:`Effect.setPosition()<NatronEngine.Effect.setPosition>`,
     :meth:`Effect.setSize()<NatronEngine.Effect.setSize>` and
     :meth:`Effect.setColor()<NatronEngine.Effect.setColor>`), and save them back. A Python project
-    saved by them has the positions, sizes and colours, but no Viewer nodes (and the Python format
+    saved by them has the positions, sizes and colours, and the Viewer nodes of a *.ntp* file that
+    they loaded, and those of a Python project, which they keep without creating them (see
+    :meth:`Group.setViewerWithoutGui()<NatronEngine.Group.setViewerWithoutGui>`; the Python format
     never has viewer settings or a window layout). The window layout of a project saved by Natron
     1.x is not saved back. The nodes inside a PyPlug instance are placed by the PyPlug: their
     positions are not GUI data. Since they read the GUI data, they can't load a project whose GUI
@@ -691,7 +713,7 @@ inform the user of various information, warnings or errors.
 
     Returns whether something in the project file was not loaded, so that saving the project would
     lose it: a node that can't be created, e.g. because its plug-in is missing (also inside a
-    Group), a connection to an input that the node doesn't have, a link to a master node that
+    Group) and the load deleted it (a placeholder node loses nothing), a connection to an input that the node doesn't have, a link to a master node that
     doesn't exist, a PyPlug that can't be found or imported (its node is loaded as a Group with
     the nodes saved in the project, and would be saved as a plain Group), or an error that stopped
     the load. The error log lists them.
@@ -705,9 +727,10 @@ inform the user of various information, warnings or errors.
     .. versionadded:: 2.6
 
 
-.. method:: App.loadProject(filename)
+.. method:: App.loadProject(filename[, missingPlugins])
 
     :param filename: :class:`str`
+    :param missingPlugins: :attr:`Natron.MissingPluginsActionEnum<NatronEngine.Natron.MissingPluginsActionEnum>`
     :rtype: :class:`App<NatronEngine.App>`
 
     Loads the project indicated by *filename*: a *.ntp* file, or a project saved as a Python script
@@ -717,16 +740,38 @@ inform the user of various information, warnings or errors.
     and open the project indicated by *filename* in it.
     This function returns the :class:`App<NatronEngine.App>` object upon success, *None* otherwise.
 
+    *missingPlugins* says what to do with the nodes of a *.ntp* project whose plug-in is missing
+    or unsupported on this machine: fail (the load fails, and the error lists them), delete them,
+    or replace each one with a placeholder node (see
+    :attr:`Natron.MissingPluginsActionEnum<NatronEngine.Natron.MissingPluginsActionEnum>`).
+    Without it, the :option:`--missing-plugins` option of the command line says; if it wasn't
+    given, the load fails in background mode, and Natron asks with a dialog in GUI mode.
+
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       The *missingPlugins* argument. Before, such a project was loaded without these nodes.
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
+
 
 .. method:: App.resetProject()
 
     :rtype: :class:`bool`
 
     Attempts to close the current project, without wiping the window.
-    In GUI mode, the user is first prompted to saved his/her changes and can abort the
+    In GUI mode, the user is first prompted to save their changes and can abort the
     reset, in which case this function will return *False*.
     In background mode this function always succeeds, hence always returns *True*.
-    this always succeed.
+    The timeline goes back to the first frame of the new project. A project loaded afterwards
+    starts at the frame it was saved at.
+
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       The timeline goes back to the first frame. Before, it stayed at the frame of the closed project.
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 .. method:: App.closeProject()
 
@@ -743,6 +788,12 @@ inform the user of various information, warnings or errors.
     :func:`resetProject()<NatronEngine.App.resetProject>` returns *False*, without asking again
     to save the changes.
 
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
+
 .. method:: App.newProject()
 
     :rtype: :class:`App<NatronEngine.App>`
@@ -750,6 +801,12 @@ inform the user of various information, warnings or errors.
     Creates a new :class:`App<NatronEngine.App>`. In GUI mode, this will open a new window.
     Upon success, the :class:`App<NatronEngine.App>` object is returned, otherwise *None*
     is returned.
+
+    It must be called from the main thread: in a render callback or a Python thread, it raises
+    :class:`RuntimeError`.
+
+    .. versionchanged:: 2.6
+       Raises :class:`RuntimeError` off the main thread. Before, it ran on the calling thread.
 
 .. method:: App.undo()
 
@@ -823,7 +880,7 @@ inform the user of various information, warnings or errors.
 .. method:: App.undoGroup(text)
 
     :param text: :class:`str`
-    :rtype: a context manager
+    :rtype: :class:`UndoGroup<NatronEngine.UndoGroup>`
 
     Makes the edits of a block of Python code one undo step named *text*, used as::
 

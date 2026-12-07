@@ -209,7 +209,12 @@ ProgressTaskInfo::getStatus() const
 void
 ProgressTaskInfo::onShowProgressPanelTimerTimeout()
 {
-    _imp->lastWidgetCurrentWhenShowingProgressDialog = _imp->panel->getGui()->ensureProgressPanelVisible();
+    Gui* gui = _imp->panel->getGui();
+    if (!gui) {
+        // the Gui is closing
+        return;
+    }
+    _imp->lastWidgetCurrentWhenShowingProgressDialog = gui->ensureProgressPanelVisible();
 }
 
 void
@@ -225,7 +230,9 @@ ProgressTaskInfo::cancelTask(bool calledFromRenderEngine,
     }
 
     if (calledFromRenderEngine) {
-        _imp->panel->getGui()->ensureProgressPanelVisible();
+        if ( _imp->panel->getGui() ) {
+            _imp->panel->getGui()->ensureProgressPanelVisible();
+        }
         _imp->panel->onLastTaskAddedFinished(this);
     } else {
         if (_imp->lastWidgetCurrentWhenShowingProgressDialog) {

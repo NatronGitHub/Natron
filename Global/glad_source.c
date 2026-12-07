@@ -1,4 +1,4 @@
-#include <glad/glad.h> // libs.pri sets the right include path. glads.h may set GLAD_DEBUG
+#include <glad/glad.h> // the build system sets the right include path. glads.h may set GLAD_DEBUG
 
 #include "Global/Macros.h"
 

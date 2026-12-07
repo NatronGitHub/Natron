@@ -16,12 +16,12 @@ Features
 
   Other OpenFX plug-ins can be installed: add their folder to "OpenFX plug-ins search path" in Edit → Preferences → Plug-ins.
 
-* **Commercial OpenFX plug-ins**, for example from `RE:Vision Effects <https://revisionfx.com/>`_, `Boris FX <https://borisfx.com/>`_ (Sapphire) or `Neat Video <https://www.neatvideo.com/>`_. See the FAQ about :doc:`commercial plug-ins <getstarted-about-faq>`.
-* **OpenFX support:** Natron implements the OpenFX 1.5 host API, with the Natron and Nuke extensions. It supports the OpenFX 1.5 Draw suite (overlays) and Bytes parameters, but not yet string choice parameters, OpenFX color management, or CUDA, Metal and OpenCL rendering (Natron renders on the CPU, or with OpenGL).
+* **Commercial OpenFX plug-ins**, for example from `RE:Vision Effects <https://revisionfx.com/>`_, `Boris FX <https://borisfx.com/>`_ (Sapphire) or `Neat Video <https://www.neatvideo.com/>`_. See the FAQ about :doc:`commercial plug-ins <getstarted-about-faq>`, and :ref:`openfx-software` for other OpenFX plug-ins and hosts.
+* **OpenFX support:** Natron implements the OpenFX 1.5 host API, with the Natron and Nuke extensions. It supports the OpenFX 1.5 Draw suite (overlays), Bytes parameters and string choice parameters, but not yet OpenFX color management, or CUDA, Metal and OpenCL rendering (Natron renders on the CPU, or with OpenGL).
 * **Familiar user interface:** the interface follows the conventions of other node-based compositors. Its panes can be rearranged and spread over several screens, and layouts can be saved and reused.
 * **Fast feedback:** the multi-threaded rendering pipeline and proxy rendering (computing at a lower resolution) keep the viewer responsive.
 * **Multi-tasking:** Natron can render several graphs at the same time, and use all the cores of the CPU.
-* **Command-line rendering:** NatronRenderer runs projects and Python scripts without a display, for example over ssh or on a render farm managed by `Afanasy <https://cgru.info/>`_.
+* **Command-line rendering:** NatronRenderer runs projects and Python scripts without a display, for example over ssh or on a render farm manager that can run a command line, such as `Afanasy <https://cgru.info/>`_.
 * **Fast and interactive viewer:** smooth zooming and panning, even on very large images (tested on 27k × 30k images).
 * **Real-time playback:** rendered frames are kept in a RAM and disk cache, so they play back instantly.
 * **Animation:** a curve editor and a dope sheet to edit keyframes, and expressions on parameters.
@@ -30,3 +30,11 @@ Features
 * **Tracking:** the :ref:`Tracker <fr.inria.built-in.Tracker>` node tracks multiple points, with the tracking engine of Blender (libmv).
 * **Python scripting:** parameter expressions, user parameters, Python group plug-ins (PyPlugs), a script editor, callbacks, and GUI extensions with PySide.
 * **Hardware:** a 64-bit x86-64 or arm64 processor and an OpenGL 2.0 graphics card. See :ref:`system-requirements`.
+
+New in Natron 2.6:
+
+* **Project file formats:** projects are saved in a binary format by default, smaller and faster to load and save. To share a project with Natron 2.5 users, save it as *Text (Natron 2.5 compatible)*. A project can also be saved as a Python script. See :ref:`the project file formats <project-file-formats>`.
+* **Arm processors:** native builds for Linux on aarch64 and, as a preview, for Windows 11 on Arm, in addition to macOS on Apple Silicon.
+* **JPEG XL** images can be read and written by the Natron builds for macOS, Linux and Windows.
+* **Projects render as they were saved:** Read and Write nodes keep the version of the decoder or encoder that the project was saved with (see :ref:`decoder-version`).
+* **Renders fail on errors:** a render fails when a node it needs is in error, for example a Read node with a missing file, instead of writing black frames (see :ref:`render-failures`).

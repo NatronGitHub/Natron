@@ -8,7 +8,7 @@ Synopsis
 --------
 
 Various functions useful for expressions. Most noise functions have been taken from the
-Walt Disney Animation Studio SeExpr library.
+Walt Disney Animation Studio SeExpr library. See :ref:`paramExpr-noise` for an example.
 
 The point *p* (and the *period* of :meth:`pnoise<NatronEngine.ExprUtils.pnoise>`) may be a
 :class:`Double2DTuple<NatronEngine.Double2DTuple>`, a :class:`Double3DTuple<NatronEngine.Double3DTuple>`,

@@ -65,6 +65,7 @@
 #include "Gui/NodeGraph.h"
 #include "Gui/NodeGui.h"
 #include "Gui/ProjectGui.h"
+#include "Gui/PropertiesBinWrapper.h"
 #include "Gui/SequenceFileDialog.h"
 #include "Gui/Splitter.h"
 #include "Gui/TabWidget.h"
@@ -368,8 +369,8 @@ Gui::maximize(TabWidget* what)
 
             bool hasProperties = false;
             for (int i = 0; i < (*it)->count(); ++i) {
-                QString tabName = (*it)->tabAt(i)->getWidget()->objectName();
-                if ( tabName == QString::fromUtf8(kPropertiesBinName) ) {
+                // the Properties bin itself: its object name is "PropertiesBin", its script name kPropertiesBinName
+                if ( (*it)->tabAt(i)->getWidget() == _imp->_propertiesBin ) {
                     hasProperties = true;
                     break;
                 }
@@ -1097,14 +1098,16 @@ Gui::openProject()
 }
 
 AppInstancePtr
-Gui::openProject(const std::string & filename)
+Gui::openProject(const std::string & filename,
+                 const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
-    return openProjectInternal(filename, true);
+    return openProjectInternal(filename, true, missingPluginsAction);
 }
 
 AppInstancePtr
 Gui::openProjectInternal(const std::string & absoluteFileName,
-                         bool attemptToLoadAutosave)
+                         bool attemptToLoadAutosave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction)
 {
     QFileInfo file( QString::fromUtf8( absoluteFileName.c_str() ) );
 
@@ -1135,12 +1138,12 @@ Gui::openProjectInternal(const std::string & absoluteFileName,
     ProjectPtr project = getApp()->getProject();
     ///if the current graph has no value, just load the project in the same window
     if ( project->isGraphWorthLess() ) {
-        bool ok = project->loadProject( path, fileUnPathed, false, attemptToLoadAutosave);
+        bool ok = project->loadProject(path, fileUnPathed, false, attemptToLoadAutosave, missingPluginsAction);
         if (ok) {
             ret = _imp->_appInstance.lock();
         }
     } else {
-        ret = GuiAppInstance::loadProjectInNewWindow(path, fileUnPathed, false, attemptToLoadAutosave);
+        ret = GuiAppInstance::loadProjectInNewWindow(path, fileUnPathed, false, attemptToLoadAutosave, missingPluginsAction);
     }
 
     updateRecentFiles( QString::fromUtf8( absoluteFileName.c_str() ) );
@@ -1254,7 +1257,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
     formatCombo->setObjectName( QString::fromUtf8("projectFileFormat") );
     const QString appName = QString::fromUtf8(NATRON_APPLICATION_NAME);
     const QString binaryHint = tr("Binary: faster to save and to parse, and smaller. Needs %1 2.6 or later.").arg(appName);
-    const QString textHint = tr("Text (XML): compatible with %1 2.5 and earlier, readable and diffable.").arg(appName);
+    const QString textHint = tr("Text (XML): human-readable and diffable. %1 2.5 and earlier cannot open the projects saved by %1 2.6.").arg(appName);
     const QString pythonHint = tr("Python script (.py): a script that rebuilds the project, easy to read, diff and generate. "
                                   "It keeps the node positions, sizes and colours, but not the window layout, the viewer "
                                   "settings or the node graph zoom. Needs %1 2.6 or later.").arg(appName);
@@ -1267,7 +1270,7 @@ Gui::saveProjectAs(ProjectFileFormatEnum defaultFormat)
     };
     const std::vector<FormatEntry> entries = {
         { eProjectFileFormatBinary, tr("Binary"), binaryHint },
-        { eProjectFileFormatText, tr("Text (%1 2.5 compatible)").arg(appName), textHint },
+        { eProjectFileFormatText, tr("Text (XML)"), textHint },
         { eProjectFileFormatPython, tr("Python script"), pythonHint },
     };
     QString toolTip = tr("The format of the project file.");

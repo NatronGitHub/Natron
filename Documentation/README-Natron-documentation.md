@@ -5,6 +5,8 @@ Documentation included in Natron and available on Read the Docs. Requires Sphinx
 
 **Note**: Don't edit index.rst or files prefixed with _ , or anything in the plugins folder.
 
+The documentation never cites GitHub issues or pull requests (no `#NNNN`, no issue or pull-request links): describe what is true now, and what is known not to work. Issue numbers go in commits and pull request descriptions.
+
 The sources are in the "source" directory.
 
 To generate the plugins documentation in rst format, for example on macOS from a snapshot installed in `/Applications/Natron.app`:

@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -80,7 +81,10 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define KNOB_SERIALIZATION_REMOVE_SLAVED_TRACKS 12
 #define KNOB_SERIALIZATION_REMOVE_DEFAULT_VALUES 13
 #define KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION 14
-#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION
+// the option ID of every dimension of a choice ("ChoiceLabel", then "DimensionChoiceLabels" for a choice of more than
+// one dimension, the view pair of an OpenFX plug-in), which a view param is restored by (KnobChoice::restoreIndices())
+#define KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS 15
+#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS
 
 #define VALUE_SERIALIZATION_INTRODUCES_CHOICE_LABEL 2
 #define VALUE_SERIALIZATION_INTRODUCES_EXPRESSIONS 3
@@ -184,11 +188,15 @@ public:
 
 
     ChoiceExtraData()
-        : TypeExtraData(), _choiceString(), _entries(), _helpStrings() {}
+        : TypeExtraData(), _choiceString(), _dimensionChoiceStrings(), _entries(), _helpStrings() {}
 
     virtual ~ChoiceExtraData() {}
 
-    std::string _choiceString;
+    std::string _choiceString; // the option ID of the value (of the first dimension)
+    // The option ID of the value of every dimension (the first one is _choiceString), "" for an index that is not an
+    // option. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
+    // is then restored by its indices only.
+    std::vector<std::string> _dimensionChoiceStrings;
     std::vector<std::string> _entries;
     std::vector<std::string> _helpStrings;
 };
@@ -273,6 +281,27 @@ bool filterKnobChoiceOptionCompat(const std::string& pluginID,
                             const std::string& paramName,
                             std::string* optionID);
 
+/*
+ * @brief The name of the Boolean parameter that the Choice parameter choiceName replaced, or NULL. A saved value of the
+ * Boolean loads into the Choice with loadChoiceFromReplacedBoolean(): off as the option 0, on as the option 1.
+ * The Prefilter Downscaling of the Transform and CornerPin plug-ins, the Tracker and the RotoPaint strokes, saved by
+ * 2.6 development versions, became Downscale Filtering: on is Exact, off is Off.
+ */
+const char* filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName);
+
+/*
+ * @brief The name of the Choice parameter that replaced the Boolean parameter booleanName, or NULL (the reverse of
+ * filterKnobChoiceReplacedBooleanCompat()): the parameter that the expressions and links saved on the Boolean, and the
+ * Python scripts that set it, now apply to.
+ */
+const char* filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName);
+
+/*
+ * @brief Loads savedBoolean, a saved value of the Boolean that choice replaced (filterKnobChoiceReplacedBooleanCompat()),
+ * into choice, with its animation, and makes the loaded option the active one.
+ */
+void loadChoiceFromReplacedBoolean(KnobChoice& choice, KnobI& savedBoolean);
+
 class KnobSerializationBase;
 struct ValueSerialization
 {
@@ -282,6 +311,9 @@ struct ValueSerialization
     MasterSerialization _master;
     std::string _expression;
     bool _exprHasRetVar;
+    // saved as "HasMaster": the state of the knob when it was saved from one (initForSave()), as the file has it when
+    // it was loaded, so that a loaded serialization saved again keeps its link (see PlaceholderNode)
+    bool _hasMaster = false;
 
     ValueSerialization();
 
@@ -304,6 +336,14 @@ struct ValueSerialization
                      const std::string& expr);
 
     void setChoiceExtraLabel(const std::string& label);
+
+    // The link and the expression of the dimension of knob, as initForSave() takes them; the values stay
+    void setLinkAndExpressionFrom(const KnobIPtr & knob, int dimension);
+
+private:
+    void setMasterFrom(const KnobIPtr & knob, int dimension);
+
+public:
 
 
     template<class Archive>
@@ -338,23 +378,27 @@ struct ValueSerialization
             }
         }
 
+        // The static value. A knob without a holder is the one of a serialization that was loaded and is saved again
+        // (PlaceholderNode): the value of the file, not the value of its animation at the time 0, which getValue()
+        // returns for such a knob, whatever the current frame of the timeline.
+        const bool loadedValue = !_knob->getHolder();
         if (isInt && !isChoice) {
-            int v = isInt->getValue(_dimension);
+            int v = loadedValue ? isInt->getRawValue(_dimension) : isInt->getValue(_dimension);
             int defV = isInt->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isBool && !isPage && !isGrp && !isSep && !btn) {
-            bool v = isBool->getValue(_dimension);
+            bool v = loadedValue ? isBool->getRawValue(_dimension) : isBool->getValue(_dimension);
             bool defV = isBool->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isDouble && !isParametric) {
-            double v = isDouble->getValue(_dimension);
+            double v = loadedValue ? isDouble->getRawValue(_dimension) : isDouble->getValue(_dimension);
             double defV = isDouble->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isChoice) {
-            int v = isChoice->getValue(_dimension);
+            int v = loadedValue ? isChoice->getRawValue(_dimension) : isChoice->getValue(_dimension);
             int defV = isChoice->getDefaultValue(_dimension);
             std::vector<ChoiceOption> entries = isChoice->getEntries_mt_safe();
             std::string label;
@@ -366,18 +410,18 @@ struct ValueSerialization
         } else if (isBytes) {
             // raw bytes: XML text can't hold them (NUL bytes, invalid UTF-8). Saved as the value of a String knob
             // (see KnobSerialization::save()): the text of KnobBytes::encodeForSerialization().
-            std::string v = KnobBytes::encodeForSerialization( isBytes->getValue(_dimension) );
+            std::string v = KnobBytes::encodeForSerialization( loadedValue ? isBytes->getRawValue(_dimension) : isBytes->getValue(_dimension) );
             std::string defV = KnobBytes::encodeForSerialization( isBytes->getDefaultValue(_dimension) );
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         } else if (isString) {
-            std::string v = isString->getValue(_dimension);
+            std::string v = loadedValue ? isString->getRawValue(_dimension) : isString->getValue(_dimension);
             std::string defV = isString->getDefaultValue(_dimension);
             ar & ::boost::serialization::make_nvp("Value", v);
             ar & ::boost::serialization::make_nvp("Default", defV);
         }
 
-        bool hasMaster = _knob->isSlave(_dimension);
+        bool hasMaster = _hasMaster;
         ar & ::boost::serialization::make_nvp("HasMaster", hasMaster);
         if (hasMaster) {
             ar & ::boost::serialization::make_nvp("Master", _master);
@@ -522,6 +566,7 @@ struct ValueSerialization
         ///We cannot restore the master yet. It has to be done in another pass.
         bool hasMaster;
         ar & ::boost::serialization::make_nvp("HasMaster", hasMaster);
+        _hasMaster = hasMaster;
         if (hasMaster) {
             ar & ::boost::serialization::make_nvp("Master", _master);
         }
@@ -605,9 +650,10 @@ private:
         KnobParametric* isParametric = dynamic_cast<KnobParametric*>( _knob.get() );
         KnobDouble* isDouble = dynamic_cast<KnobDouble*>( _knob.get() );
         // A KnobBytes is saved as a non-animated String knob whose value is the text of
-        // KnobBytes::encodeForSerialization(), with the same elements as a String knob: Natron 2.5 and older,
-        // which have no Bytes knobs, read it without getting out of step (they don't skip the elements of a
-        // knob of an unknown type), and load() turns it back into a KnobBytes.
+        // KnobBytes::encodeForSerialization(), with the same elements as a String knob, which Natron 2.5 and
+        // older, which have no Bytes knobs, read without getting out of step (they don't skip the elements of a
+        // knob of an unknown type); load() turns it back into a KnobBytes. Natron 2.5 can't open the projects of
+        // Natron 2.6 any more (NodeSerialization version 16, #1754), but the knob keeps this layout.
         KnobBytes* isBytes = dynamic_cast<KnobBytes*>( _knob.get() );
         std::string name = _knob->getName();
         ar & ::boost::serialization::make_nvp("Name", name);
@@ -638,6 +684,16 @@ private:
         ChoiceExtraData* cdata = dynamic_cast<ChoiceExtraData*>(_extraData);
         if (cdata) {
             ar & ::boost::serialization::make_nvp("ChoiceLabel", cdata->_choiceString);
+            if (_dimension > 1) {
+                // the other dimensions (initialize() sets one per dimension)
+                std::vector<std::string> others;
+                if ( (int)cdata->_dimensionChoiceStrings.size() == _dimension ) {
+                    others.assign( cdata->_dimensionChoiceStrings.begin() + 1, cdata->_dimensionChoiceStrings.end() );
+                } else {
+                    others.resize(_dimension - 1);
+                }
+                ar & ::boost::serialization::make_nvp("DimensionChoiceLabels", others);
+            }
         }
 
         // (plug-ins define Bytes params: a KnobBytes is never a user knob, whose String data it doesn't have)
@@ -784,6 +840,16 @@ private:
                 assert(cData);
                 if (cData) {
                     ar & ::boost::serialization::make_nvp("ChoiceLabel", cData->_choiceString);
+                    cData->_dimensionChoiceStrings.clear();
+                    if (version >= KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS) {
+                        std::vector<std::string> others;
+                        if (_dimension > 1) {
+                            ar & ::boost::serialization::make_nvp("DimensionChoiceLabels", others);
+                        }
+                        cData->_dimensionChoiceStrings.push_back(cData->_choiceString);
+                        cData->_dimensionChoiceStrings.insert( cData->_dimensionChoiceStrings.end(), others.begin(), others.end() );
+                        cData->_dimensionChoiceStrings.resize(_dimension);
+                    }
                     /*if (version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
                         // In Natron 2.2.6 we changed the encoding of planes: they no longer are planeLabel + "." + channels
                         // but planeID + "." + channels
@@ -952,10 +1018,14 @@ public:
                 extraData->_entries[i] = options[i].id;
                 extraData->_helpStrings[i] = options[i].tooltip;
             }
-            int idx = isChoice->getValue();
-            if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
-                extraData->_choiceString = extraData->_entries[idx];
+            extraData->_dimensionChoiceStrings.resize(_dimension);
+            for (int i = 0; i < _dimension; ++i) {
+                int idx = isChoice->getValue(i);
+                if ( (idx >= 0) && ( idx < (int)extraData->_entries.size() ) ) {
+                    extraData->_dimensionChoiceStrings[i] = extraData->_entries[idx];
+                }
             }
+            extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
             _extraData = extraData;
         }
         if (_isUserKnob) {
@@ -1041,6 +1111,21 @@ public:
      **/
     void restoreExpressions(const KnobIPtr & knob,
                             const std::map<std::string, std::string>& oldNewScriptNamesMapping);
+
+    /**
+     * @brief For a serialization that was loaded and is saved again (see PlaceholderNode): the links and the
+     * expressions of each dimension become those that knob, which was restored from it, has now (e.g. after a
+     * rename of the node that they name). The values stay as loaded.
+     **/
+    void setLinksAndExpressionsFrom(const KnobIPtr & knob)
+    {
+        const int n = std::min( (int)_values.size(), knob->getDimension() );
+
+        for (int i = 0; i < n; ++i) {
+            _values[i].setLinkAndExpressionFrom(knob, i);
+        }
+        _masterIsAlias = knob->getAliasMaster().get() != 0;
+    }
 
     virtual KnobIPtr getKnob() const OVERRIDE FINAL
     {
@@ -1252,7 +1337,8 @@ private:
     void save(Archive & ar,
               const unsigned int /*version*/) const
     {
-        assert(_knob);
+        // no _knob for a page loaded from a file and saved again (the user pages of a PlaceholderNode): the save only
+        // writes the members
         ar & ::boost::serialization::make_nvp("Name", _name);
         ar & ::boost::serialization::make_nvp("Label", _label);
         ar & ::boost::serialization::make_nvp("Secret", _secret);

@@ -62,6 +62,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/ProjectGui.h"
 #include "Gui/ToolButton.h"
 #include "Gui/RenderStatsDialog.h"
+#include "Gui/PythonPanels.h"
 #include "Gui/ViewerTab.h"
 
 NATRON_NAMESPACE_ENTER
@@ -121,6 +122,18 @@ Gui::~Gui()
     }
     for (std::list<ViewerTab*>::iterator it = viewers.begin(); it != viewers.end(); ++it) {
         delete *it;
+    }
+
+    // and the Python panels in no pane (e.g. unregistered with GuiApp.unregisterPythonPanel() but still alive): child
+    // widgets too, which notifyGuiClosing() did not reach, and ~PyPanel() unregisters them from this Gui
+    {
+        QList<QPointer<Python::PyPanel> > panels;
+        Q_FOREACH(Python::PyPanel* panel, findChildren<Python::PyPanel*>(QString(), Qt::FindDirectChildrenOnly)) {
+            panels.push_back( QPointer<Python::PyPanel>(panel) );
+        }
+        for (int i = 0; i < panels.size(); ++i) {
+            delete panels[i].data();
+        }
     }
 
     // Delete the node graphs of the groups now too, including those that removeGroupGui() deleted

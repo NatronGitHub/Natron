@@ -9,7 +9,7 @@ maintainer's point of view it is best understood as three things layered on top
 of each other:
 
 1. **An OpenFX host.** The heart of Natron is a complete implementation of the
-   `OpenFX <http://openeffects.org/>`_ image-effect plug-in API (OFX v1.5).
+   `OpenFX <http://openeffects.org/>`_ image-effect plug-in API (OFX 1.5.1).
    Most of the "nodes" a user sees — blur, transform, color correction, readers,
    writers — are OpenFX plug-ins loaded at run time from shared libraries.
    Natron hosts them: it loads plug-ins, describes clips and parameters to them,
@@ -26,8 +26,9 @@ of each other:
    the parameter panels, roto/paint and tracking tools, and a Python scripting
    environment.
 
-These three layers map almost directly onto the top-level source directories:
-``HostSupport`` and ``libs/OpenFX`` (the OFX host), ``Engine`` (nodes, rendering,
+These three layers map almost directly onto the source directories:
+``libs/OpenFX`` (the OFX API and its generic host library,
+``libs/OpenFX/HostSupport``), ``Engine`` (nodes, rendering,
 cache, built-in effects, the Python API), and ``Gui`` (the Qt application). The
 ``App``, ``Renderer`` and ``PythonBin`` directories are thin ``main()`` wrappers
 that produce the executables.
@@ -51,7 +52,7 @@ to keep them in mind when reading the code:
 
 - **Interactivity with real-time feedback.** Everything the user does produces
   immediate feedback in the viewer. This drives the demand-driven renderer, the
-  cache, proxy (downscaled) rendering, and the separation of rendering from the
+  cache, :term:`proxy` (downscaled) rendering, and the separation of rendering from the
   GUI thread.
 
 - **Headless operation.** The same engine must run without any GUI for
@@ -60,7 +61,7 @@ to keep them in mind when reading the code:
   depend on the Gui.** The abstract interface pattern described in
   :ref:`maint-design` exists to enforce exactly this.
 
-- **Extensibility.** Users extend Natron with OpenFX plug-ins, with *PyPlugs*
+- **Extensibility.** Users extend Natron with OpenFX plug-ins, with :term:`PyPlugs <PyPlug>`
   (node groups saved as Python), and with Python callbacks and panels. The
   Python binding layer (Shiboken/PySide) and the ``Py*`` classes in ``Engine``
   and ``Gui`` exist for this.
@@ -123,9 +124,11 @@ libraries; **each layer may depend only on the layers below it.**
        cache, the built-in effects, color, images, the project model, and the
        Python API.
    * - OpenFX host
-     - ``HostSupport/`` · ``libs/OpenFX``
+     - ``libs/OpenFX/HostSupport`` · ``libs/OpenFX_extensions``
      - The implementation of the OpenFX host contract that loads and drives
-       plug-ins (most nodes are OFX plug-ins).
+       plug-ins (most nodes are OFX plug-ins). CMake builds it as openfx's
+       ``OfxHost`` target, which Natron's ``CMakeLists.txt`` aliases as
+       ``HostSupport`` (and ``OfxHostOpenGL`` as ``HostSupportOpenGL``).
    * - Bundled libraries
      - ``libs/``
      - Third-party code built from source (listed in
@@ -136,18 +139,18 @@ libraries; **each layer may depend only on the layers below it.**
 The diagram shows the CMake targets of these layers and what each one links.
 ``natron-python`` is a plain Python interpreter (``Py_Main``): it shares a few
 ``Global/`` helpers with Natron but does not link the Engine. ``HostSupport``
-is compiled from the sources of ``libs/OpenFX``.
+is openfx's ``OfxHost`` target, built from ``libs/OpenFX/HostSupport`` and the
+parametric parameters of ``libs/OpenFX_extensions``.
 
 .. mermaid::
    :alt: Natron links NatronGui; NatronGui and NatronRenderer link
-         NatronEngine; NatronEngine links HostSupport, which is compiled from
-         the libs/OpenFX sources, embeds Python, and links the bundled ceres,
+         NatronEngine; NatronEngine links HostSupport (built from
+         libs/OpenFX/HostSupport), embeds Python, and links the bundled ceres,
          libmv, openMVG, md4c and libtess; NatronGui also links qhttpserver;
          natron-python links only Python. NatronGui implements the interfaces
          that NatronEngine declares in its *I.h headers.
-   :caption: Layers and executables. Solid arrows: "links". Dotted arrows:
-             HostSupport is compiled from libs/OpenFX; the GUI implements the
-             Engine's ``*I.h`` interfaces.
+   :caption: Layers and executables. Solid arrows: "links". Dotted arrow:
+             the GUI implements the Engine's ``*I.h`` interfaces.
 
    flowchart TB
        subgraph apps ["Executables"]
@@ -157,8 +160,7 @@ is compiled from the sources of ``libs/OpenFX``.
        end
        Gui["Gui/<br/>NatronGui"]
        Engine["Engine/<br/>NatronEngine"]
-       HostSupport["HostSupport/<br/>HostSupport"]
-       OpenFX["libs/OpenFX<br/>OFX headers and host support sources"]
+       HostSupport["libs/OpenFX/HostSupport<br/>HostSupport (OfxHost)"]
        Python(["Python"])
        subgraph bundled ["Bundled libraries (libs/)"]
            EngineLibs["ceres, libmv, openMVG,<br/>md4c, libtess"]
@@ -173,7 +175,6 @@ is compiled from the sources of ``libs/OpenFX``.
        Engine --> EngineLibs
        Engine --> Python
        PythonBin --> Python
-       HostSupport -. "compiled from" .-> OpenFX
        Gui -. "implements NodeGuiI, KnobGuiI, ..." .-> Engine
 
 The golden rule is that **dependencies only point downward**. ``Gui`` knows
@@ -293,6 +294,8 @@ a ``NodeCollection`` its ``Node`` objects, a ``Node`` its ``EffectInstance``,
 a ``KnobHolder`` its knobs), and children point back to their parent with a
 ``weak_ptr``.
 
+.. _maint-effect-hierarchy:
+
 The effect class hierarchy
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -362,7 +365,7 @@ This split is deliberate and worth internalizing. The ``Node`` is a durable
 graph object with a stable identity, connections and undo history. The
 ``EffectInstance`` is the possibly-replaceable behavior. Keeping them apart lets
 Natron do things like reset or reload a plug-in, swap a Read node's decoder when
-the file type changes, or run several render clones of the same effect
+the file type changes, or run several :term:`render clones <render clone>` of the same effect
 concurrently, all without disturbing the graph topology the user built.
 
 The OpenFX host at the center
@@ -382,15 +385,15 @@ The rendering pipeline in one paragraph
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Rendering is **pull-based**. An output effect (the Viewer or a Writer) asks its
-input for a *region of interest* of an image at a given time, view and
-resolution (mip-map level / proxy). That call — ``EffectInstance::renderRoI()``
+input for a :term:`region of interest` of an image at a given time, view and
+resolution (:term:`mip-map level` / proxy). That call — ``EffectInstance::renderRoI()``
 — recurses upstream: each effect computes which region of *its* inputs it needs,
 asks for them (again through ``renderRoI``), then renders its own output,
 possibly split into rectangles rendered on several threads. Results are stored
 in the cache under a hash of everything that can affect them, so unchanged
 sub-results are reused on the next frame or the next parameter tweak. The whole
 recursive render is coordinated by scheduler threads and carries per-render
-state through thread-local storage (``ParallelRenderArgs``). This is the single
+state through :term:`thread-local storage <TLS>` (``ParallelRenderArgs``). This is the single
 most complex part of the code and has its own chapter, :ref:`maint-rendering`.
 
 .. _maint-startup:

@@ -1,0 +1,106 @@
+name: Weekly build key
+
+# The build key of a weekly run (#2156), for the repositories that build packages (the openfx*
+# repositories, and Natron if it wants), around Natron's .github/workflows/sdk_release.sh, the one
+# copy of that script. Read-only (contents: read): its caller grants no write permission. Called
+# from another repository, pinned to a commit, with script_ref set to the same commit; the header
+# of weekly_release.yml (the publication) shows a whole weekly run.
+#
+# Outputs the build key (key), its inputs (inputs) and whether the newest published build of
+# every PREFIX of pattern has that key (unchanged: 'true' or 'false'). Records the key on every
+# run as the weekly-key artifact (build-key.txt, build-inputs.txt). Writes the job summary when
+# the key is unchanged: only the fully pinned jobs may skip a scheduled run then; the rolling jobs
+# rebuild every week. A repository that publishes nothing (openfx, openfx-supportext) passes only
+# key_inputs and script_ref: with no pattern, nothing is compared and unchanged is 'false' (an
+# empty pattern never makes a caller skip), and the weekly-key artifact is its record of the key.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The release of the dated weekly assets (the one weekly_release.yml publishes to); unused without a pattern'
+        type: string
+        default: natron_testing
+      pattern:
+        description: 'The PREFIXes of the asset names, one per platform and architecture, separated by spaces (e.g. openfx-io-master-Linux-x86_64-); empty for a repository that publishes nothing: then unchanged is false'
+        type: string
+        default: ''
+      id_regex:
+        description: 'The ERE of the dated build id after the PREFIX (sdk_release.sh -u): <YYYYMMDD>-<sha, 7+ hex digits>; the same as for weekly_release.yml'
+        type: string
+        default: '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+'
+      key_inputs:
+        description: 'The inputs of the build key, NAME=VALUE lines (sdk_release.sh key)'
+        type: string
+        required: true
+      script_ref:
+        description: 'The commit of NatronGitHub/Natron whose sdk_release.sh is used: the commit that "uses:" pins this workflow to'
+        type: string
+        required: true
+    outputs:
+      key:
+        description: 'The build key'
+        value: ${{ jobs.check.outputs.key }}
+      inputs:
+        description: 'Its inputs, sorted'
+        value: ${{ jobs.check.outputs.inputs }}
+      unchanged:
+        description: "'true' if the newest build of every PREFIX has this key"
+        value: ${{ jobs.check.outputs.unchanged }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      inputs: ${{ steps.key.outputs.inputs }}
+      unchanged: ${{ steps.key.outputs.unchanged }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: NatronGitHub/Natron
+          ref: ${{ inputs.script_ref }}
+          path: natron-ci
+          persist-credentials: false
+          sparse-checkout: .github/workflows/sdk_release.sh
+          sparse-checkout-cone-mode: false
+      - id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          PATTERN: ${{ inputs.pattern }}
+          ID_REGEX: ${{ inputs.id_regex }}
+          KEY_INPUTS: ${{ inputs.key_inputs }}
+        run: |
+          tool=natron-ci/.github/workflows/sdk_release.sh
+          [ -n "$KEY_INPUTS" ] || { echo "::error::weekly_key.yml needs key_inputs (NAME=VALUE lines)"; exit 1; }
+          key=$("$tool" key -i "$RUNNER_TEMP/build-inputs.txt" <<< "$KEY_INPUTS")
+          echo "build key $key:"; cat "$RUNNER_TEMP/build-inputs.txt"
+          # no PREFIX (a repository that publishes nothing, or a blank pattern): nothing to compare,
+          # so changed, never vacuously unchanged
+          unchanged=false lines=''
+          [ -z "${PATTERN//[[:space:]]}" ] || unchanged=true
+          for prefix in $PATTERN; do
+            # "unchanged since <date> (<key>): <build> on <tag>"
+            u=$("$tool" unchanged -u "$ID_REGEX" "$TAG" "$prefix" "$key") || unchanged=false
+            echo "$u"; lines="$lines$u"$'\n'
+          done
+          if [ "$unchanged" = true ]; then
+            { echo "### $(head -1 <<< "$lines" | sed "s|): .*|)|"): only the fully pinned jobs may skip a scheduled run; the rolling jobs rebuild every week"
+              echo; echo '```'; echo "$lines"; cat "$RUNNER_TEMP/build-inputs.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          { echo "key=$key"; echo "unchanged=$unchanged"
+            echo "inputs<<EOF_INPUTS"; cat "$RUNNER_TEMP/build-inputs.txt"; echo "EOF_INPUTS"; } >> "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/weekly-key"
+          echo "$key" > "$RUNNER_TEMP/weekly-key/build-key.txt"
+          cp "$RUNNER_TEMP/build-inputs.txt" "$RUNNER_TEMP/weekly-key/build-inputs.txt"
+      # the key of every run (#2156), also when nothing is published
+      - uses: actions/upload-artifact@v7
+        with:
+          name: weekly-key
+          path: ${{ runner.temp }}/weekly-key/
+          retention-days: 14
+          overwrite: true        # a re-run of this job replaces it

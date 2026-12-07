@@ -60,7 +60,7 @@ OPENFX_ARENA_GIT_BRANCH=""
 OPENFX_GMIC_GIT_BRANCH=""
 
 
-# Set by checkout-natron.sh
+# Set by launchBuildMain.sh
 NATRON_GIT_COMMIT=""
 
 NATRON_VERSION_MAJOR=""
@@ -86,14 +86,8 @@ OPENFX_GMIC_GIT_COMMIT=""
 # Either [relwithdebinfo, release, debug]
 COMPILE_TYPE=""
 
-# Build system for Natron: cmake or qmake (deprecated)
-NATRON_BUILD_SYSTEM=""
-
 # Extra cmake flags
 NATRON_EXTRA_CMAKE_FLAGS=""
-
-# Extra qmake flags
-NATRON_EXTRA_QMAKE_FLAGS=""
 
 # Extra Python modules install script
 EXTRA_PYTHON_MODULES_SCRIPT=""

@@ -47,7 +47,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Global/GitVersion.h"
 
 #include "Engine/AppManager.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
@@ -466,9 +466,21 @@ AboutWindow::AboutWindow(QWidget* parent)
     _licenseText = new QTextBrowser(_tabWidget);
     _licenseText->setOpenExternalLinks(false);
     {
-        QFile license( QString::fromUtf8(":LICENSE.txt") );
-        license.open(QIODevice::ReadOnly | QIODevice::Text);
-        _licenseText->setText( QString::fromUtf8( license.readAll() ) );
+        // The source code is GPL 2.0 or later, the binary packages GPL 3.0 as a whole: show both texts.
+        // The same notice is on the licence page of the Windows installer
+        // (tools/jenkins/build-Windows-installer.sh) and in README.md: keep them in step.
+        QString licenseStr = tr("Natron's source code is licensed under the GNU General Public License, "
+                                "version 2 or (at your option) any later version. The binary packages "
+                                "distributed by the Natron developers also contain components under the "
+                                "GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed "
+                                "under the GPL 3.0 as a whole. Both licences follow: version 2, then version 3.");
+        const char* const files[] = { ":LICENSE.txt", ":LICENSE-GPL-3.0.txt" };
+        for (const char* fileName : files) {
+            QFile license( QString::fromUtf8(fileName) );
+            license.open(QIODevice::ReadOnly | QIODevice::Text);
+            licenseStr += QString::fromUtf8("\n\n\n") + QString::fromUtf8( license.readAll() );
+        }
+        _licenseText->setPlainText(licenseStr);
     }
     _tabWidget->addTab( _licenseText, tr("License") );
 
@@ -586,13 +598,12 @@ AboutWindow::updateLibrariesVersions()
                        .arg( appPTR->getMd4cVersion() )
                        .arg( appPTR->getCeresVersion() )
                        .arg( appPTR->getOpenMVGVersion() );
-    std::list<OpenGLRendererInfo> openGLRenderers;
-    OSGLContext::getGPUInfos(openGLRenderers);
+    const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         libsText += (QLatin1String("<h3>") +
                      tr("OpenGL renderers:") +
                      QLatin1String("</h3>"));
-        for (std::list<OpenGLRendererInfo>::iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
+        for (std::vector<OpenGLRendererInfo>::const_iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
             libsText += (QLatin1String("<p>") +
                          tr("%1 from %2").arg( QString::fromUtf8( it->rendererName.c_str() ) )
                                         .arg( QString::fromUtf8( it->vendorName.c_str() ) ) +

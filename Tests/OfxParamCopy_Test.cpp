@@ -343,3 +343,29 @@ TEST_F(OfxParamCopyTest, Rectangles)
         EXPECT_EQ( position, valueAt(f, 0, 1.) + ' ' + valueAt(f, 1, 1.) ) << from;
     }
 }
+
+// The three rows of a Natron 3x3 matrix (kNatronOfxParamPropDoubleTypeMatrix3x3) are three Double3D parameters on
+// the dimensions 0-2, 3-5 and 6-8 of one knob: paramCopy(matrix_row2, matrix_row1) copies the first row to the
+// second one and leaves the others unchanged (it cloned the whole knob onto itself, so it copied nothing, #2111).
+TEST_F(OfxParamCopyTest, MatrixRows)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobIPtr m = knob("matrix");
+    ASSERT_TRUE( m && (m->getDimension() == 9) );
+    for (int dim = 0; dim < 9; ++dim) {
+        setValue(m, dim, dim / 3, 1., false); // row r, column c: r + 0.5 + 3 * r + c
+    }
+    std::string before[9];
+    for (int dim = 0; dim < 9; ++dim) {
+        before[dim] = valueAt(m, dim, 1.);
+    }
+
+    EXPECT_EQ( kOfxStatOK, paramCopy("matrix_row2", "matrix_row1", 0., NULL) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_EQ( before[c], valueAt(m, c, 1.) ) << "row 1, column " << c;
+        EXPECT_EQ( before[c], valueAt(m, 3 + c, 1.) ) << "row 2, column " << c;
+        EXPECT_EQ( before[6 + c], valueAt(m, 6 + c, 1.) ) << "row 3, column " << c;
+    }
+}

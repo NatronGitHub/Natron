@@ -15,7 +15,9 @@ Natron 2.6 binaries are 64-bit only. 32-bit systems are no longer supported.
 
 Operating system and processor:
 
-- **Windows:** Windows 10 or later, 64-bit, on an x86-64 processor.
+- **Windows:** Windows 10 or later, 64-bit, on an x86-64 processor. A preview build for
+  Windows 11 on Arm (ARM64 processors, e.g. Snapdragon) is also available (Windows 10 on Arm
+  is untested).
 - **macOS:** macOS 14 (Sonoma) or later, on a Mac with Apple Silicon (arm64)
   or an Intel processor (x86-64).
 - **Linux:** a 64-bit distribution (x86-64 or aarch64) at least as recent as

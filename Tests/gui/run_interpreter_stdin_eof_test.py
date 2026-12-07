@@ -30,6 +30,11 @@ never exited and its output grew without bound.
 
 With a pipe on stdin, the prompt must run the commands of the pipe, then exit with status 0.
 
+A script that raises an exception, or that doesn't exist, makes the exit status 1: the error is printed and
+the prompt still starts. A raising --onload script does the same, and a missing one exits with status 1 at once.
+Before, the status was 0, so a test script that raised before natron.quit() passed. natron.quit(0) at the prompt
+still exits with status 0.
+
 Exit status: 0 on success, 1 on failure.
 """
 
@@ -55,9 +60,15 @@ if sys.platform == "win32":
 sys.stdout.write("SCRIPT_DONE\\n"); sys.stdout.flush()
 """
 
+RAISING_SCRIPT = """
+import sys
+sys.stdout.write("SCRIPT_" + "STARTED\\n"); sys.stdout.flush()
+raise ValueError("natron test error")
+"""
 
-def run(renderer, script, out_path, stdin, stdin_data=None):
-    """Runs NatronRenderer -t script with the given stdin, returns (status, output).
+
+def run(renderer, script, out_path, stdin, stdin_data=None, extra_args=()):
+    """Runs NatronRenderer -t script [extra_args] with the given stdin, returns (status, output).
 
     The output goes to a file, not a pipe, and the process is killed when the file grows past
     MAX_OUTPUT or after TIMEOUT: status is then None.
@@ -66,7 +77,8 @@ def run(renderer, script, out_path, stdin, stdin_data=None):
         # FP traps on, as before (the other drivers disable them, as Natron --test does)
         env = natronrunner.natron_env(os.path.dirname(out_path),
                                       NATRON_NO_FP_TRAPS=os.environ.get("NATRON_NO_FP_TRAPS"))
-        p = subprocess.Popen([renderer, "--no-settings", "-t", script], env=env,
+        command = [renderer, "--no-settings", "-t", script] + list(extra_args)
+        p = subprocess.Popen(natronrunner.with_cache_dir(command, env), env=env,
                              stdin=stdin, stdout=out, stderr=subprocess.STDOUT)
         if stdin_data is not None:
             p.stdin.write(stdin_data)
@@ -115,6 +127,45 @@ def main():
                              b'import sys\nsys.stdout.write("PIPED_" + "COMMAND\\n")\n')
         if status != 0 or "SCRIPT_DONE" not in output or "PIPED_COMMAND" not in output or "Traceback" in output:
             sys.stdout.write("FAIL: piped stdin: status %s\n%s\n" % (status, output[-4000:]))
+            failed = True
+
+        # 3. the script raises: status 1, after the prompt; natron.quit(0) at the prompt gives 0
+        raising = os.path.join(tmp, "raising.py")
+        with open(raising, "w") as f:
+            f.write(RAISING_SCRIPT)
+        with open(os.devnull, "rb") as devnull:
+            status, output = run(renderer, raising, os.path.join(tmp, "raising.log"), devnull)
+        if status != 1 or "SCRIPT_STARTED" not in output or "natron test error" not in output:
+            sys.stdout.write("FAIL: raising script: status %s (expected 1)\n%s\n" % (status, output[-4000:]))
+            failed = True
+        status, output = run(renderer, raising, os.path.join(tmp, "raising-quit.log"), subprocess.PIPE,
+                             b'import sys\nfrom NatronEngine import natron\nsys.stdout.write("PIPED_" + "COMMAND\\n")\n'
+                             b'natron.quit(0)\n')
+        if status != 0 or "PIPED_COMMAND" not in output:
+            sys.stdout.write("FAIL: raising script, then natron.quit(0) at the prompt: status %s (expected 0)\n%s\n"
+                             % (status, output[-4000:]))
+            failed = True
+
+        # 4. the script doesn't exist: status 1, with an error
+        missing = os.path.join(tmp, "missing.py")
+        with open(os.devnull, "rb") as devnull:
+            status, output = run(renderer, missing, os.path.join(tmp, "missing.log"), devnull)
+        if status != 1 or "No such file" not in output:
+            sys.stdout.write("FAIL: missing script: status %s (expected 1)\n%s\n" % (status, output[-4000:]))
+            failed = True
+
+        # 5. the --onload script raises, or doesn't exist: status 1
+        with open(os.devnull, "rb") as devnull:
+            status, output = run(renderer, script, os.path.join(tmp, "onload-raising.log"), devnull,
+                                 extra_args=("--onload", raising))
+        if status != 1 or "SCRIPT_DONE" not in output or "natron test error" not in output:
+            sys.stdout.write("FAIL: raising --onload script: status %s (expected 1)\n%s\n" % (status, output[-4000:]))
+            failed = True
+        with open(os.devnull, "rb") as devnull:
+            status, output = run(renderer, script, os.path.join(tmp, "onload-missing.log"), devnull,
+                                 extra_args=("--onload", missing))
+        if status != 1:
+            sys.stdout.write("FAIL: missing --onload script: status %s (expected 1)\n%s\n" % (status, output[-4000:]))
             failed = True
 
     if not failed:

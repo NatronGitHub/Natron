@@ -23,6 +23,7 @@
 // Each test runs both sides in two threads; a watchdog aborts the test binary if they don't finish,
 // so a deadlock fails the test instead of hanging it. A ThreadSanitizer build also reports the
 // inversion itself ("lock-order-inversion"), even when the threads don't actually deadlock.
+// Also the values read on the main thread while a set is queued (#1955).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -38,6 +39,9 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+
+#include <QtCore/QCoreApplication>
+#include <QtCore/QThread>
 
 #include <gtest/gtest.h>
 
@@ -177,4 +181,27 @@ TEST(KnobLockOrder, CloneBothWays)
     EXPECT_TRUE(b->getValue(1) == 2. || b->getValue(1) == 4.);
     a.reset();
     b.reset();
+}
+
+// https://github.com/NatronGitHub/Natron/issues/1955: a value set on the main thread while the holder can't set values
+// (a node during a render) is queued until dequeueValuesSet(). getValue() returned it on the main thread, but
+// getValueAtTime() returned the value before it, so the undo command of an overlay drag read a stale old value and the
+// overlays drew from it.
+TEST(KnobQueuedValue, GetValueAtTimeReturnsTheQueuedValueOnTheMainThread)
+{
+    ASSERT_EQ( QThread::currentThread(), qApp->thread() );
+    LockOrderTestHolder holder;
+    KnobDoublePtr knob = AppManager::createKnob<KnobDouble>(&holder, std::string("value"), 1);
+    knob->setName("value");
+    knob->setValue(1.);
+    holder.setCanSetValue(false);
+    knob->setValue(2.); // queued
+    EXPECT_EQ( 2., knob->getValue(0) );
+    EXPECT_EQ( 2., knob->getValueAtTime(0., 0) );
+    EXPECT_EQ( 2., knob->getValueAtTime(10., 0) );
+
+    holder.setCanSetValue(true);
+    knob->dequeueValuesSet(true /*disableEvaluation*/);
+    EXPECT_EQ( 2., knob->getValueAtTime(0., 0) );
+    knob.reset();
 }

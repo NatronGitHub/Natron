@@ -20,9 +20,14 @@
 // every drag and, at each pen motion, sets its double parameters "y" then "x" in one edit block, as the Transform
 // overlay sets all its parameters: y is the number of pen motions of the drag divided by 2, so that it changes only
 // at every other motion, and x is the pen x. The keys E and T add 1 to x and to y, each in its own edit block, outside
-// any drag (Tests/gui/test_overlay_key_undo.py). It is an identity: it never renders.
+// any drag (Tests/gui/test_overlay_key_undo.py). The pen up that ends a drag is counted ("OverlayDrag.penUp",
+// Tests/gui/test_overlay_time.py). It is an identity, unless its parameter "delay" is set: then its render takes that
+// many milliseconds (and leaves the output as the host gives it), so that the viewer renders while the overlay sets the
+// parameters, which queues them (#1955).
 
+#include <chrono>
 #include <cstring>
+#include <thread>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
@@ -116,6 +121,9 @@ overlayMain(const char* action,
         return setParams(inArgs);
     }
     if (std::strcmp(action, kOfxInteractActionPenUp) == 0) {
+        if (gDragging) {
+            natronTestIncrementCounter("OverlayDrag.penUp"); // the pen up of a drag (Tests/gui/test_overlay_time.py)
+        }
         gDragging = false;
 
         return kOfxStatOK;
@@ -153,10 +161,32 @@ defineParams(OfxImageEffectHandle effect)
             return kOfxStatFailed;
         }
         gPropSuite->propSetString(props, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
-        gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+        // they animate once a test sets a key (test_overlay_drag_undo.py)
     }
+    OfxPropertySetHandle props;
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "delay", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
 
     return kOfxStatOK;
+}
+
+// the "delay" parameter (milliseconds), 0 if it can't be read
+int
+getDelay(OfxImageEffectHandle effect)
+{
+    OfxParamSetHandle paramSet = 0;
+    OfxParamHandle delay = 0;
+    int ms = 0;
+
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "delay", &delay, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValue(delay, &ms) != kOfxStatOK) ) {
+        return 0;
+    }
+
+    return ms;
 }
 
 OfxStatus
@@ -206,8 +236,16 @@ overlayDragPluginMain(const char* action,
         return defineParams(effect);
     }
     if (std::strcmp(action, kOfxImageEffectActionIsIdentity) == 0) {
-        // never renders: the output is the input
+        if (getDelay(effect) > 0) {
+            return kOfxStatReplyDefault; // renders
+        }
+        // the output is the input
         gPropSuite->propSetString(outArgs, kOfxPropName, 0, kOfxImageEffectSimpleSourceClipName);
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        std::this_thread::sleep_for( std::chrono::milliseconds( getDelay(effect) ) );
 
         return kOfxStatOK;
     }

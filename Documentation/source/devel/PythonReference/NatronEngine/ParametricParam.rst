@@ -49,6 +49,9 @@ control points and remove them.
 You can peak the value of the curve at a special *parametric position*  with the :func:`getValue(dimension,parametricPosition)<NatronEngine.ParametricParam.getValue>`
 function. The *parametric position* is represented by the X axis on the graphical user interface.
 
+The *dimension* of these functions is the index of the curve. With a curve that the parameter doesn't have,
+they do nothing and return 0, or NatronEngine.Natron.StatusEnum.eStatusFailed (see :doc:`Param`).
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -198,7 +201,8 @@ Set the color of the curve at the given *dimension*.
 Set the value of an existing control point on the curve at the given *dimension*.
 The *nthCtl* parameter is the (zero based) index of the control point (by increasing X order).
 The point will be placed at the coordinates defined by (key,value) and will have the derivatives
-given by *leftDerivative* and *rightDerivatives*.
+given by *leftDerivative* and *rightDerivatives*: unless it is broken, its interpolation becomes
+free, so that they are not computed from the other control points.
 
 This function returns a NatronEngine.Natron.StatusEnum.eStatusOK upon success, otherwise
 NatronEngine.Natron.StatusEnum.eStatusFailed is returned upon failure.

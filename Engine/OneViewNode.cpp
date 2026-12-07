@@ -146,6 +146,31 @@ OneViewNode::isIdentity(double time,
     return true;
 }
 
+StatusEnum
+OneViewNode::getRegionOfDefinition(U64 /*hash*/,
+                                   double time,
+                                   const RenderScale & scale,
+                                   ViewIdx /*view*/,
+                                   RectD* rod)
+{
+    // Every view is the chosen view of the input (isIdentity()), so its region of definition is the one
+    // of the input at that view. The default (EffectInstance::getRegionOfDefinition()) asks the input
+    // at the view being rendered.
+    EffectInstancePtr input = getInput(0);
+
+    if (!input) {
+        // the output is black (an identity of a disconnected input): an empty RoD, not a failure (#1602)
+        rod->clear();
+
+        return eStatusOK;
+    }
+    KnobChoicePtr viewKnob = _imp->viewKnob.lock();
+    const ViewIdx inputView( viewKnob ? viewKnob->getValue() : 0 );
+    bool isProjectFormat = false;
+
+    return input->getRegionOfDefinition_public(input->getRenderHash(), time, scale, inputView, rod, &isProjectFormat);
+}
+
 FramesNeededMap
 OneViewNode::getFramesNeeded(double time,
                              ViewIdx /*view*/)

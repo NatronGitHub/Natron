@@ -163,5 +163,10 @@ module layout (QtWidgets for widgets)::
 
     label = QtWidgets.QLabel("Hello")
 
+The Natron packages ship only these PySide2 modules: QtCore, QtGui, QtWidgets, QtNetwork,
+QtConcurrent, QtPrintSupport, QtXml, QtUiTools and QtOpenGLFunctions, plus QtSvg on macOS and
+Linux, QtQml on macOS and Windows, and QtAxContainer (ActiveX) on Windows. Importing any other one
+(QtWebEngineWidgets, QtSql, QtTest, QtOpenGL, QtMultimedia, QtQuick...) raises ``ImportError``.
+
 Don't install another PySide or PyQt into Natron's Python: the bindings must be the ones that
 Natron was built with.

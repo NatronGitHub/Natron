@@ -18,9 +18,9 @@
 
 """Helpers shared by the headless tests (Tests/gui/headless_*.py).
 
-Each test is run by "NatronRenderer -t headless_<name>.py" (ctest test headless.<name>, see
-Tests/CMakeLists.txt), which puts the directory of the script on sys.path. A test defines main(app)
-and ends with run(main), which exits with natron.quit(status): 0 on success, SKIP (77) if main
+Each test is run by "NatronRenderer --no-settings --cache-dir <folder> -t headless_<name>.py" (ctest test
+headless.<name>, see Tests/CMakeLists.txt), which puts the directory of the script on sys.path. A test
+defines main(app) and ends with run(main), which exits with natron.quit(status): 0 on success, SKIP (77) if main
 raised Skipped (e.g. a plug-in it needs is not on OFX_PLUGIN_PATH), 1 on failure.
 
 Engine only (NatronEngine): NatronRenderer has no GUI. The GUI tests use natrontest.py.

@@ -1,0 +1,321 @@
+#!/bin/bash
+# Archives on GitHub releases with a retention rule, and the build keys of weekly runs: the build
+# SDKs and the weekly packages (NatronGitHub/Natron#2156). The same file is used, unchanged, by
+# Natron and the openfx* repositories: the release tags, the asset names and the platform and
+# architecture keys are all arguments. gh reads GH_TOKEN, and GH_REPO (default:
+# GITHUB_REPOSITORY), from the environment.
+#
+#   sdk_release.sh [-R OWNER/REPO] COMMAND ...   (-R: the repository of the releases, for gh)
+#
+#   sdk_release.sh upload [-t TITLE] [-N NOTES] [-b BUILD_NAME -a NAME [-s OLD=NEW]...] TAG FILE...
+#       Upload each FILE and its FILE.sha256 (sha256sum format) to the release TAG, replacing the
+#       assets of the same name. A missing TAG is created as a pre-release (at GITHUB_SHA), with
+#       TITLE and NOTES. A FILE larger than GitHub's 2 GiB asset limit is uploaded in parts,
+#       FILE.partaa, FILE.partab, ... (split), which download joins. With -b and -a, every FILE
+#       is BUILD_NAME<suffix> and is uploaded as NAME<suffix>, where -s replaces the suffix OLD
+#       with NEW (e.g. -s -unit_tests_failures.zip=-tests-failures.zip).
+#   sdk_release.sh prune [-n] [-u ERE] [-d DAYS] [-K KEEP] [-k ID]... TAG PREFIX...
+#       Delete the archives of TAG uploaded more than DAYS (30) days ago, except the KEEP (2)
+#       newest complete archives of each PREFIX (one platform and architecture, e.g.
+#       natron-sdk-macos-arm64-) and the archives ID. An archive is a set of assets, all named
+#       PREFIX<id><suffix>, where <id> is the longest match of the extended regular expression
+#       ERE (default: up to the first dot, [^.]+) and <suffix> is empty or starts with "." or
+#       "-": e.g. <key>.tar.zst with its parts and its .sha256, or <date>-<sha>.dmg with its
+#       .sha256 and its -tests.txt (ERE: the dated ids below). Its date is the newest of their
+#       upload dates, and its ID is PREFIX<id>. An asset belongs to the longest PREFIX that its
+#       name starts with; the assets that match no PREFIX and ERE are never deleted. On a
+#       release that also has stable names (e.g. PREFIX-latest.tar.xz, or natron_testing's),
+#       always give an ERE that only dated ids match, e.g. the weekly
+#       [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+
+#       (<YYYYMMDD>-<sha>; no {n} intervals: mawk), or [0-9]+-[0-9]+ for <date>-<n> versions,
+#       which also keeps a longer prefix out (natron_package_repo-clangarm64-... never matches
+#       natron_package_repo- with it). An archive is complete when each of its files (whole or
+#       in parts) has its .sha256 (uploaded last, deleted first). -n: print what would be
+#       deleted, delete nothing.
+#   sdk_release.sh find [-u ERE] TAG PREFIX
+#       Print "<upload date> <ID>" of the complete archives of PREFIX on TAG, newest first
+#       (nothing if TAG doesn't exist or can't be read).
+#   sdk_release.sh ids [-u ERE] PREFIX...
+#       Print the IDs of the archives of the file names on stdin (e.g. of the files to upload).
+#   sdk_release.sh download TAG NAME DIR
+#       Download the asset NAME of TAG (joining its parts) into DIR/NAME and check it against
+#       NAME.sha256, with retries.
+#   sdk_release.sh key [-i INPUTS_FILE] [NAME=VALUE...]
+#       Print the build key: the SHA-256 of the sorted NAME=VALUE lines (the arguments, or else
+#       the lines of stdin), and write those lines to INPUTS_FILE. The NAME=VALUEs are everything
+#       that goes into the package: its commit, the commits of its dependencies, its SDK key, ...
+#       It is published as <ID>-build-key.txt, and the lines as <ID>-build-inputs.txt.
+#   sdk_release.sh unchanged [-u ERE] TAG PREFIX KEY
+#       Exit status 0 if the newest archive of PREFIX on TAG has an <ID>-build-key.txt whose
+#       first line is KEY, printing "unchanged since <its upload date> (<KEY>): <ID> on TAG",
+#       else 1 (also when there is no such archive or key).
+#
+# For the tests (sdk_release_test.sh): SDK_RELEASE_ASSETS is a file of "<upload date> <name>"
+# lines used instead of the assets of TAG, SDK_RELEASE_NOW the current time (seconds since the
+# epoch), and SDK_RELEASE_FILES a directory that unchanged reads the key from instead of TAG.
+set -euo pipefail
+
+# the defaults of prune -d and -K
+RETENTION_DAYS=30
+KEEP_NEWEST=2
+# below GitHub's limit of 2 GiB per release asset
+PART_BYTES=$((1900 * 1024 * 1024))
+
+if [ -z "${GH_REPO:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then export GH_REPO=$GITHUB_REPOSITORY; fi
+
+usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
+
+# "<upload date> <name>" of each asset of the release $1 (ISO 8601 UTC dates, which sort as
+# strings); fails if the release doesn't exist
+assets() {
+    if [ -n "${SDK_RELEASE_ASSETS:-}" ]; then cat "$SDK_RELEASE_ASSETS"; return; fi
+    gh release view "$1" --json assets --jq '.assets[] | "\(.createdAt) \(.name)"'
+}
+
+# the ISO 8601 UTC date $1 seconds since the epoch (GNU date on Linux and MSYS2, BSD date on macOS)
+iso_date() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+
+sha256() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+# The archives of the "<date> <name>" lines on stdin, with $1 the ERE of the ids and the other
+# arguments the PREFIXes. With ASSETS=1, "<ID> <name>" for each asset of an archive; else one
+# "<date> <ID> <complete: yes or no> <PREFIX>" line per archive, newest first. The lines that
+# match no PREFIX are dropped.
+archives() {
+    local ere=$1; shift
+    awk -v ere="$ere" -v prefixes="$*" -v list_assets="${ASSETS:-0}" '
+        BEGIN { n = split(prefixes, p, " ") }
+        NF == 2 {
+            date = $1; name = $2; best = ""
+            for (i = 1; i <= n; i++)
+                if (index(name, p[i]) == 1 && length(p[i]) > length(best)) best = p[i]
+            rest = substr(name, length(best) + 1)
+            if (best == "" || !match(rest, "^(" ere ")")) next
+            # the id ends the name, or is followed by "." or "-"
+            after = substr(rest, RLENGTH + 1, 1)
+            if (after != "" && after != "." && after != "-") next
+            id = best substr(rest, 1, RLENGTH)
+            if (list_assets) { print id, name; next }
+            # the file of the asset: without .sha256 or .partXX
+            file = name; sum = sub(/\.sha256$/, "", file); sub(/\.part[a-z][a-z]$/, "", file)
+            if (!(id in prefix)) { prefix[id] = best; newest[id] = date }
+            if (date > newest[id]) newest[id] = date
+            files[id SUBSEP file] = 1
+            if (sum) sums[id SUBSEP file] = 1
+            else data[id SUBSEP file] = 1
+        }
+        END {
+            if (list_assets) exit
+            # complete: every file has its data (whole or in parts) and its .sha256
+            for (k in files) { split(k, f, SUBSEP); if (!(k in sums) || !(k in data)) incomplete[f[1]] = 1 }
+            for (id in prefix) print newest[id], id, (id in incomplete) ? "no" : "yes", prefix[id]
+        }' | if [ "${ASSETS:-0}" = 1 ]; then cat; else sort -r; fi
+}
+
+if [ "${1:-}" = -R ]; then
+    [ $# -ge 2 ] || usage
+    export GH_REPO=$2
+    shift 2
+fi
+cmd=${1:-}; shift || true
+# (no bash 4 features, and no empty arrays under set -u: macOS' /bin/bash is 3.2)
+ere='[^.]+'
+case $cmd in
+upload)
+    title='' notes='' build_name='' name='' suffixes=''
+    while getopts t:N:b:a:s: opt; do
+        case $opt in
+        s) case $OPTARG in ?*=?*) suffixes="$suffixes $OPTARG" ;; *) usage ;; esac ;;
+        t) title=$OPTARG ;;
+        N) notes=$OPTARG ;;
+        b) build_name=$OPTARG ;;
+        a) name=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -ge 2 ] || usage
+    # -b and -a go together
+    if [ -n "$build_name$name" ] && { [ -z "$build_name" ] || [ -z "$name" ]; }; then usage; fi
+    tag=$1; shift
+    out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release.XXXXXX")
+    trap 'rm -rf "$out"' EXIT
+    if ! gh release view "$tag" > /dev/null 2>&1; then
+        gh release create "$tag" --prerelease ${GITHUB_SHA:+--target "$GITHUB_SHA"} --title "${title:-$tag}" \
+            --notes "${notes:-Kept $RETENTION_DAYS days; the $KEEP_NEWEST newest of each platform and architecture are always kept.}" ||
+            gh release view "$tag" > /dev/null
+    fi
+    for f in "$@"; do
+        asset=$(basename "$f")
+        src=$f
+        if [ -n "$build_name" ]; then
+            case $asset in
+            "$build_name"?*)
+                suffix=${asset#"$build_name"}
+                for r in $suffixes; do [ "$suffix" != "${r%%=*}" ] || suffix=${r#*=}; done
+                asset=$name$suffix ;;
+            *) echo "Error: $f is not named $build_name<suffix>"; exit 1 ;;
+            esac
+            src=$out/$asset
+            cp "$f" "$src"
+        fi
+        (cd "$(dirname "$src")" && sha256 "$asset") > "$out/$asset.sha256"
+        cat "$out/$asset.sha256"
+        if [ "$(wc -c < "$src" | tr -d ' ')" -gt "$PART_BYTES" ]; then
+            split -b "$PART_BYTES" -a 2 "$src" "$out/$asset.part"
+            [ "$src" = "$f" ] || rm -f "$src"
+            files=$(ls "$out/$asset".part??)
+        else
+            files=$src
+        fi
+        # the archive first, its .sha256 last (and an earlier one deleted first): find then sees
+        # only complete archives
+        # (grep without -q reads the whole list: no SIGPIPE under pipefail)
+        if assets "$tag" | awk '{print $2}' | grep -xF -- "$asset.sha256" > /dev/null; then
+            gh release delete-asset "$tag" "$asset.sha256" -y
+        fi
+        # shellcheck disable=SC2086 # one path per line, without spaces (mktemp, asset names)
+        gh release upload "$tag" --clobber $files
+        gh release upload "$tag" --clobber "$out/$asset.sha256"
+        # the parts (or the whole file) of an earlier upload of the same name that this one doesn't have
+        uploaded=$(for u in $files; do basename "$u"; done)
+        assets "$tag" | awk '{print $2}' | while read -r a; do
+            case $a in
+            "$asset" | "$asset".part??)
+                grep -qxF -- "$a" <<< "$uploaded" || { echo "deleting $a (earlier upload)"; gh release delete-asset "$tag" "$a" -y; } ;;
+            esac
+        done
+        rm -f "$out/$asset".part?? "$out/$asset.sha256"
+        [ "$src" = "$f" ] || rm -f "$src"
+    done
+    ;;
+prune)
+    dry=false keep=''
+    while getopts nu:d:K:k: opt; do
+        case $opt in
+        n) dry=true ;;
+        u) ere=$OPTARG ;;
+        d) RETENTION_DAYS=$OPTARG ;;
+        K) KEEP_NEWEST=$OPTARG ;;
+        k) keep="$keep $OPTARG" ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -ge 2 ] || usage
+    tag=$1; shift
+    list=$(assets "$tag")
+    cutoff=$(iso_date $(( ${SDK_RELEASE_NOW:-$(date +%s)} - RETENTION_DAYS * 86400 )))
+    echo "$tag: deleting the archives uploaded before $cutoff, except the $KEEP_NEWEST newest of each of: $*"
+    # "keep|delete <date> <ID> (<why>)", newest first
+    plan=$(archives "$ere" "$@" <<< "$list" | awk -v cutoff="$cutoff" -v n="$KEEP_NEWEST" -v days="$RETENTION_DAYS" -v keep="$keep" '
+        BEGIN { split(keep, k, " "); for (i in k) kept[k[i]] = 1 }
+        {
+            date = $1; id = $2; complete = $3; prefix = $4
+            if (complete == "yes" && count[prefix] < n) { count[prefix]++; why = "one of the " n " newest of " prefix }
+            else if (date >= cutoff) why = "less than " days " days old"
+            else if (id in kept) why = "kept (-k)"
+            else why = ""
+            print (why == "" ? "delete" : "keep"), date, id, (why == "" ? "" : "(" why ")")
+        }')
+    [ -z "$plan" ] || echo "$plan"
+    deleted=$(awk '$1 == "delete" {print $3}' <<< "$plan")
+    [ -n "$deleted" ] || exit 0
+    # the .sha256 first (the reverse of upload): an interrupted prune leaves an incomplete archive
+    ASSETS=1 archives "$ere" "$@" <<< "$list" | awk '{print ($2 ~ /\.sha256$/ ? 0 : 1), $0}' | sort -k1,1 -s |
+        cut -d' ' -f2- | while read -r id a; do
+        grep -qxF -- "$id" <<< "$deleted" || continue
+        if [ "$dry" = true ]; then echo "would delete asset $a"; else gh release delete-asset "$tag" "$a" -y; fi
+    done
+    ;;
+find)
+    while getopts u: opt; do
+        case $opt in
+        u) ere=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    [ $# = 2 ] || usage
+    tag=$1 prefix=$2
+    list=$(assets "$tag" 2> /dev/null) || { echo "no release $tag (or it can't be read)" >&2; exit 0; }
+    archives "$ere" "$prefix" <<< "$list" | awk '$3 == "yes" {print $1, $2}'
+    ;;
+ids)
+    while getopts u: opt; do
+        case $opt in
+        u) ere=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    [ $# -ge 1 ] || usage
+    sed 's|.*/||; s|^|1970-01-01T00:00:00Z |' | archives "$ere" "$@" | awk '{print $2}'
+    ;;
+download)
+    [ $# = 3 ] || usage
+    tag=$1 name=$2 dir=$3
+    for i in 1 2 3; do
+        rm -rf "$dir"; mkdir -p "$dir"
+        if gh release download "$tag" -D "$dir" -p "$name.sha256" &&
+            { gh release download "$tag" -D "$dir" -p "$name" 2> /dev/null ||
+                { gh release download "$tag" -D "$dir" -p "$name.part??" &&
+                    # joined part by part, to need less disk space
+                    for p in "$dir/$name".part??; do cat "$p" >> "$dir/$name"; rm "$p"; done; }; } &&
+            (cd "$dir" && sha256 -c "$name.sha256"); then
+            ls -l "$dir"
+            exit 0
+        fi
+        echo "download of $name from the release $tag failed or is incomplete (attempt $i)"
+        sleep 30
+    done
+    exit 1
+    ;;
+key)
+    inputs=''
+    while getopts i: opt; do
+        case $opt in
+        i) inputs=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    if [ $# -ge 1 ]; then lines=$(printf '%s\n' "$@"); else lines=$(cat); fi
+    lines=$( { grep -v '^$' <<< "$lines" || true; } | LC_ALL=C sort)
+    [ -n "$lines" ] || { echo "Error: key needs NAME=VALUE inputs (none given)" >&2; exit 2; }
+    while read -r l; do
+        case $l in ?*=*) ;; *) echo "Error: $l is not NAME=VALUE" >&2; exit 2 ;; esac
+    done <<< "$lines"
+    [ -z "$inputs" ] || echo "$lines" > "$inputs"
+    sha256 <<< "$lines" | cut -d' ' -f1
+    ;;
+unchanged)
+    while getopts u: opt; do
+        case $opt in
+        u) ere=$OPTARG ;;
+        *) usage ;;
+        esac
+    done
+    shift $((OPTIND - 1))
+    [ $# = 3 ] || usage
+    tag=$1 prefix=$2 key=$3
+    newest=$("$BASH" "$0" find -u "$ere" "$tag" "$prefix" | head -1)
+    date=${newest%% *} id=${newest#* }
+    old=''
+    if [ -z "$id" ]; then
+        :
+    elif [ -n "${SDK_RELEASE_FILES:-}" ]; then
+        old=$(head -1 "$SDK_RELEASE_FILES/$id-build-key.txt" 2> /dev/null || true)
+    else
+        old=$(gh release download "$tag" -p "$id-build-key.txt" -O - 2> /dev/null | head -1 || true)
+    fi
+    if [ -n "$old" ] && [ "$old" = "$key" ]; then
+        echo "unchanged since $date ($key): $id on $tag"
+        exit 0
+    fi
+    echo "$prefix on $tag: key ${old:-none}${id:+ (${id#"$prefix"})}, now $key"
+    exit 1
+    ;;
+*)
+    usage ;;
+esac

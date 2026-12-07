@@ -62,6 +62,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Gui/GuiTest.h"
 #include "Gui/KnobGui.h"
 #include "Gui/PythonPanels.h" // PyModelDialog
+#include "Gui/QtEnumConvert.h"
 #include "Gui/TabWidget.h"
 #include "Gui/ViewerGL.h"
 
@@ -307,16 +308,46 @@ CurveWidget::centerOn(const std::vector<CurveGuiPtr> & curves, bool useDisplayRa
     
     // If no range, center them using the bounding box of keyframes
     
-    bool doCenter = false;
+    bool doCenter = false; // ret holds the bounding box of something (it starts empty, not at the origin)
     RectD ret;
+    // ret becomes the box (l, b, r, t), or grows to include it
+    auto addToBox = [&doCenter, &ret](double l, double b, double r, double t) {
+        if (doCenter) {
+            ret.merge(l, b, r, t);
+        } else {
+            ret.set(l, b, r, t);
+            doCenter = true;
+        }
+    };
     for (U32 i = 0; i < curvesToFrame.size(); ++i) {
         const CurveGuiPtr& c = curvesToFrame[i];
         KeyFrameSet keys = c->getKeyFramesForDisplay();
 
+        // the curve of an expression, drawn with the curve of the keyframes: its values over the project frame range
+        KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( c.get() );
+        KnobIPtr knob = isKnobCurve ? isKnobCurve->getInternalKnob() : KnobIPtr();
+        if ( knob && !knob->getExpression( isKnobCurve->getDimension() ).empty() && _imp->_gui ) {
+            double first, last;
+            _imp->_gui->getApp()->getFrameRange(&first, &last);
+            const int samples = 100;
+            for (int s = 0; s <= samples; ++s) {
+                const double x = first + (last - first) * s / samples;
+                double y;
+                try {
+                    y = c->evaluate(true, x);
+                } catch (...) {
+                    continue;
+                }
+                if ( !std::isfinite(y) ) {
+                    continue; // e.g. a division by zero at that frame
+                }
+                addToBox(x, y, x, y);
+            }
+        }
+
         if ( keys.empty() ) {
             continue;
         }
-        doCenter = true;
         double xmin = keys.begin()->getTime();
         double xmax = keys.rbegin()->getTime();
         double ymin = std::numeric_limits<int>::max();
@@ -331,7 +362,19 @@ CurveWidget::centerOn(const std::vector<CurveGuiPtr> & curves, bool useDisplayRa
                 ymax = value;
             }
         }
-        ret.merge(xmin, ymin, xmax, ymax);
+        addToBox(xmin, ymin, xmax, ymax);
+    }
+    if (doCenter) {
+        // a single keyframe, or flat curves: some width and height around them
+        if ( ret.width() <= 0. ) {
+            ret.set_left(ret.left() - 1.);
+            ret.set_right(ret.right() + 1.);
+        }
+        if ( ret.height() <= 0. ) {
+            const double pad = std::max( 1., std::abs( ret.top() ) / 10. );
+            ret.set_bottom(ret.bottom() - pad);
+            ret.set_top(ret.top() + pad);
+        }
     }
     ret.set_bottom(ret.bottom() - ret.height() / 10);
     ret.set_left(ret.left() - ret.width() / 10);
@@ -714,6 +757,8 @@ CurveWidget::paintGL()
 
             const OfxPointD scale = {1., 1.};
             customInteract->setCallingViewport(this);
+            // no input event: the current state of the keyboard (ofxNatron.h extension 13, #1283)
+            customInteract->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
             customInteract->drawAction(0, scale, 0, customInteract->hasColorPicker() ? &customInteract->getLastColorPickerColor() : 0);
             glCheckErrorIgnoreOSXBug();
         }
@@ -2386,6 +2431,29 @@ void
 CurveWidget::addKey(const CurveGuiPtr& curve, double xCurve, double yCurve)
 {
     _imp->selectCurve(curve);
+
+    if ( curve->areKeyFramesTimeClampedToIntegers() ) {
+        // The keyframes of a parameter are on frames, as when they are moved, so the new keyframe is on the
+        // nearest frame. (A scale of selected keyframes keeps their fractional times, as decided for 2.6.)
+        xCurve = std::floor(xCurve + 0.5);
+        CurvePtr internalCurve = curve->getInternalCurve();
+        KeyFrame existing;
+        if ( internalCurve && internalCurve->getKeyFrameWithTime(xCurve, &existing) ) {
+            // that frame already has a keyframe: don't replace it (and lose its tangents)
+            return;
+        }
+        if ( internalCurve && (internalCurve->getKeyFramesCount() > 0) ) {
+            // on the curve of the keyframes, even if the click was on the curve of an expression: the new
+            // keyframe belongs to that curve
+            yCurve = curve->evaluate(false, xCurve);
+        } else {
+            // no keyframe yet: the value that the parameter has at that frame (its expression's, if any)
+            try {
+                yCurve = curve->evaluate(true, xCurve);
+            } catch (...) {
+            }
+        }
+    }
 
     Curve::YRange yRange = curve->getCurveYRange();
     if ( (yCurve < yRange.min) || (yCurve > yRange.max) ) {

@@ -204,7 +204,8 @@ corner of the pane)
     :rtype: :class:`bool`
 
 Attempts to move the tab with the given *tabScriptName* into the given *pane* and make it current in the *pane*.
-This function returns True upon success or False otherwise.
+This function returns True upon success or False otherwise. It raises :class:`RuntimeError` if the
+*pane* was closed (see :func:`closePane()<NatronGui.PyTabWidget.closePane>`), or if *pane* is None.
 
 .. warning::
 
@@ -313,6 +314,14 @@ Returns a user panel matching the given *scriptName* if there is any.
 
     Paste copied nodes in the given *group*. You can pass the *app* object to get the top-level
     NodeGraph. If passing None, the last user-selected NodeGraph will be used.
+
+.. note::
+    The functions that change the selection, :func:`copySelectedNodes()<NatronGui.GuiApp.copySelectedNodes>` and
+    *pasteNodes()* must be called from the main thread: in a render callback or a Python thread, they raise
+    :class:`RuntimeError` (see :ref:`the functions that edit the graph<effectGraphEdits>`).
+
+    .. versionchanged:: 2.6
+       They raise :class:`RuntimeError` off the main thread.
 
 .. method:: GuiApp.clearSelection([group=None])
 

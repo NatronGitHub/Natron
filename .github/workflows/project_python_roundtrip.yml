@@ -2,7 +2,8 @@ name: Python project round trip
 
 # Checks that the Python project format keeps everything the .ntp keeps (#2001), on every
 # Natron-Tests project (BayMax and Spaceship included) and the projects of Tests/data, with the
-# packaged Linux and Windows builds, which have the plug-ins: Tests/gui/run_ntp_python_roundtrip_test.py
+# packaged Linux and Windows builds, which have the plug-ins but not Natron's test plug-ins (so
+# Tests/data/ViewParams-2.5.ntp is skipped): Tests/gui/run_ntp_python_roundtrip_test.py
 # saves each project as a text .ntp (A), and as Python, which it loads and saves as a text .ntp (B),
 # and compares A and B. A difference fails the job unless Tests/gui/ntp_python_roundtrip_allowlist.txt
 # has it, with its issue. The ctest NtpPythonRoundTripTest runs the same check on the built-in
@@ -64,19 +65,19 @@ jobs:
       if: matrix.os == 'Windows'
       run: git config --global core.autocrlf false
 
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         persist-credentials: false
         path: Natron
 
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         repository: NatronGitHub/Natron-Tests
         ref: master
         path: Natron-Tests
         persist-credentials: false
 
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
 
@@ -138,7 +139,7 @@ jobs:
 
     # The zips of the BayMax and Spaceship assets: SourceForge is slow (about 30 minutes for both)
     # and sometimes flaky. They never change (Natron 2.3.12 examples).
-    - uses: actions/cache/restore@v4
+    - uses: actions/cache/restore@v6
       id: assets_cache
       with:
         path: assets
@@ -162,13 +163,13 @@ jobs:
           else
             rm -f "$zip"
             complete=false
-            echo "::warning::could not download or extract $name.zip: the $dir projects are checked without their images"
+            echo "::warning::could not download or extract $name.zip: the $dir projects are checked without their images, which the allowlist does not cover: their differences fail the job"
           fi
         done
         echo "complete=${complete}" >> "${GITHUB_OUTPUT}"
 
     # saved only with both zips, so that a failed download is tried again next time
-    - uses: actions/cache/save@v4
+    - uses: actions/cache/save@v6
       if: steps.assets_cache.outputs.cache-hit != 'true' && steps.assets.outputs.complete == 'true'
       with:
         path: assets
@@ -197,7 +198,7 @@ jobs:
         grep -E '^(\*\*\* [0-9]+ passed|  /|  not used|FAIL|SKIP|[0-9]+ allowlist)' ../results/roundtrip.log | sed -n '1,400p'
         exit ${status}
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       if: always()
       with:
         name: python-roundtrip-${{ matrix.os }}

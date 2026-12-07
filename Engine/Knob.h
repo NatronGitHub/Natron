@@ -421,6 +421,24 @@ public:
     static bool areTypesCompatibleForSlave(KnobI* lhs, KnobI* rhs);
 
     /**
+     * @brief Whether the two parameters belong to the projects of two different application instances (app1, app2...),
+     * or one to a project and the other to an application-global holder (a holder without an application instance:
+     * the preferences, Settings). Such parameters cannot be linked: slaveTo() and setKnobAsAliasOfThis() refuse it,
+     * and getLinkExpression() is empty. False if a parameter has no holder, and for two application-global parameters.
+     **/
+    static bool areOfDifferentApps(const KnobI* lhs, const KnobI* rhs);
+
+    /**
+     * @brief The expression that Ctrl+Shift+drag of source onto target writes on target: the value of the dimension
+     * sourceDimension of source (-1: the same dimension) times the animation of the dimension targetDimension of
+     * target (-1: all dimensions). The node of source gets the shortest name that the scope of the expression
+     * resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst), else thisApp and its
+     * path from the project. Empty if source is not a parameter of a node, or is in another instance (areOfDifferentApps()),
+     * or if target is neither a parameter of a node nor of the project settings (e.g. of a Python panel, or a preference).
+     **/
+    static std::string getLinkExpression(const KnobIPtr& source, int sourceDimension, const KnobIPtr& target, int targetDimension);
+
+    /**
      * @brief Returns the knob was created by a plugin or added automatically by Natron (e.g like mask knobs)
      **/
     virtual bool isDeclaredByPlugin() const = 0;
@@ -619,6 +637,13 @@ public:
      * @brief Calls removeAnimation with a reason of eValueChangedReasonNatronInternalEdited.
      **/
     void removeAnimation(ViewSpec view, int dimension);
+
+    /**
+     * @brief If the knob doesn't animate (isAnimationEnabled() is false) but has keyframes, e.g. those of a project
+     * saved when it animated, or copied from an animated knob, removes them: the value of each dimension becomes the
+     * value of its first keyframe.
+     **/
+    virtual void dropKeyFramesIfNotAnimating() = 0;
 
     /**
      * @brief Calls deleteValueAtTime with a reason of eValueChangedReasonUserEdited
@@ -925,6 +950,12 @@ public:
      **/
     virtual bool getIsSecret() const = 0;
     virtual bool getDefaultIsSecret() const = 0;
+
+    /**
+     * @brief Restores the hidden state of the saved knob (of a project), and its enabled states if it has the same
+     * dimension, as a project load does.
+     **/
+    void restoreSecretAndEnabled(const KnobI& saved);
 
     /**
      * @brief Returns true if a knob is secret because it is either itself secret or one of its parent, recursively
@@ -1554,6 +1585,12 @@ public:
     virtual bool getIsSecret() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool getIsSecretRecursive() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool getDefaultIsSecret() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+    // The plug-in has set the visible or enabled state of the parameter (an OpenFX plug-in, through its properties),
+    // e.g. from the values of its parameters when its instance is created, which it doesn't do for the values that
+    // a Python project sets: the project writes the state of such a parameter, also the default one
+    // (exportKnobValues())
+    void setStateSetByPlugin();
+    bool isStateSetByPlugin() const WARN_UNUSED_RETURN;
     virtual void setIsFrozen(bool frozen) OVERRIDE FINAL;
     virtual void setDirty(bool d) OVERRIDE FINAL;
     virtual void setName(const std::string & name, bool throwExceptions = false) OVERRIDE FINAL;
@@ -1653,6 +1690,13 @@ public:
     /// The expression must put its result in the Python variable named "ret"
     /// The Python GIL must be held before calling this, so the the PyObject remains valid.
     static bool executeExpression(const std::string& expr, PyObject** ret, std::string* error);
+
+    /**
+     * @brief The number of nodes declared in the scopes of the expressions compiled since the start (see
+     * KnobHelperPrivate::declarePythonVariables()), for the tests that check that an expression costs the same
+     * whatever the number of nodes of its group.
+     **/
+    static unsigned long long getExpressionScopeNodesCount();
 
     virtual std::pair<int, KnobIPtr> getMaster(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool isSlave(int dimension) const OVERRIDE FINAL WARN_UNUSED_RETURN;
@@ -2183,9 +2227,19 @@ private:
 
     virtual void copyValuesFromCurve(int dim) OVERRIDE FINAL;
 
+public:
+    virtual void dropKeyFramesIfNotAnimating() OVERRIDE FINAL;
+
+private:
+
     virtual bool hasDefaultValueChanged(int dimension) const OVERRIDE FINAL;
 
     void initMinMax();
+
+    // Adds the key of a set queued during a render (see isSetValueCurrentlyPossible()) to the GUI curve, on the main
+    // thread; returns true if it did, and *added tells whether the GUI curve had no key at that time
+    bool addQueuedKeyFrameToGuiCurve(const KeyFrame& key, ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason, bool* added);
+    CurvePtr guiCurveForQueuedKeys(ViewSpec view, int dimension) const;
 
     T clampToMinMax(const T& value, int dimension) const;
 
@@ -2287,6 +2341,10 @@ public:
         Natron::ValueChangedReasonEnum reason() const;
 
         bool valueChangesBlocked() const;
+
+        // the key is on the GUI curve too (addQueuedKeyFrameToGuiCurve())
+        bool keyOnGuiCurve() const;
+        void setKeyOnGuiCurve();
 
 private:
         std::unique_ptr<QueuedSetValuePrivate> _imp;
@@ -2651,7 +2709,8 @@ public:
     std::shared_ptr<KnobDouble> createDoubleKnob(const std::string& name, const std::string& label, int dimension, bool userKnob = true);
     std::shared_ptr<KnobColor> createColorKnob(const std::string& name, const std::string& label, int dimension, bool userKnob = true);
     std::shared_ptr<KnobBool> createBoolKnob(const std::string& name, const std::string& label, bool userKnob = true);
-    std::shared_ptr<KnobChoice> createChoiceKnob(const std::string& name, const std::string& label, bool userKnob = true);
+    /// dimension: 1, or 2 for a copy of an OpenFX view pair (OfxViewPairInstance), a menu per dimension
+    std::shared_ptr<KnobChoice> createChoiceKnob(const std::string& name, const std::string& label, bool userKnob = true, int dimension = 1);
     std::shared_ptr<KnobButton> createButtonKnob(const std::string& name, const std::string& label, bool userKnob = true);
     std::shared_ptr<KnobSeparator> createSeparatorKnob(const std::string& name, const std::string& label, bool userKnob = true);
 
@@ -2717,6 +2776,19 @@ public:
     bool isSetValueCurrentlyPossible() const;
 
     void getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const;
+
+    // Called by a parameter of this holder each time it gets an expression that reads another parameter, or a
+    // master (only the first call matters): until then getAllExpressionDependenciesRecursive() has nothing to look at.
+    void onKnobMayReadOtherParameters();
+
+    /**
+     * @brief The number of holders whose parameters getAllExpressionDependenciesRecursive() went through, and of
+     * parameters whose expression dependencies and masters it read, since the program started: the cost of the
+     * expression dependencies in the render args set-up, for the tests (#2224). A diagnostic only, which no logic may
+     * depend on.
+     **/
+    static unsigned long long getExpressionDependenciesHoldersWalkedCount();
+    static unsigned long long getExpressionDependenciesKnobsWalkedCount();
 
     
 protected:
@@ -3046,6 +3118,36 @@ public:
 };
 
 
+
+/**
+ * @brief A beginChanges()/endChanges() block of a holder (none if nullptr), ended by the destructor, also on
+ * exceptions (E.6, #2105): the values set in the block are evaluated (clip preferences, render) when the outermost
+ * block of the holder ends. endChanges() must not throw (C.36, C.37: the destructor is noexcept): the plug-ins'
+ * exceptions are caught by HostSupport, and the Python errors by the code that runs the callbacks.
+ **/
+class KnobChanges_RAII
+{
+    KnobHolder* const _holder;
+
+public:
+    explicit KnobChanges_RAII(KnobHolder* holder)
+        : _holder(holder)
+    {
+        if (_holder) {
+            _holder->beginChanges();
+        }
+    }
+
+    ~KnobChanges_RAII()
+    {
+        if (_holder) {
+            _holder->endChanges();
+        }
+    }
+
+    KnobChanges_RAII(const KnobChanges_RAII&) = delete;
+    KnobChanges_RAII& operator=(const KnobChanges_RAII&) = delete;
+};
 
 class InitializeKnobsFlag_RAII
 {

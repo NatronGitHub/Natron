@@ -51,17 +51,7 @@ namespace {
 bool
 pluginsAvailable()
 {
-    const char* const ids[] = { kNatronTestPluginAlphaGenerator, kNatronTestPluginMasked, kNatronTestPluginGenerator };
-
-    for (int i = 0; i < 3; ++i) {
-        if ( !NatronTestPlugin::isAvailable(ids[i]) ) {
-            NatronTestPlugin::reportMissing(ids[i]);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ kNatronTestPluginAlphaGenerator, kNatronTestPluginMasked, kNatronTestPluginGenerator });
 }
 
 int
@@ -133,4 +123,27 @@ TEST(MaskChannel, DefaultIsAlpha)
     ASSERT_TRUE( connectMask(chosenMasked, rgbaGenerator) );
     EXPECT_EQ( 2, chosen->getValue() );
     EXPECT_EQ( ImagePlaneDesc::getRGBAComponents().getChannelOption(1).id, chosen->getActiveEntry().id );
+}
+
+// A channel chosen in the menu of a connected mask input, the first change from the default, stays chosen: the menu,
+// refreshed while the change was handled, selected Color.A again (the host masking then read alpha, #2196)
+TEST(MaskChannel, ChoiceOfAConnectedInputIsKept)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    NodePtr rgbaGenerator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
+    NodePtr masked = NatronTestPlugin::createNode(kNatronTestPluginMasked);
+    ASSERT_TRUE(rgbaGenerator && masked);
+    KnobChoicePtr channel = maskChannel(masked);
+    ASSERT_TRUE(channel);
+    ASSERT_TRUE( connectMask(masked, rgbaGenerator) );
+    ASSERT_EQ( 5, channel->getNumEntries() );
+    ASSERT_EQ( 4, channel->getValue() );
+
+    // Color.R, as the user chooses it
+    channel->setValue(1, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_EQ( 1, channel->getValue() );
+    EXPECT_EQ( ImagePlaneDesc::getRGBAComponents().getChannelOption(0).id, channel->getActiveEntry().id ) << "Color.A selected again";
 }

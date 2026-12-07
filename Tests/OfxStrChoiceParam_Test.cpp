@@ -34,6 +34,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <list>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -171,6 +172,26 @@ serializedKnob(const NodeSerializationPtr& node,
     return KnobSerializationPtr();
 }
 
+// the number of log entries of the context whose message is message; with an empty context, of all the entries
+// whose message contains message
+int
+logCount(const std::string& context,
+         const std::string& message)
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    const QString m = QString::fromUtf8( message.c_str() );
+    int n = 0;
+    for (std::list<LogEntry>::const_iterator it = entries.begin(); it != entries.end(); ++it) {
+        if ( context.empty() ? it->message.contains(m) :
+             ( ( it->context == QString::fromUtf8( context.c_str() ) ) && (it->message == m) ) ) {
+            ++n;
+        }
+    }
+
+    return n;
+}
+
 // replace every occurrence of from by to
 std::string
 replaceAll(std::string s,
@@ -250,9 +271,9 @@ TEST_F(OfxStrChoiceParamTest, Defined)
 {
     SKIP_IF_NO_PLUGIN();
     EXPECT_EQ( 0, NatronTestPlugin::counter("StrChoice.defineFailed") );
-    EXPECT_GE( NatronTestPlugin::counter("StrChoice.defined"), 3 );
-    const char* const names[] = { "str", "strNoDefault", "strAnimates" };
-    for (int i = 0; i < 3; ++i) {
+    EXPECT_GE( NatronTestPlugin::counter("StrChoice.defined"), 4 );
+    const char* const names[] = { "str", "strNoDefault", "strAnimates", "strLong" };
+    for (int i = 0; i < 4; ++i) {
         KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName(names[i]) );
         ASSERT_TRUE( bool(knob) ) << names[i];
         EXPECT_FALSE( knob->isAnimationEnabled() ) << names[i];
@@ -379,6 +400,49 @@ TEST_F(OfxStrChoiceParamTest, RemovedEnumGivesDefault)
     }
 }
 
+// A project whose enum the plug-in removed gives the default, and a warning, printed and in the log, that names the
+// node, the parameter, the saved enum and the default as the menu shows them (the default was used silently, #2072).
+TEST_F(OfxStrChoiceParamTest, RemovedEnumWarns)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    const std::string xml = saveNode(_node);
+    appPTR->clearErrorLog_mt_safe();
+    NodePtr restored = restore( replaceAll(xml, ">green<", ">removedInV2<") );
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( 1, logCount( restored->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "using the default \"Blue\"." ) );
+    destroy(restored);
+    // an enum that exists: no warning
+    appPTR->clearErrorLog_mt_safe();
+    restored = restore(xml);
+    ASSERT_TRUE( bool(restored) );
+    EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+    EXPECT_EQ( 0, logCount( std::string(), "does not exist" ) );
+    destroy(restored);
+}
+
+// A removed enum, and a default that is not one of the options (undefined, as a default outside the enums): the first
+// option, with a warning that says so (#2072).
+TEST_F(OfxStrChoiceParamTest, RemovedEnumAndInvalidDefaultGivesFirstOption)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    NodeSerializationPtr loaded = loadNode( replaceAll(saveNode(_node), ">green<", ">removedInV2<") );
+    KnobSerializationPtr saved = serializedKnob(loaded, "str");
+    ASSERT_TRUE( bool(saved) );
+    KnobChoicePtr savedKnob = std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() );
+    ASSERT_TRUE( bool(savedKnob) );
+    _knob->setDefaultValueWithoutApplying(99, 0);
+    appPTR->clearErrorLog_mt_safe();
+    _knob->choiceRestoration(savedKnob.get(), "removedInV2", -1);
+    EXPECT_EQ( std::string("red"), enumOf(_str) );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "and neither does the default: using the first option \"Red\"." ) );
+}
+
 // The project's default (an option index, saved by a version of the plug-in that may have had other options) is not
 // loaded: the default stays the plug-in's.
 TEST_F(OfxStrChoiceParamTest, DefaultIsNotLoaded)
@@ -415,6 +479,40 @@ TEST_F(OfxStrChoiceParamTest, PythonSetMatchesExactEnum)
         EXPECT_EQ( std::string("alpha"), enumOf(_str) ) << wrong[i];
         EXPECT_TRUE( _knob->isActiveEntryPresentInEntries() ) << wrong[i];
     }
+}
+
+// ChoiceParam.set() with an enum that the param doesn't have prints a warning and writes it in the log, naming the
+// value, which doesn't change (it changed nothing silently, #2072; "If not found, nothing happens", ChoiceParam.rst).
+TEST_F(OfxStrChoiceParamTest, PythonSetUnknownEnumWarns)
+{
+    SKIP_IF_NO_PLUGIN();
+    ::Natron::Python::ChoiceParam param(_knob);
+    param.set( QString::fromUtf8("alpha") );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("removedInV2") );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"removedInV2\" does not exist, "
+                            "the value stays \"Alpha\"." ) );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("red") );
+    EXPECT_EQ( 0, logCount( std::string(), "does not exist" ) );
+
+    // the warning names the value, not the active entry: the plug-in removed the selected enum (alpha), so the
+    // value is the default (blue) while the active entry stays alpha (shown as missing in the menu)
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "alpha") );
+    OfxPropertySetHandle props = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetPropertySet(_str, &props) );
+    const char* const options[] = { "Blue", "Red", "Green" };
+    const char* const enums[] = { "blue", "red", "green" };
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::propertySuite()->propSetStringN(props, kOfxParamPropChoiceOption, 3, options) );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::propertySuite()->propSetStringN(props, kOfxParamPropChoiceEnum, 3, enums) );
+    ASSERT_EQ( std::string("blue"), enumOf(_str) );
+    ASSERT_EQ( std::string("alpha"), _knob->getActiveEntry().id );
+    appPTR->clearErrorLog_mt_safe();
+    param.set( QString::fromUtf8("typo") );
+    EXPECT_EQ( 1, logCount( _node->getFullyQualifiedName(),
+                            "Warning: parameter \"" + _knob->getLabel() + "\" (str): the option \"typo\" does not exist, "
+                            "the value stays \"Blue\"." ) );
 }
 
 // The plug-in removes the selected enum from an instance: the value becomes the default.
@@ -536,9 +634,32 @@ TEST_F(OfxStrChoiceParamTest, PythonChoiceParam)
     EXPECT_EQ( std::string("green"), enumOf(_str) );
 }
 
+// Two reads of an unchanged value give the same pointer, which still holds the value: each read replaced the stored
+// string, so the string of an earlier read dangled (#2183). The enums of strLong are longer than the short-string
+// buffer of std::string.
+TEST_F(OfxStrChoiceParamTest, UnchangedValueStaysValid)
+{
+    SKIP_IF_NO_PLUGIN();
+    const OfxParamHandle param = paramHandle(_node, "strLong");
+    ASSERT_TRUE(param != 0);
+    const std::string two = "an.enum.longer.than.the.short.string.buffer.two";
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue( param, two.c_str() ) );
+    const char* first = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param, &first) );
+    const char* again = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(param, &again) );
+    const char* atTime = 0;
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param, 1., &atTime) );
+    ASSERT_TRUE(first && again && atTime);
+    EXPECT_EQ(first, again);
+    EXPECT_EQ(first, atTime);
+    EXPECT_EQ( two, std::string(again) ); // (first may dangle if the test fails: only again is read)
+}
+
 // The string returned to the plug-in is per thread: render threads may read the param at the same time, and the
-// string returned to one thread stays valid until that thread's next call on the param (HostSupport's
-// StrChoiceInstance::getV returns a pointer to a member of the instance, which another thread would overwrite).
+// string returned to one thread stays valid until that thread's next call on the param, whatever other threads read
+// in the meantime (Natron's OfxStrChoiceInstance keeps one value per thread, as HostSupport's
+// StrChoiceInstance::getV, which it overrides, does since NatronGitHub/openfx#422).
 TEST_F(OfxStrChoiceParamTest, PerThreadData)
 {
     SKIP_IF_NO_PLUGIN();

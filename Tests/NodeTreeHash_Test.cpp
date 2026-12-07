@@ -77,24 +77,55 @@ pasteNode(const NodePtr& node)
     return app->createNode(args);
 }
 
-// Renders filter, connected to generator, then disconnects it: its hash must change, and its render must not be the
-// image cached while it was connected.
+// A region of definition, for the failure messages
+std::string
+toString(const RectD& rod)
+{
+    return "(" + std::to_string(rod.x1) + ", " + std::to_string(rod.y1) + ", " + std::to_string(rod.x2) + ", " +
+           std::to_string(rod.y2) + ")";
+}
+
+// Renders filter, connected to generator, then disconnects it: its hash must change, and it must render nothing, not
+// the image cached while it was connected.
 void
 checkDisconnectionChangesHash(const NodePtr& generator,
                               const NodePtr& filter)
 {
     ASSERT_EQ( generator, filter->getInput(0) );
+    // connected, the filter has a region of definition, else the checks after the disconnection could not fail
+    RectD connectedRoD;
+    ASSERT_EQ( eStatusOK, filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &connectedRoD, nullptr) );
+    ASSERT_FALSE( connectedRoD.isNull() );
     EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(filter, 1.) ) );
     const U64 connectedHash = filter->getHashValue();
 
     ASSERT_TRUE( Project::disconnectNodes(generator, filter) );
     EXPECT_NE( connectedHash, filter->getHashValue() ) << "the hash is the one the node had before its input was connected";
-    // Without its Source, the filter renders nothing (an empty region of definition) or a new image: not the image
-    // cached while it was connected
+    // Without its Source, the filter's region of definition is empty, so it renders nothing. MultiPAR is a
+    // general-context effect with the default RoD, which for that context is "the union of the RoDs of all the non
+    // optional input clips and the 'Source' input clip (if it exists and it is connected) at the given time, if none
+    // exist, then it is the project window" (ofxImageEffect.h, kOfxImageEffectActionGetRegionOfDefinition). Its Source
+    // is not optional, so a non-optional clip exists and the project window doesn't apply. The spec leaves the RoD of
+    // an unconnected clip open: Natron's is empty (OfxClipInstance::getRegionOfDefinitionInternal()), and this check
+    // pins that host choice. With the hash it had while it was connected, its cached region of definition and image
+    // were used instead (#1847).
+    RectD rod;
+    const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
+    EXPECT_EQ(eStatusOK, stat);
+    // With the connected hash, the RoD is the one cached while the node was connected (#1847). With a new hash, either
+    // the unconnected clip's RoD is not empty, or the RoD is a result cached under that hash while the node tree was
+    // created (the actions cache keeps several hashes, and the node gets its pre-connection hash back, #1847)
+    const bool sameHash = (filter->getHashValue() == connectedHash);
+    EXPECT_TRUE( rod.isNull() ) << "the region of definition without its Source is " << toString(rod)
+                                << ( sameHash ? ", cached while the node was connected (#1847)"
+         : ", with the new hash: either the unconnected clip's RoD is not empty, or a result cached under this hash "
+           "while the node tree was created was used (#1847)" );
     const int rendersBefore = NatronTestPlugin::counter("MultiPAR.render");
-    const ImagePtr image = NatronTestPlugin::renderFrame(filter, 1.);
-    EXPECT_TRUE( !image || (NatronTestPlugin::counter("MultiPAR.render") > rendersBefore) )
-        << "the image cached while the node was connected was used";
+    const bool rendered = bool( NatronTestPlugin::renderFrame(filter, 1.) );
+    const int renders = NatronTestPlugin::counter("MultiPAR.render") - rendersBefore;
+    EXPECT_FALSE(rendered) << ( (renders == 0) ? "the image cached while the node was connected was used (#1847)"
+                                : "the filter rendered an image without its Source" );
+    EXPECT_EQ(0, renders) << "the filter was rendered without its Source";
 }
 } // anon namespace
 
@@ -180,24 +211,8 @@ TEST(NodeTreeHash, PyPlugInstance)
         const NodePtr filter = group->getNodeByName("filter");
         ASSERT_TRUE(generator && filter);
 
-        RectD connectedRoD;
-        ASSERT_EQ( eStatusOK, filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &connectedRoD, nullptr) );
-
+        // the RoD that createInstance() asked for, connected, is not the RoD of the disconnected filter (checked there)
         checkDisconnectionChangesHash(generator, filter);
-
-        // The RoD that createInstance() asked for, connected, is not the RoD of the disconnected filter: that of a new
-        // filter without inputs
-        const NodePtr unconnected = scope.create(kNatronTestPluginMultiPAR);
-        ASSERT_TRUE( bool(unconnected) );
-        RectD unconnectedRoD, rod;
-        const StatusEnum unconnectedStat = unconnected->getEffectInstance()->getRegionOfDefinition_public(unconnected->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &unconnectedRoD, nullptr);
-        const StatusEnum stat = filter->getEffectInstance()->getRegionOfDefinition_public(filter->getHashValue(), 1., RenderScale::identity, ViewIdx(0), &rod, nullptr);
-        if ( (unconnectedStat == eStatusOK) && (unconnectedRoD == connectedRoD) ) {
-            NatronTest::skipPart("the RoD of the filter doesn't depend on its input");
-        } else {
-            EXPECT_EQ(unconnectedStat, stat);
-            EXPECT_EQ(unconnectedRoD, rod) << "the RoD cached while the filter was connected was used";
-        }
     }
 
     EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"

@@ -77,7 +77,6 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/Image.h"
 #include "Engine/OfxDrawSuiteGL.h"
 #include "Engine/OfxHost.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/RectDSerialization.h"
 #include "Engine/RectISerialization.h"
@@ -245,6 +244,7 @@ AppManagerPrivate::AppManagerPrivate()
     , quitRequested(false)
     , requestedExitCode(0)
     , backgroundRenderFailed(false)
+    , interpreterScriptFailed(false)
     , nestedEventLoops(0)
     , pythonInterpreterRunning(false)
     , _binaryPath()
@@ -274,9 +274,8 @@ AppManagerPrivate::AppManagerPrivate()
     , glHasTextureFloat(false)
     , hasInitializedOpenGLFunctions(false)
     , openGLFunctionsMutex()
-    , onWayland(false)
+    , openGLFunctionLoader(nullptr)
     , renderingContextPool()
-    , openGLRenderers()
 {
     setMaxCacheFiles();
 
@@ -697,162 +696,6 @@ post_gl_call(const char *name,
 
 #endif // GLAD_DEBUG && GL_TRACE_CALLS
 
-#if defined(__NATRON_LINUX__) && defined(__NATRON_WAYLAND__)
-// Does dir contain a Qt Wayland platform plug-in?
-static bool
-hasQtWaylandPlugin(const QString& dir)
-{
-    return !QDir(dir).entryList(QStringList( QString::fromUtf8("libqwayland*") ), QDir::Files).isEmpty();
-}
-
-// Guess whether Qt will use its Wayland platform plugin. This has to be known before
-// the QApplication is created (see AppManager::loadFromArgs()), so this follows the
-// rules of QGuiApplicationPrivate::createPlatformIntegration() in Qt 5.15 and Qt 6.
-// When Qt runs on XWayland (the xcb platform), WAYLAND_DISPLAY is usually set too,
-// but the off-screen OpenGL context must then use GLX, not Wayland/EGL (issue #1001).
-static bool
-qtPlatformIsWayland(int argc,
-                    char* const* argv)
-{
-    if ( !qEnvironmentVariableIsSet("WAYLAND_DISPLAY") ) {
-        return false;
-    }
-    if ( !qEnvironmentVariableIsSet("DISPLAY") ) {
-        // No X11 server (not even XWayland): xcb can't work.
-        return true;
-    }
-
-    // An explicit choice: the -platform command-line option, else QT_QPA_PLATFORM.
-    // It may be a list of platforms to try ("wayland;xcb"), each with options ("xcb:foo").
-    QByteArray platformName = qgetenv("QT_QPA_PLATFORM");
-    // Extra directory searched for platform plug-ins: -platformpluginpath, else QT_QPA_PLATFORM_PLUGIN_PATH.
-    QString platformPluginPath = QString::fromLocal8Bit( qgetenv("QT_QPA_PLATFORM_PLUGIN_PATH") );
-    for (int i = 1; i < argc; ++i) {
-        const char* arg = argv[i];
-        if (!arg || arg[0] != '-') {
-            continue;
-        }
-        if (arg[1] == '-') { // startsWith("--")
-            ++arg;
-        }
-        if ( (std::strcmp(arg, "-platform") == 0) && (i + 1 < argc) && argv[i + 1] ) {
-            ++i;
-            platformName = argv[i];
-        } else if ( (std::strcmp(arg, "-platformpluginpath") == 0) && (i + 1 < argc) && argv[i + 1] ) {
-            ++i;
-            platformPluginPath = QString::fromLocal8Bit(argv[i]);
-        }
-    }
-    bool wayland;
-    if ( !platformName.isEmpty() ) {
-        wayland = platformName.trimmed().toLower().startsWith("wayland");
-    } else {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        // Qt 6 tries Wayland first when WAYLAND_DISPLAY is set.
-        wayland = true;
-#else
-        // Qt 5 uses xcb unless XDG_SESSION_TYPE is "wayland", which it ignores on GNOME.
-        wayland = false;
-        if (qgetenv("XDG_SESSION_TYPE") == "wayland") {
-            const QByteArray currentDesktop = qgetenv("XDG_CURRENT_DESKTOP").toLower();
-            const QByteArray sessionDesktop = qgetenv("XDG_SESSION_DESKTOP").toLower();
-            wayland = !currentDesktop.contains("gnome") && !sessionDesktop.contains("gnome");
-        }
-#endif
-    }
-    if (!wayland) {
-        return false;
-    }
-
-    // Qt falls back to xcb if it has no Wayland platform plugin (official Natron builds
-    // only ship the xcb plugin).
-    // Limitation: plug-in directories set in a qt.conf file ("Plugins=") are not seen here.
-    if ( !platformPluginPath.isEmpty() && hasQtWaylandPlugin(platformPluginPath) ) {
-        return true;
-    }
-    // Once the application exists, Qt also searches the executable's directory
-    // (<appdir>/platforms), which QCoreApplication::libraryPaths() can't report yet.
-    if ( (argc > 0) && argv[0] ) {
-        const QString appDir = QString::fromUtf8( ProcInfo::applicationDirPath(argv[0]).c_str() );
-        if ( !appDir.isEmpty() && hasQtWaylandPlugin( appDir + QString::fromUtf8("/platforms") ) ) {
-            return true;
-        }
-    }
-    const QStringList paths = QCoreApplication::libraryPaths();
-    for (QStringList::const_iterator it = paths.begin(); it != paths.end(); ++it) {
-        if ( hasQtWaylandPlugin( *it + QString::fromUtf8("/platforms") ) ) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-#endif // __NATRON_LINUX__ && __NATRON_WAYLAND__
-
-void
-AppManagerPrivate::initGLAPISpecific()
-{
-#if defined(__NATRON_LINUX__) && !defined(__NATRON_WAYLAND__)
-    // Built without Wayland support (e.g. qmake builds): always use X11 (GLX).
-    onWayland = false;
-#elif defined(__NATRON_LINUX__)
-    // Use the Wayland (EGL) off-screen context only if Qt itself runs on Wayland.
-    // The headless NatronRenderer has no Qt platform, so it uses Wayland whenever
-    // WAYLAND_DISPLAY is set (and falls back to GLX if that fails, see fallBackToGLX()).
-    // NATRON_DISABLE_WAYLAND forces X11 (GLX) in all cases.
-    if ( qEnvironmentVariableIsSet("NATRON_DISABLE_WAYLAND") ) {
-        onWayland = false;
-    } else if ( appPTR->isBackground() ) {
-        onWayland = qEnvironmentVariableIsSet("WAYLAND_DISPLAY");
-    } else {
-        onWayland = qtPlatformIsWayland( nArgs, commandLineArgsUtf8.empty() ? nullptr : &commandLineArgsUtf8.front() );
-    }
-#endif
-#ifdef Q_OS_WIN32
-    // scoped_ptr
-    wglInfo.reset(new OSGLContext_wgl_data);
-    OSGLContext_win::initWGLData( wglInfo.get() );
-#elif defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-    // scoped_ptr
-    if (onWayland) {
-        eglInfo.reset(new OSGLContext_egl_data);
-        OSGLContext_wayland::initEGLData( eglInfo.get() );
-    } else {
-        glxInfo.reset(new OSGLContext_glx_data);
-        OSGLContext_x11::initGLXData( glxInfo.get() );
-    }
-#endif // Q_OS_WIN32
-}
-
-bool
-AppManagerPrivate::fallBackToGLX(const char* reason)
-{
-#if defined(__NATRON_LINUX__)
-    // Wayland/EGL may fail (e.g. no EGL config with EGL_WINDOW_BIT, issue #1001) where
-    // X11/GLX through XWayland works. Retry with GLX, but only if there is an X11 display.
-    if ( !onWayland || !qEnvironmentVariableIsSet("DISPLAY") ) {
-        return false;
-    }
-    std::cerr << "Wayland/EGL OpenGL context failed (" << reason << "), retrying with X11/GLX." << std::endl;
-    // No OSGLContext_wayland was created, so nothing else refers to the EGL display.
-    // Terminate it, but keep libEGL loaded until tearDownGL(): unloading it while
-    // libGL gets loaded may upset a shared GL dispatch library (glvnd).
-    if (eglInfo) {
-        OSGLContext_wayland::destroyEGLData( eglInfo.get(), false /*unloadLibrary*/ );
-    }
-    onWayland = false;
-    glxInfo.reset(new OSGLContext_glx_data);
-    OSGLContext_x11::initGLXData( glxInfo.get() );
-
-    return true;
-#else
-    Q_UNUSED(reason);
-
-    return false;
-#endif
-}
-
 extern "C" {
 extern int GLAD_GL_ARB_vertex_buffer_object;
 extern int GLAD_GL_ARB_framebuffer_object;
@@ -979,18 +822,17 @@ AppManagerPrivate::addOpenGLRequirementsString(QString& str, OpenGLRequirementsT
             str += QLatin1Char('\n');
             str += tr("%1 requires at least OpenGL %2.%3 with the following extensions to perform OpenGL rendering:").arg(QLatin1String(NATRON_APPLICATION_NAME)).arg(NATRON_OPENGL_VERSION_REQUIRED_MAJOR).arg(NATRON_OPENGL_VERSION_REQUIRED_MINOR);
             str += QLatin1Char('\n');
-            str += QString::fromUtf8("GL_ARB_vertex_buffer_object <br /> GL_ARB_pixel_buffer_object <br /> GL_ARB_vertex_array_object or GL_APPLE_vertex_array_object <br /> GL_ARB_framebuffer_object or GL_EXT_framebuffer_object <br /> GL_ARB_texture_float");
+            str += QString::fromUtf8("GL_ARB_framebuffer_object or GL_EXT_framebuffer_object <br /> GL_ARB_texture_float");
             str += QLatin1Char('\n');
             break;
         }
     }
-    std::list<OpenGLRendererInfo> openGLRenderers;
-    OSGLContext::getGPUInfos(openGLRenderers);
+    const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         str += QLatin1Char('\n');
         str += tr("Available OpenGL renderers:");
         str += QLatin1Char('\n');
-        for (std::list<OpenGLRendererInfo>::iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
+        for (std::vector<OpenGLRendererInfo>::const_iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
             str += (tr("Vendor:") + QString::fromUtf8(" ") + QString::fromUtf8( it->vendorName.c_str() ) +
                     QLatin1Char('\n') +
                     tr("Renderer:") + QString::fromUtf8(" ") + QString::fromUtf8( it->rendererName.c_str() ) +
@@ -1005,29 +847,20 @@ AppManagerPrivate::addOpenGLRequirementsString(QString& str, OpenGLRequirementsT
 }
 
 void
-AppManagerPrivate::initGl(bool checkRenderingReq)
+AppManagerPrivate::initGl()
 {
     // Private should not lock
     assert( !openGLFunctionsMutex.tryLock() );
+#ifdef DEBUG
+    // no trapped floating point exception in the OpenGL driver
+    boost_adaptbx::floating_point::no_exception_trapping noTrap;
+#endif
 
     hasInitializedOpenGLFunctions = true;
 
-#ifdef __NATRON_LINUX__
-    bool glLoaded = false;
-    const OSGLContext_egl_data* eglInfo = nullptr;
-
-    if (appPTR->isOnWayland()) {
-        eglInfo = appPTR->getEGLData();
-    }
-
-    if (eglInfo && eglInfo->getProcAddress) {
-        glLoaded = gladLoadGLLoader(eglInfo->getProcAddress);
-    } else {
-        glLoaded = gladLoadGL();
-    }
-#else
-    bool glLoaded = gladLoadGL();
-#endif
+    // glad's functions are the viewer's: those of the current context, a context of Qt's (QOpenGLContext), with Qt's
+    // loader. The renders never use them: their contexts are HostSupport's, with HostSupport's loader (#1984).
+    const bool glLoaded = openGLFunctionLoader ? gladLoadGLLoader(openGLFunctionLoader) : gladLoadGL();
 
 #ifdef GLAD_DEBUG
     if (glLoaded) {
@@ -1188,11 +1021,6 @@ AppManagerPrivate::initGl(bool checkRenderingReq)
     OpenGLRequirementsData& viewerReq = glRequirements[eOpenGLRequirementsTypeViewer];
     viewerReq.hasRequirements = true;
 
-    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
-    if (checkRenderingReq) {
-        renderingReq.hasRequirements = true;
-    }
-
 
     if (!GLAD_GL_ARB_texture_float) {
         glHasTextureFloat = false;
@@ -1210,55 +1038,39 @@ AppManagerPrivate::initGl(bool checkRenderingReq)
         viewerReq.error = tr("Failed to load OpenGL.");
         addOpenGLRequirementsString(viewerReq.error, eOpenGLRequirementsTypeViewer);
         viewerReq.hasRequirements = false;
-        renderingReq.hasRequirements = false;
 #ifdef DEBUG
         std::cerr << viewerReq.error.toStdString() << std::endl;
 #endif
 
         return;
     }
-
-    if (checkRenderingReq) {
-        if (!GLAD_GL_ARB_texture_float ||
-            (!GLAD_GL_ARB_framebuffer_object && !GLAD_GL_EXT_framebuffer_object) ||
-            (!GLAD_GL_ARB_vertex_array_object && !GLAD_GL_APPLE_vertex_array_object))
-        {
-            renderingReq.error += QLatin1String("<p>");
-            renderingReq.error += tr("Failed to load OpenGL.");
-            addOpenGLRequirementsString(renderingReq.error, eOpenGLRequirementsTypeRendering);
-
-
-            renderingReq.hasRequirements = false;
-        } else {
-            renderingReq.hasRequirements = true;
-        }
-    }
     // OpenGL is now read to be used! just include "Global/GLIncludes.h"
+}
+
+void
+AppManagerPrivate::probeOpenGLRendering()
+{
+    OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
+    std::string error;
+    // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
+    const bool ok = renderingContextPool->probe(&error);
+    renderingReq.hasRequirements = ok;
+    if (!ok) {
+        // OpenGL may load (the viewer may run, e.g. on a software renderer), but plug-ins can't render with it: say
+        // why, in one line, which the GPU Rendering preferences show and the plug-ins that need OpenGL say (#2151).
+        // The reason names the requirements that the renderers don't meet.
+        renderingReq.error = error.empty() ? tr("No usable OpenGL renderer was found.") :
+                             tr("No usable OpenGL renderer: %1.").arg( QString::fromUtf8( error.c_str() ) );
+        qDebug() << "OpenGL rendering is disabled:" << renderingReq.error;
+    }
 }
 
 void
 AppManagerPrivate::tearDownGL()
 {
-#ifdef DEBUG
-    // no trapped floating point exception in the OpenGL driver (e.g. Mesa's llvmpipe): this runs after the
-    // event loop, where main() traps them in debug builds
-    boost_adaptbx::floating_point::no_exception_trapping noTrap;
-#endif
-    // Kill all rendering context
+    // the contexts of the renders (no instance is attached to them any more); the pool masks the floating-point
+    // exceptions of the drivers
     renderingContextPool.reset();
-
-#ifdef Q_OS_WIN32
-    if (wglInfo) {
-        OSGLContext_win::destroyWGLData( wglInfo.get() );
-    }
-#elif defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
-    if (eglInfo) {
-        OSGLContext_wayland::destroyEGLData( eglInfo.get() );
-    }
-    if (glxInfo) {
-        OSGLContext_x11::destroyGLXData( glxInfo.get() );
-    }
-#endif
 }
 
 void

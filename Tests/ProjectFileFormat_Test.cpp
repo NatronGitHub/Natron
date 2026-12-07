@@ -82,6 +82,7 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #include "Engine/Project.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
 
 #include "TestUtils.h"
 
@@ -432,6 +433,77 @@ TEST(ProjectFileFormat, RoundTrip)
 
     project->resetProject();
     EXPECT_EQ( eProjectFileFormatNone, project->getFileFormat() );
+}
+
+// A reset (App.resetProject(), and the reset at the start of every load) puts the timeline back at the first frame of
+// the new project: it stayed where the closed project left it, and a later project, or test, started there (#2355).
+TEST(ProjectFileFormat, ResetMovesTheTimelineToTheFirstFrame)
+{
+    const NatronTest::ProjectResetScope resetProject;
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const TimeLinePtr timeline = app->getTimeLine();
+    project->resetProject();
+    double first = 0., last = 0.;
+    project->getFrameRange(&first, &last);
+    ASSERT_EQ(1., first) << "the first frame of a new project";
+
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_EQ( 51, timeline->currentFrame() );
+    project->resetProject();
+    EXPECT_EQ( 1, timeline->currentFrame() );
+
+    // also when the closed project had another frame range
+    project->setFrameRange(100, 200);
+    timeline->seekFrame(151, false, NULL, eTimelineChangeReasonOtherSeek);
+    project->resetProject();
+    EXPECT_EQ( 1, timeline->currentFrame() );
+}
+
+// A loaded project starts at the frame saved with it, in every format, whatever the frame of the project it replaces;
+// a Python project that sets no frame starts at the first frame.
+TEST(ProjectFileFormat, LoadStartsAtTheSavedFrame)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const TimeLinePtr timeline = app->getTimeLine();
+    project->resetProject();
+
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    struct SavedProject
+    {
+        const char* name;
+        ProjectFileFormatEnum format;
+    };
+    const SavedProject saved[] = {
+        { "text.ntp", eProjectFileFormatText }, { "binary.ntp", eProjectFileFormatBinary }, { "python.py", eProjectFileFormatPython }
+    };
+    for (const SavedProject& s : saved) {
+        ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8(s.name), s.format) ) << s.name;
+    }
+    for (const SavedProject& s : saved) {
+        const char* name = s.name;
+        timeline->seekFrame(7, false, NULL, eTimelineChangeReasonOtherSeek);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(name) ) ) << name;
+        EXPECT_EQ( 51, timeline->currentFrame() ) << name;
+        project->resetProject();
+        EXPECT_EQ( 1, timeline->currentFrame() ) << name << ", reset";
+    }
+
+    // a Python project without app.timelineSetTime(), e.g. written by hand
+    writeFileOrFail( dir + QString::fromUtf8("noframe.py"),
+                     "# -*- coding: utf-8 -*-\n" NATRON_PROJECT_PYTHON_MAGIC "\n"
+                     "def createProject(app):\n"
+                     "    pass\n"
+                     "if __name__ == \"__main__\":\n"
+                     "    createProject(app)\n" );
+    timeline->seekFrame(51, false, NULL, eTimelineChangeReasonOtherSeek);
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("noframe.py") ) );
+    EXPECT_EQ( 1, timeline->currentFrame() );
 }
 
 // Auto-saves are always binary, and record the format of the project: a text project restored
@@ -989,6 +1061,38 @@ TEST(ProjectFileFormat, Natron25Project)
     project->resetProject();
 }
 
+// The enabled state of the GPU Rendering project parameter comes from the OpenGL Rendering preference of this
+// computer: it is not saved, and the state that an older Natron saved (the 2.5 project has it disabled) is not
+// restored (#2005).
+TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
+{
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
+    ASSERT_TRUE( readFile( dir + QString::fromUtf8("ProjectFileFormat-2.5.ntp") ).contains("<Name>gpuRendering</Name>") );
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const bool openGLRendering = appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ProjectFileFormat-2.5.ntp") ) );
+    KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
+    ASSERT_TRUE(gpuRendering);
+    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
+    ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("text.ntp"), eProjectFileFormatText) );
+    EXPECT_FALSE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<Name>gpuRendering</Name>") );
+
+    // and in a new project
+    project->resetProject();
+    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
+}
+
 // A committed binary project (Tests/data/ProjectFileFormat-2.6.binary.ntp, written on macOS arm64 from the
 // 2.5 project) loads on every platform of the CI, and in later versions, and is the same project as its text twin.
 TEST(ProjectFileFormat, CommittedBinaryProject)
@@ -1012,9 +1116,117 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
     EXPECT_EQ( eProjectFileFormatBinary, project->getFileFormat() );
     EXPECT_TRUE( bool( project->getNodeByName("Group1") ) );
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("from-binary.ntp"), eProjectFileFormatText) );
-    EXPECT_TRUE( readFile( dir + QString::fromUtf8("from-text.ntp") ) == readFile( dir + QString::fromUtf8("from-binary.ntp") ) )
+    // The [OCIO] entry of the project paths is the folder of the OCIO config of the session (Project::
+    // onOCIOConfigPathChanged()), or, without a config (OCIO unset or not found), the one that each file has: the two
+    // files were saved on different computers (#2388)
+    auto withoutOCIOPath = [](const QByteArray& contents) {
+        return QString::fromUtf8(contents).replace( QRegularExpression( QString::fromUtf8("(&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;).*?(&lt;/Value&gt;)") ),
+                                                    QString::fromUtf8("\\1\\2") );
+    };
+    EXPECT_TRUE( withoutOCIOPath( readFile( dir + QString::fromUtf8("from-text.ntp") ) ) == withoutOCIOPath( readFile( dir + QString::fromUtf8("from-binary.ntp") ) ) )
         << "the committed binary project differs from its text twin";
     project->resetProject();
+}
+
+// A PyPlug converted to a Group keeps the ID, version, label, grouping, description and icon of its PyPlug in the
+// project (NodeSerialization version 16), so that Export as PyPlug proposes them after the project is reopened: it
+// proposed version 1 and nothing else (#1754).
+// The projects saved before (version 15, Natron 2.5 and the committed binary project) still load, with no PyPlug.
+// A Python project keeps them too (#2277).
+TEST(ProjectFileFormat, ConvertedPyPlugKeepsItsIDAndVersion)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    const std::string pyPlugID("fr.natron.test.ConvertedPyPlug");
+    NodePtr group = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+    ASSERT_TRUE( bool(group) );
+    const std::string name = group->getScriptName();
+    // an instance of version 3 of a PyPlug (as AppInstance::setGroupLabelIDAndVersion()), then Convert to Group
+    const std::list<std::string> grouping = { "Other", "Natron Tests" };
+    group->setPluginIDAndVersionForGui(grouping, "Converted PyPlug", pyPlugID, "What it does", "/path/to/icon.png", 3);
+    group->setPyPlugEdited(true);
+    ASSERT_FALSE( group->isPyPlug() );
+    group.reset();
+
+    const struct
+    {
+        ProjectFileFormatEnum format;
+        const char* file;
+    } formats[] = {
+        { eProjectFileFormatText, "text.ntp" },
+        { eProjectFileFormatBinary, "binary.ntp" },
+        { eProjectFileFormatPython, "python.py" },
+    };
+    for (const auto& f : formats) {
+        const ProjectFileFormatEnum format = f.format;
+        SCOPED_TRACE(f.file);
+        const QString file = QString::fromUtf8(f.file);
+        ASSERT_TRUE( saveCopy(project, dir, file, format) );
+        ASSERT_TRUE( project->loadProject(dir, file) );
+        NodePtr loaded = project->getNodeByName(name);
+        ASSERT_TRUE( bool(loaded) );
+        EXPECT_FALSE( loaded->isPyPlug() ) << "the converted Group is loaded as a Group";
+        EXPECT_EQ( pyPlugID, loaded->getPyPlugID() );
+        EXPECT_EQ( 3, loaded->getPyPlugMajorVersion() );
+        // and the other fields that Export as PyPlug pre-fills
+        EXPECT_EQ( std::string("Converted PyPlug"), loaded->getPyPlugLabel() );
+        EXPECT_EQ( std::string("What it does"), loaded->getPyPlugDescription() );
+        EXPECT_EQ( std::string("/path/to/icon.png"), loaded->getPyPlugIconFilePath() );
+        std::list<std::string> loadedGrouping;
+        loaded->getPyPlugGrouping(&loadedGrouping);
+        EXPECT_TRUE( grouping == loadedGrouping );
+    }
+    EXPECT_TRUE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<ConvertedPyPlugID>fr.natron.test.ConvertedPyPlug</ConvertedPyPlugID>") );
+
+    // Effect.setConvertedPyPlugInfo() refuses a node that is not a Group, and a PyPlug that was not converted
+    {
+        NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+        NodePtr pyPlugInstance = NatronTest::createNode(PLUGINID_NATRON_GROUP);
+        ASSERT_TRUE(dot && pyPlugInstance);
+        pyPlugInstance->setPyPlugEdited(false); // as AppInstance::createNodeFromPythonModule() leaves it
+        ASSERT_TRUE( pyPlugInstance->isPyPlug() );
+        const std::string a = appPTR->getTopLevelInstance()->getAppIDString();
+        for (const NodePtr& node : { dot, pyPlugInstance }) {
+            SCOPED_TRACE( node->getScriptName() );
+            std::string err, output;
+            EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                             "try:\n"
+                             "    " + a + "." + node->getScriptName() + ".setConvertedPyPlugInfo('fr.natron.test.Other', 2)\n"
+                             "    raise RuntimeError('not refused')\n"
+                             "except ValueError:\n"
+                             "    pass\n", &err, &output) ) << err;
+            EXPECT_TRUE( node->getPyPlugID().empty() );
+        }
+        dot->destroyNode(true, false);
+        pyPlugInstance->destroyNode(true, false);
+    }
+
+    // a Group that was never a PyPlug has no PyPlug ID
+    ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_GROUP) ) );
+    ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("plain.ntp"), eProjectFileFormatText) );
+    ASSERT_TRUE( readFile( dir + QString::fromUtf8("plain.ntp") ).contains("<ConvertedPyPlugID></ConvertedPyPlugID>") );
+
+    // the projects saved before
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
+    ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.6.binary.ntp"), dir) );
+    for (const char* old : { "ProjectFileFormat-2.5.ntp", "ProjectFileFormat-2.6.binary.ntp" }) {
+        SCOPED_TRACE(old);
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8(old) ) );
+        NodePtr oldGroup = project->getNodeByName("Group1");
+        ASSERT_TRUE( bool(oldGroup) );
+        EXPECT_TRUE( oldGroup->getPyPlugID().empty() );
+        EXPECT_EQ( 0, oldGroup->getPyPlugMajorVersion() );
+    }
 }
 
 // The Python API: app.saveProject(), saveProjectAs() and saveProjectCopy() take an optional format,
@@ -1665,7 +1877,12 @@ TEST(ProjectSave, KeepsPermissions)
 
 // Sizes and times of a large project in both formats, and the same text -> binary -> text check
 // with a real project, which may be saved by an old version and use OpenFX plug-ins. Runs only if
-// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp.
+// NATRON_TEST_LARGE_PROJECT is the path of a text project, e.g. Natron-Tests/Spaceship/Spaceship_Natron_23.ntp,
+// whose plug-ins are installed (openfx-io and openfx-misc for Spaceship): CI sets it in the weekly and
+// manual runs of ci.yml on Linux and Windows, not on pull requests, branch pushes or tags.
+// Its reset puts the timeline back at the first frame: the project's frame (51 in Spaceship) made
+// MissingPlugins.PlaceholderKeepsParametersLinksAndExpressions fail when it ran later in the same process (ctest
+// TestsLargeProjectIsolation runs MissingPlugins after it, whatever the link order).
 TEST(ProjectFileFormat, LargeProject)
 {
     const char* largeProject = std::getenv("NATRON_TEST_LARGE_PROJECT");
@@ -1674,6 +1891,8 @@ TEST(ProjectFileFormat, LargeProject)
 
         return;
     }
+    // resets the project, and the timeline, on every exit, a failed ASSERT included
+    NatronTest::ProjectResetScope resetProject;
     QFileInfo info( QString::fromUtf8(largeProject) );
     ASSERT_TRUE( info.exists() );
     ASSERT_EQ( eProjectFileFormatText, Project::detectFileFormat( info.absoluteFilePath() ) );
@@ -1765,7 +1984,6 @@ TEST(ProjectFileFormat, LargeProject)
               << "save (best of " << n << "): text " << saveText / 1000. << " ms, binary " << saveBinary / 1000. << " ms\n"
               << "parse (best of " << n << "): text " << parseText / 1000. << " ms, binary " << parseBinary / 1000. << " ms\n"
               << "load (parse and create the nodes): text " << loadText / 1000. << " ms, binary " << loadBinary / 1000. << " ms" << std::endl;
-    project->resetProject();
 }
 
 // The end of a project load (Project::finishLoad()) processes the events, at the level of the main event loop

@@ -61,6 +61,10 @@ expects, e.g.::
     Wrong signature of onParamChanged callback: The param changed callback supports the following signature(s):
     - callback(thisParam, thisNode, thisGroup, app, userEdited)
 
+For *beforeRender*, *beforeFrameRender* and *afterFrameRender*, a wrong signature makes the render
+fail, as an exception raised in them does: the message is the error of the render (in the Progress
+panel, or on stderr for NatronRenderer, which exits with status 1).
+
 The signatures are listed in :ref:`callbacks`. A callback defined in a PyPlug or in a module
 must be registered with its module name, e.g. ``MyPyPlug.myCallback``.
 
@@ -76,6 +80,8 @@ You can then inspect the nodes the script created, call your functions again, or
 standard Python debugger (``import pdb; pdb.pm()`` after an exception). Nothing is rendered
 until you call :func:`app.render()<NatronEngine.App.render>`. Only ``init.py`` is run in this mode,
 not ``initGui.py``. See :ref:`natronExec`.
+
+.. _debuggingPython-versions:
 
 Checking versions
 -----------------

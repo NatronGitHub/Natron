@@ -370,6 +370,22 @@ TEST_F(OfxBytesParamTest, SetAndGet)
     EXPECT_FALSE( _knob->isAnimated(0) );
 }
 
+// Two reads of an unchanged value give the same buffer: each read replaced the stored bytes, so the data of an
+// earlier read dangled (#2183).
+TEST_F(OfxBytesParamTest, UnchangedValueStaysValid)
+{
+    SKIP_IF_NO_PLUGIN();
+    const Bytes data = allBytes();
+    ASSERT_EQ( kOfxStatOK, setBytes(_bytes, data) );
+    OfxBytes first = { 0, 0 };
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(_bytes, &first) );
+    OfxBytes again = { 0, 0 };
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValue(_bytes, &again) );
+    EXPECT_EQ(first.data, again.data); // (first.data may dangle if this fails: only again is read)
+    ASSERT_EQ( data.size(), again.length );
+    EXPECT_EQ( 0, std::memcmp(again.data, &data[0], data.size()) );
+}
+
 // "A NULL OfxBytes pointer, or a zero length, sets an empty value" (HostSupport ofxhParam.h)
 TEST_F(OfxBytesParamTest, NullAndEmpty)
 {
@@ -524,7 +540,8 @@ TEST_F(OfxBytesParamTest, LoadInvalidBase64)
 // KnobBytes is saved exactly as a non-animated String knob whose value is the text of
 // KnobBytes::encodeForSerialization(): the elements that Natron 2.5 reads for a String knob (its
 // KnobSerialization and ValueSerialization have the same String layout as Natron 2.6, at the same class
-// versions), so it reads it as a String knob, whatever plug-in it belongs to.
+// versions), so it reads it as a String knob, whatever plug-in it belongs to. (Natron 2.5 can't open a whole
+// project of Natron 2.6 any more, since NodeSerialization version 16 (#1754): this checks the layout of the knob.)
 TEST_F(OfxBytesParamTest, Natron25ReadsItAsAString)
 {
     SKIP_IF_NO_PLUGIN();
@@ -760,8 +777,9 @@ TEST_F(OfxBytesParamTest, PythonBindings)
 }
 
 // The data returned to the plug-in is per thread: render threads may read the param at the same time, and
-// the data returned to one thread stays valid until that thread's next call on the param (HostSupport's
-// BytesInstance::getV returns a pointer to a member of the instance, which another thread would overwrite).
+// the data returned to one thread stays valid until that thread's next call on the param, whatever other threads
+// read in the meantime (Natron's OfxBytesInstance keeps one value per thread, as HostSupport's BytesInstance::getV,
+// which it overrides, does since NatronGitHub/openfx#422).
 TEST_F(OfxBytesParamTest, PerThreadData)
 {
     SKIP_IF_NO_PLUGIN();

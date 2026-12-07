@@ -181,6 +181,15 @@ public:
         return true;
     }
 
+#ifdef OFX_EXTENSIONS_NUKE
+    /// The view params of the Nuke extension (nuke/fnOfxExtensions.h): kFnOfxParamTypeViewChooser and
+    /// kFnOfxParamTypeViewPair are menus of the project's views (OfxViewChooserInstance, OfxViewPairInstance).
+    virtual bool supportsNukeViewParams() const OVERRIDE FINAL
+    {
+        return true;
+    }
+#endif
+
     ///fetch the parametric parameters suite or returns the base class version
     virtual const void* fetchSuite(const char *suiteName, int suiteVersion) OVERRIDE;
 
@@ -300,6 +309,10 @@ private:
     /*Writes all plugins loaded and their descriptors to
        the OFX plugin cache. (called by the destructor) */
     void writeOFXCache();
+
+    /// the effect whose action runs on this thread has a plug-in that needs OpenGL upstream in its frame
+    /// (ParallelRenderArgs::upstreamNeedsOpenGL): multiThread() runs one thread function, on this thread (#1927, #2131)
+    bool callerUpstreamNeedsOpenGL() const;
 
     // get the virtuals for viewport size, pixel scale, background colour
     const std::string &getStringProperty(const std::string &name, int n) const OFX_EXCEPTION_SPEC OVERRIDE;

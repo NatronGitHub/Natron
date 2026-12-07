@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -85,6 +86,7 @@ public:
         , _merge(true)
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
+        , _time(0.)
     {
         _oldValue.push_back(oldValue);
         _newValue.push_back(newValue);
@@ -108,6 +110,7 @@ public:
         , _merge(true)
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
+        , _time(0.)
     {
     }
 
@@ -156,7 +159,8 @@ private:
             knobUI->setValue(dimension, *it, NULL, refreshUI, !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited);
 
             if ( knob->getHolder()->getApp() ) {
-                if (_valueChangedReturnCode[i] == 1) { //the value change also added a keyframe
+                if (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) {
+                    // the value change also added a keyframe: remove it
                     try {
                         knobUI->removeKeyFrame( _newKeys[i].getTime(), dimension, ViewIdx(0) );
                     } catch (std::exception&) {
@@ -164,10 +168,10 @@ private:
                         // ignore
                     }
                     modifiedKeyFrame = true;
-                } else if (_valueChangedReturnCode[i] == 2) {
-                    //the value change moved a keyframe
-                    knobUI->removeKeyFrame( _newKeys[i].getTime(), dimension, ViewIdx(0) );
-                    knobUI->setKeyframe( _oldKeys[i].getTime(), dimension, ViewIdx(0) );
+                } else if (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeModified) {
+                    // the value change modified a keyframe: set the old one back (setValue() above, without a key, set
+                    // only the static value, which the curve hides); it replaces the key at that time
+                    knobUI->setKeyframe( _oldKeys[i].getTime(), _oldKeys[i], dimension, ViewIdx(0) );
                     modifiedKeyFrame = true;
                 }
             }
@@ -213,6 +217,12 @@ private:
         if ( holder && holder->getApp() ) {
             time = holder->getApp()->getTimeLine()->currentFrame();
         }
+        // a redo after an undo sets the keys at the time of the change, which may no longer be the current time
+        if (_firstRedoCalled) {
+            time = _time;
+        } else {
+            _time = time;
+        }
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
 
@@ -231,8 +241,12 @@ private:
                 knob->blockValueChanges();
             }
 
-            CurvePtr c = knob->getCurve(ViewIdx(0), dimension);
-            //find out if there's already an existing keyframe before calling setValue
+            // find out if there's already an existing keyframe before calling setValue: in the curve that the GUI shows,
+            // which also has the keys set during a render (Knob<T>::setValue() queues them)
+            CurvePtr c = knob->getGuiCurve(ViewIdx(0), dimension);
+            if (!c) {
+                c = knob->getCurve(ViewIdx(0), dimension);
+            }
             if (c) {
                 bool found = c->getKeyFrameWithTime(time, &_oldKeys[i]);
                 Q_UNUSED(found); // we don't care if it existed or not
@@ -242,7 +256,15 @@ private:
                 knob->unblockValueChanges();
             }
 
-            _valueChangedReturnCode[i] = knobUI->setValue(dimension, *it, &_newKeys[i], refreshUI, !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited);
+            const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
+            if ( _firstRedoCalled &&
+                 ( (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) ||
+                   (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeModified) ) ) {
+                // a redo after an undo: the key at the time of the change (undo() set the old key back or removed it)
+                knobUI->setValueAtTime<T>(dimension, *it, time, ViewIdx(0), &_newKeys[i], refreshUI, reason);
+            } else {
+                _valueChangedReturnCode[i] = knobUI->setValue(dimension, *it, &_newKeys[i], refreshUI, reason);
+            }
             if (_valueChangedReturnCode[i] != KnobHelper::eValueChangedReturnCodeNoKeyframeAdded) {
                 modifiedKeyFrames = true;
             }
@@ -298,6 +320,13 @@ private:
         if ( (_knob.lock() != knob) || !_merge || !knobCommand->_merge || (_dimension != knobCommand->_dimension) ) {
             return false;
         }
+        // the edits of keys at different times are separate steps, so that the undo of each sets its own key back
+        const auto modifiesAKey = [](const std::vector<int>& codes) {
+            return std::find(codes.begin(), codes.end(), static_cast<int>(KnobHelper::eValueChangedReturnCodeKeyframeModified)) != codes.end();
+        };
+        if ( (_time != knobCommand->_time) && ( modifiesAKey(_valueChangedReturnCode) || modifiesAKey(knobCommand->_valueChangedReturnCode) ) ) {
+            return false;
+        }
 
 
         _newValue = knobCommand->_newValue;
@@ -317,6 +346,7 @@ private:
     bool _merge;
     bool _refreshGuiFirstTime;
     bool _firstRedoCalled;
+    double _time; // the time of the change: the current time at the first redo
 };
 
 
@@ -451,6 +481,41 @@ private:
     std::string _newExpr;
     bool _hasRetVar;
     int _dimension;
+};
+
+// Unlink, or Remove Alias link (the right-click menu of a linked parameter or of an alias): its undo links the
+// dimensions to their masters again, or makes the parameter an alias again
+class UnlinkKnobsCommand
+    : public QUndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(UnlinkKnobsCommand)
+
+public:
+
+    UnlinkKnobsCommand(const KnobGuiPtr& knob,
+                       int dimension, // -1: all the dimensions
+                       QUndoCommand *parent = 0);
+    // Remove alias link, from the menu of the master: the alias is another parameter
+    explicit UnlinkKnobsCommand(const KnobIPtr& alias,
+                                QUndoCommand *parent = 0);
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+private:
+
+    struct Link
+    {
+        int dimension;
+        KnobIWPtr master;
+        int masterDimension;
+    };
+
+    void setAlias(const KnobIPtr& alias);
+
+    KnobGuiWPtr _knob;
+    KnobIWPtr _alias; // for Remove Alias link: the alias, and what it is an alias of
+    KnobIWPtr _aliasMaster;
+    std::vector<Link> _links;
 };
 
 NATRON_NAMESPACE_EXIT

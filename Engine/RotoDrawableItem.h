@@ -51,6 +51,19 @@ CLANG_DIAG_ON(deprecated-declarations)
 NATRON_NAMESPACE_ENTER
 
 /**
+ * @brief The profile of the feather of a shape (its Feather fall-off curve parameter, #2394): the alpha at the fraction
+ * t of the feather distance (0 at the outer edge of the feather, 1 at the shape) is curve(t)^fall-off.
+ **/
+enum RotoFeatherFallOffCurveEnum
+{
+    eRotoFeatherFallOffCurveLinear = 0, // t
+    eRotoFeatherFallOffCurveEaseIn, // t^2
+    eRotoFeatherFallOffCurveEaseOut, // 1 - (1 - t)^2
+    eRotoFeatherFallOffCurveSmooth, // 3 t^2 - 2 t^3
+    eRotoFeatherFallOffCurveNatron25 // the feather of Natron 2.5 and earlier, for the projects it saved
+};
+
+/**
  * @class A base class for all items made by the roto context
  **/
 
@@ -128,6 +141,11 @@ public:
     void setFeatherFallOff(double f, double time);
 
     /**
+     * @brief The fall-off curve of the feather
+     **/
+    RotoFeatherFallOffCurveEnum getFeatherFallOffCurve(double time) const;
+
+    /**
      * @brief The color that the GUI should use to draw the overlay of the shape
      **/
     void getOverlayColor(double* color) const;
@@ -144,9 +162,15 @@ public:
     KnobBoolPtr getActivatedKnob() const;
     KnobDoublePtr getFeatherKnob() const;
     KnobDoublePtr getFeatherFallOffKnob() const;
+    KnobChoicePtr getFeatherFallOffCurveKnob() const;
     KnobDoublePtr getOpacityKnob() const;
     KnobBoolPtr getInvertedKnob() const;
     KnobChoicePtr getOperatorKnob() const;
+    // Whether the compositing operator is animated with keyframes that are all blending modes or all not
+    // (rotoBlendsColor()): the Merge node of the item gets its keyframes, so that each frame renders with its operator
+    // (#2406). An animation from one kind to the other keeps the operator of the current frame, as the tree of the item
+    // depends on the kind.
+    bool isOperatorAnimatedPerFrame() const;
     KnobColorPtr getColorKnob() const;
     KnobDoublePtr getCenterKnob() const;
     KnobIntPtr getLifeTimeFrameKnob() const;
@@ -159,6 +183,8 @@ public:
     KnobBoolPtr getPressureSizeKnob() const;
     KnobBoolPtr getPressureHardnessKnob() const;
     KnobBoolPtr getBuildupKnob() const;
+    // Whether the item, a stroke, is painted as in Natron 2.5 (projects saved by Natron 2.5 and earlier)
+    KnobBoolPtr getNatron25BrushKnob() const;
     KnobIntPtr getTimeOffsetKnob() const;
     KnobChoicePtr getTimeOffsetModeKnob() const;
     KnobChoicePtr getBrushSourceTypeKnob() const;
@@ -186,6 +212,10 @@ public:
     void setExtraMatrix(bool setKeyframe, double time, const Transform::Matrix3x3& mat);
 
     NodePtr getEffectNode() const;
+    // the Constant of the colour of a shape or solid stroke, and the Merge that blends it with the tree upstream, for
+    // a blending mode: null until the item has one (see refreshNodesConnections())
+    NodePtr getColorNode() const;
+    NodePtr getBlendNode() const;
     NodePtr getMergeNode() const;
     NodePtr getTimeOffsetNode() const;
     NodePtr getFrameHoldNode() const;
@@ -207,6 +237,7 @@ public:
                                                   const RectD& rotoNodeSrcRod);
 
 private:
+    void copyCloneKnobsToTransform();
 
     ImagePtr renderMaskInternal(const RectI & roi,
                                                 const ImagePlaneDesc& components,
@@ -247,6 +278,10 @@ private:
 
 
     RotoDrawableItem* findPreviousInHierarchy();
+    // creates colorNode and blendNode, for a blending mode of a shape or solid stroke
+    void createBlendNodes();
+    // the start of the names of the internal nodes of the item
+    QString internalNodeNamePrefix() const;
     std::unique_ptr<RotoDrawableItemPrivate> _imp;
 };
 

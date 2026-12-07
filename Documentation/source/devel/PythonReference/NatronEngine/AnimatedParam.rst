@@ -50,6 +50,12 @@ Moreover parameters can have Python expressions set on them to control their val
 precedence over any animation that the parameter may have, meaning that the value of the parameter would be computed
 using the expression provided.
 
+A *dimension* that the parameter doesn't have changes nothing (see :doc:`Param`). A
+:doc:`StringParamBase` is constant: its derivative and its integral are 0.
+
+.. versionchanged:: 2.6
+   A *dimension* out of range, and the derivative or the integral of a string parameter, could crash Natron.
+
 
 Member functions description
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

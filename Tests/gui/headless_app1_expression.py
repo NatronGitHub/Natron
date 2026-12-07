@@ -15,7 +15,7 @@ GROUP = "fr.inria.built-in.Group"
 
 def check_expressions(target, source_name, expected):
     """Checks that the expressions reading the value of source_name from target give expected."""
-    for prefix in ("app1.", "app.", "thisGroup.", ""):
+    for prefix in ("app1.", "app.", "thisApp.", "thisGroup.", ""):
         expression = "%s%s.value.get()" % (prefix, source_name)
         ok = target.setExpression(expression, False)
         assert ok, expression

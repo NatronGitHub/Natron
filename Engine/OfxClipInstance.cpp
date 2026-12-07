@@ -32,6 +32,7 @@
 #include <new> // std::bad_alloc
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <iostream>
 
 #include <QTextStream>
 #include <QDebug>
@@ -39,6 +40,7 @@
 
 #include "Global/MathUtils.h"
 #include "Engine/CacheEntry.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/Settings.h"
@@ -61,6 +63,15 @@
 #include <ofxNatron.h>
 
 NATRON_NAMESPACE_ENTER
+
+// setClipTLS() calls on this thread that invalidateClipTLS() has not undone yet (all the clips)
+static thread_local int clipTLSDepth = 0;
+
+int
+OfxClipInstance::clipTLSDepthOnThisThread()
+{
+    return clipTLSDepth;
+}
 
 struct OfxClipInstancePrivate
 {
@@ -207,51 +218,30 @@ OfxClipInstance::getUnmappedBitDepth() const
     return noneStr;
 } // OfxClipInstance::getUnmappedBitDepth
 
+// "kOfxImageComponentNone (implying a clip is unconnected)" (kOfxImageClipPropUnmappedComponents, ofxImageEffect.h)
+// for an input clip, also an optional one (#2302); it was given the components of another input
 const std::string &
 OfxClipInstance::getUnmappedComponents() const
 {
+    static const std::string none(kOfxImageComponentNone);
 
+    if ( !_isOutput && !getConnected() ) {
+        return none;
+    }
     EffectInstancePtr effect = getAssociatedNode();
-
     std::string ret;
     if (effect) {
-
-        ///Get the input node's output preferred bit depth and componentns
-        ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
-
         ImagePlaneDesc metadataPlane, metadataPairedPlane;
         effect->getMetadataComponents( -1, &metadataPlane, &metadataPairedPlane);
-
 
         // Default to RGBA
         if (metadataPlane.getNumComponents() == 0) {
             metadataPlane = ImagePlaneDesc::getRGBAComponents();
         }
         ret = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(metadataPlane);
-
     } else {
-        // The node is not connected but optional, return the closest supported components
-        // of the first connected non optional input.
-        if (_imp->optional) {
-            effect = getEffectHolder();
-            int nInputs = effect->getNInputs();
-            for (int i = 0; i < nInputs; ++i) {
-
-                ImagePlaneDesc metadataPlane, metadataPairedPlane;
-                effect->getMetadataComponents(i, &metadataPlane, &metadataPairedPlane);
-
-                if (metadataPlane.getNumComponents() > 0) {
-                    ret = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(metadataPlane);
-                }
-            }
-        }
-
-
-        // last-resort: black and transparent image means RGBA.
-        if (ret.empty()) {
-            ret = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(ImagePlaneDesc::getRGBAComponents());
-        }
-
+        // the output of a node that has no effect any more (it is being destroyed)
+        ret = ImagePlaneDesc::mapPlaneToOFXComponentsTypeString( ImagePlaneDesc::getRGBAComponents() );
     }
     ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
     tls->unmappedComponents = ret;
@@ -283,25 +273,26 @@ OfxClipInstance::getPremult() const
 const std::vector<std::string>&
 OfxClipInstancePrivate::getComponentsPresentInternal(const OfxClipInstance::ClipDataTLSPtr& tls) const
 {
-    tls->componentsPresent.clear();
-
+    std::vector<std::string> planes;
     EffectInstancePtr effect = _publicInterface->getEffectHolder();
-    if (!effect) {
-        return tls->componentsPresent;
+    if (effect) {
+        int inputNb = _publicInterface->getInputNb();
+        double time = effect->getCurrentTime();
+        ViewIdx view = effect->getCurrentView();
+        std::list<ImagePlaneDesc> availableLayers;
+        effect->getAvailableLayers(time, view, inputNb, &availableLayers);
+        planes.reserve( availableLayers.size() );
+        for (std::list<ImagePlaneDesc>::iterator it = availableLayers.begin(); it != availableLayers.end(); ++it) {
+            planes.push_back( ImagePlaneDesc::mapPlaneToOFXPlaneString(*it) );
+        }
     }
 
-    int inputNb = _publicInterface->getInputNb();
-
-    double time = effect->getCurrentTime();
-    ViewIdx view = effect->getCurrentView();
-
-
-    std::list<ImagePlaneDesc> availableLayers;
-    effect->getAvailableLayers(time, view, inputNb, &availableLayers);
- 
-    for (std::list<ImagePlaneDesc>::iterator it = availableLayers.begin(); it != availableLayers.end(); ++it) {
-        std::string ofxPlane = ImagePlaneDesc::mapPlaneToOFXPlaneString(*it);
-        tls->componentsPresent.push_back(ofxPlane);
+    // The values of kFnOfxImageEffectPropComponentsPresent point into these strings: replace them only when the
+    // planes changed, so that the strings a plug-in got from an earlier read stay valid when it reads the property
+    // again (#2183, as #2030 for kNatronOfxExtraCreatedPlanes). They are per thread, so another thread never
+    // replaces them under a plug-in that reads them.
+    if (tls->componentsPresent != planes) {
+        tls->componentsPresent.swap(planes);
     }
 
     return tls->componentsPresent;
@@ -317,11 +308,10 @@ const std::vector<std::string>&
 OfxClipInstance::getComponentsPresent() const OFX_EXCEPTION_SPEC
 {
     try {
-        //The components present have just been computed in the previous call to getDimension()
-        //so we are fine here
+        // computed on each read: a propGetString/propGetStringN may come without a propGetDimension before it (#2183)
         ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
 
-        return tls->componentsPresent;
+        return _imp->getComponentsPresentInternal(tls);
     } catch (...) {
         throw OFX::Host::Property::Exception(kOfxStatErrUnknown);
     }
@@ -347,6 +337,14 @@ OfxClipInstance::getDimension(const std::string &name) const OFX_EXCEPTION_SPEC
 const std::string &
 OfxClipInstance::getComponents() const
 {
+    // "kOfxImageComponentNone (implying a clip is unconnected, not valid for an image)" (kOfxImageEffectPropComponents,
+    // ofxImageEffect.h), whatever the clip preferences gave the input (#2302)
+    if ( !_isOutput && !getConnected() ) {
+        static const std::string none(kOfxImageComponentNone);
+
+        return none;
+    }
+
     /*
        The property returned by the clip might differ from the one held on the image if the associated effect
        is identity or if the effect is multi-planar
@@ -726,18 +724,15 @@ OfxClipInstance::loadTexture(OfxTime time,
                              const char *format,
                              const OfxRectD *optionalBounds)
 {
-    ImageBitDepthEnum depth = eImageBitDepthNone;
-
-    if (format) {
-        depth = ofxDepthToNatronDepth( std::string(format) );
+    // the texture of this clip in the OpenGL render on this thread (HostSupport's RenderSession): the output
+    // texture, or the input image (getImage()) uploaded to a new texture. A std::bad_alloc (no OpenGL memory, or an
+    // input that couldn't be rendered) is kOfxStatErrMemory.
+    OpenGLRenderScope* scope = OpenGLRenderScope::current();
+    if ( !scope || !scope->ok() ) {
+        return nullptr; // not in an OpenGL render
     }
 
-    OFX::Host::ImageEffect::Texture* texture = 0;
-    if ( !getImagePlaneInternal(time, ViewSpec::current(), optionalBounds, 0 /*plane*/, format ? &depth : 0, 0 /*image*/, &texture) ) {
-        return 0;
-    }
-
-    return texture;
+    return scope->loadTexture(*this, time, format, optionalBounds);
 }
 
 #endif
@@ -754,8 +749,10 @@ OfxClipInstance::getImage(OfxTime time,
                           const OfxRectD *optionalBounds)
 {
     OFX::Host::ImageEffect::Image* image = 0;
+    // a CPU image fetched in an OpenGL render: the context is suspended while the image renders upstream
+    OpenGLRenderScope::Fetch glFetch( isOutput() ? nullptr : OpenGLRenderScope::current() );
 
-    if ( !getImagePlaneInternal(time, ViewSpec::current(), optionalBounds, 0 /*plane*/, 0 /*texdepth*/, &image, 0 /*tex*/) ) {
+    if ( !getImagePlaneInternal(time, ViewSpec::current(), optionalBounds, 0 /*plane*/, &image) ) {
         return 0;
     }
 
@@ -769,8 +766,9 @@ OfxClipInstance::getStereoscopicImage(OfxTime time,
                                       const OfxRectD *optionalBounds)
 {
     OFX::Host::ImageEffect::Image* image = 0;
+    OpenGLRenderScope::Fetch glFetch( isOutput() ? nullptr : OpenGLRenderScope::current() );
 
-    if ( !getImagePlaneInternal(time, ViewSpec(view), optionalBounds, 0 /*plane*/, 0 /*texdepth*/, &image, 0 /*tex*/) ) {
+    if ( !getImagePlaneInternal(time, ViewSpec(view), optionalBounds, 0 /*plane*/, &image) ) {
         return 0;
     }
 
@@ -799,7 +797,8 @@ OfxClipInstance::getImagePlane(OfxTime time,
     }
 
     OFX::Host::ImageEffect::Image* image = 0;
-    if ( !getImagePlaneInternal(time, spec, optionalBounds, &plane, 0 /*texdepth*/, &image, 0 /*tex*/) ) {
+    OpenGLRenderScope::Fetch glFetch( isOutput() ? nullptr : OpenGLRenderScope::current() );
+    if ( !getImagePlaneInternal(time, spec, optionalBounds, &plane, &image) ) {
         return 0;
     }
 
@@ -811,9 +810,7 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
                                        ViewSpec view,
                                        const OfxRectD *optionalBounds,
                                        const std::string* ofxPlane,
-                                       const ImageBitDepthEnum* textureDepth,
-                                       OFX::Host::ImageEffect::Image** image,
-                                       OFX::Host::ImageEffect::Texture** texture)
+                                       OFX::Host::ImageEffect::Image** image)
 {
     if ( !MathUtils::isFinite(time) ) {
         // time is NaN or infinite (tested with MathUtils::isFinite, which works with -ffast-math)
@@ -822,16 +819,15 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
     }
 
     if ( isOutput() ) {
-        return getOutputImageInternal(ofxPlane, textureDepth, image, texture);
+        return getOutputImageInternal(ofxPlane, image);
     }
     try {
-        return getInputImageInternal(time, view, optionalBounds, ofxPlane, textureDepth, image, texture);
+        return getInputImageInternal(time, view, optionalBounds, ofxPlane, image);
     } catch (const std::bad_alloc&) {
-        // During an OpenGL render, the input could not be loaded into a texture
-        // (EffectInstance::convertRAMImageToOpenGLTexture()) or rendered (a render upstream that would wait for
-        // another render, #1998): clipLoadTexture or clipGetImage returns kOfxStatErrMemory, and the frame is rendered
-        // again without OpenGL, even if the plug-in goes on without this input (#1945). Nothing is set outside an
-        // OpenGL render.
+        // During an OpenGL render, the input could not be rendered (a render upstream that would wait for another
+        // render, #1998): clipLoadTexture or clipGetImage returns kOfxStatErrMemory, and the frame is rendered again
+        // without OpenGL, even if the plug-in goes on without this input (#1945). Nothing is set outside an OpenGL
+        // render.
         getEffectHolder()->setThreadLocalOpenGLInputTextureFailed();
         throw;
     }
@@ -842,12 +838,10 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
                                        const ViewSpec viewParam,
                                        const OfxRectD *optionalBounds,
                                        const std::string* ofxPlane,
-                                       const ImageBitDepthEnum* textureDepth,
-                                       OFX::Host::ImageEffect::Image** retImage,
-                                       OFX::Host::ImageEffect::Texture** retTexture)
+                                       OFX::Host::ImageEffect::Image** retImage)
 {
     assert( !isOutput() );
-    assert( (retImage && !retTexture) || (!retImage && retTexture) );
+    assert(retImage);
 
     ClipDataTLSPtr tls = _imp->tlsData->getTLSData();
     RenderActionDataPtr renderData;
@@ -998,8 +992,8 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
                                       &comp,
                                       mapImageToClipPref,
                                       false /*dontUpscale*/,
-                                      retTexture != 0 ? eStorageModeGLTex : eStorageModeRAM,
-                                      textureDepth,
+                                      eStorageModeRAM,
+                                      nullptr,
                                       &renderWindow,
                                       &transform);
 
@@ -1007,8 +1001,6 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     if ( !image || renderWindow.isNull() ) {
         return 0;
     }
-
-    assert(!retTexture || image->getStorageMode() == eStorageModeGLTex);
 
     std::string components;
     int nComps;
@@ -1040,16 +1032,9 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
     // would wait for the write lock forever (#248). It gets a copy of its source images.
     const OfxImageCommon::AccessEnum sourceAccess = ( effect->getSequentialPreference() == eSequentialPreferenceOnlySequential ) ?
                                               OfxImageCommon::eAccessReadCopy : OfxImageCommon::eAccessRead;
-    OfxImageCommon* retCommon = 0;
-    if (retImage) {
-        OfxImage* ofxImage = new OfxImage(renderData, image, sourceAccess, renderWindow, transform, components, nComps, par);
-        *retImage = ofxImage;
-        retCommon = ofxImage;
-    } else if (retTexture) {
-        OfxTexture* ofxTex = new OfxTexture(renderData, image, sourceAccess, renderWindow, transform, components, nComps, par);
-        *retTexture = ofxTex;
-        retCommon = ofxTex;
-    }
+    OfxImage* ofxImage = new OfxImage(renderData, image, sourceAccess, renderWindow, transform, components, nComps, par);
+    *retImage = ofxImage;
+    OfxImageCommon* retCommon = ofxImage;
     if (renderData) {
         renderData->imagesBeingRendered.push_back(retCommon);
     }
@@ -1059,14 +1044,12 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
 
 bool
 OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
-                                        const ImageBitDepthEnum* /*textureDepth*/, // < ignore requested texture depth because internally we use 32bit fp textures, so we offer the highest possible quality anyway.
-                                        OFX::Host::ImageEffect::Image** retImage,
-                                        OFX::Host::ImageEffect::Texture** retTexture)
+                                        OFX::Host::ImageEffect::Image** retImage)
 {
     ClipDataTLSPtr tls = _imp->tlsData->getTLSData();
     RenderActionDataPtr renderData;
 
-    assert( (retImage && !retTexture) || (!retImage && retTexture) );
+    assert(retImage);
 
     //If components param is not set (i.e: the plug-in uses regular clipGetImage call) then figure out the plane from the TLS set in OfxEffectInstance::render
     //otherwise use the param sent by the plug-in call of clipGetImagePlane
@@ -1152,22 +1135,12 @@ OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
     if (renderData) {
         for (std::list<OfxImageCommon*>::const_iterator it = renderData->imagesBeingRendered.begin(); it != renderData->imagesBeingRendered.end(); ++it) {
             if ( (*it)->getInternalImage() == outputImage ) {
-                if (retImage) {
-                    OfxImage* isImage = dynamic_cast<OfxImage*>(*it);
-                    if (isImage) {
-                        *retImage = isImage;
-                        isImage->addReference();
+                OfxImage* isImage = dynamic_cast<OfxImage*>(*it);
+                if (isImage) {
+                    *retImage = isImage;
+                    isImage->addReference();
 
-                        return true;
-                    }
-                } else if (retTexture) {
-                    OfxTexture* isTex = dynamic_cast<OfxTexture*>(*it);
-                    if (isTex) {
-                        *retTexture = isTex;
-                        isTex->addReference();
-
-                        return true;
-                    }
+                    return true;
                 }
             }
         }
@@ -1190,20 +1163,11 @@ OfxClipInstance::getOutputImageInternal(const std::string* ofxPlane,
         }
     }
 
-    assert(!retTexture || outputImage->getStorageMode() == eStorageModeGLTex);
-
     //The output clip doesn't have any transform matrix
     double par = getAspectRatio();
-    OfxImageCommon* retCommon = 0;
-    if (retImage) {
-        OfxImage* ret =  new OfxImage(renderData, outputImage, OfxImageCommon::eAccessWrite, renderWindow, Transform::Matrix3x3Ptr(), ofxComponents, nComps, par);
-        *retImage = ret;
-        retCommon = ret;
-    } else if (retTexture) {
-        OfxTexture* ret =  new OfxTexture(renderData, outputImage, OfxImageCommon::eAccessWrite, renderWindow, Transform::Matrix3x3Ptr(), ofxComponents, nComps, par);
-        *retTexture = ret;
-        retCommon = ret;
-    }
+    OfxImage* ret =  new OfxImage(renderData, outputImage, OfxImageCommon::eAccessWrite, renderWindow, Transform::Matrix3x3Ptr(), ofxComponents, nComps, par);
+    *retImage = ret;
+    OfxImageCommon* retCommon = ret;
 
     if (renderData) {
         renderData->imagesBeingRendered.push_back(retCommon);
@@ -1391,12 +1355,6 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
     ofxImageBase->setDoubleProperty(kOfxImageEffectPropRenderScale, scale.x, 0);
     ofxImageBase->setDoubleProperty(kOfxImageEffectPropRenderScale, scale.y, 1);
 
-    StorageModeEnum storage = internalImage->getStorageMode();
-    if (storage == eStorageModeGLTex) {
-        ofxImageBase->setIntProperty( kOfxImageEffectPropOpenGLTextureTarget, internalImage->getGLTextureTarget() );
-        ofxImageBase->setIntProperty( kOfxImageEffectPropOpenGLTextureIndex, internalImage->getGLTextureID() );
-    }
-
     const RectD & rod = internalImage->getRoD(); // Not the OFX RoD!!! Image::getRoD() is in *CANONICAL* coordinates
 
     // Lock the image before reading its bounds: until then, another thread may grow it in place
@@ -1433,9 +1391,7 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
         // row bytes
         ofxImageBase->setIntProperty(kOfxImagePropRowBytes, srcRowSize);
 
-        if (storage == eStorageModeGLTex) {
-            _imp->access = access;
-        } else {
+        {
             if (!copySrcToPluginLocalData) {
                 const unsigned char* ptr = access->pixelAt( pluginsSeenBounds.left(), pluginsSeenBounds.bottom() );
                 assert(ptr);
@@ -1473,11 +1429,9 @@ OfxImageCommon::OfxImageCommon(OFX::Host::ImageEffect::ImageBase* ofxImageBase,
         
         const NATRON_NAMESPACE::Image::WriteAccessPtr& access = writeAccess;
 
-        if (storage != eStorageModeGLTex) {
-            unsigned char* ptr = access->pixelAt( pluginsSeenBounds.left(), pluginsSeenBounds.bottom() );
-            assert(ptr);
-            ofxImageBase->setPointerProperty( kOfxImagePropData, ptr);
-        }
+        unsigned char* ptr = access->pixelAt( pluginsSeenBounds.left(), pluginsSeenBounds.bottom() );
+        assert(ptr);
+        ofxImageBase->setPointerProperty( kOfxImagePropData, ptr);
 
         _imp->access = access;
     } // isSrcImage
@@ -1602,7 +1556,7 @@ OfxClipInstance::getAssociatedNode() const
     }
 }
 
-void
+OfxClipInstance::ClipDataTLSPtr
 OfxClipInstance::setClipTLS(ViewIdx view,
                             unsigned int mipmapLevel,
                             const ImagePlaneDesc& components)
@@ -1610,22 +1564,51 @@ OfxClipInstance::setClipTLS(ViewIdx view,
     ClipDataTLSPtr tls = _imp->tlsData->getOrCreateTLSData();
 
     assert(tls);
-    tls->view.push_back(view);
-    tls->mipmapLevel.push_back(mipmapLevel);
     RenderActionDataPtr d( new RenderActionData() );
     d->clipComponents = components;
-    tls->renderData.push_back(d);
+    // all three or none: invalidateClipTLS() pops the three
+    tls->view.push_back(view);
+    try {
+        tls->mipmapLevel.push_back(mipmapLevel);
+    } catch (...) {
+        tls->view.pop_back();
+        throw;
+    }
+    try {
+        tls->renderData.push_back(d);
+    } catch (...) {
+        tls->mipmapLevel.pop_back();
+        tls->view.pop_back();
+        throw;
+    }
+    ++clipTLSDepth;
+
+    return tls;
 }
 
 void
-OfxClipInstance::invalidateClipTLS()
+OfxClipInstance::invalidateClipTLS(const ClipDataTLSPtr& tls)
 {
-    ClipDataTLSPtr tls = _imp->tlsData->getTLSData();
-
     assert(tls);
     if (!tls) {
         return;
     }
+    --clipTLSDepth;
+    // The storage that setClipTLS() pushed on must still be the storage of this clip on this thread: if it was
+    // removed meanwhile (#2124), the action read none after that. Say which thread and effect (the render soak test
+    // fails on this line).
+    const ClipDataTLSPtr current = _imp->tlsData->getTLSData();
+    if (current != tls) {
+        QThread* curThread = QThread::currentThread();
+        OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
+        NodePtr node = effect ? effect->getNode() : NodePtr();
+        std::cerr << "OfxClipInstance::invalidateClipTLS(): the clip thread storage of " << getName() << " of "
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on thread " << (const void*)curThread
+                  << " \"" << ( curThread ? curThread->objectName().toStdString() : std::string() )
+                  << "\" was removed during the action: the thread now has "
+                  << ( current ? "another one" : "none" ) << " (" << clipTLSDepth << " others still set on this thread)" << std::endl;
+    }
+    // pop what setClipTLS() pushed, from the storage it pushed it on
     assert( !tls->view.empty() );
     if ( !tls->view.empty() ) {
         tls->view.pop_back();

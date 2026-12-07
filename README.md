@@ -1,10 +1,10 @@
 # Natron
 
-[![GPL2 License](http://img.shields.io/:license-gpl2-blue.svg?)](https://github.com/NatronGitHub/Natron/blob/master/LICENSE.txt) [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v1.4%20adopted-ff69b4.svg)](CODE_OF_CONDUCT.md) [![CI](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml/badge.svg?branch=RB-2.6)](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml) [![Documentation Status](https://readthedocs.org/projects/natron/badge/?version=rb-2.6)](https://natron.readthedocs.io/en/rb-2.6/) [![Packaging status](https://repology.org/badge/tiny-repos/natron.svg)](https://repology.org/project/natron/badges) [![OpenHub](https://www.openhub.net/p/natron/widgets/project_thin_badge?format=gif&ref=Thin+badge)](https://www.openhub.net/p/Natron)
+[![License: GPL 2.0 or later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](https://github.com/NatronGitHub/Natron/blob/master/LICENSE.txt) [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-v1.4%20adopted-ff69b4.svg)](CODE_OF_CONDUCT.md) [![CI](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml/badge.svg?branch=RB-2.6)](https://github.com/NatronGitHub/Natron/actions/workflows/ci.yml) [![Documentation Status](https://readthedocs.org/projects/natron/badge/?version=rb-2.6)](https://natron.readthedocs.io/en/rb-2.6/) [![Packaging status](https://repology.org/badge/tiny-repos/natron.svg)](https://repology.org/project/natron/badges) [![OpenHub](https://www.openhub.net/p/natron/widgets/project_thin_badge?format=gif&ref=Thin+badge)](https://www.openhub.net/p/Natron)
 
 ---
 
-Natron is a free, open-source (GPLv2 license) video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
+Natron is a free, open-source video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. Its source code is licensed under the GNU GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed under the GPL 3.0 as a whole. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
 
 - Website: https://natrongithub.github.io
 - Source code: https://github.com/NatronGitHub/Natron
@@ -67,7 +67,7 @@ If you are willing to help, please contact the development team on the [pixls.us
 
 Natron 2.6 binaries are 64-bit only:
 
-- Windows 10 or later, 64-bit (x86-64).
+- Windows 10 or later, 64-bit (x86-64), and Windows 11 on Arm (ARM64, a preview; Windows 10 on Arm is untested).
 - macOS 14 (Sonoma) or later, on Apple Silicon (arm64) or Intel (x86-64).
 - Linux (x86-64 or aarch64) with glibc 2.34 or later, for example RHEL/Rocky Linux/AlmaLinux 9, Debian 12, Ubuntu 22.04 LTS, or later. The binaries are built on Rocky Linux 9, and use the system's C++ runtime, X11 and OpenGL libraries.
 
@@ -94,10 +94,10 @@ For each architecture / operating system, you can either download a stable relea
 
 ### Building and installing from source
 
-There are instructions for building Natron and the basic plugins from source in this directory on various architectures / operating systems. Natron is built with CMake; the qmake build is deprecated and will be removed in a future release ([#1181](https://github.com/NatronGitHub/Natron/issues/1181)):
+There are instructions for building Natron and the basic plugins from source in this directory on various architectures / operating systems. Natron is built with CMake:
 
 - [GNU/Linux](INSTALL_LINUX.md)
-- [macOS](INSTALL_MACOS.md) (on an Apple Silicon Mac, [tools/tart](tools/tart/README.md) also builds the arm64 DMG, for macOS 14 and later, automatically in a VM; build the Intel DMG with the MacPorts steps of INSTALL_MACOS.md on an Intel Mac)
+- [macOS](INSTALL_MACOS.md) (the arm64 and Intel DMGs, for macOS 14 and later, are built on GitHub by `.github/workflows/macos_arm64.yml` and `macos_x86_64.yml`; on an Apple Silicon Mac, [tools/tart](tools/tart/README.md) also builds the arm64 DMG automatically in a VM)
 - [FreeBSD](INSTALL_FREEBSD.md)
 - [Windows](INSTALL_WINDOWS.md)
 

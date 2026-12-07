@@ -11,14 +11,12 @@ def createProject(app):
     group = app
 
     # Project settings
+    app.timelineSetTime(1)
 
     # Create all nodes in the group
 
     # Viewer "Viewer1"
-    groupViewer1 = app.createNode("fr.inria.built-in.Viewer", 1, group)
-    if groupViewer1 is not None:
-        groupViewer1.setScriptName("Viewer1")
-        groupViewer1.setPosition(100, 450)
+    groupViewer1 = app.createNode("fr.inria.built-in.Viewer", 1, group, {"CreateNodeArgsPropNodeInitialName": NatronEngine.StringNodeCreationProperty("Viewer1")})
 
     # Start of node "Dot1"
     lastNode = app.createNode("fr.inria.built-in.Dot", 1, group)
@@ -26,7 +24,7 @@ def createProject(app):
     lastNode.setLabel("Dot1")
     lastNode.setPosition(100, 200)
     lastNode.setSize(16, 16)
-    lastNode.setColor(0.8, 0.2, 0.1)
+    lastNode.setColor(0.8, 0.2, 0.10000763)
     groupDot1 = lastNode
 
     del lastNode
@@ -38,7 +36,7 @@ def createProject(app):
     lastNode.setLabel("Dot2")
     lastNode.setPosition(100, 320)
     lastNode.setSize(16, 16)
-    lastNode.setColor(0.7, 0.7, 0.7)
+    lastNode.setColor(0.69999236, 0.69999236, 0.69999236)
     groupDot2 = lastNode
 
     del lastNode
@@ -56,8 +54,11 @@ def createProject(app):
     param = lastNode.getParam("Label")
     if param is not None:
         param.setValue("a backdrop")
+        param.setVisible(True)
+        param.setEnabled(True, 0)
         del param
 
+    lastNode.setPagesOrder(["Controls", "Node"])
     del lastNode
     # End of node "Backdrop1"
 
@@ -67,28 +68,31 @@ def createProject(app):
     lastNode.setLabel("Group1")
     lastNode.setPosition(420, 200)
     lastNode.setSize(104, 30)
-    lastNode.setColor(0.5, 0.3, 0.7)
+    lastNode.setColor(0.5000076, 0.30000764, 0.7000076)
     groupGroup1 = lastNode
 
+    param = lastNode.getParam("convertToGroup")
+    if param is not None:
+        param.setVisible(False)
+        param.setEnabled(True, 0)
+        del param
+
+    lastNode.setPagesOrder(["Node", "Settings"])
     del lastNode
     # End of node "Group1"
 
     groupgroup = groupGroup1
     # Create all nodes in the group
 
-    # Create the parameters of the group node the same way we did for all internal nodes
-    lastNode = groupgroup
-    lastNode.setColor(0.5, 0.3, 0.7)
-    del lastNode
-
     # Start of node "Output1"
     lastNode = app.createNode("fr.inria.built-in.Output", 1, groupgroup)
     lastNode.setLabel("Output")
     lastNode.setPosition(0, 0)
     lastNode.setSize(104, 30)
-    lastNode.setColor(0.7, 0.7, 0.7)
+    lastNode.setColor(0.69999236, 0.69999236, 0.69999236)
     groupgroupOutput1 = lastNode
 
+    lastNode.setPagesOrder(["Node", "Settings", "Info"])
     del lastNode
     # End of node "Output1"
 
@@ -98,9 +102,10 @@ def createProject(app):
     lastNode.setLabel("Input1")
     lastNode.setPosition(0, -100)
     lastNode.setSize(104, 30)
-    lastNode.setColor(0.3, 0.5, 0.2)
+    lastNode.setColor(0.30000764, 0.5000076, 0.2)
     groupgroupInput1 = lastNode
 
+    lastNode.setPagesOrder(["controls", "Node", "Info"])
     del lastNode
     # End of node "Input1"
 
@@ -110,7 +115,7 @@ def createProject(app):
     lastNode.setLabel("Dot1")
     lastNode.setPosition(10, 20)
     lastNode.setSize(16, 16)
-    lastNode.setColor(0.1, 0.9, 0.3)
+    lastNode.setColor(0.10000763, 0.9000076, 0.30000764)
     groupgroupDot3 = lastNode
 
     del lastNode
@@ -121,9 +126,12 @@ def createProject(app):
 
 
     # Now that all nodes are created we can connect them together, restore expressions
-    if groupViewer1 is not None:
-        groupViewer1.connectInput(0, groupDot2)
     groupDot2.connectInput(0, groupDot1)
+    if groupViewer1 is not None:
+        groupViewer1.setPosition(100, 450)
+        groupViewer1.connectInput(0, groupDot2)
+    else:
+        group.setViewerWithoutGui("Viewer1", {0: "Dot2"}, 100, 450)
 
     # Project frame range
     param = app.getProjectParam("frameRange")

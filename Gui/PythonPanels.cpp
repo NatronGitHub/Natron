@@ -584,58 +584,99 @@ PyTabWidget::~PyTabWidget()
 {
 }
 
+TabWidget*
+PyTabWidget::getInternalTabWidget() const
+{
+    return _tab.data();
+}
+
+// Using a PyTabWidget whose pane was closed raises RuntimeError, as Shiboken does for a deleted C++ object, instead of
+// using the deleted pane (#2086). The caller then returns a dummy value, which the binding drops, since it checks
+// PyErr_Occurred() after the call.
+TabWidget*
+PyTabWidget::paneOrRaise() const
+{
+    TabWidget* tab = _tab.data();
+
+    if (!tab) {
+        PyErr_SetString(PyExc_RuntimeError, "The pane was closed");
+    }
+
+    return tab;
+}
+
 bool
 PyTabWidget::appendTab(PyPanel* tab)
 {
-    return _tab->appendTab(tab, tab);
+    TabWidget* pane = paneOrRaise();
+
+    return pane ? pane->appendTab(tab, tab) : false;
 }
 
 void
 PyTabWidget::insertTab(int index,
                        PyPanel* tab)
 {
-    _tab->insertTab(index, QIcon(), tab, tab);
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->insertTab(index, QIcon(), tab, tab);
+    }
 }
 
 void
 PyTabWidget::removeTab(QWidget* tab)
 {
+    TabWidget* pane = paneOrRaise();
     PyPanel* isPanel = dynamic_cast<PyPanel*>(tab);
 
-    if (!isPanel) {
+    if (!pane || !isPanel) {
         return;
     }
-    _tab->removeTab(isPanel, false);
+    pane->removeTab(isPanel, false);
 }
 
 void
 PyTabWidget::removeTab(int index)
 {
-    _tab->removeTab(index, false);
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->removeTab(index, false);
+    }
 }
 
 void
 PyTabWidget::closeTab(int index)
 {
-    _tab->removeTab(index, true);
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->removeTab(index, true);
+    }
 }
 
 QString
 PyTabWidget::getTabLabel(int index) const
 {
-    return QString::fromUtf8( _tab->getTabLabel(index).toStdString().c_str() );
+    TabWidget* pane = paneOrRaise();
+
+    return pane ? pane->getTabLabel(index) : QString();
 }
 
 int
 PyTabWidget::count()
 {
-    return _tab->count();
+    TabWidget* pane = paneOrRaise();
+
+    return pane ? pane->count() : 0;
 }
 
 QWidget*
 PyTabWidget::currentWidget()
 {
-    PanelWidget* w =  _tab->currentWidget();
+    TabWidget* pane = paneOrRaise();
+    PanelWidget* w = pane ? pane->currentWidget() : 0;
 
     if (!w) {
         return 0;
@@ -647,19 +688,26 @@ PyTabWidget::currentWidget()
 void
 PyTabWidget::setCurrentIndex(int index)
 {
-    _tab->makeCurrentTab(index);
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->makeCurrentTab(index);
+    }
 }
 
 int
 PyTabWidget::getCurrentIndex() const
 {
-    return _tab->activeIndex();
+    TabWidget* pane = paneOrRaise();
+
+    return pane ? pane->activeIndex() : -1;
 }
 
 PyTabWidget*
 PyTabWidget::splitHorizontally()
 {
-    TabWidget* ret = _tab->splitHorizontally();
+    TabWidget* pane = paneOrRaise();
+    TabWidget* ret = pane ? pane->splitHorizontally() : 0;
 
     if (ret) {
         return new PyTabWidget(ret);
@@ -671,7 +719,8 @@ PyTabWidget::splitHorizontally()
 PyTabWidget*
 PyTabWidget::splitVertically()
 {
-    TabWidget* ret = _tab->splitVertically();
+    TabWidget* pane = paneOrRaise();
+    TabWidget* ret = pane ? pane->splitVertically() : 0;
 
     if (ret) {
         return new PyTabWidget(ret);
@@ -683,43 +732,66 @@ PyTabWidget::splitVertically()
 void
 PyTabWidget::closePane()
 {
-    if (_tab->getGui()->getPanes().size() == 1) {
-        _tab->getGui()->getApp()->appendToScriptEditor( tr("Cannot close pane when this is the last one remaining.").toStdString() );
+    TabWidget* pane = paneOrRaise();
+
+    if (!pane) {
+        return;
+    }
+    if (pane->getGui()->getPanes().size() == 1) {
+        pane->getGui()->getApp()->appendToScriptEditor( tr("Cannot close pane when this is the last one remaining.").toStdString() );
 
         return;
     }
-    _tab->closePane();
-    _tab->close();
+    pane->closePane();
+    pane->close();
 }
 
 void
 PyTabWidget::floatPane()
 {
-    _tab->floatPane();
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->floatPane();
+    }
 }
 
 void
 PyTabWidget::setNextTabCurrent()
 {
-    _tab->moveToNextTab();
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->moveToNextTab();
+    }
 }
 
 void
 PyTabWidget::floatCurrentTab()
 {
-    _tab->floatCurrentWidget();
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->floatCurrentWidget();
+    }
 }
 
 void
 PyTabWidget::closeCurrentTab()
 {
-    _tab->closeCurrentWidget();
+    TabWidget* pane = paneOrRaise();
+
+    if (pane) {
+        pane->closeCurrentWidget();
+    }
 }
 
 QString
 PyTabWidget::getScriptName() const
 {
-    return _tab->objectName_mt_safe();
+    TabWidget* pane = paneOrRaise();
+
+    return pane ? pane->objectName_mt_safe() : QString();
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

@@ -13,7 +13,7 @@ pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}"
          "${MINGW_PACKAGE_PREFIX}-${_realname}-debug")
 _qtver=5.15.19
 pkgver=5.15.19+kde+r96
-pkgrel=2
+pkgrel=3
 pkgdesc="A cross-platform application and UI framework (mingw-w64)"
 arch=('any')
 mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
@@ -47,9 +47,10 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-vulkan-headers"
              "${MINGW_PACKAGE_PREFIX}-zlib"
              "${MINGW_PACKAGE_PREFIX}-zstd"
-             "${MINGW_PACKAGE_PREFIX}-firebird"
-             "${MINGW_PACKAGE_PREFIX}-libmariadbclient"
-             "${MINGW_PACKAGE_PREFIX}-postgresql"
+             $([[ ${MSYSTEM} == MINGW64 ]] || echo \
+             "${MINGW_PACKAGE_PREFIX}-firebird" \
+             "${MINGW_PACKAGE_PREFIX}-libmariadbclient" \
+             "${MINGW_PACKAGE_PREFIX}-postgresql")
              "git"
              "rsync")
 _pkgfn="${_realname/5-/}"
@@ -194,6 +195,8 @@ prepare() {
   local _ARCH_TUNE=
   if [[ ${CARCH} == x86_64 ]]; then
     _ARCH_TUNE="-march=nocona -msahf -mtune=generic"
+  elif [[ ${CARCH} == aarch64 ]]; then
+    _ARCH_TUNE="-march=armv8.1-a"
   fi
 
   BIGOBJ_FLAGS="-Wa,-mbig-obj"
@@ -231,6 +234,10 @@ build() {
     _extra_config+=("-debug")
   fi
 
+  if [[ ${MSYSTEM} != MINGW64 ]]; then
+    _extra_config+=("-plugin-sql-ibase" "-plugin-sql-mysql" "-plugin-sql-psql")
+  fi
+
   ../${_pkgfn}/configure.bat \
     -prefix ${MINGW_PREFIX} \
     -datadir ${MINGW_PREFIX}/share/qt5 \
@@ -257,10 +264,7 @@ build() {
     -system-sqlite \
     -system-zlib \
     -no-iconv \
-    -plugin-sql-odbc \
-    -plugin-sql-ibase \
-    -plugin-sql-psql \
-    -plugin-sql-mysql \
+    -plugin-sql-odbc  \
     "${_extra_config[@]}"
 
   make
@@ -287,10 +291,12 @@ package_qt5-base() {
            "${MINGW_PACKAGE_PREFIX}-vulkan"
            "${MINGW_PACKAGE_PREFIX}-zlib"
            "${MINGW_PACKAGE_PREFIX}-zstd")
+  if [[ ${MSYSTEM} != MINGW64 ]]; then
   optdepends=("${MINGW_PACKAGE_PREFIX}-firebird: Firebird/iBase driver"
               "${MINGW_PACKAGE_PREFIX}-libmariadbclient: MySQL/MariaDB driver"
               "${MINGW_PACKAGE_PREFIX}-postgresql: PostgreSQL driver"
               "${MINGW_PACKAGE_PREFIX}-angleproject: ANGLE OpenGL ES API translation layer")
+  fi
   groups=("${MINGW_PACKAGE_PREFIX}-qt5")
 
   cd build-${MSYSTEM}

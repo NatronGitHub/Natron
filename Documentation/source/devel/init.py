@@ -55,8 +55,8 @@ NatronEngine.natron.setOnProjectLoadedCallback("myCallback")
 #Add this path to the Natron search paths so that our PyPlug can be found.
 #Note that we could also set this from the NATRON_PLUGIN_PATH environment variable
 #or even in the Preferences panel, Plug-ins tab, with the "PyPlugs search path".
-#appendToNatronPath() also saves the path in that preference. The directory is added
-#to the Python path right away, but the PyPlugs it contains are registered from the
-#next start of Natron.
+#appendToNatronPath() adds the directory for this session only (it is not saved in
+#that preference): after the init.py scripts, it is added to the Python path, and the
+#PyPlugs it contains are loaded.
 NatronEngine.natron.appendToNatronPath("/Library/Natron/PyPlugs")
 

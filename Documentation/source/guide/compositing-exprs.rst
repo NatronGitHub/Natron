@@ -68,9 +68,9 @@ You can also:
 In the expression dialog, you can also hold **Ctrl** (**Cmd** on macOS) and
 drag a parameter from a properties panel into the text area to insert a
 reference to it. The inserted text has the form
-``Node.param.get()[dimension]``, which reads the value at the current frame:
-replace ``get()`` with ``get(frame)`` if the other parameter is animated (see
-the note below).
+``Node.param.get()[dimension]``, which reads the value at the frame being
+rendered: replace ``get()`` with ``get(frame)`` if the other parameter is
+animated and the exact frame matters (see the note below).
 
 
 Referring to other parameters
@@ -107,16 +107,20 @@ always the same as the name displayed in the interface:
     translation.
 
 ``get()`` and ``getValue(dimension)``
-    The same, at the current frame of the timeline.
+    The same, at the frame being rendered (during a render), or at the
+    current frame of the timeline (in the properties panel, the Curve Editor
+    and overlays).
 
 .. note::
 
-   ``get()`` and ``getValue()`` return the value at the current frame
-   (usually the frame of the timeline), not at ``frame``. They can give wrong
-   results when the value is computed at another frame, for example in the
-   Curve Editor, or when another expression asks for this parameter at
-   another frame. Use ``get(frame)`` or ``getValueAtTime(frame, dimension)``
-   whenever the value of the other parameter can change over time.
+   ``get()`` and ``getValue()`` read the other parameter at the frame being
+   rendered, which is not always ``frame``. The two differ when time is
+   remapped upstream, for example by a TimeOffset, a FrameHold, a Retime or
+   motion blur: ``frame`` is then the frame at which this parameter is
+   evaluated. Outside a render, they read at the frame of the timeline, so
+   the Curve Editor shows the same value at every frame for that part of the
+   expression. Use ``get(frame)`` or ``getValueAtTime(frame, dimension)``
+   whenever the exact frame matters.
 
 An expression can use the parameters of:
 
@@ -127,7 +131,10 @@ An expression can use the parameters of:
   example ``thisGroup.mySize.get(frame)``;
 - the nodes inside the node, if the node is itself a group, for example
   ``Group1.Blur1.size.get(frame)[0]`` in an expression of a parameter of
-  ``Group1``.
+  ``Group1``;
+- any node of the project, with the ``thisApp`` variable and the path of
+  the node from the project, for example ``thisApp.Blur1.size.get(frame)[0]``
+  in an expression of a node inside a group.
 
 When you rename a node, Natron updates the expressions that refer to it.
 
@@ -159,6 +166,13 @@ These variables are defined in every expression:
     The group that contains the node. For top-level nodes, it is the
     application object (``app1``), which gives access to the top-level
     nodes.
+
+``thisApp``
+    The application object of the project (``app1`` in the first window),
+    which gives access to every node of the project by its path, for example
+    ``thisApp.Group1.Blur1``. Prefer it to ``app1.``: an expression that says
+    ``app1.`` reads the project of the first window, even when the project is
+    opened in another window.
 
 ``dimension``
     The index of the dimension being computed: 0 for x or r, 1 for y or g,
@@ -228,13 +242,14 @@ Play the animation of this parameter twice as fast::
     curve(frame * 2, dimension)
 
 Multiply the value of another parameter by the animation of this one (this is
-what **Ctrl+Shift** drag-and-drop writes, with ``thisGroup.`` instead of
-``app1.`` inside a group)::
+what **Ctrl+Shift** drag-and-drop writes onto a parameter of a node inside a
+group, with ``Blur1.`` instead of ``thisApp.Blur1.`` for a top-level node)::
 
-    app1.Blur1.size.getValue(dimension) * curve(frame,dimension)
+    thisApp.Blur1.size.getValue(dimension) * curve(frame,dimension)
 
-As explained above, ``getValueAtTime(frame, dimension)`` is safer than
-``getValue(dimension)`` when the other parameter is animated.
+As explained above, use ``getValueAtTime(frame, dimension)`` instead of
+``getValue(dimension)`` when the other parameter is animated and time may be
+remapped.
 
 The *Predefined* entries of the Curve Editor right-click menu (*Loop*,
 *Reverse*, *Negate*) also write expressions based on ``curve()``. See

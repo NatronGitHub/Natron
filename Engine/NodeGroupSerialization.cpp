@@ -32,18 +32,36 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringList>
 
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Settings.h"
 #include "Engine/AppInstance.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/PlaceholderNode.h"
+#include "Engine/Project.h"
 #include "Engine/Plugin.h"
+#include "Engine/ProjectSerialization.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/ViewerInstance.h"
 
 
 NATRON_NAMESPACE_ENTER
+
+QString
+MissingPluginNode::describe(const std::list<MissingPluginNode>& nodes)
+{
+    QStringList lines;
+
+    for (std::list<MissingPluginNode>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        lines.push_back( QCoreApplication::translate("NodeCollection", "%1: %2")
+                         .arg( QString::fromUtf8( it->name.c_str() ) )
+                         .arg(it->reason) );
+    }
+
+    return lines.join( QLatin1Char('\n') );
+}
 
 void
 NodeCollectionSerialization::initialize(const NodeCollection& group)
@@ -149,6 +167,13 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
     }
     appInst->updateProjectLoadStatus( tr("Creating nodes in group: %1").arg(groupName) );
 
+    // A project saved by Natron 2.6 or later has every parameter of a node that has an expression, a link, or another
+    // value than its default (NodeSerialization), so its saved state is the whole state of a node that the script of
+    // a PyPlug made (Node::loadKnobs() with overScriptValues). Older versions didn't save a parameter with an expression
+    // and the default value, and the plug-ins have parameters that they didn't have: the saved values only go over the
+    // script's.
+    const bool savedBy26 = !appInst->getProject()->isLoadingProjectOlderThan26();
+
     ///If a parent of a multi-instance node doesn't exist anymore but the children do, we must recreate the parent.
     ///Problem: we have lost the nodes connections. To do so we restore them using the serialization of a child.
     ///This map contains all the parents that must be reconnected and an iterator to the child serialization
@@ -167,7 +192,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         ///If the node is a multiinstance child find in all the serialized nodes if the parent exists.
         ///If not, create it
 
-        if ( !(*it)->getMultiInstanceParentName().empty() ) {
+        // (the parent of a child of a PyPlug is the PyPlug script's)
+        if ( createNodes && !(*it)->getMultiInstanceParentName().empty() ) {
             bool foundParent = false;
             for (std::list<NodeSerializationPtr>::const_iterator it2 = serializedNodes.begin();
                  it2 != serializedNodes.end(); ++it2) {
@@ -208,7 +234,10 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         const std::string& pythonModuleAbsolutePath = (*it)->getPythonModule();
         NodePtr n;
         bool usingPythonModule = false;
-        if ( !pythonModuleAbsolutePath.empty() ) {
+        // with usingPythonModule, the version of the PyPlug that is used: the project's, or the one the user chose
+        int pyPlugVersion = -1;
+        // (a PyPlug inside a PyPlug is made by the script of the outer one: it is looked up below)
+        if ( createNodes && !pythonModuleAbsolutePath.empty() ) {
             unsigned int savedPythonModuleVersion = (*it)->getPythonModuleVersion();
             // The path that has been saved in the project might not be corresponding on this computer.
             const QString qPyModulePath = findPyPlugScript(pythonModuleAbsolutePath);
@@ -237,6 +266,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                             if (found->second) {
                                 pluginID = pythonPluginID;
                                 usingPythonModule = true;
+                                pyPlugVersion = (int)pyVersion;
                             } else {
                                 // "No" for an earlier node of this PyPlug: the Group saved in the project, as for that node
                                 pluginID = PLUGINID_NATRON_GROUP;
@@ -246,13 +276,14 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                             StandardButtonEnum rep = Dialogs::questionDialog( ( (pyVersion > savedPythonModuleVersion) ? tr("New PyPlug version") : tr("Old PyPlug version") ).toStdString(),
                                                                               ( tr("Version %1 of PyPlug \"%2\" was found in the PyPlug search path.").arg(pyVersion).arg( QString::fromUtf8( stdModuleName.c_str() ) ).toStdString() + '\n' +
                                                                                 tr("This file is using version %1.").arg(savedPythonModuleVersion).toStdString() + '\n' +
-                                                                               ( (pyVersion > savedPythonModuleVersion) ? tr("Would you like to update this file to use the newer version?") : tr("Would you like to update this file to use the older version?") ).toStdString() + '\n' +
-                                                                               tr("If you click 'No', the PyPlyg found in this file will be used instead.").toStdString() ),
+                                                                               ( (pyVersion > savedPythonModuleVersion) ? tr("Would you like to use the newer version? Save the project to keep it.") : tr("Would you like to use the older version? Save the project to keep it.") ).toStdString() + '\n' +
+                                                                               tr("If you click 'No', the PyPlug found in this file will be used instead.").toStdString() ),
                                                                               false,
                                                                               StandardButtons(eStandardButtonYes | eStandardButtonNo) );
                             if (rep == eStandardButtonYes) {
                                 pluginID = pythonPluginID;
                                 usingPythonModule = true;
+                                pyPlugVersion = (int)pyVersion;
                             } else {
                                 pluginID = PLUGINID_NATRON_GROUP;
                                 usingPythonModule = false;
@@ -262,6 +293,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                     } else {
                         pluginID = pythonPluginID;
                         usingPythonModule = true;
+                        pyPlugVersion = (int)pyVersion;
                     }
                 } else {
                     // the script can't be imported: load the Group saved in the project, as when no script is found
@@ -273,15 +305,44 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
         } // if (!pythonModuleAbsolutePath.empty()) {
 
         if (!createNodes) {
-            ///We are in the case where we loaded a PyPlug: it probably created all the nodes in the group already but didn't
-            ///load their serialization
+            // A node inside a PyPlug, which its script made: the project's values replace the script's (loadKnobs()
+            // below). It gets them after the create instance action of its plug-in, which the script ran, and no
+            // instance changed action follows (none while a project loads), as for the PyPlug node itself. A node that
+            // the script doesn't make (the script changed, or a Python script renamed or added the node) is not
+            // created, and a node that the script now makes with another plug-in or another major version of it doesn't
+            // get the saved values: the nodes of a PyPlug and their connections are its script's (#2488).
             n = group->getNodeByName( (*it)->getNodeScriptName() );
+            const QString groupFullName = QString::fromUtf8( isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName().c_str() : "" );
+            QString notRestored;
+            if (!n) {
+                notRestored = tr("%1, made by a PyPlug, has no node named %2: the values that the project saved for that node are not restored.")
+                              .arg(groupFullName)
+                              .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) );
+            } else if ( ( n->getPluginID() != pluginID ) ||
+                        ( !n->isPyPlug() && ( (*it)->getPluginMajorVersion() >= 0 ) && ( n->getMajorVersion() != (*it)->getPluginMajorVersion() ) ) ) {
+                // (the version of a PyPlug inside it is checked below)
+                notRestored = tr("%1, made by a PyPlug, has a node %2 of %3 version %4, the project saved %5 version %6: the values that the project saved for that node are not restored.")
+                              .arg(groupFullName)
+                              .arg( QString::fromUtf8( (*it)->getNodeScriptName().c_str() ) )
+                              .arg( QString::fromUtf8( n->getPluginID().c_str() ) )
+                              .arg( n->getMajorVersion() )
+                              .arg( QString::fromUtf8( pluginID.c_str() ) )
+                              .arg( (*it)->getPluginMajorVersion() );
+            }
+            if ( !notRestored.isEmpty() ) {
+                // The PyPlug changed without a new version: the node has the values of the script, as when Natron 2.5
+                // loaded the project. A line in the error log (which the GUI opens, as for every line written while a
+                // project loads), not an error of the load.
+                appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), notRestored);
+                continue;
+            }
         }
 
         int majorVersion, minorVersion;
         if (usingPythonModule) {
-            //We already asked the user whether he/she wanted to load a newer version of the PyPlug, let the loadNode function accept it
-            majorVersion = -1;
+            // the version of the script found at the saved path, which is the saved version or the one the user chose:
+            // another version of the same PyPlug may be installed too
+            majorVersion = pyPlugVersion;
             minorVersion = -1;
         } else {
             majorVersion = (*it)->getPluginMajorVersion();
@@ -300,22 +361,63 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             }
             args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
             n = appInst->createNode(args);
+            if (!n) {
+                // a placeholder, which keeps the serialization: the project load keeps it or deletes it (see
+                // ProjectPrivate::restoreFromSerialization())
+                MissingPluginNode missing;
+                missing.name = isNodeGroup ? isNodeGroup->getNode()->getFullyQualifiedName() + '.' + (*it)->getNodeScriptName() : (*it)->getNodeScriptName();
+                missing.pluginID = pluginID;
+                missing.pluginMajorVersion = majorVersion;
+                missing.pluginMinorVersion = minorVersion;
+                missing.reason = PlaceholderNode::getMissingPluginReason(pluginID, majorVersion, minorVersion);
+                CreateNodeArgs placeholderArgs(PLUGINID_NATRON_PLACEHOLDER, group);
+                placeholderArgs.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, *it);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropSilent, true);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+                placeholderArgs.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+                n = appInst->createNode(placeholderArgs);
+                if (n) {
+                    missing.placeholder = n;
+                    missing.name = n->getFullyQualifiedName();
+                }
+                QString text( tr("ERROR: The node %1 (%2 version %3.%4) cannot be created: %5.")
+                              .arg( QString::fromUtf8( missing.name.c_str() ) )
+                              .arg( QString::fromUtf8( pluginID.c_str() ) )
+                              .arg(majorVersion).arg(minorVersion)
+                              .arg(missing.reason) );
+                appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), text);
+                status.showErrorLog = true;
+                status.missingPlugins.push_back(missing);
+                const std::vector<std::string>& oldInputs = (*it)->getOldInputs();
+                if ( n && std::any_of( oldInputs.begin(), oldInputs.end(), [](const std::string& input) { return !input.empty(); } ) ) {
+                    // a project of Natron 1, which saved the inputs by index: the placeholder can't save them by
+                    // label (see NodeSerialization::NodeSerialization())
+                    appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                     tr("ERROR: The input connections of %1, saved by Natron 1, are lost when the project is saved.")
+                                                     .arg( QString::fromUtf8( missing.name.c_str() ) ) );
+                    status.dataLost = true;
+                }
+                const ProjectBeingLoadedInfo info = appInst->getProjectBeingLoadedInfo();
+                if ( n && (info.vMajor >= 0) && ( (info.vMajor < 2) || ( (info.vMajor == 2) && (info.vMinor < 3) ) ) ) {
+                    // Node::loadKnob() converts the parameter names and options of the plug-ins saved before 2.3
+                    // (filterKnobNameCompat()); the placeholder saves them unconverted in a 2.6 project, which no
+                    // longer converts them
+                    appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                     tr("ERROR: The project was saved by Natron %1.%2: some parameters of %3 may not be restored if the project is saved and opened with the plug-in.")
+                                                     .arg(info.vMajor).arg(info.vMinor)
+                                                     .arg( QString::fromUtf8( missing.name.c_str() ) ) );
+                    status.dataLost = true;
+                }
+            }
         }
         if (!n) {
-            QString text( tr("ERROR: The node %1 version %2.%3"
-                             " was found in the script but does not"
-                             " exist in the loaded plug-ins.")
-                          .arg( QString::fromUtf8( pluginID.c_str() ) )
-                          .arg(majorVersion).arg(minorVersion) );
-            if (isNodeGroup) {
-                text += QLatin1Char(' ');
-                text += tr("It was in the group %1 (%2).")
-                        .arg( QString::fromUtf8( isNodeGroup->getNode()->getFullyQualifiedName().c_str() ) )
-                        .arg(groupName);
-            }
-            appPTR->writeToErrorLog_mt_safe(tr("Project"), QDateTime::currentDateTime(), text);
-            status.showErrorLog = true;
             status.dataLost = true;
+            continue;
+        }
+        const bool isPlaceholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) != 0;
+        if (isPlaceholder) {
+            // it keeps its children (a Group's nodes, the tracks of a multi-instance) in its serialization
+            createdNodes[n] = *it;
             continue;
         } else {
             if ( !usingPythonModule && n->getPlugin() &&
@@ -336,7 +438,7 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                 status.showErrorLog = true;
             }
         }
-        if ( !usingPythonModule && !pythonModuleAbsolutePath.empty() && n->getPluginPythonModule().empty() ) {
+        if ( createNodes && !usingPythonModule && !pythonModuleAbsolutePath.empty() && n->getPluginPythonModule().empty() ) {
             // The PyPlug could not be imported (AppInstance::setGroupLabelIDAndVersion()): the node is a Group with
             // the nodes saved in the project, and it would be saved without its PyPlug.
             QString text( tr("ERROR: The PyPlug %1 of the node %2 could not be found or imported (see the messages above): it was loaded as a Group with "
@@ -347,22 +449,32 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             status.showErrorLog = true;
             status.dataLost = true;
         }
-        if (!createNodes && n) {
-            // If we created the node using a PyPlug, deserialize the project too to override any modification made by the user.
-            n->loadKnobs(**it);
+        if (!createNodes) {
+            // the values that the project saved, which replace those of the script
+            n->loadKnobs(**it, false, NodePtr(), savedBy26);
         }
         assert(n);
 
         createdNodes[n] = *it;
 
         const std::list<NodeSerializationPtr>& children = (*it)->getNodesCollection();
-        if ( !children.empty() && !usingPythonModule) {
+        if ( !children.empty() ) {
+            // the nodes of a PyPlug, and those of a Group or a PyPlug inside it, are made by the script of the PyPlug
+            const bool madeByScript = usingPythonModule || !createNodes;
             NodeGroup* isGrp = n->isEffectGroup();
-            if (isGrp) {
+            if ( isGrp && madeByScript && n->isPyPlug() && ( n->getMajorVersion() != (int)(*it)->getPythonModuleVersion() ) ) {
+                // Another version of the PyPlug than the project's, which the user chose (see above): its nodes may not
+                // be those that were saved, and the saved values would undo the changes of that version. A message, as for
+                // the update itself (ProjectPrivate::restoreFromSerialization()), not an entry of the error log.
+                appInst->appendToScriptEditor( tr("Project load: %1 uses version %2 of its PyPlug, the project saved version %3: the nodes inside it have the values of version %2.")
+                                               .arg( QString::fromUtf8( n->getFullyQualifiedName().c_str() ) )
+                                               .arg( n->getMajorVersion() )
+                                               .arg( (*it)->getPythonModuleVersion() ).toStdString() );
+            } else if (isGrp) {
                 EffectInstancePtr sharedEffect = isGrp->shared_from_this();
                 NodeGroupPtr sharedGrp = std::dynamic_pointer_cast<NodeGroup>(sharedEffect);
                 // the errors in the group (e.g. a child whose plug-in is missing) are errors of the project
-                status |= NodeCollectionSerialization::restoreFromSerialization(children, sharedGrp, !usingPythonModule, moduleUpdatesProcessed);
+                status |= NodeCollectionSerialization::restoreFromSerialization(children, sharedGrp, !madeByScript, moduleUpdatesProcessed);
             } else {
                 ///For multi-instances, wait for the group to be entirely created then load the sub-tracks in a separate loop.
                 assert( n->isMultiInstance() );
@@ -372,7 +484,8 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
     } // for (std::list<NodeSerializationPtr>::const_iterator it = serializedNodes.begin(); it != serializedNodes.end(); ++it) {
 
     for (std::list<NodeSerializationPtr>::const_iterator it = multiInstancesToRecurse.begin(); it != multiInstancesToRecurse.end(); ++it) {
-        status |= NodeCollectionSerialization::restoreFromSerialization( (*it)->getNodesCollection(), group, true, moduleUpdatesProcessed );
+        // the tracks of a multi-instance node of a PyPlug are its script's, as the node
+        status |= NodeCollectionSerialization::restoreFromSerialization( (*it)->getNodesCollection(), group, createNodes, moduleUpdatesProcessed );
     }
 
 
@@ -396,9 +509,14 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
         ///restore slave/master link if any
         const std::string & masterNodeName = it->second->getMasterNodeName();
-        if ( !masterNodeName.empty() ) {
+        // a placeholder keeps its link in its serialization; it has none of the knobs of a node linked to it
+        const bool isPlaceholder = dynamic_cast<PlaceholderNode*>( it->first->getEffectInstance().get() ) != 0;
+        if ( !masterNodeName.empty() && !isPlaceholder ) {
             ///find such a node
             NodePtr masterNode = it->first->getApp()->getNodeByFullySpecifiedName(masterNodeName);
+            if ( masterNode && dynamic_cast<PlaceholderNode*>( masterNode->getEffectInstance().get() ) ) {
+                masterNode.reset();
+            }
 
             if (!masterNode) {
                 appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
@@ -416,6 +534,10 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
             //The parent will have connection mades for its children
             continue;
         }
+        if (!createNodes) {
+            // the nodes of a PyPlug are connected by its script
+            continue;
+        }
 
         const std::vector<std::string> & oldInputs = it->second->getOldInputs();
         if ( !oldInputs.empty() ) {
@@ -426,11 +548,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
             for (U32 j = 0; j < oldInputs.size(); ++j) {
                 if ( !oldInputs[j].empty() && !group->connectNodes(isOfxEffect ? oldInputs.size() - 1 - j : j, oldInputs[j], it->first) ) {
-                    if (createNodes) {
-                        qDebug() << tr("Failed to connect node %1 to %2 (this is normal if loading a PyPlug)")
-                                    .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
-                                    .arg( QString::fromUtf8( oldInputs[j].c_str() ) );
-                    }
+                    qDebug() << tr("Failed to connect node %1 to %2")
+                                .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
+                                .arg( QString::fromUtf8( oldInputs[j].c_str() ) );
                 }
             }
         } else {
@@ -450,11 +570,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                     continue;
                 }
                 if ( !it2->second.empty() && !group->connectNodes(index, it2->second, it->first) ) {
-                    if (createNodes) {
-                        qDebug() << tr("Failed to connect node %1 to %2 (this is normal if loading a PyPlug)")
-                                    .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
-                                    .arg( QString::fromUtf8( it2->second.c_str() ) );
-                    }
+                    qDebug() << tr("Failed to connect node %1 to %2")
+                                .arg( QString::fromUtf8( it->second->getNodeScriptName().c_str() ) )
+                                .arg( QString::fromUtf8( it2->second.c_str() ) );
                 }
             }
         }
@@ -488,11 +606,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
 
             for (U32 j = 0; j < oldInputs.size(); ++j) {
                 if ( !oldInputs[j].empty() && !group->connectNodes(isOfxEffect ? oldInputs.size() - 1 - j : j, oldInputs[j], it->first) ) {
-                    if (createNodes) {
-                        qDebug() << tr("Failed to connect node %1 to %2 (this is normal if loading a PyPlug)")
-                                    .arg( QString::fromUtf8( it->first->getPluginLabel().c_str() ) )
-                                    .arg( QString::fromUtf8( oldInputs[j].c_str() ) );
-                    }
+                    qDebug() << tr("Failed to connect node %1 to %2")
+                                .arg( QString::fromUtf8( it->first->getPluginLabel().c_str() ) )
+                                .arg( QString::fromUtf8( oldInputs[j].c_str() ) );
                 }
             }
         } else {
@@ -511,11 +627,9 @@ NodeCollectionSerialization::restoreFromSerialization(const std::list<NodeSerial
                     continue;
                 }
                 if ( !it2->second.empty() && !group->connectNodes(index, it2->second, it->first) ) {
-                    if (createNodes) {
-                        qDebug() << tr("Failed to connect node %1 to %2 (this is normal if loading a PyPlug)")
-                                    .arg( QString::fromUtf8( it->first->getPluginLabel().c_str() ) )
-                                    .arg( QString::fromUtf8( it2->second.c_str() ) );
-                    }
+                    qDebug() << tr("Failed to connect node %1 to %2")
+                                .arg( QString::fromUtf8( it->first->getPluginLabel().c_str() ) )
+                                .arg( QString::fromUtf8( it2->second.c_str() ) );
                 }
             }
         }

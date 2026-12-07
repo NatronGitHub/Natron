@@ -39,12 +39,20 @@ You would then access a parameter of Blur1 also by its script-name::
 In fact this is exactly like referencing :ref:`auto-declared<autoVar>` nodes via the *Script Editor*
 except that the *app* prefix was removed for nodes in the scope.
 
+A node of the scope is declared by its bare script-name when the expression names it: when its
+script-name is a word of the expression, in its code or in a string (as in ``eval("Blur1")``). An
+expression that uses ``eval``, ``exec``, ``compile``, ``locals``, ``vars``, ``dir`` or ``globals``
+gets every node of the scope, since it may build a name while it runs. Any expression can also
+reach a node through its group, for instance ``thisGroup.Blur1`` or
+``getattr(thisGroup, "Blur" + str(index))``.
+
 See :ref:`this section<nodeScriptName>` to learn how to determine the *script-name* of a node.
 
 See :ref:`this section<paramScriptName>` to learn how to determine the *script-name* of a parameter.
 
 By default a parameter's expression can only refer to parameters of nodes belonging to the
-same Group, or to parameters belonging to the parent :doc:`PythonReference/NatronEngine/Group` node.
+same Group, or to parameters belonging to the parent :doc:`PythonReference/NatronEngine/Group` node
+(through ``thisGroup``).
 
 Parameters of a Group node are also granted in the scope the parameters contained within that group.
 
@@ -61,13 +69,13 @@ For instance if your graph hierarchy looks like this::
     Viewer1
 
 
-A parameter of *Read1* would be able to reference any parameter of *Read1*, *Blur1*, *Group1*, *Viewer1*
-but could not reference any parameter of the nodes within *Group1*.
+A parameter of *Read1* can reference any parameter of *Read1*, *Blur1*, *Group1* and *Viewer1*,
+and the nodes within *Group1* through it (``Group1.Blur1.size``).
 
-Similarly, a parameter of *Group1.Blur1* would be able to reference any parameter of
-*Group1*, *Group1.Input1* , *Group1.Blur1* , *Group1.Convolve1* , *Group1.Roto1* , *Group1.Output1* but
-would not be able to reference any top-level node (*Read1*, *Blur1*, *Viewer1*) except the
-*Group1* node.
+A parameter of *Group1.Blur1* can reference the nodes of *Group1* by their names (*Input1*,
+*Blur1*, *Convolve1*, *Roto1*, *Output1*) and the parameters of *Group1* itself through
+``thisGroup``, but no top-level node (*Read1*, *Blur1*, *Viewer1*). *Group1* is not reachable by
+its name from inside: use ``thisGroup``.
 
 A parameter of *Group1* would on the other hand be able to reference any parameter in
 top-level nodes and in the nodes of *Group1*.
@@ -76,17 +84,24 @@ The *scope* was introduced to deal with problems where the user would write expr
 referencing parameters that would probably no longer be referable when loading the script
 again in another project.
 
+Outside the scope, an expression reaches any node of its project through ``thisApp``, the
+application instance that evaluates the expression, and the path of the node from the project, as in
+``thisApp.Blur1.size`` or ``thisApp.Group1.Blur1.size``.
+
 .. warning::
 
-    You can reach any node or parameter in the project with the *app1* prefix (or *app*
+    You can also reach any node or parameter in the project with the *app1* prefix (or *app*
     in command-line mode), as in ``app1.Blur1.size``, but avoid it: such expressions
-    are not portable, because they break when the project is opened as another instance
-    (``app2``...) or when the nodes are copied into a group. Use plain node names (``Blur1.size``)
-    or the ``thisGroup.`` prefix (``thisGroup.Blur1.size``) instead.
+    are not portable, because they read the project of *app1* when the project is opened as another
+    instance (``app2``...), and they break when the nodes are copied into a group. Use plain node names
+    (``Blur1.size``) or the ``thisGroup.`` prefix (``thisGroup.Blur1.size``) inside the scope, and
+    ``thisApp.`` (``thisApp.Blur1.size``) outside it.
 
 
-All functions available in the Python API are made available to expressions. Also for
-convenience the **math** Python module has been made available by default to expressions.
+The Python API is available to expressions through the ``NatronEngine`` module, e.g.
+``NatronEngine.ExprUtils.noise(frame * 0.1)`` (see :ref:`paramExpr-noise`), and the functions of
+the **math** Python module can be used directly, without the ``math.`` prefix, e.g.
+``sin(frame)``.
 
 .. _settingExpr:
 
@@ -159,6 +174,9 @@ For convenience the following variables have been declared to Python when execut
 
     * **thisParam**: It references the param being edited
 
+    * **thisApp**: It references the :ref:`application instance<App>` that evaluates the expression,
+      which reaches any node of its project by its path, e.g. ``thisApp.Group1.Blur1``
+
     * **dimension**: The dimension (0-based index) of the parameter on which the expression has effect.
       It is defined in all expressions, and it is 0 for 1-dimensional parameters.
 
@@ -167,6 +185,9 @@ For convenience the following variables have been declared to Python when execut
       a FrameHold, a Retime or motion blur), otherwise the current frame of the timeline
 
     * The **app** variable will be set so it points to the correct :ref:`application instance<App>`.
+
+The expressions of the parameters of the project settings have the same variables, except **thisNode**:
+**thisParam** is the project parameter, and **thisGroup** and **thisApp** are the application instance.
 
 To reference the value of another parameter use the :func:`get()<>` function which retrieves the value
 of the parameter at the frame of the render during a render, and at the current frame of the timeline
@@ -222,13 +243,24 @@ Natron can also link parameters without an expression:
 - **Ctrl+drag** (**Cmd+drag** on macOS) a parameter onto another parameter of the same type
   creates a *hard link*: the target parameter takes the value of the source.
 - **Ctrl+Shift+drag** (**Cmd+Shift+drag** on macOS) writes an expression for you on the target,
-  of the form ``app1.Node1.param.getValue() * curve(frame,0)`` for a node of the main node graph,
-  or ``thisGroup.Node1.param.getValue() * curve(frame,0)`` for a node inside a group (the
-  dimension passed to ``curve`` is the target dimension, or ``dimension`` when all dimensions are linked).
+  of the form ``Node1.param.getValue() * curve(frame,0)`` (the dimension passed to ``curve`` is the
+  target dimension, or ``dimension`` when all dimensions are linked). The source node gets the shortest
+  name that the scope of the target resolves: ``thisNode`` when both parameters are of the same node,
+  ``thisGroup`` when the source is the group that contains the target (``thisGroup.param``), its path
+  from the group of the target when the source is in that group or in a group inside it
+  (``Node1.param``, ``Group1.Node1.param``), and its path with the ``thisApp.`` prefix only for a node
+  outside the scope, e.g. a top-level node from a parameter inside a group (``thisApp.Node1.param``).
 - Right-click a parameter, choose :menuselection:`Copy --> Copy Link`, then right-click the target and choose
   :guilabel:`Paste Link`.
 - From Python, use :func:`slaveTo(otherParam,thisDimension,otherDimension)<NatronEngine.Param.slaveTo>`
   and :func:`unslave(dimension)<NatronEngine.Param.unslave>`.
+
+A link (Ctrl+drag, Paste Link, :func:`slaveTo()<NatronEngine.Param.slaveTo>` or
+:func:`setAsAlias()<NatronEngine.Param.setAsAlias>`) only joins parameters of the same project: Natron
+refuses to link a parameter to one of a project opened in another instance (another window, or the
+project of a Precomp node), or to a preference, and ``slaveTo()`` and ``setAsAlias()`` then raise
+``ValueError``. An expression can still name another instance (``app2.Blur1.size``), but ``thisApp.``
+is the portable form.
 
 
 Using random in expressions:
@@ -297,21 +329,47 @@ For integers, use the :func:`randomInt(min,max)<>` function instead::
     seed = 5
     randomInt(1,100,frame,seed)
 
-Advanced expressions:
-----------------------
+.. _paramExpr-noise:
 
-To write more advanced expressions based on fractal noise or perlin noise you may use
-the functions available in the :ref:`ExprUtils<ExprUtils>` class.
+Noise in expressions:
+---------------------
+
+The :ref:`ExprUtils<ExprUtils>` class has the noise functions of SeExpr: Perlin noise
+(``noise``, ``snoise``, ``vnoise``...), fractal sums of noise (``fbm``, ``turbulence``...),
+cell noise, and functions to shape a value (``smoothstep``, ``remap``...). Call them as
+``NatronEngine.ExprUtils.<function>`` in an expression. Their result only depends on their arguments, so a
+frame always gets the same value, in every render and after the project is reopened.
+
+For example, a camera shake: this expression on the first dimension of the *Translate*
+parameter of a Transform node moves the image horizontally by up to about 20 pixels, smoothly from frame
+to frame::
+
+    40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 0.0, 0.0))
+
+``snoise`` takes a 3D point and returns a value nominally between -1 and 1, in practice about
+-0.5 to 0.5, hence the factor 40 for about 20 pixels; use ``1.0`` instead of ``0.0``
+as the second coordinate of the second dimension, so that the two dimensions move differently.
+``frame * 0.2`` sets the speed: a larger factor shakes faster. From a script::
+
+    transform = app.createNode("net.sf.openfx.TransformPlugin")
+    translate = transform.getParam("translate")
+    translate.setExpression("40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 0.0, 0.0))", False, 0)
+    translate.setExpression("40 * NatronEngine.ExprUtils.snoise((frame * 0.2, 1.0, 0.0))", False, 1)
+    print([round(translate.getValueAtTime(f, 0), 2) for f in (1, 2, 3)])
 
 
-Expressions persistence
-------------------------
+.. _paramExpr-thisGroup:
 
-If you were to write a group plug-in and then want to have your expressions persist when
-your group will be instantiated, it is important to prefix the name of the nodes you reference
-in your expression by the **thisGroup.** prefix. Without it, Natron thinks you're referencing
-a top-level node, i.e: a node which belongs to the main node-graph, however, since you're using
-a group, all your nodes are no longer top-level and the expression will fail.
+Expressions in groups and PyPlugs
+---------------------------------
+
+In a Group or a PyPlug, an expression refers to the parameters of the group with the
+**thisGroup.** prefix, e.g. ``thisGroup.blurSize.get()``. The name of the group is not defined
+inside it (``Group1.blurSize.get()`` is refused), and an ``app1.`` path
+(``app1.Group1.blurSize.get()``) breaks as soon as the group node has another name, which is the
+case of every node made from a PyPlug (``MyBlur1``, ``MyBlur2``...). The other nodes of the same
+group can be named directly (``Blur1.size.get()``) or with the same prefix
+(``thisGroup.Blur1.size.get()``), which shows that the node is in the group.
 
 Examples
 ----------
@@ -375,11 +433,12 @@ In the same way we can apply a negate effect::
     :width: 300px
     :align: center
 
-The loop effect is a bit more complicated and needs to have a frame-range in parameter::
+The loop effect is a bit more complicated and needs to have a frame-range in parameter, so it is a
+multi-line expression, which must set the **ret** variable::
 
     firstFrame = 0
     lastFrame = 10
-    curve(((frame - firstFrame) % (lastFrame - firstFrame + 1)) + firstFrame)
+    ret = curve(((frame - firstFrame) % (lastFrame - firstFrame + 1)) + firstFrame)
 
 .. figure:: CE_loop.png
     :width: 300px

@@ -1361,7 +1361,12 @@ ViewerTab::onRenderStatsAvailable(int time,
                                   const RenderStatsMap& stats)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    RenderStatsDialog* dialog = getGui()->getRenderStatsDialog();
+    Gui* gui = getGui();
+    if (!gui) {
+        // the Gui is closing: a render that finished just before the quit reports its stats after it (#2491)
+        return;
+    }
+    RenderStatsDialog* dialog = gui->getRenderStatsDialog();
     if (dialog) {
         dialog->addStats(time, view, wallTime, stats);
     }
