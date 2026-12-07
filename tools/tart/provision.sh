@@ -477,7 +477,7 @@ step_libs() {
     $PORT install cairo -x11
     $PORT install x264 x265
     $PORT install libvpx +highbitdepth
-    $PORT install libraw +gpl2
+    $PORT install libraw +gpl2 +gpl3
     $PORT uninstall ilmbase opencv4 field3d || true
     $PORT install -f openexr
     $PORT install minizip-ng pystring
@@ -843,6 +843,20 @@ step_update() {
         rm -f "$LOGDIR/ffmpeg-novmaf.pending"
         # libvmaf is no longer needed by anything
         $PORT -N uninstall libvmaf 2>/dev/null || true
+    fi
+    # LibRaw's GPL3 demosaic pack (AMaZE): step_libs installs "libraw +gpl2 +gpl3", but step_pins
+    # and "upgrade" keep the installed variants, so reinstall a libraw without +gpl3 (installing
+    # the other variant of the same version activates it in place of the old one). The marker
+    # makes an interrupted reinstall resumable.
+    if [ -f "$LOGDIR/libraw-gpl3.pending" ] || ! port -q installed libraw 2>/dev/null | grep '(active)' | grep -q '+gpl3'; then
+        echo "===== reinstalling libraw +gpl2 +gpl3"
+        touch "$LOGDIR/libraw-gpl3.pending"
+        $PORT install libraw +gpl2 +gpl3
+        if ! port -q installed libraw | grep '(active)' | grep -q '+gpl2+gpl3'; then
+            echo "Error: libraw +gpl2 +gpl3 is not active after its reinstall"
+            exit 1
+        fi
+        rm -f "$LOGDIR/libraw-gpl3.pending"
     fi
     # COMMERCIAL builds: LGPL FFmpeg, LibRaw and libheif (images made before these subports)
     for p in ffmpeg-lgpl libraw-lgpl libheif-lgpl; do

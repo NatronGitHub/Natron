@@ -9,7 +9,7 @@ fi
 PKGS="
 mingw-w64-freetype
 ${QT5_BASE}
-mingw-w64-libraw-gpl2
+mingw-w64-libraw-gpl3
 mingw-w64-libraw-lgpl
 mingw-w64-openimageio
 mingw-w64-seexpr-git

@@ -4,9 +4,9 @@ _realname=openimageio
 pkgbase=mingw-w64-natron_${_realname}
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
 # The same version as Natron's macOS build (tools/MacPorts/graphics/openimageio).
-# Built against natron_libraw-gpl2 (in its private prefix), with JPEG XL (#980) and without FFmpeg.
+# Built against natron_libraw-gpl3 (in its private prefix), with JPEG XL (#980) and without FFmpeg.
 pkgver=3.1.17.0
-pkgrel=2
+pkgrel=3
 pkgdesc="A library for reading and writing images, including classes, utilities, and applications (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -26,7 +26,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-boost"
          "${MINGW_PACKAGE_PREFIX}-libjpeg"
          "${MINGW_PACKAGE_PREFIX}-libjxl"
          "${MINGW_PACKAGE_PREFIX}-libpng"
-         "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2>=0.22.3"
+         "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl3>=0.22.3"
          "${MINGW_PACKAGE_PREFIX}-libtiff"
          "${MINGW_PACKAGE_PREFIX}-libwebp"
          "${MINGW_PACKAGE_PREFIX}-opencolorio"
@@ -90,7 +90,7 @@ build() {
   fi
 
   MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
-  PKG_CONFIG_PATH="${MINGW_PREFIX}/libraw-gpl2/lib/pkgconfig:${PKG_CONFIG_PATH}" \
+  PKG_CONFIG_PATH="${MINGW_PREFIX}/libraw-gpl3/lib/pkgconfig:${PKG_CONFIG_PATH}" \
   ${MINGW_PREFIX}/bin/cmake.exe \
     -Wno-dev \
     -G"Ninja" \
@@ -113,7 +113,7 @@ build() {
     -DUSE_OPENJPEG=ON \
     -DUSE_LIBRAW=ON \
     -DUSE_NUKE=OFF \
-    -DLibRaw_ROOT="${MINGW_PREFIX}/libraw-gpl2" \
+    -DLibRaw_ROOT="${MINGW_PREFIX}/libraw-gpl3" \
     -DBOOST_ROOT=${MINGW_PREFIX} \
     -DOpenJPEG_ROOT=${MINGW_PREFIX} \
     -DOPENJPEG_INCLUDE_DIR=`pkg-config --variable=includedir libopenjp2` \

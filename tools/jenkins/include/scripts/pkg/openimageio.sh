@@ -75,8 +75,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
     if version_gt 7.1 "$GCC_VERSION"; then
         OIIO_CMAKE_FLAGS+=( "-DUSE_CPP17:BOOL=FALSE" )
     fi
-    # Several versions of libraw are installed, use the GPL2 version during SDK build
-    OIIO_CMAKE_FLAGS+=( "-DUSE_LIBRAW:BOOL=TRUE" "-DLibRaw_ROOT=$SDK_HOME/libraw-gpl2")
+    # Several versions of libraw are installed, use the GPL3 version (both GPL packs) during SDK build
+    OIIO_CMAKE_FLAGS+=( "-DUSE_LIBRAW:BOOL=TRUE" "-DLibRaw_ROOT=$SDK_HOME/libraw-gpl3")
     OIIO_CMAKE_FLAGS+=( "-DCMAKE_INSTALL_PREFIX=$SDK_HOME" )
     # OIIO 3: never download dependencies (fmt and robin-map come from $OIIO_EXT); use the SDK's OCIO 2
     OIIO_CMAKE_FLAGS+=( "-DOpenImageIO_BUILD_MISSING_DEPS=" "-DOpenImageIO_BUILD_LOCAL_DEPS=" "-DOpenColorIO_ROOT=$SDK_HOME" )
@@ -86,7 +86,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
     mkdir build
     pushd build
 
-    env PKG_CONFIG_PATH="$SDK_HOME/libraw-gpl2/lib/pkgconfig:$PKG_CONFIG_PATH" cmake "${OIIO_CMAKE_FLAGS[@]}" ..
+    env PKG_CONFIG_PATH="$SDK_HOME/libraw-gpl3/lib/pkgconfig:$PKG_CONFIG_PATH" cmake "${OIIO_CMAKE_FLAGS[@]}" ..
     make -j${MKJOBS} ${OIIOMAKE:-}
     make install
     popd

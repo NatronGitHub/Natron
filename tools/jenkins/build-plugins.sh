@@ -596,7 +596,7 @@ if [ "$BUILD_GMIC" = "1" ] && [ -d "$TMP_PATH/openfx-gmic" ]; then
 fi
 
 # macOS COMMERCIAL builds (#1302, #1177): openimageio links MacPorts' libheif, which links the GPL
-# x264 and x265, and MacPorts' libraw (+gpl2), so osxDeploy.sh (ofx_deploy_bundle) bundles them,
+# x264 and x265, and MacPorts' libraw (+gpl2 +gpl3), so osxDeploy.sh (ofx_deploy_bundle) bundles them,
 # and also bundles only one of the two libraw_r.*.dylib that openimageio and openfx-io link. In
 # every plug-in bundle, replace each library that the LGPL prefixes (common.sh) also have with
 # theirs: the same file name, version and ABI. Then remove the bundled libraries that only the

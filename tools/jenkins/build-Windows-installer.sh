@@ -371,6 +371,11 @@ echo "Done"
 
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
+# GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
+# notices say
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    "$CWD"/check-gpl-libraw.sh "${TMP_PORTABLE_DIR}"
+fi
 
 # A COMMERCIAL build must not contain or link any GPL library (#1302, #1177). This runs on the
 # finished tree (after Mesa, the docs and pip), just before it is zipped: it inspects the contents
@@ -402,9 +407,8 @@ NATRON_ISS_LICENSE="${TMP_PATH}/Natron-Setup-LICENSE.txt"
 {
     echo "Natron's source code is licensed under the GNU General Public License, version 2 or (at your"
     echo "option) any later version. The binary packages distributed by the Natron developers also contain"
-    echo "components under the LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0,"
-    echo "so they are distributed under the GPL 3.0 as a whole. Both licences follow: version 2, then"
-    echo "version 3."
+    echo "components under the GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed"
+    echo "under the GPL 3.0 as a whole. Both licences follow: version 2, then version 3."
     echo
     echo
     cat "${TMP_PORTABLE_DIR}/docs/LICENSE.txt"

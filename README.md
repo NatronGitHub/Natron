@@ -4,7 +4,7 @@
 
 ---
 
-Natron is a free, open-source video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. Its source code is licensed under the GNU GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0, so they are distributed under the GPL 3.0 as a whole. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
+Natron is a free, open-source video compositor, similar in functionality to Adobe After Effects, Foundry's Nuke, or Blackmagic Fusion. Its source code is licensed under the GNU GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed under the GPL 3.0 as a whole. It is portable and cross-platform (GNU/Linux, macOS, and Microsoft Windows).
 
 - Website: https://natrongithub.github.io
 - Source code: https://github.com/NatronGitHub/Natron

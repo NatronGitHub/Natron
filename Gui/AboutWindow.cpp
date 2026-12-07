@@ -472,9 +472,8 @@ AboutWindow::AboutWindow(QWidget* parent)
         QString licenseStr = tr("Natron's source code is licensed under the GNU General Public License, "
                                 "version 2 or (at your option) any later version. The binary packages "
                                 "distributed by the Natron developers also contain components under the "
-                                "LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0, "
-                                "so they are distributed under the GPL 3.0 as a whole. Both licences follow: "
-                                "version 2, then version 3.");
+                                "GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed "
+                                "under the GPL 3.0 as a whole. Both licences follow: version 2, then version 3.");
         const char* const files[] = { ":LICENSE.txt", ":LICENSE-GPL-3.0.txt" };
         for (const char* fileName : files) {
             QFile license( QString::fromUtf8(fileName) );

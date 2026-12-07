@@ -23,7 +23,7 @@ depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
          "${MINGW_PACKAGE_PREFIX}-jasper")
 options=('staticlibs' 'strip')
 # LGPL build of LibRaw for COMMERCIAL Natron builds (NATRON_LICENSE=COMMERCIAL uses $MINGW_PREFIX/libraw-lgpl).
-# Same tree as natron_libraw-gpl2 (patch-libraw-0.22.3-gpl-demosaic-packs.diff, from
+# Same tree as natron_libraw-gpl3 (patch-libraw-0.22.3-gpl-demosaic-packs.diff, from
 # https://github.com/devernay/LibRaw/commit/56970694), but with no demosaic pack enabled.
 # The old LibRaw_force-openmp/obsolete-macros/wsock32 patches are no longer needed with 0.22.3.
 source=("https://www.libraw.org/data/${_realname}-${pkgver}.tar.gz"

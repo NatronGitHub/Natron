@@ -696,6 +696,11 @@ checkBundle "${TMP_PORTABLE_DIR}"
 natron_qt_check_libs "${TMP_PORTABLE_DIR}/lib"
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
+# GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
+# notices say
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    "$CWD"/check-gpl-libraw.sh "${TMP_PORTABLE_DIR}"
+fi
 
 # The OFX plug-in bundles, with openfx's linuxCheckBundle.sh: it also checks their DT_RUNPATH/
 # DT_RPATH, which fixrpath and installPlugin set with "patchelf ... || true", and that every

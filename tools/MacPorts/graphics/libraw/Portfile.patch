@@ -1,5 +1,5 @@
---- Portfile.orig	2026-11-20 08:07:24
-+++ Portfile	2026-11-20 08:25:37
+--- Portfile.orig	2026-12-06 09:30:01
++++ Portfile	2026-12-07 08:51:27
 @@ -3,13 +3,12 @@
  PortSystem          1.0
  
@@ -38,7 +38,7 @@
 +
 +# Natron: subport libraw-lgpl, the LibRaw of COMMERCIAL Natron builds (#1302): the same LibRaw
 +# without any demosaic pack (LGPL-2.1/CDDL), installed in ${prefix}/libexec/libraw-lgpl so that it
-+# can be installed next to "libraw +gpl2". tools/jenkins/common.sh uses it when NATRON_LICENSE=COMMERCIAL.
++# can be installed next to "libraw +gpl2 +gpl3". tools/jenkins/common.sh uses it when NATRON_LICENSE=COMMERCIAL.
 +subport libraw-lgpl {
 +    description     LibRaw without the GPL demosaic packs, for Natron's COMMERCIAL builds
 +    configure.pre_args-delete --prefix=${prefix}
@@ -82,10 +82,10 @@
 +test.target         check
 +post-build {
 +    system -W ${worksrcpath} "${build.cmd} check"
-+    if {${subport} eq "libraw-lgpl"} {
-+        # no demosaic pack: LGPL
-+        system -W ${worksrcpath} "grep -q 'GPL2: no, GPL3: no' tests/demosaic_test.log"
-+    }
++    # exactly the demosaic packs of the requested variants (libraw-lgpl: none, LGPL)
++    set have_gpl2 [expr {[variant_isset gpl2] ? "yes" : "no"}]
++    set have_gpl3 [expr {[variant_isset gpl3] ? "yes" : "no"}]
++    system -W ${worksrcpath} "grep -q 'GPL2: ${have_gpl2}, GPL3: ${have_gpl3}' tests/demosaic_test.log"
 +}
 +
 +variant gpl2 description {Enable the GPL2 demosaic pack (AHD-Mod, AFD, VCD, Mixed, LMMSE), license will be GPL-2+} {
