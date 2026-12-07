@@ -81,10 +81,6 @@ if(APPLE)
     # QtMac.mm and TaskBarMac.mm use AppKit
     target_link_libraries(NatronGui PRIVATE "-framework AppKit")
 endif()
-if(NATRON_USE_OPENMP)
-    # for the OpenMP version shown in the About window
-    target_link_libraries(NatronGui PRIVATE OpenMP::OpenMP_CXX)
-endif()
 target_include_directories(NatronGui
     PRIVATE
         ${PYSIDE_INCLUDE_DIRS}/QtCore

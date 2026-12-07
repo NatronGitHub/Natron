@@ -12,7 +12,7 @@ depends=(
   "git"
   "base-devel"
   "${MINGW_PACKAGE_PREFIX}-cc"
-  # OpenMP (Natron's tracker, LibRaw, ImageMagick, the plug-ins): libgomp on UCRT64, llvm-openmp
+  # OpenMP (LibRaw, ImageMagick, the plug-ins): libgomp on UCRT64, llvm-openmp
   # (libomp) on CLANGARM64, which clang doesn't pull in by itself
   "${MINGW_PACKAGE_PREFIX}-omp"
   "${MINGW_PACKAGE_PREFIX}-cmake"

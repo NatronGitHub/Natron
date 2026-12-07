@@ -226,13 +226,6 @@ case "$NATRON_BUILD_CONFIG" in
         ;;
 esac
 
-# OpenMP (openMVG, for the tracker): off only when the compiler has none (COMPILER=clang, see compiler-common.sh)
-if [ "$COMPILER" = "clang" ]; then
-    CMAKE_FLAGS+=(-DNATRON_USE_OPENMP=OFF)
-else
-    CMAKE_FLAGS+=(-DNATRON_USE_OPENMP=ON)
-fi
-
 if [ "$COMPILE_TYPE" != "debug" ]; then
     # No assertions. No fast math (the release builds use -O3 without it):
     # -ffinite-math-only defeats NaN and infinity checks (see #1277). Add

@@ -435,8 +435,9 @@ step_osmesa() {
     osmesa_ok
 }
 
-# Natron and the plug-ins are built with Apple clang and MacPorts' libomp (compiler-common.sh);
-# the MacPorts clang is for the qmake fallback (-fopenmp).
+# Natron and the plug-ins are built with Apple clang, the plug-ins with MacPorts' libomp
+# (compiler-common.sh); the MacPorts clang is the fallback when Apple clang can't build
+# with libomp, or with NATRON_MACOS_CLANG=macports.
 step_compiler() {
     $PORT install libomp
     sudo port setrequested libomp
