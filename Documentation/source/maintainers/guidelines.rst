@@ -113,6 +113,16 @@ Code (Natron)
   becomes a build break at the next major version.*
 - **Style:** astyle, enforced by ``.git-hooks/pre-commit`` (see
   :doc:`building`).
+- **Licence headers:** every Natron source file with a licence header says
+  ``(C) 2018-2027 The Natron developers`` (the year of the next release),
+  except a file with nothing added since 2018, which keeps only the INRIA line;
+  ``NATRON_COPYRIGHT`` in ``Global/Macros.h``, ``LICENSE_SHORT.txt`` and the
+  banner of ``Engine/CLArgs.cpp`` follow it. The ``(C) 2013-2018 INRIA and
+  Alexandre Gauthier-Foichat`` line covers only the code written until 2018:
+  keep it in the files that existed then and in the files whose content was
+  moved or copied from them; a new file gets only the Natron developers line
+  (templates in ``tools/license/``). The documentation footers carry their
+  own notice, and third-party files keep theirs.
 - **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
   ``index.rst`` (except to add a guide to its table of contents), and don't
   cite issues or pull requests, here or in the user-facing files at each
