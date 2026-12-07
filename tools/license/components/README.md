@@ -17,7 +17,7 @@ Natron binaries include components from the following libraries:
 * openfx-gmic (CeCILL-C, LGPL-like) https://github.com/NatronGitHub/openfx-gmic
 * Eigen 3 (MPL 2.0) https://libeigen.gitlab.io/
 * Ceres Solver (New BSD; two headers from Abseil under the Apache License 2.0) http://ceres-solver.org/
-* libmv (BSD) https://developer.blender.org/project/profile/59/
+* libmv (MIT) https://projects.blender.org/blender/blender/src/branch/main/intern/libmv
 * openMVG (MPL 2.0) http://imagine.enpc.fr/~moulonp/openMVG/
 * qhttpserver (BSD) https://github.com/nikhilm/qhttpserver
 * md4c (MIT) https://github.com/mity/md4c

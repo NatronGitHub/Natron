@@ -1,11 +1,121 @@
-Extracted from Blender git repository under the intern/ folder.
-Git URL=https://git.blender.org/blender.git
-Git HEAD version=aaec4ed07dd15a6174f2f46c10b3e592e9e5d578 (2017-07-07)
+Project: libmv, as maintained in Blender (intern/libmv)
+URL: https://projects.blender.org/blender/blender (GitHub mirror, same commits:
+https://github.com/blender/blender)
+License: MIT (the header of each file; tools/license/components/LICENSE-libmv.txt)
+Upstream version: Blender commit a288aaadb12f7fe01a3d76c62530d94f5b831c61
+(2026-09-14, "Cleanup: Spelling in intern/libmv directory"), the latest commit
+touching intern/libmv on Blender's main branch on 2026-12-07 (main was then at
+58294d3ef7fcbc8ba2d8303e6dd8f2a57674c78c). The previous version was Blender
+aaec4ed07dd15a6174f2f46c10b3e592e9e5d578 (2017-07-07).
+ChangeLog: intern/libmv/ChangeLog at that commit, unchanged.
 
-Local modifications:
-* patches/0001-libmv-frame_accessor_no_image_copy.patch
-* patches/0002-libmv-predict-Natron.patch
-* patches/0003-libmv-mingw32.patch
-* patches/0004-libmv-sum-or-dynamic.patch
-* patches/0005-libmv-ceres-miniglog.patch (Ceres 2.2 with its miniglog: no
-  google::LogMessageVoidify, LG already defined, wingdi.h ERROR macro)
+Natron uses libmv's region tracker (libmv/tracking/track_region.cc) through
+libmv's autotrack API (mv::AutoTrack, mv::FrameAccessor, mv::Marker), in
+Engine/TrackerContextPrivate.cpp and Engine/TrackerFrameAccessor.cpp, and the
+tests in Tests/LibMVTrackRegion_Test.cpp. It does not use libmv's camera
+solver (simple_pipeline) or its feature detectors.
+
+Files
+-----
+Only the files that Natron compiles are bundled. The rule: the sources listed
+in SOURCES (mkfiles.sh), plus every libmv header that they include, directly
+or not (#include "libmv/..."). mkfiles.sh computes that closure; files.txt is
+its output (32 files):
+
+  libmv/autotrack/: autotrack.cc autotrack.h frame_accessor.h marker.h
+      predict_tracks.cc predict_tracks.h quad.h region.h tracks.cc tracks.h
+  libmv/base/: scoped_ptr.h vector.h
+  libmv/image/: array_nd.cc array_nd.h convolve.cc convolve.h image.h sample.h
+      tuple.h
+  libmv/logging/: logging.h
+  libmv/multiview/: conditioning.cc conditioning.h homography.cc homography.h
+      homography_parameterization.h projection.cc projection.h
+  libmv/numeric/: numeric.cc numeric.h
+  libmv/tracking/: kalman_filter.h track_region.cc track_region.h
+
+Not bundled: libmv/simple_pipeline, the other multiview, numeric, image,
+tracking and base files, libmv/build, libmv/threading, the *_test.cc files,
+Blender's C API (intern/libmv/intern, libmv-capi.h), its CMake files, and
+third_party/msinttypes (stdint.h/inttypes.h for MSVC older than 2010; the
+bundled files only include <stdint.h>).
+
+The include closure does not change when the patches are applied (update.sh
+checks it).
+
+Local modifications
+-------------------
+patches/, applied in order with "patch -p1" from libs/libmv. Each patch starts
+with a description: what it changes, why Natron needs it, and whether upstream
+has an equivalent. They are written in upstream's clang-format style
+(intern/libmv/.clang-format), so that they apply to a fresh extraction.
+
+- 0001-libmv-frame_accessor_no_image_copy.patch: FrameAccessor::GetImage()
+  returns a pointer to the accessor's cached image (FloatImage**) instead of
+  copying it; Engine/TrackerFrameAccessor relies on it.
+- 0002-libmv-predict-Natron.patch: KalmanFilterState, a per-track Kalman
+  prediction state that Natron passes to AutoTrack::TrackMarker() (an extra
+  argument) and initializes in the tracking direction; Tracks stored in maps
+  instead of a vector (no linear lookups, no quadratic AddMarker(), and
+  NumMarkers() counts markers); the upstream prediction, used without a Kalman
+  state, no longer dereferences NULL options;
+  TrackRegionOptions initializes attempt_refine_before_brute; the correlation
+  is 1 instead of NaN for a uniform patch; LG compiled out.
+- 0004-libmv-sum-or-dynamic.patch: the HStack/VStack size macro used by MinGW
+  GCC builds converts its Eigen enumerators to int before adding them
+  (deprecated in C++20), and gets a libmv-specific name (openMVG has its own
+  SUM_OR_DYNAMIC).
+- 0005-libmv-ceres-miniglog.patch: logging.h builds with Ceres' miniglog (no
+  google::LogMessageVoidify, LG already defined) and with windows.h (wingdi.h's
+  ERROR macro).
+- 0006-libmv-eigen-3.4-jacobisvd.patch: track_region.cc uses jacobiSvd(unsigned)
+  with Eigen < 3.4.90: Blender 18a01ebc6b0 moved to the Eigen 5 form,
+  jacobiSvd<Options>(), and the bundled Eigen (libs/Eigen3) is 3.4.1. Drop it
+  when Natron requires Eigen >= 3.4.90.
+
+The numbers are those of the previous bundle. Its 0003-libmv-mingw32.patch
+(no sincos() definition when __MINGW32__ is defined) was dropped: upstream
+already skips it with __MINGW64__, which every MinGW target that Natron builds
+defines (UCRT64, CLANGARM64); it only mattered for 32-bit MinGW.
+
+The previous bundle also had an unlisted local change in
+libmv/tracking/retrack_region_tracker.cc (yy1 was initialized from *x2 instead
+of *y2). Upstream has the same fix (Blender d31abfef2cb, 2021), and that file
+is no longer bundled (Natron does not use RetrackRegionTracker).
+
+Build
+-----
+CMakeLists.txt reads files.txt and builds the static library mv from its .cc
+files (its .h files are listed as headers), with
+${NATRON_THIRD_PARTY_NO_WARNINGS} (-w, or /w with MSVC), libs/libmv as a
+PUBLIC system include directory, and links Ceres::ceres: the bundled Ceres 2.2
+(libs/ceres, with Eigen from libs/Eigen3 and Ceres' miniglog as
+glog/logging.h, MAX_LOG_LEVEL=0), or an installed Ceres with
+NATRON_SYSTEM_LIBS. No other compile definition is needed: define TRACE_LIB_MV
+to get libmv's LG debug log. The code compiles as C++17 and C++20.
+
+Updating
+--------
+1. Get Blender's history (a blobless clone is enough):
+     git clone --filter=blob:none --no-checkout https://projects.blender.org/blender/blender.git /tmp/blender
+   List what changed since the bundled commit:
+     git -C /tmp/blender log --oneline a288aaadb12f..main -- intern/libmv
+   The API that Natron uses is listed above; compare autotrack/*.h,
+   tracking/track_region.h and image/array_nd.h.
+2. From libs/libmv:
+     ./update.sh /tmp/blender <commit>
+   It extracts intern/libmv at <commit>, copies the files listed by
+   mkfiles.sh (removing the old libmv/ tree), copies ChangeLog, applies
+   patches/*.patch in order, and rewrites files.txt.
+3. If a patch does not apply, rebase it: extract the new commit, format the
+   previous bundle and the previous upstream files with upstream's
+   .clang-format (intern/libmv/.clang-format), using clang-format 17 or later
+   (MacPorts clang-format-mp-18 was used for a288aaadb12; other versions reflow
+   differently, which changes the conflicts), and merge (for instance git merge-file NEW OLD-UPSTREAM
+   OLD-NATRON), one patch at a time; then regenerate the patch with
+   "diff -u" (or git diff) against the pristine files, keeping its description
+   header. Drop the patches that upstream has absorbed.
+4. Update this file (commit, date, file list, patches). CMakeLists.txt reads
+   files.txt; a new source file goes into SOURCES in mkfiles.sh.
+5. Check: build mv in C++17 and C++20, and compare the results of the
+   LibMVTrackRegion and TrackerHeadlessTest tests (they record every tracked
+   value with all its digits in --gtest_output=xml) before and after.
