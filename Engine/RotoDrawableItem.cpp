@@ -88,7 +88,7 @@
 #define kTransformParamSkewOrder "skewOrder"
 #define kTransformParamCenter "center"
 #define kTransformParamFilter "filter"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions of Transform 1.1 have instead (on: Exact)
 #define kTransformParamResetCenter "resetCenter"
 #define kTransformParamBlackOutside "black_outside"
