@@ -429,7 +429,8 @@ runQueuedEdits()
         }
         bool done = true;
         try {
-            // not in an undo group (App.beginUndoGroup()) open meanwhile: the edit is not the script's (#2527)
+            // not in an undo group (App.beginUndoGroup()) open meanwhile: the edit is not the script's (#2527); a
+            // callback that it runs can make its own undo step (#2550)
             const AppInstance::UndoGroupsSuspender noUndoGroup;
             done = next.edit(true);
         } catch (const std::exception& e) {

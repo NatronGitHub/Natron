@@ -918,7 +918,8 @@ inform the user of various information, warnings or errors.
     ``setPosition()``, ``setColor()``); the edits that
     :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>` and the other *Later()* functions of
     :class:`Effect<NatronEngine.Effect>` queue to the main thread, and those of the callbacks that these
-    edits run (see :class:`Effect<NatronEngine.Effect>`). A *Later()* function that the script calls in its
+    edits run, which can make their own undo step in a group of their own (see
+    :class:`Effect<NatronEngine.Effect>`). A *Later()* function that the script calls in its
     group is queued, and so not recorded, when other queued edits wait or, for *destroyLater()*, while a
     render callback of the node runs; the script cannot tell beforehand, so in a group it calls the
     function that the *Later()* one stands for (:meth:`Effect.destroy()<NatronEngine.Effect.destroy>`,
@@ -928,10 +929,11 @@ inform the user of various information, warnings or errors.
 
     A group that a script leaves open (a :meth:`beginUndoGroup()<NatronEngine.App.beginUndoGroup>`
     without :meth:`endUndoGroup()<NatronEngine.App.endUndoGroup>`) is ended, with a warning, when the
-    Script Editor script or the GUI test that started it ends, and dropped when the project is closed.
-    :meth:`undo()<NatronEngine.App.undo>` and :meth:`redo()<NatronEngine.App.redo>` raise
-    :class:`RuntimeError` while a group is open, and the undo group functions raise it when not called
-    from the main thread.
+    Script Editor script or the GUI test that started it ends, or the queued edit whose callback began it,
+    and dropped when the project is closed. :meth:`undo()<NatronEngine.App.undo>` and
+    :meth:`redo()<NatronEngine.App.redo>` raise :class:`RuntimeError` while a group is open, also in a
+    callback that a queued edit runs while the script's group is open, and the undo group functions raise
+    it when not called from the main thread.
 
 .. method:: App.beginUndoGroup(text)
 

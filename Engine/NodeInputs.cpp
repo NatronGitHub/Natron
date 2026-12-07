@@ -1064,7 +1064,10 @@ Node::connectInput(const NodePtr & input,
         } else {
             _imp->guiInputs[inputNumber] = input;
         }
-        input->connectOutput( useGuiInputs, shared_from_this() );
+        // a node that deactivate() took out of the graph is not in the outputs of its inputs: activate() adds it
+        if (!_imp->removedFromInputsOutputs) {
+            input->connectOutput( useGuiInputs, shared_from_this() );
+        }
     }
 
     getApp()->recheckInvalidExpressions();
@@ -1167,7 +1170,10 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
             }
             _imp->guiInputs[inputNumber] = input;
         }
-        input->connectOutput( useGuiInputs, shared_from_this() );
+        // as in connectInput()
+        if (!_imp->removedFromInputsOutputs) {
+            input->connectOutput( useGuiInputs, shared_from_this() );
+        }
     }
 
     ///Get notified when the input name has changed

@@ -141,9 +141,14 @@ and raises its errors; otherwise it is queued after the others. A queued edit is
 (:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), even one that the main thread has open when it makes
 the edit: a queued deletion destroys the node, as outside a group, and undoing the group does not undo the other
 queued edits, except on a node whose inputs the script also changed in the group: undo restores that node's inputs
-as they were before the group, which drops a queued connection to it (redo brings it back). Nor are the edits of
-the callbacks that a queued edit runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion), even in an
-undo group of their own: they make no undo step.
+as they were before the group, which undoes the queued connections and disconnections of its inputs (redo makes
+them again). A callback that a queued edit runs (*onInputChanged*, or *beforeNodeRemoval* for a queued deletion) is
+not in that group either, but it can make its own undo step with an undo group of its own, as when no undo group is
+open: a node that it destroys in that group is kept so that undo can restore it. Its step comes after the one of the
+script's group, when that group ends: undo reverts the callback's edits first, then the script's. Undoing both gives
+back the state before the script's group, and redoing both the state after it, also for what both changed, in
+either order (e.g. a parameter that both set, a node that one created and the other destroyed, also inside a
+Group that one destroyed, or the connections of a destroyed node).
 
 .. versionchanged:: 2.6
    These functions raise :class:`RuntimeError` off the main thread. Before, they edited the graph on the calling

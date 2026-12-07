@@ -278,7 +278,9 @@ public:
      * the node graph when the outermost group ends (see PythonUndoGroupCommand). Groups nest. In background
      * mode, nothing is recorded. endUndoGroup() returns false if no group is open. Only on the main thread:
      * elsewhere they return false and the record functions do nothing. While an UndoGroupsSuspender lives, the
-     * groups stay open but record nothing.
+     * groups that were open when it was made stay open but record nothing, and a group begun meanwhile is a new
+     * outermost one, whose undo step is pushed after the step of the suspended group, when that group ends.
+     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread.
      **/
     bool beginUndoGroup(const std::string& text); // false if not called from the main thread
     bool endUndoGroup();
@@ -292,7 +294,7 @@ public:
 
     /**
      * @brief Called by the Python API before it changes a knob, the inputs of a node, or after it creates a
-     * node, while an undo group is open and not suspended (UndoGroupsSuspender; they do nothing otherwise).
+     * node, while an undo group that is not suspended (UndoGroupsSuspender) is open; they do nothing otherwise.
      * deleteNodeInUndoGroup() deactivates the node and returns true when a group records it; the caller destroys
      * the node otherwise.
      **/
@@ -313,10 +315,12 @@ public:
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);
 
     /**
-     * @brief While an object of this class lives (on the main thread), the undo groups record nothing: the graph
-     * edits that the *Later() functions of the Python API (Effect.destroyLater(), ...) queued to the main thread are
-     * not those of the script that has a group open when they are made, and a queued deletion destroys the node, as
-     * outside a group (#2527).
+     * @brief While an object of this class lives (on the main thread), the undo groups open in each app when it was
+     * made record nothing: the graph edits that the *Later() functions of the Python API (Effect.destroyLater(), ...)
+     * queued to the main thread are not those of the script that has a group open when they are made, and a queued
+     * deletion destroys the node, as outside a group (#2527). A callback that the queued edit runs can still make its
+     * own undo step: a group it begins is a new outermost one (#2550). When the object goes, a group that the
+     * callback left open is ended (its edits are its undo step), and the suspended groups record again.
      **/
     class UndoGroupsSuspender
     {
@@ -325,6 +329,9 @@ public:
         ~UndoGroupsSuspender();
         UndoGroupsSuspender(const UndoGroupsSuspender&) = delete;
         UndoGroupsSuspender& operator=(const UndoGroupsSuspender&) = delete;
+
+    private:
+        std::vector<AppInstanceWPtr> _apps; // the apps whose groups it suspended
     };
 
 protected:
@@ -644,6 +651,10 @@ protected:
     }
 
 private:
+
+    // UndoGroupsSuspender: sets aside the open undo group (no group is open then), and puts it back
+    void suspendUndoGroup();
+    void resumeUndoGroup();
 
     /// finishedProcess: the process of a render run in a separate process, else NULL
     void startNextQueuedRender(OutputEffectInstance* finishedWriter, const ProcessHandler* finishedProcess = NULL);
