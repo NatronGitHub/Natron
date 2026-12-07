@@ -966,6 +966,48 @@ TEST_F(RotoPaintStrokeRenderTest, CloneWithATransformedSourceExtendsItsEdges)
     EXPECT_LT(alphaAt(renderAt(_rotoPaint, 1.), 22, 55), 0.5) << "the Natron 2.5 brush: a hole";
 }
 
+// https://github.com/NatronGitHub/Natron/issues/2558: a Clone stroke set to Downscale Filtering Rows, its source scaled
+// 0.5 about (50, 50), so that the source is scaled down, renders with Rows: its Transform node gets Rows (index 3) and
+// reports no "Unknown downscale filtering", and the stroke shows the bright rectangle it clones. Skipped with a
+// Transform plug-in without Rows (openfx-misc before openfx-supportext#349).
+TEST_F(RotoPaintStrokeRenderTest, CloneStrokeWithRowsRenders)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 40., 40., 70., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobChoicePtr transformDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getEffectNode()->getKnobByName("downscaleFiltering") );
+    if (!transformDownscale) {
+        GTEST_SKIP() << "the Transform plug-in has no Downscale Filtering choice";
+    }
+    const std::vector<ChoiceOption> entries = transformDownscale->getEntries_mt_safe();
+    if ( (entries.size() < 4) || (entries[3].id != "rows") ) {
+        GTEST_SKIP() << "the Transform plug-in has no Rows (openfx-misc before openfx-supportext#349)";
+    }
+    KnobChoicePtr strokeDownscale = std::dynamic_pointer_cast<KnobChoice>( stroke->getKnobByName("cloneDownscaleFiltering") );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneScale") );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( stroke->getKnobByName("cloneCenter") );
+    ASSERT_TRUE(strokeDownscale && scale && center);
+    scale->setValues(0.5, 0.5, ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    center->setValues(50., 50., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    strokeDownscale->setValue(3); // Rows
+    EXPECT_EQ( 3, transformDownscale->getValue() ) << "the stroke's Transform";
+
+    // the tests run in background mode, where Node::setPersistentMessage() prints the message
+    testing::internal::CaptureStdout();
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(image) ) << "the render failed";
+    EXPECT_EQ( std::string::npos, output.find("Unknown downscale filtering") ) << output;
+    // (50, 55) clones (50, 60), inside the bright rectangle; (50, 65), on the bright rectangle, clones (50, 80), outside it,
+    // so it is dark only if the clone draws
+    EXPECT_NEAR(kBright, redAt(image, 50, 55), 1e-5);
+    EXPECT_NEAR(kDark, redAt(image, 50, 65), 1e-5);
+}
+
 // A Clone stroke pasted in the session (the Roto panel's paste: a new stroke whose nodes are made, which gets the values
 // of the copied one, then whose nodes are made again) cloned as if it had no clone transform until the project was
 // loaded again: making its nodes didn't give its Transform node its clone parameters, as loading does. A stroke along

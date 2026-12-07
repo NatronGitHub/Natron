@@ -20,7 +20,8 @@
 // RotoPaint, and of the CornerPin node inside the Tracker. Natron recreates these nodes at the latest plug-in version,
 // whose default may change, and their parameters are not saved: the Tracker and the strokes have their own Downscale
 // Filtering, which controls them.
-// - the Tracker duplicates the parameter of the plug-ins: the Downscale Filtering choice (Off, Exact, Feline), or the
+// - the Tracker duplicates the parameter of the plug-ins: the Downscale Filtering choice (Off, Exact, Feline, and Rows
+//   since openfx-supportext#349), or the
 //   Prefilter Downscaling Boolean of older openfx-misc versions; the strokes have the choice, which they copy to
 //   either (a Boolean is on unless Off);
 // - a Tracker has the default of the plug-ins, and a stroke has Exact, also when they were saved before the parameter
@@ -40,6 +41,7 @@
 
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <sstream>
@@ -86,6 +88,9 @@ const int kTransformTypeCornerPin = 1; // eTrackerTransformNodeCornerPin
 const int kDownscaleOff = 0;
 const int kDownscaleExact = 1;
 const int kDownscaleFeline = 2;
+const int kDownscaleRows = 3;
+// Their ids, in this order: the strokes have them all, and their Transform node gets the index
+const char* const kDownscaleIds[] = { "off", "exact", "feline", "rows" };
 
 NATRON_NAMESPACE_USING
 
@@ -258,7 +263,11 @@ protected:
                     _pluginParam = name;
                     _pluginHasChoice = true;
                     _pluginDefault = choice->getDefaultValue(0);
-                    _pluginValues = { kDownscaleOff, kDownscaleExact, kDownscaleFeline };
+                    _pluginValues.clear(); // Off, Exact, Feline, and Rows if it has it
+                    for (int i = 0; i < choice->getNumEntries(); ++i) {
+                        _pluginValues.push_back(i);
+                    }
+                    _pluginEntries = choice->getEntries_mt_safe();
                     break;
                 } else if (boolean) {
                     _pluginParam = name;
@@ -345,6 +354,7 @@ protected:
     bool _pluginHasChoice = false; // _pluginParam is the Downscale Filtering choice
     int _pluginDefault = kDownscaleOff; // its default (Exact in Transform 1.1)
     std::vector<int> _pluginValues; // the values it can take
+    std::vector<ChoiceOption> _pluginEntries; // the options of the choice
 };
 
 // The parameter of a RotoPaint stroke (item knob) by name
@@ -695,7 +705,7 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         EXPECT_EQ( kDownscaleExact, strokeDownscale->getValue() ) << "new stroke";
         EXPECT_EQ( kDownscaleExact, downscaleValue(transformDownscale) ) << "new stroke: its Transform";
 
-        for (int value : { kDownscaleOff, kDownscaleFeline, kDownscaleExact }) {
+        for (int value : { kDownscaleOff, kDownscaleFeline, kDownscaleRows, kDownscaleExact }) {
             strokeDownscale->setValue(value);
             EXPECT_EQ( asShownBy(transformDownscale, value), downscaleValue(transformDownscale) ) << "set to " << value << ": its Transform";
         }
@@ -706,14 +716,14 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
         strokeDownscale->setValue(kDownscaleOff);
         context->select(stroke, RotoItem::eSelectionReasonOther);
         EXPECT_EQ( kDownscaleOff, panelDownscale->getValue() ) << "the panel shows the selected stroke";
-        for (int value : { kDownscaleFeline, kDownscaleExact, kDownscaleOff }) {
+        for (int value : { kDownscaleFeline, kDownscaleRows, kDownscaleExact, kDownscaleOff }) {
             panelDownscale->setValue(value);
             EXPECT_EQ( value, strokeDownscale->getValue() ) << "panel set to " << value << ": the stroke";
             EXPECT_EQ( asShownBy(transformDownscale, value), downscaleValue(transformDownscale) ) << "panel set to " << value << ": its Transform";
         }
         context->clearSelection(RotoItem::eSelectionReasonOther);
 
-        for (int value : { kDownscaleOff, kDownscaleExact, kDownscaleFeline }) {
+        for (int value : { kDownscaleOff, kDownscaleExact, kDownscaleFeline, kDownscaleRows }) {
             strokeDownscale->setValue(value);
             RotoStrokeItemPtr loaded = saveAndLoadStroke(stroke);
             ASSERT_TRUE( bool(loaded) );
@@ -749,6 +759,37 @@ TEST_F(TransformDownscaleFilteringTest, CloneAndRevealStrokes)
             const int expected = on ? kDownscaleExact : kDownscaleOff;
             EXPECT_EQ( expected, downscaleValue( strokeKnob(dev, kRotoBrushDownscaleFilteringParam) ) ) << "saved with Prefilter Downscaling " << on;
             EXPECT_EQ( expected, downscaleValue( downscaleKnob( dev->getEffectNode() ) ) ) << "saved with Prefilter Downscaling " << on << ": its Transform";
+        }
+    }
+}
+
+// The Downscale Filtering of the strokes and of the RotoPaint panel has all the options of the Transform plug-in (Off,
+// Exact, Feline, Rows), in its order: a stroke's Transform node gets the index, so each index must be the same option
+// in both. A Transform plug-in without Rows (before openfx-supportext#349) has the first three.
+TEST_F(TransformDownscaleFilteringTest, StrokesHaveThePluginOptions)
+{
+    if ( skippedWithoutDownscaleFiltering({ PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD, PLUGINID_OFX_MERGE }) ) {
+        return;
+    }
+    NodePtr rotoPaint = _nodes.create(PLUGINID_NATRON_ROTOPAINT);
+    ASSERT_TRUE( rotoPaint && rotoPaint->getRotoContext() );
+    RotoStrokeItemPtr stroke = rotoPaint->getRotoContext()->makeStroke(eRotoStrokeTypeClone, "Stroke", false);
+    ASSERT_TRUE( bool(stroke) );
+    const std::vector<std::string> expected( std::begin(kDownscaleIds), std::end(kDownscaleIds) );
+    for (const KnobIPtr& knob : { strokeKnob(stroke, kRotoBrushDownscaleFilteringParam), rotoPaint->getKnobByName(kRotoBrushDownscaleFilteringParam) }) {
+        KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>(knob);
+        ASSERT_TRUE( bool(choice) );
+        SCOPED_TRACE( choice->getHolder() == rotoPaint->getEffectInstance().get() ? "the RotoPaint panel" : "the stroke" );
+        std::vector<std::string> ids;
+        for (const ChoiceOption& option : choice->getEntries_mt_safe()) {
+            ids.push_back(option.id);
+        }
+        EXPECT_EQ(expected, ids);
+    }
+    if (_pluginHasChoice) {
+        ASSERT_LE( _pluginEntries.size(), expected.size() ) << "the Transform plug-in has an option that the strokes lack";
+        for (std::size_t i = 0; i < _pluginEntries.size(); ++i) {
+            EXPECT_EQ(expected[i], _pluginEntries[i].id) << "option " << i << " of the Transform plug-in";
         }
     }
 }
