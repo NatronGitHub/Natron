@@ -48,6 +48,8 @@ patches/, applied in order with "patch -p1" from libs/libmv. Each patch starts
 with a description: what it changes, why Natron needs it, and whether upstream
 has an equivalent. They are written in upstream's clang-format style
 (intern/libmv/.clang-format), so that they apply to a fresh extraction.
+Nothing else changes upstream's files: libs/.clang-format turns clang-format
+off for the bundled libraries, and the astyle pre-commit hook skips libs/.
 
 - 0001-libmv-frame_accessor_no_image_copy.patch: FrameAccessor::GetImage()
   returns a pointer to the accessor's cached image (FloatImage**) instead of
