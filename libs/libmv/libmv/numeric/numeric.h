@@ -297,8 +297,8 @@ void MeanAndVarianceAlongRows(const Mat& A,
    http://forum.kde.org/viewtopic.php?f=74&t=61940 */
 // The operands are Eigen enumerators, and adding two different enumeration
 // types is deprecated in C++20 and ill-formed in C++26, so widen them first.
-// openMVG/numeric/numeric.h defines its own SUM_OR_DYNAMIC, and both headers
-// can be included together, so use a libmv-specific name and #undef it below.
+// SUM_OR_DYNAMIC is a generic name: give the macro a libmv-specific one, and
+// #undef it below, so that it stays local to these two templates.
 #  define LIBMV_SUM_OR_DYNAMIC(x, y)                                           \
     (x == Eigen::Dynamic || y == Eigen::Dynamic) ? Eigen::Dynamic              \
                                                  : (int(x) + int(y))

@@ -589,15 +589,13 @@ AboutWindow::updateLibrariesVersions()
                                          "<p>Cairo %4</p>"
                                          "<p>md4c %5</p>"
                                          "<p>Ceres %6</p>"
-                                         "<p>OpenMVG %7</p>"
                                          )
                        .arg( QString::fromUtf8(PY_VERSION) )
                        .arg( appPTR->getQtVersion() )
                        .arg( appPTR->getBoostVersion() )
                        .arg( appPTR->getCairoVersion() )
                        .arg( appPTR->getMd4cVersion() )
-                       .arg( appPTR->getCeresVersion() )
-                       .arg( appPTR->getOpenMVGVersion() );
+                       .arg( appPTR->getCeresVersion() );
     const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         libsText += (QLatin1String("<h3>") +

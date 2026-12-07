@@ -114,9 +114,15 @@ Tracking
 The planar/point tracker: ``TrackerContext`` (``TrackerContext.cpp``,
 ``TrackerContextPrivate.*``), ``TrackMarker``, ``TrackerNode`` +
 ``TrackerNodeInteract`` (the built-in node and its overlay), and
-``TrackerFrameAccessor`` (feeds pixels to the solver). The heavy lifting is done
-by the bundled **libmv** (``mv::AutoTrack``), **ceres** and **openMVG**
-libraries.
+``TrackerFrameAccessor`` (feeds pixels to the solver). The tracking itself is
+done by the bundled **libmv** (``mv::AutoTrack``) and **ceres** libraries. The
+Transform and CornerPin models are fitted to the tracks by Natron's PROSAC
+robust estimator (namespace ``Robust``, Eigen only): ``Prosac.h`` (the
+estimator), ``ProsacKernelAdaptor.h`` (normalization, scoring, M-estimator and
+least squares), ``RobustSolvers.h`` (the translation, similarity, homography
+and fundamental-matrix solvers), ``RobustSampling.h`` and
+``RobustEstimationTypes.h``. The model search is tested by ``ModelSearch.*`` in
+``Tests/Tracker_Test.cpp``.
 
 Application services
 --------------------

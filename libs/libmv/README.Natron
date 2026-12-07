@@ -64,8 +64,8 @@ off for the bundled libraries, and the astyle pre-commit hook skips libs/.
   is 1 instead of NaN for a uniform patch; LG compiled out.
 - 0004-libmv-sum-or-dynamic.patch: the HStack/VStack size macro used by MinGW
   GCC builds converts its Eigen enumerators to int before adding them
-  (deprecated in C++20), and gets a libmv-specific name (openMVG has its own
-  SUM_OR_DYNAMIC).
+  (deprecated in C++20), and gets a libmv-specific name, #undef-ed after
+  use.
 - 0005-libmv-ceres-miniglog.patch: logging.h builds with Ceres' miniglog (no
   google::LogMessageVoidify, LG already defined) and with windows.h (wingdi.h's
   ERROR macro).

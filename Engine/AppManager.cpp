@@ -96,7 +96,6 @@
 #include <cairo/cairo.h>
 #include <boost/version.hpp>
 #include <ceres/version.h>
-#include <openMVG/version.hpp>
 
 #include <QDateTime>
 #include <QDebug>
@@ -4211,13 +4210,6 @@ QString
 AppManager::getCeresVersion() const
 {
     return QString::fromUtf8(CERES_VERSION_STRING);
-}
-
-
-QString
-AppManager::getOpenMVGVersion() const
-{
-    return QString::fromUtf8(OPENMVG_VERSION_STRING);
 }
 
 

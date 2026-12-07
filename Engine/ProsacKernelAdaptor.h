@@ -1,0 +1,562 @@
+// Copyright (c) 2012, 2013 Pierre MOULON.
+
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// The kernel that prosac() (Prosac.h) runs on a solver of RobustSolvers.h: data
+// normalization, model fitting on samples, inlier scoring, M-estimator and least squares.
+// Natron's tracker code, written for Natron (2016) on the model of openMVG's
+// robust estimation code (https://github.com/openMVG/openMVG, MPL 2.0), and moved
+// here from the openMVG copy that Natron bundled in libs/openMVG.
+
+#ifndef NATRON_ENGINE_PROSACKERNELADAPTOR_H
+#define NATRON_ENGINE_PROSACKERNELADAPTOR_H
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <vector>
+#include <cassert>
+#include <cmath>
+#include <cfloat>
+#include <algorithm>
+#include <numeric>
+
+#include <Eigen/Core>
+
+#include "Engine/RobustEstimationTypes.h"
+#include "Engine/RobustSolvers.h"
+
+NATRON_NAMESPACE_ENTER
+namespace Robust
+{
+
+/// compute the value of the median element of the first n elements of an array
+/// get median in O(n) in the average case. Worst case is quadratic (O(n^2)).
+/// Similar to quicksort, but throw away useless "half" at each iteration.
+/// Warning: modifies the input array.
+/// Note: the Blum-Floyd-Pratt-Rivest-Tarjan (BFPRT) "Median of medians"
+/// algorithm gives worst-case O(n) time, but it's much slower.
+/// the order of the n first elements in the input array (parameter arr) is changed by this function
+inline double Median(Vec &arr, int n)
+{
+    int low, high ;
+    int median;
+    int middle, ll, hh;
+
+    low = 0 ;
+    high = n - 1 ;
+    median = n / 2; //(low + high) / 2;
+
+    for (;;) {
+        if (high <= low) { /* One element only */
+            double ret_value = arr[median];
+            return ret_value;
+        }
+
+        if (high == low + 1) {  /* Two elements only */
+            if (arr[low] > arr[high]) {
+                std::swap(arr[low], arr[high]) ;
+            }
+
+            double ret_value = arr[median];
+            return ret_value;
+        }
+
+        /* Find median of low, middle and high items; swap into position low */
+        middle = (low + high + 1) / 2; //(low + high) / 2;
+
+        if (arr[middle] > arr[high]) {
+            std::swap(arr[middle], arr[high]) ;
+        }
+
+        if (arr[low] > arr[high]) {
+            std::swap(arr[low], arr[high]) ;
+        }
+
+        if (arr[middle] > arr[low]) {
+            std::swap(arr[middle], arr[low]) ;
+        }
+
+        /* Swap low item (now in position middle) into position (low+1) */
+        std::swap(arr[middle], arr[low + 1]) ;
+
+        /* Nibble from each end towards middle, swapping items when stuck */
+        ll = low + 1;
+        hh = high;
+
+        for (;;) {
+            do {
+                ++ll;
+            } while (arr[low] > arr[ll]) ;
+
+            do {
+                --hh;
+            } while (arr[hh]  > arr[low]) ;
+
+            if (hh < ll) {
+                break;
+            }
+
+            std::swap(arr[ll], arr[hh]) ;
+        }
+
+        /* Swap middle item (in position low) back into correct position */
+        std::swap(arr[low], arr[hh]) ;
+
+        /* Re-set active partition */
+        if (hh <= median) {
+            low = ll;
+        }
+
+        if (hh >= median) {
+            high = hh - 1;
+        }
+    }
+}
+
+/// compute sigma_MAD from the first n elements of an error vector
+/// the input array (parameter arr) is changed by this function
+/// reference on sigmaMAD: http://en.wikipedia.org/wiki/Median_absolute_deviation
+inline double SigmaMAD(Vec &arr, int n)
+{
+    double dMedian = Median(arr, n);
+
+    for (int i = 0; i < n; ++i) {
+        // the order of the elements of arr were change by the previous call to Median,
+        // but they are still all there, let's reuse them.
+        arr[i] = std::abs(dMedian - arr[i]);
+    }
+
+    return 1.4826 * Median(arr, n);
+}
+
+/// compute sigma_MAD from the inliers (indicated by the dataInliers argument) of an error vector.
+/// reference on sigmaMAD: http://en.wikipedia.org/wiki/Median_absolute_deviation
+inline double SigmaMAD(const Vec &errors, const InliersVec &inliers)
+{
+    const int n = (int)inliers.size(); // the dataset size
+    Vec errorsMAD(n);
+    int j = 0;
+
+    for (int i = 0; i < n; ++i) {
+        if (inliers[i]) {
+            errorsMAD[j] = errors[i];
+            ++j;
+        }
+    }
+
+    return SigmaMAD(errorsMAD, j); // only consider the j first elts of errorsMAD
+}
+
+
+
+
+///
+/**
+ * @brief A Kernel to be passed to the prosac() function as template parameter. Note that
+ * This kernel adapter is working for translation, similarity, homothety, affine, homography, fundamental matrix estimation.
+ * The x1 and x2 set of points must have the same number of points
+ **/
+template <typename SolverArg>
+class ProsacKernelAdaptor
+{
+public:
+
+
+    typedef SolverArg Solver;
+    typedef typename Solver::Model Model;
+
+    ProsacKernelAdaptor(const Mat &x1, int w1, int h1,
+                        const Mat &x2, int w2, int h2,
+                        double sigma = 1. // Estimated noise on points position in pixels, this will be normalized to w1,h1 size
+                       )
+        : _x1(x1)
+        , _x2(x2)
+        , _w1(w1)
+        , _h1(h1)
+        , _w2(w2)
+        , _h2(h2)
+        , beta(0.01)
+        , inlierThreshold(0.)
+        , maxOutliersProportion(0.8)
+        , iMaxIter(-1)
+        , iMaxLOIter(-1)
+        , eta0(0.05)
+        , probability(0.99)
+    {
+        assert(2 == x1.rows());
+        assert(x1.rows() == x2.rows());
+        assert(x1.cols() == x2.cols());
+
+        Solver::Normalize(&_x1, &_x2, w1, h1, w2, h2);
+
+        assert(w1 != 0 && h1 != 0 && w2 != 0 && h2 != 0);
+
+        double normalizedSigma = ScalarNormalize(sigma);
+
+        inlierThreshold = InlierThreshold<Solver::CODIMENSION>(normalizedSigma);
+        beta = Solver::Beta(inlierThreshold, w1, h1);
+    }
+
+    static std::size_t MinimumSamples()
+    {
+        return Solver::MinimumSamples();
+    }
+
+    static std::size_t MaximumModels()
+    {
+        return Solver::MinimumSamples();
+    }
+
+
+    double ScalarNormalize(double v) const
+    {
+        return v * 2. / (double)_w1;
+    }
+
+    double ScalarUnormalize(double v) const
+    {
+        return v * ((double)_w1 / 2.);
+    }
+
+    void Unnormalize(Model* model) const
+    {
+        // Unnormalize model from the computed conditioning.
+        Solver::Unnormalize(model, _w1, _h1);
+    }
+
+
+    /**
+     * @brief The number of samples to test on
+     **/
+    std::size_t NumSamples() const
+    {
+        return (std::size_t)_x1.cols();
+    }
+
+    double getProsacBetaParam() const
+    {
+        return beta;
+    }
+
+    /**
+     * @brief Computes possible models out of the given samples. The number of samples should be at least of MinimumSamples.
+     **/
+    void ComputeModelFromMinimumSamples(const std::vector<size_t> &samples, std::vector<Model> *models) const
+    {
+        const Mat x1 = ExtractColumns(_x1, samples);
+        const Mat x2 = ExtractColumns(_x2, samples);
+        Solver::ComputeModelFromMinimumSamples(x1, x2, models);
+    }
+
+    // Convenience function to call when they are a number of samples equal to MinmumSamples()
+    // Do not call if you have more samples
+    void ComputeModelFromMinimumSamples(std::vector<Model> *models) const
+    {
+        assert(_x1.cols() == (int)MinimumSamples());
+        Solver::ComputeModelFromMinimumSamples(_x1, _x2, models);
+    }
+
+    // Computes a model from N samples with input weights. This is to be called only when there are
+    // more samples than the minmum samples count
+    int ComputeModelFromNSamples(const Mat& x1, const Mat& x2, const Vec& weights, Model* model) const
+    {
+        assert(_x1.cols() > (int)MinimumSamples());
+        return Solver::ComputeModelFromNSamples(x1, x2, weights, model);
+    }
+
+    // Computes a model from N samples. This is to be called only when there are
+    // more samples than the minmum samples count
+    int ComputeModelFromAllSamples(Model* model) const
+    {
+        Vec weights(_x1.cols(), 1);
+        weights.setOnes();
+        assert(_x1.cols() > (int)MinimumSamples());
+        return Solver::ComputeModelFromNSamples(_x1, _x2, weights, model);
+    }
+
+    /**
+     * @brief Computes the inliers over all samples for the given model that has been previously computed with ComputeModelFromMinimumSamples()
+     **/
+    int ComputeInliersForModel(const Model & model, InliersVec* isInlier, double* RMS = 0) const
+    {
+        assert((int)isInlier->size() == _x1.cols());
+
+        int nbInliers = 0;
+
+        if (RMS) {
+            *RMS = 0.;
+        }
+
+        for (std::size_t j = 0; j < isInlier->size(); ++j) {
+            double error = Solver::Error(model, _x1.col(j), _x2.col(j));
+
+            if (error < inlierThreshold) {
+                ++nbInliers;
+                (*isInlier)[j] = true;
+
+                if (RMS) {
+                    *RMS += error * error;
+                }
+            } else {
+                (*isInlier)[j] = false;
+            }
+        }
+
+        if (RMS) {
+            *RMS = std::sqrt(*RMS / nbInliers);
+        }
+
+        return nbInliers;
+    }
+
+
+
+    // LO-RANSAC
+    /* from Chum et al. "ENHANCING RANSAC BY GENERALIZED MODEL OPTIMIZATION" ACCV'04:
+       "Different methods of the best model optimization with respect to the two view geometry estimation
+       were proposed and tested [1]. The following procedure performed the best.
+       Constant number (twenty in our experiments) of samples are drawn only from Ik, while the verification
+       is performed on the set of all data points U (so called ‘inner’ RANSAC). Since the proportion of
+       inliers in Ik is high, there is no need for the size of sample to be minimal. The problem has shifted
+       from minimizing the probability of including an outlier into the sample (the reason for choosing
+       minimal sample size) to the problem of reduction of the influence of the noise on model parameters.
+       The size of the sample is therefore selected to maximize the probability of drawing an α-sample.
+       In a final step, model parameters are ‘polished’ by an iterative reweighted least squares technique."
+       [1] O. Chum, J. Matas, and J. Kittler. Locally optimized ransac. In Proc. DAGM. Springer-Verlag, 2003.
+
+       A wide-baseline configuration with a large number of outliers would benefit from implementing the
+       above method.
+
+       The following just implements the "simple" (number 2) method from [1], but it seems to be enough for
+       a small-baseline stereo configuration.
+
+       TODO: [1] says "Method 3 [Iterative] might be used in real-time procedures when a high number of
+       inliers is expected."
+
+       Note on radial distortion:
+       Division model, Fitzgibbon CVPR’01: 9 point correspondences define the model
+       LO Ransac:
+       - Approximated by EG with no radial distortion
+       - In LO step, estimate the full model from 9 (or more!) points
+
+    */
+    bool OptimizeModel(const Model& model, const InliersVec& inliers, Model* optimizedModel, double *RMS = 0) const
+    {
+        return MEstimatorIteration(model, inliers, optimizedModel, RMS, 0 /*sigmaMAD_p*/);
+    }
+
+    /// full Mestimator
+    /// returns the number of successful iterations
+    int MEstimator(const Model &model, const InliersVec &inliers, int maxNbIterations, Model* optimizedModel, double *RMS = 0, double *sigmaMAD_p = 0) const
+    {
+        const size_t n = inliers.size(); // the dataset size
+        Vec errors(n);
+
+        for (std::size_t i = 0; i < inliers.size(); ++i) {
+            if (inliers[i]) {
+                errors(i) = Solver::Error(model, _x1.col(i), _x2.col(i));
+            } else {
+                errors(i) = 0.;
+            }
+
+        }
+
+        double sigmaMAD = SigmaMAD(errors, inliers);
+        double sigmaMAD_old = 0.;
+        bool succeeded;
+        int i = 0;
+        *optimizedModel = model;
+
+        do {
+            if (sigmaMAD > 0.) {
+                succeeded = MEstimatorIterationFromErrors(*optimizedModel, errors, inliers, sigmaMAD, optimizedModel, RMS);
+            } else {
+                succeeded = false;
+                ++i; // sigmaMAD is 0: mark the model as optimized, although we didn't compute anything
+            }
+
+            if (succeeded) {
+                ++i;
+
+                for (std::size_t i = 0; i < inliers.size(); ++i) {
+                    if (inliers[i]) {
+                        errors(i) = Solver::Error(*optimizedModel, _x1.col(i), _x2.col(i));
+                    } else {
+                        errors(i) = 0.;
+                    }
+
+                }
+
+                sigmaMAD = SigmaMAD(errors, inliers);
+                sigmaMAD_old = sigmaMAD;
+            }
+        } while (i < maxNbIterations && succeeded && sigmaMAD < sigmaMAD_old);
+
+        if (sigmaMAD_p) {
+            *sigmaMAD_p = sigmaMAD;
+        }
+
+        return i;
+    }
+
+
+private:
+
+
+    /// Given matches and a model, compute weights for iterated
+    /// least-squares or M-Estimator using the Pseudo-Huber function
+    /// Ref.: [HZ] annex A6.8
+    static void WeightsPseudoHuberFromErrors(const Mat& x1,
+            const Mat& x2,
+            const Vec &errors,
+            const InliersVec& inliers,
+            double sigma,
+            Vec *weights,
+            Mat* x1Out,
+            Mat* x2Out)
+    {
+        assert(errors.rows() == (int)inliers.size() && weights  && sigma > 0.);
+
+        const double b = InlierThreshold<Solver::CODIMENSION>(sigma); // 95 percentile of the Gaussian
+
+        int nInliers = std::accumulate(inliers.begin(), inliers.end(), 0);
+        weights->resize(nInliers, 1);
+        x1Out->resize(2, nInliers);
+        x2Out->resize(2, nInliers);
+
+        int inlierIndex = 0;
+
+        for (int i = 0; i < errors.rows(); ++i) {
+            if (!inliers[i]) {
+                continue;
+            } else {
+
+                // We use the Pseudo-Huber function
+                double d = std::abs(errors(i));
+                double d_over_b = d / b;
+                double cost = 2 * (b * b) * (std::sqrt(1 + d_over_b * d_over_b) - 1.);
+
+                if (d == 0. || cost <= 0.) {
+                    (*weights)(inlierIndex) = 1. / sigma;
+                } else {
+                    (*weights)(inlierIndex) = std::sqrt(cost) / (d * sigma);
+                }
+
+                x1Out->col(inlierIndex) = x1.col(i);
+                x2Out->col(inlierIndex) = x2.col(i);
+                ++inlierIndex;
+            }
+        }
+    }
+
+
+    /// Compute a single iteration of the M-estimor robust optimization algorithm,
+    /// M-estimator is implemented as reweighted least-squares. The weights are
+    /// computed from a robust cost function. The residuals scale is
+    /// evaluated using median absolute deviation (MAD).
+    /// The cost function is the Pseudo-Huber cost function, which behaves like d^2
+    /// for small d, and abs(d) for large d.
+    /// Reference: Hartley & Zisserman sec. A6.8
+    bool MEstimatorIterationFromErrors(const Model &model, const Vec& errors, const InliersVec &inliers, double sigmaMAD, Model* optimizedModel, double *RMS = 0) const
+    {
+        // Iterating over it does iteratively reweighted least squares (IRLS)
+        Vec weights;
+        Mat x1Inlier, x2Inlier;
+        WeightsPseudoHuberFromErrors(_x1, _x2, errors, inliers, sigmaMAD, &weights, &x1Inlier, &x2Inlier);
+        assert(weights.rows() == x1Inlier.cols() && x1Inlier.cols() == x2Inlier.cols());
+        *optimizedModel = model; //initialize model in case it needs a starting point
+        bool ok = (Solver::ComputeModelFromNSamples(x1Inlier, x2Inlier, weights, optimizedModel) == 1);
+
+        if (ok && RMS) {
+            *RMS = 0;
+            double sumW = 0.;
+            int nSamples = weights.rows();
+
+            for (int i = 0; i < nSamples; ++i) {
+                sumW += weights(i);
+                *RMS += (errors(i) * errors(i)) * weights(i);
+            }
+
+            *RMS = std::sqrt(*RMS / (nSamples * sumW));
+
+        }
+
+        return ok;
+    }
+
+    bool MEstimatorIteration(const Model &model, const InliersVec &inliers, Model* optimizedModel, double *RMS = 0, double *sigmaMAD_p = 0) const
+    {
+        const size_t n = inliers.size(); // the dataset size
+        Vec errors(n);
+
+        for (std::size_t i = 0; i < inliers.size(); ++i) {
+            if (inliers[i]) {
+                errors(i) = Solver::Error(model, _x1.col(i), _x2.col(i));
+            } else {
+                errors(i) = 0.;
+            }
+
+        }
+
+        double sigmaMAD = SigmaMAD(errors, inliers);
+
+        if (sigmaMAD_p) {
+            *sigmaMAD_p = sigmaMAD;
+        }
+
+        // if sigmaMAD = 0. the model is already optimal
+        if (sigmaMAD > 0.) {
+            return MEstimatorIterationFromErrors(model, errors, inliers, sigmaMAD, optimizedModel, RMS);
+        }
+
+        *optimizedModel = model;
+        return false;
+    }
+
+
+private:
+
+    Mat _x1, _x2;       // Normalized input data
+    int _w1, _h1, _w2, _h2;
+
+    double beta; // beta is the probability that a match is declared inlier by mistake, i.e. the ratio of the "inlier"
+    // surface by the total surface. The inlier surface is a disc with radius 1.96s for
+    // homography/displacement computation, or a band with width 1.96*s*2 for epipolar geometry (s is the
+    // detection noise), and the total surface is the surface of the image.
+
+    // The threshold below which a sample error is considered an inlier
+    double inlierThreshold;
+
+public:
+    /*
+      The following members are public as they may be configured by the user after the constructor.
+    */
+
+    double maxOutliersProportion; // Maximum allowed outliers proportion in the input data: used to compute T_N (can be as high as 0.95)
+    // In this implementation, PROSAC won't stop before having reached the
+    // corresponding inliers rate on the complete data set.
+
+    int iMaxIter; // Maximum number of iterations (number of samples tested), Use -1 to compute it from dMaxOutliersProportion
+
+    int iMaxLOIter; // Maximum number of local optimisations done on the inliers (LO-RANSAC).
+
+    double eta0; // eta0 is the maximum probability that a solution with more than In_star inliers in Un_star exists and was not found
+    // after k samples (typically set to 5%, see Sec. 2.2 of [Chum-Matas-05]).
+
+
+    // probability that at least one of the random samples picked up by RANSAC is free of outliers
+    double probability;
+};
+
+} // namespace Robust
+NATRON_NAMESPACE_EXIT
+
+#endif // NATRON_ENGINE_PROSACKERNELADAPTOR_H

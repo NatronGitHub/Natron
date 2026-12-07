@@ -72,7 +72,6 @@ target_link_libraries(NatronEngine
         ceres
         md4c
         mv
-        openMVG
         tess
 )
 target_link_libraries(NatronEngine

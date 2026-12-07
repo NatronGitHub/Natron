@@ -690,8 +690,6 @@ public:
 
     QString getCeresVersion() const;
 
-    QString getOpenMVGVersion() const;
-
     QString getQHTTPServerVersion() const;
 
     QString getPySideVersion() const;

@@ -37,7 +37,7 @@
 GCC_DIAG_OFF(maybe-uninitialized)
 #endif
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
-#include <openMVG/robust_estimation/robust_estimator_Prosac.hpp>
+#include "Engine/Prosac.h"
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
 GCC_DIAG_ON(maybe-uninitialized)
@@ -50,7 +50,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 
 NATRON_NAMESPACE_USING
 
-using namespace openMVG::robust;
+using namespace Robust;
 
 static void
 padd(std::vector<Point>& v,
@@ -68,14 +68,14 @@ throwProsacError(ProsacReturnCodeEnum c,
                  int nMinSamples)
 {
     switch (c) {
-    case openMVG::robust::eProsacReturnCodeFoundModel:
+    case Robust::eProsacReturnCodeFoundModel:
         break;
-    case openMVG::robust::eProsacReturnCodeInliersIsMinSamples:
+    case Robust::eProsacReturnCodeInliersIsMinSamples:
         break;
-    case openMVG::robust::eProsacReturnCodeNoModelFound:
+    case Robust::eProsacReturnCodeNoModelFound:
         throw std::runtime_error("Could not find a model for the given correspondences.");
         break;
-    case openMVG::robust::eProsacReturnCodeNotEnoughPoints: {
+    case Robust::eProsacReturnCodeNotEnoughPoints: {
         std::stringstream ss;
         ss << "This model requires a minimum of ";
         ss << nMinSamples;
@@ -83,10 +83,10 @@ throwProsacError(ProsacReturnCodeEnum c,
         throw std::runtime_error( ss.str() );
         break;
     }
-    case openMVG::robust::eProsacReturnCodeMaxIterationsFromProportionParamReached:
+    case Robust::eProsacReturnCodeMaxIterationsFromProportionParamReached:
         throw std::runtime_error("Maximum iterations computed from outliers proportion reached");
         break;
-    case openMVG::robust::eProsacReturnCodeMaxIterationsParamReached:
+    case Robust::eProsacReturnCodeMaxIterationsParamReached:
         throw std::runtime_error("Maximum solver iterations reached");
         break;
     }
@@ -94,7 +94,7 @@ throwProsacError(ProsacReturnCodeEnum c,
 
 static void
 makeMatFromVectorOfPoints(const std::vector<Point>& x,
-                          openMVG::Mat& M)
+                          Robust::Mat& M)
 {
     M.resize( 2, x.size() );
     for (std::size_t i = 0; i < x.size(); ++i) {
@@ -117,7 +117,7 @@ runProsacForModel(const std::vector<Point>& x1,
     typedef ProsacKernelAdaptor<MODELTYPE> KernelType;
 
     assert( x1.size() == x2.size() );
-    openMVG::Mat M1( 2, x1.size() ), M2( 2, x2.size() );
+    Robust::Mat M1( 2, x1.size() ), M2( 2, x2.size() );
     for (std::size_t i = 0; i < x1.size(); ++i) {
         M1(0, i) = x1[i].x;
         M1(1, i) = x1[i].y;
@@ -130,11 +130,38 @@ runProsacForModel(const std::vector<Point>& x1,
     throwProsacError( ret, KernelType::MinimumSamples() );
 }
 
+// The two searches the tracker runs on the tracks (searchForModel() in TrackerContextPrivate.cpp):
+// searchModelWithMEstimator() (the Robust model) and searchModelLS().
+template <typename MODELTYPE>
+void
+runUserDataSearchesForModel(const std::vector<Point>& x1,
+                            const std::vector<Point>& x2,
+                            int w1,
+                            int h1,
+                            int w2,
+                            int h2,
+                            typename MODELTYPE::Model* mEstimatorModel,
+                            typename MODELTYPE::Model* lsModel)
+{
+    typedef ProsacKernelAdaptor<MODELTYPE> KernelType;
+
+    Robust::Mat M1, M2;
+    makeMatFromVectorOfPoints(x1, M1);
+    makeMatFromVectorOfPoints(x2, M2);
+    KernelType kernel(M1, w1, h1, M2, w2, h2);
+    double rms = -1.;
+    EXPECT_GE( searchModelWithMEstimator(kernel, 3, mEstimatorModel, &rms), 1 );
+    EXPECT_NEAR(rms, 0., 1e-6);
+    rms = -1.;
+    EXPECT_TRUE( searchModelLS(kernel, lsModel, &rms) );
+    EXPECT_NEAR(rms, 0., 1e-6);
+}
+
 template <typename MODELTYPE>
 int
 Score(const typename MODELTYPE::Model & model,
-      const openMVG::Mat& x1,
-      const openMVG::Mat& x2,
+      const Robust::Mat& x1,
+      const Robust::Mat& x2,
       double normalizedSigma,
       InliersVec* isInlier)
 {
@@ -167,9 +194,9 @@ TEST(ModelSearch, TranslationMinimal)
     padd(x1, 50, 50);
     padd(x2, 300, 100);
 
-    openMVG::Vec2 model;
+    Robust::Vec2 model;
     try {
-        runProsacForModel<openMVG::robust::Translation2DSolver>(x1, x2, w1, h1, w2, h2, &model, 0);
+        runProsacForModel<Robust::Translation2DSolver>(x1, x2, w1, h1, w2, h2, &model, 0);
     } catch (...) {
         ASSERT_TRUE(false);
     }
@@ -197,9 +224,9 @@ TEST(ModelSearch, TranslationNPoints)
     padd(x2, 300, 70);
     padd(x2, 300, 80);
 
-    openMVG::Vec2 model;
+    Robust::Vec2 model;
     try {
-        runProsacForModel<openMVG::robust::Translation2DSolver>(x1, x2, w1, h1, w2, h2, &model, 0);
+        runProsacForModel<Robust::Translation2DSolver>(x1, x2, w1, h1, w2, h2, &model, 0);
     } catch (...) {
         ASSERT_TRUE(false);
     }
@@ -208,13 +235,13 @@ TEST(ModelSearch, TranslationNPoints)
     EXPECT_NEAR(model(1), 0, precision);
 }
 
-static openMVG::Vec4
+static Robust::Vec4
 makeSimilarity(double rotationDegrees,
                double scale,
                double tx,
                double ty)
 {
-    openMVG::Vec4 r;
+    Robust::Vec4 r;
     double rotRadi = Transform::toRadians(rotationDegrees);
     double sinAlpha = std::sin(rotRadi);
     double cosAlpha = std::cos(rotRadi);
@@ -228,32 +255,32 @@ makeSimilarity(double rotationDegrees,
 }
 
 static void
-similarityApply(const openMVG::Vec4& S,
-                const openMVG::Vec2& X1,
-                openMVG::Vec2* X2)
+similarityApply(const Robust::Vec4& S,
+                const Robust::Vec2& X1,
+                Robust::Vec2* X2)
 {
-    openMVG::Mat2 m;
+    Robust::Mat2 m;
 
     m(0, 0) = S(3); m(0, 1) = -S(2);
     m(1, 0) = S(2); m(1, 1) = S(3);
-    openMVG::Vec2 t;
+    Robust::Vec2 t;
     t(0) = S(0);
     t(1) = S(1);
     *X2 = (m * X1) + t;
 }
 
 static Point
-similarityApply(const openMVG::Vec4& S,
+similarityApply(const Robust::Vec4& S,
                 const Point& x1)
 {
-    openMVG::Vec2 p1;
+    Robust::Vec2 p1;
 
     p1(0) = x1.x;
     p1(1) = x1.y;
 
-    openMVG::Vec2 p2;
+    Robust::Vec2 p2;
     similarityApply(S, p1, &p2);
-    openMVG::Mat2 m;
+    Robust::Mat2 m;
     Point ret;
     ret.x = p2(0);
     ret.y = p2(1);
@@ -266,37 +293,37 @@ computeSimilarity(int w1,
                   int h1,
                   int w2,
                   int h2,
-                  const openMVG::Vec4& S,
+                  const Robust::Vec4& S,
                   const std::vector<Point>& x1,
                   std::vector<Point>* x2,
-                  openMVG::Vec4* model,
+                  Robust::Vec4* model,
                   InliersVec* inliers)
 {
     x2->resize( x1.size() );
     for (std::size_t i = 0; i < x1.size(); ++i) {
         (*x2)[i] = similarityApply(S, x1[i]);
         {
-            openMVG::Vec2 x2_tmp;
+            Robust::Vec2 x2_tmp;
             x2_tmp(0) = (*x2)[i].x;
             x2_tmp(1) = (*x2)[i].y;
 
 
             // Check that the similarity applies correctly
-            openMVG::Vec2 t;
+            Robust::Vec2 t;
             t(0) = S(0);
             t(1) = S(1);
-            openMVG::Vec2 cRot;
+            Robust::Vec2 cRot;
             double ccosalpha = S(3);
             double csinalpha = S(2);
             cRot(0) = ccosalpha * x1[i].x - csinalpha * x1[i].y;
             cRot(1) = csinalpha * x1[i].x + ccosalpha * x1[i].y;
-            openMVG::Vec2 x2err = x2_tmp - t - cRot;
+            Robust::Vec2 x2err = x2_tmp - t - cRot;
             EXPECT_NEAR(x2err(0), 0., 5e-8);
             EXPECT_NEAR(x2err(1), 0., 5e-8);
         }
     }
 
-    runProsacForModel<openMVG::robust::Similarity2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers);
+    runProsacForModel<Robust::Similarity2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers);
 }
 
 static void
@@ -309,9 +336,9 @@ testSimilarity(const std::vector<Point>& x1)
     const Point iTranslation = {50, 100};
     const double iScale = 1.2;
     const double iRotation = 45.;
-    const openMVG::Vec4 S = makeSimilarity(iRotation, iScale, iTranslation.x, iTranslation.y);
+    const Robust::Vec4 S = makeSimilarity(iRotation, iScale, iTranslation.x, iTranslation.y);
     std::vector<Point> x2;
-    openMVG::Vec4 foundSimilarity;
+    Robust::Vec4 foundSimilarity;
     InliersVec inliers;
 
     try {
@@ -326,14 +353,14 @@ testSimilarity(const std::vector<Point>& x1)
     int originalInliers = std::accumulate(inliers.begin(), inliers.end(), 0);
     EXPECT_EQ( originalInliers, (int)x1.size() );
 
-    openMVG::Mat M1, M2;
+    Robust::Mat M1, M2;
     makeMatFromVectorOfPoints(x1, M1);
     makeMatFromVectorOfPoints(x2, M2);
 
     // We don't normalize when using minimal points
-    double sigma = x1.size() == openMVG::robust::Similarity2DSolver::MinimumSamples() ? 1. : 1. / (double)(w1 * h1);
+    double sigma = x1.size() == Robust::Similarity2DSolver::MinimumSamples() ? 1. : 1. / (double)(w1 * h1);
     std::vector<bool> isInlier( x1.size() );
-    int nbInliers = Score<openMVG::robust::Similarity2DSolver>(foundSimilarity, M1, M2, sigma, &isInlier);
+    int nbInliers = Score<Robust::Similarity2DSolver>(foundSimilarity, M1, M2, sigma, &isInlier);
     EXPECT_TRUE(originalInliers == nbInliers);
     for (std::size_t i = 0; i < isInlier.size(); ++i) {
         EXPECT_TRUE(isInlier[i]);
@@ -360,6 +387,19 @@ TEST(ModelSearch, SimilarityNPoints)
     padd(x1, 23, 32);
     padd(x1, 44, 75);
     testSimilarity(x1);
+
+    // the tracker's searches, on the same outlier-free points
+    const Robust::Vec4 S = makeSimilarity(45., 1.2, 50, 100);
+    std::vector<Point> x2;
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+        x2.push_back( similarityApply(S, x1[i]) );
+    }
+    Robust::Vec4 mEstimatorModel, lsModel;
+    runUserDataSearchesForModel<Robust::Similarity2DSolver>(x1, x2, 500, 500, 600, 600, &mEstimatorModel, &lsModel);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(mEstimatorModel(i), S(i), 1e-6);
+        EXPECT_NEAR(lsModel(i), S(i), 1e-6);
+    }
 }
 
 typedef std::mt19937 RandomNumberGenerator;
@@ -371,23 +411,23 @@ computeHomography(RandomNumberGenerator& rng,
                   int h1,
                   int w2,
                   int h2,
-                  const openMVG::Mat3& H,
+                  const Robust::Mat3& H,
                   const double outliersProp,
                   std::vector<Point>& x1,
                   std::vector<Point>* x2,
                   int* nbOutliers,
-                  openMVG::Mat3* model,
+                  Robust::Mat3* model,
                   InliersVec* inliers)
 {
     x2->resize( x1.size() );
 
     // Compute the x2 points from the ground truth homography using homogeneous coords.
     for (std::size_t i = 0; i < x1.size(); ++i) {
-        openMVG::Vec3 v;
+        Robust::Vec3 v;
         v(0) = x1[i].x;
         v(1) = x1[i].y;
         v(2) = 1.;
-        openMVG::Vec3 u = H * v;
+        Robust::Vec3 u = H * v;
         (*x2)[i].x = u(0);
         (*x2)[i].y = u(1);
     }
@@ -411,7 +451,7 @@ computeHomography(RandomNumberGenerator& rng,
         }
     }
 
-    runProsacForModel<openMVG::robust::Homography2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers);
+    runProsacForModel<Robust::Homography2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers);
 }
 
 static void
@@ -421,7 +461,7 @@ testHomography(RandomNumberGenerator& rng, std::vector<Point>& x1)
     const int h1 = 500;
     const int w2 = 600;
     const int h2 = 600;
-    openMVG::Mat3 H;
+    Robust::Mat3 H;
 
     H << 1, 0, -4,
         0, 1,  5,
@@ -430,7 +470,7 @@ testHomography(RandomNumberGenerator& rng, std::vector<Point>& x1)
     const double outliersProp = x1.size() == 4 ? 0. : 0.2;
     int nbOutliers;
     std::vector<Point> x2;
-    openMVG::Mat3 foundModel;
+    Robust::Mat3 foundModel;
     InliersVec inliers;
     try {
         computeHomography(rng, w1, h1, w2, h2, H, outliersProp, x1, &x2, &nbOutliers, &foundModel, &inliers);
@@ -476,5 +516,26 @@ TEST(ModelSearch, HomographyNPoints)
         x1[i].x = rng() % 500 + 1;
         x1[i].y = rng() % 500 + 1;
     }
+
+    // the tracker's searches, on the outlier-free points (testHomography() adds outliers to x1)
+    Robust::Mat3 H;
+    H << 1, 0, -4,
+        0, 1,  5,
+        0, 0,  1;
+    std::vector<Point> x2( x1.size() );
+    for (std::size_t i = 0; i < x1.size(); ++i) {
+        Robust::Vec3 u = H * Robust::Vec3(x1[i].x, x1[i].y, 1.);
+        x2[i].x = u(0) / u(2);
+        x2[i].y = u(1) / u(2);
+    }
+    Robust::Mat3 mEstimatorModel, lsModel;
+    runUserDataSearchesForModel<Robust::Homography2DSolver>(x1, x2, 500, 500, 600, 600, &mEstimatorModel, &lsModel);
+    for (int i = 0; i < H.rows(); ++i) {
+        for (int j = 0; j < H.cols(); ++j) {
+            EXPECT_NEAR(H(i, j), mEstimatorModel(i, j), 1e-5);
+            EXPECT_NEAR(H(i, j), lsModel(i, j), 1e-5);
+        }
+    }
+
     testHomography(rng, x1);
 }

@@ -7,8 +7,8 @@ use.
 
 Why Natron needs it: the operands are enumerators of two different Eigen
 enumerations; adding them is deprecated in C++20 (a warning) and ill-formed in
-C++26, and Natron builds as C++20 with Qt 6. openMVG (libs/openMVG) defines
-its own SUM_OR_DYNAMIC, and both headers can end up in one translation unit.
+C++26, and Natron builds as C++20 with Qt 6. The libmv-specific name, #undef-ed
+after use, keeps the macro from clashing with another SUM_OR_DYNAMIC.
 
 Upstream: no equivalent (upstream still adds the enumerators).
 
@@ -29,8 +29,8 @@ index aac1ee6..80296b9 100644
 -    (x == Eigen::Dynamic || y == Eigen::Dynamic) ? Eigen::Dynamic : (x + y)
 +// The operands are Eigen enumerators, and adding two different enumeration
 +// types is deprecated in C++20 and ill-formed in C++26, so widen them first.
-+// openMVG/numeric/numeric.h defines its own SUM_OR_DYNAMIC, and both headers
-+// can be included together, so use a libmv-specific name and #undef it below.
++// SUM_OR_DYNAMIC is a generic name: give the macro a libmv-specific one, and
++// #undef it below, so that it stays local to these two templates.
 +#  define LIBMV_SUM_OR_DYNAMIC(x, y)                                           \
 +    (x == Eigen::Dynamic || y == Eigen::Dynamic) ? Eigen::Dynamic              \
 +                                                 : (int(x) + int(y))
