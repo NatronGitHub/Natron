@@ -28,33 +28,42 @@
 // constant named ERROR: hide the macro while miniglog is read. After it, ERROR
 // is 0 again, so LOG(ERROR) would mean LOG(INFO) with miniglog (and wouldn't
 // compile with glog): libmv code read after windows.h must not use LOG(ERROR).
-#pragma push_macro("ERROR")
-#undef ERROR
-#include <glog/logging.h>
-#pragma pop_macro("ERROR")
+#  pragma push_macro("ERROR")
+#  undef ERROR
+#  include <glog/logging.h>
+#  pragma pop_macro("ERROR")
 #else
-#include <glog/logging.h>
+#  include <glog/logging.h>
 #endif
 
+// Note on logging severity and verbosity level.
+//
+// Reserve LOG(INFO) for messages which are always to be put to log and don't
+// use the INFO severity for the debugging/troubleshooting type of messages.
+// Some reasoning behind:
+//
+//   - Library integration would want to disable "noisy" messages coming from
+//     algorithms.
+//
+//   - It is not possible to disable INFO severity entirely: there is enough
+//     of preparation being done for the message stream. What is even worse
+//     is that such stream preparation causes measurable time spent in spin
+//     lock, ruining multi-threading.
+
 #ifdef DEBUG
-//#define TRACE_LIB_MV 1
+// #define TRACE_LIB_MV 1
 #endif
 
 #ifdef TRACE_LIB_MV
-#define LIBMV_LOG(severity) DLOG(severity)
+#  define LIBMV_LOG(severity) DLOG(severity)
 #else
 // Compiled out: LOG_IF exists in glog and in Ceres' miniglog (which does not
 // have google::LogMessageVoidify).
-#define LIBMV_LOG(severity) LOG_IF(severity, false)
+#  define LIBMV_LOG(severity) LOG_IF(severity, false)
 #endif
 
 // miniglog defines its own LG.
 #undef LG
 #define LG LIBMV_LOG(INFO)
-
-// V0, V1 and V2 used to be defined here as aliases for LG. Nothing in libmv or
-// in Natron ever used them, and Qt6 names a template parameter V2 in
-// qnumeric.h, so any translation unit including this header before QtCore
-// failed to compile.
 
 #endif  // LIBMV_LOGGING_LOGGING_H

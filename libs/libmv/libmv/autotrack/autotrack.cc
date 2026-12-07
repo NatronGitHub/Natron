@@ -21,9 +21,9 @@
 // Author: mierle@gmail.com (Keir Mierle)
 
 #include "libmv/autotrack/autotrack.h"
-#include "libmv/autotrack/quad.h"
 #include "libmv/autotrack/frame_accessor.h"
 #include "libmv/autotrack/predict_tracks.h"
+#include "libmv/autotrack/quad.h"
 #include "libmv/base/scoped_ptr.h"
 #include "libmv/logging/logging.h"
 #include "libmv/numeric/numeric.h"
@@ -35,34 +35,30 @@ namespace {
 class DisableChannelsTransform : public FrameAccessor::Transform {
  public:
   DisableChannelsTransform(int disabled_channels)
-      : disabled_channels_(disabled_channels) {  }
+      : disabled_channels_(disabled_channels) {}
 
-  int64_t key() const {
-    return disabled_channels_;
-  }
+  int64_t key() const { return disabled_channels_; }
 
   void run(const FloatImage& input, FloatImage* output) const {
-    bool disable_red   = (disabled_channels_ & Marker::CHANNEL_R) != 0,
+    bool disable_red = (disabled_channels_ & Marker::CHANNEL_R) != 0,
          disable_green = (disabled_channels_ & Marker::CHANNEL_G) != 0,
-         disable_blue  = (disabled_channels_ & Marker::CHANNEL_B) != 0;
+         disable_blue = (disabled_channels_ & Marker::CHANNEL_B) != 0;
 
-    LG << "Disabling channels: "
-       << (disable_red   ? "R " : "")
-       << (disable_green ? "G " : "")
-       << (disable_blue  ? "B" : "");
+    LG << "Disabling channels: " << (disable_red ? "R " : "")
+       << (disable_green ? "G " : "") << (disable_blue ? "B" : "");
 
     // It's important to rescale the resultappropriately so that e.g. if only
     // blue is selected, it's not zeroed out.
-    float scale = (disable_red   ? 0.0f : 0.2126f) +
+    float scale = (disable_red ? 0.0f : 0.2126f) +
                   (disable_green ? 0.0f : 0.7152f) +
-                  (disable_blue  ? 0.0f : 0.0722f);
+                  (disable_blue ? 0.0f : 0.0722f);
 
     output->Resize(input.Height(), input.Width(), 1);
     for (int y = 0; y < input.Height(); y++) {
       for (int x = 0; x < input.Width(); x++) {
-        float r = disable_red   ? 0.0f : input(y, x, 0);
+        float r = disable_red ? 0.0f : input(y, x, 0);
         float g = disable_green ? 0.0f : input(y, x, 1);
-        float b = disable_blue  ? 0.0f : input(y, x, 2);
+        float b = disable_blue ? 0.0f : input(y, x, 2);
         (*output)(y, x, 0) = (0.2126f * r + 0.7152f * g + 0.0722f * b) / scale;
       }
     }
@@ -73,7 +69,7 @@ class DisableChannelsTransform : public FrameAccessor::Transform {
   int disabled_channels_;
 };
 
-template<typename QuadT, typename ArrayT>
+template <typename QuadT, typename ArrayT>
 void QuadToArrays(const QuadT& quad, ArrayT* x, ArrayT* y) {
   for (int i = 0; i < 4; ++i) {
     x[i] = quad.coordinates(i, 0);
@@ -115,11 +111,20 @@ FrameAccessor::Key GetMaskForMarker(const Marker& marker,
                                     FrameAccessor* frame_accessor,
                                     FloatImage* mask) {
   Region region = marker.search_region.Rounded();
-  return frame_accessor->GetMaskForTrack(marker.clip,
-                                         marker.frame,
-                                         marker.track,
-                                         &region,
-                                         mask);
+  return frame_accessor->GetMaskForTrack(
+      marker.clip, marker.frame, marker.track, &region, mask);
+}
+
+PredictDirection getPredictDirection(const TrackRegionOptions* track_options) {
+  switch (track_options->direction) {
+    case TrackRegionOptions::FORWARD: return PredictDirection::FORWARD;
+    case TrackRegionOptions::BACKWARD: return PredictDirection::BACKWARD;
+  }
+
+  LOG(FATAL) << "Unhandled tracking direction " << track_options->direction
+             << ", should never happen.";
+
+  return PredictDirection::AUTO;
 }
 
 }  // namespace
@@ -128,16 +133,22 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
                             TrackRegionResult* result,
                             KalmanFilterState* predictionState,
                             const TrackRegionOptions* track_options) {
-    
   // Try to predict the location of the second marker.
-    bool predicted_position;
-    if (predictionState) {
-        predicted_position = predictionState->PredictForward(tracked_marker->frame, tracked_marker);
-    } else {
-        predicted_position = PredictMarkerPosition(tracks_, tracked_marker);
-    }
+  bool predicted_position;
+  if (predictionState) {
+    predicted_position =
+        predictionState->PredictForward(tracked_marker->frame, tracked_marker);
+  } else {
+    // track_options may be NULL (the default argument): predict from the
+    // markers on both sides then, as before the direction option.
+    const PredictDirection predict_direction =
+        track_options ? getPredictDirection(track_options)
+                      : PredictDirection::AUTO;
+    predicted_position =
+        PredictMarkerPosition(tracks_, predict_direction, tracked_marker);
+  }
   if (predicted_position) {
-    LG << "Succesfully predicted!";
+    LG << "Successfully predicted!";
   } else {
     LG << "Prediction failed; trying to track anyway.";
   }
@@ -158,30 +169,27 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
   // TODO(keir): Technically this could take a smaller slice from the source
   // image instead of taking one the size of the search window.
   FloatImage* reference_image;
-  FrameAccessor::Key reference_key = GetImageForMarker(reference_marker,
-                                                       frame_accessor_,
-                                                       &reference_image);
+  FrameAccessor::Key reference_key =
+      GetImageForMarker(reference_marker, frame_accessor_, &reference_image);
   if (!reference_key) {
     LG << "Couldn't get frame for reference marker: " << reference_marker;
     return false;
   }
 
   FloatImage reference_mask;
-  FrameAccessor::Key reference_mask_key = GetMaskForMarker(reference_marker,
-                                                           frame_accessor_,
-                                                           &reference_mask);
+  FrameAccessor::Key reference_mask_key =
+      GetMaskForMarker(reference_marker, frame_accessor_, &reference_mask);
 
   FloatImage* tracked_image;
-  FrameAccessor::Key tracked_key = GetImageForMarker(*tracked_marker,
-                                                     frame_accessor_,
-                                                     &tracked_image);
+  FrameAccessor::Key tracked_key =
+      GetImageForMarker(*tracked_marker, frame_accessor_, &tracked_image);
   if (!tracked_key) {
     frame_accessor_->ReleaseImage(reference_key);
     LG << "Couldn't get frame for tracked marker: " << tracked_marker;
     return false;
   }
 
-  // Store original position befoer tracking, so we can claculate offset later.
+  // Store original position before tracking, so we can calculate offset later.
   Vec2f original_center = tracked_marker->center;
 
   // Do the tracking!
@@ -197,9 +205,11 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
   local_track_region_options.attempt_refine_before_brute = predicted_position;
   TrackRegion(*reference_image,
               *tracked_image,
-              x1, y1,
+              x1,
+              y1,
               local_track_region_options,
-              x2, y2,
+              x2,
+              y2,
               result);
 
   // Copy results over the tracked marker.
@@ -214,7 +224,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
   tracked_marker->search_region.Offset(delta);
   tracked_marker->source = Marker::TRACKED;
   tracked_marker->status = Marker::UNKNOWN;
-  tracked_marker->reference_clip  = reference_marker.clip;
+  tracked_marker->reference_clip = reference_marker.clip;
   tracked_marker->reference_frame = reference_marker.frame;
 
   // Release the images and masks from the accessor cache.
@@ -226,7 +236,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
   if (predictionState && result->is_usable()) {
     predictionState->Update(*tracked_marker);
   }
-    
+
   // TODO(keir): Possibly the return here should get removed since the results
   // are part of TrackResult. However, eventually the autotrack stuff will have
   // extra status (e.g. prediction fail, etc) that should get included.
@@ -241,7 +251,9 @@ void AutoTrack::SetMarkers(TrackMarkersMap* markers) {
   tracks_.SetMarkers(markers);
 }
 
-bool AutoTrack::GetMarker(int clip, int frame, int track,
+bool AutoTrack::GetMarker(int clip,
+                          int frame,
+                          int track,
                           Marker* markers) const {
   return tracks_.GetMarker(clip, frame, track, markers);
 }
@@ -253,7 +265,8 @@ void AutoTrack::DetectAndTrack(const DetectAndTrackOptions& options) {
     vector<Marker> previous_frame_markers;
     // Q: How to decide track #s when detecting?
     // Q: How to match markers from previous frame? set of prev frame tracks?
-    // Q: How to decide what markers should get tracked and which ones should not?
+    // Q: How to decide what markers should get tracked and which ones should
+    // not?
     for (int frame = 0; frame < num_frames; ++frame) {
       if (Cancelled()) {
         LG << "Got cancel message while detecting and tracking...";
@@ -282,20 +295,17 @@ void AutoTrack::DetectAndTrack(const DetectAndTrackOptions& options) {
       for (int i = 0; i < this_frame_markers.size(); ++i) {
         tracks_in_this_frame.push_back(this_frame_markers[i].track);
       }
-      std::sort(tracks_in_this_frame.begin(),
-                tracks_in_this_frame.end());
+      std::sort(tracks_in_this_frame.begin(), tracks_in_this_frame.end());
 
       // Find tracks in the previous frame that are not in this one.
       vector<Marker*> previous_frame_markers_to_track;
-      int num_skipped = 0;
       for (int i = 0; i < previous_frame_markers.size(); ++i) {
         if (std::binary_search(tracks_in_this_frame.begin(),
                                tracks_in_this_frame.end(),
                                previous_frame_markers[i].track)) {
-          num_skipped++;
-        } else {
-          previous_frame_markers_to_track.push_back(&previous_frame_markers[i]);
+          continue;
         }
+        previous_frame_markers_to_track.push_back(&previous_frame_markers[i]);
       }
 
       // Finally track the markers from the last frame into this one.

@@ -23,9 +23,9 @@
 #include "libmv/autotrack/tracks.h"
 
 #include <algorithm>
-#include <vector>
 #include <iterator>
 #include <set>
+#include <vector>
 
 #include "libmv/numeric/numeric.h"
 
@@ -35,7 +35,8 @@ Tracks::Tracks(const Tracks& other) {
   markers_ = other.markers_;
 }
 
-Tracks::Tracks(const TrackMarkersMap& markers) : markers_(markers) {}
+Tracks::Tracks(const TrackMarkersMap& markers) : markers_(markers) {
+}
 
 bool Tracks::GetMarker(int clip, int frame, int track, Marker* marker) const {
   TrackMarkersMap::const_iterator foundTrack = markers_.find(track);
@@ -60,8 +61,12 @@ void Tracks::GetMarkersForTrack(int track, vector<Marker>* markers) const {
   if (foundTrack == markers_.end()) {
     return;
   }
-  for (ClipMarkersMap::const_iterator it = foundTrack->second.begin(); it != foundTrack->second.end(); ++it) {
-    for (FrameMarkerMap::const_iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
+  for (ClipMarkersMap::const_iterator it = foundTrack->second.begin();
+       it != foundTrack->second.end();
+       ++it) {
+    for (FrameMarkerMap::const_iterator it2 = it->second.begin();
+         it2 != it->second.end();
+         ++it2) {
       markers->push_back(it2->second);
     }
   }
@@ -78,7 +83,9 @@ void Tracks::GetMarkersForTrackInClip(int clip,
   if (foundClip == foundTrack->second.end()) {
     return;
   }
-  for (FrameMarkerMap::const_iterator it2 = foundClip->second.begin(); it2 != foundClip->second.end(); ++it2) {
+  for (FrameMarkerMap::const_iterator it2 = foundClip->second.begin();
+       it2 != foundClip->second.end();
+       ++it2) {
     markers->push_back(it2->second);
   }
 }
@@ -86,7 +93,9 @@ void Tracks::GetMarkersForTrackInClip(int clip,
 void Tracks::GetMarkersInFrame(int clip,
                                int frame,
                                vector<Marker>* markers) const {
-  for (TrackMarkersMap::const_iterator it = markers_.begin(); it!=markers_.end(); ++it) {
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
     ClipMarkersMap::const_iterator foundClip = it->second.find(clip);
     if (foundClip == it->second.end()) {
       continue;
@@ -100,11 +109,9 @@ void Tracks::GetMarkersInFrame(int clip,
   }
 }
 
-struct MarkerIteratorCompareLess
-{
-  bool operator() (const FrameMarkerMap::const_iterator & lhs,
-                   const FrameMarkerMap::const_iterator & rhs) const
-  {
+struct MarkerIteratorCompareLess {
+  bool operator()(const FrameMarkerMap::const_iterator& lhs,
+                  const FrameMarkerMap::const_iterator& rhs) const {
     if (lhs->second.track < rhs->second.track) {
       return true;
     } else if (lhs->second.track > rhs->second.track) {
@@ -127,17 +134,22 @@ struct MarkerIteratorCompareLess
   }
 };
 
-typedef std::set<FrameMarkerMap::const_iterator, MarkerIteratorCompareLess> FrameMarkersIteratorSet;
+typedef std::set<FrameMarkerMap::const_iterator, MarkerIteratorCompareLess>
+    FrameMarkersIteratorSet;
 
-void Tracks::GetMarkersForTracksInBothImages(int clip1, int frame1,
-                                             int clip2, int frame2,
+void Tracks::GetMarkersForTracksInBothImages(int clip1,
+                                             int frame1,
+                                             int clip2,
+                                             int frame2,
                                              vector<Marker>* markers) const {
   FrameMarkersIteratorSet image1_tracks;
   FrameMarkersIteratorSet image2_tracks;
 
   // Collect the tracks in each of the two images.
 
-  for (TrackMarkersMap::const_iterator it = markers_.begin(); it!=markers_.end(); ++it) {
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
     ClipMarkersMap::const_iterator foundClip = it->second.find(clip1);
     if (foundClip == it->second.end()) {
       continue;
@@ -150,7 +162,9 @@ void Tracks::GetMarkersForTracksInBothImages(int clip1, int frame1,
     }
   }
 
-  for (TrackMarkersMap::const_iterator it = markers_.begin(); it!=markers_.end(); ++it) {
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
     ClipMarkersMap::const_iterator foundClip = it->second.find(clip2);
     if (foundClip == it->second.end()) {
       continue;
@@ -165,8 +179,11 @@ void Tracks::GetMarkersForTracksInBothImages(int clip1, int frame1,
 
   // Intersect the two sets to find the tracks of interest.
 
-  for (FrameMarkersIteratorSet::const_iterator it = image1_tracks.begin(); it != image1_tracks.end(); ++it) {
-    FrameMarkersIteratorSet::const_iterator foundInImage2Tracks = image2_tracks.find(*it);
+  for (FrameMarkersIteratorSet::const_iterator it = image1_tracks.begin();
+       it != image1_tracks.end();
+       ++it) {
+    FrameMarkersIteratorSet::const_iterator foundInImage2Tracks =
+        image2_tracks.find(*it);
     if (foundInImage2Tracks != image2_tracks.end()) {
       markers->push_back((*it)->second);
     }
@@ -209,10 +226,11 @@ void Tracks::RemoveMarkersForTrack(int track) {
   markers_.erase(foundTrack);
 }
 
-
 int Tracks::MaxClip() const {
   int max_clip = 0;
-  for (TrackMarkersMap::const_iterator it = markers_.begin(); it!=markers_.end(); ++it) {
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
     if (!it->second.empty()) {
       max_clip = std::max(it->second.rbegin()->first, max_clip);
     }
@@ -222,7 +240,9 @@ int Tracks::MaxClip() const {
 
 int Tracks::MaxFrame(int clip) const {
   int max_frame = 0;
-  for (TrackMarkersMap::const_iterator it = markers_.begin(); it!=markers_.end(); ++it) {
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
     ClipMarkersMap::const_iterator foundClip = it->second.find(clip);
     if (foundClip == it->second.end()) {
       continue;
@@ -244,7 +264,17 @@ int Tracks::MaxTrack() const {
 }
 
 int Tracks::NumMarkers() const {
-  return markers_.size();
+  int num_markers = 0;
+  for (TrackMarkersMap::const_iterator it = markers_.begin();
+       it != markers_.end();
+       ++it) {
+    for (ClipMarkersMap::const_iterator it2 = it->second.begin();
+         it2 != it->second.end();
+         ++it2) {
+      num_markers += static_cast<int>(it2->second.size());
+    }
+  }
+  return num_markers;
 }
 
 }  // namespace mv
