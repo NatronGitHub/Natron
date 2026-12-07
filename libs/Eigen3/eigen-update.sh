@@ -8,9 +8,9 @@
 
 set -e
 
-EIGEN_VERSION=3.4.1
+EIGEN_VERSION=5.0.1
 # the commit that the tag must point to (a moved tag fails the update)
-EIGEN_COMMIT=d71c30c47858effcbd39967097a2d99ee48db464
+EIGEN_COMMIT=bc3b39870ecb690a623a3f49149a358b95c5781d
 EIGEN_REPO=https://gitlab.com/libeigen/eigen.git
 
 echo "*** Eigen update utility"

@@ -911,7 +911,8 @@ struct Homography2DSolver {
     J << j1, j2, j3, 0,
         j4, j5, 0, j3;
 
-    *dX = J.jacobiSvd(Eigen::ComputeThinU | Eigen::ComputeThinV).solve(t);
+    Eigen::JacobiSVD<Mat> svd(J, Eigen::ComputeThinU | Eigen::ComputeThinV);
+    *dX = svd.solve(t);
 
   }
 

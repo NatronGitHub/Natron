@@ -13,3 +13,15 @@ To sync openMVG against upstream:
 
 openMVG/patches/05-ceres-2.patch ports the two translation averaging solvers to
 Ceres 2.x, which has no CX_SPARSE and no Solver::Options::num_linear_solver_threads.
+
+Eigen 5 deprecates jacobiSvd(unsigned), with a warning. The two calls that
+used it build their JacobiSVD with the options as a constructor argument
+instead, like the other SVD calls of openMVG, and compute the same
+decomposition. Eigen 3.4 and 5.0 compile that form without a warning, but
+Eigen 5.0.1 documents it as deprecated too, to be removed in its next major
+version (its replacement is the options as a template parameter, which Eigen
+3.4 doesn't have): openMVG/patches/06-eigen5-jacobisvd.patch
+(AbsoluteOrientation in multiview/solver_resection_kernel.cpp) and, in
+openMVG/patches/04-prosac.patch, which adds the PROSAC estimator and its
+kernel adaptor, the homography refinement of
+robust_estimator_ProsacKernelAdaptator.hpp.
