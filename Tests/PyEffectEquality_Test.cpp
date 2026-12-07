@@ -35,6 +35,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h" // NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h" // PLUGINID_OFX_*
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/PyNode.h"
@@ -163,6 +164,11 @@ TEST(PyEffect, DestroyedNode)
 // == still works.
 TEST(PyEffect, DestroyedNodeRaises)
 {
+    // RotoPaint needs openfx-misc's Roto and Merge; the Tracker creates internal Transform and CornerPin nodes
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE, PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_CORNERPIN },
+                                     "openfx-misc") ) {
+        return;
+    }
     AppInstancePtr app = appPTR->getTopLevelInstance();
     ASSERT_TRUE( bool(app) );
     const std::string app_ = app->getAppIDString();
