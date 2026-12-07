@@ -1,18 +1,19 @@
 # Maintainer: Alexey Pavlov <alexpux@gmail.com>
 
 _realname=LibRaw
-pkgbase=mingw-w64-natron_libraw-gpl2
-pkgname="${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2"
-provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2")
-replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2")
-conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2" "${MINGW_PACKAGE_PREFIX}-${_realname}-gpl2")
+pkgbase=mingw-w64-natron_libraw-gpl3
+pkgname="${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl3"
+provides=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3")
+# natron_libraw-gpl2 (pkgrel 2 and older) was the same LibRaw with the GPL2 pack only
+replaces=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2")
+conflicts=("${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-${_realname}-gpl3" "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl2")
 pkgver=0.22.3
-pkgrel=2
+pkgrel=3
 pkgdesc="Library for reading RAW files obtained from digital photo cameras (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
 url="https://www.libraw.org/"
-license=("GPL2")   # LGPL + CDDL, but GPL-2+ with the GPL2 demosaic pack
+license=("GPL3")   # LGPL + CDDL, but GPL-3+ with the GPL2 and GPL3 demosaic packs
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkg-config"
              "${MINGW_PACKAGE_PREFIX}-autotools")
@@ -23,14 +24,17 @@ depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
          "${MINGW_PACKAGE_PREFIX}-jasper")
 options=('staticlibs' 'strip')
 # LibRaw 0.19+ dropped the GPL demosaic packs: patch-libraw-0.22.3-gpl-demosaic-packs.diff restores them
-# (from https://github.com/devernay/LibRaw/commit/56970694). Only the GPL2 pack is built: the GPL3 (AMaZE) pack is left out for now.
+# (from https://github.com/devernay/LibRaw/commit/56970694). Both are built: GPL2 (AHD-Mod, AFD, VCD, Mixed,
+# LMMSE) and GPL3 (AMaZE), so this LibRaw is GPL 3.0 or later.
 # The old LibRaw_force-openmp/obsolete-macros/wsock32 patches are no longer needed with 0.22.3.
 source=("https://www.libraw.org/data/${_realname}-${pkgver}.tar.gz"
         "https://www.libraw.org/data/${_realname}-demosaic-pack-GPL2-0.18.8.tar.gz"
+        "https://www.libraw.org/data/${_realname}-demosaic-pack-GPL3-0.18.8.tar.gz"
         "patch-libraw-0.22.3-gpl-demosaic-packs.diff"
 	)
 sha256sums=('789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4'
             '0b24bcf7bbb5d13fde58bb071f94dc9354be09bc44b2bba0698493065e99f8da'
+            'ffd6916cd66c8101e4e6b589799f256c897748d2fd2486aa34c3705146dbc701'
             '5ef23708e76501d3d63bc47cd6cc25029dc9635204c242c704ff87912c541822'
 	    )
 
@@ -51,20 +55,21 @@ build() {
     LDFLAGS+=" -lomp"
   fi
   ../${_realname}-${pkgver}/configure \
-      --prefix=${MINGW_PREFIX}/libraw-gpl2 \
+      --prefix=${MINGW_PREFIX}/libraw-gpl3 \
       --build=${MINGW_CHOST} \
       --host=${MINGW_CHOST} \
       --enable-lcms \
-      --enable-demosaic-pack-gpl2="${srcdir}/${_realname}-demosaic-pack-GPL2-0.18.8"
+      --enable-demosaic-pack-gpl2="${srcdir}/${_realname}-demosaic-pack-GPL2-0.18.8" \
+      --enable-demosaic-pack-gpl3="${srcdir}/${_realname}-demosaic-pack-GPL3-0.18.8"
 
   make -j${MKJOBS}
 }
 
 check() {
   cd "${srcdir}/build-${MINGW_CHOST}"
-  # tests/demosaic_test must report "GPL2: yes, GPL3: no"
+  # tests/demosaic_test must report "GPL2: yes, GPL3: yes"
   make check
-  grep -q "GPL2: yes, GPL3: no" tests/demosaic_test.log || { cat tests/demosaic_test.log; return 1; }
+  grep -q "GPL2: yes, GPL3: yes" tests/demosaic_test.log || { cat tests/demosaic_test.log; return 1; }
 }
 
 package() {

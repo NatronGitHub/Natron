@@ -312,7 +312,7 @@ sudo port -v -N install libjpeg-turbo libpng tiff expat libmng boost
 sudo port -v -N install cairo -x11
 sudo port -v -N install x264 x265
 sudo port -v -N install libvpx +highbitdepth
-sudo port -v -N install libraw +gpl2
+sudo port -v -N install libraw +gpl2 +gpl3
 
 # OpenEXR 3 replaces ilmbase (ignore "not installed" errors)
 sudo port -v -N uninstall ilmbase opencv4 field3d
@@ -453,7 +453,7 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
 
    | port | pinned version | reason |
    |---|---|---|
-   | `graphics/libraw` | 0.22.3 (upstream: 0.22.2) + patch | the GPL demosaic packs (`+gpl2`) are restored by a Natron patch |
+   | `graphics/libraw` | 0.22.3 (upstream: 0.22.2) + patch | the GPL demosaic packs (`+gpl2 +gpl3`) are restored by a Natron patch |
    | `graphics/opencolorio` | 2.6.0 (upstream: 2.5.1) | VFX Reference Platform CY2027; keep it until upstream reaches 2.6, and rev-bump `openimageio` when the OCIO minor version changes |
    | `print/freetype` | 2.15.0_2 (upstream: 2.15.0_0) + patch | no HVF (`/usr/lib/libhvf.dylib`, macOS 15.4+) when `macosx_deployment_target` is older than 15.4: built with a macOS 15.4+ SDK, FreeType's `-lhvf` made `Arena.ofx` fail to load on macOS 14; and a backport of FreeType's unreleased fix 05f343a: 2.15.0 resets reflected transforms rotated within about 1.8° of 45°, 135°, 225° or 315° to the identity, so such text in openfx-arena's Text comes out unrotated; unpin when MacPorts ships a FreeType release that contains 05f343a (2.15.1 or later). Check that upstream has 05f343a before unpinning: `check.sh` only compares version and revision, so a rev-bump alone isn't enough. `sudo port -v upgrade outdated` picks up the revision bump |
 
@@ -479,10 +479,16 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
 
    ```Shell
    sudo port uninstall inactive
-   sudo port -f uninstall libraw && sudo port -v -N install libraw +gpl2
+   sudo port -f uninstall libraw && sudo port -v -N install libraw +gpl2 +gpl3
    ```
 
    If `port installed ffmpeg` shows `+vmaf`, reinstall it the same way with `+gpl2 +highbitdepth +natronmini`.
+
+   `upgrade` keeps the installed variants. If `port installed libraw` doesn't show `+gpl2+gpl3` (an install made before the GPL builds included LibRaw's AMaZE demosaic pack), install that variant: it replaces the active one.
+
+   ```Shell
+   sudo port -v -N install libraw +gpl2 +gpl3
+   ```
 
 7. **Re-apply the install fixups.** An upgrade of the ports concerned can undo them. Re-run the `ln`, `sed`, `port select` and `pip` commands of install sections 7 (the `minizip-ng` link and `sed`, the `libzip.pc` `sed`) and 8 (`port select` for `python`, `python3` and `sphinx`, `pip-3.11 install qtpy==1.11.2`, and the `shiboken2` and `/opt/local/Library/lib` links). They are safe to run again. In tart, the `fixups` step of `tools/tart/provision.sh` re-applies the links, `sed`s and `port select`s after every update (`qtpy` is installed by its `python_qt` step).
 
@@ -597,7 +603,7 @@ A new major version of macOS (e.g. 15 to 26) needs a new MacPorts and a reinstal
    xargs sudo port setrequested < ~/requested.txt
    ```
 
-   (A file downloaded with a web browser instead of `curl` also needs `xattr -d com.apple.quarantine restore_ports.tcl`.) If a port fails, reinstall it by hand with the commands and variants of install sections 4 to 9, which are the reference for Natron's variants (`ImageMagick +natron`, `ImageMagick7 +natron`, `ffmpeg +natronmini`, `libraw +gpl2`, ...).
+   (A file downloaded with a web browser instead of `curl` also needs `xattr -d com.apple.quarantine restore_ports.tcl`.) If a port fails, reinstall it by hand with the commands and variants of install sections 4 to 9, which are the reference for Natron's variants (`ImageMagick +natron`, `ImageMagick7 +natron`, `ffmpeg +natronmini`, `libraw +gpl2 +gpl3`, ...).
 
 9. **Re-apply the install fixups** (step 7 of "Keeping MacPorts up to date"): `restore_ports.tcl` doesn't restore `port select` choices, `pip` packages or hand-made links.
 

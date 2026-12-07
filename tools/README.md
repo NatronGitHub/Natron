@@ -48,7 +48,7 @@ This directory contains various tools to help building and maintaining Natron.
 
 - **license**
 
-  This directory contains license files for Natron and all its dependencies (including the plugins dependencies). Natron and its plug-ins are licensed under the GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the LGPL 3.0 and the Apache 2.0 licence, and in the Linux packages the GPL 3.0, so they are distributed under the GPL 3.0 as a whole (for example libheif, OpenSSL 3, and GNU Readline on Linux); every bundled GPL component must allow the GPL 3.0 (GPL 2.0 or later, or GPL 3.0). Natron could be distributed with another licence (LGPL or commercial), if the code owners allow it: the COMMERCIAL builds leave out the GPL components (they use the LGPL versions of FFmpeg and LibRaw, and no poppler).
+  This directory contains license files for Natron and all its dependencies (including the plugins dependencies). Natron and its plug-ins are licensed under the GPL 2.0 or later. The binary packages distributed by the Natron developers also contain components under the GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed under the GPL 3.0 as a whole (for example LibRaw's AMaZE demosaic pack, libheif, OpenSSL 3, and GNU Readline on Linux); every bundled GPL component must allow the GPL 3.0 (GPL 2.0 or later, or GPL 3.0). Natron could be distributed with another licence (LGPL or commercial), if the code owners allow it: the COMMERCIAL builds leave out the GPL components (they use the LGPL versions of FFmpeg and LibRaw, and no poppler).
   
   These files are included by `Gui/GuiResources.qrc` in the Natron sources, and are available through the About window in Natron.
   

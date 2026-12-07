@@ -455,7 +455,7 @@ if [ "$PKGOS" = "Windows" ]; then
             (>&2 echo "Info: Setting FFMPEG_PATH=$SDK_HOME/ffmpeg-gpl2")
             FFMPEG_PATH="$SDK_HOME/ffmpeg-gpl2"
         fi
-        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"        
+        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
         LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
@@ -471,7 +471,7 @@ elif [ "$PKGOS" = "Linux" ]; then
             (>&2 echo "Info: Setting FFMPEG_PATH=$SDK_HOME/ffmpeg-gpl2")
             FFMPEG_PATH="$SDK_HOME/ffmpeg-gpl2"
         fi
-        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"
+        LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
         LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
@@ -485,8 +485,8 @@ elif [ "$PKGOS" = "OSX" ]; then
         elif [ -d "$CUSTOM_BUILDS_PATH/ffmpeg-gpl2" ]; then
             FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-gpl2"
         fi
-        if [ -d "$CUSTOM_BUILDS_PATH/libraw-gpl2" ]; then
-            LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl2"
+        if [ -d "$CUSTOM_BUILDS_PATH/libraw-gpl3" ]; then
+            LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
         fi
     elif [ -z "${NATRON_LICENSE+x}" ] || [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
         # the MacPorts overlay's subports ffmpeg-lgpl, libraw-lgpl and libheif-lgpl

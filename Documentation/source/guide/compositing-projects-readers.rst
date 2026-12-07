@@ -453,9 +453,9 @@ scripts) do not have them:
   H.264 and H.265 videos does not depend on the license.
 - **ReadOIIO**, camera raw files: the demosaicing algorithms AHD-Mod, AFD, VCD,
   Mixed and LMMSE come from the GPL2 demosaic pack of LibRaw, and AMaZE from
-  the GPL3 pack. The Natron build scripts only enable the GPL2 pack, so AMaZE
-  is usually not available either. When an algorithm is not available, the
-  **Demosaic** parameter falls back to AHD.
+  the GPL3 pack. The packages distributed by the Natron developers include both
+  packs. When an algorithm is not available, the **Demosaic** parameter falls
+  back to AHD.
 
 - **WriteOIIO**, HEIF files: the H.264 (AVC) encoder of libheif is x264, and
   its usual H.265/HEVC encoder is x265, both under the GPL. Builds made under a

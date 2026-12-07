@@ -83,7 +83,7 @@ if [ -z "${FFMPEG_PATH:-}" ]; then
 fi
 if [ -z "${DLL_SEARCH_DIRS:-}" ]; then
     if [ "$NATRON_LICENSE" = "GPL" ]; then
-        DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$SDK_HOME/libraw-gpl2/bin:$SDK_HOME/bin"
+        DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$SDK_HOME/libraw-gpl3/bin:$SDK_HOME/bin"
     else
         DLL_SEARCH_DIRS="$FFMPEG_PATH/bin:$SDK_HOME/libraw-lgpl/bin:$SDK_HOME/libheif-lgpl/bin:$SDK_HOME/libtiff-lgpl/bin:$SDK_HOME/bin"
     fi

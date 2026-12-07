@@ -57,7 +57,7 @@
 ^libhwy                                                            ; Highway ; LICENSE-Apache-2.0.txt
 ^libbrotli                                                         ; Brotli ; LICENSE-Brotli.txt
 ^libgif                                                            ; GIFLIB ; LICENSE-GIFLIB.txt
-^libraw                                                            ; LibRaw ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
+^libraw                                                            ; LibRaw ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt LICENSE-GPL-3.0.txt
 ^libjasper                                                         ; JasPer ; LICENSE-JasPer.txt
 ^libheif                                                           ; libheif ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libde265                                                          ; libde265 ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt

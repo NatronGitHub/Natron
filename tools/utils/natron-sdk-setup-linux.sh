@@ -9,7 +9,7 @@ TOP_SOURCES="$( dirname "${NATRON}" )"
 SDK=/opt/Natron-sdk
 QTDIR="$SDK/qt5"
 FFMPEG="$SDK/ffmpeg-gpl2"
-LIBRAW="$SDK/libraw-gpl2"
+LIBRAW="$SDK/libraw-gpl3"
 OSMESA="$SDK/osmesa"
 # Natron's ImageMagick 7, for openfx-arena (MAGICK7_PREFIX in tools/jenkins/common.sh)
 MAGICK7="$SDK/magick7"

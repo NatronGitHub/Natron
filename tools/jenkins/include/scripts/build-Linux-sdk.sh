@@ -805,7 +805,7 @@ build googletest # (static, for Natron's Tests program only: nothing to bundle)
 
 if dobuild; then
     # make sure all libs are user-writable and executable
-    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl2 libraw-lgpl; do
+    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl3 libraw-lgpl; do
         if compgen -G "$SDK_HOME/$subdir/lib*/lib*.so*" > /dev/null; then
             chmod 755 "$SDK_HOME"/$subdir/lib*/lib*.so*
         fi
@@ -825,7 +825,7 @@ if dobuild; then
 
     echo
     echo "Check for broken libraries and binaries... (everything is OK if nothing is printed)"
-    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl2 libraw-lgpl qt5; do
+    for subdir in . ffmpeg-gpl2 ffmpeg-lgpl libraw-gpl3 libraw-lgpl qt5; do
         [ -d "$SDK_HOME/$subdir/lib" ] && LD_LIBRARY_PATH="$SDK_HOME/$subdir/lib:${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" find "$SDK_HOME/$subdir/lib" -name '*.so' -exec bash -c 'ldd {} 2>&1 | fgrep "not found" &>/dev/null' \; -print
         [ -d "$SDK_HOME/$subdir/bin" ] && LD_LIBRARY_PATH="$SDK_HOME/$subdir/lib:${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" find "$SDK_HOME/$subdir/bin" -maxdepth 1 -exec bash -c 'ldd {} 2>&1 | fgrep "not found" &>/dev/null' \; -print
     done
@@ -849,7 +849,7 @@ COPY --from=intermediate $SDK_HOME $SDK_HOME
 ARG SDK=$SDK_HOME
 ARG QTDIR=\$SDK/${SDK_DEFAULT_QT}
 ARG FFMPEG=\$SDK/ffmpeg-gpl2
-ARG LIBRAW=\$SDK/libraw-gpl2
+ARG LIBRAW=\$SDK/libraw-gpl3
 ARG OSMESA=\$SDK/osmesa
 $SDKPREP
 $DOCKER_ENV
