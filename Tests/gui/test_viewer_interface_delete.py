@@ -18,19 +18,19 @@ require_plugin("net.sf.openfx.RotoPlugin")
 
 def tool_buttons():
     """The tool buttons of all the viewer interfaces that exist, shown or not."""
-    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className().endswith("ViewerToolButton")]
+    return [w for w in all_widgets() if w.metaObject().className().endswith("ViewerToolButton")]
 
 
 def interface_rows():
     """The rows of parameters of all the viewer interfaces that exist, shown or not."""
-    return [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className().endswith("ColoredFrame")]
+    return [w for w in all_widgets() if w.metaObject().className().endswith("ColoredFrame")]
 
 
 def shown_interface_labels(nodes):
     """The labels of the nodes whose rows of parameters are shown in the viewers, sorted."""
     names = set(n.getLabel() for n in nodes)
     rows = [w for w in interface_rows() if not w.isHidden()]
-    labels = [w for w in QtWidgets.QApplication.allWidgets()
+    labels = [w for w in all_widgets()
               if w.metaObject().className().endswith("Label") and w.text() in names]
     return sorted(label.text() for label in labels for row in rows if row.isAncestorOf(label))
 

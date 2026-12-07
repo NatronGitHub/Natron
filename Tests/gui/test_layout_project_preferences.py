@@ -57,7 +57,7 @@ def load(path, what):
 def check_graph_near_origin(what):
     """The scene of the node graph stays near the origin: up to Natron 2.5, centering an empty graph moved its root,
     and the nodes created next, by about 2^31 (and the navigator then drew a huge image of the scene)."""
-    graphs = [w for w in QtWidgets.QApplication.allWidgets() if class_name(w) == "Natron::NodeGraph"]
+    graphs = [w for w in all_widgets() if class_name(w) == "Natron::NodeGraph"]
     check(len(graphs) == 1, "found %d node graphs" % len(graphs))
     r = graphs[0].sceneRect()
     check(max(abs(r.left()), abs(r.top()), abs(r.right()), abs(r.bottom())) < 1e8,

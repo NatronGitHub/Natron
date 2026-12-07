@@ -12,7 +12,7 @@ BACKDROP = "fr.inria.built-in.BackDrop"
 
 def graph_view():
     """The QGraphicsView of the project's node graph."""
-    views = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "nodeGraph"]
+    views = [w for w in all_widgets() if w.objectName() == "nodeGraph"]
     check(len(views) == 1, "node graphs named nodeGraph: %r" % views)
     view = views[0]
     if not isinstance(view, QtWidgets.QGraphicsView):

@@ -74,7 +74,7 @@ def gl_view(label):
     C++ object already deleted".
     """
     gl_class = GL_CLASSES[label]
-    gls = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == gl_class]
+    gls = [w for w in all_widgets() if w.metaObject().className() == gl_class]
     if label == VIEWER:
         gls = [w for w in gls if w.objectName() == VIEWER]
     check(len(gls) == 1, "found %d %s widgets" % (len(gls), gl_class))

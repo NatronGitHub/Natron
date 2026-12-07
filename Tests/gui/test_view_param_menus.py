@@ -14,7 +14,7 @@ require_plugin(VIEW_PARAMS)
 
 def find_comboboxes(param_name):
     """The menus of a parameter in the open settings panels, by their paramName property, left to right."""
-    boxes = [w for w in QtWidgets.QApplication.allWidgets()
+    boxes = [w for w in all_widgets()
              if w.property("paramName") == param_name
              and w.metaObject().className() == "Natron::ComboBox"]  # KnobComboBox has no Q_OBJECT
     return sorted(boxes, key=lambda w: w.mapToGlobal(QtCore.QPoint(0, 0)).x())

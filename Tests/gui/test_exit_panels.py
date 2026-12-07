@@ -14,7 +14,7 @@ viewer2 = app.createNode("fr.inria.built-in.Viewer")
 check(viewer2 is not None, "no second viewer")
 viewer2.connectInput(0, gen)
 wait_idle()
-viewerTabs = [w for w in QtWidgets.QApplication.allWidgets() if w.metaObject().className() == "Natron::ViewerTab"]
+viewerTabs = [w for w in all_widgets() if w.metaObject().className() == "Natron::ViewerTab"]
 check(len(viewerTabs) == 2, "%d viewer tabs" % len(viewerTabs))
 check(viewerTabs[0].parentWidget() is not None and viewerTabs[1].parentWidget() is not None, "a viewer tab has no parent")
 
@@ -35,13 +35,13 @@ dialog.addWidget(QtWidgets.QLabel("exit test"))
 
 # the settings panel of the Generator, floated
 open_settings_panel(gen)
-panels = [w for w in QtWidgets.QApplication.allWidgets()
+panels = [w for w in all_widgets()
           if w.metaObject().className() in ("Natron::NodeSettingsPanel", "Natron::DockablePanel") and w.isVisible()
           and w.objectName() == gen.getScriptName()]
 check(panels, "no visible settings panel for %s" % gen.getScriptName())
 check(QtCore.QMetaObject.invokeMethod(panels[0], "floatPanel"), "floatPanel() failed")
 wait_idle()
-floating = [w for w in QtWidgets.QApplication.topLevelWidgets()
+floating = [w for w in top_level_widgets()
             if w.metaObject().className() == "Natron::FloatingWidget" and w.isVisible()]
 check(len(floating) >= 2, "%d floating windows" % len(floating))
 print("%d floating windows, %d viewer tabs" % (len(floating), len(viewerTabs)))

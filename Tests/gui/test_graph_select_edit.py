@@ -84,7 +84,7 @@ check(a.getPosition() == pos_a and d.getPosition() == pos_d, "undo did not move 
 app.selectNode(d, True)
 NatronGuiTest.sendKey("NodeGraph", "N")
 wait_idle()
-dialogs = [w for w in QtWidgets.QApplication.topLevelWidgets()
+dialogs = [w for w in top_level_widgets()
            if w.metaObject().className() == "Natron::EditNodeNameDialog" and w.isVisible()]
 check(len(dialogs) == 1, "N did not open the rename dialog: %r" % dialogs)
 field = dialogs[0].findChild(QtWidgets.QLineEdit)

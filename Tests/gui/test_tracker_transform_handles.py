@@ -37,7 +37,7 @@ def show_page(label):
     parameters of the current page."""
     QtCore, QtGui, QtWidgets = qt_modules()
     panel = find_widget(name)
-    bars = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "DockablePanelTabWidget"
+    bars = [w for w in all_widgets() if w.objectName() == "DockablePanelTabWidget"
             and panel.isAncestorOf(w)]
     check(len(bars) == 1, "%d page tab bars in the Tracker's panel" % len(bars))
     bar = bars[0]

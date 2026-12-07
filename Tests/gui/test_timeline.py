@@ -58,7 +58,7 @@ check(wait_until(lambda: set((first + 16, first + 17, first + 18)) <= set(Natron
       "the rendered frames are not on the cached-frames line: %r" % NatronGuiTest.getTimelineCachedFrames())
 
 QtWidgets = qt_modules()[2]
-windows = [w for w in QtWidgets.QApplication.topLevelWidgets() if isinstance(w, QtWidgets.QMainWindow)]
+windows = [w for w in top_level_widgets() if isinstance(w, QtWidgets.QMainWindow)]
 check(windows, "no main window")
 menu_bar = windows[0].menuBar()
 

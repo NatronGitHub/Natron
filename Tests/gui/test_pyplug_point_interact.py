@@ -30,7 +30,7 @@ wait_idle()
 
 def show_user_pages():
     """Show the User page of the open settings panels: only the parameters of the current page have overlays."""
-    for tabs in QtWidgets.QApplication.allWidgets():
+    for tabs in all_widgets():
         if isinstance(tabs, QtWidgets.QTabWidget) and tabs.isVisible():
             for i in range(tabs.count()):
                 if tabs.tabText(i) == "User":
