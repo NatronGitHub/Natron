@@ -113,7 +113,8 @@ runProsacForModel(const std::vector<Point>& x1,
                   int w2,
                   int h2,
                   typename MODELTYPE::Model* foundModel,
-                  InliersVec* inliers)
+                  InliersVec* inliers,
+                  unsigned int prosacSeed = Robust::kProsacDefaultSeed)
 {
     typedef ProsacKernelAdaptor<MODELTYPE> KernelType;
 
@@ -127,7 +128,7 @@ runProsacForModel(const std::vector<Point>& x1,
         M2(1, i) = x2[i].y;
     }
     KernelType kernel(M1, w1, h1, M2, w2, h2);
-    ProsacReturnCodeEnum ret = prosac(kernel, foundModel, inliers);
+    ProsacReturnCodeEnum ret = prosac(kernel, foundModel, inliers, 0, prosacSeed);
     throwProsacError( ret, KernelType::MinimumSamples() );
 }
 
@@ -418,7 +419,8 @@ computeHomography(RandomNumberGenerator& rng,
                   std::vector<Point>* x2,
                   int* nbOutliers,
                   Robust::Mat3* model,
-                  InliersVec* inliers)
+                  InliersVec* inliers,
+                  unsigned int prosacSeed)
 {
     x2->resize( x1.size() );
 
@@ -452,11 +454,13 @@ computeHomography(RandomNumberGenerator& rng,
         }
     }
 
-    runProsacForModel<Robust::Homography2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers);
+    runProsacForModel<Robust::Homography2DSolver>(x1, *x2, w1, h1, w2, h2, model, inliers, prosacSeed);
 }
 
 static void
-testHomography(RandomNumberGenerator& rng, std::vector<Point>& x1)
+testHomography(RandomNumberGenerator& rng,
+               std::vector<Point>& x1,
+               unsigned int prosacSeed = Robust::kProsacDefaultSeed)
 {
     const int w1 = 500;
     const int h1 = 500;
@@ -474,7 +478,7 @@ testHomography(RandomNumberGenerator& rng, std::vector<Point>& x1)
     Robust::Mat3 foundModel;
     InliersVec inliers;
     try {
-        computeHomography(rng, w1, h1, w2, h2, H, outliersProp, x1, &x2, &nbOutliers, &foundModel, &inliers);
+        computeHomography(rng, w1, h1, w2, h2, H, outliersProp, x1, &x2, &nbOutliers, &foundModel, &inliers, prosacSeed);
     } catch (...) {
         ASSERT_TRUE(false);
     }
@@ -580,7 +584,8 @@ crossProductMatrix(const Robust::Vec3& t)
 // https://github.com/NatronGitHub/Natron/issues/2575 (the model was returned in normalized
 // coordinates, and its error was a squared distance). The two images have different, non-square
 // sizes, so that a width/height or first/second image mix-up in the normalization shows.
-TEST(ModelSearch, FundamentalNPoints)
+static void
+testFundamental(unsigned int prosacSeed)
 {
     const int w1 = 640;
     const int h1 = 480;
@@ -634,7 +639,7 @@ TEST(ModelSearch, FundamentalNPoints)
     Robust::Mat3 foundModel;
     InliersVec inliers;
     try {
-        runProsacForModel<Robust::FundamentalSolver>(x1, x2, w1, h1, w2, h2, &foundModel, &inliers);
+        runProsacForModel<Robust::FundamentalSolver>(x1, x2, w1, h1, w2, h2, &foundModel, &inliers, prosacSeed);
     } catch (...) {
         ASSERT_TRUE(false);
     }
@@ -662,5 +667,34 @@ TEST(ModelSearch, FundamentalNPoints)
             const Robust::Vec2 b(x2[i].x, x2[i].y);
             EXPECT_NEAR(Robust::FundamentalSolver::Error(foundModel, a, b), 0., 1e-8) << "point " << i;
         }
+    }
+}
+
+// PROSAC's result must not depend on a lucky draw: the homography and fundamental-matrix searches on the
+// same data with ten seeds, the default one included, since the sampler was replaced
+// (https://github.com/NatronGitHub/Natron/issues/2575).
+static const unsigned int kProsacSeeds[] = {Robust::kProsacDefaultSeed, 0u, 1u, 2u, 3u, 7u, 42u, 1000u, 65535u, 4294967295u};
+
+TEST(ModelSearch, HomographyNPointsSeeds)
+{
+    for (unsigned int seed : kProsacSeeds) {
+        SCOPED_TRACE(seed);
+        RandomNumberGenerator rng(kDefaultSeed);
+        std::vector<Point> x1(1000);
+
+        for (std::size_t i = 0; i < x1.size(); ++i) {
+            x1[i].x = rng() % 500 + 1;
+            x1[i].y = rng() % 500 + 1;
+        }
+
+        testHomography(rng, x1, seed);
+    }
+}
+
+TEST(ModelSearch, FundamentalNPointsSeeds)
+{
+    for (unsigned int seed : kProsacSeeds) {
+        SCOPED_TRACE(seed);
+        testFundamental(seed);
     }
 }

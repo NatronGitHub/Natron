@@ -69,7 +69,8 @@ NATRON_NAMESPACE_ENTER
 namespace Robust
 {
 
-
+/// The default seed of prosac()'s random engine.
+const unsigned int kProsacDefaultSeed = 2575u;
 
 /// Computation of the Maximum number of iterations for Ransac
 /// with the formula from [HZ] Section: "How many samples" p.119
@@ -180,18 +181,22 @@ bool searchModel_minimalSamples(const Kernel &kernel,
 }
 
 
+/// prosac() draws its samples from its own std::mt19937, seeded with seed: the result depends
+/// only on the kernel, the seed and the C++ standard library (the algorithm of
+/// std::uniform_int_distribution, which Robust::deal() uses, is implementation-defined).
 template<typename Kernel>
 ProsacReturnCodeEnum prosac(const Kernel &kernel,
                             typename Kernel::Model* bestModel,
                             InliersVec *bestInliers = 0,
-                            double *bestRMS = 0)
+                            double *bestRMS = 0,
+                            unsigned int seed = kProsacDefaultSeed)
 {
     assert(bestModel);
 
     const int N = (int)std::min(kernel.NumSamples(), (std::size_t)std::numeric_limits<int>::max());
 
-    // Per-call engine with a fixed seed: each solve is reproducible and thread-safe.
-    std::mt19937 rng(2575u);
+    // Per-call engine: each solve is reproducible and thread-safe.
+    std::mt19937 rng(seed);
 
     // For us, the draw set is the same as the verification set
     const int N_draw = N;
