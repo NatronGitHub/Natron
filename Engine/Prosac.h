@@ -50,6 +50,7 @@
 
 #include "Global/Macros.h"
 
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -72,44 +73,58 @@ namespace Robust
 /// The default seed of prosac()'s random engine.
 const unsigned int kProsacDefaultSeed = 2575u;
 
-/// Computation of the Maximum number of iterations for Ransac
-/// with the formula from [HZ] Section: "How many samples" p.119
+/// The number of samples to draw so that, with probability p, at least one of them contains only inliers
+/// (HZ 4.7.1.2, eq. (4.18)), when each sample is s distinct points out of n, nInliers of which are inliers.
+/// A sample is all inliers with probability prod_{i<s} (nInliers - i) / (n - i): the points of a sample are
+/// drawn without replacement, which matters when n is small (with n = 8, nInliers = 6 and s = 4, it is
+/// 0.214, where (nInliers / n)^s would give 0.316 and too few samples). The result is at least 1 and at
+/// most Nmax (-1 means INT_MAX).
 inline
 int niter_RANSAC(double p, // probability that at least one of the random samples picked up by RANSAC is free of outliers
-                 double epsilon, // proportion of outliers
+                 double nInliers, // number of inliers (need not be an integer)
+                 int n, // number of data points
                  int s, // sample size
                  int Nmax = -1) // upper bound on the number of iterations (-1 means INT_MAX)
 {
-    // compute safely N = ceil(log(1. - p) / log(1. - exp(log(1.-epsilon) * s)))
     if (Nmax == -1) {
         Nmax = std::numeric_limits<int>::max();
     }
 
     assert(Nmax >= 1);
+    assert(s >= 1 && n >= s);
 
-    if (epsilon <= 0.) {
+    if (nInliers >= n) {
         return 1;
     }
 
-    // logarg = -(1-epsilon)^s
-    double logarg = -std::pow(1. - epsilon, s); /* use -exp(s*log(1.-epsilon) if pow is not avail. */
-    // logval = log1p(logarg)) = log(1-(1-epsilon)^s)
-    double logval = std::log(1. + logarg); // C++/boost version: logval = boost::math::log1p(logarg)
-    double N = std::log(1. - p) / logval;
+    // probability that a sample contains only inliers
+    double pGood = 1.;
 
-    if (logval  < 0. && N < Nmax) {
-        // for very big N, log1p(x) is more precise than log(1+x), so N values may differ
-        assert(N > 1e8 || std::ceil(N) == std::ceil(std::log(1. - p) / std::log(1. - std::exp(std::log(1. - epsilon) * s))));
-        return (int)std::ceil(N);
+    for (int i = 0; i < s; ++i) {
+        pGood *= std::max(0., (nInliers - i) / (n - i));
+    }
+
+    // log(1 - pGood), with log1p for a small pGood
+    const double logval = std::log1p(-pGood);
+
+    if (!(logval < 0.)) {
+        return Nmax; // pGood is 0, or too small to make a difference
+    }
+
+    const double N = std::log(1. - p) / logval;
+
+    if (N < Nmax) {
+        return std::max(1, (int)std::ceil(N));
     }
 
     return Nmax;
 }
 
 // * Non-randomness: eq. (7) states that i-m (where i is the cardinal of the set of inliers for a wrong
-// model) follows the binomial distribution B(n,beta). http://en.wikipedia.org/wiki/Binomial_distribution
-// For n big enough, B(n,beta) ~ N(mu,sigma^2) (central limit theorem),
-// with mu = n*beta and sigma = sqrt(n*beta*(1-beta)).
+// model) follows the binomial distribution B(n-m,beta): the m points of the sample are inliers anyway,
+// and each of the n-m other points is one with probability beta. http://en.wikipedia.org/wiki/Binomial_distribution
+// For n big enough, B(n-m,beta) ~ N(mu,sigma^2) (central limit theorem),
+// with mu = (n-m)*beta and sigma = sqrt((n-m)*beta*(1-beta)).
 // psi, the probability that In_star out of n_star data points are by chance inliers to an arbitrary
 // incorrect model, is set to 0.05 (5%, as in the original paper), and you must change the Chi2 value if
 // you chose a different value for psi.
@@ -117,8 +132,9 @@ inline
 int Prosac_Imin(int m, int n, double beta)
 {
     assert(beta > 0. && beta < 1.);
-    const double mu = n * beta;
-    const double sigma = std::sqrt(n * beta * (1 - beta));
+    assert(n >= m);
+    const double mu = (n - m) * beta;
+    const double sigma = std::sqrt((n - m) * beta * (1 - beta));
     // Imin(n) (equation (8) can then be obtained with the Chi-squared test with P=2*psi=0.10 (Chi2=2.706)
     return (int)std::ceil(m + mu + sigma * std::sqrt(2.706));
 }
@@ -239,8 +255,14 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
 
     */
 
-    const int T_N = kernel.maxOutliersProportion >= 1. ?  std::numeric_limits<int>::max() : niter_RANSAC(kernel.probability, kernel.maxOutliersProportion, m, kernel.iMaxIter);
-    const int t_max = kernel.iMaxIter > 0 ? kernel.iMaxIter : T_N;
+    // T_N: enough samples to draw an all-inlier one, with probability kernel.probability, when
+    // (1 - maxOutliersProportion) * N of the N points are inliers. Counting at least m inliers keeps T_N
+    // finite (at most about C(N, m) samples) when that proportion gives fewer inliers than a sample.
+    // iMaxIter <= 0: no limit on the number of iterations other than T_N.
+    const int T_N = kernel.maxOutliersProportion >= 1. ?  std::numeric_limits<int>::max() :
+                    niter_RANSAC(kernel.probability, std::max<double>((1. - kernel.maxOutliersProportion) * N, m), N, m,
+                                 kernel.iMaxIter > 0 ? kernel.iMaxIter : -1);
+    const int t_max = kernel.iMaxIter > 0 ? kernel.iMaxIter : std::numeric_limits<int>::max();
 
     const double beta = kernel.getProsacBetaParam();
     assert(beta > 0. && beta < 1.);
@@ -265,7 +287,8 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
 
     // Note: the condition (I_N_best < I_N_min) was not in the original paper, but it is reasonable:
     // we sholdn't stop if we haven't found the expected number of inliers
-    while (((I_N_best < I_N_min) || t <= k_n_star) && t < T_N && t <= t_max) {
+    // t is the number of samples drawn so far: draw at most k_n_star, T_N and t_max samples
+    while (((I_N_best < I_N_min) || t < k_n_star) && t < T_N && t < t_max) {
         int I_N; // total number of inliers for that sample
 
         // Choice of the hypothesis generation set
@@ -414,7 +437,8 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
                     if ((I_n_test * n_best > I_n_best * n_test) &&
                         (I_n_test > epsilon_n_best * n_test + std::sqrt(n_test * epsilon_n_best * (1. - epsilon_n_best) * 2.706))) {
                         if (I_n_test < Prosac_Imin(m, n_test, beta)) {
-                            // equation 9 not satisfied: no need to test for smaller n_test values anyway
+                            // equation 9 not satisfied: stop there. This is a heuristic: Imin(n) and I_n
+                            // both decrease with n, so a smaller n_test could satisfy it again.
                             break; // jump out of the for(n_test) loop
                         }
 
@@ -435,11 +459,11 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
                     // update all values
                     n_star = n_best;
                     I_n_star = I_n_best;
-                    k_n_star = niter_RANSAC(1. - kernel.eta0, 1. - I_n_star / (double)n_star, m, T_N);
+                    k_n_star = niter_RANSAC(1. - kernel.eta0, I_n_star, n_star, m, T_N);
                 }
             } // if (I_N > I_N_best)
         } //for (modelNb ...
-    } // while(t <= k_n_star ...
+    } // while(t < k_n_star ...
 
     if (!bestModelFound) {
         return eProsacReturnCodeNoModelFound;
@@ -452,11 +476,11 @@ ProsacReturnCodeEnum prosac(const Kernel &kernel,
     kernel.Unnormalize(bestModel);
 
 
-    if (t == t_max) {
-        return eProsacReturnCodeMaxIterationsParamReached ;
+    if ((kernel.iMaxIter > 0) && (t >= t_max)) {
+        return eProsacReturnCodeMaxIterationsParamReached;
     }
 
-    if (t == T_N) {
+    if (t >= T_N) {
         return eProsacReturnCodeMaxIterationsFromProportionParamReached;
     }
 
