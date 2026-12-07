@@ -232,7 +232,7 @@ if [ "${COMPILE_TYPE:-}" != "debug" ]; then
 PLUGINDIR="${package}/Contents/Plugins"
 # move all libraries to the same place, put symbolic links instead
 for plugin in "${PLUGINDIR}/OFX/Natron"/*.ofx.bundle; do
-    cd "${plugin}/Contents/Libraries"
+    pushd "${plugin}/Contents/Libraries"
     # relative path to the ${package}/Contents/Frameworks dir
     frameworks="../../../../../../Frameworks"
     for lib in lib*.dylib; do
@@ -255,6 +255,7 @@ for plugin in "${PLUGINDIR}/OFX/Natron"/*.ofx.bundle; do
             done
         done
     fi
+    popd # pushd "${plugin}/Contents/Libraries"
 done
 
 fi
@@ -284,7 +285,8 @@ fi
 QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 
 ## the Qt frameworks that the DMG ships (#2311)
-source qt-modules.sh
+# shellcheck source=qt-modules.sh
+source "${CWD}/qt-modules.sh"
 case "${QT_VERSION_MAJOR}" in
 5)
     qt_libs=()
