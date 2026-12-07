@@ -39,6 +39,9 @@
 
 NATRON_NAMESPACE_ENTER
 
+class PythonUndoGroupCommand;
+typedef std::list<std::shared_ptr<PythonUndoGroupCommand> > PythonUndoGroupCommands;
+
 /**
  * @brief The undo command of an undo group (App.beginUndoGroup()/endUndoGroup(), "with app.undoGroup(text):"):
  * the edits made from Python while the group is open, which are otherwise not undoable. The Python API records
@@ -60,23 +63,37 @@ public:
 
     virtual ~PythonUndoGroupCommand();
 
-    /// before the first change of knob in the group: records its state
-    void recordKnob(const KnobIPtr& knob);
+    /**
+     * @brief Before a change of knob in the group: records its state, the first time. later: the commands that will
+     * be pushed right after this one (see finish()). Those that recorded knob changed it before this change: this
+     * command takes their records of it, and its state before them, so that undoing all gives back that state and
+     * redoing all the state after this group. recordInputs() and deleteNode() do the same, except that the later
+     * commands keep their input records, marked taken (see InputsRecord::taken).
+     **/
+    void recordKnob( const KnobIPtr& knob, const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
 
-    /// before the first change of the inputs of node in the group: records them
-    void recordInputs(const NodePtr& node);
+    /// before a change of the inputs of node in the group: records them, the first time
+    void recordInputs( const NodePtr& node, const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
 
     /// node was created in the group
     void recordNodeCreated(const NodePtr& node);
 
-    /// node is deleted in the group: it is deactivated, so that undo() can restore it
-    void deleteNode(const NodePtr& node, bool autoReconnect);
+    /// node is deleted in the group: it is deactivated, so that undo() can restore it, and the inputs that the
+    /// deletion changes (its outputs', its own) are recorded. A later command that created it, or a node inside it,
+    /// gives its record to this one: this command then creates and deletes it, which undo() undoes.
+    void deleteNode( const NodePtr& node, bool autoReconnect,
+                     const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
 
     /// whether the group changed something
     bool isEmpty() const;
 
-    /// at the end of the group: records the new state of the knobs and inputs
-    void finish();
+    /**
+     * @brief At the end of the group: records the new state of the knobs and inputs. later: the commands that are
+     * pushed right after this one, already finished (the groups of the callbacks that a queued edit ran while this
+     * group was set aside, AppInstance::UndoGroupsSuspender). They are undone first: the state after this group is
+     * the one that undoing them gives, from the last to the first.
+     **/
+    void finish( const PythonUndoGroupCommands& later = PythonUndoGroupCommands() );
 
     virtual void undo() OVERRIDE FINAL;
     virtual void redo() OVERRIDE FINAL;
@@ -100,6 +117,7 @@ private:
     };
 
     static bool getKnobState(const KnobIPtr& knob, KnobState* state);
+    static bool sameKnobState(const KnobState& a, const KnobState& b);
     static bool knobHasState(const KnobIPtr& knob, const KnobState& state);
     static void setKnobState(const KnobIPtr& knob, const KnobState& state);
 
@@ -107,6 +125,9 @@ private:
     {
         NodeWPtr node;
         std::vector<NodeWPtr> before, after;
+        // a record of a later command that the script's command took over (recordInputs()): its redo() sets the
+        // inputs after the script, its undo() leaves them to the script's command
+        bool taken = false;
     };
 
     struct NodeRecord

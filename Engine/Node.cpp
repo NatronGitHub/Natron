@@ -6208,7 +6208,8 @@ Node::dequeueActions()
                 }
             }
         }
-        if (it->second) {
+        // as in connectInput(): a node that deactivate() took out of the graph is not in the outputs of its inputs
+        if (it->second && !_imp->removedFromInputsOutputs) {
             QMutexLocker k(&it->second->_imp->outputsMutex);
             it->second->_imp->outputs.push_back( shared_from_this() );
         }
