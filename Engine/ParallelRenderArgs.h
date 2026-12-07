@@ -63,6 +63,9 @@ struct InputMatrix
     EffectInstancePtr newInputEffect;
     Transform::Matrix3x3Ptr cat;
     int newInputNbToFetchFrom;
+    // the edge handling of the folded transforms (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h): the value
+    // of the folded node closest to the source that isn't 0 (none), or 0
+    int transformEdges = 0;
 };
 
 typedef std::map<int, InputMatrix> InputMatrixMap;

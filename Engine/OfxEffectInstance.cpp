@@ -3811,12 +3811,15 @@ OfxEffectInstance::getTransform(double time,
                                 bool draftRender,
                                 ViewIdx view,
                                 EffectInstancePtr* inputToTransform,
-                                Transform::Matrix3x3* transform)
+                                Transform::Matrix3x3* transform,
+                                int* transformEdges)
 {
     const std::string field = kOfxImageFieldNone; // TODO: support interlaced data
     std::string clipName;
     // HostSupport sets the clip name and the matrix only on kOfxStatOK
     double tmpTransform[9] = { 1., 0., 0., 0., 1., 0., 0., 0., 1. };
+    // the plug-in's kNatronOfxImageEffectPropTransformEdges, which HostSupport reads as 0 unless it is 1 or 2
+    int tmpTransformEdges = kNatronOfxImageEffectPropTransformEdgesNone;
     OfxStatus stat;
     {
         SET_CAN_SET_VALUE(false);
@@ -3827,7 +3830,7 @@ OfxEffectInstance::getTransform(double time,
                                              renderScale.toMipmapLevel() );
 
         try {
-            stat = effectInstance()->getTransformAction( (OfxTime)time, field, renderScale.toOfxPointD(), draftRender, view, clipName, tmpTransform );
+            stat = effectInstance()->getTransformAction( (OfxTime)time, field, renderScale.toOfxPointD(), draftRender, view, clipName, tmpTransform, &tmpTransformEdges );
         } catch (...) {
             return eStatusFailed;
         }
@@ -3855,6 +3858,7 @@ OfxEffectInstance::getTransform(double time,
     transform->a = tmpTransform[0]; transform->b = tmpTransform[1]; transform->c = tmpTransform[2];
     transform->d = tmpTransform[3]; transform->e = tmpTransform[4]; transform->f = tmpTransform[5];
     transform->g = tmpTransform[6]; transform->h = tmpTransform[7]; transform->i = tmpTransform[8];
+    *transformEdges = tmpTransformEdges;
 
     return eStatusOK;
 }

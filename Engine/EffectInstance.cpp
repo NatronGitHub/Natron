@@ -749,8 +749,12 @@ EffectInstance::getImage(int inputNb,
                          const StorageModeEnum returnStorage,
                          const ImageBitDepthEnum* /*textureDepth*/, // < ignore requested texture depth because internally we use 32bit fp textures, so we offer the highest possible quality anyway.
                          RectI* roiPixel,
-                         Transform::Matrix3x3Ptr* transform)
+                         Transform::Matrix3x3Ptr* transform,
+                         int* transformEdges)
 {
+    if (transformEdges) {
+        *transformEdges = 0;
+    }
     if (time != time) {
         // time is NaN
         return ImagePtr();
@@ -770,6 +774,9 @@ EffectInstance::getImage(int inputNb,
                 inputEffect = foundRedirection->second.newInputEffect->getInput(foundRedirection->second.newInputNbToFetchFrom);
                 if (transform) {
                     *transform = foundRedirection->second.cat;
+                }
+                if (transformEdges) {
+                    *transformEdges = foundRedirection->second.transformEdges;
                 }
             }
         }
@@ -1784,9 +1791,16 @@ EffectInstance::tryConcatenateTransforms(double time,
                 } else if (inputCanTransform) {
                     Transform::Matrix3x3 m;
                     inputToTransform.reset();
-                    StatusEnum stat = input->getTransform_public(time, scale, draftRender, view, &inputToTransform, &m);
+                    int edges = 0;
+                    StatusEnum stat = input->getTransform_public(time, scale, draftRender, view, &inputToTransform, &m, &edges);
                     if (stat == eStatusOK) {
                         matricesByOrder.push_back(m);
+                        // the folded edge handling: the value of the node closest to the source that isn't 0 (none,
+                        // which the fold skips), as kNatronOfxImageEffectPropTransformEdges says (ofxNatron.h); this
+                        // loop walks upstream, so the last such value wins
+                        if (edges != 0) {
+                            im.transformEdges = edges;
+                        }
                         if (inputToTransform) {
                             im.newInputNbToFetchFrom = input->getInputNumber( inputToTransform.get() );
                             im.newInputEffect = input;
@@ -3581,12 +3595,19 @@ EffectInstance::getTransform_public(double time,
                                     bool draftRender,
                                     ViewIdx view,
                                     EffectInstancePtr* inputToTransform,
-                                    Transform::Matrix3x3* transform)
+                                    Transform::Matrix3x3* transform,
+                                    int* transformEdges)
 {
     RECURSIVE_ACTION();
     //assert( getNode()->getCurrentCanTransform() ); // called in every case for overlays
 
-    return getTransform(time, renderScale, draftRender, view, inputToTransform, transform);
+    int edges = 0;
+    const StatusEnum stat = getTransform(time, renderScale, draftRender, view, inputToTransform, transform, &edges);
+    if (transformEdges) {
+        *transformEdges = (stat == eStatusOK) ? edges : 0;
+    }
+
+    return stat;
 }
 
 // Whether the writer is rendered by a render that is not its own render to disk (its Render button,

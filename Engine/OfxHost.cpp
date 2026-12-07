@@ -405,6 +405,11 @@ OfxHost::setProperties()
     // whose supportsKeyModifiers() returns true (OfxOverlayInteract and OfxParamOverlayInteract).
     _properties.setIntProperty(kNatronOfxInteractHostPropSupportsKeyModifiers, 1);
 
+    // edge handling of folded transforms (ofxNatron.h): Natron reads kNatronOfxImageEffectPropTransformEdges in
+    // the out args of the transform action, folds the values of a chain of transforms
+    // (EffectInstance::tryConcatenateTransforms()), and sets the folded value on the image next to kFnOfxPropMatrix2D
+    _properties.setIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges, 1);
+
     // interact cursors (NatronGitHub/openfx#4): the CSS cursor names Natron can display,
     // plus custom PNG cursors from the plug-in resources
     {
