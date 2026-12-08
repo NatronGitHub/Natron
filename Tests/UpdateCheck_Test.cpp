@@ -20,9 +20,10 @@
 // server does (before, only 5 s without any data ended the wait). Here a local server accepts the connection and
 // never answers; a server that answers at once ends the wait at once, with an error (404, as the update URL gives
 // today) or with a version file, which the check reads (an older version: no dialog).
-// Functional test: the update feeds, LATEST_VERSION.txt (stable releases) and LATEST_WEEKLY.txt (weekly builds, read
-// by snapshots), served by a local server (127.0.0.1 only): the newer of the two is offered, none if both are older,
-// and a redirect (as GitHub's releases/latest/download/) is followed. VersionFeed.* compares builds.
+// Functional test: the update feeds, LATEST_VERSION.txt (stable releases) and LATEST_WEEKLY-<os>-<arch>.txt (weekly
+// builds, read by snapshots of that platform), served by a local server (127.0.0.1 only): the newer of the two is
+// offered, none if both are older, and a redirect (as GitHub's releases/latest/download/) is followed.
+// VersionFeed.Compare compares builds; VersionFeed.WeeklyPlatform checks the name of the weekly feed of a platform.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -136,7 +137,7 @@ snapshot(int date)
 }
 
 const char* const stablePath = "/releases/latest/download/LATEST_VERSION.txt";
-const char* const weeklyPath = "/releases/download/natron-weekly/LATEST_WEEKLY.txt";
+const char* const weeklyPath = "/releases/download/natron-weekly/LATEST_WEEKLY-Linux-x86_64.txt";
 
 VersionFeed
 checkFeeds(const FeedServer& server,
@@ -340,4 +341,50 @@ TEST(UpdateCheck, Redirect)
     ASSERT_TRUE( update.isValid() );
     EXPECT_EQ( QString::fromUtf8("2.6.1"), update.softwareVersion );
     EXPECT_EQ(3, server.requests); // the redirect, the file, the weekly (404)
+}
+
+// the weekly feed of a platform has the platform name of its packages (publish_weekly.sh's PLATFORM)
+TEST(VersionFeed, WeeklyPlatform)
+{
+    const struct
+    {
+        const char* os;
+        const char* cpu;
+        const char* platform;
+    } platforms[] = {
+        {"Linux", "x86_64", "Linux-x86_64"},
+        {"Linux", "arm64", "Linux-aarch64"},
+        {"macOS", "arm64", "macOS-arm64"},
+        {"macOS", "x86_64", "macOS-x86_64"},
+        {"Windows", "x86_64", "Windows-x86_64"},
+        {"Windows", "arm64", "Windows-arm64"},
+        {"FreeBSD", "x86_64", ""}, // no weekly package
+        {"Linux", "i386", ""},
+    };
+    for (const auto& p : platforms) {
+        EXPECT_EQ( QString::fromUtf8(p.platform),
+                   VersionFeed::weeklyPlatform( QString::fromUtf8(p.os), QString::fromUtf8(p.cpu) ) )
+                << p.os << " " << p.cpu;
+    }
+    EXPECT_EQ( QString::fromUtf8("https://github.com/NatronGitHub/Natron/releases/download/natron-weekly/"
+                                 "LATEST_WEEKLY-macOS-arm64.txt"),
+               VersionFeed::weeklyFeedUrl( QString::fromUtf8("macOS-arm64") ) );
+    EXPECT_TRUE( VersionFeed::weeklyFeedUrl( QString() ).isEmpty() );
+
+    // the running build
+    const char* expected = "";
+#if defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
+    expected = "macOS-arm64";
+#elif defined(Q_OS_MACOS) && defined(Q_PROCESSOR_X86_64)
+    expected = "macOS-x86_64";
+#elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_ARM_64)
+    expected = "Windows-arm64";
+#elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
+    expected = "Windows-x86_64";
+#elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_ARM_64)
+    expected = "Linux-aarch64";
+#elif defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
+    expected = "Linux-x86_64";
+#endif
+    EXPECT_EQ( QString::fromUtf8(expected), VersionFeed::weeklyPlatform() );
 }

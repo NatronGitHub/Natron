@@ -166,11 +166,12 @@ namespace Python { }
 
 // The update check (AppInstance::checkForNewVersion()) reads the feed of the latest stable release, an asset of the
 // release that GitHub marks as the latest (a redirect; .github/workflows/release_feed.yml uploads it), and, in a
-// snapshot, the feed of the latest weekly build, a stable-name asset of the natron-weekly pre-release
-// (.github/workflows/publish_weekly.sh). A missing feed (404) offers nothing. Natron 2.5 and older read
-// https://natrongithub.github.io/LATEST_VERSION.txt instead, which the site's deployment copies from the first URL.
+// snapshot, the feed of the latest weekly build of its platform, LATEST_WEEKLY-<os>-<arch>.txt, a stable-name asset of
+// the natron-weekly pre-release (.github/workflows/publish_weekly.sh; VersionFeed::weeklyFeedUrl()). A missing feed
+// (404) offers nothing. Natron 2.5 and older read https://natrongithub.github.io/LATEST_VERSION.txt instead, which
+// the site's deployment copies from the first URL.
 #define NATRON_LATEST_VERSION_URL "https://github.com/NatronGitHub/Natron/releases/latest/download/LATEST_VERSION.txt"
-#define NATRON_LATEST_WEEKLY_URL "https://github.com/NatronGitHub/Natron/releases/download/natron-weekly/LATEST_WEEKLY.txt"
+#define NATRON_WEEKLY_FEEDS_URL "https://github.com/NatronGitHub/Natron/releases/download/natron-weekly/"
 #define NATRON_LAST_VERSION_FILE_VERSION 1
 
 // homemade builds should always show "Devel"

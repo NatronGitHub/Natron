@@ -49,6 +49,7 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QSettings>
+#include <QSysInfo>
 #include <QThread>
 #include <QTimer>
 #include <QNetworkReply>
@@ -617,10 +618,12 @@ AppInstance::computeHashAfterNodeTreeCreation(const NodePtr& node)
 void
 AppInstance::checkForNewVersion() const
 {
-    // the latest stable release; a snapshot is also told about a newer weekly build
+    // the latest stable release; a snapshot is also told about a newer weekly build of its platform
     QStringList urls( QString::fromUtf8(NATRON_LATEST_VERSION_URL) );
-    if ( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) {
-        urls.push_back( QString::fromUtf8(NATRON_LATEST_WEEKLY_URL) );
+    const QString weeklyUrl = VersionFeed::weeklyFeedUrl( VersionFeed::weeklyPlatform() );
+    if ( ( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) &&
+         !weeklyUrl.isEmpty() ) {
+        urls.push_back(weeklyUrl);
     }
     showNewVersionDialog( checkForNewVersion(urls, updateCheckTimeoutMs, VersionFeed::runningBuild()) );
 }
@@ -859,6 +862,50 @@ VersionFeed::runningBuild()
     feed.commit = QString::fromUtf8(GIT_COMMIT);
 
     return feed;
+}
+
+QString
+VersionFeed::weeklyPlatform(const QString& os,
+                            const QString& cpu)
+{
+    if ( ( os != QString::fromUtf8("Linux") ) && ( os != QString::fromUtf8("macOS") ) &&
+         ( os != QString::fromUtf8("Windows") ) ) {
+        return QString();
+    }
+    if ( cpu == QString::fromUtf8("x86_64") ) {
+        return os + QString::fromUtf8("-x86_64");
+    } else if ( cpu == QString::fromUtf8("arm64") ) {
+        // the Linux packages name it as uname -m does
+        return os + ( os == QString::fromUtf8("Linux") ? QString::fromUtf8("-aarch64") : QString::fromUtf8("-arm64") );
+    }
+
+    return QString();
+}
+
+QString
+VersionFeed::weeklyPlatform()
+{
+#if defined(Q_OS_MACOS)
+    const QString os = QString::fromUtf8("macOS");
+#elif defined(Q_OS_WIN)
+    const QString os = QString::fromUtf8("Windows");
+#elif defined(Q_OS_LINUX)
+    const QString os = QString::fromUtf8("Linux");
+#else
+    const QString os; // no weekly package
+#endif
+
+    return weeklyPlatform( os, QSysInfo::buildCpuArchitecture() );
+}
+
+QString
+VersionFeed::weeklyFeedUrl(const QString& platform)
+{
+    if ( platform.isEmpty() ) {
+        return QString();
+    }
+
+    return QString::fromUtf8(NATRON_WEEKLY_FEEDS_URL "LATEST_WEEKLY-") + platform + QString::fromUtf8(".txt");
 }
 
 bool

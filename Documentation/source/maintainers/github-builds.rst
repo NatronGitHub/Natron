@@ -527,14 +527,17 @@ file is missing (a 404), the check offers nothing.
   `jekyll.yml <https://github.com/NatronGitHub/natrongithub.github.io/blob/main/.github/workflows/jekyll.yml>`_,
   downloads the file from that URL before it builds the site, and deploys
   the site without it while the URL is a 404.
-- ``LATEST_WEEKLY.txt``, the latest weekly build, which only snapshot builds
-  read: ``publish_weekly.sh`` replaces it on natron-weekly after each
-  package, under that stable name, never pruned. It is the build of the last
-  package published, whatever its platform: a snapshot on a platform whose
-  package failed that week is told about a build that natron_testing doesn't
-  have for it. natron-weekly must stay a pre-release (``publish_weekly.sh``
-  marks it as one again otherwise), so that ``releases/latest`` is the
-  latest stable release.
+- ``LATEST_WEEKLY-<os>-<arch>.txt``, the latest weekly build of one
+  platform, with the platform names of the dated packages
+  (``Linux-x86_64``, ``Linux-aarch64``, ``macOS-arm64``, ``macOS-x86_64``,
+  ``Windows-x86_64``, ``Windows-arm64``). Only snapshot builds read it, the
+  file of their own platform. Each package job's ``publish_weekly.sh``
+  replaces the file of its platform on natron-weekly after the package,
+  under that stable name, which the 30-day pruning never deletes (it only
+  deletes the dated names). A platform whose package failed keeps the feed
+  of its last published package. natron-weekly must stay a pre-release
+  (``publish_weekly.sh`` marks it as one again otherwise), so that
+  ``releases/latest`` is the latest stable release.
 
 A snapshot build compares its build date (``NATRON_BUILD_DATE``, which
 ``build-natron.sh`` sets from the date of the build) and its commit with

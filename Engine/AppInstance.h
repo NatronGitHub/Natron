@@ -54,7 +54,8 @@ NATRON_NAMESPACE_ENTER
 struct AppInstancePrivate;
 
 /**
- * @brief A Natron build as an update feed describes it (LATEST_VERSION.txt, LATEST_WEEKLY.txt), or the running build.
+ * @brief A Natron build as an update feed describes it (LATEST_VERSION.txt, LATEST_WEEKLY-<os>-<arch>.txt), or the
+ * running build.
  * The file has "Tag: value" lines; '#' starts a comment and unknown tags are skipped, so that older Natrons read the
  * files with the Build date and Git commit lines too.
  **/
@@ -74,6 +75,16 @@ struct VersionFeed
     static VersionFeed parse(const QByteArray& data);
 
     static VersionFeed runningBuild();
+
+    // the platform of the weekly packages, and of their feed, as in their names: Linux-x86_64, Linux-aarch64,
+    // macOS-arm64, macOS-x86_64, Windows-x86_64, Windows-arm64. os is Linux, macOS or Windows, cpu a
+    // QSysInfo::buildCpuArchitecture() (x86_64, arm64). Empty if no weekly package is made for it.
+    static QString weeklyPlatform(const QString& os, const QString& cpu);
+    // the platform of the running build
+    static QString weeklyPlatform();
+    // the URL of the feed of the latest weekly build of platform (NATRON_WEEKLY_FEEDS_URL); empty if platform is
+    // empty
+    static QString weeklyFeedUrl(const QString& platform);
 
     // whether this build is an update of other: a later version, a later release status of the same version (Alpha,
     // Beta, RC, Release; a higher build number for the same status: 0 for a release), or a later snapshot; a release is newer than a

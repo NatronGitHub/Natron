@@ -1,6 +1,6 @@
 #!/bin/bash
 # Write an update feed of Natron's update check (VersionFeed::parse() in Engine/AppInstance.cpp) to stdout:
-# LATEST_VERSION.txt for a stable release (release_feed.yml), LATEST_WEEKLY.txt for a weekly build
+# LATEST_VERSION.txt for a stable release (release_feed.yml), LATEST_WEEKLY-<os>-<arch>.txt for a weekly build
 # (publish_weekly.sh). Natron 2.5 and older read the same lines, except Build date and Git commit, which they skip.
 #
 #   version_feed.sh SRC STATUS BUILD_NUMBER DATE COMMIT
