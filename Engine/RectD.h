@@ -361,6 +361,12 @@ public:
     }
 };
 
+#if !defined(Q_MOC_RUN) && !defined(SBK_RUN)
+// clang-format off
+GCC_DIAG_ON(strict-overflow)
+// clang-format on
+#endif
+
 /// equality of boxes
 inline bool
 operator==(const RectD & b1,
