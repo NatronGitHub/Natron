@@ -56,6 +56,10 @@ This directory contains various tools to help building and maintaining Natron.
 
   A script to make tarballs of Natron and plugins sources (probably needs to be updated or fixed).
   
+- **normalize**
+
+  Checks, or fixes with `--modify`, that the `SIGNAL()`/`SLOT()` strings of Natron's own code are normalized (`QMetaObject::normalizedSignature()`). `normalize.py` applies the Qt 5 rules in standard Python; the C++ program, built with the tests, is its reference. See [normalize/README.md](normalize/README.md).
+
 - **uncrustify**
 
   Configuration file for [uncrustify](http://uncrustify.sourceforge.net/). Unfortunately, uncrustify also breaks things, so the source code needs to be fixed after running it:
@@ -66,6 +70,10 @@ This directory contains various tools to help building and maintaining Natron.
   - fix the output of uncrustify using the provided sed script
 
     `sed -f tools/uncrustify/uncrustify-post.sed -i .bak */*.cpp */*.h`
+
+  - normalize the signals and slots
+
+    `python3 tools/normalize/normalize.py --modify Global Engine Gui App Renderer PythonBin Tests`
 
 - **utils**
 
