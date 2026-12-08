@@ -79,10 +79,12 @@ signature of the function. The sections below describe each callback.
 
 From Python, set a callback parameter like any string parameter, e.g.
 ``app.Blur1.onParamChanged.set("myCallback")``, ``app.afterProjectLoad.set("myCallback")`` or
-``natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
+``NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("myCallback")``.
 
-An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender* aborts the render.
-Errors in the other callbacks are printed in the Script Editor (see :ref:`debuggingPython`).
+An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender*, or a wrong
+signature of one of them, makes the render fail (NatronRenderer then exits with status 1). Errors in
+the other callbacks, *afterRender* included, are printed in the Script Editor (see
+:ref:`debuggingPython`).
 
 Callback persistence
 --------------------
@@ -266,7 +268,7 @@ the node is changed.  The signature is::
 
 - **thisNode** : This is a :ref:`Effect<Effect>` holding the input which just changed
 
-- **thisGroup** : This is a :ref:`Effect<Effect>` pointing to the group  holding **thisNode**. Note that it will be declared only if **thisNode** is part of a group.
+- **thisGroup** : This is a :ref:`Effect<Effect>` pointing to the group  holding **thisNode** or **app** otherwise if the node is in the main node-graph.
 
 - **app** : points to the correct :ref:`application instance<App>`.
 
@@ -343,7 +345,7 @@ Example, taken from the initGui.py script provided as example in :ref:`this sect
         createIconViewer()
 
 
-    natron.getSettings().getParam("afterProjectCreated").set("onProjectCreated")
+    NatronEngine.natron.getSettings().getParam("afterProjectCreated").set("onProjectCreated")
 
 
 
@@ -371,7 +373,7 @@ This is a good place to do some checks to opened projects or to setup something:
 
     def onProjectLoaded(app):
 
-        if not natron.isBackground():
+        if not NatronEngine.natron.isBackground():
             if app.getUserPanel("fr.inria.iconviewer") is None:
                 createIconViewer()
 
@@ -530,7 +532,40 @@ You can set the callback from the project settings:
 This callback can also be set in the *Node* tab of any **Group** node (or *PyPlug*).
 If set on the Group, the callback will be invoked for the *Group* node and all its direct children (not recursively).
 
-The render callbacks of a Write node are called in this order:
+.. _renderCallbacks:
+.. _afterRenderCallback:
+
+The render callbacks
+--------------------
+
+A Write node has four render callbacks, set in the *Node* tab of its settings panel:
+
+.. figure:: writePython.png
+    :width: 400px
+    :align: center
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 35 40
+
+   * - Callback
+     - Signature
+     - Called
+   * - ``beforeRender``
+     - ``callback(thisNode, app)``
+     - once, before the first frame
+   * - ``beforeFrameRender``
+     - ``callback(frame, thisNode, app)``
+     - before each frame; *frame* is the frame about to be rendered
+   * - ``afterFrameRender``
+     - ``callback(frame, thisNode, app)``
+     - after each frame; *frame* is the frame just rendered
+   * - ``afterRender``
+     - ``callback(aborted, thisNode, app)``
+     - once, after the last frame, or when the render is aborted (*aborted* is then *True*)
+
+**thisNode** is the :ref:`Write node<Effect>` and **app** the :ref:`application instance<App>`. The
+callbacks are called in this order:
 
 .. mermaid::
    :alt: When a render starts, with app.render() or the -w option, Natron calls the
@@ -555,126 +590,15 @@ The render callbacks of a Write node are called in this order:
        W->>Py: afterRender(aborted, thisNode, app)
        Note over Py,W: an exception in beforeRender, beforeFrameRender<br/>or afterFrameRender aborts the render
 
-The Before frame render callback:
----------------------------------
+An exception raised in *beforeRender*, *beforeFrameRender* or *afterFrameRender* aborts the render.
+They may run in a render thread, where :meth:`Effect.destroy()<NatronEngine.Effect.destroy>` and the other
+functions that edit the graph (see :doc:`Effect<PythonReference/NatronEngine/Effect>`) raise :class:`RuntimeError`:
+to delete a node there, use :meth:`Effect.destroyLater()<NatronEngine.Effect.destroyLater>`.
+These callbacks run in GUI and background modes; to run code in one mode only, test
+``NatronEngine.natron.isBackground()``. They can be used, for example, to tell an external program
+(a render-farm manager) about the progress of a render::
 
-This function is called prior to rendering any frame with a Write node. The signature is::
+    def afterFrame(frame, thisNode, app):
+        print("rendered frame", frame, "of", thisNode.getScriptName())
 
-    callback(frame, thisNode, app)
-
-- **thisNode** : points to the :ref:`write node<Effect>`.
-
-- **app** : points to the correct :ref:`application instance<App>`.
-
-- **frame**: The frame that is about to be rendered
-
-To execute code specific when in background render mode or in GUI mode, use the following condition
-::
-
-    if natron.isBackground():
-        #We are in background mode
-
-You can set the callback in the "Node" tab of the Write node settings panel.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
-This function can be used to communicate with external programs for example.
-
-.. warning::
-
-    Any exception thrown in this callback will abort the render
-
-The After frame rendered callback:
------------------------------------
-
-This function is called after each frame is finished rendering with a Write node.
-The signature is::
-
-    callback(frame, thisNode, app)
-
-- **thisNode** : points to the :ref:`write node<Effect>`.
-
-- **app** : points to the correct :ref:`application instance<App>`.
-
-- **frame**: The frame that was just rendered
-
-To execute code specific when in background render mode or in GUI mode, use the following condition
-::
-
-    if natron.isBackground():
-        #We are in background mode
-
-You can set the callback in the "Node" tab of the Write node settings panel.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
-This function can be used to communicate with external programs for example.
-
-.. warning::
-
-    Any exception thrown in this callback will abort the render
-
-The Before render callback:
----------------------------
-
-This function is called once before starting rendering the first frame of a sequence with
-the Write node.  The signature is::
-
-    callback(thisNode, app)
-
-- **thisNode** : points to the :ref:`write node<Effect>`.
-
-- **app** : points to the correct :ref:`application instance<App>`.
-
-To execute code specific when in background render mode or in GUI mode, use the following condition
-::
-
-    if natron.isBackground():
-        #We are in background mode
-
-You can set the callback in the "Node" tab of the Write node settings panel.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
-This function can be used to communicate with external programs for example.
-
-.. warning::
-
-    Any exception thrown in this callback will abort the render
-
-.. _afterRenderCallback:
-
-The After render callback:
----------------------------
-
-This function is called once after the rendering of the last frame is finished with
-the Write node or if the render was aborted.  The signature is::
-
-    callback(aborted, thisNode, app)
-
-- **aborted** :  *True* if the rendering was aborted or *False* otherwise.
-
-- **thisNode** : points to the :ref:`write node<Effect>`.
-
-- **app** : points to the correct :ref:`application instance<App>`.
-
-
-To execute code specific when in background render mode or in GUI mode, use the following condition
-::
-
-    if natron.isBackground():
-        #We are in background mode
-
-You can set the callback in the "Node" tab of the Write node settings panel.
-
-.. figure:: writePython.png
-    :width: 400px
-    :align: center
-
-This function can be used to communicate with external programs for example.
+    app.Write1.afterFrameRender.set("afterFrame")

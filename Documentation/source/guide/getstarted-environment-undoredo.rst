@@ -90,11 +90,16 @@ Changes that create a keyframe are not merged.
 Limits
 ------
 
-- Some changes are not recorded, and cannot be undone. These include changes
-  made by Python scripts, colors set with the color selector or picked from a
-  Viewer (see :doc:`getstarted-environment-color`), and changes to the
-  Preferences (:menuselection:`Edit --> Preferences...`, in the
-  :menuselection:`Natron` menu on macOS).
+- Some changes are not recorded, and cannot be undone. These include colors
+  set with the color selector or picked from a Viewer (see
+  :doc:`getstarted-environment-color`), and changes to the Preferences
+  (:menuselection:`Edit --> Preferences...`, in the :menuselection:`Natron`
+  menu on macOS).
+- Changes made by Python scripts are only recorded when the script makes them
+  inside an undo group (``with app.undoGroup("..."):``, see
+  :meth:`App.undoGroup() <NatronEngine.App.undoGroup>`): they then become a
+  single step of the history. Changes made outside an undo group cannot be
+  undone.
 - The history is not saved with the project. When you open a project, its
   history is empty.
 

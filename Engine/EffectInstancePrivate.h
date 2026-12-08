@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -45,7 +45,6 @@
 #include "Engine/Image.h"
 #include "Engine/TLSHolder.h"
 #include "Engine/NodeMetadata.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/ViewIdx.h"
 #include "Engine/EngineFwd.h"
 
@@ -181,8 +180,19 @@ public:
 public:
     EffectInstance* _publicInterface;
 
-    ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters
+private:
+    ///Thread-local storage living through the render_public action and used by getImage to retrieve all parameters,
+    ///through getTLSData() and getOrCreateTLSData() only
     std::shared_ptr<TLSHolder<EffectInstance::EffectTLSData> > tlsData;
+
+public:
+    /// The thread-local storage of this thread, or nullptr. Like getOrCreateTLSData(), sets up the tree of a
+    /// ParallelRenderArgsSetter of this thread first if it is pending (ParallelRenderArgsSetter::useTLSOf()).
+    EffectTLSDataPtr getTLSData() const;
+
+    /// The thread-local storage of this thread, created if there is none
+    EffectTLSDataPtr getOrCreateTLSData() const;
+
     mutable QReadWriteLock duringInteractActionMutex; //< protects duringInteractAction
     bool duringInteractAction; //< true when we're running inside an interact action
 
@@ -230,13 +240,6 @@ public:
 
     // set during interact actions on main-thread
     OverlaySupport* overlaysViewport;
-    mutable QRecursiveMutex attachedContextsMutex;
-
-    // A list of context that are currently attached (i.e attachOpenGLContext() has been called on them but not yet dettachOpenGLContext).
-    // If a plug-in returns false to supportsConcurrentOpenGLRenders() then whenever trying to attach a context, we take a lock in attachOpenGLContext
-    // that is released in dettachOpenGLContext so that there can only be a single attached OpenGL context at any time.
-    EffectInstance::OpenGLContextEffectsMap attachedContexts;
-
     // Render clones are very small copies holding just pointers to Knobs that are used to render plug-ins that are only
     // eRenderSafetyInstanceSafe or lower
     EffectInstance* mainInstance; // pointer to the main-instance if this instance is a clone

@@ -44,7 +44,7 @@ def editor_widget(widget_class, class_name=None, tooltip=None):
     """The widget of a class in the label editor of the backdrop's settings panel."""
     # The editor is the widget named after the param. Only allWidgets(): PySide2 invalidates the children
     # that findChildren() returns once their parent's wrapper is gone.
-    widgets = QtWidgets.QApplication.allWidgets()
+    widgets = all_widgets()
     editors = [w for w in widgets if w.objectName() == label.getScriptName()
                and any(isinstance(c, QtWidgets.QFontComboBox) and w.isAncestorOf(c) for c in widgets)]
     check(len(editors) == 1, "%d label editors" % len(editors))

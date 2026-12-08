@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -25,189 +25,973 @@
 
 #include "GPUContextPool.h"
 
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cassert>
+#include <iostream>
+#include <map>
+#include <mutex>
 #include <set>
-#include <stdexcept>
+#include <vector>
 
-#include <QMutex>
-#include <QWaitCondition>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDateTime>
+#include <QtCore/QThread>
+#include <QtCore/QDebug>
+#include <QtCore/QMetaObject>
+#include <QtCore/QString>
 
+#include "Global/FloatingPointExceptions.h"
+#include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/EffectInstance.h"
 #include "Engine/Settings.h"
+
+#ifdef _WIN32
+#define NATRON_GLAPIENTRY __stdcall
+#else
+#define NATRON_GLAPIENTRY
+#endif
 
 NATRON_NAMESPACE_ENTER
 
+namespace GL = OFX::Host::OpenGL;
+
+std::string
+OpenGLRendererInfo::key() const
+{
+    return backend + ':' + std::to_string(id) + ':' + vendorName + ' ' + rendererName;
+}
+
+std::string
+OpenGLRendererInfo::label() const
+{
+    return vendorName + ' ' + rendererName + ' ' + glVersionString;
+}
+
+namespace OpenGLRenderers {
+std::vector<OpenGLRendererInfo>
+usable(const std::vector<OpenGLRendererInfo>& listed,
+       bool allowSoftware)
+{
+    std::vector<OpenGLRendererInfo> ret;
+    std::map<std::string, std::string> backendOf; // label -> the first backend that lists it
+    for (int pass = 0; pass < 2; ++pass) { // the hardware renderers first
+        const bool software = (pass == 1);
+        if ( software && !allowSoftware ) {
+            break;
+        }
+        for (const OpenGLRendererInfo& r : listed) {
+            if (r.software != software) {
+                continue;
+            }
+            // a duplicate is the same renderer through another backend; two identical GPUs of one backend (two
+            // EGL devices with the same name) are two devices
+            std::map<std::string, std::string>::const_iterator found = backendOf.find( r.label() );
+            if ( (found != backendOf.end()) && (found->second != r.backend) ) {
+                continue;
+            }
+            backendOf.insert( std::make_pair( r.label(), r.backend ) );
+            ret.push_back(r);
+        }
+    }
+
+    return ret;
+}
+
+std::vector<int>
+enabled(const std::vector<OpenGLRendererInfo>& usable,
+        const std::vector<std::string>& stored,
+        std::vector<std::string>* missing)
+{
+    std::vector<int> ret;
+    const auto add = [&ret](int i) {
+        if ( std::find(ret.begin(), ret.end(), i) == ret.end() ) {
+            ret.push_back(i);
+        }
+    };
+    for (const std::string& key : stored) {
+        int found = -1;
+        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
+            if (usable[i].key() == key) {
+                found = i;
+            }
+        }
+        // the same renderer of the backend with another id: "backend:<id>:name"
+        const std::size_t c1 = key.find(':');
+        const std::size_t c2 = (c1 == std::string::npos) ? std::string::npos : key.find(':', c1 + 1);
+        if ( (found < 0) && (c2 != std::string::npos) ) {
+            const std::string backend = key.substr(0, c1);
+            const std::string name = key.substr(c2 + 1);
+            for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
+                if ( (usable[i].backend == backend) && (usable[i].vendorName + ' ' + usable[i].rendererName == name) ) {
+                    found = i;
+                }
+            }
+        }
+        // Natron 2.5's choice: the label of the renderer
+        for (int i = 0; i < (int)usable.size() && found < 0; ++i) {
+            if (usable[i].label() == key) {
+                found = i;
+            }
+        }
+        if (found >= 0) {
+            add(found);
+        } else if (missing) {
+            missing->push_back(key);
+        }
+    }
+    if ( ret.empty() && !usable.empty() ) {
+        ret.push_back(0);
+    }
+
+    return ret;
+}
+
+std::string
+noUsableRendererReason(const std::vector<OpenGLRendererInfo>& listed,
+                       bool allowSoftware)
+{
+    if ( listed.empty() ) {
+        return "no OpenGL renderer was found";
+    }
+    if ( !allowSoftware && usable(listed, false).empty() && !usable(listed, true).empty() ) {
+        // e.g. Mesa's llvmpipe, or Apple's software renderer in a macOS virtual machine, which the viewer may use
+        return "the only OpenGL renderers are software renderers, which are slow (set NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 to "
+               "render with them)";
+    }
+
+    return "no OpenGL renderer has OpenGL 2.0 with framebuffer objects and float textures";
+}
+
+bool
+softwareAllowed()
+{
+    const char* v = std::getenv("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER");
+
+    return v && (std::string(v) == "1");
+}
+} // namespace OpenGLRenderers
+
+namespace {
+OpenGLRendererInfo
+toNatron(const GL::RendererInfo& r)
+{
+    OpenGLRendererInfo ret;
+    ret.backend = GL::backendName(r.backend);
+    ret.id = r.id;
+    ret.vendorName = r.vendor;
+    ret.rendererName = r.renderer;
+    ret.glVersionString = r.version;
+    ret.glslVersionString = r.shadingLanguageVersion;
+    ret.maxTextureSize = r.maxTextureSize;
+    ret.maxMemBytes = r.videoMemoryBytes;
+    ret.software = r.software;
+
+    return ret;
+}
+
+void
+logOpenGLMessage(OFX::Host::LogLevel level,
+                 const std::string& message)
+{
+    switch (level) {
+    case OFX::Host::LogLevel::Error:
+    case OFX::Host::LogLevel::Warning:
+        if (appPTR) {
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+        }
+        std::cerr << "OpenGL: " << message << std::endl;
+        break;
+    case OFX::Host::LogLevel::Info:
+    case OFX::Host::LogLevel::Debug:
+        qDebug() << "OpenGL:" << message.c_str();
+        break;
+    }
+}
+} // anon namespace
+
+typedef std::multimap<const GL::Context*, std::pair<const EffectInstance*, EffectInstancePtr> > DeferredMap;
+typedef std::multimap<const EffectInstance*, EffectInstancePtr> DetachedMap; // by main instance
+
+// Natron's OpenGL rendering needs OpenGL 2.0 with framebuffer objects and float textures (core in OpenGL 3.0): the
+// textures of HostSupport's RenderSession
+static const int kRequiredMajor = 2;
+static const int kRequiredMinor = 0;
+
+static bool
+meetsRenderingRequirements(const GL::Hooks& hooks,
+                           GL::Backend backend,
+                           const OpenGLRendererInfo& r,
+                           std::string* why)
+{
+    int major = 0, minor = 0;
+    if ( (std::sscanf(r.glVersionString.c_str(), "%d.%d", &major, &minor) != 2) ||
+         (major < kRequiredMajor) || ( (major == kRequiredMajor) && (minor < kRequiredMinor) ) ) {
+        *why = "OpenGL version " + r.glVersionString + ", " + std::to_string(kRequiredMajor) + '.' + std::to_string(kRequiredMinor) + " needed";
+
+        return false;
+    }
+    if (major >= 3) {
+        return true;
+    }
+    // OpenGL 2.x: the extensions
+    std::unique_ptr<GL::Context> context = GL::createContext(hooks, {backend}, r.id);
+    if (!context) {
+        *why = "no context";
+
+        return false;
+    }
+    std::string extensions;
+    {
+        GL::CurrentContext current(*context);
+        typedef const unsigned char* (NATRON_GLAPIENTRY *PFNGetString)(unsigned int name);
+        PFNGetString getString = reinterpret_cast<PFNGetString>( context->getProcAddress("glGetString") );
+        const unsigned int kGLExtensions = 0x1F03; // GL_EXTENSIONS
+        context->driverCall([&]() {
+            const unsigned char* e = ( current.ok() && getString ) ? getString(kGLExtensions) : nullptr;
+            if (e) {
+                extensions = reinterpret_cast<const char*>(e);
+            }
+        });
+    }
+    const auto has = [&extensions](const char* name) {
+        const std::string n = std::string(" ") + name + ' ';
+
+        return ( ' ' + extensions + ' ' ).find(n) != std::string::npos;
+    };
+    if ( !has("GL_ARB_framebuffer_object") && !has("GL_EXT_framebuffer_object") ) {
+        *why = "no framebuffer objects";
+
+        return false;
+    }
+    if ( !has("GL_ARB_texture_float") ) {
+        *why = "no float textures";
+
+        return false;
+    }
+
+    return true;
+}
+
 struct GPUContextPoolPrivate
 {
-    mutable QMutex contextPoolMutex;
+    GL::Hooks hooks;
+    std::vector<OpenGLRendererInfo> renderers;
+    std::vector<GL::Backend> rendererBackends; // the backend of each renderer
 
-    // protected by contextPoolMutex
-    std::set<OSGLContextPtr> glContextPool;
+    mutable std::mutex mutex;
+    // protected by mutex
+    std::map<int, std::unique_ptr<GL::ContextPool> > pools; // per device (index in renderers)
+    std::vector<int> devices;
+    int maxContexts = 1;
+    std::atomic<unsigned> next{0};
+    // render clones to detach from their context (deferDetach()), kept alive until then
+    DeferredMap deferredDetach;
+    // render clones detached by a render thread, to destroy on the main thread (destroyDetached())
+    DetachedMap detached;
+    // the main instances whose detached clones destroyDetached() is destroying (once per clone), with the thread
+    // that destroys them: destroyDetached() calls nest on a thread (the event loop of a dialog that a clone's
+    // destructor opens). destroyedCond is notified when it is done (detachDeferredClonesOf() waits for it).
+    std::multimap<const EffectInstance*, std::thread::id> destroying;
+    std::condition_variable destroyedCond;
+    // held while deferred clones are detached, so that their main instance outlives the detach. Never held while a
+    // clone is destroyed: its destructor locks it (detachDeferredClonesOf())
+    std::mutex detachMutex;
 
-#ifdef NATRON_RENDER_SHARED_CONTEXT
-    OSGLContextWPtr lastUsedGLContext;
-#else
-    QWaitCondition glContextPoolEmpty;
-    std::set<attachedGLContexts> attachedGLContexts;
-#endif
-
-    // The OpenGL context to use for sharing
-    OSGLContextWPtr glShareContext;
-
-    int currentOpenGLRendererMaxTexSize;
-
-
-    GPUContextPoolPrivate()
-        : contextPoolMutex()
-        , glContextPool()
-#ifdef NATRON_RENDER_SHARED_CONTEXT
-        , lastUsedGLContext()
-#else
-        , glContextPoolEmpty()
-        , attachedGLContexts()
-#endif
-        , glShareContext()
-        , currentOpenGLRendererMaxTexSize(0)
+    GL::ContextPool* pool(int device)
     {
+        std::lock_guard<std::mutex> k(mutex);
+        std::map<int, std::unique_ptr<GL::ContextPool> >::iterator found = pools.find(device);
+
+        return (found == pools.end()) ? nullptr : found->second.get();
     }
 };
 
 GPUContextPool::GPUContextPool()
     : _imp( new GPUContextPoolPrivate() )
 {
+    _imp->hooks.log = logOpenGLMessage;
+#ifdef DEBUG
+    // the render threads trap floating-point exceptions in debug builds; drivers raise them (e.g. Mesa's
+    // llvmpipe while it creates a context)
+    _imp->hooks.driverCall = [](const std::function<void()>& call) {
+        boost_adaptbx::floating_point::no_exception_trapping noTrap;
+        call();
+    };
+#endif
+    // Hooks::getProcAddress stays the backend's loader: glad's loader is for the viewer's contexts (Qt's)
+    _imp->hooks.acceptSoftware = OpenGLRenderers::softwareAllowed();
 }
 
 GPUContextPool::~GPUContextPool()
 {
+    clear();
+}
+
+const GL::Hooks&
+GPUContextPool::hooks() const
+{
+    return _imp->hooks;
+}
+
+bool
+GPUContextPool::probe(std::string* error)
+{
+    std::vector<OpenGLRendererInfo> listed;
+    std::vector<GL::Backend> listedBackends;
+    for (const GL::RendererInfo& r : GL::listRenderers(_imp->hooks)) {
+        listed.push_back( toNatron(r) );
+        listedBackends.push_back(r.backend);
+    }
+    _imp->renderers.clear();
+    _imp->rendererBackends.clear();
+    for (const OpenGLRendererInfo& r : OpenGLRenderers::usable(listed, _imp->hooks.acceptSoftware)) {
+        GL::Backend b = GL::Backend::EGLSurfaceless;
+        GL::backendFromName(r.backend, b);
+        std::string why;
+        if ( !meetsRenderingRequirements(_imp->hooks, b, r, &why) ) {
+            logOpenGLMessage( OFX::Host::LogLevel::Warning, r.label() + ": not used for OpenGL rendering (" + why + ")" );
+            continue;
+        }
+        _imp->renderers.push_back(r);
+        _imp->rendererBackends.push_back(b);
+    }
+    if ( _imp->renderers.empty() ) {
+        if (error) {
+            *error = OpenGLRenderers::noUsableRendererReason(listed, _imp->hooks.acceptSoftware);
+        }
+
+        return false;
+    }
+    // a context on the default device: the renderers listed may still fail to give one
+    const std::unique_ptr<GL::Context> context = GL::createContext(_imp->hooks, {_imp->rendererBackends[0]}, _imp->renderers[0].id, error);
+
+    return context != nullptr;
+}
+
+const std::vector<OpenGLRendererInfo>&
+GPUContextPool::renderers() const
+{
+    return _imp->renderers;
+}
+
+void
+GPUContextPool::setDevices(const std::vector<int>& enabled,
+                           int maxContextsPerDevice)
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    _imp->maxContexts = std::max(maxContextsPerDevice, 1);
+    _imp->devices.clear();
+    for (int d : enabled) {
+        if ( (d < 0) || ( d >= (int)_imp->renderers.size() ) ) {
+            continue;
+        }
+        _imp->devices.push_back(d);
+        std::unique_ptr<GL::ContextPool>& pool = _imp->pools[d];
+        if (pool) {
+            pool->setMaxContexts(_imp->maxContexts);
+        } else {
+            const GL::Hooks hooks = _imp->hooks;
+            const GL::Backend backend = _imp->rendererBackends[d];
+            const int id = _imp->renderers[d].id;
+            pool = std::make_unique<GL::ContextPool>( [hooks, backend, id]() {
+                return GL::createContext(hooks, {backend}, id);
+            }, _imp->maxContexts );
+        }
+    }
+    // the pools of the devices disabled now stay (instances may be attached to their contexts), unused
+}
+
+std::vector<int>
+GPUContextPool::devices() const
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+
+    return _imp->devices;
+}
+
+GL::Context*
+GPUContextPool::acquire(const void* key,
+                        int* device,
+                        bool wait,
+                        const std::function<bool()>& abort)
+{
+    std::vector<int> order; // the devices, from the next one (round-robin)
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        if ( _imp->devices.empty() ) {
+            return nullptr;
+        }
+        const std::size_t n = _imp->devices.size();
+        const std::size_t first = _imp->next++ % n;
+        for (std::size_t i = 0; i < n; ++i) {
+            order.push_back( _imp->devices[(first + i) % n] );
+        }
+    }
+    // one device per frame tree: preferably one with a free context, the frames spread across the devices
+    for (int d : order) {
+        GL::ContextPool* pool = _imp->pool(d);
+        GL::Context* context = pool ? pool->tryAcquire(key) : nullptr;
+        if (context) {
+            *device = d;
+
+            return context;
+        }
+    }
+    if (!wait) {
+        return nullptr;
+    }
+    GL::ContextPool* pool = _imp->pool( order.front() );
+    GL::Context* context = pool ? pool->acquire(key, abort) : nullptr;
+    if (context) {
+        *device = order.front();
+    }
+
+    return context;
+}
+
+void
+GPUContextPool::wake()
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    for (std::map<int, std::unique_ptr<GL::ContextPool> >::iterator it = _imp->pools.begin(); it != _imp->pools.end(); ++it) {
+        it->second->wake();
+    }
+}
+
+int
+GPUContextPool::maxContexts() const
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+
+    return _imp->maxContexts * (int)_imp->devices.size();
+}
+
+void
+GPUContextPool::deferDetach(const EffectInstance* mainInstance,
+                            const EffectInstancePtr& instance)
+{
+    const GL::Context* context = instance->getAttachedOpenGLContext();
+    if (!context) {
+        return; // nothing to detach: destroyed with the last reference
+    }
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    _imp->deferredDetach.insert( std::make_pair( context, std::make_pair(mainInstance, instance) ) );
+}
+
+void
+GPUContextPool::detachDeferredClonesOf(const EffectInstance* mainInstance)
+{
+    // without the GIL: a render thread may hold detachMutex while it detaches, and that may need the GIL
+    PythonGILUnlocker gilUnlocker;
+    MainThreadOpenGLGuard mainThreadContext;
+    // declared before the locks: the clones are destroyed after they are released (their destructors call the
+    // plug-in, CP.22), but still before their main instance (they share its parameters, #1801)
+    std::vector<EffectInstancePtr> toDetach, detached;
+    {
+        std::lock_guard<std::mutex> detaching(_imp->detachMutex);
+        {
+            std::lock_guard<std::mutex> k(_imp->mutex);
+            for (DeferredMap::iterator it = _imp->deferredDetach.begin(); it != _imp->deferredDetach.end(); ) {
+                if (it->second.first == mainInstance) {
+                    toDetach.push_back( std::move(it->second.second) );
+                    it = _imp->deferredDetach.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            std::pair<DetachedMap::iterator, DetachedMap::iterator> range = _imp->detached.equal_range(mainInstance);
+            for (DetachedMap::iterator it = range.first; it != range.second; ++it) {
+                detached.push_back( std::move(it->second) );
+            }
+            _imp->detached.erase(range.first, range.second);
+        }
+        for (const EffectInstancePtr& instance : toDetach) {
+            instance->dettachAllOpenGLContexts();
+        }
+    }
+    {
+        // the clones of this instance that destroyDetached() took before are destroyed first: this instance may be
+        // destroyed on another thread (its last reference dropped there before destroyDetached() could keep it), and
+        // they share its parameters (#1801). Not those that this thread destroys: it would wait for itself (#2133).
+        std::unique_lock<std::mutex> k(_imp->mutex);
+        const std::thread::id self = std::this_thread::get_id();
+        _imp->destroyedCond.wait( k, [this, mainInstance, self]() {
+            std::pair<std::multimap<const EffectInstance*, std::thread::id>::const_iterator,
+                      std::multimap<const EffectInstance*, std::thread::id>::const_iterator> range = _imp->destroying.equal_range(mainInstance);
+
+            return std::find_if( range.first, range.second, [self](const std::pair<const EffectInstance* const, std::thread::id>& d) {
+                return d.second != self;
+            } ) == range.second;
+        } );
+    }
+    // all destroyed here, without a lock (their destructors call the plug-in, CP.22)
+}
+
+void
+GPUContextPool::detachDeferred(const GL::Context* context) noexcept
+{
+    // noexcept: the detach errors are logged below; a std::bad_alloc of the vector or of the map (or a failed
+    // mutex lock) terminates, which is accepted, rather than leaking the caller's lease (E.12)
+    PythonGILUnlocker gilUnlocker;
+    std::lock_guard<std::mutex> detaching(_imp->detachMutex);
+    std::vector<std::pair<const EffectInstance*, EffectInstancePtr> > instances;
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        std::pair<DeferredMap::iterator, DeferredMap::iterator> range = _imp->deferredDetach.equal_range(context);
+        for (DeferredMap::iterator it = range.first; it != range.second; ++it) {
+            instances.push_back( std::move(it->second) );
+        }
+        _imp->deferredDetach.erase(range.first, range.second);
+    }
+    if ( instances.empty() ) {
+        return;
+    }
+    for (const std::pair<const EffectInstance*, EffectInstancePtr>& instance : instances) {
+        try {
+            // on this render thread, which holds no context: kOfxActionOpenGLContextDetached on the leased context
+            instance.second->dettachAllOpenGLContexts();
+        } catch (const std::exception& e) {
+            logOpenGLMessage( OFX::Host::LogLevel::Error, std::string("detaching a render clone: ") + e.what() );
+        } catch (...) {
+            logOpenGLMessage( OFX::Host::LogLevel::Error, "detaching a render clone failed" );
+        }
+    }
+    // destroyed on the main thread, which destroys the effects (kOfxActionDestroyInstance): moved, so that this
+    // thread holds no reference once they are in the map, even if a destroyDetached() posted earlier runs now
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        for (std::pair<const EffectInstance*, EffectInstancePtr>& instance : instances) {
+            _imp->detached.emplace( instance.first, std::move(instance.second) );
+        }
+    }
+    postDestroyDetached();
+}
+
+void
+GPUContextPool::postDestroyDetached()
+{
+    if (qApp) {
+        QMetaObject::invokeMethod( qApp, []() {
+            if ( appPTR && appPTR->getGPUContextPool() ) {
+                appPTR->getGPUContextPool()->destroyDetached();
+            }
+        }, Qt::QueuedConnection );
+    }
+}
+
+bool
+GPUContextPool::destroyLater(EffectInstance* effect) noexcept
+{
+    // (the main thread processes the posted destroyDetached(): without an application, now)
+    if (!qApp) {
+        return false;
+    }
+    QThread* const mainThread = qApp->thread();
+    QThread* const thisThread = QThread::currentThread();
+    if ( (thisThread == mainThread) && !GL::heldContext() && !GL::reservedContext() && !OpenGLFrameLease::contextOfThisThread() ) {
+        return false;
+    }
+    // The events posted to it (queued signals, e.g. doEvaluateOnMainThread() of a parameter set by another thread)
+    // would reach it after its node is gone: they are removed now, as its destructor would (QObject::~QObject()).
+    QCoreApplication::removePostedEvents(effect);
+    // A render clone made on a render thread belongs to it (QObject::thread()), which may have ended when the main
+    // thread destroys it: it belongs to the main thread from now on (moveToThread() only works from the thread it
+    // belongs to).
+    if (effect->thread() == thisThread) {
+        effect->moveToThread(mainThread);
+    }
+    // by its main instance, if it is a clone, which destroyDetached() keeps until its clones are destroyed
+    const EffectInstance* const key = effect->getMainInstance() ? effect->getMainInstance() : effect;
+    bool kept = false;
+    {
+        // Under the lock: the new owner writes the effect's weak reference, which destroyDetached() reads for the main
+        // instances of the clones (CP.2)
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        try {
+            DetachedMap::iterator it = _imp->detached.emplace( key, EffectInstancePtr() );
+            try {
+                // A new owner (shared_from_this() works again: its weak reference had expired, but the references that
+                // expired stay so), with this deleter too: a reference revived through shared_from_this() may drop on
+                // a render thread again. If its control block can't be allocated, the constructor calls the deleter,
+                // which then leaves effect to the caller (it may not be destroyed under this lock).
+                bool ownerFailed = false;
+                EffectInstancePtr owner( effect, EffectDeleter{&ownerFailed} );
+                std::get_deleter<EffectDeleter>(owner)->ownerFailed = nullptr;
+                it->second = std::move(owner);
+                kept = true;
+            } catch (...) {
+                _imp->detached.erase(it);
+            }
+        } catch (...) {
+            // (std::bad_alloc) destroyed now by the caller, with the log of a failed detach
+        }
+    }
+    if (kept) {
+        try {
+            postDestroyDetached();
+        } catch (...) {
+            // the next destroyDetached() destroys it, at the latest the one of ~AppManager()
+        }
+    }
+
+    return kept;
+}
+
+void
+GPUContextPool::EffectDeleter::operator()(EffectInstance* effect) const noexcept
+{
+    if (ownerFailed) {
+        // the owner of destroyLater() could not be made: it destroys effect
+        *ownerFailed = true;
+
+        return;
+    }
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+
+    if ( !pool || !pool->destroyLater(effect) ) {
+        delete effect;
+    }
+}
+
+bool
+GPUContextPool::destroyDetached()
+{
+    // declared first, destroyed last: the main instances, kept until their clones are destroyed (they share its
+    // parameters, #1801), even if their last reference drops meanwhile (on this thread, e.g. their node deleted in a
+    // dialog that a clone's destructor opens, or on another one, #2133)
+    std::vector<EffectInstancePtr> mainInstancesKept;
+    DetachedMap detached;
+    const std::thread::id self = std::this_thread::get_id();
+    std::vector<std::multimap<const EffectInstance*, std::thread::id>::iterator> destroying;
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        // Not the effects of a main instance whose clones an outer call on this thread (in a dialog that a clone's
+        // destructor opens) is destroying: that instance (given to destroyLater() since) must outlive them. That
+        // outer call posts the next call once it is done; this one doesn't (in the dialog's event loop, a posted call
+        // would find them again and post again, without end).
+        for (DetachedMap::iterator it = _imp->detached.begin(); it != _imp->detached.end(); ) {
+            if ( _imp->destroying.count(it->first) ) {
+                ++it;
+            } else {
+                detached.insert( _imp->detached.extract(it++) );
+            }
+        }
+        for (DetachedMap::iterator it = detached.begin(); it != detached.end(); it = detached.upper_bound(it->first)) {
+            // alive: a main instance whose destructor runs takes its clones from the map (detachDeferredClonesOf())
+            // before it is freed, under this lock, and destroyLater() gives it a new owner under this lock. If its
+            // destructor runs already (no reference left), it waits for them below.
+            EffectInstancePtr mainInstance = const_cast<EffectInstance*>(it->first)->weak_from_this().lock();
+            if (mainInstance) {
+                mainInstancesKept.push_back( std::move(mainInstance) );
+            }
+        }
+        for (const DetachedMap::value_type& clone : detached) {
+            destroying.push_back( _imp->destroying.emplace(clone.first, self) );
+        }
+    }
+    // destroyed here, on the main thread, without a lock (their destructors call the plug-in, CP.22)
+    detached.clear();
+    bool left = false;
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        // only the entries of this call (std::multimap: its iterators stay valid)
+        for (std::multimap<const EffectInstance*, std::thread::id>::iterator it : destroying) {
+            _imp->destroying.erase(it);
+        }
+        // the effects that nested calls left (or that arrived meanwhile, which have their own post)
+        left = !_imp->detached.empty();
+    }
+    _imp->destroyedCond.notify_all();
+    if ( left && !destroying.empty() ) {
+        postDestroyDetached();
+    }
+
+    return left;
+}
+
+void
+GPUContextPool::release(const void* key,
+                        int device)
+{
+    GL::ContextPool* pool = _imp->pool(device);
+    assert(pool);
+    if (pool) {
+        pool->release(key);
+    }
 }
 
 void
 GPUContextPool::clear()
 {
-    QMutexLocker k(&_imp->contextPoolMutex);
-
-    _imp->glContextPool.clear();
-}
-
-
-int
-GPUContextPool::getCurrentOpenGLRendererMaxTextureSize() const
-{
-    QMutexLocker k(&_imp->contextPoolMutex);
-    return _imp->currentOpenGLRendererMaxTexSize;
-}
-
-OSGLContextPtr
-GPUContextPool::attachGLContextToRender(bool checkIfGLLoaded)
-{
-    if (checkIfGLLoaded && (!appPTR->isOpenGLLoaded() || !appPTR->getCurrentSettings()->isOpenGLRenderingEnabled())) {
-        return OSGLContextPtr();
+    std::map<int, std::unique_ptr<GL::ContextPool> > pools;
+    DeferredMap deferred;
+    DetachedMap detached;
+    {
+        std::lock_guard<std::mutex> k(_imp->mutex);
+        pools.swap(_imp->pools);
+        deferred.swap(_imp->deferredDetach);
+        detached.swap(_imp->detached);
+        _imp->devices.clear();
     }
-    QMutexLocker k(&_imp->contextPoolMutex);
-
-    // Context-sharing disabled as it is not needed
-    OSGLContextPtr shareContext;// _imp->glShareContext.lock();
-    OSGLContextPtr newContext;
-    SettingsPtr settings =  appPTR->getCurrentSettings();
-    GLRendererID rendererID;
-    if (settings) {
-        rendererID = settings->getActiveOpenGLRendererID();
-    }
-
-    int maxContexts = settings ? std::max(settings->getMaxOpenGLContexts(), 1) : 1;
-
-#ifndef NATRON_RENDER_SHARED_CONTEXT
-    while (_imp->glContextPool.empty() && (int)_imp->attachedGLContexts.size() >= maxContexts) {
-        _imp->glContextPoolEmpty.wait(k.mutex());
-    }
-    if ( _imp->glContextPool.empty() ) {
-        assert( (int)_imp->attachedGLContexts.size() < maxContexts );
-        //  Create a new one
-        newContext = std::make_shared<OSGLContext>( FramebufferConfig(), shareContext.get(), GLVersion.major, GLVersion.minor, rendererID );
-    } else {
-        std::set<OSGLContextPtr>::iterator it = _imp->glContextPool.begin();
-        newContext = *it;
-        assert(newContext);
-        _imp->glContextPool.erase(it);
-    }
-#else
-
-    if ( (int)_imp->glContextPool.size() < maxContexts ) {
-        //  Create a new one
-        newContext = std::make_shared<OSGLContext>( FramebufferConfig(), shareContext.get(), GLVersion.major, GLVersion.minor, rendererID );
-        _imp->glContextPool.insert(newContext);
-    } else {
-        while ((int)_imp->glContextPool.size() > maxContexts) {
-            _imp->glContextPool.erase(_imp->glContextPool.begin());
-        }
-
-        // Cycle through all contexts for all renders
-        OSGLContextPtr lastContext = _imp->lastUsedGLContext.lock();
-        if (!lastContext) {
-            newContext = *_imp->glContextPool.begin();
-        } else {
-            std::set<OSGLContextPtr>::iterator foundLast = _imp->glContextPool.find(lastContext);
-            assert( foundLast != _imp->glContextPool.end() );
-            if ( foundLast == _imp->glContextPool.end() ) {
-                throw std::logic_error("No context to attach");
-            } else {
-                std::set<OSGLContextPtr>::iterator next = foundLast;
-                ++next;
-                if ( next == _imp->glContextPool.end() ) {
-                    next = _imp->glContextPool.begin();
-                }
-                newContext = *next;
-            }
-        }
-    }
-
-#endif //NATRON_RENDER_SHARED_CONTEXT
-    assert(newContext);
-
-    if (settings) {
-        if (!_imp->currentOpenGLRendererMaxTexSize) {
-            newContext->setContextCurrentNoRender();
-            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &_imp->currentOpenGLRendererMaxTexSize);
-            newContext->unsetCurrentContextNoRender();
-        }
-    }
-
-    // If this is the first context, set it as the sharing context
-    if (!shareContext) {
-        _imp->glShareContext = newContext;
-    }
-
-#ifndef NATRON_RENDER_SHARED_CONTEXT
-    _imp->attachedGLContexts.insert(newContext);
-#else
-    _imp->lastUsedGLContext = newContext;
+    // every effect, destroyed before (at exit), destroyed its deferred render clones first (detachDeferredClonesOf()),
+    // and ~AppManager() destroyed the detached ones before the plug-ins were unloaded (destroyDetached())
+    assert( deferred.empty() && detached.empty() );
+    deferred.clear();
+    detached.clear();
+#ifdef DEBUG
+    // the contexts are destroyed after the event loop, where main() traps floating-point exceptions
+    boost_adaptbx::floating_point::no_exception_trapping noTrap;
 #endif
+    pools.clear();
+}
 
-    return newContext;
-} // GPUContextPool::attachGLContextToRender
+thread_local OpenGLFrameLease* OpenGLFrameLease::tCurrent = nullptr;
+
+OpenGLFrameLease::OpenGLFrameLease(bool needed,
+                                   bool isFrameRender,
+                                   const AbortableRenderInfoPtr& abortInfo)
+    : _owner( std::this_thread::get_id() )
+    , _previous(tCurrent)
+{
+    if (_previous && _previous->_context) {
+        // a frame render nested on this thread (e.g. in an action of an outer render): the outer frame's context
+        _context = _previous->_context;
+        _device = _previous->_device;
+    } else if ( needed && appPTR && appPTR->getGPUContextPool() && appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() ) {
+        GPUContextPool* pool = appPTR->getGPUContextPool();
+        // First in the lock order (#1984, option A): only the render of a frame by a render thread waits for a
+        // context, never one with a render lock held (asserted in debug builds; release builds don't wait then),
+        // and never the main thread (the render args of actions, of a preview, of a project load): they take a free
+        // context or render on the CPU.
+        const bool lockHeld = EffectInstance::isRenderLockHeldByThisThread();
+        assert( _previous || !isFrameRender || !lockHeld );
+        const bool mainThread = qApp && ( QThread::currentThread() == qApp->thread() );
+        // nested in a frame that took no context (it needed none): a free context only, the outer frame may hold
+        // locks
+        const bool wait = !_previous && isFrameRender && !lockHeld && !mainThread;
+        if (wait) {
+            // without the GIL: the renders that hold the contexts may need it (a Python expression)
+            PythonGILUnlocker gilUnlocker;
+            AbortableRenderInfoWPtr weakAbort = abortInfo;
+            _context = pool->acquire( this, &_device, true, [weakAbort]() {
+                AbortableRenderInfoPtr a = weakAbort.lock();
+
+                return a && a->isAborted();
+            } );
+        } else {
+            _context = pool->acquire(this, &_device, false);
+        }
+        _acquired = (_context != nullptr);
+        // only a waiting top-level lease detaches (it holds no render lock, CP.21); the others leave the clones
+        // to the next one
+        if (_acquired && wait) {
+            // the render clones waiting to be detached from this context: this thread holds no context, and no other
+            // thread uses this one (GPUContextPool::deferDetach()). noexcept: the lease is released by the destructor
+            // only if this constructor returns.
+            pool->detachDeferred(_context);
+        }
+    }
+    tCurrent = this; // last: no thread-local state if the constructor throws
+}
+
+OpenGLFrameLease::~OpenGLFrameLease()
+{
+    assert(tCurrent == this);
+    tCurrent = _previous;
+    if (_acquired) {
+        appPTR->getGPUContextPool()->release(this, _device);
+    }
+}
 
 void
-GPUContextPool::releaseGLContextFromRender(const OSGLContextPtr& context)
+OpenGLFrameLease::setNeededRenderGotNoContext()
 {
-#ifndef NATRON_RENDER_SHARED_CONTEXT
-    QMutexLocker k(&_imp->contextPoolMutex);
-
-    // The thread has a context on its TLS so it must be found in the attached contexts set
-    std::set<OSGLContextPtr>::iterator foundAttached = _imp->attachedGLContexts.find(context);
-
-    assert( foundAttached != _imp->attachedGLContexts.end() );
-    if ( foundAttached != _imp->attachedGLContexts.end() ) {
-        // Re-insert back into the contextPool so it can be re-used
-        _imp->glContextPool.insert(*foundAttached);
-        _imp->attachedGLContexts.erase(foundAttached);
-
-        // Wake-up one thread waiting in attachContextToThread().
-        // No need to wake all threads because each thread releasing a context will wake up one thread.
-        _imp->glContextPoolEmpty.wakeOne();
+    // the outer frame renders fail too
+    for (OpenGLFrameLease* lease = tCurrent; lease; lease = lease->_previous) {
+        lease->_neededRenderGotNoContext = true;
     }
-#else
-    Q_UNUSED(context);
-#endif
+}
+
+bool
+OpenGLFrameLease::neededRenderGotNoContext()
+{
+    // (a frame render nested after the failure, e.g. in an action of a node downstream: its outer frame's)
+    for (const OpenGLFrameLease* lease = tCurrent; lease; lease = lease->_previous) {
+        if (lease->_neededRenderGotNoContext) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+GL::Context*
+OpenGLFrameLease::contextOfThisThread()
+{
+    return tCurrent ? tCurrent->_context : nullptr;
+}
+
+thread_local int OpenGLParallelWork::tDepth = 0;
+
+MainThreadOpenGLGuard::MainThreadOpenGLGuard()
+{
+    if ( appPTR && qApp && ( QThread::currentThread() == qApp->thread() ) ) {
+        _restore = appPTR->saveOpenGLContext();
+    }
+}
+
+MainThreadOpenGLGuard::~MainThreadOpenGLGuard()
+{
+    if (_restore) {
+        _restore();
+    }
+}
+
+GL::Context*
+OpenGLFrameLease::contextForThisThread() const
+{
+    // the frame's thread only, and never in a parallel work, which may run on it (a tile of QtConcurrent): the
+    // threads that render a frame's tiles never wait for its context, nor make it current on two threads (#1927)
+    if ( (std::this_thread::get_id() != _owner) || OpenGLParallelWork::isRunning() ) {
+        return nullptr;
+    }
+
+    return _context;
+}
+
+thread_local OpenGLRenderScope* OpenGLRenderScope::tCurrent = nullptr;
+
+OpenGLRenderScope::OpenGLRenderScope(GL::Attachment& attachment,
+                                     GL::Context& context)
+    : _mainThreadContext()
+    , _current(context)
+    , _session()
+    , _previous(tCurrent)
+{
+    if ( _current.ok() ) {
+        _session.emplace(attachment, _current);
+    }
+    tCurrent = this;
+}
+
+OpenGLRenderScope::~OpenGLRenderScope()
+{
+    assert(tCurrent == this);
+    tCurrent = _previous;
+    _session.reset(); // before the CurrentContext
+}
+
+bool
+OpenGLRenderScope::ok() const
+{
+    return _session && _session->ok();
+}
+
+OfxStatus
+OpenGLRenderScope::status() const
+{
+    return _session ? _session->status() : kOfxStatFailed;
+}
+
+namespace {
+// the OpenGL 1.1 functions of Natron's projection setup, from the context (not glad's: those are the viewer's)
+typedef unsigned int GLenumT;
+typedef void (NATRON_GLAPIENTRY *PFNMatrixMode)(GLenumT mode);
+typedef void (NATRON_GLAPIENTRY *PFNLoadIdentity)();
+typedef void (NATRON_GLAPIENTRY *PFNOrtho)(double left, double right, double bottom, double top, double zNear, double zFar);
+typedef void (NATRON_GLAPIENTRY *PFNFinish)();
+typedef void (NATRON_GLAPIENTRY *PFNViewport)(int x, int y, int width, int height);
+const GLenumT kGLModelView = 0x1700;  // GL_MODELVIEW
+const GLenumT kGLProjection = 0x1701; // GL_PROJECTION
+} // anon namespace
+
+void
+OpenGLRenderScope::setOutput(OFX::Host::ImageEffect::Image& image,
+                             const OfxRectI& renderWindow,
+                             bool finishFirst)
+{
+    assert( ok() );
+    GL::Context& context = _session->context();
+    _session->setOutput(image, renderWindow); // the render target, and the viewport on it
+    PFNMatrixMode matrixMode = reinterpret_cast<PFNMatrixMode>( context.getProcAddress("glMatrixMode") );
+    PFNLoadIdentity loadIdentity = reinterpret_cast<PFNLoadIdentity>( context.getProcAddress("glLoadIdentity") );
+    PFNOrtho ortho = reinterpret_cast<PFNOrtho>( context.getProcAddress("glOrtho") );
+    PFNFinish finish = reinterpret_cast<PFNFinish>( context.getProcAddress("glFinish") );
+    context.driverCall([&]() {
+        if (finishFirst && finish) {
+            // previous asynchronous operations done: some plug-ins need it (Hitfilm Ignite plug-ins)
+            finish();
+        }
+        // The projection of the render window, which third-party plug-ins expect (OFX leaves the matrices to
+        // the plug-in; HostSupport sets the framebuffer and the viewport only)
+        if (matrixMode && loadIdentity && ortho) {
+            matrixMode(kGLProjection);
+            loadIdentity();
+            ortho(renderWindow.x1, renderWindow.x2, renderWindow.y1, renderWindow.y2, -1, 1);
+            matrixMode(kGLModelView);
+            loadIdentity();
+        }
+    });
+}
+
+OFX::Host::ImageEffect::Texture*
+OpenGLRenderScope::loadTexture(OFX::Host::ImageEffect::ClipInstance& clip,
+                               OfxTime time,
+                               const char* format,
+                               const OfxRectD* region)
+{
+    assert( ok() && !_fetching );
+    struct Fetching
+    {
+        bool& f;
+        explicit Fetching(bool& b) : f(b) { f = true; }
+        ~Fetching() { f = false; }
+    } fetching(_fetching);
+
+    return _session->loadTexture(clip, time, format, region);
+}
+
+OpenGLRenderScope::Fetch::Fetch(OpenGLRenderScope* scope)
+    : _scope( (scope && scope->ok() && !scope->_fetching && (scope == tCurrent)) ? scope : nullptr )
+{
+    if (_scope) {
+        _scope->_fetching = true;
+        _scope->_current.suspend();
+    }
+}
+
+OpenGLRenderScope::Fetch::~Fetch()
+{
+    if (!_scope) {
+        return;
+    }
+    if ( !_scope->_current.resume() ) {
+        _scope->_lost = true;
+    } else if ( OFX::Host::OpenGL::Texture* output = _scope->_session->output() ) {
+        // A render nested on this thread during the fetch may have used the context: the framebuffer and the
+        // viewport of the action again, as RenderSession::loadTexture() does (its other GL state is the plug-in's)
+        GL::Context& context = _scope->_session->context();
+        PFNViewport viewport = reinterpret_cast<PFNViewport>( context.getProcAddress("glViewport") );
+        context.driverCall([&]() {
+            output->bindAsRenderTarget();
+            if (viewport) {
+                const OfxRectI& b = output->bounds();
+                viewport(0, 0, b.x2 - b.x1, b.y2 - b.y1);
+            }
+        });
+    }
+    _scope->_fetching = false;
+}
+
+OpenGLRenderScope*
+OpenGLRenderScope::current()
+{
+    return tCurrent;
 }
 
 NATRON_NAMESPACE_EXIT

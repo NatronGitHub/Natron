@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -37,6 +37,8 @@
 #include <algorithm> // min, max
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <fstream> // ifstream
+#include <iterator> // istreambuf_iterator
 
 #if defined(_WIN32)
 #  include <windows.h>
@@ -188,6 +190,30 @@ printAsRAM(U64 bytes)
     return QCoreApplication::translate("MemoryInfo", "%1 byte(s)").arg( QLocale().toString( (uint)bytes ) );
 }
 
+std::optional<U64>
+parseMemAvailable(const std::string& procMeminfo)
+{
+    // lines like "MemAvailable:   12345678 kB" (the kernel's proc_meminfo_show(), in kB)
+    const std::string key = "MemAvailable:";
+    std::istringstream lines(procMeminfo);
+    std::string line;
+    while ( std::getline(lines, line) ) {
+        if (line.compare(0, key.size(), key) != 0) {
+            continue;
+        }
+        std::istringstream fields( line.substr( key.size() ) );
+        U64 value = 0;
+        std::string unit;
+        if ( !(fields >> value) ) {
+            return std::nullopt;
+        }
+        fields >> unit;
+
+        return unit == "kB" ? value * 1024 : value;
+    }
+
+    return std::nullopt;
+}
 
 std::size_t
 getAmountFreePhysicalRAM()
@@ -201,12 +227,22 @@ getAmountFreePhysicalRAM()
 
     return statex.ullAvailPhys;
 #elif defined(__linux__) || defined(__linux) || defined(linux) || defined(__gnu_linux__)
+    // MemAvailable counts the page cache that the kernel gives back to programs; sysinfo()'s freeram (MemFree)
+    // doesn't, and is often low after reading many files (#2226)
+    {
+        std::ifstream meminfo("/proc/meminfo");
+        const std::string text( (std::istreambuf_iterator<char>(meminfo)), std::istreambuf_iterator<char>() );
+        if ( const std::optional<U64> available = parseMemAvailable(text) ) {
+            return *available;
+        }
+    }
+    // before Linux 3.14: the free memory and the buffers (sysinfo() has no page cache)
     struct sysinfo memInfo;
-    sysinfo (&memInfo);
-    long long totalAvailableRAM = memInfo.freeram;
-    totalAvailableRAM *= memInfo.mem_unit;
+    if (sysinfo(&memInfo) != 0) {
+        return 0;
+    }
 
-    return totalAvailableRAM;
+    return ( U64(memInfo.freeram) + memInfo.bufferram ) * memInfo.mem_unit;
 #elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__) || defined(__APPLE__)
     // and http://source.winehq.org/git/wine.git/blob/HEAD:/dlls/kernel32/heap.c
     unsigned long long ullAvailPhys;
@@ -259,6 +295,28 @@ getAmountFreePhysicalRAM()
         }
 
         mach_port_deallocate(mach_task_self(), host);
+    }
+#elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
+    // the free and inactive pages, as on macOS, and the cached pages before FreeBSD 12 (HW_USERMEM, used below if
+    // these fail, is the memory not wired by the kernel, not the free memory: #2268)
+    {
+        const auto vmStat = [](const char* name, u_int* value) {
+            size_t size = sizeof(*value);
+
+            return sysctlbyname(name, value, &size, NULL, 0) == 0 && size == sizeof(*value);
+        };
+        u_int pageSize = 0;
+        u_int freeCount = 0;
+        u_int inactiveCount = 0;
+        u_int cacheCount = 0;
+        if ( vmStat("vm.stats.vm.v_page_size", &pageSize) &&
+             vmStat("vm.stats.vm.v_free_count", &freeCount) &&
+             vmStat("vm.stats.vm.v_inactive_count", &inactiveCount) ) {
+            if ( !vmStat("vm.stats.vm.v_cache_count", &cacheCount) ) {
+                cacheCount = 0;
+            }
+            ullAvailPhys = ( (unsigned long long)freeCount + inactiveCount + cacheCount ) * pageSize;
+        }
     }
 #endif
 

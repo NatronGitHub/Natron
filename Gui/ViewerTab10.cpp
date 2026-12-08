@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -288,7 +288,7 @@ ViewerTab::abortRendering()
         for (std::list<ViewerTab*>::const_iterator it = activeNodes.begin(); it != activeNodes.end(); ++it) {
             ViewerInstance* viewer = (*it)->getInternalNode();
             if (viewer) {
-                viewer->getRenderEngine()->abortRenderingNoRestart();
+                viewer->getRenderEngine()->stopPlayback();
             }
         }
     }
@@ -322,8 +322,13 @@ ViewerTab::onEngineStarted(bool forward)
 void
 ViewerTab::onSetDownPlaybackButtonsTimeout()
 {
+    Gui* gui = getGui();
+    if (!gui) {
+        // closing (#2491)
+        return;
+    }
     if ( _imp->viewerNode && _imp->viewerNode->getRenderEngine() && !_imp->viewerNode->getRenderEngine()->isDoingSequentialRender() ) {
-        const std::list<ViewerTab*>& viewers = getGui()->getViewersList();
+        const std::list<ViewerTab*>& viewers = gui->getViewersList();
         for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
             if ( (*it)->_imp->play_Forward_Button ) {
                 (*it)->_imp->play_Forward_Button->setDown(false);
@@ -349,6 +354,15 @@ ViewerTab::onEngineStopped()
     _imp->mustSetUpPlaybackButtonsTimer.start(200);
 
     _imp->currentFrameBox->setValue( _imp->viewerNode->getTimeline()->currentFrame() );
+
+    // A playback stopped for good by K (a restart stops the engine too, with auto-restart on): show the current frame
+    // as it is now. A change made just before K restarted the playback, and K stopped that restart before it displayed
+    // anything. At once, not as a posted request, which would restart a playback started meanwhile (K then L).
+    RenderEnginePtr engine = _imp->viewerNode->getRenderEngine();
+    GuiAppInstancePtr app = getGui()->getApp();
+    if ( app && !engine->isPlaybackAutoRestartEnabled() ) {
+        engine->renderCurrentFrameNotAsPlayback(app->isRenderStatsActionChecked(), true);
+    }
 
     if ( getGui() && getGui()->isGUIFrozen() && appPTR->getCurrentSettings()->isAutoTurboEnabled() ) {
         getGui()->onFreezeUIButtonClicked(false);

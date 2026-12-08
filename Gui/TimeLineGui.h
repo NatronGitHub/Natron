@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -131,6 +131,9 @@ public:
     void centerOn_tripleSync(SequenceTime left, SequenceTime right);
 
     void getVisibleRange(SequenceTime* left, SequenceTime* right) const;
+
+    /// the frames on the cached-frames line (in RAM or on disk), in increasing order
+    std::list<SequenceTime> getCachedFrames() const;
 
 public Q_SLOTS:
 

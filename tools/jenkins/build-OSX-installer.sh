@@ -1,7 +1,8 @@
 #!/bin/bash
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <http://www.natron.fr/>,
-# Copyright (C) 2016 INRIA and Alexandre Gauthier
+# Copyright (C) 2018-2027 The Natron developers
+# Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -163,6 +164,8 @@ mkdir -p "${package}/Contents/Plugins/OFX/Natron"
 
 cp -a "${TMP_BINARIES_PATH}/bin/"* "${package}/Contents/MacOS/"
 cp -a "${TMP_BINARIES_PATH}/OFX/Plugins/"*.ofx.bundle "${package}/Contents/Plugins/OFX/Natron/" || true
+# the package must have every plug-in bundle (#2281)
+"$CWD"/check-plugin-bundles.sh "${package}/Contents/Plugins/OFX/Natron"
 
 
 cp -a "${TMP_BINARIES_PATH}/PyPlugs" "${package}/Contents/Plugins/"
@@ -230,7 +233,7 @@ if [ "${COMPILE_TYPE:-}" != "debug" ]; then
 PLUGINDIR="${package}/Contents/Plugins"
 # move all libraries to the same place, put symbolic links instead
 for plugin in "${PLUGINDIR}/OFX/Natron"/*.ofx.bundle; do
-    cd "${plugin}/Contents/Libraries"
+    pushd "${plugin}/Contents/Libraries"
     # relative path to the ${package}/Contents/Frameworks dir
     frameworks="../../../../../../Frameworks"
     for lib in lib*.dylib; do
@@ -253,6 +256,7 @@ for plugin in "${PLUGINDIR}/OFX/Natron"/*.ofx.bundle; do
             done
         done
     fi
+    popd # pushd "${plugin}/Contents/Libraries"
 done
 
 fi
@@ -281,28 +285,20 @@ else
 fi
 QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 
-## all Qt frameworks:
+## the Qt frameworks that the DMG ships (#2311)
+# shellcheck source=qt-modules.sh
+source "${CWD}/qt-modules.sh"
 case "${QT_VERSION_MAJOR}" in
 5)
-    qt_libs=( Qt3DAnimation Qt3DCore Qt3DExtras Qt3DInput Qt3DLogic Qt3DQuick Qt3DQuickAnimation Qt3DQuickExtras Qt3DQuickInput Qt3DQuickRender Qt3DQuickScene2D Qt3DRender QtBluetooth QtCharts QtConcurrent QtCore QtDBus QtDataVisualization QtDesigner QtDesignerComponents QtGamepad QtGui QtHelp QtLocation QtMacExtras QtMultimedia QtMultimediaQuick QtMultimediaWidgets QtNetwork QtNetworkAuth QtNfc QtOpenGL QtPdf QtPdfWidgets QtPositioning QtPositioningQuick QtPrintSupport QtQml QtQmlModels QtQmlWorkerScript QtQuick QtQuickControls2 QtQuickParticles QtQuickShapes QtQuickTemplates2 QtQuickTest QtQuickWidgets QtRemoteObjects QtRepParser QtScript QtScriptTools QtScxml QtSensors QtSerialBus QtSerialPort QtSql QtSvg QtTest QtTextToSpeech QtUiPlugin QtWebChannel QtWebEngine QtWebEngineCore QtWebEngineWidgets QtWebSockets QtWidgets QtXml QtXmlPatterns )
+    qt_libs=()
+    for m in "${NATRON_QT_MODULES[@]}"; do
+        qt_libs+=( "Qt${m}" )
+    done
+    unset m
     qt_frameworks_dir="${QTDIR}/lib"
     SBKVER="${QT_VERSION_MAJOR}.${QT_VERSION_MINOR}"
     ;;
 esac
-# Qt modules that are GPL-3 only (no LGPL): a COMMERCIAL build must not ship them, nor their PySide
-# modules. Natron doesn't use them. check-commercial-bundle.sh (is_gpl_lib) also rejects them.
-qt_gpl_libs=( QtCharts QtDataVisualization QtNetworkAuth QtDesigner QtDesignerComponents )
-if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
-    qt_lgpl_libs=()
-    for qtlib in "${qt_libs[@]}"; do
-        case " ${qt_gpl_libs[*]} " in
-            *" ${qtlib} "*) ;;
-            *) qt_lgpl_libs+=( "${qtlib}" );;
-        esac
-    done
-    qt_libs=( "${qt_lgpl_libs[@]}" )
-    unset qt_lgpl_libs
-fi
 STRIP=1
 
 # macdeployqt only works if the package name has the same name as the executable inside:
@@ -344,6 +340,49 @@ echo Executing: "${QTDIR}"/bin/macdeployqt "${app_for_macdeployqt}" "${MACDEPLOY
 "${QTDIR}"/bin/macdeployqt "${app_for_macdeployqt}" "${MACDEPLOYQT_OPTS[@]}"
 # remove temp link
 rm  "${app_for_macdeployqt}"
+
+# check_qt_refs DIR...: fail if a Mach-O file in the directories DIR... (recursively) loads a Qt
+# framework that is not shipped (qt-modules.sh), e.g. a framework that was left out below while
+# Natron, a kept plug-in or libpyside2 still links it: the app would not launch.
+check_qt_refs() {
+    local f fw bad=0
+    while IFS= read -r f; do
+        for fw in $(otool -L "${f}" 2>/dev/null | tail -n +2 | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d / | sort -u); do
+            if ! natron_qt_shipped "${fw}"; then
+                echo "Error: ${f#"${package}/"} loads ${fw}, which is not one of the Qt modules that Natron ships: add it to tools/jenkins/qt-modules.sh"
+                bad=1
+            fi
+        done
+    done < <(find "$@" -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) -print0 | xargs -0 file -N -F $'\t' | awk -F '\t' '$2 ~ /Mach-O/ {sub(/ \(for architecture [^)]*\):?$/, "", $1); print $1}' | sort -u)
+    return "${bad}"
+}
+
+# macdeployqt deploys every plug-in of the directories that the binaries need (all of
+# imageformats/, with qt5-qtwebengine's libqpdf.dylib, which links QtPdf and embeds PDFium), and the
+# frameworks that these plug-ins link: leave out the plug-ins that link a Qt framework that is not
+# shipped (qt-modules.sh) and the plug-in directories of NATRON_QT_PLUGIN_DIRS_LEFT_OUT, then these
+# frameworks. Nothing that stays may load them (check_qt_refs).
+echo "*** Removing the Qt plug-ins and frameworks that Natron doesn't ship"
+for plugin in "${package}/Contents/PlugIns"/*/*.dylib; do
+    [ -f "${plugin}" ] || continue
+    # (the Qt frameworks that the plug-in links)
+    # shellcheck disable=SC2046 # (one framework name per word)
+    if ! natron_qt_plugin_dir_shipped "$(dirname "${plugin}")" ||
+       ! natron_qt_shipped $(otool -L "${plugin}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
+        echo "* Leaving out the Qt plug-in ${plugin#"${package}/Contents/PlugIns/"}"
+        rm -f "${plugin}"
+        rmdir "$(dirname "${plugin}")" 2>/dev/null || true # (if it is empty now)
+    fi
+done
+for fw in "${package}/Contents/Frameworks"/Qt*.framework; do
+    [ -d "${fw}" ] || continue
+    if ! natron_qt_shipped "${fw}"; then
+        echo "* Leaving out $(basename "${fw}")"
+        rm -rf "${fw}"
+    fi
+done
+unset plugin fw
+check_qt_refs "${package}/Contents/MacOS" "${package}/Contents/Frameworks" "${package}/Contents/PlugIns"
 
 natron_binary="${package}/Contents/MacOS/Natron"
 libdir="Frameworks"
@@ -563,12 +602,20 @@ PYLIB="Python.framework/Versions/${PYVER}/lib/python${PYVER}"
 PYSIDE="${PYLIB}/site-packages/${PYSIDE_PKG}"
 rm -rf "${package}/Contents/Frameworks/${PYSIDE}"
 cp -a "${SDK_HOME}/Library/Frameworks/${PYSIDE}" "${package}/Contents/Frameworks/${PYSIDE}"
-if [ "${NATRON_LICENSE:-}" = "COMMERCIAL" ]; then
-    # the PySide modules of the GPL-3 Qt modules (e.g. QtCharts.cpython-311-darwin.so, QtCharts.pyi)
-    for qtlib in "${qt_gpl_libs[@]}"; do
-        rm -f "${package}/Contents/Frameworks/${PYSIDE}/${qtlib}".*
-    done
-fi
+# Only the PySide modules whose Qt frameworks are all shipped (qt-modules.sh), with their .pyi:
+# not e.g. QtWebEngineWidgets or the GPL-3.0-only QtCharts. Nor PySide2's Designer.app, which
+# links QtDesigner.
+rm -rf "${package}/Contents/Frameworks/${PYSIDE}/Designer.app"
+for pymod in "${package}/Contents/Frameworks/${PYSIDE}"/Qt*.so; do
+    # (the Qt frameworks that the module links)
+    # shellcheck disable=SC2046 # (one framework name per word)
+    if ! natron_qt_shipped $(otool -L "${pymod}" | grep -o -E '/Qt[0-9A-Za-z]+\.framework/' | tr -d /); then
+        pyname="$(basename "${pymod}")"
+        echo "* Leaving out ${PYSIDE_PKG}.${pyname%%.*}"
+        rm -f "${package}/Contents/Frameworks/${PYSIDE}/${pyname%%.*}".*
+    fi
+done
+unset pymod pyname
 if [ "${QT_VERSION_MAJOR}" = 5 ]; then
     PYSHIBOKEN="${PYLIB}/site-packages/shiboken2"
     cp -a "${SDK_HOME}/Library/Frameworks/${PYSHIBOKEN}" "${package}/Contents/Frameworks/${PYSHIBOKEN}"
@@ -812,42 +859,6 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
             done
         fi
 
-        LIBADD=( )
-
-        #############################
-        # test if ImageMagick is used
-        if otool -L "${binary}"  | grep -F libMagick > /dev/null; then
-            # Check that ImageMagick is properly installed
-            if ! pkg-config --modversion ImageMagick >/dev/null 2>&1; then
-                echo "Missing ImageMagick -- please install ImageMagick ('sudo port install ImageMagick +no_x11 +universal') and try again." >&2
-                exit 1
-            fi
-
-            # Update the ImageMagick path in startup script.
-            IMAGEMAGICKVER="$(pkg-config --modversion ImageMagick)"
-            IMAGEMAGICKMAJ=${IMAGEMAGICKVER%.*.*}
-            IMAGEMAGICKLIB="$(pkg-config --variable=libdir ImageMagick)"
-            IMAGEMAGICKSHARE="$(pkg-config --variable=prefix ImageMagick)/share"
-            # if I get this right, ${GSED} substitutes in the exe the occurrences of IMAGEMAGICKVER
-            # into the actual value retrieved from the package.
-            # We don't need this because we use MAGICKCORE_PACKAGE_VERSION declared in the <magick/magick-config.h>
-            # ${GSED} -e "s,IMAGEMAGICKVER,$IMAGEMAGICKVER,g" --in-place $pkgbin/DisparityKillerM
-
-            # copy the ImageMagick libraries (.la and .so)
-            cp -r "$IMAGEMAGICKLIB/ImageMagick-$IMAGEMAGICKVER" "${pkglib}/"
-            if [ ! -d "${pkglib}/share" ]; then
-                mkdir "${pkglib}/share"
-            fi
-            cp -r "$IMAGEMAGICKSHARE/ImageMagick-$IMAGEMAGICKMAJ" "${pkglib}/share/"
-
-            # see http://stackoverflow.com/questions/7577052/bash-empty-array-expansion-with-set-u
-            LIBADD=(${LIBADD[@]+"${LIBADD[@]}"} "${pkglib}/ImageMagick-$IMAGEMAGICKVER"/modules-*/*/*.so)
-            #WITH_IMAGEMAGICK=yes
-        fi
-
-        # expand glob patterns in LIBADD (do not double-quote ${LIBADD})
-        #LIBADD="$(echo ${LIBADD})"
-
         # Find out the library dependencies
         # (i.e. ${LOCAL} or ${MACPORTS}), then loop until no changes.
         nfiles=0
@@ -856,7 +867,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
         while $endl; do
             #echo -e "\033[1mLooking for dependencies.\033[0m Round" $a
             # see http://stackoverflow.com/questions/7577052/bash-empty-array-expansion-with-set-u
-            libs=( $(otool -L "${pkglib}"/*.dylib "${LIBADD[@]+${LIBADD[@]}}" "${binary}" 2>/dev/null | grep -F compatibility | cut -d\( -f1 | grep -e "${LOCAL}"'\|'"${HOMEBREW}"'\|'"${MACPORTS}"'\|'"${SDK_HOME}" | sort | uniq) )
+            libs=( $(otool -L "${pkglib}"/*.dylib "${binary}" 2>/dev/null | grep -F compatibility | cut -d\( -f1 | grep -e "${LOCAL}"'\|'"${HOMEBREW}"'\|'"${MACPORTS}"'\|'"${SDK_HOME}" | sort | uniq) )
             if [ -n "${libs[*]-}" ]; then
                 # cp option '-n': do not overwrite any existing file (mainly for pyside and shiboken, which were copied before)
                 cp -n "${libs[@]}" "${pkglib}" || true
@@ -885,7 +896,7 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
                 changes=( ${changes[@]+"${changes[@]}"} -change "$l" "@rpath/$(basename "$l")" )
             done
             if [ -n "${changes[*]-}" ]; then
-                for f in  "${pkglib}"/* "${LIBADD[@]+${LIBADD[@]}}" "${binary}"; do
+                for f in  "${pkglib}"/* "${binary}"; do
                     # avoid directories
                     if [ -f "$f" ]; then
                         chmod +w "$f"
@@ -936,6 +947,53 @@ for bin in "${natronbins[@]}" "${otherbins[@]}"; do
     fi
 done
 
+# The rpaths and library loads into the build machine's MacPorts, Homebrew, /usr/local or SDK
+# that are left in Contents/Frameworks (#2142): the obfuscation below would make them relative
+# paths (R7bUU6jiFv/lib), which dyld resolves against the current directory. Those libraries were
+# copied into the bundle: the rpaths are deleted, and each load (in PySide2's QtUiTools and
+# QtOpenGLFunctions modules and tools, Python.app...) names the bundled copy, relative to the file
+# (@loader_path). tools/tart/check-system-libs.sh fails on a relative rpath or load in the DMG.
+echo "*** Making the build machine's rpaths and library loads bundle-relative"
+find "${pkglib}" -type f -print0 | xargs -0 file -N -F $'\t' |
+    awk -F '\t' '$2 ~ /Mach-O/ && $1 !~ / \(for architecture [^)]*\):?$/ {print $1}' |
+    while IFS= read -r f; do
+        # @loader_path/<up>: the path from the file's directory to ${pkglib}
+        up=""
+        d="$(dirname "${f}")"
+        while [ "${d}" != "${pkglib}" ] && [ "${d}" != / ]; do up="../${up}"; d="$(dirname "${d}")"; done
+        for r in $(otool -l "$f" | awk '$1 == "cmd" {cmd = $2} $1 == "path" && cmd == "LC_RPATH" {print $2}'); do
+            case "${r}" in
+                "${MACPORTS}"|"${MACPORTS}"/*|"${HOMEBREW}"|"${HOMEBREW}"/*|"${LOCAL}"|"${LOCAL}"/*|"${SDK_HOME}"|"${SDK_HOME}"/*)
+                    echo "* Removing rpath ${r} from ${f}"
+                    install_name_tool -delete_rpath "${r}" "${f}"
+                    ;;
+            esac
+        done
+        for l in $(otool -l "$f" | awk '$1 == "cmd" {cmd = $2} $1 == "name" && (cmd == "LC_LOAD_DYLIB" || cmd == "LC_LOAD_WEAK_DYLIB" || cmd == "LC_REEXPORT_DYLIB") {print $2}'); do
+            case "${l}" in
+                "${MACPORTS}"/*|"${HOMEBREW}"/*|"${LOCAL}"/*|"${SDK_HOME}"/*)
+                    # the bundled copy: a Qt or other framework, else a library of Frameworks
+                    rest=""
+                    for p in "${QTDIR}/lib" "${SDK_HOME}/Library/Frameworks" "${MACPORTS}/Library/Frameworks"; do
+                        if [ "${l#"${p}"/}" != "${l}" ] && [ -f "${pkglib}/${l#"${p}"/}" ]; then
+                            rest="${l#"${p}"/}"
+                            break
+                        fi
+                    done
+                    if [ -z "${rest}" ] && [ -f "${pkglib}/$(basename "${l}")" ]; then
+                        rest="$(basename "${l}")"
+                    fi
+                    if [ -z "${rest}" ]; then
+                        echo "Error: ${f} loads ${l}, which is not in ${pkglib}"
+                        exit 1
+                    fi
+                    echo "* Changing ${l} to @loader_path/${up}${rest} in ${f}"
+                    install_name_tool -change "${l}" "@loader_path/${up}${rest}" "${f}"
+                    ;;
+            esac
+        done
+    done
+
 # One last check for MacPorts libs
 echo "*** Checking for remaining MacPorts depends"
 alllibs=( "${package}/Contents/Frameworks/"lib*.dylib )
@@ -966,8 +1024,15 @@ for l in "${alllibs[@]+${alllibs[@]}}"; do
     ${GSED} -e "s@${MACPORTS}@${MACPORTSRAND}@g" -e "s@$HOMEBREW@${HOMEBREWRAND}@g" -e "s@${LOCAL}@${LOCALRAND}@g" -e "s@${SDK_HOME}@${SDKRAND}@g" --in-place "${package}/Contents/Frameworks/${lib}"
 done
 
+# every bundled library has a licence entry (#2228)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${package}/Contents/Frameworks" "${package}/Contents/Plugins/OFX/Natron/"*.ofx.bundle/Contents/Libraries
+# GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
+# notices say
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    "$CWD"/check-gpl-libraw.sh "${package}"
+fi
+
 # and now, obfuscate all the default paths in dynamic libraries
-# and ImageMagick modules and config files
 
 find "${pkglib}" -type f -exec ${GSED} -e "s@${MACPORTS}@${MACPORTSRAND}@g" -e "s@$HOMEBREW@${HOMEBREWRAND}@g" -e "s@${LOCAL}@${LOCALRAND}@g" -e "s@${SDK_HOME}@${SDKRAND}@g" --in-place {} \;
 
@@ -1040,6 +1105,12 @@ if [ -x "${NATRON_PYTHON}" ]; then
     # "${PY_EXE}" -m compileall -f "${PYDIR}/site-packages"
     "${PY_EXE}" -m compileall -f -q "${PYDIR}"
 fi
+
+# Before signing: only the Qt frameworks of qt-modules.sh, and nothing in the app (PySide2 included)
+# loads another one
+echo "*** Checking that the app has and loads only the Qt frameworks of qt-modules.sh"
+natron_qt_check_libs "${pkglib}"
+check_qt_refs "${package}/Contents"
 
 # Must be done before signing frameworks, because these are sealed resources
 if [ -x "${NATRON_PYTHON}" ]; then
@@ -1197,8 +1268,13 @@ oiiotool -i "${DMG_BACK}" --powc 0.3 -o "${DMG_BACK_TMP}"
 
 # window size follows the background image; icon layout unchanged
 # (104px icons, app at (120,180), Applications alias at (400,180))
-dmg_width=$(identify -format '%w' "${DMG_BACK}")
-dmg_height=$(identify -format '%h' "${DMG_BACK}")
+# (sips is part of macOS)
+dmg_width=$(sips -g pixelWidth "${DMG_BACK}" | awk '/pixelWidth:/ {print $2}')
+dmg_height=$(sips -g pixelHeight "${DMG_BACK}" | awk '/pixelHeight:/ {print $2}')
+if [ -z "${dmg_width}" ] || [ -z "${dmg_height}" ]; then
+    echo "Error: cannot read the size of the DMG background ${DMG_BACK}" >&2
+    exit 1
+fi
 
 cat > dmgbuild_settings.py <<EOT
 import os.path

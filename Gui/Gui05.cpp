@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -344,6 +344,8 @@ Gui::wipeLayout()
         QMutexLocker l(&_imp->_panesMutex);
         panesCpy = _imp->_panes;
         _imp->_panes.clear();
+        // the panes are deleted below, as unregisterPane() does for a closed pane
+        _imp->_lastEnteredTabWidget = 0;
     }
     std::list<FloatingWidget*> floatingWidgets = getFloatingWindows();
 

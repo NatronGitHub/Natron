@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -55,7 +55,6 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/Log.h"
 #include "Engine/Node.h"
-#include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputSchedulerThread.h"
@@ -497,7 +496,7 @@ OutputEffectInstance::reportStats(int time,
         ofile << std::endl;
         int nbCacheMiss, nbCacheHit, nbCacheHitButDownscaled;
         it->second.getCacheAccessInfos(&nbCacheMiss, &nbCacheHit, &nbCacheHitButDownscaled);
-        ofile << "Nb cache hit: " << nbCacheMiss << std::endl;
+        ofile << "Nb cache hit: " << nbCacheHit << std::endl;
         ofile << "Nb cache miss: " << nbCacheMiss << std::endl;
         ofile << "Nb cache hit requiring mipmap downscaling: " << nbCacheHitButDownscaled << std::endl;
 

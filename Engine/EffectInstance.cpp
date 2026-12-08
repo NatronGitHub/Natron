@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,6 +28,7 @@
 
 #include <map>
 #include <set>
+#include <unordered_set>
 #include <vector>
 #include <sstream> // stringstream
 #include <algorithm> // min, max
@@ -37,12 +38,14 @@
 #include <limits>
 #include <new> // std::bad_alloc
 #include <stdexcept>
-#include <sstream> // stringstream
+#include <tuple> // tie
 
 #include <QReadWriteLock>
 #include <QCoreApplication>
 #include <QtConcurrentMap> // QtConcurrent
 #include <QtConcurrentRun> // QtConcurrent
+
+#include <ofxNatron.h>
 
 #include "Global/QtCompat.h"
 
@@ -63,7 +66,6 @@
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GraphDepthGuard.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
 #include "Engine/Project.h"
@@ -185,10 +187,6 @@ static void removeFromLayersList(const std::list<ImagePlaneDesc>& toRemove,
 const std::vector<std::string>&
 EffectInstance::getUserPlanes() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
-    assert(tls);
-    tls->userPlaneStrings.clear();
-
     std::list<ImagePlaneDesc> projectLayers = getApp()->getProject()->getProjectDefaultLayers();
 
 
@@ -196,11 +194,21 @@ EffectInstance::getUserPlanes() const
     getNode()->getUserCreatedComponents(&userCreatedLayers);
     mergeLayersList(userCreatedLayers, &projectLayers);
 
-
+    std::vector<std::string> planes;
+    planes.reserve( projectLayers.size() );
     for (std::list<ImagePlaneDesc>::iterator it = projectLayers.begin(); it != projectLayers.end(); ++it) {
-        std::string ofxPlane = ImagePlaneDesc::mapPlaneToOFXPlaneString(*it);
-        tls->userPlaneStrings.push_back(ofxPlane);
+        planes.push_back( ImagePlaneDesc::mapPlaneToOFXPlaneString(*it) );
     }
+
+    // The values of kNatronOfxExtraCreatedPlanes point into these strings: replace them only when the planes changed,
+    // so that the strings a plug-in got from an earlier read stay valid when it reads the property again (#2030).
+    // They are per thread, so another thread never replaces them under a plug-in that reads them.
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
+    assert(tls);
+    if (tls->userPlaneStrings != planes) {
+        tls->userPlaneStrings.swap(planes);
+    }
+
     return tls->userPlaneStrings;
 }
 
@@ -223,13 +231,13 @@ EffectInstance::clearPluginMemoryChunks()
 void
 EffectInstance::setCanSetValue(bool can)
 {
-    _imp->tlsData->getOrCreateTLSData()->canSetValue.push_back(can);
+    _imp->getOrCreateTLSData()->canSetValue.push_back(can);
 }
 
 void
 EffectInstance::invalidateCanSetValueFlag()
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     assert(tls);
     assert( !tls->canSetValue.empty() );
@@ -239,7 +247,7 @@ EffectInstance::invalidateCanSetValueFlag()
 bool
 EffectInstance::isDuringActionThatCanSetValue() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return true;
@@ -256,7 +264,7 @@ EffectInstance::isDuringActionThatCanSetValue() const
 void
 EffectInstance::setNodeRequestThreadLocal(const NodeFrameRequestPtr & nodeRequest)
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         assert(false);
@@ -280,7 +288,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
                                          const NodePtr & treeRoot,
                                          int visitsCount,
                                          const NodeFrameRequestPtr & nodeRequest,
-                                         const OSGLContextPtr& glContext,
+                                         const OpenGLFrameLease* glLease,
                                          int textureIndex,
                                          const TimeLine* timeline,
                                          bool isAnalysis,
@@ -292,7 +300,7 @@ EffectInstance::setParallelRenderArgsTLS(double time,
                                          bool draftMode,
                                          const RenderStatsPtr & stats)
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
     std::list<ParallelRenderArgsPtr>& argsList = tls->frameArgs;
     ParallelRenderArgsPtr args = std::make_shared<ParallelRenderArgs>();
 
@@ -321,14 +329,14 @@ EffectInstance::setParallelRenderArgsTLS(double time,
     args->draftMode = draftMode;
     args->tilesSupported = getNode()->getCurrentSupportTiles();
     args->stats = stats;
-    args->openGLContext = glContext;
+    args->openGLLease = glLease;
     argsList.push_back(args);
 }
 
 bool
 EffectInstance::getThreadLocalRotoPaintTreeNodes(NodesList* nodes) const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return false;
@@ -344,7 +352,7 @@ EffectInstance::getThreadLocalRotoPaintTreeNodes(NodesList* nodes) const
 void
 EffectInstance::setDuringPaintStrokeCreationThreadLocal(bool duringPaintStroke)
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
 
     tls->frameArgs.back()->isDuringPaintStrokeCreation = duringPaintStroke;
 }
@@ -352,7 +360,7 @@ EffectInstance::setDuringPaintStrokeCreationThreadLocal(bool duringPaintStroke)
 void
 EffectInstance::invalidateParallelRenderArgsTLS()
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return;
@@ -369,13 +377,21 @@ EffectInstance::invalidateParallelRenderArgsTLS()
 ParallelRenderArgsPtr
 EffectInstance::getParallelRenderArgsTLS() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
         return ParallelRenderArgsPtr();
     }
 
     return tls->frameArgs.back();
+}
+
+AlphaToColorEnum
+EffectInstance::getAlphaToColorOfRender() const
+{
+    const ParallelRenderArgsPtr args = getParallelRenderArgsTLS();
+
+    return args ? args->alphaToColor : getApp()->getProject()->getAlphaToColor();
 }
 
 U64
@@ -389,7 +405,7 @@ EffectInstance::getHash() const
 U64
 EffectInstance::getRenderHash() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
         //No tls: get the GUI hash
@@ -445,10 +461,14 @@ EffectInstance::Implementation::aborted(bool isRenderResponseToUserInteraction,
         }
 
         // If this node can start sequential renders (e.g: start playback like on the viewer or render on disk) and it is already doing a sequential render, abort
-        // this render
+        // this render, unless that sequential render is being aborted: it shows nothing more, and this render may be the
+        // one that shows the current frame when it stops (ViewerTab::onEngineStopped(), which its renderFinished calls
+        // while the scheduler thread is still ending it, #2435). The abort is read first: the scheduler thread clears its
+        // active state before its abort (GenericSchedulerThread::run()), so the other order could see it active, then
+        // not aborted, at the end of an aborted render.
         OutputEffectInstance* isRenderEffect = dynamic_cast<OutputEffectInstance*>( treeRoot.get() );
         if (isRenderEffect) {
-            if ( isRenderEffect->isDoingSequentialRender() ) {
+            if ( !isRenderEffect->isSequentialRenderBeingAborted() && isRenderEffect->isDoingSequentialRender() ) {
                 return true;
             }
         }
@@ -481,7 +501,7 @@ EffectInstance::aborted() const
 
     if ( !isAbortableThread || !isAbortableThread->getAbortInfo(&isRenderUserInteraction, &abortInfo, &treeRoot) ) {
         // If this thread is not abortable or we did not set the abort info for this render yet, retrieve them from the TLS of this node.
-        EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+        EffectTLSDataPtr tls = _imp->getTLSData();
         if (!tls) {
             return false;
         }
@@ -673,7 +693,7 @@ EffectInstance::retrieveGetImageDataUponFailure(const double time,
 void
 EffectInstance::getThreadLocalInputImages(InputImagesMap* images) const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return;
@@ -684,7 +704,7 @@ EffectInstance::getThreadLocalInputImages(InputImagesMap* images) const
 bool
 EffectInstance::getThreadLocalRegionsOfInterests(RoIMap & roiMap) const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return false;
@@ -694,22 +714,25 @@ EffectInstance::getThreadLocalRegionsOfInterests(RoIMap & roiMap) const
     return true;
 }
 
-OSGLContextPtr
-EffectInstance::getThreadLocalOpenGLContext() const
+const OpenGLFrameLease*
+EffectInstance::getThreadLocalOpenGLFrameLease() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    // the OpenGL context of the frame is taken with the render args of the tree, also when this is the root
+    ParallelRenderArgsSetter::setUpPendingTree();
+
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
-        return OSGLContextPtr();
+        return nullptr;
     }
 
-    return tls->frameArgs.back()->openGLContext.lock();
+    return tls->frameArgs.back()->openGLLease;
 }
 
 void
 EffectInstance::setThreadLocalOpenGLInputTextureFailed()
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( tls && tls->currentRenderArgs.validArgs && tls->currentRenderArgs.isDoingOpenGLRender ) {
         tls->currentRenderArgs.openGLInputTextureFailed = true;
@@ -728,8 +751,12 @@ EffectInstance::getImage(int inputNb,
                          const StorageModeEnum returnStorage,
                          const ImageBitDepthEnum* /*textureDepth*/, // < ignore requested texture depth because internally we use 32bit fp textures, so we offer the highest possible quality anyway.
                          RectI* roiPixel,
-                         Transform::Matrix3x3Ptr* transform)
+                         Transform::Matrix3x3Ptr* transform,
+                         int* transformEdges)
 {
+    if (transformEdges) {
+        *transformEdges = 0;
+    }
     if (time != time) {
         // time is NaN
         return ImagePtr();
@@ -740,7 +767,7 @@ EffectInstance::getImage(int inputNb,
 
     //Check for transform redirections
     InputMatrixMapPtr transformRedirections;
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
     if (tls && tls->currentRenderArgs.validArgs) {
         transformRedirections = tls->currentRenderArgs.transformRedirections;
         if (transformRedirections) {
@@ -749,6 +776,9 @@ EffectInstance::getImage(int inputNb,
                 inputEffect = foundRedirection->second.newInputEffect->getInput(foundRedirection->second.newInputNbToFetchFrom);
                 if (transform) {
                     *transform = foundRedirection->second.cat;
+                }
+                if (transformEdges) {
+                    *transformEdges = foundRedirection->second.transformEdges;
                 }
             }
         }
@@ -844,8 +874,6 @@ EffectInstance::getImage(int inputNb,
 
     ///Try to find in the input images thread-local storage if we already pre-computed the image
     EffectInstance::InputImagesMap inputImagesThreadLocal;
-    OSGLContextPtr glContext;
-    AbortableRenderInfoPtr renderInfo;
     if ( !tls || ( !tls->currentRenderArgs.validArgs && tls->frameArgs.empty() ) ) {
         /*
            This is either a huge bug or an unknown thread that called clipGetImage from the OpenFX plug-in.
@@ -875,8 +903,6 @@ EffectInstance::getImage(int inputNb,
             nodeHash = frameRenderArgs->nodeHash;
             duringPaintStroke = frameRenderArgs->isDuringPaintStrokeCreation;
             isAnalysisPass = frameRenderArgs->isAnalysis;
-            glContext = frameRenderArgs->openGLContext.lock();
-            renderInfo = frameRenderArgs->abortInfo.lock();
         } else {
             //This is a bug, when entering here, frameArgs TLS should always have been set, except for unknown threads.
             nodeHash = getHash();
@@ -894,12 +920,6 @@ EffectInstance::getImage(int inputNb,
             inputImagesThreadLocal = renderArgs.inputImages;
             thisRod = renderArgs.rod;
         }
-    }
-
-    if ( (!glContext || !renderInfo) && returnStorage == eStorageModeGLTex ) {
-        qDebug() << "[BUG]: " << getScriptName_mt_safe().c_str() << "is doing an OpenGL render but no context is bound to the current render.";
-
-        return ImagePtr();
     }
 
 
@@ -928,12 +948,10 @@ EffectInstance::getImage(int inputNb,
             ///RoI is in canonical coordinates since the results of getRegionsOfInterest is in canonical coords.
             roi = found->second;
         } else {
-            ///Oops, we didn't find the roi in the thread-storage... use  the RoD instead...
-            if (inputEffect && !isAnalysisPass) {
-                qDebug() << QThread::currentThread() << getScriptName_mt_safe().c_str() << "[Bug] RoI not found in TLS...falling back on RoD when calling getImage() on" <<
-                    inputEffect->getScriptName_mt_safe().c_str();
-            }
-
+            // No RoI for this input: use its RoD. This is expected, not a bug (#2570): outside the render action
+            // (instanceChanged, an analysis, a thread of the plug-in) there is no RoI, and in the render action a
+            // plug-in may fetch an input at a frame or a region that it did not ask for (getFramesNeeded,
+            // getRegionsOfInterest: an empty region removes the input from the map).
 
             //We are either in analysis or in an unknown thread
             //do not set identity flags, request for RoI the full RoD of the input
@@ -1045,17 +1063,14 @@ EffectInstance::getImage(int inputNb,
             return ImagePtr();
         }
 
-        if ( inputImg && inputImagesThreadLocal.empty() ) {
+        // no thread-local storage on a thread that Natron doesn't know (see below, #2520)
+        if ( tls && inputImg && inputImagesThreadLocal.empty() ) {
             ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
             tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
         }
 
-        if ( returnStorage == eStorageModeGLTex && (inputImg->getStorageMode() != eStorageModeGLTex) ) {
-            inputImg = convertRAMImageToOpenGLTexture(inputImg);
-        }
-
         if (mapToClipPrefs) {
-            inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), eImagePremultiplicationPremultiplied, channelForMask);
+            inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), getAlphaToColorOfRender(), eImagePremultiplicationPremultiplied, channelForMask);
         }
 
         return inputImg;
@@ -1147,7 +1162,7 @@ EffectInstance::getImage(int inputNb,
 
 
     if (mapToClipPrefs) {
-        inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), outputPremult, channelForMask);
+        inputImg = convertPlanesFormatsIfNeeded(getApp(), inputImg, pixelRoI, clipPrefComps, depth, node->usesAlpha0ToConvertFromRGBToRGBA(), getAlphaToColorOfRender(), outputPremult, channelForMask);
     }
 
 #ifdef DEBUG
@@ -1165,7 +1180,9 @@ EffectInstance::getImage(int inputNb,
 
 #endif
 
-    if ( inputImagesThreadLocal.empty() ) {
+    // no thread-local storage on a thread that Natron doesn't know (one of the plug-in's own), which got made-up
+    // arguments above: dereferencing it crashed (#2520)
+    if ( tls && inputImagesThreadLocal.empty() ) {
         ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
         tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
     }
@@ -1483,7 +1500,6 @@ getOrCreateFromCacheInternal(const ImageKey & key,
     if (!useCache) {
         *image = std::make_shared<Image>(key, params);
     } else {
-        assert(params->getStorageInfo().mode != eStorageModeGLTex);
 
         if (params->getStorageInfo().mode == eStorageModeRAM) {
             appPTR->getImageOrCreate(key, params, image);
@@ -1519,138 +1535,17 @@ getOrCreateFromCacheInternal(const ImageKey & key,
     }
 }
 
-ImagePtr
-EffectInstance::convertOpenGLTextureToCachedRAMImage(const ImagePtr& image)
-{
-    assert(image->getStorageMode() == eStorageModeGLTex);
-
-    ImageParamsPtr params = std::make_shared<ImageParams>( *image->getParams() );
-    CacheEntryStorageInfo& info = params->getStorageInfo();
-    info.mode = eStorageModeRAM;
-
-    ImagePtr ramImage;
-    getOrCreateFromCacheInternal(image->getKey(), params, true /*useCache*/, &ramImage);
-    if (!ramImage) {
-        return ramImage;
-    }
-
-    OSGLContextPtr context = getThreadLocalOpenGLContext();
-    assert(context);
-    if (!context) {
-        throw std::runtime_error("No OpenGL context attached");
-    }
-
-    ramImage->pasteFrom(*image, image->getBounds(), false, context);
-    ramImage->markForRendered(image->getBounds());
-
-    return ramImage;
-}
-
-ImagePtr
-EffectInstance::convertRAMImageToOpenGLTexture(const ImagePtr& image)
-{
-    assert(image->getStorageMode() != eStorageModeGLTex);
-
-    ImageParamsPtr params = std::make_shared<ImageParams>( *image->getParams() );
-    CacheEntryStorageInfo& info = params->getStorageInfo();
-    info.mode = eStorageModeGLTex;
-    info.textureTarget = GL_TEXTURE_2D;
-
-    RectI bounds = image->getBounds();
-    OSGLContextPtr context = getThreadLocalOpenGLContext();
-    assert(context);
-    if (!context) {
-        throw std::runtime_error("No OpenGL context attached");
-    }
-
-    // The texture can't be created (#1945): the caller renders without OpenGL, as when the plug-in runs out of
-    // GPU memory (clipLoadTexture returns the exception, a std::bad_alloc, as kOfxStatErrMemory).
-    GLint maxTextureSize = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
-    if ( (bounds.width() > maxTextureSize) || (bounds.height() > maxTextureSize) ) {
-        throw OpenGLTextureAllocationError();
-    }
-
-    bool useTmpImage = image->getComponentsCount() != 4;
-    ImagePtr tmpImg;
-    if (useTmpImage) {
-        tmpImg = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), image->getRoD(), bounds, 0, image->getPixelAspectRatio(), image->getBitDepth(), image->getPremultiplication(), image->getFieldingOrder(), false, eStorageModeRAM);
-        tmpImg->setKey(image->getKey());
-        if (tmpImg->getComponents() == image->getComponents()) {
-            tmpImg->pasteFrom(*image, bounds);
-        } else {
-            image->convertToFormat(bounds, eViewerColorSpaceLinear, eViewerColorSpaceLinear, -1, false, false, tmpImg.get());
-        }
-    }
-
-    Image::ReadAccess racc( tmpImg ? tmpImg.get() : image.get() );
-    const unsigned char* srcdata = racc.pixelAt(bounds.x1, bounds.y1);
-    assert(srcdata);
-
-    GLuint pboID = context->getPBOId();
-    assert(pboID != 0);
-    glEnable(GL_TEXTURE_2D);
-    // bind PBO to update texture source; unbound on every exit, so that later pixel transfers in this context
-    // don't read from it (it is good idea to release PBOs with ID 0 after use: once bound with 0, all pixel
-    // operations are back to normal ways)
-    glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, pboID);
-    struct PBOUnbinder
-    {
-        ~PBOUnbinder()
-        {
-            glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, 0);
-        }
-    } pboUnbinder;
-
-    std::size_t dataSize = bounds.area() * 4 * info.dataTypeSize;
-
-    // Note that glMapBufferARB() causes sync issue.
-    // If GPU is working with this buffer, glMapBufferARB() will wait(stall)
-    // until GPU to finish its job. To avoid waiting (idle), you can call
-    // first glBufferDataARB() with NULL pointer before glMapBufferARB().
-    // If you do that, the previous data in PBO will be discarded and
-    // glMapBufferARB() returns a new allocated pointer immediately
-    // even if GPU is still working with the previous data.
-    glBufferDataARB(GL_PIXEL_UNPACK_BUFFER_ARB, dataSize, 0, GL_DYNAMIC_DRAW_ARB);
-
-    GLvoid* gpuData = glMapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, GL_WRITE_ONLY_ARB);
-    if (!gpuData) {
-        // the buffer could not be allocated: the texture would hold garbage
-        throw OpenGLTextureAllocationError();
-    }
-    // update data directly on the mapped buffer
-    memcpy(gpuData, srcdata, dataSize);
-    if (glUnmapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB) != GL_TRUE) { // release the mapped buffer
-        // the buffer contents were lost (e.g. a display mode change)
-        throw OpenGLTextureAllocationError();
-    }
-    glCheckError();
-
-    // The creation of the image will use glTexImage2D and will get filled with the PBO
-    ImagePtr gpuImage;
-    getOrCreateFromCacheInternal(image->getKey(), params, false /*useCache*/, &gpuImage);
-    if ( !gpuImage || gpuImage->isGLTextureAllocationFailed() ) {
-        // glTexImage2D failed (GL_OUT_OF_MEMORY): the texture is unusable (gpuImage, if any, deletes it)
-        throw OpenGLTextureAllocationError();
-    }
-
-    return gpuImage;
-} // convertRAMImageToOpenGLTexture
-
 void
 EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                                                     StorageModeEnum storage,
-                                                    StorageModeEnum returnStorage,
                                                     const ImageKey & key,
                                                     unsigned int mipmapLevel,
                                                     const RectI* boundsParam,
                                                     const RectD* rodParam,
-                                                    const RectI& roi,
                                                     ImageBitDepthEnum bitdepth,
                                                     const ImagePlaneDesc & components,
                                                     const EffectInstance::InputImagesMap & inputImages,
                                                     const RenderStatsPtr & stats,
-                                                    const OSGLContextAttacherPtr& glContextAttacher,
                                                     ImagePtr* image,
                                                     bool lookupPersistentCache)
 {
@@ -1675,7 +1570,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
 
     if (!isCached && lookupPersistentCache) {
         // For textures, we lookup for a RAM image, if found we convert it to a texture
-        if ( (storage == eStorageModeRAM) || (storage == eStorageModeGLTex) ) {
+        if (storage == eStorageModeRAM) {
             isCached = appPTR->getImage(key, &cachedImages);
         } else if (storage == eStorageModeDisk) {
             isCached = appPTR->getImage_diskCache(key, &cachedImages);
@@ -1811,56 +1706,14 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 imageToConvert = img;
             }
 
-            if (storage == eStorageModeGLTex) {
-
-                // When using the GPU, we don't want to retrieve partially rendered image because rendering the portion
-                // needed then reading it back to put it in the CPU image would take much more effort than just computing
-                // the GPU image.
-                std::list<RectI> restToRender;
-                imageToConvert->getRestToRender(roi, restToRender);
-                if ( restToRender.empty() ) {
-                    if (returnStorage == eStorageModeGLTex) {
-                        assert(glContextAttacher);
-                        glContextAttacher->attach();
-                        *image = convertRAMImageToOpenGLTexture(imageToConvert);
-                    } else {
-                        assert(returnStorage == eStorageModeRAM && (imageToConvert->getStorageMode() == eStorageModeRAM || imageToConvert->getStorageMode() == eStorageModeDisk));
-                        // If renderRoI must return a RAM image, don't convert it back again!
-                        *image = imageToConvert;
-                    }
-                }
-            } else {
-                *image = imageToConvert;
-            }
+            *image = imageToConvert;
             //assert(imageToConvert->getBounds().contains(bounds));
             if ( stats && stats->isInDepthProfilingEnabled() ) {
                 stats->addCacheInfosForNode(getNode(), false, true);
             }
         } else if (*image) { //  else if (imageToConvert && !*image)
             ///Ensure the image is allocated
-            if ( (*image)->getStorageMode() != eStorageModeGLTex ) {
-                (*image)->allocateMemory();
-
-                if (storage == eStorageModeGLTex) {
-
-                    // When using the GPU, we don't want to retrieve partially rendered image because rendering the portion
-                    // needed then reading it back to put it in the CPU image would take much more effort than just computing
-                    // the GPU image.
-                    std::list<RectI> restToRender;
-                    (*image)->getRestToRender(roi, restToRender);
-                    if ( restToRender.empty() ) {
-                        // If renderRoI must return a RAM image, don't convert it back again!
-                        if (returnStorage == eStorageModeGLTex) {
-                            assert(glContextAttacher);
-                            glContextAttacher->attach();
-                            *image = convertRAMImageToOpenGLTexture(*image);
-                        }
-                    } else {
-                        image->reset();
-                        return;
-                    }
-                }
-            }
+            (*image)->allocateMemory();
 
             if ( stats && stats->isInDepthProfilingEnabled() ) {
                 stats->addCacheInfosForNode(getNode(), false, false);
@@ -1891,12 +1744,15 @@ EffectInstance::tryConcatenateTransforms(double time,
     Transform::Matrix3x3 thisNodeTransform;
     EffectInstancePtr inputToTransform;
     bool getTransformSucceeded = false;
+    int thisNodeEdges = kNatronOfxImageEffectPropTransformEdgesNone; // this effect's own edge handling, as a transform
 
-    if (canTransform) {
+    if (canTransform || canApplyTransform) {
         /*
-         * If getting the transform does not succeed, then this effect is treated as any other ones.
+         * If getting the transform does not succeed, then this effect is treated as any other ones. An effect that
+         * only applies transforms (canApplyTransform: a masked Transform or CornerPin of openfx-supportext) isn't
+         * folded itself; its transform action gives its own edge handling (#2564).
          */
-        StatusEnum stat = getTransform_public(time, scale, draftRender, view, &inputToTransform, &thisNodeTransform);
+        StatusEnum stat = getTransform_public(time, scale, draftRender, view, &inputToTransform, &thisNodeTransform, &thisNodeEdges);
         if (stat == eStatusOK) {
             getTransformSucceeded = true;
         }
@@ -1941,9 +1797,16 @@ EffectInstance::tryConcatenateTransforms(double time,
                 } else if (inputCanTransform) {
                     Transform::Matrix3x3 m;
                     inputToTransform.reset();
-                    StatusEnum stat = input->getTransform_public(time, scale, draftRender, view, &inputToTransform, &m);
+                    int edges = 0;
+                    StatusEnum stat = input->getTransform_public(time, scale, draftRender, view, &inputToTransform, &m, &edges);
                     if (stat == eStatusOK) {
                         matricesByOrder.push_back(m);
+                        // the folded edge handling: the value of the node closest to the source that isn't 0 (none,
+                        // which the fold skips), as kNatronOfxImageEffectPropTransformEdges says (ofxNatron.h); this
+                        // loop walks upstream, so the last such value wins
+                        if (edges != 0) {
+                            im.transformEdges = edges;
+                        }
                         if (inputToTransform) {
                             im.newInputNbToFetchFrom = input->getInputNumber( inputToTransform.get() );
                             im.newInputEffect = input;
@@ -1976,6 +1839,14 @@ EffectInstance::tryConcatenateTransforms(double time,
                     *im.cat = Transform::matMul(*im.cat, *it2);
                     ++it2;
                 }
+                // a folded value other than 0 replaces this effect's own edge handling (0 there: neither Black Outside
+                // nor Extend Edges, its edge pixels repeat), which its transform action gives. An effect that only
+                // applies transforms (a masked Transform) is folded into whether or not that action succeeds: if it
+                // fails (a blur, no inverse), its edge handling isn't known and counts as repeating
+                const bool ownEdgesRepeat = getTransformSucceeded ?
+                                            (thisNodeEdges != kNatronOfxImageEffectPropTransformEdgesBlackOutside) : !canTransform;
+                im.repeatsEdges = (im.transformEdges == kNatronOfxImageEffectPropTransformEdgesExtend) ||
+                                  ( (im.transformEdges == kNatronOfxImageEffectPropTransformEdgesNone) && ownEdgesRepeat );
 
                 inputTransforms->insert( std::make_pair(*it, im) );
             }
@@ -2054,10 +1925,120 @@ EffectInstance::allocateImagePlane(const ImageKey & key,
 } // EffectInstance::allocateImagePlane
 
 void
+EffectInstance::clampRoIToSourceEdges(const EffectInstancePtr& source,
+                                      double time,
+                                      const RenderScale & scale,
+                                      ViewIdx view,
+                                      RectD* roi)
+{
+    if ( !source || roi->isNull() ) {
+        return; // a null RoI needs no pixels
+    }
+    // A render repeating the edges reads the source's edge pixels where the RoI misses the source's RoD or reaches into
+    // its edge strip, and the intersection with the RoD alone would give no pixels, or too few, there.
+    RectD srcRoD;
+    if ( (source->getRegionOfDefinition_public(source->getRenderHash(), time, scale, view, &srcRoD, nullptr) == eStatusFailed) ||
+         srcRoD.isNull() ) {
+        return;
+    }
+    // The strip is 2 source pixels thick on each axis, as openfx-supportext's own clamp (ofxsTransformRoIToNearestEdge),
+    // which this one replaces on Natron: there, a field line (2 canonical rows) on a fielded render, and a whole source
+    // pixel in x wherever the RoD's edge is, without relying on the host rounding the RoI outward. Natron renders
+    // frames only (kOfxImageFieldNone), where these 2 rows hold an edge line of each field of a fielded source.
+    const auto scalePt = scale.toOfxPointD();
+    const double stripX = 2. * source->getAspectRatio(-1) / scalePt.x; // in canonical coordinates
+    const double stripY = 2. / scalePt.y;
+    clampRoIToRoDEdges(srcRoD, stripX, stripY, roi);
+}
+
+void
+EffectInstance::clampRoIToRoDEdges(const RectD& srcRoD,
+                                   double stripX,
+                                   double stripY,
+                                   RectD* roi)
+{
+    // openfx-supportext's ofxsTransformRoIToNearestEdge, on each side. The low side of an axis, [lo, hi] the RoI and
+    // [e1, e2] the RoD along it: where the RoI's near end is before the edge plus the strip (clipped to the RoD), the
+    // RoI gets that strip added. An RoI that misses the RoD on that side, or only touches it, starts at the edge; one
+    // that reaches beyond the edge keeps its near end (the host clips it). A larger RoI starts no later, so it gets the
+    // strip too, and never gives fewer pixels once clipped to the RoD. The high side is the low side of -x.
+    const auto low = [](double e1, double e2, double size, double* lo, double* hi) {
+        const double strip = (std::min)(e1 + size, e2);
+        if (*lo < strip) {
+            *lo = (*hi <= e1) ? e1 : (std::min)(*lo, e1);
+            *hi = (std::max)(*hi, strip);
+        }
+    };
+    const auto high = [&low](double e1, double e2, double size, double* lo, double* hi) {
+        double l = -*hi, h = -*lo;
+        low(-e2, -e1, size, &l, &h);
+        *lo = -h;
+        *hi = -l;
+    };
+    low(srcRoD.x1, srcRoD.x2, stripX, &roi->x1, &roi->x2);
+    high(srcRoD.x1, srcRoD.x2, stripX, &roi->x1, &roi->x2);
+    low(srcRoD.y1, srcRoD.y2, stripY, &roi->y1, &roi->y2);
+    high(srcRoD.y1, srcRoD.y2, stripY, &roi->y1, &roi->y2);
+}
+
+int
+EffectInstance::getOwnTransformRepeatedEdgesInput(double time,
+                                                  const RenderScale & scale,
+                                                  ViewIdx view)
+{
+    // an effect that can transform, or that only applies transforms on some of its inputs (tryConcatenateTransforms())
+    const bool canTransform = getNode()->getCurrentCanTransform();
+    std::list<int> inputsHoldingTransform;
+    if ( !canTransform && !getInputsHoldingTransform(&inputsHoldingTransform) ) {
+        return -1;
+    }
+    EffectInstancePtr inputToTransform;
+    Transform::Matrix3x3 transform;
+    int edges = kNatronOfxImageEffectPropTransformEdgesNone;
+    const bool succeeded = (getTransform_public(time, scale, /*draftRender=*/false, view, &inputToTransform, &transform, &edges) == eStatusOK) &&
+                           inputToTransform;
+    if ( succeeded && (edges == kNatronOfxImageEffectPropTransformEdgesBlackOutside) ) {
+        return -1;
+    }
+    if (canTransform) {
+        return succeeded ? getInputNumber( inputToTransform.get() ) : -1;
+    }
+    // an effect that only applies transforms: the input of its transform action, or if that action fails (its edge
+    // handling isn't known, and counts as repeating) its first input that holds transforms
+    if (succeeded) {
+        const int input = getInputNumber( inputToTransform.get() );
+
+        return ( std::find(inputsHoldingTransform.begin(), inputsHoldingTransform.end(), input) != inputsHoldingTransform.end() ) ? input : -1;
+    }
+
+    return inputsHoldingTransform.empty() ? -1 : inputsHoldingTransform.front();
+}
+
+void
+EffectInstance::clampOwnTransformInputRoI(int ownInput,
+                                          const InputMatrixMapPtr& foldedTransforms,
+                                          double time,
+                                          const RenderScale & scale,
+                                          ViewIdx view,
+                                          RoIMap* inputsRoi)
+{
+    if ( (ownInput < 0) || ( foldedTransforms && foldedTransforms->count(ownInput) ) ) {
+        return;
+    }
+    const EffectInstancePtr input = getInput(ownInput);
+    const RoIMap::iterator foundRoI = input ? inputsRoi->find(input) : inputsRoi->end();
+    if ( foundRoI != inputsRoi->end() ) {
+        clampRoIToSourceEdges(input, time, scale, view, &foundRoI->second);
+    }
+}
+
+void
 EffectInstance::transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr & inputTransforms,
                                    double par,
                                    const RenderScale & scale,
+                                   double time,
+                                   ViewIdx view,
                                    RoIMap* inputsRoi,
                                    std::map<int, EffectInstancePtr>* reroutesMap)
 {
@@ -2093,9 +2074,26 @@ EffectInstance::transformInputRois(const EffectInstance* self,
         invertTransform = Transform::matMul(Transform::matMul(pixelToCanonical, invertTransform), canonicalToPixel);
         Transform::transformRegionFromRoD(foundRoI->second, invertTransform, transformedRenderWindow);
 
+        const EffectInstancePtr source = it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom);
+        if ( it->second.repeatsEdges && source && !foundRoI->second.isNull() ) {
+            // the receiver repeats the edges of the source: here in the request pass, so that the source, and its own
+            // inputs through its RoI, are requested and rendered for the strip. A null RoI needs no pixels (its mapped
+            // box need not be null)
+            clampRoIToSourceEdges(source, time, scale, view, &transformedRenderWindow);
+        }
+
         //Replace the original RoI by the transformed RoI
         inputsRoi->erase(foundRoI);
-        inputsRoi->insert( std::make_pair(it->second.newInputEffect->getInput(it->second.newInputNbToFetchFrom), transformedRenderWindow) );
+        // the source may already have a RoI (another input of this effect is the same node, e.g. a mask): merge
+        std::pair<RoIMap::iterator, bool> inserted = inputsRoi->insert( std::make_pair(source, transformedRenderWindow) );
+        if ( !inserted.second && !transformedRenderWindow.isNull() ) {
+            RectD& existing = inserted.first->second;
+            if ( existing.isNull() ) {
+                existing = transformedRenderWindow;
+            } else {
+                existing.merge(transformedRenderWindow);
+            }
+        }
         reroutesMap->insert( std::make_pair(it->first, it->second.newInputEffect) );
     }
 }
@@ -2119,7 +2117,10 @@ EffectInstance::renderInputImagesForRoI(const FrameViewRequest* request,
                                         RoIMap* inputsRoi)
 {
     if (!request) {
+        // without a request pass (an analysis render, such as the tracker's), the RoIs come from here
         getRegionsOfInterest_public(time, renderMappedScale, rod, canonicalRenderWindow, view, inputsRoi);
+        clampOwnTransformInputRoI(getOwnTransformRepeatedEdgesInput(time, renderMappedScale, view),
+                                  useTransforms ? inputTransforms : InputMatrixMapPtr(), time, renderMappedScale, view, inputsRoi);
     }
 #ifdef DEBUG
     if ( !inputsRoi->empty() && framesNeeded.empty() && !isReader() && !isRotoPaintNode() ) {
@@ -2152,16 +2153,9 @@ EffectInstance::Implementation::tiledRenderingFunctor(EffectInstance::Implementa
                                                       const RectToRender & specificData,
                                                       QThread* callingThread)
 {
-    ///Make the thread-storage live as long as the render action is called if we're in a newly launched thread in eRenderSafetyFullySafeFrame mode
-    QThread* curThread = QThread::currentThread();
-
-    if (callingThread != curThread) {
-        ///We are in the case of host frame threading, see kOfxImageEffectPluginPropHostFrameThreading
-        ///We know that in the renderAction, TLS will be needed, so we do a deep copy of the TLS from the caller thread
-        ///to this thread
-        appPTR->getAppTLS()->copyTLS(callingThread, curThread);
-    }
-
+    // Host frame threading (kOfxImageEffectPluginPropHostFrameThreading): the render action needs the thread-local
+    // storage of the calling thread, copied to this thread while the tile renders, if it is another thread
+    const CopiedTLS_RAII copiedTLS(callingThread);
 
     EffectInstance::RenderingFunctorRetEnum ret = tiledRenderingFunctor(specificData,
                                                                         args.renderFullScaleThenDownscale,
@@ -2182,9 +2176,6 @@ EffectInstance::Implementation::tiledRenderingFunctor(EffectInstance::Implementa
                                                                         args.compsNeeded,
                                                                         args.processChannels,
                                                                         args.planes);
-
-    //Exit of the host frame threading thread
-    appPTR->getAppTLS()->cleanupTLSForThread();
 
     return ret;
 }
@@ -2213,11 +2204,11 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
     ///There cannot be the same thread running 2 concurrent instances of renderRoI on the same effect.
 #ifdef DEBUG
     {
-        EffectTLSDataPtr tls = tlsData->getTLSData();
+        EffectTLSDataPtr tls = getTLSData();
         assert(!tls || !tls->currentRenderArgs.validArgs);
     }
 #endif
-    EffectTLSDataPtr tls = tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = getOrCreateTLSData();
 
     if ( rectToRender.rect.isNull() ) {
         // should never happen, but crashes when loading
@@ -2305,11 +2296,34 @@ EffectInstance::Implementation::tiledRenderingFunctor(const RectToRender & rectT
             _publicInterface->getAvailableLayers(time, view, maskInputNb, &availableLayers);
             ImagePlaneDesc maskLayer;
             const int maskChannel = _publicInterface->getMaskChannel(maskInputNb, availableLayers, &maskLayer);
-            maskImage = (maskChannel == -1) ? ImagePtr() : EffectInstance::convertPlanesFormatsIfNeeded(_publicInterface->getApp(), maskImage, renderMappedRectToRender,
+            // the rectangle to render at the mipmap level of the mask (see below)
+            const RectI& maskRect = (maskImage->getMipmapLevel() == renderMappedMipmapLevel) ? renderMappedRectToRender : downscaledRectToRender;
+            maskImage = (maskChannel == -1) ? ImagePtr() : EffectInstance::convertPlanesFormatsIfNeeded(_publicInterface->getApp(), maskImage, maskRect,
                                                                                        ImagePlaneDesc::getAlphaComponents(), maskImage->getBitDepth(),
                                                                                        false /*useAlpha0ForRGBToRGBAConversion*/,
+                                                                                       eAlphaToColorBlack /*to alpha: unused*/,
                                                                                        eImagePremultiplicationOpaque, maskChannel);
         }
+    }
+    // When the effect renders at full scale and the result is downscaled, the host masking applies to the full-scale
+    // render (see renderHandler()): a mask at the requested mipmap level is upscaled, as the original input image is
+    // there (#2038).
+    if ( renderFullScaleThenDownscale && maskImage && (maskImage->getMipmapLevel() != renderMappedMipmapLevel) ) {
+        assert(maskImage->getMipmapLevel() == mipmapLevel && renderMappedMipmapLevel == 0);
+        ImagePtr fullScaleMask = std::make_shared<Image>(maskImage->getComponents(),
+                                                         maskImage->getRoD(),
+                                                         renderMappedRectToRender,
+                                                         0,
+                                                         maskImage->getPixelAspectRatio(),
+                                                         maskImage->getBitDepth(),
+                                                         maskImage->getPremultiplication(),
+                                                         maskImage->getFieldingOrder(),
+                                                         false);
+        // upscaleMipmap() only writes the part covered by the mask image: the mask is 0 elsewhere, as outside the
+        // bounds of a mask (see Image::applyMaskMix())
+        fullScaleMask->fillZero(renderMappedRectToRender);
+        maskImage->upscaleMipmap( downscaledRectToRender, maskImage->getMipmapLevel(), 0, fullScaleMask.get() );
+        maskImage = fullScaleMask;
     }
 
 #ifndef NDEBUG
@@ -2450,32 +2464,6 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
     actionArgs.roi = renderMappedRectToRender;
 
 
-    // Setup the context when rendering using OpenGL
-    OSGLContextPtr glContext;
-    std::unique_ptr<OSGLContextAttacher> glContextAttacher;
-    if (planes.useOpenGL) {
-        // Setup the viewport and the framebuffer
-        glContext = frameArgs->openGLContext.lock();
-        AbortableRenderInfoPtr abortInfo = frameArgs->abortInfo.lock();
-        assert(abortInfo);
-        assert(glContext);
-
-        // Ensure the context is current
-        // scoped_ptr
-        glContextAttacher.reset( new OSGLContextAttacher(glContext, abortInfo
-#ifdef DEBUG
-                                                         , frameArgs->time
-#endif
-                                                         ) );
-        glContextAttacher->attach();
-
-
-        GLuint fboID = glContext->getFBOId();
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        glCheckError();
-    }
-
-
     if (tls->currentRenderArgs.isIdentity) {
         std::list<ImagePlaneDesc> comps;
 
@@ -2503,11 +2491,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                                                                                                        outputClipPrefDepth,
                                                                                                        false,
                                                                                                        _publicInterface,
-                                                                                                       planes.useOpenGL ? eStorageModeGLTex : eStorageModeRAM,
+                                                                                                       eStorageModeRAM,
                                                                                                        time) );
         if (!tls->currentRenderArgs.identityInput) {
             for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
-                it->second.renderMappedImage->fillZero(renderMappedRectToRender, glContext);
+                it->second.renderMappedImage->fillZero(renderMappedRectToRender);
 
                 if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
                     frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  NodePtr(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
@@ -2530,7 +2518,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                 return eRenderingFunctorRetFailed;
             } else if ( identityPlanes.empty() ) {
                 for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
-                    it->second.renderMappedImage->fillZero(renderMappedRectToRender, glContext);
+                    it->second.renderMappedImage->fillZero(renderMappedRectToRender);
 
                     if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
                         frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  tls->currentRenderArgs.identityInput->getNode(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
@@ -2544,13 +2532,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                 std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.begin();
                 for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it, ++idIt) {
                     if ( renderFullScaleThenDownscale && ( idIt->second->getMipmapLevel() > it->second.fullscaleImage->getMipmapLevel() ) ) {
-                        // We cannot be rendering using OpenGL in this case
-                        assert(!planes.useOpenGL);
-
-
                         if ( !idIt->second->getBounds().contains(renderMappedRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
-                            it->second.fullscaleImage->fillZero(renderMappedRectToRender, glContext);
+                            it->second.fullscaleImage->fillZero(renderMappedRectToRender);
                         }
 
                         ///Convert format first if needed
@@ -2568,7 +2552,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
                             ViewerColorSpaceEnum colorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( idIt->second->getBitDepth() );
                             ViewerColorSpaceEnum dstColorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() );
-                            idIt->second->convertToFormat( idIt->second->getBounds(), colorspace, dstColorspace, 3, false, false, sourceImage.get() );
+                            idIt->second->convertToFormat( idIt->second->getBounds(), colorspace, dstColorspace, 3, false, false, _publicInterface->getAlphaToColorOfRender(), sourceImage.get() );
                         } else {
                             sourceImage = idIt->second;
                         }
@@ -2590,7 +2574,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     } else {
                         if ( !idIt->second->getBounds().contains(downscaledRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
-                            it->second.downscaleImage->fillZero(downscaledRectToRender, glContext);
+                            it->second.downscaleImage->fillZero(downscaledRectToRender);
                         }
 
                         ///Convert format if needed or copy
@@ -2598,9 +2582,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                             ViewerColorSpaceEnum colorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( idIt->second->getBitDepth() );
                             ViewerColorSpaceEnum dstColorspace = _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() );
                             const RectI convertWindow = idIt->second->getBounds().intersect(downscaledRectToRender);
-                            idIt->second->convertToFormat( convertWindow, colorspace, dstColorspace, 3, false, false, it->second.downscaleImage.get() );
+                            idIt->second->convertToFormat( convertWindow, colorspace, dstColorspace, 3, false, false, _publicInterface->getAlphaToColorOfRender(), it->second.downscaleImage.get() );
                         } else {
-                            it->second.downscaleImage->pasteFrom(*(idIt->second), downscaledRectToRender, false, glContext);
+                            it->second.downscaleImage->pasteFrom(*(idIt->second), downscaledRectToRender, false);
                         }
                     }
 
@@ -2628,9 +2612,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
             prefComp = outputClipPrefsComps;
         }
 
-        // OpenGL render never use the cache and bitmaps, all images are local to a render.
         if ( ( it->second.renderMappedImage->usesBitMap() || ( prefComp != it->second.renderMappedImage->getComponents() ) ||
-               ( outputClipPrefDepth != it->second.renderMappedImage->getBitDepth() ) ) && !_publicInterface->isPaintingOverItselfEnabled() && !planes.useOpenGL ) {
+               ( outputClipPrefDepth != it->second.renderMappedImage->getBitDepth() ) ) && !_publicInterface->isPaintingOverItselfEnabled() ) {
             it->second.tmpImage = std::make_shared<Image>(prefComp,
                                                             it->second.renderMappedImage->getRoD(),
                                                             actionArgs.roi,
@@ -2676,46 +2659,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
         }
         actionArgs.outputPlanes = *it;
 
-        int textureTarget = 0;
         if (planes.useOpenGL) {
-            actionArgs.glContextData = planes.glContextData;
-
-            // Effects that render multiple planes at once are NOT supported by the OpenGL render suite
-            // We only bind to the framebuffer color attachment 0 the "main" output image plane
+            // Effects that render several planes at once are not supported by the OpenGL render suite: the "main"
+            // output plane is the render target (OfxEffectInstance::render(), OpenGLRenderScope::setOutput())
             assert(actionArgs.outputPlanes.size() == 1);
-
-            const ImagePtr& mainImagePlane = actionArgs.outputPlanes.front().second;
-            assert(mainImagePlane->getStorageMode() == eStorageModeGLTex);
-            textureTarget = mainImagePlane->getGLTextureTarget();
-            glEnable(textureTarget);
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture( textureTarget, mainImagePlane->getGLTextureID() );
-            glCheckError();
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, textureTarget, mainImagePlane->getGLTextureID(), 0 /*LoD*/);
-            glCheckError();
-            glCheckFramebufferError();
-
-            // setup the output viewport
-            RectI imageBounds = mainImagePlane->getBounds();
-            glViewport( actionArgs.roi.x1 - imageBounds.x1, actionArgs.roi.y1 - imageBounds.y1, actionArgs.roi.width(), actionArgs.roi.height() );
-
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-            glOrtho(actionArgs.roi.x1, actionArgs.roi.x2, actionArgs.roi.y1, actionArgs.roi.y2, -1, 1);
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-
-
-            glCheckError();
-
-            // Enable scissor to make the plug-in doesn't render outside of the viewport...
-            glEnable(GL_SCISSOR_TEST);
-            glScissor( actionArgs.roi.x1 - imageBounds.x1, actionArgs.roi.y1 - imageBounds.y1, actionArgs.roi.width(), actionArgs.roi.height() );
-
-            if (_publicInterface->getNode()->isGLFinishRequiredBeforeRender()) {
-                // Ensure that previous asynchronous operations are done (e.g: glTexImage2D) some plug-ins seem to require it (Hitfilm Ignite plugin-s)
-                glFinish();
-            }
+            actionArgs.glContextData = planes.glContextData;
         }
 
         StatusEnum st;
@@ -2742,16 +2690,6 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     st = eStatusOutOfMemory;
                 }
             }
-        }
-
-        if (planes.useOpenGL) {
-            glDisable(GL_SCISSOR_TEST);
-            glCheckError();
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(textureTarget, 0);
-            glCheckError();
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glCheckError();
         }
 
         renderAborted = _publicInterface->aborted();
@@ -2831,7 +2769,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     it->second.tmpImage->convertToFormat( it->second.tmpImage->getBounds(),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.renderMappedImage->getBitDepth() ),
-                                                          -1, false, unPremultRequired, it->second.renderMappedImage.get() );
+                                                          -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), it->second.renderMappedImage.get() );
                 } else {
                     it->second.renderMappedImage->pasteFrom(*(it->second.tmpImage), it->second.tmpImage->getBounds(), false);
                 }
@@ -2864,11 +2802,10 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                                                 it->second.tmpImage->getPremultiplication(),
                                                 it->second.tmpImage->getFieldingOrder(),
                                                 false);
-                        if ( !originalInputImage->getBounds().contains(downscaledRectToRender) ) {
-                            // upscaleMipmap only writes the part of tmp covered by originalInputImage,
-                            // and copyUnProcessedChannels reads all of renderMappedRectToRender.
-                            tmp->fillZero(renderMappedRectToRender);
-                        }
+                        // upscaleMipmap only writes the part of tmp covered by originalInputImage and by its RoD
+                        // at full scale, which may start or end inside an upscaled pixel (an odd or fractional
+                        // RoD, #2199), and copyUnProcessedChannels and applyMaskMix read all of renderMappedRectToRender.
+                        tmp->fillZero(renderMappedRectToRender);
                         originalInputImage->upscaleMipmap( downscaledRectToRender, originalInputImage->getMipmapLevel(), 0, tmp.get() );
                         mappedOriginalInputImage = tmp;
                     }
@@ -2899,7 +2836,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     it->second.tmpImage->convertToFormat( renderMappedRectToRender,
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                           _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.fullscaleImage->getBitDepth() ),
-                                                          -1, false, unPremultRequired, tmp.get() );
+                                                          -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), tmp.get() );
                     tmp->downscaleMipmap( it->second.tmpImage->getRoD(),
                                           renderMappedRectToRender, 0, mipmapLevel, false, it->second.downscaleImage.get() );
                     it->second.fullscaleImage->pasteFrom(*tmp, renderMappedRectToRender, false);
@@ -2931,7 +2868,7 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                         it->second.tmpImage->convertToFormat( it->second.tmpImage->getBounds(),
                                                               _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.tmpImage->getBitDepth() ),
                                                               _publicInterface->getApp()->getDefaultColorSpaceForBitDepth( it->second.downscaleImage->getBitDepth() ),
-                                                              -1, false, unPremultRequired, it->second.downscaleImage.get() );
+                                                              -1, false, unPremultRequired, _publicInterface->getAlphaToColorOfRender(), it->second.downscaleImage.get() );
                     } else {
                         /*
                          * No conversion required, copy to output
@@ -2941,9 +2878,9 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     }
                 }
 
-                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true, glContext);
+                it->second.downscaleImage->copyUnProcessedChannels(actionArgs.roi, planes.outputPremult, originalImagePremultiplication, processChannels, originalInputImage, true);
                 if (useMaskMix) {
-                    it->second.downscaleImage->applyMaskMix(actionArgs.roi, maskImage.get(), originalInputImage.get(), doMask, false, mix, glContext);
+                    it->second.downscaleImage->applyMaskMix(actionArgs.roi, maskImage.get(), originalInputImage.get(), doMask, false, mix);
                 }
             } // if (renderFullScaleThenDownscale) {
         } // if (it->second.isAllocatedOnTheFly) {
@@ -2971,7 +2908,7 @@ EffectInstance::allocateImagePlaneAndSetInThreadLocalStorage(const ImagePlaneDes
      * to render and mark that we're a plane allocated on the fly so that the tiledRenderingFunctor can know this is a plane
      * to handle specifically.
      */
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls || !tls->currentRenderArgs.validArgs) {
         return ImagePtr();
@@ -3110,8 +3047,7 @@ EffectInstance::evaluate(bool isSignificant,
 
 
     double time = getCurrentTime();
-    std::list<ViewerInstance* > viewers;
-    node->hasViewersConnected(&viewers);
+    std::list<ViewerInstance* > viewers = node->getConnectedViewers();
     for (std::list<ViewerInstance* >::iterator it = viewers.begin();
          it != viewers.end();
          ++it) {
@@ -3803,12 +3739,19 @@ EffectInstance::getTransform_public(double time,
                                     bool draftRender,
                                     ViewIdx view,
                                     EffectInstancePtr* inputToTransform,
-                                    Transform::Matrix3x3* transform)
+                                    Transform::Matrix3x3* transform,
+                                    int* transformEdges)
 {
     RECURSIVE_ACTION();
     //assert( getNode()->getCurrentCanTransform() ); // called in every case for overlays
 
-    return getTransform(time, renderScale, draftRender, view, inputToTransform, transform);
+    int edges = 0;
+    const StatusEnum stat = getTransform(time, renderScale, draftRender, view, inputToTransform, transform, &edges);
+    if (transformEdges) {
+        *transformEdges = (stat == eStatusOK) ? edges : 0;
+    }
+
+    return stat;
 }
 
 // Whether the writer is rendered by a render that is not its own render to disk (its Render button,
@@ -3933,6 +3876,73 @@ EffectInstance::getRegionOfDefinitionFromCache(U64 hash,
     return eStatusFailed;
 }
 
+// Without the failures of a RoDFailureScope, an effect whose RoD fails is asked again each time a node downstream asks
+// for it. An OFX effect that replies default asks for the RoD of its Source twice (in HostSupport's default RoD, then
+// in OfxEffectInstance::getRegionOfDefinition()), so a chain of n such effects asked the failing node 2^n times (#1834).
+struct RoDFailureScope::Key
+{
+    const EffectInstance* effect;
+    U64 hash;
+    double time;
+    int view;
+    unsigned int mipmapLevel;
+
+    bool operator<(const Key& other) const
+    {
+        return std::tie(effect, hash, time, view, mipmapLevel) <
+               std::tie(other.effect, other.hash, other.time, other.view, other.mipmapLevel);
+    }
+};
+
+struct RoDFailureScope::Failures
+{
+    std::set<Key> keys;
+};
+
+namespace {
+// The outermost RoDFailureScope of this thread, null outside any scope. A plain pointer, so the thread_local needs no
+// dynamic initialisation (see GraphDepthGuard).
+thread_local RoDFailureScope* tOutermostRoDFailureScope = nullptr;
+} // anon namespace
+
+RoDFailureScope::RoDFailureScope()
+    : _failures()
+{
+    if (!tOutermostRoDFailureScope) {
+        tOutermostRoDFailureScope = this;
+    }
+}
+
+RoDFailureScope::~RoDFailureScope()
+{
+    if (tOutermostRoDFailureScope == this) {
+        tOutermostRoDFailureScope = nullptr;
+    }
+}
+
+bool
+RoDFailureScope::hasFailed(const Key& key)
+{
+    const RoDFailureScope* outermost = tOutermostRoDFailureScope;
+
+    return outermost && outermost->_failures && (outermost->_failures->keys.count(key) != 0);
+}
+
+void
+RoDFailureScope::setFailed(const Key& key)
+{
+    RoDFailureScope* outermost = tOutermostRoDFailureScope;
+
+    assert(outermost);
+    if (!outermost) {
+        return;
+    }
+    if (!outermost->_failures) {
+        outermost->_failures = std::make_unique<Failures>();
+    }
+    outermost->_failures->keys.insert(key);
+}
+
 StatusEnum
 EffectInstance::getRegionOfDefinition_public(U64 hash,
                                              double time,
@@ -3953,6 +3963,12 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
     }
 
     unsigned int mipmapLevel = scale.toMipmapLevel();
+    RoDFailureScope failureScope;
+    const RoDFailureScope::Key failureKey = { this, hash, time, view, mipmapLevel };
+    if ( failureScope.hasFailed(failureKey) ) {
+        // already failed during this request
+        return eStatusFailed;
+    }
     bool foundInCache = _imp->actionsCache->getRoDResult(hash, time, view, mipmapLevel, rod);
     if (foundInCache) {
         if (isProjectFormat) {
@@ -3965,7 +3981,7 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
         ///If this is running on a render thread, attempt to find the RoD in the thread-local storage.
 
         if ( QThread::currentThread() != qApp->thread() ) {
-            EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+            EffectTLSDataPtr tls = _imp->getTLSData();
             if (tls && tls->currentRenderArgs.validArgs) {
                 *rod = tls->currentRenderArgs.rod;
                 if (isProjectFormat) {
@@ -4005,6 +4021,10 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
             }
             if ( (ret != eStatusOK) && (ret != eStatusReplyDefault) ) {
                 // rod is not valid. Don't cache the failure: it would be taken for an empty RoD (#1602)
+                if (ret == eStatusFailed) {
+                    failureScope.setFailed(failureKey);
+                }
+
                 return ret;
             }
 
@@ -4090,7 +4110,7 @@ EffectInstance::getFrameRange_public(U64 hash,
     } else {
         ///If this is running on a render thread, attempt to find the info in the thread-local storage.
         if ( QThread::currentThread() != qApp->thread() ) {
-            EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+            EffectTLSDataPtr tls = _imp->getTLSData();
             if (tls && tls->currentRenderArgs.validArgs) {
                 *first = tls->currentRenderArgs.firstFrame;
                 *last = tls->currentRenderArgs.lastFrame;
@@ -4126,11 +4146,11 @@ EffectInstance::beginSequenceRender_public(double first,
                                            bool draftMode,
                                            ViewIdx view,
                                            bool isOpenGLRender,
-                                           const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                           void* glContextData)
 {
     NON_RECURSIVE_ACTION();
     REPORT_CURRENT_THREAD_ACTION( kOfxImageEffectActionBeginSequenceRender, getNode() );
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
     assert(tls);
     ++tls->beginEndRenderCount;
 
@@ -4149,11 +4169,11 @@ EffectInstance::endSequenceRender_public(double first,
                                          bool draftMode,
                                          ViewIdx view,
                                          bool isOpenGLRender,
-                                         const EffectInstance::OpenGLContextEffectDataPtr& glContextData)
+                                         void* glContextData)
 {
     NON_RECURSIVE_ACTION();
     REPORT_CURRENT_THREAD_ACTION( kOfxImageEffectActionEndSequenceRender, getNode() );
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
     assert(tls);
     --tls->beginEndRenderCount;
     assert(tls->beginEndRenderCount >= 0);
@@ -4162,16 +4182,38 @@ EffectInstance::endSequenceRender_public(double first,
 }
 
 EffectInstancePtr
-EffectInstance::getOrCreateRenderInstance()
+EffectInstance::getOrCreateRenderInstance(const OFX::Host::OpenGL::Context* glContext)
 {
+    // an instance attached to another OpenGL context would have to wait for that context (Attachment)
+    const auto fits = [glContext](const EffectInstance* instance) {
+        if (!glContext) {
+            return true;
+        }
+        const OFX::Host::OpenGL::Context* attached = instance->getAttachedOpenGLContext();
+
+        return !attached || (attached == glContext);
+    };
     QMutexLocker k(&_imp->renderClonesMutex);
-    if (!_imp->isDoingInstanceSafeRender) {
+    if ( !_imp->isDoingInstanceSafeRender && fits(this) ) {
         // The main instance is not rendering, use it
         _imp->isDoingInstanceSafeRender = true;
         return shared_from_this();
     }
     // Ok get a clone
-    if (!_imp->renderClonesPool.empty()) {
+    for (std::list<EffectInstancePtr>::iterator it = _imp->renderClonesPool.begin(); it != _imp->renderClonesPool.end(); ++it) {
+        if ( fits( it->get() ) ) {
+            EffectInstancePtr ret = *it;
+            _imp->renderClonesPool.erase(it);
+            ret->_imp->isDoingInstanceSafeRender = true;
+            refreshRenderCloneState(ret);
+            return ret;
+        }
+    }
+    // No idle instance fits: a new clone, unless there are already as many clones as contexts (then one switches,
+    // waiting for its context, rather than the clones growing with each context they were used on)
+    const bool enoughClones = glContext && appPTR->getGPUContextPool() &&
+                              ( (int)_imp->renderClonesPool.size() >= appPTR->getGPUContextPool()->maxContexts() );
+    if ( (!glContext || enoughClones) && !_imp->renderClonesPool.empty() ) {
         EffectInstancePtr ret =  _imp->renderClonesPool.front();
         _imp->renderClonesPool.pop_front();
         ret->_imp->isDoingInstanceSafeRender = true;
@@ -4191,14 +4233,38 @@ EffectInstance::getOrCreateRenderInstance()
 }
 
 void
-EffectInstance::clearRenderInstances()
+EffectInstance::clearRenderInstances(bool deferOpenGLDetach)
 {
     std::list<EffectInstancePtr> clones;
     {
         QMutexLocker k(&_imp->renderClonesMutex);
         clones.swap(_imp->renderClonesPool);
     }
+    // A clone attached to an OpenGL context is detached later, by the next frame render that takes that context:
+    // here (often the main thread, on a parameter change) its detach would wait for the render thread holding the
+    // context (GPUContextPool::deferDetach())
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+    if (pool && !deferOpenGLDetach && !_imp->mainInstance) {
+        // the clones deferred before (a clone has none)
+        pool->detachDeferredClonesOf(this);
+    }
+    if (pool && deferOpenGLDetach) {
+        for (std::list<EffectInstancePtr>::iterator it = clones.begin(); it != clones.end(); ) {
+            if ( (*it)->getAttachedOpenGLContext() ) {
+                pool->deferDetach(this, *it);
+                it = clones.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
     // the clones are destroyed here, outside the lock: their destructor calls the plug-in
+}
+
+const EffectInstance*
+EffectInstance::getMainInstance() const
+{
+    return _imp->mainInstance;
 }
 
 void
@@ -4215,97 +4281,6 @@ EffectInstance::releaseRenderInstance(const EffectInstancePtr& instance)
 
     // Make this instance available again
     _imp->renderClonesPool.push_back(instance);
-}
-
-/**
- * @brief This function calls the implementation specific attachOpenGLContext()
- **/
-StatusEnum
-EffectInstance::attachOpenGLContext_public(const OSGLContextPtr& glContext,
-                                           EffectInstance::OpenGLContextEffectDataPtr* data)
-{
-    NON_RECURSIVE_ACTION();
-    bool concurrentGLRender = supportsConcurrentOpenGLRenders();
-    std::unique_ptr<QtCompat::MutexLock> locker;
-    if (concurrentGLRender) {
-        locker.reset( new QtCompat::MutexLock(&_imp->attachedContextsMutex) );
-    } else {
-        _imp->attachedContextsMutex.lock();
-    }
-
-    OpenGLContextEffectsMap::iterator found = _imp->attachedContexts.find(glContext);
-    if ( found != _imp->attachedContexts.end() ) {
-        // The context is already attached
-        *data = found->second;
-
-        return eStatusOK;
-    }
-
-
-    StatusEnum ret = attachOpenGLContext(data);
-
-    if ( (ret == eStatusOK) || (ret == eStatusReplyDefault) ) {
-        if (!concurrentGLRender) {
-            (*data)->setHasTakenLock(true);
-        }
-        _imp->attachedContexts.insert( std::make_pair(glContext, *data) );
-    } else if (!concurrentGLRender) {
-        // the lock taken above without a locker (concurrent renders: the locker releases it)
-        _imp->attachedContextsMutex.unlock();
-    }
-
-    // Take the lock until dettach is called for plug-ins that do not support concurrent GL renders
-    return ret;
-}
-
-void
-EffectInstance::dettachAllOpenGLContexts()
-{
-    QMutexLocker locker(&_imp->attachedContextsMutex);
-
-    for (EffectInstance::OpenGLContextEffectsMap::iterator it = _imp->attachedContexts.begin(); it != _imp->attachedContexts.end(); ++it) {
-        OSGLContextPtr context = it->first.lock();
-        if (!context) {
-            continue;
-        }
-        context->setContextCurrentNoRender();
-        if (it->second.use_count() == 1) {
-            // If no render is using it, dettach the context
-            dettachOpenGLContext(it->second);
-        }
-    }
-    if ( !_imp->attachedContexts.empty() ) {
-        OSGLContext::unsetCurrentContextNoRender();
-    }
-    _imp->attachedContexts.clear();
-}
-
-/**
- * @brief This function calls the implementation specific dettachOpenGLContext()
- **/
-StatusEnum
-EffectInstance::dettachOpenGLContext_public(const OSGLContextPtr& glContext, const EffectInstance::OpenGLContextEffectDataPtr& data)
-{
-    NON_RECURSIVE_ACTION();
-    bool concurrentGLRender = supportsConcurrentOpenGLRenders();
-    std::unique_ptr<QtCompat::MutexLock> locker;
-    if (concurrentGLRender) {
-        locker.reset( new QtCompat::MutexLock(&_imp->attachedContextsMutex) );
-    }
-
-
-    bool mustUnlock = data->getHasTakenLock();
-    EffectInstance::OpenGLContextEffectsMap::iterator found = _imp->attachedContexts.find(glContext);
-    if ( found != _imp->attachedContexts.end() ) {
-        _imp->attachedContexts.erase(found);
-    }
-
-    StatusEnum ret = dettachOpenGLContext(data);
-    if (mustUnlock) {
-        _imp->attachedContextsMutex.unlock();
-    }
-
-    return ret;
 }
 
 bool
@@ -4518,6 +4493,142 @@ EffectInstance::getComponentsNeededDefault(double time, ViewIdx view,
     } // for each input
 }
 
+namespace {
+// The results of getComponentsNeededAndProduced_public() that are not cached (the getClipComponents action of an
+// OpenFX effect failed, or gave the defaults, #2063), kept for the outermost call of the thread only: within it, a
+// node asked again (by the nodes downstream, by the walk upstream first) gives the same result without calling its
+// action, and without asking its inputs again, so that a run of such nodes is computed once, without a recursion
+// as deep as the run. The next outermost call calls the action again, as #2063 wants.
+struct ComponentsMemoKey
+{
+    const EffectInstance* effect;
+    U64 hash; // the key that the call received: the render hash of effect (see getAvailableLayers())
+    double time;
+    int view;
+
+    bool operator<(const ComponentsMemoKey& other) const
+    {
+        return std::tie(effect, hash, time, view) < std::tie(other.effect, other.hash, other.time, other.view);
+    }
+};
+
+struct ComponentsMemoValue
+{
+    StatusEnum status;
+    EffectInstance::ComponentsNeededMap comps;
+    std::list<ImagePlaneDesc> passThroughPlanes;
+    bool processAll;
+    double passThroughTime;
+    int passThroughView;
+    std::bitset<4> processChannels;
+    int passThroughInputNb;
+};
+
+thread_local int tComponentsNeededDepth = 0;
+thread_local std::map<ComponentsMemoKey, ComponentsMemoValue> tComponentsNeededMemo; // empty while the depth is 0
+
+// the depth of the calls of getComponentsNeededAndProduced_public() of the thread; the memo is cleared when it
+// returns to 0
+struct ComponentsNeededDepth_RAII
+{
+    ComponentsNeededDepth_RAII()
+    {
+        ++tComponentsNeededDepth;
+    }
+
+    ~ComponentsNeededDepth_RAII()
+    {
+        if (--tComponentsNeededDepth == 0) {
+            tComponentsNeededMemo.clear();
+        }
+    }
+
+    ComponentsNeededDepth_RAII(const ComponentsNeededDepth_RAII&) = delete;
+    ComponentsNeededDepth_RAII& operator=(const ComponentsNeededDepth_RAII&) = delete;
+};
+} // anon namespace
+
+namespace {
+// see EffectInstance::computeComponentsNeededUpstreamFirst()
+thread_local bool tComputingComponentsUpstreamFirst = false;
+}
+
+/**
+ * @brief Before this node computes its components (its result is not cached): computes those of the nodes upstream
+ * whose results are not cached, upstream first. Computing them asks each input for its layers (getAvailableLayers(),
+ * from getComponentsNeededDefault() for every input, and from the getClipComponents action of an OpenFX effect for each
+ * clip), which asks its own inputs, one recursion per node: that overflowed the stack on a deep graph, e.g. on the main
+ * thread when the channel selectors of a node at the bottom of a chain of thousands of Dot nodes were refreshed. Here
+ * the nodes are visited without a recursion (each node once, through every input), and their results computed in
+ * post-order, so that each one finds those of its inputs cached: the recursion that follows is one level deep. A node
+ * caches its result under its own render hash (see getAvailableLayers()), so that the walk stops at the first input
+ * whose result is cached.
+ * Nothing is done when called from that computation (the results upstream are being computed), and nothing is
+ * allocated when the results of the inputs are cached.
+ **/
+void
+EffectInstance::computeComponentsNeededUpstreamFirst(double time,
+                                                     ViewIdx view)
+{
+    if (tComputingComponentsUpstreamFirst) {
+        return;
+    }
+    const auto isCached = [time, view](const EffectInstancePtr& node) {
+        const U64 hash = node->getRenderHash();
+        EffectInstance::ComponentsNeededMap comps;
+        std::bitset<4> processChannels;
+        bool processAll;
+        std::list<ImagePlaneDesc> passThroughPlanes;
+        int passThroughInputNb;
+        ViewIdx passThroughView;
+        double passThroughTime;
+
+        // or computed already by the outermost call of the thread (see ComponentsMemoKey)
+        return node->_imp->actionsCache->getComponentsNeededResults(hash, time, view, &comps, &processChannels, &processAll, &passThroughPlanes,
+                                                                    &passThroughInputNb, &passThroughView, &passThroughTime) ||
+               ( tComponentsNeededDepth > 0 && tComponentsNeededMemo.count( ComponentsMemoKey{node.get(), hash, time, (int)view} ) );
+    };
+    struct Frame
+    {
+        EffectInstancePtr node; // its result is not cached
+        int nextInput; // the next input to visit
+    };
+    std::vector<Frame> stack;
+    std::set<const EffectInstance*> visited;
+    for (int i = 0; i < getNInputs(); ++i) {
+        EffectInstancePtr input = getInput(i);
+        if ( !input || isCached(input) || !visited.insert( input.get() ).second ) {
+            continue;
+        }
+        struct UpstreamFirst_RAII
+        {
+            UpstreamFirst_RAII() { tComputingComponentsUpstreamFirst = true; }
+            ~UpstreamFirst_RAII() { tComputingComponentsUpstreamFirst = false; }
+        } upstreamFirst;
+        stack.push_back( Frame{input, 0} );
+        while ( !stack.empty() ) {
+            Frame& frame = stack.back();
+            if ( frame.nextInput < frame.node->getNInputs() ) {
+                EffectInstancePtr next = frame.node->getInput(frame.nextInput++);
+                if ( next && !isCached(next) && visited.insert( next.get() ).second ) {
+                    stack.push_back( Frame{std::move(next), 0} ); // frame is no longer used
+                }
+                continue;
+            }
+            EffectInstance::ComponentsNeededMap comps;
+            std::list<ImagePlaneDesc> passThroughPlanes;
+            double passThroughTime = 0.;
+            int passThroughView = 0;
+            int passThroughInputNb = -1;
+            std::bitset<4> processChannels;
+            bool processAll = false;
+            ignore_result( frame.node->getComponentsNeededAndProduced_public(frame.node->getRenderHash(), time, view, &comps, &passThroughPlanes, &processAll,
+                                                                            &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
+            stack.pop_back();
+        }
+    }
+} // EffectInstance::computeComponentsNeededUpstreamFirst
+
 StatusEnum
 EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
                                                       double time,
@@ -4541,7 +4652,29 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
             return eStatusOK;
         }
     }
+
+    const ComponentsNeededDepth_RAII depth;
+    const ComponentsMemoKey memoKey = {this, hash, time, (int)view};
+    {
+        std::map<ComponentsMemoKey, ComponentsMemoValue>::const_iterator found = tComponentsNeededMemo.find(memoKey);
+        if ( found != tComponentsNeededMemo.end() ) {
+            const ComponentsMemoValue& v = found->second;
+            if (v.status == eStatusOK) {
+                *comps = v.comps;
+                *passThroughPlanes = v.passThroughPlanes;
+                *processAllRequested = v.processAll;
+                *passThroughTime = v.passThroughTime;
+                *passThroughView = v.passThroughView;
+                *processChannels = v.processChannels;
+                *passThroughInputNb = v.passThroughInputNb;
+            } // else the outputs are left as they were, as by the failed call
+
+            return v.status;
+        }
+    }
     
+
+    computeComponentsNeededUpstreamFirst(time, view);
 
     if ( !isMultiPlanar() ) {
         getComponentsNeededDefault(time, view, comps, passThroughPlanes, processAllRequested, passThroughTime, passThroughView, processChannels, passThroughInputNb);
@@ -4554,9 +4687,12 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
     // again (#2063).
     const ComponentsNeededStatusEnum actionStatus = getComponentsNeededAndProduced(time, view, comps, passThroughTime, passThroughView, passThroughInputNb);
     if (actionStatus == eComponentsNeededStatusFailed) {
+        ComponentsMemoValue& v = tComponentsNeededMemo[memoKey];
+        v.status = eStatusFailed;
+
         return eStatusFailed;
     } else if (actionStatus == eComponentsNeededStatusOutOfMemory) {
-        return eStatusOutOfMemory;
+        return eStatusOutOfMemory; // not kept: the action may succeed after a memory purge
     }
 
 
@@ -4614,6 +4750,9 @@ EffectInstance::getComponentsNeededAndProduced_public(U64 hash,
 
     if (actionStatus == eComponentsNeededStatusOK) {
         _imp->actionsCache->setComponentsNeededResults(hash, time, view, *comps, *processChannels, *processAllRequested, *passThroughPlanes, *passThroughInputNb, ViewIdx(*passThroughView), *passThroughTime);
+    } else {
+        tComponentsNeededMemo.insert( std::make_pair( memoKey, ComponentsMemoValue{eStatusOK, *comps, *passThroughPlanes, *processAllRequested, *passThroughTime,
+                                                                                     *passThroughView, *processChannels, *passThroughInputNb} ) );
     }
 
     return eStatusOK;
@@ -4634,7 +4773,6 @@ EffectInstance::getAvailableLayers(double time, ViewIdx view, int inputNb, std::
         return;
     }
 
-
     std::list<ImagePlaneDesc> passThroughLayers;
     {
 
@@ -4646,7 +4784,8 @@ EffectInstance::getAvailableLayers(double time, ViewIdx view, int inputNb, std::
         std::bitset<4> processChannels;
         bool processAll = false;
         // if the getClipComponents action of the effect fails, it has no layers
-        ignore_result( effect->getComponentsNeededAndProduced_public(getRenderHash(), time, view, &comps, &passThroughLayers, &processAll, &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
+        // the key is the hash of effect: the actions cache is its own, and onNodeHashChanged() invalidates it
+        ignore_result( effect->getComponentsNeededAndProduced_public(effect->getRenderHash(), time, view, &comps, &passThroughLayers, &processAll, &passThroughTime, &passThroughView, &processChannels, &passThroughInputNb) );
 
         // Merge pass-through planes produced + pass-through available planes and make it as the pass-through planes for this node
         // if they are not produced by this node
@@ -4725,7 +4864,7 @@ EffectInstance::getThreadLocalRenderedPlanes(std::map<ImagePlaneDesc, EffectInst
                                              ImagePlaneDesc* planeBeingRendered,
                                              RectI* renderWindow) const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (tls && tls->currentRenderArgs.validArgs) {
         assert( !tls->currentRenderArgs.outputPlanes.empty() );
@@ -4742,7 +4881,7 @@ EffectInstance::getThreadLocalRenderedPlanes(std::map<ImagePlaneDesc, EffectInst
 bool
 EffectInstance::getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededComps) const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (tls && tls->currentRenderArgs.validArgs) {
         assert( !tls->currentRenderArgs.outputPlanes.empty() );
@@ -4758,7 +4897,7 @@ void
 EffectInstance::updateThreadLocalRenderTime(double time)
 {
     if ( QThread::currentThread() != qApp->thread() ) {
-        EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+        EffectTLSDataPtr tls = _imp->getTLSData();
         if (tls && tls->currentRenderArgs.validArgs) {
             tls->currentRenderArgs.time = time;
         }
@@ -4768,7 +4907,7 @@ EffectInstance::updateThreadLocalRenderTime(double time)
 bool
 EffectInstance::isDuringPaintStrokeCreationThreadLocal() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( tls && !tls->frameArgs.empty() ) {
         return tls->frameArgs.back()->isDuringPaintStrokeCreation;
@@ -4887,6 +5026,15 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
 
     bool ret = false;
 
+    // The values that the handlers set (the plug-in's kOfxActionInstanceChanged and kOfxActionEndInstanceChanged, the
+    // Python callback) are evaluated once they have returned, whoever calls this: in a block of the holder of the
+    // knob (the Read or Write node of a decoder or encoder, see OfxParamToKnob::getKnobHolder()), as for the changes
+    // that KnobHolder::endChanges() handles. Evaluated at once, inside the action, they refresh the clip preferences,
+    // which may lock what the action holds: ReadOIIO sets its layer under the lock that its getClipComponents takes
+    // (#2099, #2102). (Main thread only: the instance-changed actions are main-thread actions, ofxThreadSafety.rst.)
+    const bool onMainThread = QThread::currentThread() == qApp->thread();
+    KnobChanges_RAII changes( onMainThread ? ( (k && k->getHolder()) ? k->getHolder() : this ) : nullptr );
+
     // assert(!(view.isAll() || view.isCurrent())); // not yet implemented
     const ViewIdx viewIdx( ( view.isAll() || view.isCurrent() ) ? 0 : view );
     bool wasFormatKnobCaught = node->handleFormatKnob(k);
@@ -4900,9 +5048,11 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
         QMutexLocker l(&_imp->mustSyncPrivateDataMutex);
         _imp->mustSyncPrivateData = true;
     } else if (kh && kh->isDeclaredByPlugin() && !wasFormatKnobCaught) {
-        ////We set the thread storage render args so that if the instance changed action
-        ////tries to call getImage it can render with good parameters.
-        ParallelRenderArgsSetterPtr setter;
+        // The render args of the tree, so that if the instance changed action reads its inputs (their region of
+        // definition, an image), they are computed with the right parameters. Only this node gets them at once: the
+        // rest of the tree when the action first uses an input (eTreeSetupWhenUsed), so that a parameter change costs
+        // O(1) instead of O(size of the tree upstream), as for the "input changed" action (#1845, #2185).
+        std::unique_ptr<ParallelRenderArgsSetter> setter;
         if (reason != eValueChangedReasonTimeChanged) {
             AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
             const bool isRenderUserInteraction = true;
@@ -4911,7 +5061,7 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
             if (isAbortable) {
                 isAbortable->setAbortInfo( isRenderUserInteraction, abortInfo, node->getEffectInstance() );
             }
-            setter = std::make_shared<ParallelRenderArgsSetter>( time,
+            setter = std::make_unique<ParallelRenderArgsSetter>( time,
                                                                   viewIdx, //view
                                                                   isRenderUserInteraction, // isRenderUserInteraction
                                                                   isSequentialRender, // isSequential
@@ -4922,7 +5072,10 @@ EffectInstance::onKnobValueChanged_public(KnobI* k,
                                                                   NodePtr(), // activeRotoPaintNode
                                                                   true, // isAnalysis
                                                                   false, // draftMode
-                                                                  RenderStatsPtr() );
+                                                                  RenderStatsPtr(),
+                                                                  FrameOrderRenderPtr(),
+                                                                  false, // isFrameRender
+                                                                  ParallelRenderArgsSetter::TreeSetupEnum::eTreeSetupWhenUsed );
         }
         {
             RECURSIVE_ACTION();
@@ -5007,223 +5160,104 @@ EffectInstance::aboutToRestoreDefaultValues()
 }
 
 /**
- * @brief Returns a pointer to the first non disabled upstream node.
- * When cycling through the tree, we prefer non optional inputs and we span inputs
- * from last to first.
+ * @brief The input of a disabled node that getNearestNonDisabled() follows: the input named B (A for the Shuffle
+ * before version 3), else the other one of A and B, else the first non optional input, else the first optional input,
+ * or -1 if no input is connected.
  **/
-EffectInstancePtr
-EffectInstance::getNearestNonDisabled() const
+static int
+getInputFollowedWhenDisabled(const EffectInstance& effect)
 {
-    NodePtr node = getNode();
-
-    if ( !node->isNodeDisabled() ) {
-        return node->getEffectInstance();
-    } else {
-        ///Test all inputs recursively, going from last to first, preferring non optional inputs.
-        std::list<EffectInstancePtr> nonOptionalInputs;
-        std::list<EffectInstancePtr> optionalInputs;
-        // the following is wrong, because the behavior of scripts or PyPlugs when rendering will then depend on the preferences!
-        //bool useInputA = appPTR->getCurrentSettings()->useInputAForMergeAutoConnect() || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-        const bool useInputA = false || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-
-        ///Find an input named A
-        std::string inputNameToFind, otherName;
-        if (useInputA) {
-            inputNameToFind = "A";
-            otherName = "B";
-        } else {
-            inputNameToFind = "B";
-            otherName = "A";
-        }
-        int foundOther = -1;
-        int maxinputs = getNInputs();
-        for (int i = 0; i < maxinputs; ++i) {
-            std::string inputLabel = getInputLabel(i);
-            if (inputLabel == inputNameToFind) {
-                EffectInstancePtr inp = getInput(i);
-                if (inp) {
-                    nonOptionalInputs.push_front(inp);
-                    break;
-                }
-            } else if (inputLabel == otherName) {
-                foundOther = i;
-            }
-        }
-
-        if ( (foundOther != -1) && nonOptionalInputs.empty() ) {
-            EffectInstancePtr inp = getInput(foundOther);
-            if (inp) {
-                nonOptionalInputs.push_front(inp);
-            }
-        }
-
-        ///If we found A or B so far, cycle through them
-        for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-
-        ///We cycle in reverse by default. It should be a setting of the application.
-        ///In this case it will return input B instead of input A of a merge for example.
-        for (int i = 0; i < maxinputs; ++i) {
-            EffectInstancePtr inp = getInput(i);
-            bool optional = isInputOptional(i);
-            if (inp) {
-                if (optional) {
-                    optionalInputs.push_back(inp);
-                } else {
-                    nonOptionalInputs.push_back(inp);
-                }
-            }
-        }
-
-        ///Cycle through all non optional inputs first
-        for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-        ///Cycle through optional inputs...
-        for (std::list<EffectInstancePtr> ::iterator it = optionalInputs.begin(); it != optionalInputs.end(); ++it) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabled();
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-
-        ///We didn't find anything upstream, return
-        return node->getEffectInstance();
-    }
-} // EffectInstance::getNearestNonDisabled
-
-EffectInstancePtr
-EffectInstance::getNearestNonDisabledPrevious(int* inputNb)
-{
-    assert( getNode()->isNodeDisabled() );
-
-    ///Test all inputs recursively, going from last to first, preferring non optional inputs.
-    std::list<EffectInstancePtr> nonOptionalInputs;
-    std::list<EffectInstancePtr> optionalInputs;
-    int localPreferredInput = -1;
     // the following is wrong, because the behavior of scripts or PyPlugs when rendering will then depend on the preferences!
     //bool useInputA = appPTR->getCurrentSettings()->useInputAForMergeAutoConnect() || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-    const bool useInputA = false || (getPluginID() == PLUGINID_OFX_SHUFFLE && getMajorVersion() < 3);
-    ///Find an input named A
-    std::string inputNameToFind, otherName;
-    if (useInputA) {
-        inputNameToFind = "A";
-        otherName = "B";
-    } else {
-        inputNameToFind = "B";
-        otherName = "A";
-    }
+    const bool useInputA = false || (effect.getPluginID() == PLUGINID_OFX_SHUFFLE && effect.getMajorVersion() < 3);
+    const std::string inputNameToFind = useInputA ? "A" : "B";
+    const std::string otherName = useInputA ? "B" : "A";
+    const int maxinputs = effect.getNInputs();
     int foundOther = -1;
-    int maxinputs = getNInputs();
+
     for (int i = 0; i < maxinputs; ++i) {
-        std::string inputLabel = getInputLabel(i);
+        const std::string inputLabel = effect.getInputLabel(i);
         if (inputLabel == inputNameToFind) {
-            EffectInstancePtr inp = getInput(i);
-            if (inp) {
-                nonOptionalInputs.push_front(inp);
-                localPreferredInput = i;
-                break;
+            if ( effect.getInput(i) ) {
+                return i;
             }
         } else if (inputLabel == otherName) {
             foundOther = i;
         }
     }
-
-    if ( (foundOther != -1) && nonOptionalInputs.empty() ) {
-        EffectInstancePtr inp = getInput(foundOther);
-        if (inp) {
-            nonOptionalInputs.push_front(inp);
-            localPreferredInput = foundOther;
-        }
+    if ( (foundOther != -1) && effect.getInput(foundOther) ) {
+        return foundOther;
     }
-
-    ///If we found A or B so far, cycle through them
-    for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-    }
-
-
-    ///We cycle in reverse by default. It should be a setting of the application.
-    ///In this case it will return input B instead of input A of a merge for example.
+    int firstOptional = -1;
     for (int i = 0; i < maxinputs; ++i) {
-        EffectInstancePtr inp = getInput(i);
-        bool optional = isInputOptional(i);
-        if (inp) {
-            if (optional) {
-                if (localPreferredInput == -1) {
-                    localPreferredInput = i;
-                }
-                optionalInputs.push_back(inp);
-            } else {
-                if (localPreferredInput == -1) {
-                    localPreferredInput = i;
-                }
-                nonOptionalInputs.push_back(inp);
+        if ( effect.getInput(i) ) {
+            if ( !effect.isInputOptional(i) ) {
+                return i;
+            }
+            if (firstOptional == -1) {
+                firstOptional = i;
             }
         }
     }
 
+    return firstOptional;
+}
 
-    ///Cycle through all non optional inputs first
-    for (std::list<EffectInstancePtr> ::iterator it = nonOptionalInputs.begin(); it != nonOptionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
+/**
+ * @brief Returns a pointer to the first non disabled upstream node: from this node, the input that
+ * getInputFollowedWhenDisabled() gives is followed while the node is disabled. If it has no input, the last disabled
+ * node is returned. A loop, not a recursion, which overflowed the stack on a long run of disabled nodes.
+ **/
+EffectInstancePtr
+EffectInstance::getNearestNonDisabled() const
+{
+    EffectInstancePtr effect = getNode()->getEffectInstance();
+    std::set<const EffectInstance*> visited; // against a broken graph with a cycle
+
+    while ( effect->getNode()->isNodeDisabled() && visited.insert( effect.get() ).second ) {
+        const int inputNb = getInputFollowedWhenDisabled(*effect);
+        if (inputNb < 0) {
+            break;
         }
+        EffectInstancePtr input = effect->getInput(inputNb);
+        if (!input) {
+            break;
+        }
+        effect = input;
     }
 
-    ///Cycle through optional inputs...
-    for (std::list<EffectInstancePtr> ::iterator it = optionalInputs.begin(); it != optionalInputs.end(); ++it) {
-        if ( (*it)->getNode()->isNodeDisabled() ) {
-            EffectInstancePtr inputRet = (*it)->getNearestNonDisabledPrevious(inputNb);
-            if (inputRet) {
-                return inputRet;
-            }
-        }
-    }
+    return effect;
+}
 
-    *inputNb = localPreferredInput;
-
-    return shared_from_this();
-} // EffectInstance::getNearestNonDisabledPrevious
-
+/**
+ * @brief Returns the first node upstream that is not an identity at time: the identity input of each identity node is
+ * followed. A loop, not a recursion, which overflowed the stack on a long run of identity nodes.
+ **/
 EffectInstancePtr
 EffectInstance::getNearestNonIdentity(double time)
 {
-    U64 hash = getRenderHash();
     Format frmt;
 
     getApp()->getProject()->getProjectDefaultFormat(&frmt);
 
-    double inputTimeIdentity;
-    int inputNbIdentity;
-    ViewIdx inputView;
-    if ( !isIdentity_public(true, hash, time, RenderScale::identity, frmt, ViewIdx(0), &inputTimeIdentity, &inputView, &inputNbIdentity) ) {
-        return shared_from_this();
-    } else {
-        if (inputNbIdentity < 0) {
-            return shared_from_this();
+    EffectInstancePtr effect = shared_from_this();
+    std::set<const EffectInstance*> visited; // against a broken graph with a cycle
+    while ( visited.insert( effect.get() ).second ) {
+        double inputTimeIdentity;
+        int inputNbIdentity;
+        ViewIdx inputView;
+        if ( !effect->isIdentity_public(true, effect->getRenderHash(), time, RenderScale::identity, frmt, ViewIdx(0), &inputTimeIdentity, &inputView, &inputNbIdentity) ||
+             (inputNbIdentity < 0) ) {
+            break;
         }
-        EffectInstancePtr effect = getInput(inputNbIdentity);
-
-        return effect ? effect->getNearestNonIdentity(time) : shared_from_this();
+        EffectInstancePtr input = effect->getInput(inputNbIdentity);
+        if (!input) {
+            break;
+        }
+        effect = input;
     }
+
+    return effect;
 }
 
 void
@@ -5263,7 +5297,7 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
         NodesList inputOutputs;
         isGroup->getInputsOutputs(&inputOutputs, false);
         for (NodesList::iterator it = inputOutputs.begin(); it != inputOutputs.end(); ++it) {
-            (*it)->hasOutputNodesConnected(&outputNodes);
+            outputNodes.splice( outputNodes.end(), (*it)->getConnectedOutputNodes() );
         }
     } else {
         RotoDrawableItemPtr attachedStroke = getNode()->getAttachedRotoItem();
@@ -5274,28 +5308,25 @@ EffectInstance::abortAnyEvaluation(bool keepOldestRender)
             if (context) {
                 NodePtr rotonode = context->getNode();
                 if (rotonode) {
-                    rotonode->hasOutputNodesConnected(&outputNodes);
+                    outputNodes = rotonode->getConnectedOutputNodes();
                 }
             }
         } else {
-            node->hasOutputNodesConnected(&outputNodes);
+            outputNodes = node->getConnectedOutputNodes();
         }
     }
     for (std::list<OutputEffectInstance*>::const_iterator it = outputNodes.begin(); it != outputNodes.end(); ++it) {
         //Abort and allow playback to restart but do not block, when this function returns any ongoing render may very
-        //well not be finished
-        if (keepOldestRender) {
-            (*it)->getRenderEngine()->abortRenderingAutoRestart();
-        } else {
-            (*it)->getRenderEngine()->abortRenderingNoRestart(keepOldestRender);
-        }
+        //well not be finished. Also for a node deactivated (deleted, cut) during a playback: the playback goes on
+        //without it.
+        (*it)->getRenderEngine()->abortRenderingAutoRestart(keepOldestRender);
     }
 }
 
 double
 EffectInstance::getCurrentTime() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
     AppInstancePtr app = getApp();
     if (!app) {
         return 0.;
@@ -5318,7 +5349,7 @@ EffectInstance::getCurrentTime() const
 ViewIdx
 EffectInstance::getCurrentView() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return ViewIdx(0);
@@ -5336,7 +5367,7 @@ EffectInstance::getCurrentView() const
 SequenceTime
 EffectInstance::getFrameRenderArgsCurrentTime() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
         return getApp()->getTimeLine()->currentFrame();
@@ -5348,7 +5379,7 @@ EffectInstance::getFrameRenderArgsCurrentTime() const
 ViewIdx
 EffectInstance::getFrameRenderArgsCurrentView() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if ( !tls || tls->frameArgs.empty() ) {
         return ViewIdx(0);
@@ -5519,15 +5550,25 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
         return eStatusFailed;
     }
 
-    const bool multiBitDepth = supportsMultipleClipDepths();
+    // with multiple clip depths, each non-optional input keeps its own depth, unless the node ties them
+    const bool multiBitDepth = supportsMultipleClipDepths() && !mandatedClipsHaveTheSameDepth();
     int nInputs = getNInputs();
     metadata.clearAndResize(nInputs);
+
+    // The union of two numbers of components (0: none yet): the most components, except that Alpha and colour make
+    // RGBA (Alpha into RGB would lose the alpha), as in HostSupport's default clip preferences and the Support
+    // library's getDefaultOutputClipComponents().
+    auto joinComponents = [](int a,
+                             int b) {
+        return ( a && b && ( (a == 1) != (b == 1) ) ) ? 4 : std::max(a, b);
+    };
 
     // OK find the deepest chromatic component on our input clips and the one with the
     // most components
     bool hasSetCompsAndDepth = false;
     ImageBitDepthEnum deepestBitDepth = eImageBitDepthNone;
     int mostComponents = 0;
+    int maskComponents = 0; // the most components of the masks, which stay out of the union (see below)
 
     //Default to the project frame rate
     double frameRate = getApp()->getProjectFrameRate();
@@ -5584,17 +5625,40 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
                 deepestBitDepth = rawDepth;
             }
 
-            if ( rawComp > mostComponents ) {
-                mostComponents = rawComp;
+            // A mask doesn't bring its channels into the output: it only counts as before (the most components), after
+            // the union of the other inputs whatever the input order, so that an RGB Source with a mask keeps an RGB
+            // output (the masked filters that leave the output components to the host require the Source's)
+            if ( isInputMask(i) ) {
+                maskComponents = std::max(maskComponents, rawComp);
+            } else {
+                mostComponents = joinComponents(mostComponents, rawComp);
             }
         }
 
     } // for each input
 
 
+    mostComponents = std::max(mostComponents, maskComponents);
+
     if (!hasSetCompsAndDepth) {
         mostComponents = 4;
         deepestBitDepth = eImageBitDepthFloat;
+    }
+
+    // The output of a node that ties it to some of its inputs (getInputsWithOutputComponents(), e.g. the Source of an
+    // OpenFX filter) gets the union of the components of those that are connected, whatever its other inputs, and so
+    // do these inputs. Else, or if none of them is connected, it gets the union of the components of all the inputs
+    // but the masks (the General context, #2471). The spec's General default covers RGBA and Alpha only ("RGBA if any
+    // of the inputs is RGBA", "otherwise A if the effect has any inputs", ofxClipPreferences.rst); Alpha and colour
+    // make RGBA as in HostSupport's default clip preferences and the Support library's
+    // getDefaultOutputClipComponents(), which leave the masks out too. Natron doesn't use HostSupport's
+    // setDefaultClipPreferences().
+    const std::vector<int> tiedInputs = getInputsWithOutputComponents();
+    int tiedComponents = 0;
+    for (int i : tiedInputs) {
+        if ( (i >= 0) && (i < nInputs) && inputs[i] ) {
+            tiedComponents = joinComponents( tiedComponents, getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps) );
+        }
     }
 
     // set some stuff up
@@ -5663,7 +5727,7 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
             // "Optional input clips can always have their component types remapped"
             // http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#id482755
             ImageBitDepthEnum depth = deepestBitDepth;
-            int remappedComps = mostComponents;
+            int remappedComps = ( (i == -1) && tiedComponents ) ? tiedComponents : mostComponents;
             remappedComps = findClosestSupportedComponents(i, ImagePlaneDesc::mapNCompsToColorPlane(remappedComps)).getNumComponents();
             metadata.setNComps(i, remappedComps);
             metadata.setComponentsType(i, kNatronColorPlaneID);
@@ -5678,6 +5742,9 @@ EffectInstance::getDefaultMetadata(NodeMetadata &metadata)
         } else {
 
             int rawComps = getUnmappedComponentsForInput(this, i, inputs, firstNonOptionalConnectedInputComps);
+            if ( tiedComponents && ( std::find(tiedInputs.begin(), tiedInputs.end(), i) != tiedInputs.end() ) ) {
+                rawComps = findClosestSupportedComponents(i, ImagePlaneDesc::mapNCompsToColorPlane(tiedComponents)).getNumComponents();
+            }
             ImageBitDepthEnum rawDepth = effect ? effect->getBitDepth(-1) : eImageBitDepthFloat;
 
             ImageBitDepthEnum depth = multiBitDepth ? node->getClosestSupportedBitDepth(rawDepth) : deepestBitDepth;
@@ -5808,34 +5875,72 @@ EffectInstance::getFieldingOrder() const
 }
 
 bool
-EffectInstance::refreshMetadata_recursive(std::list<Node*> & markedNodes)
+EffectInstance::refreshMetadata_recursive()
 {
-    NodePtr node = getNode();
-    std::list<Node*>::iterator found = std::find( markedNodes.begin(), markedNodes.end(), node.get() );
+    // The former recursion
+    //     bool refresh(n) {
+    //         if (n is marked || n runs its clip preferences) return false;
+    //         ClipPreferencesRunning_RAII guard(n);
+    //         ret = n->refreshMetadata_public(false); refresh its identity state and channel selectors; mark n;
+    //         for (output : outputs of n, in order) refresh(output);
+    //         return ret;
+    //     }
+    // without its stack frame per node, which overflowed the stack in a very deep chain (#1988), and with the outputs of
+    // the walks of the input-related data, which visit the Group, Input and Output nodes that
+    // getOutputsWithGroupRedirection() jumped over, so that they and the nodes after them in nested Groups kept stale
+    // metadata (#2100). A frame of the explicit stack keeps the guard of its node until its outputs are refreshed, as
+    // the recursion did: the nodes on the path from this one are skipped by the nested refresh that the project format
+    // auto-set from a Reader starts (see refreshMetadata_internal()).
+    struct Frame
+    {
+        // Keep the effect of the guard alive, as the recursion did: Node::destroyNode() resets the effect of a node
+        // that lives on, and a Python callback run by the refresh may destroy a node of the path
+        NodePtr node;
+        EffectInstancePtr effect;
+        std::unique_ptr<ClipPreferencesRunning_RAII> guard; // declared after effect: released before it
+        std::vector<NodePtr> outputs;
+        std::size_t next; // the next output to refresh
+    };
+    std::vector<Frame> path; // the nodes being refreshed, from this one
+    std::unordered_set<const Node*> marked;
+    // Refreshes the metadata of node, and pushes its frame. Returns whether its metadata changed.
+    const auto refresh = [&path, &marked](const NodePtr& node) -> bool {
+        EffectInstancePtr effect = node->getEffectInstance();
+        if ( !effect || (marked.count( node.get() ) != 0) || effect->_imp->runningClipPreferences ) {
+            return false;
+        }
+        Frame frame;
+        frame.node = node;
+        frame.effect = effect;
+        frame.guard = std::make_unique<ClipPreferencesRunning_RAII>( effect.get() );
+        const bool ret = effect->refreshMetadata_public(false);
+        node->refreshIdentityState();
 
-    if ( found != markedNodes.end() ) {
-        return false;
-    }
+        if ( !node->duringInputChangedAction() ) {
+            ///The channels selector refreshing is already taken care of in the inputChanged action
+            node->refreshChannelSelectors();
+        }
 
-    if (_imp->runningClipPreferences) {
-        return false;
-    }
+        marked.insert( node.get() );
 
-    ClipPreferencesRunning_RAII runningflag_(this);
-    bool ret = refreshMetadata_public(false);
-    node->refreshIdentityState();
+        NodesList outputs;
+        node->getInputRelatedDataOutputs(outputs);
+        frame.outputs.assign( outputs.begin(), outputs.end() );
+        frame.next = 0;
+        path.push_back( std::move(frame) );
 
-    if ( !node->duringInputChangedAction() ) {
-        ///The channels selector refreshing is already taken care of in the inputChanged action
-        node->refreshChannelSelectors();
-    }
+        return ret;
+    };
 
-    markedNodes.push_back( node.get() );
-
-    NodesList outputs;
-    node->getOutputsWithGroupRedirection(outputs);
-    for (NodesList::const_iterator it = outputs.begin(); it != outputs.end(); ++it) {
-        (*it)->getEffectInstance()->refreshMetadata_recursive(markedNodes);
+    const bool ret = refresh( getNode() );
+    while ( !path.empty() ) {
+        Frame& top = path.back();
+        if ( top.next == top.outputs.size() ) {
+            path.pop_back(); // releases its guard
+            continue;
+        }
+        const NodePtr output = top.outputs[top.next++]; // a copy: refresh() may reallocate path
+        refresh(output);
     }
 
     return ret;
@@ -5916,11 +6021,7 @@ EffectInstance::refreshMetadata_public(bool recurse)
 
     if (recurse) {
 
-        {
-            std::list<Node*> markedNodes;
-
-            return refreshMetadata_recursive(markedNodes);
-        }
+        return refreshMetadata_recursive();
     } else {
         bool ret = refreshMetadata_internal();
         if (ret) {
@@ -6119,7 +6220,7 @@ EffectInstance::assertActionIsNotRecursive() const
 void
 EffectInstance::incrementRecursionLevel()
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getOrCreateTLSData();
+    EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
 
     assert(tls);
     ++tls->actionRecursionLevel;
@@ -6128,7 +6229,7 @@ EffectInstance::incrementRecursionLevel()
 void
 EffectInstance::decrementRecursionLevel()
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     assert(tls);
     --tls->actionRecursionLevel;
@@ -6137,7 +6238,7 @@ EffectInstance::decrementRecursionLevel()
 int
 EffectInstance::getRecursionLevel() const
 {
-    EffectTLSDataPtr tls = _imp->tlsData->getTLSData();
+    EffectTLSDataPtr tls = _imp->getTLSData();
 
     if (!tls) {
         return 0;

@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,7 +23,11 @@
 // - the alpha of 8/16-bit images is normalised to [0,1], and the A display (and its autocontrast) shows
 //   alpha without the LUT of the input bit depth;
 // - #1117: the project LUT choice "BT1886" gives eViewerColorSpaceBT1886;
-// - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does.
+// - #1337: the 8-bit texture applies the viewer gamma after the display curve, as the GL shader does;
+// - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data;
+// - #2188: while painting, the texture of the last render is reused only for the same frame, view, mipmap level and
+//   texture depth;
+// - #2209: the render that reuses it draws into a copy: the main thread may still be uploading the last one.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -36,6 +39,7 @@
 
 #include <algorithm> // min, max
 #include <cmath> // pow
+#include <cstdlib> // malloc
 #include <cstring> // memset
 #include <memory>
 #include <vector>
@@ -396,6 +400,75 @@ TEST(ViewerTexture, GammaAfterDisplayCurve)
     }
 }
 
+// #2143 (#2073): a node's region of definition can be larger than the image it renders, so the image covers only
+// part of some viewer tiles, or none of them. The viewer converts each tile into a buffer from the viewer cache, whose
+// contents are those of an earlier frame; the part of the tile that the image doesn't cover was left as it was (the
+// 8-bit texture skipped the whole tile, the 32-bit one read past the image), so the viewer showed stale pixels there.
+// The tiles are kW x kH, clipped to the region of definition [0, rodX2): its last columns, [rodX2, kW), are in the
+// rounded tile, which is uploaded whole, but not in the tile rect. The cases:
+// - the image covers the left half of tile 0;
+// - the image covers all of tile 0's rect, but not its rounded rect;
+// - tile 1, [kW, 2 kW), which the image doesn't cover;
+// - the first case with roi not clipped to the image bounds: the conversion clips it.
+// Each case counts the texels that are not as expected (the image is white and opaque, the rest must be 0), so that
+// a failure shows every case that fails.
+TEST(ViewerTexture, TileNotCoveredByImageIsCleared)
+{
+    const int rodX2 = kW - 8;
+    const U32 stale8 = 0xdeadbeef;
+    const float stale32 = -1.f;
+    struct Case
+    {
+        const char* name;
+        int imageW;
+        int tile;
+        bool clipRoIToImage;
+    };
+    const Case cases[] = {
+        { "image covers half of the tile", kW / 2, 0, true },
+        { "image covers the tile rect, not the rounded tile", rodX2, 0, true },
+        { "image does not cover the tile", kW / 2, 1, true },
+        { "image covers half of the tile, roi not clipped to the image", kW / 2, 0, false },
+    };
+
+    for (const Case& cs : cases) {
+        for (int d = 0; d < 3; ++d) {
+            ImagePtr img = makeImage(kDepths[d], ImagePlaneDesc::getRGBAComponents(), cs.imageW, kH);
+            for (int y = 0; y < kH; ++y) {
+                for (int x = 0; x < cs.imageW; ++x) {
+                    for (int c = 0; c < 4; ++c) {
+                        setPixel8(img, x, y, c, 255);
+                    }
+                }
+            }
+            // what renderViewer_internal() passes: the area to draw, clipped to the image bounds
+            const RectI drawn(0, 0, rodX2, kH);
+            const RectI roi = cs.clipRoIToImage ? drawn.intersect( img->getBounds() ) : drawn;
+            const int t = cs.tile;
+            UpdateViewerParams::CachedTile tile;
+            tile.rectRounded = RectI(t * kW, 0, (t + 1) * kW, kH);
+            tile.rect = TextureRect(t * kW, 0, t == 0 ? rodX2 : 2 * kW, kH, 1, 1.);
+            std::vector<U32> out8(kW * kH, stale8);
+            scaleToTexture8bits(roi, makeArgs(img, eDisplayChannelsRGB, eImageBitDepthByte, NULL), NULL, tile, &out8[0]);
+            std::vector<float> out32(kW * kH * 4, stale32);
+            scaleToTexture32bits(roi, makeArgs(img, eDisplayChannelsRGB, eImageBitDepthFloat, NULL), tile, &out32[0]);
+            int wrong8 = 0;
+            int wrong32 = 0;
+            for (int y = 0; y < kH; ++y) {
+                for (int x = 0; x < kW; ++x) {
+                    const bool covered = (t == 0 && x < cs.imageW);
+                    wrong8 += ( out8[y * kW + x] != (covered ? 0xffffffffU : 0U) );
+                    for (int c = 0; c < 4; ++c) {
+                        wrong32 += ( out32[(y * kW + x) * 4 + c] != (covered ? 1.f : 0.f) );
+                    }
+                }
+            }
+            EXPECT_EQ(wrong8, 0) << "8-bit texture: " << cs.name << ", image depth " << kDepths[d];
+            EXPECT_EQ(wrong32, 0) << "32-bit texture: " << cs.name << ", image depth " << kDepths[d];
+        }
+    }
+}
+
 // #1117: the project LUT choices are Linear, sRGB, Rec.709 and BT1886 (Project Settings > LUT); "BT1886" used to
 // give Linear. The same conversion is used by the viewer and by the bit-depth conversions of the renders.
 TEST(ProjectLut, ChoiceIndexToColorSpace)
@@ -443,4 +516,142 @@ TEST(ViewerTexture, AutoContrastGainOffset)
     go = autoContrastGainOffset( MinMaxVal() );
     EXPECT_DOUBLE_EQ( 1., go.gain );
     EXPECT_DOUBLE_EQ( 0., go.offset );
+}
+
+// #2188: while painting, the viewer reuses the texture of its last render only if it shows the same image, in a texture
+// of the same depth: after a frame (or view) change, the texture of the previous frame was reused, and only the stroke
+// was redrawn.
+TEST(ViewerTexture, ReuseLastPaintTextureOnlyForTheSameImage)
+{
+    const TextureRect rect(0, 0, 100, 100, 1, 1.);
+    UpdateViewerParams last;
+    last.time = 10;
+    last.view = ViewIdx(0);
+    last.mipmapLevel = 1;
+    last.tiles.emplace_back();
+    last.tiles.front().rect = rect;
+
+    UpdateViewerParams params;
+    params.time = last.time;
+    params.view = last.view;
+    params.mipmapLevel = last.mipmapLevel;
+    EXPECT_TRUE( canReuseLastPaintTexture(last, params, rect) );
+    EXPECT_TRUE( canReuseLastPaintTexture( last, params, TextureRect(-10, -10, 110, 110, 1, 1.) ) );
+    EXPECT_FALSE( canReuseLastPaintTexture( last, params, TextureRect(0, 0, 50, 100, 1, 1.) ) ); // smaller texture
+
+    params.mipmapLevel = 0;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.mipmapLevel = last.mipmapLevel;
+
+    params.time = last.time + 1;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.time = last.time;
+
+    params.view = ViewIdx(1);
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.view = last.view;
+
+    // another texture depth: the old buffer has another size
+    last.depth = eImageBitDepthByte;
+    params.depth = eImageBitDepthFloat;
+    EXPECT_FALSE( canReuseLastPaintTexture(last, params, rect) );
+    params.depth = last.depth;
+    EXPECT_TRUE( canReuseLastPaintTexture(last, params, rect) );
+}
+
+// Regression test for #2209 (https://github.com/NatronGitHub/Natron/issues/2209): while painting, the render that
+// reuses the texture of the last render shared its buffer when the texture rectangle was the same, and drew the stroke
+// into it while the main thread could still be uploading it to the GPU (a torn frame). allocatePaintTexture(), which
+// renderViewer_internal() calls, gives it a buffer of its own (which its params free, #2188), a copy of the last one
+// for the same rectangle; a larger texture gets the last one at its place, the rest transparent black.
+TEST(ViewerTexture, PaintTextureIsACopy)
+{
+    const TextureRect rect(0, 0, 4, 3, 1, 1.);
+    const std::size_t bytesCount = 4 * 3 * 4; // 8-bit RGBA
+    UpdateViewerParams last;
+    last.time = 10;
+    last.depth = eImageBitDepthByte;
+    last.tiles.emplace_back();
+    last.tiles.front().rect = rect;
+    last.tiles.front().bytesCount = bytesCount;
+    last.tiles.front().ramBuffer = static_cast<unsigned char*>( std::malloc(bytesCount) );
+    last.mustFreeRamBuffer = true;
+    ASSERT_TRUE(last.tiles.front().ramBuffer != 0);
+    const unsigned char* lastBuffer = last.tiles.front().ramBuffer;
+    for (std::size_t i = 0; i < bytesCount; ++i) {
+        last.tiles.front().ramBuffer[i] = (unsigned char)(i + 1);
+    }
+
+    // the same rectangle: another buffer, with the same pixels, owned by the new params
+    {
+        UpdateViewerParams params;
+        params.time = last.time;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = rect;
+        tile.bytesCount = bytesCount;
+        EXPECT_TRUE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_NE(lastBuffer, tile.ramBuffer) << "the render would draw into the buffer of the last render";
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        EXPECT_EQ( 0, std::memcmp(lastBuffer, tile.ramBuffer, bytesCount) );
+    } // frees its buffer
+
+    // a larger texture: the last one at its place, the rest transparent black
+    {
+        const TextureRect larger(-1, 0, 5, 4, 1, 1.); // 6 x 4
+        UpdateViewerParams params;
+        params.time = last.time;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = larger;
+        tile.bytesCount = 6 * 4 * 4;
+        EXPECT_TRUE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        for (int y = larger.y1; y < larger.y2; ++y) {
+            for (int x = larger.x1; x < larger.x2; ++x) {
+                const bool inLast = (x >= rect.x1) && (x < rect.x2) && (y >= rect.y1) && (y < rect.y2);
+                for (int c = 0; c < 4; ++c) {
+                    const unsigned char value = tile.ramBuffer[( (y - larger.y1) * larger.width() + (x - larger.x1) ) * 4 + c];
+                    const unsigned char expected = inLast ? lastBuffer[( (y - rect.y1) * rect.width() + (x - rect.x1) ) * 4 + c] : 0;
+                    EXPECT_EQ(expected, value) << "x " << x << " y " << y << " channel " << c;
+                }
+            }
+        }
+    }
+
+    // another frame: not reused, a new transparent black buffer
+    {
+        UpdateViewerParams params;
+        params.time = last.time + 1;
+        params.depth = last.depth;
+        params.tiles.emplace_back();
+        UpdateViewerParams::CachedTile& tile = params.tiles.front();
+        tile.rect = rect;
+        tile.bytesCount = bytesCount;
+        EXPECT_FALSE( allocatePaintTexture(&last, &params, &tile) );
+        ASSERT_TRUE(tile.ramBuffer != 0);
+        EXPECT_NE(lastBuffer, tile.ramBuffer);
+        EXPECT_TRUE(params.mustFreeRamBuffer);
+        for (std::size_t i = 0; i < bytesCount; ++i) {
+            EXPECT_EQ(0, tile.ramBuffer[i]) << "byte " << i;
+        }
+    }
+}
+
+// #2188: when a texture buffer can't be allocated, the viewer render fails with params that must free their buffer
+// (null), and renderViewer() clears their tiles before destroying them. Their destructor used tiles.front() of the empty
+// list (an assertion in debug builds; undefined behaviour otherwise, often harmless, so a release build may pass
+// without the fix).
+TEST(ViewerTexture, FailedTextureParamsWithoutTilesAreDestroyed)
+{
+    UpdateViewerParamsPtr params = std::make_shared<UpdateViewerParams>();
+    params->mustFreeRamBuffer = true;
+    params->tiles.emplace_back(); // the allocation failed: a null buffer
+    params->tiles.clear(); // renderViewer(), when the render is not done
+    params.reset(); // must not free anything
+    SUCCEED();
 }

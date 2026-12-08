@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -55,7 +55,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/OfxDrawSuiteGL.h"
 #include "Engine/OverlaySupport.h"
 #include "Engine/Project.h"
@@ -224,11 +224,66 @@ drawLine(OfxDrawSuiteGL& d, OfxDrawPrimitive primitive = kOfxDrawPrimitiveLines)
 } // anon namespace
 
 namespace {
+// the context whose functions glad loads (loadGLFunctions()), on this thread
+thread_local OFX::Host::OpenGL::Context* tLoaderContext = nullptr;
+
+void*
+contextProcAddress(const char* name)
+{
+    return tLoaderContext ? reinterpret_cast<void*>( tLoaderContext->getProcAddress(name) ) : nullptr;
+}
+
+// An offscreen OpenGL context of HostSupport's (the test program has no viewer, whose Qt context loads glad in Natron),
+// current on this thread for the lifetime of the object
+class OffscreenContext
+{
+public:
+    OffscreenContext()
+        : _context( OFX::Host::OpenGL::createContext( appPTR->getGPUContextPool()->hooks() ) )
+    {
+        if (_context) {
+            _current.reset( new OFX::Host::OpenGL::CurrentContext(*_context) );
+        }
+    }
+
+    ~OffscreenContext()
+    {
+        _current.reset(); // before the context
+    }
+
+    bool ok() const { return _current && _current->ok(); }
+
+    OFX::Host::OpenGL::Context* context() const { return _context.get(); }
+
+private:
+    std::unique_ptr<OFX::Host::OpenGL::Context> _context;
+    std::unique_ptr<OFX::Host::OpenGL::CurrentContext> _current;
+};
+
+// glad's functions and the DrawSuite's function table (AppManager::initializeOpenGLFunctionsOnce()), from an
+// offscreen context, once
+void
+loadGLFunctions()
+{
+    if ( appPTR->isOpenGLLoaded() ) {
+        return;
+    }
+    OffscreenContext context;
+    if ( !context.ok() ) {
+        return;
+    }
+    tLoaderContext = context.context();
+    appPTR->setOpenGLFunctionLoader(&contextProcAddress);
+    appPTR->initializeOpenGLFunctionsOnce();
+    tLoaderContext = nullptr;
+}
+
 // true if the DrawSuite can draw with OpenGL: OpenGL is loaded and its function table is complete
 // (glad may load an OpenGL without some of the OpenGL 1.1 compatibility functions)
 bool
 drawSuiteGLAvailable()
 {
+    loadGLFunctions();
     if ( !appPTR->isOpenGLLoaded() ) {
         NatronTest::skip("OpenGL loading failed");
 
@@ -245,7 +300,7 @@ drawSuiteGLAvailable()
 }
 }
 
-// The OpenGL functions come from glad, once OpenGL is loaded (AppManager loads it at startup), and
+// The OpenGL functions come from glad, once OpenGL is loaded (in Natron, by the first context of the viewer's), and
 // each draw action uses them.
 TEST(OfxDrawSuite, GLFunctionsAfterGLInit)
 {
@@ -535,10 +590,7 @@ public:
     OffscreenFramebuffer(int w, int h)
         : _w(w), _h(h), _fbo(0), _rbo(0), ok(false)
     {
-        _context = std::make_shared<OSGLContext>( FramebufferConfig(), nullptr, GLVersion.major, GLVersion.minor,
-                                                  appPTR->getCurrentSettings()->getActiveOpenGLRendererID() );
-        _context->setContextCurrentNoRender();
-        if (!glGenFramebuffers || !glBegin) {
+        if ( !_context.ok() || !glGenFramebuffers || !glBegin ) {
             return;
         }
         glGenFramebuffers(1, &_fbo);
@@ -564,7 +616,6 @@ public:
             glDeleteRenderbuffers(1, &_rbo);
             glDeleteFramebuffers(1, &_fbo);
         }
-        OSGLContext::unsetCurrentContextNoRender();
     }
 
     void clear()
@@ -599,7 +650,7 @@ public:
 
 private:
     int _w, _h;
-    OSGLContextPtr _context;
+    OffscreenContext _context;
     GLuint _fbo, _rbo;
 
 public:

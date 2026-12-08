@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,7 +17,8 @@
  * ***** END LICENSE BLOCK ***** */
 
 // clipGetImage, called again in the same render for a larger region, must return an image that covers
-// that region (clipped to the RoD), and two calls must return two handles (#1377).
+// that region (clipped to the RoD), and two calls must return two handles (#1377). The kOfxActionInstanceChanged
+// action of a clip connected for the first time gets the image of that clip (#2286).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -28,6 +29,8 @@
 #include "Global/Macros.h"
 
 #include <gtest/gtest.h>
+
+#include "Engine/NodeGroup.h"
 
 #include "OfxTestPlugin.h"
 
@@ -55,4 +58,101 @@ TEST(OfxClipGetImage, LargerRegionAndSeparateHandles)
 
     node->destroyNode(true, false);
     source->destroyNode(true, false);
+}
+
+namespace {
+// The images the action of InputFetcher got, and the fetches that failed, since the object was created
+struct FetchCounts
+{
+    const int fetched = NatronTestPlugin::counter("InputFetcher.fetched");
+    const int failed = NatronTestPlugin::counter("InputFetcher.fetchFailed");
+
+    int newFetched() const { return NatronTestPlugin::counter("InputFetcher.fetched") - fetched; }
+
+    int newFailed() const { return NatronTestPlugin::counter("InputFetcher.fetchFailed") - failed; }
+};
+} // anonymous namespace
+
+// "Images may be fetched from an attached clip in the following situations... in the kOfxActionInstanceChanged and
+// kOfxActionEndInstanceChanged actions with a kOfxPropChangeReason of kOfxChangeUserEdited" (ofxImageClip.rst, OFX
+// 1.5.1 and openfx main). The action of InputFetcher fetches the image of Source when Source changed and is connected:
+// when it is connected for the first time (its clip preferences are those of the new input during the action), replaced,
+// disconnected (no fetch) and connected again. The OpenGL counterpart is
+// OpenGLRender.InputChangedActionRendersUpstreamWithOpenGL.
+TEST(OfxClipGetImage, InstanceChangedOfANewlyConnectedClip)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr first = nodes.create(kNatronTestPluginGenerator);
+    NodePtr second = nodes.create(kNatronTestPluginGenerator);
+    NodePtr fetcher = nodes.create(kNatronTestPluginInputFetcher);
+    ASSERT_TRUE( first && second && fetcher );
+    {
+        SCOPED_TRACE("connected for the first time");
+        FetchCounts counts;
+        ASSERT_TRUE( fetcher->getApp()->getProject()->connectNodes(0, first, fetcher) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of its input";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+    {
+        SCOPED_TRACE("replaced");
+        FetchCounts counts;
+        ASSERT_TRUE( fetcher->replaceInput(second, 0) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of its input";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+    {
+        SCOPED_TRACE("disconnected");
+        FetchCounts counts;
+        ASSERT_EQ( 0, fetcher->disconnectInput(0) );
+        EXPECT_EQ( 0, counts.newFetched() );
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+    {
+        SCOPED_TRACE("connected again");
+        FetchCounts counts;
+        ASSERT_TRUE( fetcher->connectInput(first, 0) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of its input";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+}
+
+// The same, with InputFetcher inside a Group, after its Input node: the Group passes the change of its input to the
+// nodes after the Input node, which get the image of the node connected to the Group (from outside). Then InputFetcher
+// is connected again to the Input node, with the Group connected (from inside).
+TEST(OfxClipGetImage, InstanceChangedOfAClipConnectedThroughAGroup)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    const NatronTest::GroupInitialNodes noInitialNodes = NatronTest::GroupInitialNodes::eNone;
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr groupNode = nodes.add( NatronTest::createNode(PLUGINID_NATRON_GROUP, NodeCollectionPtr(), noInitialNodes) );
+    ASSERT_TRUE( generator && groupNode );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE(group);
+    NodePtr input = NatronTest::createNode(PLUGINID_NATRON_INPUT, group, noInitialNodes);
+    NodePtr fetcher = NatronTest::createNode(kNatronTestPluginInputFetcher, group, noInitialNodes);
+    NodePtr output = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, group, noInitialNodes);
+    ASSERT_TRUE( input && fetcher && output );
+    ASSERT_TRUE( fetcher->connectInput(input, 0) ); // nothing connected to the Group yet
+    ASSERT_TRUE( output->connectInput(fetcher, 0) );
+    {
+        SCOPED_TRACE("the Group connected, from outside");
+        FetchCounts counts;
+        ASSERT_TRUE( groupNode->connectInput(generator, 0) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of the input of the Group";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
+    ASSERT_EQ( 0, fetcher->disconnectInput(0) );
+    {
+        SCOPED_TRACE("the Input node connected, from inside");
+        FetchCounts counts;
+        ASSERT_TRUE( fetcher->connectInput(input, 0) );
+        EXPECT_EQ( 1, counts.newFetched() ) << "the action got no image of the input of the Group";
+        EXPECT_EQ( 0, counts.newFailed() );
+    }
 }

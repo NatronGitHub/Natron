@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -920,7 +920,12 @@ Gui::onTimelineTimeAboutToChange()
     assert( QThread::currentThread() == qApp->thread() );
     const std::list<ViewerTab*>& viewers = getViewersList();
     for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-        RenderEnginePtr engine = (*it)->getInternalNode()->getRenderEngine();
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        if (!viewer) {
+            // its viewer node was destroyed (the project was closed at quit)
+            continue;
+        }
+        RenderEnginePtr engine = viewer->getRenderEngine();
         engine->abortRenderingAutoRestart();
     }
 }
@@ -969,14 +974,19 @@ Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange(SequenceTime time,
     const std::list<ViewerTab*>& viewers = getViewersList();
     ///Syncrhronize viewers
     for (std::list<ViewerTab*>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
-        if ( ( (*it)->getInternalNode() == leadViewer ) && isPlayback ) {
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        if (!viewer) {
+            // its viewer node was destroyed (the project was closed at quit)
             continue;
         }
-        if ( (*it)->getInternalNode()->isDoingPartialUpdates() ) {
+        if ( (viewer == leadViewer) && isPlayback ) {
+            continue;
+        }
+        if ( viewer->isDoingPartialUpdates() ) {
             //When tracking, we handle rendering separately
             continue;
         }
-        (*it)->getInternalNode()->renderCurrentFrame(!isPlayback);
+        viewer->renderCurrentFrame(!isPlayback);
     }
 } // Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange
 

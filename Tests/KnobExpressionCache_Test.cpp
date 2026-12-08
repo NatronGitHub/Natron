@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -36,6 +36,8 @@
 #include <utility>
 
 #include <gtest/gtest.h>
+
+#include "Global/PythonUtils.h"
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -185,4 +187,53 @@ TEST_F(KnobExpressionCacheTest, DependenciesAreReadWhileTheExpressionIsCleared)
     ASSERT_TRUE( to->getExpressionDependencies(0, deps) );
     EXPECT_FALSE( deps.empty() );
     to->clearExpression(0, true);
+}
+
+// The parameters that an expression reads are registered as its dependencies by running it with each get() replaced
+// by a call that registers its parameter: the symbol before ".get()" is found back to an operator, a space, a comma or
+// an opening parenthesis, bracket or brace that are not inside the symbol's own parentheses, brackets or braces, and
+// string literals are skipped whole. Before, a space or an operator inside the parentheses of the symbol, a comma
+// without a space, a comparison or a dict literal made an invalid script: the expression was refused (an assertion
+// in a build with assertions). Each expression reads doubleFrom, so a change of doubleFrom changes its value.
+TEST_F(KnobExpressionCacheTest, DependenciesAreFoundThroughParenthesesAndOperators)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobDoublePtr from = knob("doubleFrom");
+    KnobDoublePtr to = knob("doubleTo");
+    ASSERT_TRUE(from && to);
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("def natronTestPick(s, group, name):\n"
+                                                                                  "    return getattr(group, name)\n", &error, 0) ) << error;
+    const std::string name = _node->getScriptName();
+    const std::string head = name.substr(0, 2);
+    const std::string tail = name.substr(2);
+    struct Case
+    {
+        std::string expression;
+        double valueFrom2, valueFrom3; // with doubleFrom 2, then 3
+    };
+    const Case cases[] = {
+        { "getattr(thisGroup, '" + head + "' + '" + tail + "').doubleFrom.get() * 2", 4., 6. },
+        { "max(" + name + ".doubleFrom.get()," + name + ".doubleFrom.get() * 2)", 4., 6. },
+        { "1 + natronTestPick(\")\", thisGroup, '" + name + "').doubleFrom.get()", 3., 4. },
+        // a string that ends with an escaped backslash ("a\\" in Python), then one with an escaped quote
+        { "1 + natronTestPick(\"a\\\\\", thisGroup, '" + name + "').doubleFrom.get()", 3., 4. },
+        { "1 + natronTestPick(\"(\\\"\", thisGroup, '" + name + "').doubleFrom.get()", 3., 4. },
+        // raw strings: r")\\" ends with two backslashes; in r"(\")", the backslash doesn't end the string either
+        { "1 + natronTestPick(r\")\\\\\", thisGroup, '" + name + "').doubleFrom.get()", 3., 4. },
+        { "1 + natronTestPick(r\"(\\\")\", thisGroup, '" + name + "').doubleFrom.get()", 3., 4. },
+        { "float(0<thisNode.doubleFrom.get()) + thisNode.doubleFrom.get()", 3., 4. },
+        { "{'k':thisNode.doubleFrom.get()}['k'] * 3", 6., 9. },
+    };
+    for (const Case& c : cases) {
+        from->setValue(2.);
+        to->setExpression(0, c.expression, false /*hasRetVariable*/, true /*failIfInvalid*/);
+        EXPECT_TRUE( to->isExpressionValid(0, &error) ) << c.expression << ": " << error;
+        EXPECT_EQ( c.valueFrom2, to->getValueAtTime(1.) ) << c.expression;
+        from->setValue(3.);
+        EXPECT_EQ( c.valueFrom3, to->getValueAtTime(1.) ) << c.expression << ": not a dependency";
+        to->clearExpression(0, true);
+    }
 }

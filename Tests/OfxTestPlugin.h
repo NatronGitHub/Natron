@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -65,6 +65,7 @@
 #define kNatronTestPluginGenerator "net.natron.test.Generator"
 #define kNatronTestPluginMultiPAR "net.natron.test.MultiPAR"
 #define kNatronTestPluginClipGetImage "net.natron.test.ClipGetImage"
+#define kNatronTestPluginInputFetcher "net.natron.test.InputFetcher"
 #define kNatronTestPluginSequential "net.natron.test.Sequential"
 #define kNatronTestPluginSequentialStatus "net.natron.test.SequentialStatus"
 #define kNatronTestPluginTimeBlur "net.natron.test.TimeBlur"
@@ -83,6 +84,10 @@
 #define kNatronTestPluginMaskIdentityNoTiles "net.natron.test.MaskIdentityNoTiles"
 #define kNatronTestPluginInOrder "net.natron.test.InOrder"
 #define kNatronTestPluginActionStatus "net.natron.test.ActionStatus"
+#define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
+#define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
+#define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
+#define kNatronTestPluginThreadedFetch "net.natron.test.ThreadedFetch"
 
 namespace NatronTestPlugin {
 using NatronTest::createNode;
@@ -158,6 +163,45 @@ counter(const std::string& name)
 
     return -1;
 #endif
+}
+
+// Calls the function setterName of the plug-in binary, which sets the hook that a test plug-in calls once; false if
+// the plug-in binary can't be loaded.
+inline bool
+setHook( const char* setterName,
+         void (*hook)() )
+{
+#ifdef NATRON_TESTS_OFX_PLUGIN_BINARY
+    typedef void (*SetHookFunc)( void (*)() );
+    SetHookFunc set = (SetHookFunc)binary().findSymbol(setterName);
+
+    if (set) {
+        set(hook);
+    }
+
+    return set != nullptr;
+#else
+    (void)setterName;
+    (void)hook;
+
+    return false;
+#endif
+}
+
+// Sets the function that the next kOfxActionDestroyInstance of a GLDraw plug-in calls, once
+// (NatronTestPluginSetGLDrawDestroyHook() in NatronTestPluginGLDraw.cpp); false if the plug-in binary can't be loaded.
+inline bool
+setGLDrawDestroyHook( void (*hook)() )
+{
+    return setHook("NatronTestPluginSetGLDrawDestroyHook", hook);
+}
+
+// Sets the function that the next render of a ClipGetImage plug-in calls once, after it has fetched its images
+// (NatronTestPluginSetClipGetImageRenderHook() in NatronTestPlugin.cpp); false if the plug-in binary can't be loaded.
+inline bool
+setClipGetImageRenderHook( void (*hook)() )
+{
+    return setHook("NatronTestPluginSetClipGetImageRenderHook", hook);
 }
 
 // The OFX parameter instance of a parameter of an OFX node, whose handle (getHandle()) is what the
@@ -241,19 +285,25 @@ protected:
     }
 };
 
-// Render the output of node at time, view 0 and scale 1, as an interactive render (like the preview
-// render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI(). abortInfo, if not
-// null, is the abort info of the render, which a test may abort; otherwise the render can't be aborted.
-// Returns the rendered image, or a null image if the render failed.
+// Render the output of node at time, view viewIndex (0 by default) and scale 1, as an interactive render
+// (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
+// abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
+// can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
+// definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
+// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. Returns the
+// rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
             bool allowGPURendering = true,
-            NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr())
+            NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr(),
+            const NATRON_NAMESPACE::RectI* window = nullptr,
+            int viewIndex = 0,
+            bool requestPass = true)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
-    const ViewIdx view(0);
+    const ViewIdx view(viewIndex);
     const unsigned int mipmapLevel = 0;
     const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
     RectD rod;
@@ -263,7 +313,7 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
     if ( (stat == eStatusFailed) || rod.isNull() ) {
         return ImagePtr();
     }
-    const RectI renderWindow = rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) );
+    const RectI renderWindow = window ? *window : rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) );
     RenderingFlagSetter flagIsRendering(node);
     if (!abortInfo) {
         abortInfo = AbortableRenderInfo::create(false, 0);
@@ -276,15 +326,17 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               0, // texture index
                                               node->getApp()->getTimeLine().get(),
                                               NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
+                                              !requestPass, // isAnalysis
                                               false, // isDraft
                                               RenderStatsPtr() );
-    FrameRequestMap request;
-    stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
-    if (stat == eStatusFailed) {
-        return ImagePtr();
+    if (requestPass) {
+        FrameRequestMap request;
+        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+        if (stat == eStatusFailed) {
+            return ImagePtr();
+        }
+        frameRenderArgs.updateNodesRequest(request);
     }
-    frameRenderArgs.updateNodesRequest(request);
 
     std::list<ImagePlaneDesc> planes;
     {

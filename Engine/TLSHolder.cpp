@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -27,6 +27,7 @@
 #include "TLSHolderImpl.h"
 
 #include <cassert>
+#include <iostream>
 #include <stdexcept>
 
 #include "Engine/OfxClipInstance.h"
@@ -41,12 +42,34 @@
 
 NATRON_NAMESPACE_ENTER
 
+//Template specialization for EffectInstance::EffectTLSData: the new thread gets a copy of the whole EffectTLSData
+//of fromThread (its copy constructor); the other holders copy nothing. The new thread runs either a thread function
+//of the multi-thread suite, which may call clipGetImage or abort() and read parameters at the render time, or
+//host-frame threading (tiledRenderingFunctor), which reads the ParallelRenderArgs of the spawner.
+//It is defined here, not in TLSHolderImpl.h, which the tests include for TLSHolder of their own types.
+
+template <>
+void
+TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
+                                                  const QThread* toThread) const
+{
+    std::unique_lock<std::shared_mutex> k(perThreadDataMutex);
+    ThreadDataMap::iterator found = perThreadData.find(fromThread);
+
+    if ( found == perThreadData.end() ) {
+        ///No TLS for fromThread
+        return;
+    }
+
+    ThreadData data;
+    //Copy constructor
+    data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
+    perThreadData[toThread] = data;
+}
 
 AppTLS::AppTLS()
     : _objectMutex()
     , _object( new GlobalTLSObject() )
-    , _spawnsMutex()
-    , _spawns()
 {
 }
 
@@ -109,23 +132,19 @@ AppTLS::copyTLS(QThread* fromThread,
 }
 
 void
-AppTLS::softCopy(QThread* fromThread,
-                 QThread* toThread)
-{
-    if ( (fromThread == toThread) || !fromThread || !toThread ) {
-        return;
-    }
-
-    copyAbortInfo(fromThread, toThread);
-
-    std::unique_lock<std::shared_mutex> k(_spawnsMutex);
-    _spawns[uintptr_t(toThread)] = fromThread;
-}
-
-void
 AppTLS::cleanupTLSForThread()
 {
     QThread* curThread = QThread::currentThread();
+
+    // An action of an OFX effect is running on this thread: the rest of the action finds no clip thread storage
+    // (#2124). Say which thread (the render soak test fails on this line).
+    const int clipTLSDepth = OfxClipInstance::clipTLSDepthOnThisThread();
+    if (clipTLSDepth != 0) {
+        std::cerr << "AppTLS::cleanupTLSForThread(): thread " << (const void*)curThread << " \""
+                  << ( curThread ? curThread->objectName().toStdString() : std::string() ) << "\" cleans up its storage while "
+                  << clipTLSDepth << " clip thread storages are set on it" << std::endl;
+    }
+
     AbortableThread* isAbortableThread = dynamic_cast<AbortableThread*>(curThread);
 
     if (isAbortableThread) {
@@ -133,17 +152,6 @@ AppTLS::cleanupTLSForThread()
     }
 
     //Cleanup any cached data on the TLSHolder
-    {
-        std::unique_lock<std::shared_mutex> l(_spawnsMutex);
-
-        //This thread was spawned, but TLS not used, do not bother to clean-up
-        ThreadSpawnMap::iterator foundSpawned = _spawns.find(uintptr_t(curThread));
-        if ( foundSpawned != _spawns.end() ) {
-            _spawns.erase(foundSpawned);
-
-            return;
-        }
-    }
     std::list<TLSHolderBaseConstPtr> objectsToClean;
     {
         // the holders that need no cleanup are released after _objectMutex (see copyTLS())
@@ -189,6 +197,28 @@ AppTLS::cleanupTLSForThread()
         }
     }
 } // AppTLS::cleanupTLSForThread
+
+CopiedTLS_RAII::CopiedTLS_RAII(QThread* fromThread)
+    : _otherThread( fromThread != QThread::currentThread() )
+{
+    if (_otherThread) {
+        try {
+            appPTR->getAppTLS()->copyTLS( fromThread, QThread::currentThread() );
+        } catch (...) {
+            // the destructor of a partly constructed object does not run: clean up the part of the copy that was
+            // made, so that the next job of a pool thread does not start with it (#2519)
+            appPTR->getAppTLS()->cleanupTLSForThread();
+            throw;
+        }
+    }
+}
+
+CopiedTLS_RAII::~CopiedTLS_RAII()
+{
+    if (_otherThread) {
+        appPTR->getAppTLS()->cleanupTLSForThread();
+    }
+}
 
 template class TLSHolder<EffectInstance::EffectTLSData>;
 template class TLSHolder<NATRON_NAMESPACE::OfxHost::OfxHostTLSData>;

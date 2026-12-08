@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -27,6 +27,8 @@
 //   key: "a host must set the bits consistently with the key symbols it reports" (#1278).
 // The overlay is driven headless, with a mock viewport, through the EffectInstance::*_public() functions
 // the viewer calls (see ViewerTab::notifyOverlaysPenDown_internal()).
+// The parameter interacts get kNatronOfxInteractPropKeyModifiers too (#1283): the test sets the state as their callers
+// in the GUI do (CustomParamInteract, CurveWidget), with setKeyModifiers() before each action.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -49,6 +51,8 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Knob.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OverlaySupport.h"
@@ -60,6 +64,8 @@
 
 // Tests/OfxTestPlugin/NatronTestPluginOverlayInput.cpp
 #define kNatronTestPluginOverlayInput "net.natron.test.OverlayInput"
+// Tests/OfxTestPlugin/NatronTestPluginOverlayDrag.cpp: its overlay traps E, which adds 1 to its parameter x
+#define kNatronTestPluginOverlayDrag "net.natron.test.OverlayDrag"
 
 NATRON_NAMESPACE_USING
 
@@ -221,6 +227,97 @@ TEST(OfxOverlayInput, ViewerOverlay)
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }
 
+// An overlay redraw that parameter changes asked for (here a parameter change during a playback, of a node whose
+// settings panel is open), done at the end of the next interact action, does not make that action trap the event:
+// the viewer handles the events that the interact does not trap (kOfxStatReplyDefault, as this one), e.g. K, which
+// stops the playback (#2435). With the status of the redraw, kOfxStatOK, the viewer ignored the key.
+TEST(OfxOverlayInput, PendingRedrawDoesNotTrapTheEvent)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayInput) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayInput);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayInput, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    ASSERT_TRUE( effect->hasOverlay() );
+    MockViewport viewport;
+    effect->setCurrentViewportForOverlays_public(&viewport);
+
+    const QString k = QString::fromUtf8("k");
+    for (int pending = 0; pending < 2; ++pending) {
+        SCOPED_TRACE(pending ? "an overlay redraw pending" : "no overlay redraw pending");
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        // the redraw was done
+        EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyRepeat_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayKeyUp_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), k ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenDown_public( kTime, RenderScale(), ViewIdx(0), QPointF(10., 20.), QPointF(0., 0.), 1., 0., ePenTypeLMB, KeyboardModifiers() ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenMotion_public( kTime, RenderScale(), ViewIdx(0), QPointF(11., 20.), QPointF(0., 0.), 1., 0., KeyboardModifiers() ) );
+        if (pending) {
+            effect->incrementRedrawNeededCounter();
+        }
+        EXPECT_FALSE( effect->onOverlayPenUp_public( kTime, RenderScale(), ViewIdx(0), QPointF(11., 20.), QPointF(0., 0.), 0., 0., KeyboardModifiers() ) );
+        EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() );
+    }
+
+    effect->setCurrentViewportForOverlays_public(NULL);
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The other direction: an event that the interact traps stays trapped with an overlay redraw pending (#2435). Here
+// the trapped E changes a parameter, which itself asks for the redraw done at the end of the action.
+TEST(OfxOverlayInput, PendingRedrawKeepsATrappedEvent)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayDrag) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayDrag);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayDrag, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    ASSERT_TRUE( effect->hasOverlay() );
+    KnobDoublePtr x = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName("x") );
+    ASSERT_TRUE( bool(x) );
+    MockViewport viewport;
+    effect->setCurrentViewportForOverlays_public(&viewport);
+
+    const double x0 = x->getValue();
+    effect->incrementRedrawNeededCounter();
+    EXPECT_TRUE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_e, KeyboardModifiers(), QString::fromUtf8("e") ) );
+    EXPECT_EQ( x0 + 1., x->getValue() );
+    EXPECT_FALSE( effect->checkIfOverlayRedrawNeeded() ) << "the redraw was done";
+    // a key it does not trap, just after the change of x
+    effect->incrementRedrawNeededCounter();
+    EXPECT_FALSE( effect->onOverlayKeyDown_public( kTime, RenderScale(), ViewIdx(0), Key_k, KeyboardModifiers(), QString::fromUtf8("k") ) );
+
+    effect->setCurrentViewportForOverlays_public(NULL);
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
 // On Wayland, Qt reports the Super keys as Qt::Key_Super_L/R with Qt::MetaModifier, and
 // QtEnumConvert::fromQtKey() maps them to Key_Meta_L/R with keySuperAsMeta(), as Qt's xcb plug-in
 // does on X11 (#1278).
@@ -292,5 +389,82 @@ TEST(OfxOverlayInput, MetaKeyModifier)
     EXPECT_EQ( upSuper0 + 1, counter("keyUp." + superL + mods0) );
 
     effect->setCurrentViewportForOverlays_public(NULL);
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+}
+
+// The modifiers of the key actions of a modifier key: the state after the event, whatever the event's modifiers (the
+// image effect overlays and the parameter interacts use the same function, see CustomParamInteract::keyPressEvent()).
+TEST(OfxOverlayInput, KeyModifiersAfterKeyEvent)
+{
+    const KeyboardModifiers none;
+    const KeyboardModifiers shift(eKeyboardModifierShift);
+    const KeyboardModifiers shiftAlt = KeyboardModifiers(eKeyboardModifierShift) | eKeyboardModifierAlt;
+
+    EXPECT_EQ( shift, keyModifiersAfterKeyEvent(Key_Shift_L, none, true) );
+    EXPECT_EQ( none, keyModifiersAfterKeyEvent(Key_Shift_R, shift, false) );
+    EXPECT_EQ( shiftAlt, keyModifiersAfterKeyEvent(Key_Alt_L, shift, true) );
+    EXPECT_EQ( KeyboardModifiers(eKeyboardModifierControl), keyModifiersAfterKeyEvent(Key_Control_R, none, true) );
+    EXPECT_EQ( KeyboardModifiers(eKeyboardModifierMeta), keyModifiersAfterKeyEvent(Key_Meta_L, none, true) );
+    // other keys: the event's modifiers
+    EXPECT_EQ( shift, keyModifiersAfterKeyEvent(Key_a, shift, true) );
+    EXPECT_EQ( shift, keyModifiersAfterKeyEvent(Key_a, shift, false) );
+}
+
+// A parameter interact gets kNatronOfxInteractPropKeyModifiers (ofxNatron.h extension 13) in its pen, key and draw
+// actions, with the state its caller set (#1283). HostSupport passed none before: the plug-ins had to track the
+// modifier keys, and missed those pressed while the interact didn't have the focus.
+TEST(OfxOverlayInput, ParamInteractKeyModifiers)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginOverlayInput) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginOverlayInput);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginOverlayInput, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    KnobIPtr knob = node->getKnobByName("interact");
+    ASSERT_TRUE( bool(knob) );
+    std::shared_ptr<OfxParamOverlayInteract> interact = knob->getCustomInteract();
+    ASSERT_TRUE( bool(interact) );
+    MockViewport viewport;
+    interact->setCallingViewport(&viewport);
+
+    const OfxPointD scale = { 1., 1. };
+    const OfxPointD pos = { 10., 20. };
+    const OfxPointI viewportPos = { 10, 20 };
+    const std::string shift = ".modifiers." + std::to_string(kNatronOfxKeyModifierShift);
+    const std::string controlAlt = ".modifiers." + std::to_string(kNatronOfxKeyModifierControl | kNatronOfxKeyModifierAlt);
+    const std::string none = ".modifiers.0";
+    const std::string shiftSym = "sym." + std::to_string(kOfxKey_Shift_L);
+    const int penDownShift = counter("param.penDown" + shift);
+    const int penUpNone = counter("param.penUp" + none);
+    const int keyDownShift = counter("param.keyDown." + shiftSym + shift);
+    const int keyUpNone = counter("param.keyUp." + shiftSym + none);
+    const int drawControlAlt = counter("param.draw" + controlAlt);
+
+    interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierShift) );
+    EXPECT_NE( kOfxStatFailed, interact->penDownAction(kTime, scale, 0, 0, pos, viewportPos, 1.) );
+    interact->setKeyModifiers( KeyboardModifiers() );
+    EXPECT_NE( kOfxStatFailed, interact->penUpAction(kTime, scale, 0, 0, pos, viewportPos, 0.) );
+    // the key events of Shift, with the modifiers of before the event (as on macOS)
+    char noString[] = "";
+    interact->setKeyModifiers( keyModifiersAfterKeyEvent(Key_Shift_L, KeyboardModifiers(), true) );
+    EXPECT_NE( kOfxStatFailed, interact->keyDownAction(kTime, scale, 0, 0, kOfxKey_Shift_L, noString) );
+    interact->setKeyModifiers( keyModifiersAfterKeyEvent(Key_Shift_L, KeyboardModifiers(eKeyboardModifierShift), false) );
+    EXPECT_NE( kOfxStatFailed, interact->keyUpAction(kTime, scale, 0, 0, kOfxKey_Shift_L, noString) );
+    interact->setKeyModifiers( KeyboardModifiers(eKeyboardModifierControl) | eKeyboardModifierAlt );
+    EXPECT_NE( kOfxStatFailed, interact->drawAction(kTime, scale, 0, 0) );
+
+    EXPECT_EQ( penDownShift + 1, counter("param.penDown" + shift) );
+    EXPECT_EQ( penUpNone + 1, counter("param.penUp" + none) );
+    EXPECT_EQ( keyDownShift + 1, counter("param.keyDown." + shiftSym + shift) );
+    EXPECT_EQ( keyUpNone + 1, counter("param.keyUp." + shiftSym + none) );
+    EXPECT_EQ( drawControlAlt + 1, counter("param.draw" + controlAlt) );
+
+    interact->setCallingViewport(knob.get());
+    interact.reset();
     node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -31,6 +31,7 @@
 #include <list>
 #include <bitset>
 #include <new> // std::bad_alloc
+#include <vector>
 
 #include "Global/GlobalDefines.h"
 #include "Global/KeySymbols.h"
@@ -70,6 +71,11 @@
 #define PLUGINID_OFX_FRAMERANGE   "net.sf.openfx.FrameRange"
 #define PLUGINID_OFX_RUNSCRIPT    "fr.inria.openfx.RunScript"
 #define PLUGINID_OFX_READFFMPEG   "fr.inria.openfx.ReadFFmpeg"
+
+// The persistent parameter of openfx-io's GenericReader and GenericWriter that says whether the plug-in already set its
+// parameters from its file: a Python project uses it to tell a saved Read from one written by hand
+// (AppInstance::runPythonProjectScript(), exportKnobValues())
+#define kOfxIOParamExistingInstance "ParamExistingInstance"
 #define PLUGINID_OFX_SHUFFLE      "net.sf.openfx.ShufflePlugin"
 #define PLUGINID_OFX_TIMEDISSOLVE "net.sf.openfx.TimeDissolvePlugin"
 #define PLUGINID_OFX_WRITEFFMPEG  "fr.inria.openfx.WriteFFmpeg"
@@ -110,9 +116,9 @@
 NATRON_NAMESPACE_ENTER
 
 /**
- * @brief Thrown by EffectInstance::convertRAMImageToOpenGLTexture() when the texture can't be made (#1945). It is a
- * std::bad_alloc, which HostSupport's clipLoadTexture returns as kOfxStatErrMemory; renderRoI() catches it to
- * render the frame again without OpenGL.
+ * @brief An input of an OpenGL render couldn't be given to it (#1945): the base of GPURenderWouldWait
+ * (EffectInstanceRenderRoI.cpp, #1998). It is a std::bad_alloc, which HostSupport's clipLoadTexture returns as
+ * kOfxStatErrMemory; renderRoI() catches it to render the frame again without OpenGL.
  **/
 class OpenGLTextureAllocationError
     : public std::bad_alloc
@@ -476,6 +482,27 @@ public:
         return -1;
     }
 
+    /**
+     * @brief The inputs whose components the output has, if the node mandates it (getDefaultMetadata()): by default
+     * the output and these inputs get the union of their components (the most components, except that Alpha and
+     * colour make RGBA), whatever the other inputs. Empty (the default): the output gets the union of the
+     * components of all the inputs.
+     **/
+    virtual std::vector<int> getInputsWithOutputComponents() const WARN_UNUSED_RETURN
+    {
+        return std::vector<int>();
+    }
+
+    /**
+     * @brief True if the output and the non-optional inputs always have the same pixel depth, even if the node
+     * supports multiple clip depths (getDefaultMetadata()): the deepest of the inputs, as the node supports it.
+     * False (the default): with multiple clip depths, each input keeps its own depth.
+     **/
+    virtual bool mandatedClipsHaveTheSameDepth() const WARN_UNUSED_RETURN
+    {
+        return false;
+    }
+
     virtual bool getMakeSettingsPanel() const { return true; }
 
 
@@ -610,35 +637,17 @@ public:
 
     void getImageFromCacheAndConvertIfNeeded(bool useCache,
                                              StorageModeEnum storage,
-                                             StorageModeEnum returnStorage,
                                              const ImageKey & key,
                                              unsigned int mipmapLevel,
                                              const RectI* boundsParam,
                                              const RectD* rodParam,
-                                             const RectI& roi,
                                              ImageBitDepthEnum bitdepth,
                                              const ImagePlaneDesc & components,
                                              const EffectInstance::InputImagesMap & inputImages,
                                              const RenderStatsPtr & stats,
-                                             const OSGLContextAttacherPtr& glContextAttacher,
                                              ImagePtr* image,
                                              bool lookupPersistentCache = true); //< if false, only look in inputImages
 
-    /**
-     * @brief Converts the given OpenGL texture to a RAM-stored image. The resulting image will be cached.
-     * This function is SLOW as it makes use of glReadPixels.
-     * The OpenGL context should have been made current prior to calling this function.
-     **/
-    ImagePtr convertOpenGLTextureToCachedRAMImage(const ImagePtr& image);
-
-    /**
-     * @brief Converts the given RAM-stored image to an OpenGL texture.
-     * THe resulting texture will not be cached and will destroyed when the shared pointer is released.
-     * The OpenGL context should have been made current prior to calling this function.
-     * Throws OpenGLTextureAllocationError if the texture can't be created (larger than GL_MAX_TEXTURE_SIZE, or out of memory):
-     * the OpenGL render that needs it is then done again on the CPU, if the plug-in can (#1945).
-     **/
-    ImagePtr convertRAMImageToOpenGLTexture(const ImagePtr& image);
 
 
     /**
@@ -693,7 +702,7 @@ public:
                                   const NodePtr & treeRoot,
                                   int visitsCount,
                                   const NodeFrameRequestPtr & nodeRequest,
-                                  const OSGLContextPtr& glContext,
+                                  const OpenGLFrameLease* glLease,
                                   int textureIndex,
                                   const TimeLine* timeline,
                                   bool isAnalysis,
@@ -716,6 +725,10 @@ public:
     void invalidateParallelRenderArgsTLS();
 
     ParallelRenderArgsPtr getParallelRenderArgsTLS() const;
+
+    // The color channels of an alpha-only image converted to RGB or RGBA in the current render: those of its render
+    // args (ParallelRenderArgs::alphaToColor), else the project's (Project::getAlphaToColor())
+    AlphaToColorEnum getAlphaToColorOfRender() const;
 
     //Implem in ParallelRenderArgs.cpp
     static StatusEnum getInputsRoIsFunctor(bool useTransforms,
@@ -765,21 +778,16 @@ public:
     virtual bool onKnobValueChanged_public(KnobI* k, ValueChangedReasonEnum reason, double time, ViewSpec view, bool originatedFromMainThread) OVERRIDE FINAL;
 
     /**
-     * @brief Returns a pointer to the first non disabled upstream node.
-     * When cycling through the tree, we prefer non optional inputs and we span inputs
-     * from last to first.
-     * If this not is not disabled, it will return a pointer to this.
+     * @brief Returns a pointer to the first non disabled upstream node, following from each disabled node its input B
+     * (A for the Shuffle before version 3), else the other one of A and B, else its first non optional input, else its
+     * first optional input. If this node is not disabled, it will return a pointer to this; if a disabled node has no
+     * input, a pointer to it.
      **/
     EffectInstancePtr getNearestNonDisabled() const;
 
     /**
-     * @brief Same as getNearestNonDisabled() except that it returns the *last* disabled node before the nearest non disabled node.
-     * @param inputNb[out] The inputNb of the node that is non disabled.
-     **/
-    EffectInstancePtr getNearestNonDisabledPrevious(int* inputNb);
-
-    /**
-     * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node.
+     * @brief Same as getNearestNonDisabled except that it looks for the nearest non identity node, following the
+     * identity input of each identity node.
      * This function calls the action isIdentity and getRegionOfDefinition and can be expensive!
      **/
     EffectInstancePtr getNearestNonIdentity(double time);
@@ -801,7 +809,12 @@ protected:
 
     virtual void onMetadataRefreshed(const NodeMetadata& /*metadata*/) {}
 
-    bool refreshMetadata_recursive(std::list<Node*> & markedNodes);
+    /**
+     * @brief Refreshes the metadata of this node and of every node downstream (Node::getInputRelatedDataOutputs()), each
+     * once, in a depth-first walk. As long as the outputs of a node are refreshed, its ClipPreferencesRunning_RAII guard
+     * stays set, and a node whose guard is set is skipped. Returns whether the metadata of this node changed.
+     **/
+    bool refreshMetadata_recursive();
 
     friend class ClipPreferencesRunning_RAII;
     void setClipPreferencesRunning(bool running);
@@ -908,7 +921,8 @@ public:
 
     bool getThreadLocalRegionsOfInterests(RoIMap & roiMap) const;
 
-    OSGLContextPtr getThreadLocalOpenGLContext() const;
+    /// the OpenGL context of the frame render on this thread (ParallelRenderArgs::openGLLease), nullptr if none
+    const OpenGLFrameLease* getThreadLocalOpenGLFrameLease() const;
 
     /**
      * @brief Called on the thread of an OpenGL render action when an input could not be loaded into an OpenGL
@@ -923,6 +937,10 @@ public:
      * renders on the way are not theirs (no persistent message), and the GPU effect renders again on the CPU.
      **/
     static bool isUpstreamOfRefusedGPUWait();
+
+    /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
+    /// EffectInstanceRenderRoI.cpp): it must not wait for a GPU context (OpenGLFrameLease)
+    static bool isRenderLockHeldByThisThread();
 
     void getThreadLocalInputImages(InputImagesMap* images) const;
 
@@ -974,35 +992,6 @@ public:
         return eViewInvarianceAllViewsVariant;
     }
 
-    class OpenGLContextEffectData
-    {
-        // True if we did not unlock the context mutex in attachOpenGLContext()
-        bool hasTakenLock;
-
-public:
-
-        OpenGLContextEffectData()
-            : hasTakenLock(false)
-        {
-        }
-
-        void setHasTakenLock(bool b)
-        {
-            hasTakenLock = b;
-        }
-
-        bool getHasTakenLock() const
-        {
-            return hasTakenLock;
-        }
-
-        virtual ~OpenGLContextEffectData()
-        {
-        }
-    };
-
-    typedef std::shared_ptr<OpenGLContextEffectData> OpenGLContextEffectDataPtr;
-    typedef std::map<OSGLContextWPtr, OpenGLContextEffectDataPtr, std::owner_less<OSGLContextWPtr>> OpenGLContextEffectsMap;
 
 
     struct RenderActionArgs
@@ -1019,7 +1008,7 @@ public:
         bool byPassCache;
         bool draftMode;
         bool useOpenGL;
-        EffectInstance::OpenGLContextEffectDataPtr glContextData;
+        void* glContextData; ///< the plug-in's kNatronOfxImageEffectPropOpenGLContextData on this context, if any
         std::bitset<4> processChannels;
     };
 
@@ -1037,12 +1026,16 @@ protected:
         return eStatusOK;
     }
 
+    // transformEdges: set to the edge handling of the transform (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h:
+    // 0 none, 1 black outside, 2 extend edges) when it returns eStatusOK. It is never null (getTransform_public() passes
+    // a local), and it is 0 on entry
     virtual StatusEnum getTransform(double /*time*/,
                                     const RenderScale & /*renderScale*/,
                                     bool /*draftRender*/,
                                     ViewIdx /*view*/,
                                     EffectInstancePtr* /*inputToTransform*/,
-                                    Transform::Matrix3x3* /*transform*/) WARN_UNUSED_RETURN
+                                    Transform::Matrix3x3* /*transform*/,
+                                    int* /*transformEdges*/) WARN_UNUSED_RETURN
     {
         return eStatusReplyDefault;
     }
@@ -1051,12 +1044,14 @@ public:
 
 
     StatusEnum render_public(const RenderActionArgs & args) WARN_UNUSED_RETURN;
+    // transformEdges, if not null: the edge handling of the transform (see getTransform())
     StatusEnum getTransform_public(double time,
                                    const RenderScale & renderScale,
                                    bool draftRender,
                                    ViewIdx view,
                                    EffectInstancePtr* inputToTransform,
-                                   Transform::Matrix3x3* transform) WARN_UNUSED_RETURN;
+                                   Transform::Matrix3x3* transform,
+                                   int* transformEdges = nullptr) WARN_UNUSED_RETURN;
 
 protected:
 /**
@@ -1115,6 +1110,10 @@ public:
      * @param roiPixel If non NULL will be set to the render window used to render the image, that is, either the
      * region of interest of this effect on the input effect we want to render or the optionalBounds if set, but
      * converted to pixel coordinates
+     * @param transform If non NULL will be set to the folded transform of the input (see tryConcatenateTransforms()),
+     * or to NULL
+     * @param transformEdges If non NULL will be set to the edge handling of that folded transform
+     * (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h), or to 0
      */
     ImagePtr getImage(int inputNb,
                                       const double time,
@@ -1127,7 +1126,8 @@ public:
                                       const StorageModeEnum returnStorage,
                                       const ImageBitDepthEnum* textureDepth,
                                       RectI* roiPixel,
-                                      Transform::Matrix3x3Ptr* transform = 0) WARN_UNUSED_RETURN;
+                                      Transform::Matrix3x3Ptr* transform = 0,
+                                      int* transformEdges = nullptr) WARN_UNUSED_RETURN;
     virtual void aboutToRestoreDefaultValues() OVERRIDE FINAL;
     virtual bool shouldCacheOutput(bool isFrameVaryingOrAnimated, double time, ViewIdx view, int visitsCount) const;
 
@@ -1527,7 +1527,7 @@ public:
         std::map<int, ImagePremultiplicationEnum> inputPremult;
         ImagePremultiplicationEnum outputPremult;
         bool useOpenGL;
-        EffectInstance::OpenGLContextEffectDataPtr glContextData;
+        void* glContextData; ///< see RenderActionArgs::glContextData
 
         ImagePlanesToRender()
             : rectsToRender()
@@ -1535,7 +1535,7 @@ public:
             , inputPremult()
             , outputPremult(eImagePremultiplicationPremultiplied)
             , useOpenGL(false)
-            , glContextData()
+            , glContextData(nullptr)
         {
         }
     };
@@ -1651,7 +1651,7 @@ public:
                                            bool /*draftMode*/,
                                            ViewIdx /*view*/,
                                            bool /*isOpenGLRender*/,
-                                           const EffectInstance::OpenGLContextEffectDataPtr& /*glContextData*/)
+                                           void* /*glContextData*/)
     {
         return eStatusOK;
     }
@@ -1666,7 +1666,7 @@ public:
                                          bool /*draftMode*/,
                                          ViewIdx /*view*/,
                                          bool /*isOpenGLRender*/,
-                                         const EffectInstance::OpenGLContextEffectDataPtr& /*glContextData*/)
+                                         void* /*glContextData*/)
     {
         return eStatusOK;
     }
@@ -1704,14 +1704,14 @@ public:
                                           bool draftMode,
                                           ViewIdx view,
                                           bool isOpenGLRender,
-                                          const EffectInstance::OpenGLContextEffectDataPtr& glContextData);
+                                          void* glContextData);
     StatusEnum endSequenceRender_public(double first, double last,
                                         double step, bool interactive, const RenderScale & scale,
                                         bool isSequentialRender, bool isRenderResponseToUserInteraction,
                                         bool draftMode,
                                         ViewIdx view,
                                         bool isOpenGLRender,
-                                        const EffectInstance::OpenGLContextEffectDataPtr& glContextData);
+                                        void* glContextData);
 
     virtual bool canHandleRenderScaleForOverlays() const { return true; }
 
@@ -1832,6 +1832,12 @@ public:
 
     virtual void onKnobsAboutToBeLoaded(const NodeSerializationPtr& /*serialization*/) {}
 
+    /**
+     * @brief A knob named name for a link of slave to this effect, which doesn't have such a knob (see
+     * KnobI::restoreLinks()): none, but a placeholder (PlaceholderNode) makes one.
+     **/
+    virtual KnobIPtr createKnobForLink(const KnobIPtr& /*slave*/, const std::string& /*name*/) { return KnobIPtr(); }
+
     virtual void onKnobsLoaded() {}
 
     /**
@@ -1845,19 +1851,19 @@ public:
                               bool isSlave) OVERRIDE FINAL;
 
     /**
-     * @brief This function calls the implementation specific attachOpenGLContext()
+     * @brief The OpenGL contexts this effect is attached to (kOfxActionOpenGLContextAttached), and its context data:
+     * HostSupport's Attachment of the OFX instance, nullptr for an effect that doesn't render with OpenGL.
      **/
-    StatusEnum attachOpenGLContext_public(const OSGLContextPtr& glContext, EffectInstance::OpenGLContextEffectDataPtr* data);
+    virtual OFX::Host::OpenGL::Attachment* getOpenGLAttachment() { return nullptr; }
+
+    /// the OpenGL context the effect is attached to (its first one), nullptr if none; doesn't create the attachment
+    virtual const OFX::Host::OpenGL::Context* getAttachedOpenGLContext() const { return nullptr; }
 
     /**
-     * @brief This function calls the implementation specific dettachOpenGLContext()
+     * @brief Sends kOfxActionOpenGLContextDetached on the contexts the effect is attached to (when the effect is
+     * deactivated). Called on a thread that holds no OpenGL context.
      **/
-    StatusEnum dettachOpenGLContext_public(const OSGLContextPtr& glContext, const EffectInstance::OpenGLContextEffectDataPtr& data);
-
-    /**
-     * @brief Called for plug-ins that support concurrent OpenGL renders when the effect is about to be destroyed to release all contexts data.
-     **/
-    void dettachAllOpenGLContexts();
+    virtual void dettachAllOpenGLContexts() {}
 
     /**
      * @brief Must return whether the plug-in handles concurrent OpenGL renders or not.
@@ -1865,8 +1871,20 @@ public:
      **/
     virtual bool supportsConcurrentOpenGLRenders() const { return true; }
 
+    /// the plug-in gave context data (kNatronOfxImageEffectPropOpenGLContextData): it renders on several contexts at once
+    virtual void setSupportsConcurrentOpenGLRenders() {}
 
-    void clearRenderInstances();
+
+    /// destroys the render clones; with deferOpenGLDetach, those attached to an OpenGL context are detached later, by
+    /// a render thread (GPUContextPool::deferDetach()), else now (before the effect is destroyed)
+    void clearRenderInstances(bool deferOpenGLDetach = true);
+
+    /// the main instance of a render clone (createRenderClone()), nullptr for a main instance
+    const EffectInstance* getMainInstance() const;
+
+    /// For the tests only (Tests/RenderTLSLifetime_Test.cpp): hook is called once, on this thread, when the next tile
+    /// that this thread renders ends, after its render action, before its render args are cleared (nullptr: none).
+    static void setTileEndHookOfThisThreadForTesting( void (*hook)() );
 
 protected:
 
@@ -1896,36 +1914,13 @@ protected:
 
 private:
 
-    EffectInstancePtr getOrCreateRenderInstance();
+    /// an instance to render with: the main one if it isn't rendering, else a render clone; for an OpenGL render on
+    /// glContext, one that isn't attached to another context if there is one
+    EffectInstancePtr getOrCreateRenderInstance(const OFX::Host::OpenGL::Context* glContext = nullptr);
 
 
     void releaseRenderInstance(const EffectInstancePtr& instance);
 
-    /**
-     * @brief This function must initialize all OpenGL context related data such as shaders, LUTs, etc...
-     * This function will be called once per context. The function dettachOpenGLContext() will be called
-     * on the value returned by this function to deinitialize all context related data.
-     *
-     * If the function supportsConcurrentOpenGLRenders() returns false, each call to attachOpenGLContext must be followed by
-     * a call to dettachOpenGLContext before attaching a DIFFERENT context, meaning the plug-in thread-safety is instance safe at most.
-     *
-     * Possible return status code:
-     * eStatusOK , the action was trapped and all was well
-     * eStatusReplyDefault , the action was ignored, but all was well anyway
-     * eStatusOutOfMemory , in which case this may be called again after a memory purge
-     * eStatusFailed , something went wrong, but no error code appropriate, the plugin should to post a message if possible and the host should not attempt to run the plugin in OpenGL render mode.
-     **/
-    virtual StatusEnum attachOpenGLContext(EffectInstance::OpenGLContextEffectDataPtr* /*data*/) { return eStatusReplyDefault; }
-
-    /**
-     * @brief This function must free all OpenGL context related data that were allocated previously in a call to attachOpenGLContext().
-     * Possible return status code:
-     * eStatusOK , the action was trapped and all was well
-     * eStatusReplyDefault , the action was ignored, but all was well anyway
-     * eStatusOutOfMemory , in which case this may be called again after a memory purge
-     * eStatusFailed , something went wrong, but no error code appropriate, the plugin should to post a message if possible and the host should not attempt to run the plugin in OpenGL render mode.
-     **/
-    virtual StatusEnum dettachOpenGLContext(const OpenGLContextEffectDataPtr& /*data*/) { return eStatusReplyDefault; }
 
 
 
@@ -1947,6 +1942,11 @@ public:
 
 
     void getAvailableLayers(double time, ViewIdx view, int inputNb, std::list<ImagePlaneDesc>* availableLayers) ;
+
+private:
+    void computeComponentsNeededUpstreamFirst(double time, ViewIdx view);
+
+public:
 
     const std::vector<std::string>& getUserPlanes() const;
 
@@ -1974,10 +1974,66 @@ public:
                                   InputMatrixMap* inputTransforms);
 
 
+    // clampRoIToRoDEdges() with the RoD of source (at time, scale, view) and a strip 2 source pixels thick (at the render
+    // scale and pixel aspect ratio): the pixels that a render repeating the edges of source reads. A null roi
+    // (canonical), or a null or failed RoD, is left alone (#2564).
+    static void clampRoIToSourceEdges(const EffectInstancePtr& source,
+                                      double time,
+                                      const RenderScale & scale,
+                                      ViewIdx view,
+                                      RectD* roi);
+
+    // The rule of openfx-supportext's ofxsTransformRoIToNearestEdge (openfx-supportext#363), which this clamp replaces
+    // on Natron. On each side of each axis of srcRoD (not null), where the near end of roi is before that edge plus the
+    // strip (stripX or stripY thick, clipped to srcRoD), roi gets that strip added: its far end reaches at least the end
+    // of the strip, and its near end at least the edge (it starts at the edge when it misses srcRoD on that side or only
+    // touches it). A larger roi never gives fewer pixels once clipped to srcRoD. Elsewhere roi is unchanged.
+    // Keep in step with openfx-supportext's ofxsTransformRoIToNearestEdge, with the documentation of
+    // kNatronOfxImageEffectHostPropSupportsTransformEdges in ofxNatron.h, and with the copy of this rule in
+    // openfx-supportext's tests (hostClampRoI(), tests/cmake/functional/transform3x3_roi.cpp).
+    static void clampRoIToRoDEdges(const RectD& srcRoD,
+                                   double stripX,
+                                   double stripY,
+                                   RectD* roi);
+
+    // The input whose edges this effect's own transform repeats, or -1:
+    // - an effect that can transform: the input of its transform action when that action succeeds in a non-draft render
+    //   and its edge value isn't Black Outside (kNatronOfxImageEffectPropTransformEdges);
+    // - an effect that only applies transforms on some inputs (getInputsHoldingTransform(), a masked Transform3x3): the
+    //   input of its transform action, unless that action succeeds with Black Outside; if it fails (a blur, no inverse),
+    //   the edge handling isn't known and counts as repeating, on its first input that holds transforms.
+    // openfx-supportext's Transform3x3 skips its own edge clamp exactly when Natron clamps
+    // (Transform3x3Plugin::hostClampsRoIToEdges(): masked, or the action succeeds in a non-draft render), so these must
+    // stay in step; with a Black Outside edge value nothing needs a clamp, unless a folded Extend Edges repeats the
+    // edges (InputMatrix::repeatsEdges). Natron tells the two kinds apart by kFnOfxImageEffectCanTransform, SupportExt
+    // by its masked variant: an unmasked effect that turns kFnOfxImageEffectCanTransform off at run time (Reformat
+    // without Preserve BBox) is one that only applies transforms here. The two still agree while its transform action
+    // succeeds, which it does unless a format is empty.
+    int getOwnTransformRepeatedEdgesInput(double time,
+                                          const RenderScale & scale,
+                                          ViewIdx view);
+
+    // Clamps, in inputsRoi, the RoI of the input ownInput (getOwnTransformRepeatedEdgesInput(), -1: none) to that input's
+    // edges (clampRoIToSourceEdges()), unless it is folded (in foldedTransforms, which may be null: transformInputRois()
+    // clamps it then). The plug-in leaves its RoI where its transform maps it, which may miss the input on an axis
+    // (openfx-supportext leaves that clamp to a host that sets kNatronOfxImageEffectHostPropSupportsTransformEdges and
+    // can transform the effect). Both the request pass and a render without one (renderInputImagesForRoI()) call it.
+    void clampOwnTransformInputRoI(int ownInput,
+                                   const InputMatrixMapPtr& foldedTransforms,
+                                   double time,
+                                   const RenderScale & scale,
+                                   ViewIdx view,
+                                   RoIMap* inputsRoi);
+
+    // Maps the RoIs of the inputs that hold a folded transform by the inverse of its matrix, onto the source of
+    // the fold. When the receiver repeats the source's edges (InputMatrix::repeatsEdges), a mapped RoI that misses
+    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564).
     static void transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr& inputTransforms,
                                    double par,
                                    const RenderScale & scale,
+                                   double time,
+                                   ViewIdx view,
                                    RoIMap* inputRois,
                                    std::map<int, EffectInstancePtr>* reroutesMap);
     struct RenderArgs
@@ -2332,6 +2388,7 @@ private:
                                                                  const ImagePlaneDesc& targetComponents,
                                                                  ImageBitDepthEnum targetDepth,
                                                                  bool useAlpha0ForRGBToRGBAConversion,
+                                                                 AlphaToColorEnum alphaToColor,
                                                                  ImagePremultiplicationEnum outputPremult,
                                                                  int channelForAlpha);
 
@@ -2407,6 +2464,40 @@ public:
     }
 };
 
+
+/**
+ * @brief While an object of this class lives, EffectInstance::getRegionOfDefinition_public() remembers the RoD failures
+ * found on this thread, so that an effect whose RoD fails (a Read without its file) is asked once per hash, time, view
+ * and scale, not once per node downstream that asks for it. A failure is not kept in the actions cache (#1602, #1649):
+ * the failures are forgotten when the outermost scope of the thread ends, so that the next request asks again (the
+ * file may be there now). getRegionOfDefinition_public() opens one per request (#1834), the project loader one around
+ * each of the refresh of the trees and the "inputs restored" actions after a load, which ask again for each node
+ * (#1850). A nested scope uses the
+ * failures of the outermost one. A local variable only: the scopes of a thread must end in the reverse order.
+ **/
+class RoDFailureScope
+{
+public:
+    struct Key;
+
+    RoDFailureScope();
+    ~RoDFailureScope();
+
+    RoDFailureScope(const RoDFailureScope&) = delete;
+    RoDFailureScope& operator=(const RoDFailureScope&) = delete;
+
+    // whether the RoD for key failed since the outermost scope of this thread began (false outside any scope)
+    static bool hasFailed(const Key& key);
+
+    // inside a scope only
+    static void setFailed(const Key& key);
+
+private:
+    struct Failures;
+
+    // the failures, in the outermost scope only, made at the first one (most requests find none)
+    std::unique_ptr<Failures> _failures;
+};
 
 /**
  * @typedef Any plug-in should have a static function called BuildEffect with the following signature.

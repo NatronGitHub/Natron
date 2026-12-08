@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -177,6 +177,10 @@ private:
         DopeSheetKeyPtrList keys;
         CurvePtr oldCurve;
         CurvePtr newCurve;
+        // the selected keys before and after the transform, in the order of keys (the selection holds these
+        // keys: an undo or redo gives them back with the curves, as the Curve Editor's TransformKeysCommand does)
+        std::vector<KeyFrame> oldKeys;
+        std::vector<KeyFrame> newKeys;
     };
 
     typedef std::map<DSKnobPtr, TransformKeyData> TransformKeys;

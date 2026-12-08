@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -25,7 +25,6 @@
 
 #include "KnobWidgetDnD.h"
 
-#include <sstream> // stringstream
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -54,6 +53,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Gui/Gui.h"
 #include "Gui/GuiApplicationManager.h"
 #include "Gui/GuiMacros.h"
+#include "Gui/GuiTest.h"
 
 
 NATRON_NAMESPACE_ENTER
@@ -300,7 +300,7 @@ KnobWidgetDnD::startDrag()
     p.drawText(QPointF(0, dragImg.height() - fmetrics.height() * 2 - 10), textFirstLine);
 
     drag->setPixmap( QPixmap::fromImage(dragImg) );
-    drag->exec();
+    GuiTest::execDrag(drag); // drag->exec(), except in the GUI tests
 } // KnobWidgetDnD::startDrag
 
 bool
@@ -364,6 +364,13 @@ KnobWidgetDnDPrivate::canDrop(bool warn,
             ret = false;
         }
 
+        if ( ret && KnobI::areOfDifferentApps( source.get(), thisKnob.get() ) ) { // e.g. a preference and a node's parameter
+            if (warn) {
+                Dialogs::errorDialog( tr("Link").toStdString(), tr("You can only link parameters of the same project. To overcome this, copy the value or the animation instead.").toStdString() );
+            }
+            ret = false;
+        }
+
         if ( ret && (srcDim != -1) && (targetDim == -1) ) {
             if (warn) {
                 Dialogs::errorDialog( tr("Link").toStdString(), tr("When linking on all dimensions, original and target parameters must have the same dimension.").toStdString() );
@@ -410,41 +417,17 @@ KnobWidgetDnD::drop(QDropEvent* e)
                 targetDim = -1;
             }
 
-            Qt::KeyboardModifiers mods = QApplication::keyboardModifiers();
+            // the modifiers when the drag is dropped
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            Qt::KeyboardModifiers mods = e->modifiers();
+#else
+            Qt::KeyboardModifiers mods = e->keyboardModifiers();
+#endif
             if ( ( mods & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) ) == (Qt::ControlModifier | Qt::ShiftModifier) ) {
-                EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
-                if (!effect) {
+                const std::string expr = KnobI::getLinkExpression(source, srcDim, thisKnob, targetDim);
+                if ( expr.empty() ) {
                     return false;
                 }
-                NodeCollectionPtr group = effect->getNode()->getGroup();
-                NodeGroup* isGroup = dynamic_cast<NodeGroup*>( group.get() );
-                std::string expr;
-                std::stringstream ss;
-                if (isGroup) {
-                    ss << "thisGroup.";
-                } else {
-                    ss << effect->getApp()->getAppIDString() << ".";
-                }
-                ss << effect->getNode()->getScriptName_mt_safe() << "." << source->getName();
-                ss << ".getValue(";
-                if (source->getDimension() > 1) {
-                    if (srcDim == -1) {
-                        ss << "dimension";
-                    } else {
-                        ss << srcDim;
-                    }
-                }
-                ss << ")";
-                ss << " * curve(frame,";
-                if (targetDim == -1) {
-                    ss << "dimension";
-                } else {
-                    ss << targetDim;
-                }
-                ss << ")";
-
-
-                expr = ss.str();
                 guiKnob->pushUndoCommand( new SetExpressionCommand(guiKnob->getKnob(), false, targetDim, expr) );
             } else if ( ( mods & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) ) == (Qt::ControlModifier) ) {
                 guiKnob->pushUndoCommand( new PasteUndoCommand(guiKnob, eKnobClipBoardTypeCopyLink, srcDim, targetDim, source) );

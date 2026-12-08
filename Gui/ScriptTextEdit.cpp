@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -33,6 +33,9 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QPainter>
+#include <QFont>
+#include <QFontInfo>
+#include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QMimeData>
 CLANG_DIAG_ON(deprecated)
@@ -312,6 +315,57 @@ PySyntaxHighlighterPrivate::reload()
     initializeRules();
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The stylesheet that gives a script text area the font of the preferences "Script Editor > Font" and "Font Size".
+QString
+scriptEditorFontStyleSheet()
+{
+    QString fontFamily = QString::fromUtf8( appPTR->getCurrentSettings()->getSEFontFamily().c_str() );
+    int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
+    QFont font(fontFamily, fontSize);
+
+    // The application stylesheet gives a font family and a font size to every QWidget (Gui::loadStyleSheet()),
+    // and a stylesheet wins over QWidget::setFont(): the font of the editor is given as the stylesheet of its
+    // text areas. The type selectors keep it away from their context menus and scroll bars.
+    QString css;
+    if (fontSize > 0) {
+        css += QString::fromUtf8("font-size: %1pt; ").arg(fontSize);
+    }
+    // QFont::exactMatch() is not the question (it is false for Courier New at 11 points on Windows, true at 12).
+    // QFontInfo gives the family without a foundry: a choice such as "Courier New [Monotype]" (QFontDatabase
+    // lists a family that way when several foundries provide it) does not match, and only the size is applied.
+    if (QFontInfo(font).family().compare(fontFamily, Qt::CaseInsensitive) == 0) {
+        // a family that is not on this system is left to the application font: only the size is applied
+        fontFamily.replace( QLatin1Char('\\'), QString::fromUtf8("\\\\") );
+        fontFamily.replace( QLatin1Char('"'), QString::fromUtf8("\\\"") );
+        css += QString::fromUtf8("font-family: \"%1\"; ").arg(fontFamily);
+    }
+    if ( !css.isEmpty() ) {
+        css = QString::fromUtf8("QPlainTextEdit, QTextEdit { %1}").arg(css);
+    }
+
+    return css;
+}
+
+// A tab is 4 spaces of the font of the text area. Set again on each QEvent::FontChange, since the font can
+// change after the text area is created (the stylesheets, ScriptEditor::reloadFont()).
+// QPlainTextEdit and QTextEdit have no common base with setTabStopDistance().
+template <typename TextEdit>
+void
+setTabWidthFromFont(TextEdit* edit)
+{
+    edit->setTabStopDistance( 4 * QFontMetricsF( edit->font() ).horizontalAdvance( QLatin1Char(' ') ) );
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+void
+setScriptEditorFont(QWidget* edit)
+{
+    edit->setStyleSheet( scriptEditorFontStyleSheet() );
+}
+
 InputScriptTextEdit::InputScriptTextEdit(Gui* gui,
                                          QWidget* parent)
     : QPlainTextEdit(parent)
@@ -324,6 +378,7 @@ InputScriptTextEdit::InputScriptTextEdit(Gui* gui,
 
     _highlighter = new PySyntaxHighlighter( document() );
     setPlainText(QString::fromUtf8(""));
+    setTabWidthFromFont(this);
 }
 
 void
@@ -362,9 +417,25 @@ InputScriptTextEdit::resizeEvent(QResizeEvent *e)
 }
 
 void
+InputScriptTextEdit::changeEvent(QEvent* e)
+{
+    QPlainTextEdit::changeEvent(e);
+    if (e->type() == QEvent::FontChange) {
+        setTabWidthFromFont(this);
+        // the width of the line numbers depends on the font, also while the editor is hidden
+        updateLineNumberAreaWidth(0);
+    }
+}
+
+void
 InputScriptTextEdit::updateLineNumberAreaWidth(int /* newBlockCount */)
 {
-    setViewportMargins(getLineNumberAreaWidth(), 0, 0, 0);
+    const int width = getLineNumberAreaWidth();
+
+    setViewportMargins(width, 0, 0, 0);
+    // also after a change of the font, which changes no size of the editor (so no resizeEvent())
+    const QRect cr = contentsRect();
+    _lineNumber->setGeometry( QRect( cr.left(), cr.top(), width, cr.height() ) );
 }
 
 void
@@ -404,6 +475,8 @@ void
 InputScriptTextEdit::lineNumberAreaPaintEvent(QPaintEvent *event)
 {
     QPainter painter(_lineNumber);
+    // the line numbers are in the font of the text, which is not the font of the application (ScriptEditor::reloadFont())
+    painter.setFont( font() );
     QColor fillColor;
     QColor txtColor;
     QColor selColor;
@@ -524,6 +597,16 @@ InputScriptTextEdit::leaveEvent(QEvent* /*e*/)
 OutputScriptTextEdit::OutputScriptTextEdit(QWidget* parent)
     : QTextEdit(parent)
 {
+    setTabWidthFromFont(this);
+}
+
+void
+OutputScriptTextEdit::changeEvent(QEvent* e)
+{
+    QTextEdit::changeEvent(e);
+    if (e->type() == QEvent::FontChange) {
+        setTabWidthFromFont(this);
+    }
 }
 
 OutputScriptTextEdit::~OutputScriptTextEdit()

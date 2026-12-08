@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -370,4 +370,49 @@ TEST_F(OfxParamRangeTest, SharedKnobs)
     }
     SCOPED_TRACE("matrix");
     checkSharedKnobRanges( "matrix", { "matrix_row1", "matrix_row2", "matrix_row3" }, 3 );
+}
+
+// The default that a plug-in sets on an instance (kOfxParamPropDefault) of a parameter that shares its knob (the
+// position or the size of a rectangle, a row of a 3x3 matrix) goes to the parameter's own dimensions: it went to
+// the first ones, so a change of the default of a rectangle's size or a matrix's second row overwrote the default of
+// the position or the first row (#2111). The first parameters (a position, the first row) are checked too: their 2
+// or 3 values went to the right dimensions, but through a setter that asserts that the knob has 2 or 3 dimensions.
+TEST_F(OfxParamRangeTest, SharedKnobDefaults)
+{
+    if ( skipped() ) {
+        return;
+    }
+    struct Shared
+    {
+        const char* knob;
+        const char* param;
+        int first, nDims;
+        bool isInt;
+    };
+    const Shared shared[] = {
+        { "intRect", "intRect_position", 0, 2, true }, { "intRect", "intRect_size", 2, 2, true },
+        { "doubleRect", "doubleRect_position", 0, 2, false }, { "doubleRect", "doubleRect_size", 2, 2, false },
+        { "matrix", "matrix_row1", 0, 3, false }, { "matrix", "matrix_row2", 3, 3, false },
+        { "matrix", "matrix_row3", 6, 3, false },
+    };
+    for (const Shared& s : shared) {
+        KnobIPtr k = _node->getKnobByName(s.knob);
+        Knob<int>* isInt = dynamic_cast<Knob<int>*>( k.get() );
+        Knob<double>* isDouble = dynamic_cast<Knob<double>*>( k.get() );
+        ASSERT_TRUE( s.isInt ? (isInt != 0) : (isDouble != 0) ) << s.param;
+        std::vector<double> before;
+        for (int dim = 0; dim < k->getDimension(); ++dim) {
+            before.push_back( s.isInt ? isInt->getDefaultValue(dim) : isDouble->getDefaultValue(dim) );
+        }
+        std::vector<double> def;
+        for (int i = 0; i < s.nDims; ++i) {
+            def.push_back(10 * (s.first + i) + 7);
+        }
+        ASSERT_TRUE( setProperty(s.param, kOfxParamPropDefault, def, s.isInt) ) << s.param;
+        for (int dim = 0; dim < k->getDimension(); ++dim) {
+            const bool own = (dim >= s.first) && (dim < s.first + s.nDims);
+            const double expected = own ? def[dim - s.first] : before[dim];
+            EXPECT_EQ( expected, s.isInt ? isInt->getDefaultValue(dim) : isDouble->getDefaultValue(dim) ) << s.param << " dimension " << dim;
+        }
+    }
 }

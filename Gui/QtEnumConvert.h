@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -57,6 +57,10 @@ public:
     static bool isModifierKey(Qt::Key k);
     static KeyboardModifierEnum fromQtModifier(Qt::KeyboardModifier m);
     static KeyboardModifiers fromQtModifiers(Qt::KeyboardModifiers m);
+
+    // The current state of the keyboard (QGuiApplication::queryKeyboardModifiers()), for the interact actions that no
+    // input event triggers: draw, gain and lose focus (ofxNatron.h extension 13).
+    static KeyboardModifiers currentKeyboardModifiers();
     static Qt::Key toQtKey(Key k);
     static Qt::KeyboardModifiers fromOfxtoQtModifiers(const std::list<int>& modifiers);
     static bool fromOfxtoQtModifier(int modifier, Qt::KeyboardModifier* mod);

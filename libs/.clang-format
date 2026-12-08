@@ -1,0 +1,4 @@
+# The bundled third-party sources keep their upstream formatting: never
+# reformat them (local changes go in each library's patches).
+DisableFormat: true
+SortIncludes: false

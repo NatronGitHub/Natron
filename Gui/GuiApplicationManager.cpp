@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -36,6 +36,7 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QPixmapCache>
 #include <QApplication>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QtConcurrentRun> // QtConcurrent
 CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
@@ -925,11 +926,24 @@ GuiApplicationManager::initGui(const CLArgs& args)
 
     QFontDatabase db;
     QStringList families = db.families(QFontDatabase::Latin); // We need a Latin font for the UI
-    std::vector<std::string> systemFonts( families.size() );
-    for (int i = 0; i < families.size(); ++i) {
-        systemFonts[i] = families[i].toStdString();
+    std::vector<std::string> systemFonts;
+    std::vector<std::string> scriptEditorFonts;
+    systemFonts.reserve( families.size() );
+    scriptEditorFonts.reserve( families.size() );
+    for (const QString& family : families) {
+        systemFonts.push_back( family.toStdString() );
+        // The Script Editor does not offer the private families of the system (on macOS ".AppleSystemUIFont"
+        // and the like): they are aliases that are not meant to be chosen, and may resolve to another font.
+        // The interface font keeps them: on macOS ".AppleSystemUIFont" is the system font (San Francisco).
+        if ( !db.isPrivateFamily(family) ) {
+            scriptEditorFonts.push_back( family.toStdString() );
+        }
     }
-    getCurrentSettings()->populateSystemFonts(settings, systemFonts);
+    // The default Script Editor font when NATRON_SCRIPT_FONT is not installed. On Linux, the family of
+    // systemFont(FixedFont) is often the fontconfig alias "Monospace", which is not in families():
+    // QFontInfo gives the family it resolves to.
+    const QString fixedPitchFamily = QFontInfo( QFontDatabase::systemFont(QFontDatabase::FixedFont) ).family();
+    getCurrentSettings()->populateSystemFonts( settings, systemFonts, scriptEditorFonts, fixedPitchFamily.toStdString() );
 
     _imp->createColorPickerCursor();
     _imp->createLinkToCursor();

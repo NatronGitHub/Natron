@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -79,7 +79,7 @@ KnobGui::onRemoveAliasLinkActionTriggered()
         }
     }
     if (aliasMaster && listener) {
-        listener->setKnobAsAliasOfThis(aliasMaster, false);
+        pushUndoCommand( new UnlinkKnobsCommand(listener) ); // Remove Alias link of the alias
     }
 }
 
@@ -92,22 +92,7 @@ KnobGui::onUnlinkActionTriggered()
         return;
     }
     int dim = action->data().toInt();
-    KnobIPtr thisKnob = getKnob();
-    int dims = thisKnob->getDimension();
-    KnobIPtr aliasMaster = thisKnob->getAliasMaster();
-    if (aliasMaster) {
-        thisKnob->setKnobAsAliasOfThis(aliasMaster, false);
-    } else {
-        thisKnob->beginChanges();
-        for (int i = 0; i < dims; ++i) {
-            if ( (dim == -1) || (i == dim) ) {
-                std::pair<int, KnobIPtr> other = thisKnob->getMaster(i);
-                thisKnob->onKnobUnSlaved(i);
-                onKnobSlavedChanged(i, false);
-            }
-        }
-        thisKnob->endChanges();
-    }
+    pushUndoCommand( new UnlinkKnobsCommand(shared_from_this(), dim) ); // Unlink or Remove Alias link
     getKnob()->getHolder()->getApp()->triggerAutoSave();
 }
 

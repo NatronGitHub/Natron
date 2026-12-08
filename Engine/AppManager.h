@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,7 +28,9 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -271,15 +273,19 @@ public:
     void waitForCacheThreads();
 
     /**
-     * @brief Gives the cache ID of a destroyed node to no other node of this process. The removal of the cache
-     * entries of the destroyed node is asynchronous: it would also remove those of the new node (#1848).
+     * @brief Gives this cache ID to a node, if no live node of this process (in any group or project) has it and
+     * it was not retired (see releaseCacheID()). Returns false if the cache ID is taken. The cache entries
+     * of a node are removed by its cache ID: two nodes with the same cache ID would remove each other's (#1855).
      **/
-    void retireCacheID(const std::string& cacheID);
+    bool reserveCacheID(const std::string& cacheID) WARN_UNUSED_RETURN;
 
     /**
-     * @brief Returns true if retireCacheID() was called with this cache ID.
+     * @brief Releases the cache ID of a destroyed node, given by reserveCacheID(). If retire is true, no other node
+     * of this process gets it: the removal of the cache entries of the destroyed node is asynchronous, it would also
+     * remove those of the new node (#1848). Else (the project closes, its cache entries stay), the next node that
+     * asks for it, e.g. the same node when the project is opened again, gets it.
      **/
-    bool isCacheIDRetired(const std::string& cacheID) const;
+    void releaseCacheID(const std::string& cacheID, bool retire);
 
     SettingsPtr getCurrentSettings() const WARN_UNUSED_RETURN;
     const KnobFactory & getKnobFactory() const WARN_UNUSED_RETURN;
@@ -351,6 +357,12 @@ public:
     void setDialogsDisabled(bool disabled);
 
     /**
+     * @brief The choice of --missing-plugins on the command line, none if it wasn't given (see
+     * AppInstance::chooseMissingPluginsAction()).
+     **/
+    std::optional<MissingPluginsActionEnum> getMissingPluginsAction() const;
+
+    /**
      * @brief Implements natron.quit(exitCode): closes all projects without asking to save
      * them, stops any processing, and makes the process exit with exitCode.
      * In GUI mode, this is done at the end of the current event-loop iteration, so that it
@@ -369,9 +381,13 @@ public:
     /// The record is kept until the process exits. May be called from any thread.
     void setBackgroundRenderFailed();
 
+    /// Records that the script of the -t option (or its --onload script) is missing or raised an exception: see
+    /// exitStatus(). The interpreter still starts, so that the error can be inspected.
+    void setInterpreterScriptFailed();
+
     /// The exit status of a background process whose load() succeeded: getRequestedExitCode() if
-    /// requestQuit() was called or if it is not 0, else 1 if setBackgroundRenderFailed() was called,
-    /// else 0.
+    /// requestQuit() was called or if it is not 0, else 1 if setBackgroundRenderFailed() or
+    /// setInterpreterScriptFailed() was called, else 0.
     int exitStatus() const;
 
     /// True while the interactive Python interpreter of the -t option is running
@@ -541,6 +557,31 @@ public:
     const QString& getDiskCacheLocation() const;
 
     /**
+     * @brief The folder of the disk caches: the --cache-dir option if it is given (loadFromArgs() fails if its folder
+     * can't be created), else the first of the NATRON_DISK_CACHE_PATH environment variable and the "Disk cache path"
+     * preference that is not empty and exists or can be created, else defaultLocation (#1265, #2276).
+     **/
+    static QString chooseDiskCacheLocation(const QString& cacheDirOption, const QString& environmentVariable,
+                                           const QString& preference, const QString& defaultLocation);
+
+    /**
+     * @brief True if the disk caches are in the default folder, whose cache version is in the preferences (shared
+     * with the installed Natron versions); the other folders keep theirs in a file (see exchangeCacheVersionInFolder()).
+     **/
+    bool isDefaultDiskCacheLocation() const;
+
+    /// True if a and b are the same folder, also through a symbolic link or with another case where the file system
+    /// ignores it
+    static bool isSameFolder(const QString& a, const QString& b);
+
+    /**
+     * @brief Returns the cache version recorded in the file kNatronCacheVersionFileName of folder, and records
+     * NATRON_CACHE_VERSION there (#2276). Without the file, NATRON_CACHE_VERSION (the caches are kept: each restore
+     * file has its version); with an unreadable one, 0.
+     **/
+    static int exchangeCacheVersionInFolder(const QString& folder);
+
+    /**
      * @brief Returns true if another Natron process (Natron, NatronRenderer, a background render...) uses the disk caches
      * in the same location. The cache files that are not known to this process must then not be deleted.
      **/
@@ -553,7 +594,9 @@ public:
 
     PyObject* getMainModule();
 
-    QStringList getAllNonOFXPluginsPaths() const;
+    // The PyPlugs search path; without withPathsAddedAfterStartup, that of the next start: without the directories
+    // that natron.appendToNatronPath() added after startup (see appendToNatronPath())
+    QStringList getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup = true) const;
 
     QString getPyPlugsGlobalPath() const;
 
@@ -610,7 +653,8 @@ public:
     std::list<std::string> getNatronPath();
 
     /**
-     * @brief Add a new path to the Natron search path
+     * @brief Add a new path to the Natron search path, for this session (natron.appendToNatronPath()). It is not
+     * saved in the preferences. Called from init.py, its PyPlugs are loaded at startup.
      **/
     void appendToNatronPath(const std::string& path);
 
@@ -646,15 +690,34 @@ public:
 
     QString getCeresVersion() const;
 
-    QString getOpenMVGVersion() const;
-
     QString getQHTTPServerVersion() const;
 
     QString getPySideVersion() const;
 
-    bool initializeOpenGLFunctionsOnce(bool createOpenGLContext = false);
+    /// the loader of the OpenGL functions of the viewer's contexts (Qt's: QOpenGLContext::getProcAddress()),
+    /// given by the GUI before any viewer is created; glad's own loader if none
+    typedef void* (*OpenGLFunctionLoader)(const char* name);
+    void setOpenGLFunctionLoader(OpenGLFunctionLoader loader);
 
-    const std::list<OpenGLRendererInfo>& getOpenGLRenderers() const;
+    /**
+     * @brief Loads glad's OpenGL functions, used by the viewer and the other OpenGL widgets, from the context current on
+     * this thread (a context of Qt's, see setOpenGLFunctionLoader()), once, and checks the viewer's OpenGL requirements.
+     * The renders don't use glad: their contexts are HostSupport's (GPUContextPool).
+     **/
+    bool initializeOpenGLFunctionsOnce();
+
+    /// No OpenGL context for the viewer could be made current: the viewer's requirements are not met, with error
+    void setViewerOpenGLUnavailable(const QString& error);
+
+    /// Saves the OpenGL context current on the main thread for Qt (the GUI's), and returns what makes it current
+    /// again; the GUI gives it (QOpenGLContext). Used around the main thread's use of HostSupport's contexts
+    /// (MainThreadOpenGLGuard).
+    typedef std::function<std::function<void()>()> OpenGLContextSaver;
+    void setOpenGLContextSaver(const OpenGLContextSaver& saver);
+    std::function<void()> saveOpenGLContext() const;
+
+    /// the OpenGL renderers that can render (GPUContextPool::renderers()), listed at startup
+    const std::vector<OpenGLRendererInfo>& getOpenGLRenderers() const;
 
     void refreshOpenGLRenderingFlagOnAllInstances();
 
@@ -669,16 +732,6 @@ public:
 
     virtual void updateAboutWindowLibrariesVersion() {}
 
-    bool isOnWayland() const;
-
-#ifdef __NATRON_WIN32__
-    const OSGLContext_wgl_data* getWGLData() const;
-#endif
-#ifdef __NATRON_LINUX__
-    const OSGLContext_egl_data* getEGLData() const;
-
-    const OSGLContext_glx_data* getGLXData() const;
-#endif
 
     const IOPluginsMap& getFileFormatsForReadingAndReader() const;
     const IOPluginsMap& getFileFormatsForWritingAndWriter() const;
@@ -786,6 +839,8 @@ protected:
 
 private:
 
+    // The PyPlug candidates (the .py files other than init.py and initGui.py) of directory and its sub-directories,
+    // after running their init.py, and initGui.py with a GUI. Without foundInit, the init scripts are not run.
     void findAllScriptsRecursive(const QDir& directory,
                             QStringList& allPlugins,
                             QStringList *foundInit,
@@ -920,6 +975,25 @@ std::string makeNameScriptFriendly(const std::string& str);
 
 bool isKeyword(const std::string& str);
 
+/**
+ * @brief The objects of the Python API (Effect, Param, ItemBase, Track...) refuse every use once their node is deleted
+ * (Node::isDeleted(): kept only for undo): this sets RuntimeError("Node <name> was deleted") and returns true if node is
+ * deleted, or if it is null and nullIsDestroyed (the Effect of a destroyed node). The caller returns a dummy value,
+ * which the binding drops, as for a deleted parameter (see knobOrRaise() in PyParameter.cpp). The node of a running
+ * callback (Node::CallbackUsesNode_RAII: its beforeNodeRemoval callback), or the deleted Group being removed that
+ * contains it, and every node inside it, are not checked, so that the callback can read them. The GIL must be held.
+ **/
+bool raiseIfNodeDeleted(const Node* node, bool nullIsDestroyed = false);
+
+/**
+ * @brief The functions of the Python API that edit the graph (create, delete, connect or rename nodes, edit their user
+ * parameters...) or the project run on the main thread only, since other threads (the renders) use the graph: this
+ * sets RuntimeError("<function> must be called from the main thread") and returns true on another thread (e.g. in a
+ * render callback). later: the function that queues the edit to the main thread instead (e.g. "Effect.destroyLater()"),
+ * named in the message, or null. The GIL must be held.
+ **/
+bool raiseIfNotMainThread(const char* function, const char* later = nullptr);
+
 bool getGroupInfos(const std::string& modulePath,
                    const std::string& pythonModule,
                    std::string* pluginID,
@@ -932,6 +1006,10 @@ bool getGroupInfos(const std::string& modulePath,
 
 // Does not work for functions with var args
 void getFunctionArguments(const std::string& pyFunc, std::string* error, std::vector<std::string>* args);
+
+// The text of a Python script file: UTF-8, whatever the locale, without the byte order mark that some editors
+// (Windows Notepad) write, which Python would refuse in the middle of a script
+QString decodeScriptFile(const QByteArray& contents);
 
 /**
  * @brief Given a fullyQualifiedName, e.g: app1.Group1.Blur1

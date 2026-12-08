@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -66,12 +66,16 @@ NodeGraph::isNearbyNavigator(const QPoint& widgetPos,
         sceneR = sceneR.united(viewRect);
 
         ///Make sceneR and viewRect keep the same aspect ratio as the navigator
-        double xScale = navWidth / sceneR.width();
-        double yScale =  navHeight / sceneR.height();
-        double scaleFactor = std::max( 0.001, std::min(xScale, yScale) );
+        double scaleFactor = 1.;
+        QSize sceneSize;
+        if ( !navigatorGeometry(sceneR, navWidth, navHeight, &scaleFactor, &sceneSize) ) {
+            return false;
+        }
 
-        ///Make the widgetPos relative to the navTopLeftWidget
-        QPoint clickNavPos( widgetPos.x() - navTopLeftWidget.x(), widgetPos.y() - navTopLeftWidget.y() );
+        ///Make the widgetPos relative to the top left of the scene in the navigator, which is centred in it
+        ///(getFullSceneScreenShot())
+        QPoint clickNavPos( widgetPos.x() - navTopLeftWidget.x() - ( navWidth - sceneSize.width() ) / 2,
+                            widgetPos.y() - navTopLeftWidget.y() - ( navHeight - sceneSize.height() ) / 2 );
 
         scenePos.rx() = clickNavPos.x() / scaleFactor;
         scenePos.ry() = clickNavPos.y() / scaleFactor;

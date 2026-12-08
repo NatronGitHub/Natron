@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,11 +29,24 @@
 #include <stdexcept>
 
 #include "Engine/Node.h"
+#include "Engine/AppManager.h"
 #include "Engine/NodeGroup.h"
 #include "Engine/PyNode.h"
 #include "Engine/ReadNode.h"
+#include "Engine/ViewerInstance.h"
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// The Group functions of the Effect of a destroyed or deleted node raise, as its other functions do (see
+// raiseIfNodeDeleted()).
+// The project (App) is never deleted.
+static bool
+raiseIfGroupDeleted(const Group* group)
+{
+    const Effect* effect = dynamic_cast<const Effect*>(group);
+
+    return effect && raiseIfNodeDeleted(effect->getInternalNode().get(), true);
+}
 
 Group::Group()
     : _collection()
@@ -53,6 +66,9 @@ Group::~Group()
 Effect*
 Group::getNode(const QString& fullySpecifiedName) const
 {
+    if ( raiseIfGroupDeleted(this) ) {
+        return {};
+    }
     if ( !_collection.lock() ) {
         return 0;
     }
@@ -67,6 +83,9 @@ Group::getNode(const QString& fullySpecifiedName) const
 std::list<Effect*>
 Group::getChildren() const
 {
+    if ( raiseIfGroupDeleted(this) ) {
+        return {};
+    }
     std::list<Effect*> ret;
 
     if ( !_collection.lock() ) {
@@ -92,6 +111,50 @@ Group::getChildren() const
     }
 
     return ret;
+}
+
+bool
+Group::setViewerWithoutGui(const QString& name,
+                           const std::map<int, QString>& inputs)
+{
+    return setViewerWithoutGuiInternal(name, inputs, false, 0., 0.);
+}
+
+bool
+Group::setViewerWithoutGui(const QString& name,
+                           const std::map<int, QString>& inputs,
+                           double x,
+                           double y)
+{
+    return setViewerWithoutGuiInternal(name, inputs, true, x, y);
+}
+
+bool
+Group::setViewerWithoutGuiInternal(const QString& name,
+                                   const std::map<int, QString>& inputs,
+                                   bool hasPosition,
+                                   double x,
+                                   double y)
+{
+    if ( raiseIfGroupDeleted(this) ) {
+        return false;
+    }
+    NodeCollectionPtr collection = _collection.lock();
+    if (!collection) {
+        return false;
+    }
+    std::map<int, std::string> inputNames;
+    for (std::map<int, QString>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
+        if ( (it->first < 0) || (it->first >= ViewerInstance::kNInputs) ) {
+            PyErr_SetString( PyExc_ValueError, QString::fromUtf8("setViewerWithoutGui(): %1 is not an input index of a Viewer (0 to %2)")
+                             .arg(it->first).arg(ViewerInstance::kNInputs - 1).toStdString().c_str() );
+
+            return false;
+        }
+        inputNames[it->first] = it->second.toStdString();
+    }
+
+    return collection->setViewerWithoutGui(name.toStdString(), inputNames, hasPosition, x, y);
 }
 
 NATRON_PYTHON_NAMESPACE_EXIT

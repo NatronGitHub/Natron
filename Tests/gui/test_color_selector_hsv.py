@@ -42,7 +42,7 @@ def set_color_params_grey(grey):
                 param.setValue(1.0 if dim == 3 else grey, dim)
 
 
-hexes = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "ColorSelectorHex"]
+hexes = [w for w in all_widgets() if w.objectName() == "ColorSelectorHex"]
 check(len(hexes) > 0, "no color selector for %s" % node.getScriptName())
 for hex_field in hexes:
     selector = hex_field.parentWidget()

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -367,10 +367,11 @@ public:
     void pasteKeys(bool relative);
 
     /**
-     * @brief Paste the given keys to the selected parameters. If setValuesFromDestination is true, only their times
-     * are used: each new keyframe gets the value of its parameter dimension at that time.
+     * @brief Paste the given keys to the parameter rows dstKnobs. If setValuesFromDestination is true, only their
+     * times are used: each new keyframe gets the value of its parameter dimension at that time.
      **/
-    void pasteKeys(const std::vector<DopeSheetKey>& keys, bool relative, bool setValuesFromDestination = false);
+    void pasteKeys(const std::vector<DopeSheetKey>& keys, const std::list<DSKnobPtr>& dstKnobs, bool relative,
+                   bool setValuesFromDestination = false);
 
     void setSelectedKeysInterpolation(KeyframeTypeEnum keyType);
 

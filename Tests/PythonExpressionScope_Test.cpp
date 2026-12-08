@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -43,13 +43,14 @@
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
 namespace {
 // the variables of __main__ that the expressions used to overwrite
 const char* const kUserVariables[] = {
-    "ret", "frame", "view", "thisNode", "thisParam", "thisGroup", "random", "randomInt", "curve", "dimension", "s", "expression0",
+    "ret", "frame", "view", "thisNode", "thisParam", "thisGroup", "thisApp", "random", "randomInt", "curve", "dimension", "s", "expression0",
 };
 
 class PythonExpressionScopeTest
@@ -258,4 +259,48 @@ TEST_F(PythonExpressionScopeTest, StaticEvaluationDoesNotUseMain)
     EXPECT_FALSE( KnobDoubleBase::evaluateExpression("x = 1", &v, &error) );
     EXPECT_EQ(-1., v);
     expectUserVariablesUnchanged();
+}
+
+// An expression sees the nodes of its group that it names by their bare script-name, in its code or in a string (an
+// eval()), and its own node as thisNode; it sees the others through thisGroup. One that may build a name at run time
+// (eval(), exec(), locals()...) sees every node of its group by its bare name. Declaring every node in the scope of
+// every expression made each evaluation linear in the number of nodes of the group (#2215).
+TEST(PythonExpressionScope, ExpressionSeesTheNodesItNames)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(kNatronTestPluginParams);
+    NodePtr b = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE( a && b );
+    KnobDoublePtr from = std::dynamic_pointer_cast<KnobDouble>( a->getKnobByName("doubleFrom") );
+    KnobDoublePtr to = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("doubleTo") );
+    KnobDoublePtr ownFrom = std::dynamic_pointer_cast<KnobDouble>( b->getKnobByName("doubleFrom") );
+    ASSERT_TRUE( from && to && ownFrom );
+    from->setValue(3.);
+    ownFrom->setValue(1.);
+    std::string error;
+
+    to->setExpression(0, a->getScriptName() + ".doubleFrom.get() * 2 + thisNode.doubleFrom.get()", false, true);
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 7., to->getValueAtTime(1.) );
+
+    to->setExpression(0, "ret = eval('" + a->getScriptName() + "').doubleFrom.get() + 1", true, true);
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 4., to->getValueAtTime(1.) );
+
+    // a name built at run time: through the Group (the top-level app here), which has every node...
+    const std::string name = a->getScriptName();
+    const std::string head = name.substr(0, 2);
+    const std::string tail = name.substr(2);
+    to->setExpression(0, "getattr(thisGroup, '" + head + "' + '" + tail + "').doubleFrom.get() + 2", false, true);
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 5., to->getValueAtTime(1.) );
+    // ...or by its bare name: an expression with eval() (or exec(), locals(), vars()...) gets every node of its group
+    to->setExpression(0, "ret = eval('" + head + "' + '" + tail + "').doubleFrom.get() + 3", true, true);
+    EXPECT_TRUE( to->isExpressionValid(0, &error) ) << error;
+    EXPECT_EQ( 6., to->getValueAtTime(1.) );
+
+    to->clearExpression(0, true);
 }

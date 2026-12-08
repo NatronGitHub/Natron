@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -252,6 +252,10 @@ NodeGraph::getRootItem() const
 void
 NodeGraph::notifyGuiClosing()
 {
+    // the Gui is closing: nothing more to refresh or scroll, and the project is closed next (#2491)
+    _imp->refreshRenderStateTimer.stop();
+    _imp->_refreshCacheTextTimer.stop();
+    _imp->autoScrollTimer.stop();
     NodeCollectionPtr group = getGroup();
 
     if (group) {

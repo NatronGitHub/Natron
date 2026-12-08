@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1116,7 +1116,7 @@ Bezier::clone(const RotoItem* other)
             cp->clone(**it);
             _imp->points.push_back(cp);
             if (useFeather) {
-                BezierCPPtr fp = std::make_shared<BezierCP>(this_shared);
+                BezierCPPtr fp = std::make_shared<FeatherPoint>(this_shared);
                 fp->clone(**itF);
                 _imp->featherPoints.push_back(fp);
                 ++itF;
@@ -2258,6 +2258,18 @@ Bezier::transformPoint(const BezierCPPtr & point,
         _imp->setMustCopyGuiBezier(true);
     }
 
+    // the matrix applies where the point is shown: the shape's transform, the matrix, then back to the shape's
+    // coordinates; a shape that its transform flattens is transformed in its own coordinates, as before
+    Transform::Matrix3x3 shapeMatrix = *matrix;
+    {
+        Transform::Matrix3x3 transform;
+        getTransformAtTime(time, &transform);
+        const double det = Transform::matDeterminant(transform);
+        if (det != 0.) {
+            shapeMatrix = Transform::matMul( Transform::matInverse(transform, det), Transform::matMul(*matrix, transform) );
+        }
+    }
+
     {
         QMutexLocker l(&itemMutex);
         Transform::Point3D cp, leftCp, rightCp;
@@ -2270,9 +2282,9 @@ Bezier::transformPoint(const BezierCPPtr & point,
         leftCp.z = 1.;
         rightCp.z = 1.;
 
-        cp = matApply(*matrix, cp);
-        leftCp = matApply(*matrix, leftCp);
-        rightCp = matApply(*matrix, rightCp);
+        cp = matApply(shapeMatrix, cp);
+        leftCp = matApply(shapeMatrix, leftCp);
+        rightCp = matApply(shapeMatrix, rightCp);
 
         // A point that the matrix sends to the line at infinity has no image: don't move it.
         Point newCp, newLeftCp, newRightCp;
@@ -2984,7 +2996,8 @@ Bezier::getBoundingBox(double time) const
             bezierSegmentListBboxUpdate(false, _imp->featherPoints, _imp->finished, _imp->isOpenBezier, t, ViewIdx(0), 0, transform, &subBbox);
             // EDIT: Partial fix, just pad the BBOX by the feather distance. This might not be accurate but gives at least something
             // enclosing the real bbox and close enough
-            double featherDistance = getFeatherDistance(t);
+            // (a negative distance is an inward feather, #2397)
+            double featherDistance = std::abs( getFeatherDistance(t) );
             subBbox.x1 -= featherDistance;
             subBbox.x2 += featherDistance;
             subBbox.y1 -= featherDistance;

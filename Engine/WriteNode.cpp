@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -89,7 +89,6 @@ NATRON_NAMESPACE_ENTER
 #define kNatronOfxParamProcessB      "NatronOfxParamProcessB"
 #define kNatronOfxParamProcessA      "NatronOfxParamProcessA"
 #define kParamOutputSpaceSet "ocioOutputSpaceSet"
-#define kParamExistingInstance "ParamExistingInstance"
 
 //Generic OCIO
 #define kOCIOParamConfigFile "ocioConfigFile"
@@ -131,7 +130,7 @@ static GenericKnob genericWriterKnobNames[] =
     {kNatronOfxParamProcessB, true},
     {kNatronOfxParamProcessA, true},
     {kParamOutputSpaceSet, true}, // keep: don't change useful params behind the user's back
-    {kParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
+    {kOfxIOParamExistingInstance, true}, // don't automatically set parameters when changing the filename, see GenericWriterPlugin::outputFileChanged()
 
 
     {kOCIOParamConfigFile, true},
@@ -303,6 +302,25 @@ WriteNode::~WriteNode()
 {
 }
 
+bool
+WriteNode::isEncoderKnob(const KnobI* knob) const
+{
+    if (!knob) {
+        return false;
+    }
+    for (std::list<KnobIWPtr>::const_iterator it = _imp->writeNodeKnobs.begin(); it != _imp->writeNodeKnobs.end(); ++it) {
+        if (it->lock().get() == knob) {
+            return false;
+        }
+    }
+    // the generic pages of every node (Node::initializeKnobs(), identified by their label as in
+    // Node::getOrCreateMainPage())
+    const KnobPagePtr page = knob->getTopLevelPage();
+    const std::string pageLabel = page ? page->getLabel() : std::string();
+
+    return (pageLabel != NATRON_PARAMETER_PAGE_NAME_EXTRA) && (pageLabel != NATRON_PARAMETER_PAGE_NAME_INFO);
+}
+
 NodePtr
 WriteNode::getEmbeddedWriter() const
 {
@@ -406,7 +424,7 @@ WriteNodePrivate::cloneGenericKnobs()
                         //    filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         //    id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                         //}
-                        isChoice->choiceRestoration(choiceSerialized, optionID, id);
+                        isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
                     }
                 } else {
                     (*it2)->clone( serializedKnob.get() );

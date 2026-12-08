@@ -115,6 +115,30 @@ these parameters:
 - **Black outside**: fades the edges of the image to transparent black,
   instead of repeating the edge pixels. It is on by default in Transform and
   CornerPin, and off in Reformat.
+- **Downscale Filtering**: how the image is filtered where the transform
+  scales it down, so that the details too small for the output blur instead
+  of aliasing:
+
+  - **Off** supersamples with the bilinear filter, as Natron 2.5 and earlier
+    did: choose it to get the look of an older project back.
+  - **Exact** (the default) widens the filter by the inverse of the scale in
+    each direction of the source image. It is exact for scales and for
+    rotations with a uniform scale.
+  - **Feline** filters the footprint of each output pixel with an elliptical
+    Gaussian. It is closer to the ideal filter for skews, perspectives and
+    rotations with a non-uniform scale. On those, with the Cubic filter, it
+    is about 2 to 6 times slower than Exact, and about as fast as Exact with
+    Keys; on scales alone it is a little faster than Exact.
+  - **Rows** filters along the rows of the output, then across them: a
+    rotated or skewed image stays sharper than with Exact or Feline. Unlike
+    them, it changes the image even where it is not scaled down.
+
+  Reformat has only **Off** and **Exact**: it scales, translates, flips and
+  rotates by quarter turns, and Exact is exact for those. Downscale
+  Filtering is Off in draft renders. Off, Exact and Feline do not change the
+  Impulse and Box filters; with Rows, Impulse takes the nearest pixel along
+  the output row. The Tracker (for the transform it applies or exports) and the
+  Clone and Reveal strokes of RotoPaint have it too.
 - **Motion Blur** and **Shutter**: the motion blur quality and the shutter
   duration, when the transform is animated.
 

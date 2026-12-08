@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -298,7 +298,8 @@ TEST_F(BaseTest, SetValues)
     NodePtr generator = createNode(_generatorPluginID);
 
     assert(generator);
-    KnobIPtr knob = generator->getKnobByName("noiseZSlope");
+    // noiseZ animates; noiseZSlope doesn't (kOfxParamPropAnimates 0), so it gets no keyframes (#2341)
+    KnobIPtr knob = generator->getKnobByName("noiseZ");
     KnobDouble* radius = dynamic_cast<KnobDouble*>( knob.get() );
     EXPECT_TRUE(radius != 0);
     if (!radius) {

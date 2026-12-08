@@ -1,0 +1,208 @@
+# Regression tests of the Curve Editor bugs fixed by https://github.com/NatronGitHub/Natron/pull/2326 (part of
+# https://github.com/NatronGitHub/Natron/issues/2316, the GUI test suite). Each check names the bug it guards;
+# the functional tests of the Curve Editor are test_curve_editor_*.py.
+import NatronEngine
+import NatronGuiTest
+from natrontest import *
+
+CE = "curveEditor"  # the curves, in curve coordinates (time, value)
+TREE = "CurveEditorTree"
+
+require_plugin(GENERATOR)
+
+
+def show(gen, param, frame=True):
+    """Opens the settings panel of gen and shows the curve of param alone, framed (A)."""
+    open_settings_panel(gen)
+    show_tab("CurveEditor")
+    click_tree_item(TREE, "%s/%s" % (gen.getLabel(), param.getLabel()))
+    if frame:
+        NatronGuiTest.sendKey(CE, "A")
+    wait_idle()
+
+
+def generator(par_keys=(), fps_keys=()):
+    gen = app.createNode(GENERATOR)
+    for name, keys in (("par", par_keys), ("fps", fps_keys)):
+        for t, v in keys:
+            gen.getParam(name).setValueAtTime(v, t)
+    return gen
+
+
+def curve_name():
+    return find_widget("CurveEditorCurveName").text()
+
+
+def check_add_key_on_a_frame():
+    """A double click on a parameter's curve added a keyframe between frames (15.0063), replaced a keyframe on the
+    nearest frame (and its undo deleted it), and added 0 on the curve of an expression without keyframes."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    # between frames: on the nearest frame, with the value of the curve there
+    v15 = par.getValueAtTime(15)
+    double_click(CE, 15.3, par.getValueAtTime(15.3))
+    wait_idle()
+    got = key_frames(par)
+    check([t for t, _ in got] == [10.0, 15.0, 20.0, 30.0] and abs(got[1][1] - v15) < 1e-9,
+          "a double click near frame 15 added %r" % (got,))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == keys, "the undo of the added keyframe left %r" % (key_frames(par),))
+    gen.destroy()
+
+    # 0.4 frame from a keyframe, outside its handle (5 pixels): with only keyframes at 20 and 22 framed, a frame is
+    # wide (more than 12 pixels on any display), so 0.4 frame from 20 is outside it; nothing added, nothing replaced
+    gen = generator(par_keys=((20, 3.0), (22, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    fpp = frames_per_pixel(CE)
+    check(fpp < 1.0 / 12, "with keyframes at 20 and 22 framed, a frame is only %g pixels wide" % (1.0 / fpp))
+    n = undo_index(CE)
+    double_click(CE, 20.4, par.getValueAtTime(20.4))
+    wait_idle()
+    check(key_frames(par) == keys and par.getInterpolationAtTime(20) == NatronEngine.Natron.KeyframeTypeEnum.eKeyframeTypeSmooth,
+          "a double click 0.4 frame from the keyframe at 20 changed the keyframes: %r" % (key_frames(par),))
+    check(undo_index(CE) == n, "a double click on an existing keyframe's frame made an undo command")
+    gen.destroy()
+
+    # the curve of an expression without keyframes: the keyframe gets the expression's value at that frame
+    gen = generator()
+    fps = gen.getParam("fps")
+    fps.setExpression("frame / 2. + 5", False, 0)
+    show(gen, fps, frame=False)
+    NatronGuiTest.sendKey(CE, "F")
+    wait_idle()
+    double_click(CE, 20, 15.0)
+    wait_idle()
+    check(fps.getNumKeys(0) == 1 and fps.getKeyTime(0, 0)[1] == 20.0, "the double click added %r" % (key_frames(fps),))
+    fps.setExpression("", False, 0)
+    check(abs(fps.getValueAtTime(20) - 15.0) < 1e-9, "the keyframe added on the expression's curve has the value %r, not 15"
+          % fps.getValueAtTime(20))
+    gen.destroy()
+
+
+def check_exact_undo_of_a_box_transform():
+    """The undo of a scale with the box of the selected keyframes applied the inverse transform: 10 came back as
+    10.000000000000002."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    keys = key_frames(par)
+    NatronGuiTest.drag(CE, 5, 0.2, 22, 3.6, steps=10)  # select 10 and 20
+    n = undo_index(CE)
+    NatronGuiTest.drag(CE, 20, 2.0, 25, 2.0, steps=10)  # the middle-right handle of the box
+    wait_idle()
+    scaled = key_frames(par)
+    check(scaled != keys, "the drag did not scale the keyframes")
+    check(undo_index(CE) == n + 1, "the scale is not one undo command: %r" % NatronGuiTest.getUndoStack(CE))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == keys, "the undo of the scale left %r, not exactly %r" % (key_frames(par), keys))
+    redo(CE)
+    check(key_frames(par) == scaled, "the redo of the scale left %r, not %r" % (key_frames(par), scaled))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(key_frames(par) == keys, "the second undo of the scale left %r" % (key_frames(par),))
+    gen.destroy()
+
+
+def check_click_on_an_expression_curve():
+    """A click on the curve of the expression of a parameter with keyframes selected nothing: only the curve of the
+    keyframes was hit-tested."""
+    gen = generator(par_keys=((10, 1.0), (20, 3.0), (30, 1.0)), fps_keys=((50, 5.0),))
+    par = gen.getParam("par")
+    open_settings_panel(gen)
+    show_tab("CurveEditor")
+    click_tree_item(TREE, gen.getLabel())  # both curves
+    NatronGuiTest.sendKey(CE, "A")
+    wait_idle()
+    par.setExpression("frame / 10 + 1", False, 0)
+    wait_idle()
+    click(CE, 45, 5.0)  # fps
+    check(curve_name().endswith(".fps"), "a click on fps selected %r" % curve_name())
+    click(CE, 35, 4.5)  # the expression of par, far from its keyframes' curve (1 there)
+    check(curve_name().endswith(".par"), "a click on the expression curve of par selected %r" % curve_name())
+    gen.destroy()
+
+
+def check_expression_field_one_undo_step():
+    """The expression field set the expression again when it lost the focus after Return: two "Set expression"
+    commands for one edit, and the first Ctrl+Z did nothing."""
+    gen = generator(par_keys=((10, 1.0), (30, 1.0)))
+    par = gen.getParam("par")
+    show(gen, par)
+    click(CE, 20, 1.0)  # select the curve
+    field = find_widget("CurveEditorExpression")
+    n = undo_index(CE)
+    field.setText("frame / 10 + 1")
+    NatronGuiTest.sendKey("CurveEditorExpression", "Return")
+    click(CE, 20, 3.0)  # the field loses the focus
+    wait_idle()
+    check(undo_index(CE) == n + 1, "one edit of the expression field made %d undo commands: %r"
+          % (undo_index(CE) - n, NatronGuiTest.getUndoStack(CE)))
+    NatronGuiTest.sendKey(CE, "Ctrl+Z")
+    wait_idle()
+    check(par.getExpression(0)[0] == "", "the undo of the expression left %r" % (par.getExpression(0),))
+    gen.destroy()
+
+
+def check_removed_animation_hides_the_row():
+    """After Param.removeAnimation(), the Curve Editor kept the row and the curve of the parameter: the curve shown
+    by the GUI was not cleared, and a row shown when the node was added could not be hidden."""
+    gen = generator(par_keys=((10, 1.0),), fps_keys=((50, 5.0),))
+    fps = gen.getParam("fps")
+    show(gen, gen.getParam("par"))
+    row = "%s/%s" % (gen.getLabel(), fps.getLabel())
+    NatronGuiTest.getTreeItemPosition(TREE, row)  # shown
+    fps.removeAnimation(0)
+    wait_idle()
+    try:
+        NatronGuiTest.getTreeItemPosition(TREE, row)
+        raise AssertionError("after removeAnimation(), fps still has a row in the Curve Editor")
+    except ValueError:
+        pass
+    gen.destroy()
+
+
+def check_frame_expression_curves():
+    """F and A framed the keyframes only: the curve of an expression stayed out of view (without keyframes, or with
+    keyframes elsewhere), and a value of the expression that is not finite must not break the framing."""
+    gen = generator()
+    fps = gen.getParam("fps")
+    fps.setExpression("frame + 2", False, 0)  # a row, without keyframes
+    show(gen, fps, frame=False)
+    NatronGuiTest.sendKey(CE, "F")
+    wait_idle()
+    check(is_visible_in(CE, 20, 22.0) and is_visible_in(CE, 200, 202.0), "F did not frame the expression curve of fps")
+    gen.destroy()
+
+    gen = generator(par_keys=((10, 1.0), (20, 3.0)))
+    par = gen.getParam("par")
+    par.setExpression("frame / 10 + 1", False, 0)  # 21 at frame 200
+    show(gen, par)  # A
+    check(is_visible_in(CE, 200, 21.0) and is_visible_in(CE, 10, 1.0),
+          "A did not frame both the keyframes and the expression of par")
+    par.setExpression("float('inf') if 120 < frame < 130 else 3", False, 0)  # not finite from 121 to 129
+    NatronGuiTest.sendKey(CE, "A")
+    wait_idle()
+    check(is_visible_in(CE, 50, 3.0), "with non-finite values of the expression, A did not frame it")
+    gen.destroy()
+
+
+def check_frame_far_from_the_origin():
+    """Frame All (A) framed the bounding box of the curves and the origin: the box started at (0, 0), so curves far
+    from it were framed with it (keyframes at 100-110 with values 500-510 showed 0-110 x 0-510)."""
+    gen = generator(par_keys=((100, 500.0), (110, 510.0)))
+    par = gen.getParam("par")
+    show(gen, par)  # A
+    check(is_visible_in(CE, 100, 500.0) and is_visible_in(CE, 110, 510.0), "A did not show the keyframes")
+    check(not is_visible_in(CE, 50, 250.0), "A framed the curve with the origin: (50, 250) is in the view")
+    gen.destroy()
+
+
+run_checks([check_add_key_on_a_frame, check_exact_undo_of_a_box_transform, check_click_on_an_expression_curve,
+            check_expression_field_one_undo_step, check_removed_animation_hides_the_row, check_frame_expression_curves,
+            check_frame_far_from_the_origin])

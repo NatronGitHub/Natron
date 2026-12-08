@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,7 +29,7 @@
 #include <algorithm> // min, max
 #include <stdexcept>
 #include <cassert>
-#include <cstring> // for std::memcpy
+#include <cstring> // std::memcpy, std::memset
 #include <limits>
 
 CLANG_DIAG_OFF(deprecated)
@@ -242,7 +242,7 @@ ViewerInstance::invalidateUiContext()
 int
 ViewerInstance::getNInputs() const
 {
-    return 10;
+    return kNInputs;
 }
 
 void
@@ -325,7 +325,8 @@ public:
                                    const NodePtr& viewerInput,
                                    bool draftMode,
                                    const RenderStatsPtr& stats)
-        : ParallelRenderArgsSetter(time, view, isRenderUserInteraction, isSequential, abortInfo, treeRoot, textureIndex, timeline, rotoPaintNode, isAnalysis, draftMode, stats)
+        : ParallelRenderArgsSetter(time, view, isRenderUserInteraction, isSequential, abortInfo, treeRoot, textureIndex, timeline, rotoPaintNode, isAnalysis, draftMode, stats,
+                                   FrameOrderRenderPtr(), true /*isFrameRender: the viewer's render threads*/)
         , rotoNode(rotoPaintNode)
         , viewerNode(treeRoot)
         , viewerInputNode()
@@ -338,7 +339,8 @@ public:
             U64 nodeHash = viewerInput->getHashValue();
 
 
-            viewerInput->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,  abortInfo, treeRoot, 1, NodeFrameRequestPtr(), _openGLContext.lock(), textureIndex, timeline, isAnalysis, false, NodesList(), viewerInput->getCurrentRenderThreadSafety(), viewerInput->getCurrentOpenGLRenderSupport(), doNanHandling, draftMode, stats);
+            viewerInput->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,  abortInfo, treeRoot, 1, NodeFrameRequestPtr(), _openGLLease.get(), textureIndex, timeline, isAnalysis, false, NodesList(), viewerInput->getCurrentRenderThreadSafety(), viewerInput->getCurrentOpenGLRenderSupport(), doNanHandling, draftMode, stats);
+            viewerInput->getEffectInstance()->getParallelRenderArgsTLS()->alphaToColor = getAlphaToColor();
         }
     }
 
@@ -682,67 +684,49 @@ checkTreeCanRender(Node* node)
     return ret;
 }
 
-static unsigned char*
-getTexPixel(int x,
-            int y,
-            const TextureRect& bounds,
-            std::size_t pixelDepth,
-            unsigned char* bufStart)
+unsigned char*
+copyLastPaintTexture(const TextureRect& srcRect,
+                     const unsigned char* srcBuf,
+                     const TextureRect& dstRect,
+                     std::size_t dstBytesCount,
+                     ImageBitDepthEnum bitdepth)
 {
-    if ( ( x < bounds.x1 ) || ( x >= bounds.x2 ) || ( y < bounds.y1 ) || ( y >= bounds.y2 ) ) {
-        return NULL;
+    assert( dstRect.contains(srcRect) );
+    // malloc, not calloc: only the areas of dstRect outside srcRect are cleared (transparent black), below
+    unsigned char* dstBuf = (unsigned char*)malloc(dstBytesCount);
+
+    if (!dstBuf) {
+        return 0;
+    }
+
+    const std::size_t pixelSize = getSizeOfForBitDepth(bitdepth) * 4;
+    const std::size_t srcRowSize = srcRect.width() * pixelSize;
+    const std::size_t dstRowSize = dstRect.width() * pixelSize;
+    const std::size_t dstSize = dstRowSize * dstRect.height();
+    assert(dstSize <= dstBytesCount);
+    if (srcRect == dstRect) {
+        std::memcpy(dstBuf, srcBuf, dstSize);
     } else {
-        int compDataSize = pixelDepth * 4;
-
-        return (unsigned char*)(bufStart)
-               + (qint64)( y - bounds.y1 ) * compDataSize * bounds.width()
-               + (qint64)( x - bounds.x1 ) * compDataSize;
+        const std::size_t leftSize = (srcRect.x1 - dstRect.x1) * pixelSize;
+        const std::size_t rightSize = dstRowSize - leftSize - srcRowSize;
+        unsigned char* dstRow = dstBuf;
+        const unsigned char* srcRow = srcBuf; // (srcRect.x1, srcRect.y1)
+        for (int y = dstRect.y1; y < dstRect.y2; ++y, dstRow += dstRowSize) {
+            if ( (y < srcRect.y1) || (y >= srcRect.y2) ) {
+                std::memset(dstRow, 0, dstRowSize);
+            } else {
+                std::memset(dstRow, 0, leftSize);
+                std::memcpy(dstRow + leftSize, srcRow, srcRowSize);
+                std::memset(dstRow + leftSize + srcRowSize, 0, rightSize);
+                srcRow += srcRowSize;
+            }
+        }
     }
-}
-
-static bool
-copyAndSwap(const TextureRect& srcRect,
-            const TextureRect& dstRect,
-            std::size_t dstBytesCount,
-            ImageBitDepthEnum bitdepth,
-            unsigned char* srcBuf,
-            unsigned char** dstBuf)
-{
-    // Ensure it has the correct size, resize it if needed
-    if ( (srcRect.x1 == dstRect.x1) &&
-         ( srcRect.y1 == dstRect.y1) &&
-         ( srcRect.x2 == dstRect.x2) &&
-         ( srcRect.y2 == dstRect.y2) ) {
-        *dstBuf = srcBuf;
-
-        return false;
+    if (dstSize < dstBytesCount) {
+        std::memset(dstBuf + dstSize, 0, dstBytesCount - dstSize);
     }
 
-    // Use calloc so that newly allocated areas are already black and transparent
-    unsigned char* tmpBuf = (unsigned char*)calloc(dstBytesCount, 1);
-
-    if (!tmpBuf) {
-        *dstBuf = 0;
-
-        return true;
-    }
-
-    std::size_t pixelDepth = getSizeOfForBitDepth(bitdepth);
-    unsigned char* dstPixels = getTexPixel(srcRect.x1, srcRect.y1, dstRect, pixelDepth, tmpBuf);
-    assert(dstPixels);
-    const unsigned char* srcPixels = getTexPixel(srcRect.x1, srcRect.y1, srcRect, pixelDepth, srcBuf);
-    assert(srcPixels);
-
-    std::size_t srcRowSize = srcRect.width() * 4 * pixelDepth;
-    std::size_t dstRowSize = dstRect.width() * 4 * pixelDepth;
-
-    for (int y = srcRect.y1; y < srcRect.y2;
-         ++y, srcPixels += srcRowSize, dstPixels += dstRowSize) {
-        std::memcpy(dstPixels, srcPixels, srcRowSize);
-    }
-    *dstBuf = tmpBuf;
-
-    return true;
+    return dstBuf;
 }
 
 ViewerInstance::ViewerRenderRetCode
@@ -1236,6 +1220,57 @@ autoContrastGainOffset(const MinMaxVal& range)
     return ret;
 }
 
+// A texture buffer could not be allocated: tell the user, as when the texture cache can't allocate one, and fail
+// the render
+static ViewerInstance::ViewerRenderRetCode
+textureAllocationFailed(std::size_t bytesCount)
+{
+    const QString s = ViewerInstance::tr("Failed to allocate a texture of %1.").arg( printAsRAM(bytesCount) );
+
+    Dialogs::errorDialog( ViewerInstance::tr("Out of memory").toStdString(), s.toStdString() );
+
+    return ViewerInstance::eViewerRenderRetCodeFail;
+}
+
+bool
+canReuseLastPaintTexture(const UpdateViewerParams& last,
+                         const UpdateViewerParams& params,
+                         const TextureRect& rect)
+{
+    assert(last.tiles.size() == 1);
+
+    // the same image (outside the stroke, the texture is not redrawn), in a texture of the same depth that is at least
+    // as big. The viewer settings (gain, gamma, LUT, channels) can't change during a stroke: lastRenderParams is reset
+    // at the end of each one (RotoContext::clearViewersLastRenderedStrokes(), clearLastRenderedImage()).
+    return params.time == last.time &&
+           params.view == last.view &&
+           params.mipmapLevel == last.mipmapLevel &&
+           params.depth == last.depth &&
+           rect.contains(last.tiles.front().rect);
+}
+
+bool
+allocatePaintTexture(const UpdateViewerParams* last,
+                     UpdateViewerParams* params,
+                     UpdateViewerParams::CachedTile* tile)
+{
+    assert(params && tile);
+    // (the tiles of the params of a render that failed are cleared)
+    const bool reuse = last && (last->tiles.size() == 1) && last->tiles.front().ramBuffer &&
+                       canReuseLastPaintTexture(*last, *params, tile->rect);
+
+    params->mustFreeRamBuffer = true;
+    if (reuse) {
+        const UpdateViewerParams::CachedTile& lastTile = last->tiles.front();
+        tile->ramBuffer = copyLastPaintTexture(lastTile.rect, lastTile.ramBuffer, tile->rect, tile->bytesCount, params->depth);
+    } else {
+        // calloc: the texture parts that the image does not cover stay transparent black (#2143)
+        tile->ramBuffer = (unsigned char*)calloc(tile->bytesCount, 1);
+    }
+
+    return reuse;
+}
+
 ViewerInstance::ViewerRenderRetCode
 ViewerInstance::renderViewer_internal(ViewIdx view,
                                       bool singleThreaded,
@@ -1575,6 +1610,9 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
             tile.ramBuffer =  (unsigned char*)malloc(tile.bytesCount);
             updateParams->tiles.clear();
             updateParams->tiles.push_back(tile);
+            if (!tile.ramBuffer) {
+                return textureAllocationFailed(tile.bytesCount);
+            }
         }
 
         // Allocate the texture on the CPU to apply the render viewer process
@@ -1596,65 +1634,44 @@ ViewerInstance::renderViewer_internal(ViewIdx view,
             }
             // If we are actively painting, re-use the last texture instead of re-drawing everything
             else if (rotoPaintNode) {
-                /*
-                   Check if we have a last valid texture and re-use the old texture only if the new texture is at least as big
-                   as the old texture.
-                 */
-                QMutexLocker k(&_imp->lastRenderParamsMutex);
-                assert(!_imp->lastRenderParams[updateParams->textureIndex] || _imp->lastRenderParams[updateParams->textureIndex]->tiles.size() == 1);
-
-
-                bool canUseOldTex = _imp->lastRenderParams[updateParams->textureIndex] &&
-                                    updateParams->mipmapLevel == _imp->lastRenderParams[updateParams->textureIndex]->mipmapLevel &&
-                                    tile.rect.contains(_imp->lastRenderParams[updateParams->textureIndex]->tiles.front().rect);
-
-                if (!canUseOldTex) {
-                    //The old texture did not exist or was not usable, just make a new buffer
-                    updateParams->mustFreeRamBuffer = true;
-                    tile.ramBuffer =  (unsigned char*)malloc(tile.bytesCount);
-                    unCachedTiles.push_back(tile);
-                } else {
+                // The params of the last render, under the lock (the main thread resets them at the end of a stroke,
+                // clearLastRenderedImage()), but the texture is copied after: it may be large (#2209).
+                UpdateViewerParamsPtr last;
+                {
+                    QMutexLocker k(&_imp->lastRenderParamsMutex);
+                    last = _imp->lastRenderParams[updateParams->textureIndex];
+                }
+                // its own buffer, which it frees: the main thread may still be uploading the buffer of the last render
+                // to the GPU while this render draws into its own (it drew into the same buffer, a torn frame, #2209)
+                const bool reused = allocatePaintTexture(last.get(), updateParams.get(), &tile);
+                if (!tile.ramBuffer) {
+                    return textureAllocationFailed(tile.bytesCount);
+                }
+                if (reused) {
                     //Overwrite the RoI to only the last portion rendered
                     RectD lastPaintBbox = getApp()->getLastPaintStrokeBbox();
 
                     lastPaintBboxPixel = lastPaintBbox.toPixelEnclosing(updateParams->mipmapLevel, par);
-
-
-                    //The last buffer must be valid
-                    const UpdateViewerParams::CachedTile& lastTile = _imp->lastRenderParams[updateParams->textureIndex]->tiles.front();
-                    assert(lastTile.ramBuffer);
-                    tile.ramBuffer =  0;
-
-                    //If the old buffer size is the same as the requested texture size, this function does nothing
-                    //otherwise it allocates a new buffer and copies the content of the old one.
-                    bool mustFreeSource = copyAndSwap(lastTile.rect, tile.rect, tile.bytesCount, updateParams->depth, lastTile.ramBuffer, &tile.ramBuffer);
-
-                    if (mustFreeSource) {
-                        //A new buffer was allocated and copied the previous content, free the old texture
-                        _imp->lastRenderParams[updateParams->textureIndex]->mustFreeRamBuffer = true;
-                    } else {
-                        //The buffer did not change its size, make sure to keep it
-                        _imp->lastRenderParams[updateParams->textureIndex]->mustFreeRamBuffer = false;
-                    }
-
-                    //This will delete the previous buffer if mustFreeRamBuffer was set to true
-                    _imp->lastRenderParams[updateParams->textureIndex].reset();
-
-                    //Allocation may have failed
-                    if (!tile.ramBuffer) {
-                        return eViewerRenderRetCodeFail;
-                    }
-
-                    unCachedTiles.push_back(tile);
                 }
-                _imp->lastRenderParams[updateParams->textureIndex] = updateParams;
+                unCachedTiles.push_back(tile);
+                {
+                    QMutexLocker k(&_imp->lastRenderParamsMutex);
+                    // unless the stroke ended meanwhile (clearLastRenderedImage())
+                    if (_imp->lastRenderParams[updateParams->textureIndex] == last) {
+                        _imp->lastRenderParams[updateParams->textureIndex] = updateParams;
+                    }
+                }
             }
             // Make a new buffer that will be freed when the params get destroyed
             else {
                 assert(updateParams->tiles.size() == 1);
 
                 updateParams->mustFreeRamBuffer = true;
-                tile.ramBuffer =  (unsigned char*)malloc(tile.bytesCount);
+                // calloc: the texture parts that the image does not cover stay transparent black (#2143)
+                tile.ramBuffer = (unsigned char*)calloc(tile.bytesCount, 1);
+                if (!tile.ramBuffer) {
+                    return textureAllocationFailed(tile.bytesCount);
+                }
                 unCachedTiles.push_back(tile);
             }
         } else { // useTextureCache
@@ -2506,6 +2523,35 @@ scaleToTexture8bitsForDepth(const RectI& roi,
     }
 }
 
+// In texture-cache mode (!args.renderOnlyRoI), each tile has its own buffer of tile.rectRounded.height() rows of
+// args.tileRowElements 4-byte elements (U32 pixels for 8-bit textures, float components for 32-bit ones). The buffer
+// comes uninitialized from the viewer cache, and all of it is uploaded to the texture. roi, the rendered image clipped
+// to the area to draw, may cover only part of the tile, or none of it: when a node's region of definition is larger
+// than the image it renders, or at the edge of the region of definition (#2143, #2073). The part it doesn't cover is
+// cleared to transparent black, so that it does not show what the buffer held before.
+// roi is clipped to the image bounds here too, so that the converters never read outside the image.
+// Returns tile, clipped to the part to convert (null if roi covers no part of it).
+static UpdateViewerParams::CachedTile
+clearTileOutsideRoI(const RectI& roi,
+                    const RenderViewerArgs & args,
+                    const UpdateViewerParams::CachedTile& tile,
+                    void* tileBuffer)
+{
+    static_assert(sizeof(U32) == 4 && sizeof(float) == 4, "the tile buffer elements are 4 bytes");
+    assert(!args.renderOnlyRoI);
+    const RectI covered = roi.intersect( args.inputImage->getBounds() ).intersect(tile.rect);
+    if (covered != tile.rectRounded) {
+        const std::size_t size = static_cast<std::size_t>( tile.rectRounded.height() ) * args.tileRowElements * 4;
+        // bytesCount is 0 when the tile is not from the viewer cache (in the tests)
+        assert(tile.bytesCount == 0 || tile.bytesCount == size);
+        std::memset(tileBuffer, 0, size);
+    }
+    UpdateViewerParams::CachedTile coveredTile = tile;
+    coveredTile.rect.set(covered);
+
+    return coveredTile;
+}
+
 void
 scaleToTexture8bits(const RectI& roi,
                     const RenderViewerArgs & args,
@@ -2514,15 +2560,20 @@ scaleToTexture8bits(const RectI& roi,
                     U32* output)
 {
     assert(output);
+    // in renderOnlyRoI mode, the buffer is the whole texture, and the caller initialized the part outside roi
+    const UpdateViewerParams::CachedTile coveredTile = args.renderOnlyRoI ? tile : clearTileOutsideRoI(roi, args, tile, output);
+    if ( coveredTile.rect.isNull() ) {
+        return;
+    }
     switch ( args.inputImage->getBitDepth() ) {
     case eImageBitDepthFloat:
-        scaleToTexture8bitsForDepth<float, 1>(roi, args, viewer, tile, output);
+        scaleToTexture8bitsForDepth<float, 1>(roi, args, viewer, coveredTile, output);
         break;
     case eImageBitDepthByte:
-        scaleToTexture8bitsForDepth<unsigned char, 255>(roi, args, viewer, tile, output);
+        scaleToTexture8bitsForDepth<unsigned char, 255>(roi, args, viewer, coveredTile, output);
         break;
     case eImageBitDepthShort:
-        scaleToTexture8bitsForDepth<unsigned short, 65535>(roi, args, viewer, tile, output);
+        scaleToTexture8bitsForDepth<unsigned short, 65535>(roi, args, viewer, coveredTile, output);
         break;
     case eImageBitDepthHalf:
         assert(false);
@@ -2864,16 +2915,21 @@ scaleToTexture32bits(const RectI& roi,
                      float *output)
 {
     assert(output);
+    // in renderOnlyRoI mode, the buffer is the whole texture, and the caller initialized the part outside roi
+    const UpdateViewerParams::CachedTile coveredTile = args.renderOnlyRoI ? tile : clearTileOutsideRoI(roi, args, tile, output);
+    if ( coveredTile.rect.isNull() ) {
+        return;
+    }
 
     switch ( args.inputImage->getBitDepth() ) {
     case eImageBitDepthFloat:
-        scaleToTexture32bitsForPremult<float, 1>(roi, args, tile, output);
+        scaleToTexture32bitsForPremult<float, 1>(roi, args, coveredTile, output);
         break;
     case eImageBitDepthByte:
-        scaleToTexture32bitsForPremult<unsigned char, 255>(roi, args, tile, output);
+        scaleToTexture32bitsForPremult<unsigned char, 255>(roi, args, coveredTile, output);
         break;
     case eImageBitDepthShort:
-        scaleToTexture32bitsForPremult<unsigned short, 65535>(roi, args, tile, output);
+        scaleToTexture32bitsForPremult<unsigned short, 65535>(roi, args, coveredTile, output);
         break;
     case eImageBitDepthHalf:
         assert(false);

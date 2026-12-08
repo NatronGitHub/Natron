@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -106,9 +106,6 @@ class AppTLS
 
     typedef std::shared_ptr<GlobalTLSObject> GlobalTLSObjectPtr;
 
-    //<spawned thread, spawner thread>
-    typedef std::map<uintptr_t, const QThread*> ThreadSpawnMap;
-
 public:
 
     AppTLS();
@@ -127,51 +124,34 @@ public:
     void copyTLS(QThread* fromThread, QThread* toThread);
 
     /**
-     * @brief This function registers fromThread as a thread who spawned toThread.
-     * The first time attempting to call getOrCreateTLSData() for toThread, it will
-     * call copyTLS() first before returning the TLS value.
-     * This is to ensure that threads that "may" need TLS do not always copy the TLS
-     * if it is not needed.
-     * Note that when calling softCopy,  fromThread may not already have
-     * the TLS that may be required for the copy to happen, in which case a new value will
-     * be constructed.
-     **/
-    void softCopy(QThread* fromThread, QThread* toThread);
-
-    /**
-     * @brief Same as copyTLS() except that if a spawner thread was register for curThread beforehand
-     * with softCopy() then the TLS will be copied from the spawner thread.
-     * This function also returns the TLS for the given holder for convenience.
-     **/
-    template <typename T>
-    std::shared_ptr<T> copyTLSFromSpawnerThread(const TLSHolderBase* holder,
-                                                  const QThread* curThread);
-
-
-    /**
      * @brief Should be called by any thread using TLS when done to cleanup its TLS
      **/
     void cleanupTLSForThread();
 
 private:
 
-    template <typename T>
-    std::shared_ptr<T> copyTLSFromSpawnerThreadInternal(const std::vector<TLSHolderBaseConstPtr>& holders,
-                                                          const TLSHolderBase* holder,
-                                                          const QThread* curThread,
-                                                          const QThread* spawnerThread);
-
-
     //This is the "TLS" object: it stores a set of all TLSHolder's who used the TLS to clean it up afterwards
     mutable std::shared_mutex _objectMutex;
     GlobalTLSObjectPtr _object;
-
-    //if a thread is a spawned thread, then copy the tls from the spawner thread instead
-    //of creating a new object and no longer mark it as spawned
-    mutable std::shared_mutex _spawnsMutex;
-    ThreadSpawnMap _spawns;
 };
 
+/**
+ * @brief The thread-local storage of a thread that does work for another one, e.g. a tile of a render with host frame
+ * threading: a copy of the storage of the other thread while this object lives, cleaned up when it is destroyed. On
+ * the other thread itself, nothing: its storage is in use, e.g. by the render that the tile belongs to (#2235).
+ **/
+class CopiedTLS_RAII
+{
+public:
+    explicit CopiedTLS_RAII(QThread* fromThread);
+    ~CopiedTLS_RAII();
+
+    CopiedTLS_RAII(const CopiedTLS_RAII&) = delete;
+    CopiedTLS_RAII& operator=(const CopiedTLS_RAII&) = delete;
+
+private:
+    const bool _otherThread; // fromThread is not the current thread
+};
 
 /**
  * @brief Use this class if you need to hold TLS data on an object.
@@ -208,7 +188,6 @@ private:
     virtual bool canCleanupPerThreadData(const QThread* curThread) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual CleanupResult cleanupPerThreadData(const QThread* curThread) const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual void copyTLS(const QThread* fromThread, const QThread* toThread) const OVERRIDE FINAL;
-    std::shared_ptr<T> copyAndReturnNewTLS(const QThread* fromThread, const QThread* toThread) const WARN_UNUSED_RETURN;
 
     //Store a cache on the object to be faster than using the getOrCreate... function from AppTLS
     mutable std::shared_mutex perThreadDataMutex;

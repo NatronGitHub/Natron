@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +25,8 @@
 // - <action>.sym.<kOfxPropKeySym>.modifiers.<kNatronOfxInteractPropKeyModifiers> for the key actions,
 //   and <action>.modifiers.<kNatronOfxInteractPropKeyModifiers> for the pen actions (-1 if the host
 //   doesn't set the property).
+// Its Double parameter "interact" has a parameter interact that records the same, with the prefix
+// "OverlayInput.param." (#1283), and the draw action as <action>.modifiers.<...> too ("param.draw").
 
 #include <cstring>
 #include <string>
@@ -34,6 +36,7 @@
 #include <ofxInteract.h>
 #include <ofxKeySyms.h>
 #include <ofxNatron.h>
+#include <ofxParam.h>
 #include <ofxProperty.h>
 
 #include "NatronTestPluginRegistry.h"
@@ -42,6 +45,7 @@ namespace {
 OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
+const OfxParameterSuiteV1* gParamSuite = 0;
 
 const std::string kPrefix("OverlayInput.");
 
@@ -58,7 +62,7 @@ keyModifiers(OfxPropertySetHandle inArgs)
 }
 
 void
-recordPen(const char* name,
+recordPen(const std::string& name,
           OfxPropertySetHandle inArgs)
 {
     int viewportPos[2] = { 0, 0 };
@@ -74,7 +78,7 @@ recordPen(const char* name,
 }
 
 void
-recordKey(const char* name,
+recordKey(const std::string& name,
           OfxPropertySetHandle inArgs)
 {
     const char* keyString = 0;
@@ -90,31 +94,51 @@ recordKey(const char* name,
     natronTestIncrementCounter(kPrefix + name + ".string." + keyString);
 }
 
+// the actions of the overlay (prefix "") and of the parameter interact (prefix "param.")
 OfxStatus
-overlayMain(const char* action,
-            const void* /*handle*/,
-            OfxPropertySetHandle inArgs,
-            OfxPropertySetHandle /*outArgs*/)
+recordInteractAction(const std::string& prefix,
+                     const char* action,
+                     OfxPropertySetHandle inArgs)
 {
     if ( (std::strcmp(action, kOfxActionDescribe) == 0) || (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
          (std::strcmp(action, kOfxActionDestroyInstance) == 0) ) {
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxInteractActionPenDown) == 0) {
-        recordPen("penDown", inArgs);
+        recordPen(prefix + "penDown", inArgs);
     } else if (std::strcmp(action, kOfxInteractActionPenMotion) == 0) {
-        recordPen("penMotion", inArgs);
+        recordPen(prefix + "penMotion", inArgs);
     } else if (std::strcmp(action, kOfxInteractActionPenUp) == 0) {
-        recordPen("penUp", inArgs);
+        recordPen(prefix + "penUp", inArgs);
     } else if (std::strcmp(action, kOfxInteractActionKeyDown) == 0) {
-        recordKey("keyDown", inArgs);
+        recordKey(prefix + "keyDown", inArgs);
     } else if (std::strcmp(action, kOfxInteractActionKeyUp) == 0) {
-        recordKey("keyUp", inArgs);
+        recordKey(prefix + "keyUp", inArgs);
     } else if (std::strcmp(action, kOfxInteractActionKeyRepeat) == 0) {
-        recordKey("keyRepeat", inArgs);
+        recordKey(prefix + "keyRepeat", inArgs);
+    } else if ( !prefix.empty() && (std::strcmp(action, kOfxInteractActionDraw) == 0) ) {
+        natronTestIncrementCounter( kPrefix + prefix + "draw.modifiers." + std::to_string( keyModifiers(inArgs) ) );
     }
 
     return kOfxStatReplyDefault;
+}
+
+OfxStatus
+overlayMain(const char* action,
+            const void* /*handle*/,
+            OfxPropertySetHandle inArgs,
+            OfxPropertySetHandle /*outArgs*/)
+{
+    return recordInteractAction(std::string(), action, inArgs);
+}
+
+OfxStatus
+paramInteractMain(const char* action,
+                  const void* /*handle*/,
+                  OfxPropertySetHandle inArgs,
+                  OfxPropertySetHandle /*outArgs*/)
+{
+    return recordInteractAction("param.", action, inArgs);
 }
 
 OfxStatus
@@ -131,8 +155,9 @@ overlayInputPluginMain(const char* action,
         }
         gPropSuite = (const OfxPropertySuiteV1*)gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
+        gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
 
-        return (gPropSuite && gEffectSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
         OfxPropertySetHandle props;
@@ -159,6 +184,13 @@ overlayInputPluginMain(const char* action,
             }
             gPropSuite->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
         }
+        OfxParamSetHandle paramSet = 0;
+        OfxPropertySetHandle paramProps = 0;
+        if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+             (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "interact", &paramProps) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetPointer(paramProps, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
 
         return kOfxStatOK;
     }

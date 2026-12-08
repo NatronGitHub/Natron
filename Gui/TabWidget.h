@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -318,7 +318,7 @@ public Q_SLOTS:
     void floatPane(QPoint* position = NULL);
 
     /**
-     * @brief If the direct parent of this widget is a floating window then close it.
+     * @brief If this pane is in a floating window and none of the panes of that window has a tab left, close it.
      **/
     void tryCloseFloatingPane();
 
@@ -359,6 +359,11 @@ private:
 private:
 
     TabWidget* splitInternal(bool autoSave, Qt::Orientation orientation);
+
+    /**
+     * @brief If this pane is maximized (Space), shows the panes that its maximize hid: before it floats or closes.
+     **/
+    void restoreIfMaximized();
 
     /**
      * @brief Deletes container and move the other split (the one that is not this) to the parent of container.

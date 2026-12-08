@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -56,7 +56,7 @@ NATRON_NAMESPACE_ENTER
  *
  * A render can also run on the main thread (QFuture::waitForFinished() runs a queued task on the
  * waiting thread). On Windows, its stack reserve is set at link time to NATRON_MAIN_THREAD_STACK_SIZE
- * (8 MB, see CMakeLists.txt and global.pri); it is committed as it is used (#1440).
+ * (8 MB, see CMakeLists.txt); it is committed as it is used (#1440).
  **/
 #ifdef __NATRON_WIN32__
 #define NATRON_RENDER_THREAD_STACK_SIZE (4 * 1024 * 1024)

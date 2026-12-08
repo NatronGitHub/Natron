@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -53,7 +53,7 @@
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -72,13 +72,7 @@ bool
 canRunTest(const char* pluginID,
            bool needsOpenGL)
 {
-    if ( !NatronTestPlugin::isAvailable(pluginID) ) {
-        NatronTestPlugin::reportMissing(pluginID);
-
-        return false;
-    }
-
-    return !needsOpenGL || NatronTest::requireOpenGLRendering();
+    return NatronTestPlugin::requireTestPlugins({ pluginID }) && ( !needsOpenGL || NatronTest::requireOpenGLRendering() );
 }
 
 using NatronTest::createNode;

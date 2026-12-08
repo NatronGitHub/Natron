@@ -19,11 +19,11 @@ The central call is::
     RenderRoIRetCode EffectInstance::renderRoI(const RenderRoIArgs& args,
                                                std::map<ImagePlaneDesc, ImagePtr>* outputPlanes)
 
-``RenderRoIArgs`` says *what* to produce: the time, the view, the render scale
-(mip-map level — a power-of-two downscale used for proxy and for zoomed-out
-viewing), the region of interest (a ``RectI``), and the desired planes
-(components) and bit depth. ``renderRoI`` finds the region of definition,
-handles identity and cached results, recursively renders the inputs it needs,
+``RenderRoIArgs`` says *what* to produce: the time, the view, the :term:`render scale`
+(mip-map level — a power-of-two downscale used for :term:`proxy` and for zoomed-out
+viewing), the :term:`region of interest` (a ``RectI``), and the desired :term:`planes <plane>`
+(components) and bit depth. ``renderRoI`` finds the :term:`region of definition`,
+handles :term:`identity` and cached results, recursively renders the inputs it needs,
 and then calls the effect's render action on what is left. The
 :ref:`worked example <maint-renderroi-example>` below follows one call step by
 step.
@@ -31,7 +31,7 @@ step.
 The *actions* an effect implements mirror the OpenFX action set:
 ``getRegionOfDefinition``, ``getRegionsOfInterest``, ``getFramesNeeded``,
 ``isIdentity``, ``getPreferredMetadata`` (components, bit depth,
-premultiplication state, pixel aspect, frame rate),
+:term:`premultiplication` state, pixel aspect, frame rate),
 ``beginSequenceRender``/``endSequenceRender``, and ``render``. The engine
 calls them through ``…_public`` wrappers (``getRegionOfDefinition_public``,
 ``isIdentity_public``, ``render_public``, …), which add caching of the results
@@ -90,6 +90,8 @@ setter shows up in the log rather than as a crash.
    render instead of the captured hash/args, and (b) forgetting to install or
    restore the ``ParallelRenderArgsSetter`` on a new code path. When adding a
    render entry point, mirror an existing one exactly.
+
+.. _maint-scheduler-threads:
 
 Scheduler threads and playback
 ------------------------------
@@ -169,50 +171,131 @@ render code polls it and unwinds cleanly. When you write a long-running loop in
 render code, check the abort flag periodically — a render that ignores aborts
 makes the whole UI feel stuck.
 
+.. _maint-deep-graphs:
+
 Deep graphs and the stack
 -------------------------
 
-``renderRoI``, ``getRegionOfDefinition_public``, the request pass
-(``getInputsRoIsFunctor``) and ``getFrameRange_public`` (#1846) recurse
-upstream, once per node, using a few KB of
-stack per node. The threads that render have stacks of
-``getRenderThreadStackSize()`` bytes (``ThreadPool.h``), enough for chains of a
-few thousand nodes. A ``GraphDepthGuard`` (``GraphDepthGuard.h``) at the start
-of each of these recursive calls stops the traversal when less than a safety
-margin is left on the stack of the thread: the call returns a failure, every
-guarded call of the thread then fails until the outermost one returns, and the
-outermost guard sets the "Node graph too deep" persistent message on its node,
-instead of crashing (#1440). Nothing computed while a guard has tripped is
-cached: the ``ActionsCache`` setters and ``renderRoI`` check
-``GraphDepthGuard::hasFailed()``. A new recursive traversal that walks upstream
-must either be iterative (like ``isFrameVaryingOrAnimated_Recursive``) or create
-a guard, and code that would treat a failure as an empty result (an empty RoD,
-for example) must check ``GraphDepthGuard::hasFailed()``. This also applies to
-the traversals that walk downstream. Iterative traversals (#1611): the
-upstream walk of ``ParallelRenderArgsSetter``, which runs before the guards,
-and the users of ``visitNodesDepthFirst`` (``Node.cpp``): the hash propagation,
-the downstream walk of ``Node::shouldCacheOutput`` (in ``renderRoI``, not
-guarded), the clearing of messages upstream of the viewer and the refresh of
-the previews. They keep the order of the recursions they replaced, which the
-hashes depend on (see :ref:`maint-cache`). Also iterative (#1628), in the
-order of the recursions they replaced: the refresh of the input-related data on
-connection and project load (the marking downstream, a ``visitNodesDepthFirst``
-user, the walk downstream of
-``Node::refreshInputRelatedDataRecursiveInternal`` and the walk upstream of
-``Node::refreshInputRelatedDataInternal``; the walk downstream also visits the
-nodes that the walk upstream refreshed, so that their other outputs are
-refreshed too, #1951), the split of the nodes into trees
-on project load (``Project::extractTreesFromNodes``), and the RotoPaint stroke walks
-(``Node::getNodesOnPathsUpstreamTo``), which visit each node once instead of
-once per path, which was exponential on chains of diamonds. Also iterative
-(#1950), in the same order: the walks downstream to the Viewers and the output
-nodes (``Node::hasViewersConnected`` and ``Node::hasOutputNodesConnected``,
-``visitNodesDepthFirst`` users run on every connection), and the Gui copy of
-the split into trees, used by the node graph's Extract command
-(``addTreeInputs`` in ``Gui/NodeGraphUndoRedo.cpp``). Still recursive:
-``EffectInstance::refreshMetadata_recursive``, downstream, whose
-``ClipPreferencesRunning_RAII`` guards stay set on the whole path while the
-outputs are refreshed.
+The threads that render have stacks of ``getRenderThreadStackSize()`` bytes
+(``ThreadPool.h``). A traversal that recurses once per node uses a few KB of
+stack per node, which is enough for chains of a few thousand nodes; a deeper
+graph must fail cleanly instead of crashing. The rule, for
+every new traversal that walks the graph, upstream or downstream, and for the
+old ones as they are fixed:
+
+- It is **iterative** (an explicit stack, or ``visitNodesDepthFirst`` in
+  ``Node.cpp``), and visits the nodes in the order of the recursion it replaces
+  when the order matters (the hashes depend on it, see :ref:`maint-cache`).
+- Or it is **guarded**: a ``GraphDepthGuard`` (``GraphDepthGuard.h``) at the
+  start of each recursive call stops the traversal when less than a safety
+  margin is left on the stack of the thread. The call returns a failure, every
+  guarded call of the thread then fails until the outermost one returns, and
+  the outermost guard sets the "Node graph too deep" persistent message on its
+  node.
+- Code that would take a failure for an empty result (an empty RoD, for
+  example) checks ``GraphDepthGuard::hasFailed()``. Nothing computed while a
+  guard has tripped is cached: the ``ActionsCache`` setters and ``renderRoI``
+  check it.
+
+The table lists the graph traversals, with what bounds their depth. "Iterative" means
+``visitNodesDepthFirst`` or an explicit stack.
+
+.. list-table:: The graph traversals and how each one stays within the stack
+   :header-rows: 1
+   :widths: 46 14 40
+
+   * - Traversal
+     - Direction
+     - Iterative or guarded
+   * - ``EffectInstance::renderRoI``, and the renders that the render action needs (``renderHandler``)
+     - upstream
+     - guarded (``eGraphTraversalRender``)
+   * - ``getRegionOfDefinition_public``
+     - upstream
+     - guarded (``eGraphTraversalRegionOfDefinition``)
+   * - the :term:`request pass` (``getInputsRoIsFunctor``, from ``computeRequestPass``)
+     - upstream
+     - guarded (``eGraphTraversalRequest``)
+   * - ``getFrameRange_public``
+     - upstream
+     - guarded (``eGraphTraversalFrameRange``)
+   * - ``isFrameVaryingOrAnimated_Recursive``
+     - upstream
+     - iterative, each node once
+   * - the nodes of a render tree (``getAllUpstreamNodesWithDependencies``, in ``ParallelRenderArgsSetter``, before any guard)
+     - upstream
+     - iterative
+   * - the hash propagation (``Node::computeHashDownstream``)
+     - downstream
+     - iterative
+   * - whether to cache a node's output (``Node::shouldCacheOutput``, in ``renderRoI``)
+     - downstream
+     - iterative, not guarded
+   * - the clearing of persistent messages (``Node::clearPersistentMessageUpstream``)
+     - upstream
+     - iterative
+   * - the refresh of the previews (``Node::refreshPreviewsRecursivelyDownstream``)
+     - downstream
+     - iterative
+   * - the input-related data on connection and project load:
+
+       | ``Node::markInputRelatedDataDirtyRecursive``
+       | ``Node::refreshInputRelatedDataRecursiveInternal``
+       | ``Node::refreshInputRelatedDataInternal``
+     - downstream, then upstream
+     - iterative (note 1)
+   * - the split of the nodes into trees on project load (``Project::extractTreesFromNodes``)
+     - upstream
+     - iterative
+   * - the RotoPaint stroke walks (``Node::getNodesOnPathsUpstreamTo``)
+     - upstream
+     - iterative, each node once (once per path was exponential on chains of diamonds)
+   * - the Viewers and output nodes downstream, on every connection:
+
+       | ``Node::getConnectedViewers``
+       | ``Node::getConnectedOutputNodes``
+     - downstream
+     - iterative
+   * - the Gui copy of the split into trees, for the node graph's Extract command (``extractTreesFromNodes``, ``addTreeInputs``, ``Gui/NodeGraphUndoRedo.cpp``)
+     - upstream
+     - iterative
+   * - the metadata refresh after a metadata-changing edit (``EffectInstance::refreshMetadata_recursive``)
+     - downstream
+     - iterative (note 2)
+   * - the cycle check of a connection (``Node::isUpstreamOf``, main thread)
+     - upstream and downstream, in turn
+     - iterative, each node once; it stops at the first walk that ends, so that appending to a chain visits no node
+   * - the effects told that their inputs are connected, after a project load or the creation of a node tree (``AppInstance::notifyInputsRestored``)
+     - upstream
+     - iterative, each node once, with the render args set up once per tree
+   * - the nodes upstream that need OpenGL (in ``ParallelRenderArgsSetter::setUpTree``, only when the frame has an OpenGL context)
+     - upstream
+     - iterative, each node once
+   * - the nearest node that is not an :term:`identity` (``EffectInstance::getNearestNonIdentity``)
+     - upstream
+     - iterative (a loop along the identity inputs)
+   * - the nearest enabled node (``EffectInstance::getNearestNonDisabled``)
+     - upstream
+     - iterative (a loop along the followed inputs)
+   * - the dope sheet's walks (``Gui/DopeSheet.cpp``, main thread):
+
+       | ``DopeSheet::getNearestTimeNodeFromOutputs``
+       | ``DopeSheet::getNearestReader``
+       | ``DopeSheetPrivate::getInputsConnected``
+     - downstream, upstream
+     - iterative, each node once
+   * - making room around a new node (``NodeGui::moveBelowPositionRecursively``, ``moveAbovePositionRecursively``, main thread)
+     - downstream, upstream
+     - iterative, only through the nodes that overlap the moved one
+
+Notes:
+
+1. The walk downstream also visits the nodes that the walk upstream refreshed,
+   so that their other outputs are refreshed too.
+2. Its explicit stack keeps the ``ClipPreferencesRunning_RAII`` guard of each
+   node on the path set while its outputs are refreshed, as the recursion did.
+   It follows the outputs of the input-related data walks, so that the Group,
+   Input and Output nodes of nested Groups are refreshed too.
 
 The cache
 ---------
@@ -221,18 +304,168 @@ Rendered images are kept in the caches owned by ``AppManager`` (node images,
 ``DiskCache`` node images and Viewer textures), under a hash that changes
 whenever a parameter or an input changes. See :ref:`maint-cache`.
 
+.. _maint-gpu-contexts:
+
 GPU rendering contexts
 ----------------------
 
-Some rendering (and all viewer display) uses OpenGL. Off-screen GPU rendering
-needs a GL context on a worker thread, per platform: ``OSGLContext`` with
-backends ``OSGLContext_mac`` / ``_win`` / ``_x11`` / ``_wayland`` (the Linux
-backends use the internal ``OSGLContext_glx_data`` / ``OSGLContext_egl_data``
-helpers, and ``OSGLContext_xdg.h`` for XDG desktop integration).
-``GPUContextPool`` pools these contexts so
-threads can borrow one. GL entry points are loaded with **glad**
-(``Global/GLIncludes.h``). The viewer widgets themselves are ``QOpenGLWidget``
-subclasses (see :ref:`maint-gui`).
+Some rendering (and all viewer display) uses OpenGL. The off-screen contexts of
+the renders are openfx HostSupport's (``openfx::HostSupportOpenGL``,
+``ofxhOpenGLContext.h``),
+with its backends: EGL devices, EGL surfaceless, then GLX on Linux and BSD
+(no window system needed, so Wayland and headless NatronRenderer work
+alike), CGL on macOS, WGL on Windows. ``Engine/GPUContextPool.h`` holds
+Natron's side.
+
+**Renderers and devices.** ``GPUContextPool::probe()`` lists the renderers
+once, at startup, before the OFX plug-in scan. Software renderers (llvmpipe,
+the Apple Software Renderer) are refused unless
+``NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1``. Without a
+renderer, the GPU preferences are hidden and no context is ever asked for.
+Each device enabled in Preferences > GPU Rendering (several may be, stored as
+``backend:id:renderer`` in ``openGLDevices``) has its own HostSupport
+``ContextPool`` of at most "No. of OpenGL Contexts" contexts.
+
+**The frame lease.** A frame render takes one context, on one device, for its
+whole tree (``OpenGLFrameLease``). ``ParallelRenderArgsSetter`` takes it when it
+sets up the render args of the tree, before any render lock, and only if a node
+of the tree will render with OpenGL: a plug-in that needs it, or one that can
+use it, visited once in the tree and without "Force caching" (what is only known
+later, the render window and the render time, is assumed to allow it). So the
+frames that render on the CPU are never capped by the number of contexts.
+``GPUContextPool::acquire`` tries the devices in round-robin order, starting
+from the next one, and takes a free context from the first device that has
+one. A lease that may wait and finds none waits on the first device it tried,
+until a context of that device is released or the render is aborted.
+
+.. list-table:: Who gets a GPU context
+   :header-rows: 1
+   :widths: 46 30 24
+
+   * - Render
+     - Context
+     - Waits for one?
+   * - The render of a frame by a render thread (``isFrameRender``: the
+       writers' ``DefaultRenderFrameRunnable`` and
+       ``DefaultScheduler::processFrame``, the Viewer's
+       ``ViewerParallelRenderArgsSetter``), whose tree may render with OpenGL
+     - one context for the whole frame
+     - yes, without the GIL (``AbortableRenderInfo`` wakes it on abort)
+   * - The render args of actions, previews and analysis, and any render on
+       the main thread
+     - a free context, or none (the CPU)
+     - never
+   * - A frame render nested on the same thread, in a frame that has a
+       context
+     - the outer frame's context
+     - never
+   * - A frame render nested in a frame that took none (the outer frame may
+       hold render locks)
+     - a free context, or none
+     - never
+   * - A tree in which no node will render with OpenGL, or OpenGL rendering
+       disabled or unavailable
+     - none
+     - never
+   * - The tiles of an ``eRenderSafetyFullySafeFrame`` effect (see
+       :term:`render safety`) rendered in parallel, and the thread functions
+       of the OFX multi-thread suite (``OpenGLParallelWork``)
+     - none on their thread: they render on the CPU
+     - never
+
+.. mermaid::
+   :alt: A render thread constructs the ParallelRenderArgsSetter of a frame.
+         Its setUpTree lists the nodes of the tree and decides whether one
+         will render with OpenGL, then creates the OpenGLFrameLease. If a
+         context is needed and OpenGL rendering is enabled, and no outer lease
+         of this thread has a context, the lease asks GPUContextPool::acquire
+         for one: it tries each device, from the next one in round-robin
+         order. If none is free and the lease is a top-level frame render
+         that may wait, it waits on the first device it tried, without the
+         GIL, until a context of that device is released or the render is
+         aborted. A waiting lease then detaches the render clones whose detach
+         was deferred to this context. The render args, with the lease, go
+         into the TLS of each node, and renderRoI takes its render locks after
+         that. An OpenGL render of an instance is an OpenGLRenderScope on the
+         frame's context. When the setter is destroyed, the lease releases the
+         context, which wakes a frame waiting on that device.
+   :caption: The OpenGL context of a frame render (ParallelRenderArgs.cpp,
+             GPUContextPool.cpp).
+
+   sequenceDiagram
+       participant RT as Render thread
+       participant S as ParallelRenderArgsSetter
+       participant L as OpenGLFrameLease
+       participant GP as GPUContextPool
+       participant CP as HostSupport ContextPool (one per device)
+       RT->>S: construct (isFrameRender = true)
+       S->>S: setUpTree(): getAllUpstreamNodesWithDependencies(), openGLNeeded
+       S->>L: OpenGLFrameLease(openGLNeeded, isFrameRender, abortInfo)
+       opt OpenGL needed and enabled, and no outer lease with a context
+           L->>GP: acquire(key, &device, wait)
+           GP->>CP: tryAcquire(key), each device from the next one (round-robin)
+           opt none free, and wait (top-level frame render, no render lock, not the main thread)
+               GP->>CP: acquire(key, abort) on the first device tried, without the GIL
+           end
+           CP-->>L: context, or nullptr
+           L->>GP: detachDeferred(context) (a waiting lease only)
+       end
+       S->>S: setParallelRenderArgsTLS() on each node, with the lease
+       RT->>RT: renderRoI(): render locks, then the render actions
+       RT->>RT: OpenGL render: OpenGLRenderScope on contextForThisThread()
+       RT->>S: destructor
+       S->>L: ~OpenGLFrameLease()
+       L->>GP: release(key, device)
+       GP->>CP: release(key): wakes a frame waiting on this device
+
+**Without a context.** A plug-in that needs OpenGL and gets no context for this
+render (all are used by other frames, and the render can't wait) fails for that
+render only, and so do the nodes downstream, without a persistent message
+(``OpenGLFrameLease::neededRenderGotNoContext()``). The persistent error is for
+OpenGL disabled or unavailable.
+
+**Only the frame's thread renders with OpenGL**, so the result
+doesn't depend on the threads, and a context is never current on two threads.
+The tiles and the OFX thread functions render on the CPU what they fetch (the
+last row of the table). An effect with a plug-in that needs OpenGL upstream of
+it renders its tiles on the frame's thread, one after the other, and runs one
+thread function there, with ``multiThreadNumCPUs`` giving 1. Thread functions
+that wait for each other would never return one after the other. So a tile never
+waits for the frame's context.
+
+**Attaching and detaching instances.** The instances are attached to a context
+by frame threads only. They are detached on the main thread when a node is
+destroyed. A :term:`render clone` cleared on a parameter change is not detached
+there, which would wait for the render thread that holds the context:
+``GPUContextPool::deferDetach()`` keeps it until the next frame render that
+waits for that context detaches it (``detachDeferred()``), and it is then
+destroyed on the main thread.
+
+**An OpenGL render.** The OpenGL render of an instance is a ``RenderSession``
+(``OpenGLRenderScope``): it attaches the instance
+(``kOfxActionOpenGLContextAttached``), uploads the inputs in
+``clipLoadTexture``, renders into an output texture and reads it back into the
+output image. Images between nodes are always in RAM (OpenGL renders are still
+not cached, as before). Natron sets the projection of the render window after
+``setOutput()``, which third-party plug-ins expect.
+``NATRON_OPENGL_RENDER_LOG=1`` prints a line per OpenGL render action
+("OpenGL render: <node> frame <t> (<renderer>)"), e.g. to check that
+NatronRenderer rendered a GPU project with OpenGL.
+
+GL entry points of the viewer and the other OpenGL widgets are loaded with
+**glad** (``Global/GLIncludes.h``), from a context of Qt's with Qt's loader
+(``AppManager::setOpenGLFunctionLoader()``); the renders never use glad's
+functions, so glad's and HostSupport's loaders are never mixed. The viewer
+widgets themselves are ``QOpenGLWidget`` subclasses (see :ref:`maint-gui`), and
+share no OpenGL objects with the render contexts.
+
+The preferences extend to the other GPU APIs (OpenCL, Metal, CUDA) the same way:
+per API, an ``enable<API>Rendering`` choice (Enabled / Disabled / Disabled if
+background), a device list stored by stable identity, and on each node, under
+``enableGPURendering``, one checkbox per API the plug-in supports. An API is
+used only if all levels allow it, in the order CUDA, Metal, OpenCL, OpenGL;
+otherwise the next one, or the CPU. Knobs are saved by name, so old projects get
+the defaults, and older versions ignore the new knobs.
 
 .. _maint-renderroi-example:
 
@@ -320,9 +553,44 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
 
 5. **Transform concatenation.** If the preference is enabled, consecutive
    transform nodes are merged (``tryConcatenateTransforms``), so the image is
-   resampled only once. Then the RoI is computed: if the effect supports
-   tiles, the requested RoI is clipped to the image bounds; otherwise the RoI
-   becomes the full image bounds.
+   resampled only once. The image also gets the edge handling of the folded
+   node closest to the source whose edge handling isn't "none"
+   (``kNatronOfxImageEffectPropTransformEdges``: Black Outside or Extend
+   Edges), which the receiving plug-in may apply instead of its own. When the
+   receiver repeats the source's edges (a folded Extend Edges, or a folded value
+   of 0 and the receiver's transform action reports an edge value that isn't
+   Black Outside, or fails for a receiver that only applies transforms), the
+   request pass (``transformInputRois``) clamps its region of interest, mapped
+   by the inverse of the folded matrix, into the source's RoD
+   (``clampRoIToSourceEdges``). On each side of each axis where the region's
+   near end is before the RoD's edge plus a strip 2 source pixels thick
+   (clipped to the RoD), the region gets that strip added, instead of being left empty or thinner there;
+   elsewhere it is unchanged, and still intersected with the RoD. A larger
+   region never gets fewer pixels. These are the rules of openfx-supportext's
+   own clamp, which this one replaces. A region that falls outside the source
+   becomes the source's edge strip, which the source and its own inputs then
+   render. The
+   same clamp applies with nothing folded, to the transform input of a node
+   whose own edge value isn't Black Outside. That is a node that can
+   transform, when its transform action succeeds in a non-draft render, or a
+   node that only applies transforms: a masked Transform or CornerPin, or a
+   Distortion plug-in such as LensDistortion, whose edge value counts as
+   repeating when its transform action fails or doesn't exist. The clamp is
+   done by ``clampOwnTransformInputRoI``, from ``getInputsRoIsFunctor``, and
+   from ``renderInputImagesForRoI`` in a render without a request pass, such
+   as the tracker's. A plug-in can then leave its region of interest where its
+   transform maps it, on a host that sets
+   ``kNatronOfxImageEffectHostPropSupportsTransformEdges``, and Natron is the
+   one that clamps it. A plug-in that clamps its own region (the released
+   openfx-supportext Transform3x3 does, against the RoD it sees) gets it
+   clamped again by Natron. With nothing folded, that changes nothing: its
+   region already holds the strip. With a fold, its tiles get source pixels
+   instead of none, but can still differ from a whole-frame render, because
+   its own clamp moved the region to the edge of the folded node's RoD; a
+   plug-in that leaves the clamp to the host doesn't have that problem.
+   Without a request pass, the receiver gets the folded source's whole RoD.
+   Then the RoI is computed: if the effect supports tiles, the requested RoI is
+   clipped to the image bounds; otherwise the RoI becomes the full image bounds.
 
 6. **Cache lookup.** ``shouldCacheOutput`` decides whether the result goes to
    the cache (see :ref:`maint-cache`). The cache key is built from the node
@@ -358,7 +626,7 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     ``renderRoIInternal`` calls ``beginSequenceRender_public``, then
     ``tiledRenderingFunctor`` on each rectangle, then
     ``endSequenceRender_public``. The rectangles are rendered in parallel with
-    ``QtConcurrent::mapped`` only if the effect's render thread safety is
+    ``QtConcurrent::mapped`` only if the effect's :term:`render thread safety` is
     ``eRenderSafetyFullySafeFrame``, there is more than one rectangle and the
     render is not on the GPU; otherwise they are rendered one after the other.
     Around ``renderRoIInternal``, ``renderRoI`` holds the lock that the thread
@@ -391,22 +659,21 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     ``renderRoI`` calls itself again to render them (at most three times).
     This keeps concurrent renders from duplicating work.
 
-    Until 2.6, this could hang
-    (`#811 <https://github.com/NatronGitHub/Natron/issues/811>`_):
+    Until 2.6, this could hang:
 
     - a thread waited for its own rectangles, which were only marked as
       rendered after the wait, so two threads waiting on the same image waited
       for each other forever;
-    - the reference count of the images being rendered was racy
-      (`#1127 <https://github.com/NatronGitHub/Natron/issues/1127>`_): an entry
+    - the reference count of the images being rendered was racy: an entry
       could be erased while another thread used it, and that thread's
       rectangles then stayed ``PIXEL_UNAVAILABLE`` forever. The count is now
       only changed under ``imagesBeingRenderedMutex``, and no thread waits for
       an image's ``ImageBeingRendered::lock`` while holding that mutex.
 
-    The CPU-idle stall of
-    `#248 <https://github.com/NatronGitHub/Natron/issues/248>`_ may be related
-    (see :ref:`maint-issue-triage`).
+    A render that stalls with the CPU idle may be related (see
+    :ref:`maint-issue-triage`).
+
+    .. _maint-render-locks:
 
     **Render locks.** These locks guard the plug-in code of the render
     action, not data. The render action of an Unsafe or Instance-safe effect
@@ -425,22 +692,19 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     ``EffectInstanceRenderRoI.cpp``) before it renders anything or waits for
     other threads, and takes it again when it returns. The locks of Unsafe
     plug-ins are shared by nodes anywhere in the graph: holding one while
-    waiting upstream could deadlock two renders
-    (`#1614 <https://github.com/NatronGitHub/Natron/issues/1614>`_). The code
+    waiting upstream could deadlock two renders. The code
     of an Unsafe plug-in still never runs on two threads at once, but a render
     of another node of the plug-in may run while an action waits in
     ``clipGetImage``.
 
-    **GPU renders** (`#1998 <https://github.com/NatronGitHub/Natron/issues/1998>`_).
-    A GPU render holds GPU resources during its action: a GPU context (or
-    queue) current for the frame, and, for a plug-in without concurrent GPU
-    renders, the effect's attachment (``attachedContextsMutex``). Where the
+    **GPU renders.** A GPU render holds GPU resources during its action: a GPU context (or
+    queue) current for the frame, and the instance's attachment to it
+    (HostSupport's ``Attachment``, which may make the instance wait for the
+    renders on another context before it attaches it to this one). Where the
     context goes in the lock order depends on how it is shared:
 
     - **A context shared by the renders of several frames, taken during the
-      frame** (Natron's ``OSGLContext`` today: ``NATRON_RENDER_SHARED_CONTEXT``,
-      and ``OSGLContext::setContextCurrent()`` waits while another frame owns
-      the context). Such a context is a lock taken after render locks, so the
+      frame** (Natron's contexts before 2.6). Such a context is a lock taken after render locks, so the
       rule is: **a thread that holds it never waits for a render lock or for
       the pixels of another thread**, and a thread that waits for it may hold
       render locks. An effect takes its render locks for its own GPU render
@@ -453,9 +717,7 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
       for. When an upstream render would have to wait, the input fetch fails
       (``kOfxStatErrMemory``). The renders on the way are then neither cached
       nor reported as failures, and the effect renders the frame again without
-      the GPU, by the same rule as an input texture that can't be allocated
-      (`#1945 <https://github.com/NatronGitHub/Natron/issues/1945>`_,
-      `#1980 <https://github.com/NatronGitHub/Natron/issues/1980>`_). A plug-in
+      the GPU, by the same rule as an input texture that can't be allocated. A plug-in
       that can only render on the GPU fails then. The plug-in lock of a GPU
       render is never released: taking it back would wait with the context
       held.
@@ -464,16 +726,20 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
       ``ContextPool::Lease``, or a CUDA stream, OpenCL queue or Metal command
       queue pool). The lease is taken before the frame takes any render lock,
       and never by a thread that holds one: it is first in the lock order. Its
-      holder may then wait for render locks and pixels, and the plug-in lock
-      of a GPU render can be released around upstream waits as on the CPU,
-      keeping the lease. No fallback to the CPU is needed. A pool that makes
+      holder may then wait for render locks and pixels. A pool that makes
       frames wait for a lease must not be entered with render locks held.
+      Natron's OpenGL contexts are leased this way (``OpenGLFrameLease``,
+      asserted in debug builds). Inside a GPU render action the context is
+      current or reserved, and an instance attached to it elsewhere waits for
+      it, so Natron keeps the rules above as a backstop: the renders upstream
+      of the action never wait, and the plug-in lock of a GPU render is never
+      released.
 
     Known exceptions: the threads of the OFX multi-thread suite and the tile
     threads of an ``eRenderSafetyFullySafeFrame`` effect have neither the render
     locks nor the GPU-action state of the thread that started them, while that
-    thread holds them (and the context, for a GPU render): an upstream render
-    on such a thread waits as usual.
+    thread holds them: an upstream render on such a thread waits as usual. They
+    never use OpenGL (``OpenGLParallelWork``), so they hold no context.
 
     When ``renderRoI`` is called from ``getImage`` and the cached image is too
     small, the image is copied into a larger one (``copyAndResizeIfNeeded``)

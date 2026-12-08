@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -55,11 +55,11 @@
 #include <SequenceParsing.h> // for removePath
 #endif
 
+#include "Global/GLIncludes.h" // GL_TEXTURE_2D: the texture target of CacheEntryStorageInfo, serialized
 #include "Engine/Hash64.h"
 #include "Engine/CacheEntryHolder.h"
 #include "Engine/MemoryFile.h"
 #include "Engine/NonKeyParams.h"
-#include "Engine/Texture.h"
 #include "Engine/EngineFwd.h"
 #include "Global/GlobalDefines.h"
 #include "Global/StrUtils.h"
@@ -472,51 +472,6 @@ public:
         assert(_backingFile);
     }
 
-    void allocateGLTexture(const RectI& rectangle,
-                           U32 target)
-    {
-        if (_glTexture) {
-            return;
-        }
-
-        _storageMode = eStorageModeGLTex;
-        assert(!_glTexture);
-
-
-        int glType, internalFormat;
-        int format = GL_RGBA;
-        Texture::DataTypeEnum type = Texture::eDataTypeFloat;
-        /*if (sizeOfData == 1) {
-            type = Texture::eDataTypeByte;
-            internalFormat = GL_RGBA8;
-            glType = GL_UNSIGNED_INT_8_8_8_8_REV;
-           } else if (sizeOfData == 2) {
-            internalFormat = Texture::eDataTypeUShort;
-            internalFormat = GL_RGBA16;
-            glType = GL_UNSIGNED_SHORT;
-           } else {*/
-
-        // EDIT: for now, only use RGBA fp OpenGL textures, let glReadPixels do the conversion for us
-        internalFormat = GL_RGBA32F_ARB;
-        glType = GL_FLOAT;
-        //}
-
-        _glTexture.reset( new Texture(target,
-                                      GL_NONE,
-                                      GL_NONE,
-                                      GL_NONE,
-                                      type,
-                                      format,
-                                      internalFormat,
-                                      glType) );
-
-
-        TextureRect r(rectangle.x1, rectangle.y1, rectangle.x2, rectangle.y2, 1., 1.);
-
-        // This calls glTexImage2D and allocates a RGBA image
-        _glTexture->ensureTextureHasSize(r, 0);
-    }
-
     void allocateTileCache(AbstractCacheEntryBase* entry)
     {
         _storageMode = eStorageModeDisk;
@@ -627,10 +582,6 @@ public:
                 _entry->freeTile(_cacheFile, _cacheFileDataOffset);
                 _cacheFile.reset();
             }
-        } else if (_storageMode == eStorageModeGLTex) {
-            if (_glTexture) {
-                _glTexture.reset();
-            }
         }
     }
 
@@ -678,8 +629,6 @@ public:
             } else {
                 return 0;
             }
-        } else if (_storageMode == eStorageModeGLTex) {
-            return _glTexture ? _glTexture->getSize() : 0;
         }
 
         return 0;
@@ -687,7 +636,7 @@ public:
 
     bool isAllocated() const
     {
-        return (_buffer && _buffer->size() > 0) || ( _backingFile && _backingFile->data() ) || _cacheFile || _glTexture;
+        return (_buffer && _buffer->size() > 0) || ( _backingFile && _backingFile->data() ) || _cacheFile;
     }
 
     DataType* writable()
@@ -731,37 +680,6 @@ public:
         return _storageMode;
     }
 
-    U32 getGLTextureID() const
-    {
-        return _glTexture ? _glTexture->getTexID() : 0;
-    }
-
-    // the OpenGL texture could not be allocated (GL_OUT_OF_MEMORY)
-    bool isGLTextureAllocationFailed() const
-    {
-        return _glTexture && _glTexture->allocationFailed();
-    }
-
-    int getGLTextureTarget() const
-    {
-        return _glTexture ? _glTexture->getTexTarget() : 0;
-    }
-
-    int getGLTextureFormat() const
-    {
-        return _glTexture ? _glTexture->getFormat() : 0;
-    }
-
-    int getGLTextureInternalFormat() const
-    {
-        return _glTexture ? _glTexture->getInternalFormat() : 0;
-    }
-
-    int getGLTextureType() const
-    {
-        return _glTexture ? _glTexture->getGLType() : 0;
-    }
-
 private:
 
     std::string _path;
@@ -776,8 +694,6 @@ private:
     TileCacheFilePtr _cacheFile;
     std::size_t _cacheFileDataOffset;
 
-    // Used when we store images as OpenGL textures
-    std::unique_ptr<Texture> _glTexture;
     StorageModeEnum _storageMode;
 };
 
@@ -1027,7 +943,7 @@ public:
                 } else {
                     _cache->notifyEntryStorageChanged( eStorageModeRAM, eStorageModeDisk, time, sz );
                 }
-            } else if ( (storage == eStorageModeRAM) || (storage == eStorageModeGLTex) ) {
+            } else if (storage == eStorageModeRAM) {
                 _cache->notifyEntryDestroyed(time, sz, storage);
             }
         }
@@ -1148,36 +1064,6 @@ public:
         return info.dataTypeSize * info.numComponents * info.bounds.area();
     }
 
-    U32 getGLTextureID() const
-    {
-        return _data.getGLTextureID();
-    }
-
-    bool isGLTextureAllocationFailed() const
-    {
-        return _data.isGLTextureAllocationFailed();
-    }
-
-    int getGLTextureFormat() const
-    {
-        return _data.getGLTextureFormat();
-    }
-
-    int getGLTextureInternalFormat() const
-    {
-        return _data.getGLTextureInternalFormat();
-    }
-
-    int getGLTextureType() const
-    {
-        return _data.getGLTextureType();
-    }
-
-    int getGLTextureTarget() const
-    {
-        return _data.getGLTextureTarget();
-    }
-
     virtual std::size_t getCacheTileSizeBytes() const OVERRIDE FINAL
     {
         assert(_cache);
@@ -1288,8 +1174,6 @@ private:
         } else if (info.mode == eStorageModeRAM) {
             U64 count = getElementsCountFromParams();
             _data.allocateRAM(count);
-        } else if (info.mode == eStorageModeGLTex) {
-            _data.allocateGLTexture(info.bounds, info.textureTarget);
         }
     }
 

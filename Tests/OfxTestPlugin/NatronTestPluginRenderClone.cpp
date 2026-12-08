@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -30,6 +30,12 @@
 // - renderWithExtraPlanes, renderWithoutExtraPlanes: the renders whose instance (a render clone or the main
 //   instance) reported extra planes (kNatronOfxExtraCreatedPlanes, ofxNatron.h: the project's default planes and
 //   the node's user-created ones) with a non-empty first value, and those that reported none;
+// - renderWithMovedExtraPlane: the renders where the first extra plane, read again after every value and the
+//   dimension were read, came back at another address or with another value. In this test the planes don't change
+//   during a render, so the string of the first read must stay valid (it pointed into storage that the next read
+//   replaced, #2030);
+// - lastExtraPlanes: the dimension of kNatronOfxExtraCreatedPlanes in the last render, and renderWithUserPlane: the
+//   renders where one of its values names the plane kUserPlane (a plane that a test adds to the node, #2192);
 // - renderWithProjectInfo, renderWithoutProjectInfo: the renders whose instance reported a positive project
 //   size (kOfxImageEffectPropProjectSize) and frame rate (kOfxImageEffectPropFrameRate), properties that
 //   HostSupport computes through get hooks (Natron's overrides), and those that reported 0 or failed.
@@ -54,6 +60,9 @@ OfxHost* gHost = 0;
 const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
+
+// the name of a plane that a test adds to the node (Tests/OfxRenderClone_Test.cpp)
+const char kUserPlane[] = "RenderCloneUserPlane";
 
 std::mutex gMutex;
 std::map<OfxImageEffectHandle, int> gLiveInstances; // the creation number of each live instance, guarded by gMutex
@@ -155,10 +164,34 @@ render(OfxImageEffectHandle effect)
          (gPropSuite->propGetDimension(props, kNatronOfxExtraCreatedPlanes, &extraPlanes) != kOfxStatOK) ) {
         extraPlanes = -1;
     }
+    natronTestSetCounter("RenderClone.lastExtraPlanes", extraPlanes);
+    for (int i = 0; i < extraPlanes; ++i) {
+        const char* plane = 0;
+        if ( (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, i, &plane) == kOfxStatOK) && plane &&
+             std::strstr(plane, kUserPlane) ) {
+            natronTestIncrementCounter("RenderClone.renderWithUserPlane");
+            break;
+        }
+    }
     const char* firstPlane = 0;
     if ( (extraPlanes > 0) && (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, 0, &firstPlane) == kOfxStatOK) &&
          firstPlane && (firstPlane[0] != 0) ) {
         natronTestIncrementCounter("RenderClone.renderWithExtraPlanes");
+        // read every value and the dimension again: the first value must still be there, unchanged. The address
+        // check is exact for the fixed code (the strings are not replaced while the planes don't change); with the
+        // old code it only fails if the allocator hands the refilled string another buffer (it did on macOS).
+        const std::string firstPlaneCopy = firstPlane;
+        const char* plane = 0;
+        for (int i = 0; i < extraPlanes; ++i) {
+            gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, i, &plane);
+        }
+        int extraPlanesAgain = -1;
+        gPropSuite->propGetDimension(props, kNatronOfxExtraCreatedPlanes, &extraPlanesAgain);
+        const char* firstPlaneAgain = 0;
+        if ( (gPropSuite->propGetString(props, kNatronOfxExtraCreatedPlanes, 0, &firstPlaneAgain) != kOfxStatOK) ||
+             (firstPlaneAgain != firstPlane) || (firstPlaneCopy != firstPlaneAgain) ) {
+            natronTestIncrementCounter("RenderClone.renderWithMovedExtraPlane");
+        }
     } else {
         natronTestIncrementCounter("RenderClone.renderWithoutExtraPlanes");
     }
@@ -181,7 +214,7 @@ render(OfxImageEffectHandle effect)
 OfxStatus
 renderClonePluginMain(const char* action,
                       const void* handle,
-                      OfxPropertySetHandle /*inArgs*/,
+                      OfxPropertySetHandle inArgs,
                       OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -219,9 +252,9 @@ renderClonePluginMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        render(effect); // the test doesn't look at the image
+        render(effect); // the test doesn't look at the image, but the host does (#2571)
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

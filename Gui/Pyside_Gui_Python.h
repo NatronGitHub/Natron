@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -22,6 +22,9 @@
 
 #ifndef PYSIDE_GUI_PYTHON_H
 #define PYSIDE_GUI_PYTHON_H
+
+// Before any standard header: lets shiboken's libclang parse a newer libc++ (it includes nothing).
+#include "Global/ShibokenClangCompat.h"
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:

@@ -1,5 +1,6 @@
 # Undo groups (#1455): the Python edits made in "with app.undoGroup(text):" are one undo step on the
-# node graph's undo stack; outside a group, Python edits stay non-undoable.
+# node graph's undo stack; outside a group, Python edits stay non-undoable. A node deleted in a group is kept for undo
+# and refuses every use; outside a group, destroy() frees the node, and what refers to it raises (#2371).
 import NatronGuiTest
 from natrontest import *
 
@@ -29,6 +30,22 @@ history = app.getUndoHistory()
 check(len(history) == len(history0) + 1 and history[-1] == "Bake", "one undo step 'Bake': %r" % history)
 check(app.getUndoIndex() == len(history), "the group is done")
 check(app.getNode(gen0.getScriptName()) is None, "gen0 is deleted")
+
+
+def raises_deleted(what, f):
+    """f() raises RuntimeError("Node X was deleted"): gen0 is kept for undo, and refuses every use."""
+    try:
+        f()
+    except RuntimeError as e:
+        check("was deleted" in str(e), "%s: %s" % (what, e))
+    else:
+        check(False, "%s on a deleted node did not raise" % what)
+
+
+raises_deleted("selectNode", lambda: app.selectNode(gen0, False))
+raises_deleted("deselectNode", lambda: app.deselectNode(gen0))
+raises_deleted("setSelection", lambda: app.setSelection([gen0]))
+raises_deleted("renderBlocking", lambda: app.renderBlocking(gen0, 1, 1))
 
 app.undo()
 wait_idle()
@@ -103,3 +120,48 @@ p3.setValue(9.0)  # outside a group: not undoable, like an edit on another undo 
 app.undo()
 wait_idle()
 check_close(p3.getValue(), 9.0, 1e-9, "undo kept the value changed after the group")
+
+# the GuiApp functions that take a deleted Group raise too
+deleted_group = app.createNode("fr.inria.built-in.Group")
+with app.undoGroup("Delete group"):
+    deleted_group.destroy()
+raises_deleted("getSelectedNodes", lambda: app.getSelectedNodes(deleted_group))
+raises_deleted("clearSelection", lambda: app.clearSelection(deleted_group))
+app.undo()
+wait_idle()
+check(app.getNode(deleted_group.getScriptName()) is not None, "undo restored the deleted Group")
+
+
+# outside an undo group, destroy() frees the node: the GuiApp functions and the PyViewer of a destroyed Viewer raise
+# RuntimeError("The node was destroyed") (PyViewer.getCurrentFrame() crashed)
+def raises_destroyed(what, f):
+    """f() raises RuntimeError("The node was destroyed")."""
+    try:
+        f()
+    except RuntimeError as e:
+        check(str(e) == "The node was destroyed", "%s: %s" % (what, e))
+    else:
+        check(False, "%s on a destroyed node did not raise" % what)
+
+
+viewer2 = app.createNode("fr.inria.built-in.Viewer")
+wait_idle()
+pyviewer = app.getViewer(viewer2.getScriptName())
+check(pyviewer is not None, "no PyViewer for %s" % viewer2.getScriptName())
+destroyed = app.createNode(GENERATOR)
+viewer2.destroy()
+destroyed.destroy()
+wait_idle()
+raises_destroyed("PyViewer.getCurrentFrame", lambda: pyviewer.getCurrentFrame())
+raises_destroyed("PyViewer.seek", lambda: pyviewer.seek(1))
+raises_destroyed("PyViewer.getFrameRange", lambda: pyviewer.getFrameRange())
+raises_destroyed("PyViewer.getZoom", lambda: pyviewer.getZoom())
+raises_destroyed("PyViewer.getPixel", lambda: pyviewer.getPixel(0., 0.))
+raises_destroyed("PyViewer.getImage", lambda: pyviewer.getImage())
+raises_destroyed("PyViewer.getPlaybackMode", lambda: pyviewer.getPlaybackMode())
+raises_destroyed("PyViewer.getCompositingOperator", lambda: pyviewer.getCompositingOperator())
+raises_destroyed("PyViewer.getChannels", lambda: pyviewer.getChannels())
+raises_destroyed("selectNode", lambda: app.selectNode(destroyed, False))
+raises_destroyed("renderBlocking", lambda: app.renderBlocking(destroyed, 1, 1))
+raises_destroyed("renderBlocking(tasks)", lambda: app.renderBlocking([(destroyed, 1, 1, 1)]))
+print("undo groups: one undo step per group; deleted and destroyed nodes raise")

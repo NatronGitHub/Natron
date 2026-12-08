@@ -191,8 +191,9 @@ image:
 
 1. Connect only the first two Card3D nodes to the Merge node (inputs B and
    A), and view the Merge output.
-2. In the Roto node of the second image, check **Premultiply**, and uncheck
-   **R**, **G** and **B**, so that only the alpha channel is affected.
+2. In the Roto node of the second image, check **Premultiply**, and make
+   sure that only **A** is checked (the default for Roto, not for RotoPaint), so
+   that only the alpha channel is affected.
 3. Draw a shape on the second image, and set its **Operator** to **min**
    (the default is **over**), so that the shape masks the image's own alpha.
    Feather the shape, especially in the overlap area.

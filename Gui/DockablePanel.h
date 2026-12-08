@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -282,6 +282,10 @@ protected:
 private:
 
     void setClosedInternal(bool c);
+
+    // Takes the panel out of its floating window and deletes that window: the panel is no longer floating, but it
+    // is not docked in the properties bin either (floatPanel() does that).
+    void deleteFloatingWindow();
 
     void initializeKnobsInternal();
     virtual void mousePressEvent(QMouseEvent* e) OVERRIDE FINAL

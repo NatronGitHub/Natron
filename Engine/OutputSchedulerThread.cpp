@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -233,6 +233,9 @@ struct OutputSchedulerThreadPrivate
     OutputSchedulerThread::ProcessFrameModeEnum mode; //is the frame to be processed on the main-thread (i.e OpenGL rendering) or on the scheduler thread
     Timer timer; // Timer regulating the engine execution. It is controlled by the GUI and MT-safe.
     std::unique_ptr<TimeLapse> renderTimer; // Timer used to report stats when rendering
+    // beginSequenceRender_public() succeeded in startRender(): stopRender() calls endSequenceRender_public().
+    // Only used by the scheduler thread.
+    bool sequenceRenderBegun;
 
     ///When the render threads are not using the appendToBuffer API, the scheduler has no way to know the rendering is finished
     ///but to count the number of frames rendered via notifyFrameRended which is called by the render thread.
@@ -269,6 +272,10 @@ struct OutputSchedulerThreadPrivate
     ///Protected by framesToRenderMutex
     int lastFramePushedIndex;
     int expectFrameToRender;
+    // Scheduler thread only: the frame that the playback last moved the timeline to, and its direction then
+    // (startRender() of a playback restart)
+    int playbackTimelineFrame;
+    RenderDirectionEnum playbackDirection;
     OutputEffectInstanceWPtr outputEffect; //< The effect used as output device
     RenderEngine* engine;
 
@@ -290,6 +297,7 @@ struct OutputSchedulerThreadPrivate
         , mode(mode)
         , timer()
         , renderTimer()
+        , sequenceRenderBegun(false)
         , renderFinishedMutex()
         , nFramesRendered(0)
         , renderFinished(false)
@@ -306,6 +314,8 @@ struct OutputSchedulerThreadPrivate
         , framesToRenderMutex()
         , lastFramePushedIndex(0)
         , expectFrameToRender(0)
+        , playbackTimelineFrame( std::numeric_limits<int>::min() )
+        , playbackDirection(eRenderDirectionForward)
         , outputEffect(effect)
         , engine(engine)
         , bufferedOutputMutex()
@@ -589,23 +599,20 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
 
         return true;
     }
+    // At the first frame, a backward loop goes on from the last frame, and a bounce turns forward; a forward playback
+    // just goes on. At the last frame, the same the other way round.
     if (frame <= firstFrame) {
         switch (pMode) {
         case ePlaybackModeLoop:
             if (direction == eRenderDirectionForward) {
                 *nextFrame = firstFrame + frameStep;
             } else {
-                *nextFrame  = lastFrame - frameStep;
+                *nextFrame = lastFrame;
             }
             break;
         case ePlaybackModeBounce:
-            if (direction == eRenderDirectionForward) {
-                *newDirection = eRenderDirectionBackward;
-                *nextFrame  = lastFrame - frameStep;
-            } else {
-                *newDirection = eRenderDirectionForward;
-                *nextFrame  = firstFrame + frameStep;
-            }
+            *newDirection = eRenderDirectionForward;
+            *nextFrame  = firstFrame + frameStep;
             break;
         case ePlaybackModeOnce:
         default:
@@ -626,13 +633,8 @@ OutputSchedulerThreadPrivate::getNextFrameInSequence(PlaybackModeEnum pMode,
             }
             break;
         case ePlaybackModeBounce:
-            if (direction == eRenderDirectionForward) {
-                *newDirection = eRenderDirectionBackward;
-                *nextFrame = lastFrame - frameStep;
-            } else {
-                *newDirection = eRenderDirectionForward;
-                *nextFrame = firstFrame + frameStep;
-            }
+            *newDirection = eRenderDirectionBackward;
+            *nextFrame = lastFrame - frameStep;
             break;
         case ePlaybackModeOnce:
         default:
@@ -892,10 +894,6 @@ OutputSchedulerThread::notifyThreadAboutToQuit(RenderThreadTask* thread)
 void
 OutputSchedulerThread::startRender()
 {
-    if ( isFPSRegulationNeeded() ) {
-        _imp->timer.playState = ePlayStateRunning;
-    }
-
     // Start measuring
     _imp->renderTimer.reset(new TimeLapse);
 
@@ -912,10 +910,38 @@ OutputSchedulerThread::startRender()
     lastFrame = args->lastFrame;
     frameStep = args->frameStep;
     startingFrame = timelineGetTime();
+
+    // A restart of a running playback, the timeline still where the playback moved it: the timeline shows the frame
+    // already displayed, so go on with the next one, in the direction the playback was going. After a seek (the
+    // timeline elsewhere), start from the frame sought.
+    if ( args->isPlaybackRestart && (startingFrame == _imp->playbackTimelineFrame) ) {
+        int nextFrame;
+        RenderDirectionEnum newDirection;
+        if ( OutputSchedulerThreadPrivate::getNextFrameInSequence(_imp->engine->getPlaybackMode(), _imp->playbackDirection,
+                                                                  startingFrame, firstFrame, lastFrame, frameStep,
+                                                                  &nextFrame, &newDirection) ) {
+            startingFrame = nextFrame;
+            args->processTimelineDirection = newDirection;
+            args->pushTimelineDirection = newDirection;
+        }
+    }
     forward = args->pushTimelineDirection == eRenderDirectionForward;
 
+    if ( isFPSRegulationNeeded() ) {
+        if (args->isPlaybackRestart) {
+            // same pace: the next frame is due one frame duration after the last one displayed
+            _imp->timer.continuePlayback();
+        } else {
+            _imp->timer.startPlayback();
+        }
+    }
 
-    aboutToStartRender();
+
+    if ( !aboutToStartRender() ) {
+        // the render failed (it is being aborted): don't start it, stopRender() follows (#2094). Before
+        // s_renderStarted(), which would clear the failure message of the Progress panel.
+        return;
+    }
 
     // Before the first render thread starts (in adjustNumberOfThreads() below)
     {
@@ -966,7 +992,7 @@ OutputSchedulerThread::startRender()
                                                 false,
                                                 ViewIdx(0),
                                                 false /*useOpenGL*/,
-                                                EffectInstance::OpenGLContextEffectDataPtr() ) == eStatusFailed) {
+                                                nullptr ) == eStatusFailed) {
             l.unlock();
 
             // e.g. a movie writer that can't open its output file. Not notifyRenderFailure(): this is
@@ -978,6 +1004,7 @@ OutputSchedulerThread::startRender()
 
             return;
         }
+        _imp->sequenceRenderBegun = true;
     }
 
     {
@@ -1017,17 +1044,17 @@ OutputSchedulerThread::stopRender()
     }
     _imp->waitForRenderThreadsToQuit();
 
-    ///If the output effect is sequential (only WriteFFMPEG for now)
-    EffectInstancePtr effect = _imp->outputEffect.lock();
-    WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
-    if (isWriteNode) {
-        NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
-        if (embeddedWriter) {
-            effect = embeddedWriter->getEffectInstance();
+    ///If the output effect is sequential (only WriteFFMPEG for now), and only if its sequence render began
+    if (_imp->sequenceRenderBegun) {
+        _imp->sequenceRenderBegun = false;
+        EffectInstancePtr effect = _imp->outputEffect.lock();
+        WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() );
+        if (isWriteNode) {
+            NodePtr embeddedWriter = isWriteNode->getEmbeddedWriter();
+            if (embeddedWriter) {
+                effect = embeddedWriter->getEffectInstance();
+            }
         }
-    }
-    SequentialPreferenceEnum pref = effect->getSequentialPreference();
-    if ( (pref == eSequentialPreferenceOnlySequential) || (pref == eSequentialPreferencePreferSequential) ) {
         int firstFrame, lastFrame, frameStep;
         OutputSchedulerThreadStartArgsPtr args = _imp->runArgs.lock();
         firstFrame = args->firstFrame;
@@ -1043,7 +1070,7 @@ OutputSchedulerThread::stopRender()
                                               false,
                                               ViewIdx(0),
                                               false /*use OpenGL render*/,
-                                              EffectInstance::OpenGLContextEffectDataPtr() ) == eStatusFailed) {
+                                              nullptr ) == eStatusFailed) {
             // e.g. a movie writer that can't finish its file
             handleRenderFailure( "Error while rendering: " + _imp->outputEffect.lock()->getNode()->getScriptName_mt_safe() +
                                  " could not end the render of the sequence" );
@@ -1089,6 +1116,12 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
     int nbIterationsWithoutProcessing = 0;
 
     startRender();
+
+    // the frame that this loop last moved the timeline to: if the timeline is elsewhere, another thread moved the
+    // playhead, and the loop leaves it there until the playback reaches it
+    int timelineFrame = timelineGetTime();
+    _imp->playbackTimelineFrame = timelineFrame;
+    _imp->playbackDirection = args->processTimelineDirection;
 
     for (;; ) {
         ///When set to true, we don't sleep in the bufEmptyCondition but in the startCondition instead, indicating
@@ -1227,6 +1260,9 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             state = resolveState();
             if ( (state == eThreadStateAborted) || (state == eThreadStateStopped) ) {
+                // The frame is not displayed: the next one (of a restart) is due one frame duration after the last
+                // one displayed, not after this wait
+                _imp->timer.cancelLastFrame();
                 // Do not wait in the buf wait condition and go directly into the stopEngine()
                 renderFinished = true;
                 break;
@@ -1240,15 +1276,18 @@ OutputSchedulerThread::threadLoopOnce(const GenericThreadStartArgsPtr &inArgs)
 
             expectedTimeToRenderPreviousIteration = expectedTimeToRender;
 
-            if (!renderFinished) {
-                ///Timeline might have changed if another thread moved the playhead
-                int timelineCurrentTime = timelineGetTime();
-                if (timelineCurrentTime != expectedTimeToRender) {
-                    timelineGoTo(timelineCurrentTime);
-                } else {
-                    timelineGoTo(nextFrameToRender);
+            // The timeline shows the frame just displayed (not the next one, which is displayed only after the wait
+            // for its time above), unless another thread moved the playhead elsewhere (e.g. to a keyframe, without
+            // a restart)
+            {
+                const int timelineTime = timelineGetTime();
+                if ( (timelineTime == timelineFrame) || (timelineTime == expectedTimeToRender) ) {
+                    timelineGoTo(expectedTimeToRender);
+                    timelineFrame = expectedTimeToRender;
+                    _imp->playbackTimelineFrame = timelineFrame;
                 }
             }
+            _imp->playbackDirection = args->processTimelineDirection;
 
             ////////////
             /////At this point the frame has been processed by the output device
@@ -1716,7 +1755,8 @@ OutputSchedulerThread::renderFrameRange(bool isBlocking,
 void
 OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
                                               const std::vector<ViewIdx>& viewsToRender,
-                                              RenderDirectionEnum timelineDirection)
+                                              RenderDirectionEnum timelineDirection,
+                                              bool isPlaybackRestart)
 {
     {
         QMutexLocker k(&_imp->lastRunArgsMutex);
@@ -1731,6 +1771,7 @@ OutputSchedulerThread::renderFromCurrentFrame(bool enableRenderStats,
     int currentTime = timelineGetTime();
     OutputSchedulerThreadPrivate::getNearestInSequence(timelineDirection, currentTime, firstFrame, lastFrame, &currentTime);
     OutputSchedulerThreadStartArgsPtr args = std::make_shared<OutputSchedulerThreadStartArgs>(false, enableRenderStats, firstFrame, lastFrame, 1, viewsToRender, timelineDirection);
+    args->isPlaybackRestart = isPlaybackRestart;
     startTask(args);
 }
 
@@ -1838,6 +1879,8 @@ OutputSchedulerThread::runCallbackWithVariables(const QString& callback)
         script.append( QString::fromUtf8(")\n") );
 
         std::string err, output;
+        // a deletion that the callback queues (Effect.destroyLater()) waits until it returns
+        const Node::RenderCallbackScope callbackRuns( effect->getNode() );
         if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(callback.toStdString(), &err, &output) ) {
             effect->getApp()->appendToScriptEditor("Failed to run callback: " + err);
             throw std::runtime_error(err);
@@ -2100,7 +2143,8 @@ private:
                                                          false,
                                                          false,
                                                          stats,
-                                                         _imp->scheduler->getFrameOrderRender() );
+                                                         _imp->scheduler->getFrameOrderRender(),
+                                                         true /*isFrameRender*/ );
 
                 StatusEnum stat = activeInputToRender->getRegionOfDefinition_public(activeInputToRenderHash, time, scale, viewsToRender[view], &rod, &isProjectFormat);
                 if (stat == eStatusFailed) {
@@ -2244,7 +2288,9 @@ DefaultScheduler::processFrame(const BufferedFrames& frames)
                                                  NodePtr(),
                                                  false,
                                                  false,
-                                                 it->stats);
+                                                 it->stats,
+                                                 FrameOrderRenderPtr(),
+                                                 true /*isFrameRender*/);
         RectD rod;
         ///Writers render to scale 1 always
         const RenderScale scale;
@@ -2438,7 +2484,7 @@ DefaultScheduler::getSchedulingPolicy() const
        }*/
 }
 
-void
+bool
 DefaultScheduler::aboutToStartRender()
 {
     OutputSchedulerThreadStartArgsPtr args = getCurrentRunArgs();
@@ -2471,9 +2517,11 @@ DefaultScheduler::aboutToStartRender()
     if ( !cb.empty() ) {
         const std::string signatureError = renderCallbackSignatureError( cb, "beforeRender", "beforeRender", {"thisNode", "app"} );
         if ( !signatureError.empty() ) {
+            // a failed callback fails the render, as when it raises, and as the per-frame callbacks (#2094, #817)
             effect->getApp()->appendToScriptEditor(signatureError);
+            notifyRenderFailure(signatureError);
 
-            return;
+            return false;
         }
 
         std::stringstream ss;
@@ -2485,8 +2533,12 @@ DefaultScheduler::aboutToStartRender()
             runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
         } catch (const std::exception &e) {
             notifyRenderFailure( e.what() );
+
+            return false;
         }
     }
+
+    return true;
 } // DefaultScheduler::aboutToStartRender
 
 void
@@ -2594,7 +2646,10 @@ ViewerDisplayScheduler::timelineGoTo(int time)
 {
     ViewerInstancePtr viewer = _viewer.lock();
 
-    viewer->getTimeline()->seekFrame(time, false, 0, eTimelineChangeReasonPlaybackSeek);
+    // the playing viewer is the one using the timeline: the timeline change does not make it render the current frame
+    // again (Gui::renderViewersAndRefreshKnobsAfterTimelineTimeChange()), which would restart the playback at every
+    // frame after a seek that made no viewer the one using the timeline (e.g. Previous Keyframe)
+    viewer->getTimeline()->seekFrame(time, true, viewer.get(), eTimelineChangeReasonPlaybackSeek);
 }
 
 int
@@ -2915,23 +2970,41 @@ RenderEngine::renderCurrentFrameInternal(bool enableRenderStats,
     }
 
 
-    ///If the scheduler is already doing playback, continue it
+    ///If the scheduler is already doing playback, continue it, unless it was stopped (stopPlayback() for K, or
+    ///abortRenderingNoRestart()) and is not done yet: then just render the current frame
     if (_imp->scheduler) {
-        bool working = _imp->scheduler->isWorking();
-        if (working) {
-            _imp->scheduler->abortThreadedTask();
-        }
-        if ( working || isPlaybackAutoRestartEnabled() ) {
+        if ( isPlaybackAutoRestartEnabled() ) {
+            if ( _imp->scheduler->hasQueuedTasks() ) {
+                // a start is queued (e.g. J or L during the playback, waiting for its abort): it begins after this
+                // change, so it renders it, and a restart here would replace it
+                return;
+            }
+            if ( _imp->scheduler->isWorking() ) {
+                _imp->scheduler->abortThreadedTask();
+            }
             RenderDirectionEnum lastDirection;
             std::vector<ViewIdx> lastViews;
             _imp->scheduler->getLastRunArgs(&lastDirection, &lastViews);
-            _imp->scheduler->renderFromCurrentFrame( enableRenderStats, lastViews,  lastDirection);
+            _imp->scheduler->renderFromCurrentFrame(enableRenderStats, lastViews, lastDirection, true);
 
             return;
         }
     }
 
 
+    renderCurrentFrameNotAsPlayback(enableRenderStats, canAbort);
+}
+
+void
+RenderEngine::renderCurrentFrameNotAsPlayback(bool enableRenderStats,
+                                              bool canAbort)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+
+    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( _imp->output.lock().get() );
+    if (!isViewer) {
+        return;
+    }
     {
         QMutexLocker k(&_imp->schedulerCreationLock);
         if (!_imp->scheduler) {
@@ -3049,10 +3122,27 @@ RenderEngine::abortRenderingNoRestart(bool keepOldestRender)
     return false;
 }
 
-bool
-RenderEngine::abortRenderingAutoRestart()
+void
+RenderEngine::stopPlayback()
 {
-    if ( abortRenderingInternal(true) ) {
+    // Also when nothing is rendering: between the abort of a playback for a restart (e.g. after a parameter change)
+    // and the start of that restart, neither the restart that is queued nor a later one must play on
+    setPlaybackAutoRestartEnabled(false);
+    const bool droppedStart = _imp->scheduler && _imp->scheduler->clearQueuedTasks();
+    abortRenderingInternal(true);
+    if (droppedStart) {
+        // The dropped start would have shown the change that queued it, and the playback that it restarts may have
+        // reported its end already: report the stop, after which the viewer shows the current frame
+        // (ViewerTab::onEngineStopped()). Posted: when L or J (which stop first) start a playback at once, the viewer
+        // then skips that render.
+        QMetaObject::invokeMethod(this, [this] { Q_EMIT renderFinished(1); }, Qt::QueuedConnection);
+    }
+}
+
+bool
+RenderEngine::abortRenderingAutoRestart(bool keepOldestRender)
+{
+    if ( abortRenderingInternal(keepOldestRender) ) {
         return true;
     }
 
@@ -3706,7 +3796,10 @@ ViewerCurrentFrameRequestScheduler::renderCurrentFrame(bool enableRenderStats,
 
         for (int i = 0; i < 2; ++i) {
             args[i] = std::make_shared<ViewerArgs>();
-            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, rotoPaintNode, stats, args[i].get() );
+            // without the roto paint node, as RenderCurrentFrameFunctorRunnable renders these (a neat render too): with
+            // it, the arguments would be made for a render without the texture cache, and renderViewer_internal(),
+            // which uses the texture cache, would get no tile size
+            status[i] = _imp->viewer->getRenderViewerArgsAndCheckCache_public( frame, false, view, i, viewerHash, canAbort, NodePtr(), stats, args[i].get() );
 
             clearTexture[i] = status[i] == ViewerInstance::eViewerRenderRetCodeFail || status[i] == ViewerInstance::eViewerRenderRetCodeBlack;
             if (clearTexture[i] || args[i]->params->isViewerPaused) {

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -364,6 +364,13 @@ private:
     // Warn once per plug-in and param if a param that never animates in Natron (Bytes, StrChoice) sets
     // kOfxParamPropAnimates to 1.
     void warnIfAnimates(const std::string& paramName, const OFX::Host::Param::Descriptor& descriptor) const;
+
+    // Whether param is the 'Transition' parameter of the transition context, which the host controls (see
+    // setTransitionParamProperties()).
+    bool isTransitionParam(const OFX::Host::Param::Instance& param) const;
+
+    // The label, hint, range and placement that the host gives to the 'Transition' parameter (#87).
+    static void setTransitionParamProperties(OFX::Host::Param::Instance& param);
 };
 
 class OfxImageEffectDescriptor

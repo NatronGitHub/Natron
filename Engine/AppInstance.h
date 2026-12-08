@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,11 +28,13 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <vector>
 #include <list>
 #include <string>
 #include <utility>
 #include <limits>
+#include <optional>
 #include <cstddef>              // for NULL
 
 #include <QtGlobal>      // for Q_UNUSED
@@ -275,7 +277,10 @@ public:
      * between beginUndoGroup() and endUndoGroup() are recorded, and become one undo step on the undo stack of
      * the node graph when the outermost group ends (see PythonUndoGroupCommand). Groups nest. In background
      * mode, nothing is recorded. endUndoGroup() returns false if no group is open. Only on the main thread:
-     * elsewhere they return false and the record functions do nothing.
+     * elsewhere they return false and the record functions do nothing. While an UndoGroupsSuspender lives, the
+     * groups that were open when it was made stay open but record nothing, and a group begun meanwhile is a new
+     * outermost one, whose undo step is pushed after the step of the suspended group, when that group ends.
+     * getUndoGroupDepth() counts the suspended groups too; it returns 0 off the main thread.
      **/
     bool beginUndoGroup(const std::string& text); // false if not called from the main thread
     bool endUndoGroup();
@@ -289,13 +294,45 @@ public:
 
     /**
      * @brief Called by the Python API before it changes a knob, the inputs of a node, or after it creates a
-     * node, while an undo group is open (they do nothing otherwise). deleteNodeInUndoGroup() deactivates
-     * the node and returns true when a group records it; the caller destroys the node otherwise.
+     * node, while an undo group that is not suspended (UndoGroupsSuspender) is open; they do nothing otherwise.
+     * deleteNodeInUndoGroup() deactivates the node and returns true when a group records it; the caller destroys
+     * the node otherwise.
      **/
     void recordKnobForUndoGroup(const KnobIPtr& knob);
+    // What the Python API changed in a knob (recordKnobSetByProjectScript()), as bits
+    enum KnobSetByScriptEnum
+    {
+        eKnobSetByScriptValue = 1, // its values, animation, expressions or links
+        eKnobSetByScriptDefault = 2,
+        eKnobSetByScriptState = 4, // visible or enabled
+    };
+
+    // Called by the Python API when it changes a knob: while a Python project's script runs, the knob keeps what
+    // the script set (what: KnobSetByScriptEnum bits) when the decoder of its Read reads its file
+    void recordKnobSetByProjectScript(const KnobIPtr& knob, int what);
     void recordInputsForUndoGroup(const NodePtr& node);
     void recordNodeCreatedForUndoGroup(const NodePtr& node);
     bool deleteNodeInUndoGroup(const NodePtr& node, bool autoReconnect);
+
+    /**
+     * @brief While an object of this class lives (on the main thread), the undo groups open in each app when it was
+     * made record nothing: the graph edits that the *Later() functions of the Python API (Effect.destroyLater(), ...)
+     * queued to the main thread are not those of the script that has a group open when they are made, and a queued
+     * deletion destroys the node, as outside a group (#2527). A callback that the queued edit runs can still make its
+     * own undo step: a group it begins is a new outermost one (#2550). When the object goes, a group that the
+     * callback left open is ended (its edits are its undo step), and the suspended groups record again.
+     **/
+    class UndoGroupsSuspender
+    {
+    public:
+        UndoGroupsSuspender();
+        ~UndoGroupsSuspender();
+        UndoGroupsSuspender(const UndoGroupsSuspender&) = delete;
+        UndoGroupsSuspender& operator=(const UndoGroupsSuspender&) = delete;
+
+    private:
+        std::vector<AppInstanceWPtr> _apps; // the apps whose groups it suspended
+    };
 
 protected:
 
@@ -345,9 +382,16 @@ public:
     }
 
     /**
-     * @brief Checks for a new version of Natron
+     * @brief Checks for a new version of Natron, waiting a few seconds at most for the answer
      **/
     void checkForNewVersion() const;
+
+    /**
+     * @brief Checks for a new version of Natron with the file at url: false if it got no answer (the file, or an
+     * error) within timeoutMs, after which it stops waiting
+     **/
+    bool checkForNewVersion(const QString& url, int timeoutMs) const;
+
     virtual void onMaxPanelsOpenedChanged(int /*maxPanels*/)
     {
     }
@@ -414,6 +458,34 @@ public:
      **/
     bool computeHashAfterNodeTreeCreation(const NodePtr& node) WARN_UNUSED_RETURN;
 
+    /**
+     * @brief Tell the effects whose inputs were connected while the last node tree was created (a paste, a clone, a
+     * PyPlug instance, a Python project), when Node::onInputChanged() doesn't call their action, that their inputs are
+     * connected, as after a project load (Node::onInputsRestoredAfterProjectLoad(), #1100). Call it once the input
+     * related data of the tree are computed: NodeCollection::forceComputeInputDependentDataOnAllTrees() does. Does
+     * nothing while a node tree is created.
+     **/
+    void notifyInputsConnectedInNodeTree();
+
+    /**
+     * @brief Calls notify on each node of nodes that belongs to this app and whose effect wants to be told that its
+     * inputs are connected (EffectInstance::wantsInputsRestoredAfterProjectLoad()): notify calls
+     * Node::onInputsRestoredAfterProjectLoad(). Upstream nodes first, so that an effect sees the metadata of its inputs
+     * as refreshed after their own action: the nodes upstream of each root (a node of nodes that no node of nodes
+     * reads), and the nodes inside a Group before it. The render thread storage that the actions need is set once on
+     * the tree of each root, not once per effect: setting it walks the whole upstream tree, so once per effect costs
+     * O(n^2) on a chain of n effects (#1447, #2289). notify returns true if the action changed a knob that affects the
+     * render (the hashes changed): the storage is set again for the next action. Setting it may wait for an OpenGL
+     * context of the pool, as in Node::onInputChanged().
+     **/
+    void notifyInputsRestored(const NodesList& nodes, const std::function<bool(const NodePtr&)>& notify);
+
+    /**
+     * @brief Forget the nodes that notifyInputsConnectedInNodeTree() would tell: their tree creation failed, or the
+     * project is reset. Does nothing while a node tree is created.
+     **/
+    void discardInputsConnectedInNodeTree();
+
     virtual void appendToScriptEditor(const std::string& str);
     // Same as appendToScriptEditor(), for plain text (e.g. Python output), which must not be taken for HTML
     virtual void appendPlainTextToScriptEditor(const std::string& str);
@@ -475,7 +547,22 @@ public:
     bool saveTemp(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool save(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
     virtual bool saveAs(const std::string& filename, ProjectFileFormatEnum format = eProjectFileFormatNone);
-    virtual AppInstancePtr loadProject(const std::string& filename);
+    // Loads filename in place of the current project (with a GUI, see GuiAppInstance::loadProject()).
+    // missingPluginsAction: what to do with its nodes whose plug-in is missing or unsupported, none to ask
+    // chooseMissingPluginsAction() (see Project::loadProject()).
+    virtual AppInstancePtr loadProject(const std::string& filename,
+                                       const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt);
+
+    /**
+     * @brief What to do with the nodes of the project file projectFile whose plug-in is missing or unsupported, for a
+     * load that wasn't told (see Project::loadProject()). They are placeholders until the load applies the answer.
+     * In background mode, the --missing-plugins option of the command line (eMissingPluginsActionFail without it).
+     * *listShown: set to true if the user saw the list and chose eMissingPluginsActionFail (Cancel): the load then
+     * fails without an error dialog.
+     **/
+    virtual MissingPluginsActionEnum chooseMissingPluginsAction(const QString& projectFile,
+                                                                const std::list<MissingPluginNode>& nodes,
+                                                                bool* listShown);
 
     ///Close the current project but keep the window
     virtual bool resetProject();
@@ -551,8 +638,6 @@ public Q_SLOTS:
 
     void newVersionCheckDownloaded();
 
-    void newVersionCheckError();
-
     void onBackgroundRenderProcessFinished();
 
     void onQueuedRenderFinished(int retCode);
@@ -571,6 +656,10 @@ protected:
     }
 
 private:
+
+    // UndoGroupsSuspender: sets aside the open undo group (no group is open then), and puts it back
+    void suspendUndoGroup();
+    void resumeUndoGroup();
 
     /// finishedProcess: the process of a render run in a separate process, else NULL
     void startNextQueuedRender(OutputEffectInstance* finishedWriter, const ProcessHandler* finishedProcess = NULL);
@@ -611,6 +700,37 @@ public:
             a->setIsCreatingNodeTree(false);
         }
     }
+};
+
+/**
+ * @brief Unless keep() was called, discards on destruction the nodes that the node tree creations during its lifetime
+ * queued for AppInstance::notifyInputsConnectedInNodeTree(): the tree creation failed (a Python error, a paste error),
+ * and nothing will tell them (#1100). keep() leaves them to the caller's refresh
+ * (NodeCollection::forceComputeInputDependentDataOnAllTrees(), which tells them). Declare it before the
+ * CreatingNodeTreeFlag_RAII, so that it is destroyed after it. Does nothing within a larger node tree creation: the
+ * outermost one queues them.
+ **/
+class InputsConnectedInNodeTree_RAII
+{
+public:
+    explicit InputsConnectedInNodeTree_RAII(AppInstance* app)
+        : _app(app)
+    {
+    }
+
+    InputsConnectedInNodeTree_RAII(const InputsConnectedInNodeTree_RAII&) = delete;
+    InputsConnectedInNodeTree_RAII& operator=(const InputsConnectedInNodeTree_RAII&) = delete;
+
+    ~InputsConnectedInNodeTree_RAII();
+
+    void keep()
+    {
+        _keep = true;
+    }
+
+private:
+    AppInstance* const _app;
+    bool _keep = false;
 };
 
 /**

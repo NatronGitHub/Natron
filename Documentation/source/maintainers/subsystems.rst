@@ -24,8 +24,7 @@ Undo/redo spans Engine and Gui through the usual interface seam:
   ``TrackerUndoCommand`` (Engine).
 
 When you add an editing operation, implement it as an undo command rather than
-mutating state directly — otherwise it will silently break undo, the source of
-bugs like `#839 <https://github.com/NatronGitHub/Natron/issues/839>`_.
+mutating state directly — otherwise it will silently break undo, a recurring source of bugs.
 
 Autosave and crash recovery
 ---------------------------
@@ -38,9 +37,14 @@ resilience:
   Autosave is triggered on inactivity and after significant edits. On startup
   Natron detects a leftover autosave and offers to recover it
   (``loadProject(..., attemptToLoadAutosave)``).
-- Rendering in a separate process (``ProcessHandler``,
-  ``ProcessInputChannel``) is how a crash in a render process does not take
-  the GUI down with it.
+- With the "Render in a separate process" preference on (``renderNewProcess``,
+  off by default), ``AppInstance::startWritersRendering`` saves the project
+  (``RENDER_SAVE.ntp``) and renders each writer in a background Natron process
+  (``-b -w <writer>``), which reports its progress over a local socket
+  (``ProcessHandler`` in the GUI, ``ProcessInputChannel`` in the render
+  process). A crash of either process then leaves the other running. This
+  applies only to the renders of writers; Viewer renders always run in the GUI
+  process.
 
 If you change the project model or the save path, verify that autosave and
 recovery still round-trip — this is a data-safety feature.
@@ -51,13 +55,11 @@ Crash reporting
 Natron 2.6 has **no crash reporter**: the former out-of-process reporter built
 on Google Breakpad (``CrashReporter``, ``CrashReporterCLI``, ``BreakpadClient``
 and the ``libs/google-breakpad`` submodule) was never shipped by the 2.6 builds
-and was removed. A crash reporter will come back with sentry-native/Crashpad
-(`#1183 <https://github.com/NatronGitHub/Natron/issues/1183>`_). Until then,
+and was removed. A crash reporter will come back with sentry-native/Crashpad. Until then,
 crashes are diagnosed from backtraces: a debugger, the system crash log, or the
 ``SIGSEGV`` handler that prints a backtrace on Linux.
 
-Because so many issues are unreproducible "random crashes" (for example
-`#557 <https://github.com/NatronGitHub/Natron/issues/557>`_), bringing a crash-reporting
+Because so many issues are unreproducible "random crashes", bringing a crash-reporting
 pipeline back — dumps captured, symbols available, reports delivered — is one
 of the highest-leverage things a maintainer can do (see :ref:`maint-todo`).
 
@@ -98,8 +100,7 @@ Resources
 Icons, shaders, fonts, stylesheets, OpenColorIO configs, MIME data and bundled
 PyPlugs are embedded through Qt's resource system: ``Gui/GuiResources.qrc``
 indexes the files under ``Gui/Resources/`` (``Images``, ``Fonts``,
-``Stylesheets``, ``PyPlugs``, …), and CMake's ``AUTORCC`` (or the deprecated
-qmake build's rcc step) compiles them into the binary. Reference embedded files with ``:/`` paths. Add
+``Stylesheets``, ``PyPlugs``, …), and CMake's ``AUTORCC`` compiles them into the binary. Reference embedded files with ``:/`` paths. Add
 new assets to the ``.qrc`` so they are packaged.
 
 Logging
@@ -130,8 +131,8 @@ GPU rendering path
 
 Beyond the OpenGL *viewer*, effects can render on the GPU. Natron implements the
 OpenFX OpenGL-render suite so capable plug-ins render into GL textures, using the
-off-screen contexts from ``OSGLContext`` / ``GPUContextPool``
-(:ref:`maint-rendering`). Natron's own GL helpers include ``GLShader``
-(shader-program wrapper) and ``DefaultShaders``; the Shadertoy node is a notable
+off-screen contexts of openfx HostSupport (``GPUContextPool``)
+(:ref:`maint-rendering`). Natron's own GL helper ``GLShader`` wraps
+shader programs; the Shadertoy node is a notable
 GPU effect. Whether a given render runs on CPU or GPU depends on plug-in support
 and the user's settings.

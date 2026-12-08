@@ -5,7 +5,11 @@
 # LibRaw 0.19+ dropped the GPL demosaic packs: patch-libraw-0.22.3-gpl-demosaic-packs.diff restores them
 # (from https://github.com/devernay/LibRaw/commit/56970694). When bumping LIBRAW_VERSION, check that
 # the patch still applies and that "make check" (tests/demosaic_test) reports the packs.
+# The GPL builds use libraw-gpl3 (both packs: GPL 3.0 or later), the COMMERCIAL ones libraw-lgpl.
 LIBRAW_VERSION=0.22.3
+# recorded in $SDK_HOME/share/natron-sdk/libraw.version: a change rebuilds LibRaw (and OpenImageIO)
+# in an existing SDK ("+gpl3": the GPL builds moved from libraw-gpl2 to libraw-gpl3)
+LIBRAW_SDK_VERSION="${LIBRAW_VERSION}+gpl3"
 LIBRAW_PACKS_VERSION=0.18.8
 LIBRAW_TAR="LibRaw-${LIBRAW_VERSION}.tar.gz"
 LIBRAW_SHA256=789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4
@@ -24,7 +28,7 @@ if build_step && { force_build || { [ "${REBUILD_LIBRAW:-}" = "1" ]; }; }; then
     rm -rf "$SDK_HOME"/libraw-gpl2 || true
     rm -rf "$SDK_HOME"/libraw-lgpl || true
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/libraw-gpl2/lib/pkgconfig/libraw.pc" ] || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/libraw-gpl2/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion libraw)" != "$LIBRAW_VERSION" ]; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/libraw-gpl3/lib/pkgconfig/libraw.pc" ] || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/libraw-gpl3/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion libraw)" != "$LIBRAW_VERSION" ] || [ "$(cat "$SDK_HOME/share/natron-sdk/libraw.version" 2>/dev/null)" != "$LIBRAW_SDK_VERSION" ]; }; }; then
     start_build
     # remove the previous build (e.g. libraw_r.so.16 of 0.18) before installing the new one
     rm -rf "$SDK_HOME"/libraw-gpl3 "$SDK_HOME"/libraw-gpl2 "$SDK_HOME"/libraw-lgpl
@@ -40,18 +44,11 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/libraw-gpl2/lib/pkgconfig/
     LIBRAW_PACK_GPL3_DIR="$PWD/LibRaw-demosaic-pack-GPL3-${LIBRAW_PACKS_VERSION}"
     # the demosaic packs are off by default (LGPL build); configure fails if an enabled pack is missing
     LGPL_CONF_FLAGS=( --disable-static --enable-shared --enable-lcms --enable-jpeg )
-    GPL2_CONF_FLAGS=( "${LGPL_CONF_FLAGS[@]}" --enable-demosaic-pack-gpl2="$LIBRAW_PACK_GPL2_DIR" )
     GPL3_CONF_FLAGS=( "${LGPL_CONF_FLAGS[@]}" --enable-demosaic-pack-gpl2="$LIBRAW_PACK_GPL2_DIR" --enable-demosaic-pack-gpl3="$LIBRAW_PACK_GPL3_DIR" )
     env CFLAGS="$BF" CXXFLAGS="$BF" CPPFLAGS="-D__STDC_LIMIT_MACROS -D__STDC_CONSTANT_MACROS" ./configure --prefix="$SDK_HOME/libraw-gpl3" "${GPL3_CONF_FLAGS[@]}"
     make -j${MKJOBS}
     make check   # tests/demosaic_test: checks which demosaic packs are active
     check_packs yes yes
-    make install
-    make distclean
-    env CFLAGS="$BF" CXXFLAGS="$BF" CPPFLAGS="-D__STDC_LIMIT_MACROS -D__STDC_CONSTANT_MACROS" ./configure --prefix="$SDK_HOME/libraw-gpl2" "${GPL2_CONF_FLAGS[@]}"
-    make -j${MKJOBS}
-    make check   # tests/demosaic_test: checks which demosaic packs are active
-    check_packs yes no
     make install
     make distclean
     env CFLAGS="$BF" CXXFLAGS="$BF" CPPFLAGS="-D__STDC_LIMIT_MACROS -D__STDC_CONSTANT_MACROS" ./configure --prefix="$SDK_HOME/libraw-lgpl" "${LGPL_CONF_FLAGS[@]}"
@@ -61,7 +58,9 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/libraw-gpl2/lib/pkgconfig/
     make install
     popd
     rm -rf "LibRaw-${LIBRAW_VERSION}"
-    # OpenImageIO must be rebuilt against this libraw-gpl2 (the plugins and OIIO must use the same LibRaw)
+    mkdir -p "$SDK_HOME/share/natron-sdk"
+    echo "$LIBRAW_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/libraw.version"
+    # OpenImageIO must be rebuilt against this libraw-gpl3 (the plugins and OIIO must use the same LibRaw)
     rm -rf "$SDK_HOME/lib/libOpenImage"* "$SDK_HOME/include/OpenImage"* || true
     end_build
 fi

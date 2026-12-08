@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -120,15 +120,8 @@ struct Graph
 canRunTest(const char* pluginID,
            const char* downstreamID = nullptr)
 {
-    for (const char* id : { pluginID, kNatronTestPluginGenerator, downstreamID }) {
-        if ( id && !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
-    }
-
-    return true;
+    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator }) &&
+           ( !downstreamID || NatronTestPlugin::requireTestPlugins({ downstreamID }) );
 }
 
 // Render a few frames interactively (out of order, as when scrubbing the timeline), then the frame range

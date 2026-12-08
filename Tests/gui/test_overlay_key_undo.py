@@ -4,6 +4,9 @@
 # each in its own edit block, outside any drag. MultipleKnobEditsUndoCommand::mergeWith() merged the second block
 # into the first one when the second parameter came after the first one in its walk, so that one of the two orders
 # below was a single undo step. Two blocks that change the same parameter are still one undo step.
+# During a playback, just after a parameter change (which leaves an overlay redraw pending), the overlay still traps E,
+# and K, which it does not trap, still reaches the viewer and stops the playback (#2435): the status of that redraw was
+# returned as the one of the key action, so the viewer took K as trapped by the overlay.
 import NatronGuiTest
 from natrontest import *
 
@@ -35,11 +38,6 @@ def press(key):
     wait_idle()
 
 
-def undo():
-    NatronGuiTest.sendKey("Viewer1", "Ctrl+Z")
-    wait_idle()
-
-
 check(values() == (0.0, 0.0), "initial x, y: %r" % (values(),))
 
 # x then y, then y then x: one undo step per key press in both orders
@@ -48,12 +46,12 @@ for keys, after_first in (("ET", (1.0, 0.0)), ("TE", (0.0, 1.0))):
         press(key)
     print("after %s: %r" % (" then ".join(keys), values()))
     check(values() == (1.0, 1.0), "after %s, x, y are %r instead of (1, 1)" % (" then ".join(keys), values()))
-    undo()
+    undo("Viewer1")
     print("after one undo: %r" % (values(),))
     check(values() == after_first,
           "after %s and one undo, x, y are %r instead of %r: the two edits were one undo step"
           % (" then ".join(keys), values(), after_first))
-    undo()
+    undo("Viewer1")
     print("after two undos: %r" % (values(),))
     check(values() == (0.0, 0.0), "after %s and two undos, x, y are %r instead of (0, 0)" % (" then ".join(keys), values()))
 
@@ -62,8 +60,29 @@ press("E")
 press("E")
 print("after E then E: %r" % (values(),))
 check(values() == (2.0, 0.0), "after E then E, x, y are %r instead of (2, 0)" % (values(),))
-undo()
+undo("Viewer1")
 print("after one undo: %r" % (values(),))
 check(values() == (0.0, 0.0),
       "after E then E and one undo, x, y are %r instead of (0, 0): the two edits of x were two undo steps"
       % (values(),))
+
+# during a playback, just after a parameter change: E is trapped by the overlay, and K stops the playback
+app.getProjectParam("frameRange").set(1, 1000)
+v = app.getViewer("Viewer1")
+v.setFrameRange(1, 1000)
+v.seek(1)
+wait_idle()
+x0 = x.getValue()
+NatronGuiTest.sendKey("Viewer1", "L")
+try:
+    NatronGuiTest.waitIdle(0.3, 0.0)
+    y.setValue(y.getValue() + 1.0)
+    NatronGuiTest.waitIdle(0.25, 0.0)
+    NatronGuiTest.sendKey("Viewer1", "E")
+    NatronGuiTest.waitIdle(0.1, 0.0)
+finally:
+    NatronGuiTest.sendKey("Viewer1", "K")
+check(NatronGuiTest.waitIdle(10), "a parameter change during a playback, then K: K did not stop the playback")
+print("E during a playback, after a parameter change: x %r -> %r" % (x0, x.getValue()))
+check(x.getValue() == x0 + 1.0, "E during a playback, after a parameter change: x is %r instead of %r"
+      % (x.getValue(), x0 + 1.0))

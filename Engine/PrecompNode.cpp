@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -414,15 +414,17 @@ PrecompNodePrivate::reloadProject(bool setWriteNodeChoice)
     precompInputs.clear();
 
     ProjectPtr project = app.lock()->getProject();
-    project->resetProject();
     {
-        //Set a temporary timeline that will be used while loading the project.
-        //This is to avoid that the seekFrame call has an effect on this project since they share the same timeline
+        // A temporary timeline while the project is reset and loaded: the reset (#2355) and the load seek the
+        // timeline, which, once a project was loaded, is the one of this node's app (see below)
         TimeLinePtr tmpTimeline( new TimeLine( project.get() ) );
         project->setTimeLine(tmpTimeline);
     }
+    project->resetProject();
 
-    bool ok  = project->loadProject( path, fileUnPathed);
+    // placeholders for the nodes whose plug-in is missing (#2134): the rest of the precomp loads, and those that
+    // depend on them fail to render with a message that names the plug-in
+    bool ok  = project->loadProject(path, fileUnPathed, false, true, eMissingPluginsActionPlaceholder);
     if (!ok) {
         project->resetProject();
     }

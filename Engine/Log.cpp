@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -80,7 +80,9 @@ public:
             return;
         }
         _file = new QFile( fileName.c_str() );
-        _file->open(QIODevice::WriteOnly | QIODevice::Truncate);
+        if ( !_file->open(QIODevice::WriteOnly | QIODevice::Truncate) ) {
+            std::fprintf( stderr, "Log: cannot write %s: %s\n", fileName.c_str(), _file->errorString().toLocal8Bit().constData() );
+        }
         _stream = new QTextStream(_file);
     }
 

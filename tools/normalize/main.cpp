@@ -1,6 +1,7 @@
 /****************************************************************************
 **
 ** Copyright (C) 2015 The Qt Company Ltd.
+** Copyright (C) 2018-2027 The Natron developers
 ** Contact: http://www.qt.io/licensing/
 **
 ** This file is part of the utils of the Qt Toolkit.
@@ -38,156 +39,238 @@
 ** $QT_END_LICENSE$
 **
 ****************************************************************************/
-#include <qcoreapplication.h>
-#include <qdiriterator.h>
-#include <qfile.h>
-#include <qmetaobject.h>
-#include <qstring.h>
-#include <qtextstream.h>
 
-#include <qdebug.h>
+// normalize: list (or, with --modify, rewrite) the C++ files whose SIGNAL() and SLOT()
+// strings are not in the form QMetaObject::normalizedSignature() gives. See README.md.
+// Based on Qt 4's util/normalize, ported to Qt 5 and Qt 6. The files are processed as bytes,
+// so their encoding and line endings are kept. It applies the rules of the Qt it is built with.
+// The CI and the pre-commit hook run normalize.py, which follows Qt 5's rules by default (the
+// reference on RB-2.6) or Qt 6's with --qt=6, and is tested against this program (the
+// normalize_tool test) with the rules of the Qt it is built with.
 
-#include <limits.h>
-#include <stdio.h>
+#include <QtCore/QByteArray>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QDirIterator>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QMetaObject>
+#include <QtCore/QSaveFile>
+#include <QtCore/QString>
+#include <QtCore/QStringList>
 
-static bool printFilename = true;
-static bool modify = false;
+#include <algorithm>
+#include <cstdio>
 
-QString signature(const QString &line, int pos)
+namespace {
+
+bool
+isIdentifierChar(char c)
 {
-    int start = pos;
-    // find first open parentheses
-    while (start < line.length() && line.at(start) != QLatin1Char('('))
-        ++start;
-    int i = ++start;
-    int par = 1;
-    // find matching closing parentheses
-    while (i < line.length() && par > 0) {
-        if (line.at(i) == QLatin1Char('('))
-            ++par;
-        else if (line.at(i) == QLatin1Char(')'))
-            --par;
-        ++i;
-    }
-    if (par == 0)
-        return line.mid(start, i - start - 1);
-    return QString();
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-bool checkSignature(const QString &fileName, QString &line, const char *sig)
+// Normalizes every SIGNAL(...) and SLOT(...) argument in `text`, in place, and returns how many
+// changed. An argument that spans several lines is left alone.
+int
+normalizeText(QByteArray &text)
 {
-    static QStringList fileList;
-
-    int idx = -1;
-    bool found = false;
-    while ((idx = line.indexOf(sig, ++idx)) != -1) {
-        const QByteArray sl(signature(line, idx).toLocal8Bit());
-        QByteArray nsl(QMetaObject::normalizedSignature(sl.constData()));
-        if (sl != nsl) {
-            found = true;
-            if (printFilename && !fileList.contains(fileName)) {
-                fileList.prepend(fileName);
-                printf("%s\n", fileName.toLocal8Bit().constData());
+    int changed = 0;
+    for (const QByteArray &keyword : { QByteArray("SIGNAL"), QByteArray("SLOT") }) {
+        qsizetype pos = 0;
+        while ( ( pos = text.indexOf(keyword, pos) ) != -1 ) {
+            const qsizetype keywordStart = pos;
+            pos += keyword.size();
+            // a whole word: not Q_SLOTS, Q_SIGNAL, MYSLOT...
+            if ( ( keywordStart > 0 && isIdentifierChar( text.at(keywordStart - 1) ) ) ||
+                 ( pos < text.size() && isIdentifierChar( text.at(pos) ) ) ) {
+                continue;
             }
-            if (modify)
-                line.replace(sl, nsl);
-            //qDebug("expected '%s', got '%s'", nsl.data(), sl.data());
+            qsizetype open = pos;
+            while ( open < text.size() && (text.at(open) == ' ' || text.at(open) == '\t') ) {
+                ++open;
+            }
+            if ( open >= text.size() || text.at(open) != '(' ) {
+                continue;
+            }
+            // find the matching closing parenthesis on the same line
+            qsizetype close = open + 1;
+            int depth = 1;
+            for (; close < text.size() && depth > 0; ++close) {
+                const char c = text.at(close);
+                if (c == '\n') {
+                    break;
+                } else if (c == '(') {
+                    ++depth;
+                } else if (c == ')') {
+                    --depth;
+                }
+            }
+            if (depth != 0) {
+                continue;
+            }
+            // text[open + 1, close - 1) is the argument
+            const qsizetype start = open + 1;
+            const qsizetype length = close - 1 - start;
+            const QByteArray signature = text.mid(start, length);
+            const QByteArray normalized = QMetaObject::normalizedSignature( signature.constData() );
+            if (normalized == signature) {
+                pos = start + length;
+            } else {
+                text.replace(start, length, normalized);
+                ++changed;
+                pos = start + normalized.size();
+            }
         }
     }
-    return found;
+
+    return changed;
 }
 
-void writeChanges(const QString &fileName, const QStringList &lines)
+bool
+isSourceFile(const QString &path)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::WriteOnly)) {
-        qDebug("unable to open file '%s' for writing (%s)", fileName.toLocal8Bit().constData(), file.errorString().toLocal8Bit().constData());
-        return;
+    static const char* const suffixes[] = { ".cpp", ".cxx", ".cc", ".h", ".hpp", ".mm" };
+
+    for (const char* suffix : suffixes) {
+        if ( path.endsWith( QLatin1String(suffix) ) ) {
+            return true;
+        }
     }
-    QTextStream stream(&file);
-    for (int i = 0; i < lines.count(); ++i)
-        stream << lines.at(i);
+
+    return false;
+}
+
+void
+printUsage()
+{
+    std::printf("usage: normalize [--modify] [--qt=5|6] <path>...\n"
+                "  Lists the files that contain SIGNAL() or SLOT() strings that are not normalized\n"
+                "  (QMetaObject::normalizedSignature()), and exits with status 1 if there are any.\n"
+                "  A <path> is a file, or a directory searched recursively for C++ files\n"
+                "  (*.cpp, *.cxx, *.cc, *.h, *.hpp, *.mm).\n"
+                "  --modify: normalize them in place and list the files changed.\n"
+                "  --qt=5, --qt=6: the rules of Qt 5.15 or Qt 6 (normalize.py: 5 by default;\n"
+                "  the C++ normalize: the Qt it is built with, the only one it accepts).\n");
+}
+
+enum class Result { Clean, NeedsChanges, Error };
+
+Result
+processFile(const QString &path,
+            bool modify,
+            int *totalChanged)
+{
+    QFile file(path);
+
+    if ( !file.open(QIODevice::ReadOnly) ) {
+        std::fprintf( stderr, "normalize: cannot read %s: %s\n", qPrintable(path), qPrintable( file.errorString() ) );
+
+        return Result::Error;
+    }
+    QByteArray text = file.readAll();
     file.close();
+    const int changed = normalizeText(text);
+    if (changed == 0) {
+        return Result::Clean;
+    }
+    *totalChanged += changed;
+    std::printf( "%s\n", qPrintable(path) );
+    if (!modify) {
+        return Result::NeedsChanges;
+    }
+    // QSaveFile: the file is replaced only once it is completely written
+    QSaveFile out(path);
+    if ( !out.open(QIODevice::WriteOnly) || (out.write(text) != text.size()) || !out.commit() ) {
+        std::fprintf( stderr, "normalize: cannot write %s: %s\n", qPrintable(path), qPrintable( out.errorString() ) );
+
+        return Result::Error;
+    }
+
+    return Result::Clean;
 }
+} // anon namespace
 
-void check(const QString &fileName)
-{
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qDebug("unable to open file: '%s' (%s)", fileName.toLocal8Bit().constData(), file.errorString().toLocal8Bit().constData());
-        return;
-    }
-    QStringList lines;
-    bool found = false;
-    while (true) {
-        QByteArray bline = file.readLine(16384);
-        if (bline.isEmpty())
-            break;
-        QString line = QString::fromLocal8Bit(bline);
-        Q_ASSERT_X(line.endsWith("\n"), "check()", fileName.toLocal8Bit().constData());
-        found |= checkSignature(fileName, line, "SLOT");
-        found |= checkSignature(fileName, line, "SIGNAL");
-        if (modify)
-            lines << line;
-    }
-    file.close();
-
-    if (found && modify) {
-        printf("Modifying file: '%s'\n", fileName.toLocal8Bit().constData());
-        writeChanges(fileName, lines);
-    }
-}
-
-void traverse(const QString &path)
-{
-    QDirIterator dirIterator(path, QDir::NoDotAndDotDot | QDir::Dirs | QDir::Files | QDir::NoSymLinks);
-
-    while (dirIterator.hasNext()) {
-        QString filePath = dirIterator.next();
-        if (filePath.endsWith(".cpp"))
-            check(filePath);
-        else if (QFileInfo(filePath).isDir())
-            traverse(filePath); // recurse
-    }
-}
-
-int main(int argc, char *argv[])
+int
+main(int argc,
+     char *argv[])
 {
     QCoreApplication app(argc, argv);
+    QStringList args = QCoreApplication::arguments();
 
-    if (app.argc() < 2 || (app.argc() == 2 && (app.argv()[1][0] == '-'))) {
-        printf("usage: normalize [--modify] <path>\n");
-        printf("  <path> can be a single file or a directory (default: look for *.cpp recursively)");
-        printf("  Outputs all filenames that contain non-normalized SIGNALs and SLOTs\n");
-        printf("  with --modify: fix all occurrences of non-normalized SIGNALs and SLOTs\n");
-        return 1;
+    args.removeFirst();
+    bool modify = false;
+    int qtMajor = QT_VERSION_MAJOR;
+    while ( !args.isEmpty() &&
+            ( ( args.first() == QLatin1String("--modify") ) || ( args.first() == QLatin1String("--qt=5") ) ||
+              ( args.first() == QLatin1String("--qt=6") ) ) ) {
+        if ( args.first() == QLatin1String("--modify") ) {
+            modify = true;
+        } else {
+            qtMajor = ( args.first() == QLatin1String("--qt=5") ) ? 5 : 6;
+        }
+        args.removeFirst();
+    }
+    if ( args.isEmpty() ) {
+        printUsage();
+
+        return 2;
+    }
+    if (qtMajor != QT_VERSION_MAJOR) {
+        // QMetaObject::normalizedSignature() is the one of the Qt this program is linked with
+        std::fprintf(stderr, "normalize: this normalize applies the rules of Qt %d, the Qt it is built with: "
+                             "use normalize.py --qt=%d\n", QT_VERSION_MAJOR, qtMajor);
+
+        return 2;
     }
 
-    QString path;
-    if (qstrcmp(app.argv()[1], "--modify") == 0) {
-        printFilename = false;
-        modify = true;
-        path = app.argv()[2];
-    } else {
-        path = app.argv()[1];
+    QStringList files;
+    for (const QString &arg : args) {
+        const QFileInfo info(arg);
+        if ( arg.startsWith( QLatin1Char('-') ) ) {
+            std::fprintf( stderr, "normalize: unknown option %s\n", qPrintable(arg) );
+            printUsage();
+
+            return 2;
+        } else if ( info.isFile() ) {
+            files << arg;
+        } else if ( info.isDir() ) {
+            QStringList found;
+            QDirIterator it(arg, QDir::Files | QDir::NoSymLinks, QDirIterator::Subdirectories);
+            while ( it.hasNext() ) {
+                const QString path = it.next();
+                if ( isSourceFile(path) ) {
+                    found << path;
+                }
+            }
+            std::sort( found.begin(), found.end() );
+            files << found;
+        } else {
+            std::fprintf( stderr, "normalize: no such file or directory: %s\n", qPrintable(arg) );
+
+            return 2;
+        }
     }
 
-    if (path.startsWith("-")) {
-        qWarning("unknown parameter: %s", path.toLocal8Bit().constData());
-        return 1;
+    bool needsChanges = false;
+    bool error = false;
+    int totalChanged = 0;
+    for (const QString &path : files) {
+        switch ( processFile(path, modify, &totalChanged) ) {
+        case Result::Clean:
+            break;
+        case Result::NeedsChanges:
+            needsChanges = true;
+            break;
+        case Result::Error:
+            error = true;
+            break;
+        }
+    }
+    if (totalChanged > 0) {
+        std::fprintf(stderr, "normalize: %d SIGNAL()/SLOT() string(s) %s\n", totalChanged,
+                     modify ? "normalized" : "to normalize; run normalize --modify on the files listed");
     }
 
-    QFileInfo fi(path);
-    if (fi.isFile()) {
-        check(path);
-    } else if (fi.isDir()) {
-        if (!path.endsWith("/"))
-            path.append("/");
-        traverse(path);
-    } else {
-        qWarning("Don't know what to do with '%s'", path.toLocal8Bit().constData());
-        return 1;
-    }
-
-    return 0;
+    return error ? 2 : (needsChanges ? 1 : 0);
 }

@@ -1,15 +1,25 @@
---- Portfile.orig	2026-11-21 19:53:11
-+++ Portfile	2026-11-21 19:56:57
+--- Portfile.orig	2026-12-06 09:30:01
++++ Portfile	2026-12-07 08:15:37
 @@ -18,7 +18,7 @@
  
  # Please increase the revision of mpv whenever ffmpeg's version is updated.
  version             9.0.2
 -revision            3
-+revision            5
++revision            7
  epoch               1
  
  license             LGPL-2.1+
-@@ -97,6 +97,8 @@
+@@ -71,6 +71,9 @@
+                     path:bin/pkg-config:pkgconfig \
+                     port:texinfo
+ 
++# Natron: no zvbi (no --enable-libzvbi below): its PDC and packet 8/30 decoders are GPL-2.0-only,
++# which can't be combined with the LGPL-3 libheif in openfx-io, and openfx-io never decodes
++# teletext (maintainer's decision, 2026-12-06)
+ depends_lib-append \
+                     port:bzip2 \
+                     path:lib/pkgconfig/cairo.pc:cairo \
+@@ -97,13 +100,14 @@
                      port:libvorbis \
                      path:lib/pkgconfig/vpx.pc:libvpx \
                      port:openjpeg \
@@ -18,7 +28,15 @@
                      port:soxr \
                      path:lib/libspeex.dylib:speex \
                      port:webp \
-@@ -128,6 +130,18 @@
+                     port:xz \
+                     port:zimg \
+-                    port:zlib \
+-                    port:zvbi
++                    port:zlib
+ 
+ patchfiles-append   patch-libavcodec-audiotoolboxenc.c.diff
+ 
+@@ -128,6 +132,18 @@
  # error: call to undeclared function 'VTRegisterProfessionalVideoWorkflowVideoEncoders' on 10.9
  patchfiles-append   patch-libavcodec-videotoolboxenc.c.diff
  
@@ -37,7 +55,7 @@
  # enable auto configure of asm optimizations
  # requires Xcode 3.1 or better on Leopard
  minimum_xcodeversions {9 3.1}
-@@ -141,6 +155,28 @@
+@@ -141,6 +157,28 @@
  # warning: unknown warning option '-Wno-bool-operation'; did you mean '-Wno-bool-conversion'? [-Wunknown-warning-option]
  compiler.blacklist-append {clang < 900}
  
@@ -47,8 +65,8 @@
 +                    *gcc-4.0 *gcc-4.2
 +
 +# Natron: subport ffmpeg-lgpl, the FFmpeg of COMMERCIAL Natron builds (#1302): the same version
-+# and configuration as "ffmpeg +gpl2 +highbitdepth +natronmini", without +gpl2 (no x264, x265, Xvid
-+# or vid.stab) and without libzvbi, so LGPL-2.1+. It is installed in ${prefix}/libexec/ffmpeg-lgpl, with no links in
++# and configuration as "ffmpeg +gpl2 +highbitdepth +natronmini", without +gpl2 (no x264, x265 or
++# Xvid), so LGPL-2.1+. It is installed in ${prefix}/libexec/ffmpeg-lgpl, with no links in
 +# ${prefix}/bin, so that it can be installed next to ffmpeg. tools/jenkins/common.sh uses it when
 +# NATRON_LICENSE=COMMERCIAL.
 +subport ffmpeg-lgpl {
@@ -66,11 +84,10 @@
  # The old ffmpeg port was GPL-2+ as base and had a no_gpl variant, so this keeps us consistent
  # Also, -gpl2 causes other ports to fail to build due to the missing libpostproc (#35473)
  default_variants-append +gpl2
-@@ -161,8 +197,36 @@
- 
+@@ -162,7 +200,35 @@
  set port_sharedir   ${prefix}/share
  set port_docdir     ${port_sharedir}/doc/${my_name}
-+
+ 
 +if {${subport} eq "ffmpeg-lgpl"} {
 +    set port_prefix     ${prefix}/libexec/${subport}
 +    set port_sharedir   ${port_prefix}/share
@@ -79,7 +96,7 @@
 +                    --prefix=${prefix}
 +    configure.pre_args-append \
 +                    --prefix=${port_prefix}
- 
++
 +    pre-configure {
 +        if {[variant_isset gpl2] || [variant_isset gpl3] || [variant_isset nonfree]} {
 +            return -code error "${subport} is the LGPL FFmpeg of Natron's COMMERCIAL builds: install it without +gpl2, +gpl3 or +nonfree"
@@ -103,7 +120,7 @@
                      --cc="${configure.cc}"
  
  configure.args-append \
-@@ -193,6 +257,8 @@
+@@ -193,6 +259,8 @@
                      --enable-libmodplug \
                      --enable-libmp3lame \
                      --enable-libopenjpeg \
@@ -112,40 +129,54 @@
                      --enable-libopus \
                      --enable-librsvg \
                      --enable-libsoxr \
-@@ -209,6 +275,16 @@
-                     --enable-swscale \
-                     --enable-zlib
+@@ -202,7 +270,6 @@
+                     --enable-libvpx \
+                     --enable-libwebp \
+                     --enable-libzimg \
+-                    --enable-libzvbi \
+                     --enable-lzma \
+                     --enable-pthreads \
+                     --enable-shared \
+@@ -299,11 +366,18 @@
+     # av1 codecs, available on 10.5+
+     if {${os.major} >= 9} {
+         configure.args-append \
+-                    --enable-libaom \
+-                    --enable-libsvtav1
++                    --enable-libaom
+         depends_lib-append \
+-                    port:aom \
++                    port:aom
++        # Natron: +natronmini has no SVT-AV1 (openfx-io doesn't offer its encoder; AV1 is
++        # encoded with libaom on every platform). Here, not in the variant: a
++        # configure.args-delete in +natronmini would run before this append.
++        if {![variant_isset natronmini]} {
++            configure.args-append \
++                    --enable-libsvtav1
++            depends_lib-append \
+                     port:svt-av1
++        }
+     }
  
-+# Natron: ffmpeg-lgpl has no teletext (after the configure.args above, which enable libzvbi):
-+# libzvbi is GPL-2+ and is kept out of COMMERCIAL builds (maintainer's decision, 2026-11-20)
-+if {${subport} eq "ffmpeg-lgpl"} {
-+    depends_lib-delete \
-+                    port:zvbi
-+    configure.args-replace \
-+                    --enable-libzvbi \
-+                    --disable-libzvbi
-+}
-+
- post-extract {
-     # fix file perms; tarball contents deny group and world read
-     system "find ${worksrcpath} -type d -print0 | xargs -0 chmod a+rx"
-@@ -342,6 +418,15 @@
+     # rav1e available on 10.6+
+@@ -342,7 +416,16 @@
                      --disable-dependency-tracking
  
  if {${universal_possible} && [variant_isset universal]} {
 +    # the following is inspired by the icu Portfile
 +    # if we can't run executables for the target arch, mark it as a cross-compile
-+    foreach arch ${configure.universal_archs} {
+     foreach arch ${configure.universal_archs} {
 +        if {((${os.major} < 9 || [sysctl hw.cpu64bit_capable] == 0) && ($arch == "x86_64" || $arch == "ppc64"))
 +            || (${os.arch} == "powerpc" && ($arch == "x86_64" || $arch == "i386"))
 +            || (${os.arch} == "i386" && ($arch == "ppc" || $arch == "ppc64"))} {
 +            set merger_configure_args($arch) "--enable-cross-compile --target-os=${os.platform}"
 +        }
 +    }
-     foreach arch ${configure.universal_archs} {
++    foreach arch ${configure.universal_archs} {
          set merger_host($arch) ""
          lappend merger_configure_args($arch) \
-@@ -377,6 +462,24 @@
+                     --arch=${arch}
+@@ -377,6 +460,24 @@
  
  destroot.env-append V=1
  
@@ -170,17 +201,24 @@
  post-destroot {
      # Copy docs
      file mkdir ${destroot}${port_docdir}
-@@ -386,6 +489,46 @@
+@@ -386,6 +487,61 @@
      }
  }
  
++# Natron: +natronmini is the FFmpeg of Natron's packages, with the same configure options on macOS,
++# Windows (tools/MINGW-packages/mingw-w64-ffmpeg-gpl2 and -lgpl) and Linux
++# (tools/jenkins/include/scripts/pkg/ffmpeg.sh), apart from the threads and the hardware codecs:
++# --disable-autodetect, so that only the libraries listed here are used, and neither vid.stab
++# (variant gpl2), SVT-AV1 (platform darwin), harfbuzz (drawtext needs freetype too, which is off)
++# nor OpenCL. Keep the three in step.
 +variant natronmini requires highbitdepth conflicts x11 vmaf description {Minimal FFmpeg for Natron, without bluray, subtitles, network, display, VMAF support.} {
 +
 +    depends_lib-delete \
 +                    port:libiconv \
-+                    port:libass \
++                    path:lib/pkgconfig/libass.pc:libass \
 +                    port:libbluray \
-+                    port:gnutls \
++                    path:lib/pkgconfig/gnutls.pc:gnutls \
++                    path:lib/pkgconfig/harfbuzz.pc:harfbuzz \
 +                    port:fontconfig \
 +                    port:freetype \
 +                    port:fribidi \
@@ -194,12 +232,17 @@
 +                    --enable-fontconfig \
 +                    --enable-libfreetype \
 +                    --enable-libfribidi \
++                    --enable-libharfbuzz \
++                    --enable-opencl \
 +                    --enable-sdl2 \
 +                    --enable-libzimg \
 +                    --cc=${configure.cc} \
 +                    --cxx=${configure.cxx}
 +
 +    configure.args-append \
++                    --disable-autodetect \
++                    --enable-bzlib \
++                    --enable-swresample \
 +                    --disable-libass \
 +                    --disable-libbluray \
 +                    --disable-gnutls \
@@ -207,8 +250,11 @@
 +                    --disable-libfreetype \
 +                    --disable-libfribidi \
 +                    --disable-sdl2 \
++                    --disable-libzimg \
 +                    --disable-securetransport \
 +                    --disable-iconv \
++                    --disable-opencl \
++                    --disable-vulkan \
 +                    --cc=${configure.cc} \
 +                    --cxx=${configure.cxx}
 +
@@ -217,7 +263,7 @@
  variant x11 {
      # enable x11grab_xcb input device
      depends_lib-append \
-@@ -448,6 +591,14 @@
+@@ -448,20 +604,34 @@
                      path:lib/pkgconfig/gnutls.pc:gnutls
  }
  
@@ -232,7 +278,29 @@
  variant gpl2 description {Enable GPL code, license will be GPL-2+} {
      license         GPL-2+
  
-@@ -509,8 +660,11 @@
+     configure.args-append \
+                     --enable-gpl \
+-                    --enable-libvidstab \
+                     --enable-libx264 \
+                     --enable-libx265 \
+                     --enable-libxvid
+     depends_lib-append \
+-                    port:libvidstab \
+                     port:x264 \
+                     port:x265 \
+                     port:XviD
++    # Natron: +natronmini has no vid.stab (its filters are only in the ffmpeg tool). Here, not in
++    # the variant natronmini: a configure.args-delete there would run before this append.
++    if {![variant_isset natronmini]} {
++        configure.args-append \
++                    --enable-libvidstab
++        depends_lib-append \
++                    port:libvidstab
++    }
+ }
+ 
+ variant gpl3 requires gpl2 description {Enable GPL code, license will be GPL-3+} {
+@@ -509,8 +679,11 @@
                      port:libvmaf
  }
  

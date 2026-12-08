@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -32,6 +32,8 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <iostream>
@@ -78,6 +80,7 @@
 #define kTransformParamRotate "rotate"
 #define kTransformParamScale "scale"
 #define kTransformParamCenter "center"
+const int kMotionTypeNone = 0; // eTrackerMotionTypeNone
 const int kMotionTypeMatchMove = 2; // eTrackerMotionTypeMatchMove
 const int kTransformTypeTransform = 0; // eTrackerTransformNodeTransform
 const int kTransformTypeCornerPin = 1; // eTrackerTransformNodeCornerPin
@@ -141,6 +144,15 @@ protected:
     std::shared_ptr<K> knob(const std::string& name) const
     {
         return std::dynamic_pointer_cast<K>( _tracker->getKnobByName(name) );
+    }
+
+    // The Downscale Filtering choice of the Tracker, or the Prefilter Downscaling Boolean that older plug-ins have
+    // instead (NULL if the plug-ins have neither)
+    KnobIPtr downscaleFilteringKnob() const
+    {
+        KnobIPtr k = knob<KnobChoice>("downscaleFiltering");
+
+        return k ? k : knob<KnobBool>("prefilter");
     }
 
     // A track moving by (+10, 0) per frame from frame 1 to lastFrame, and a match-move transform solve
@@ -333,6 +345,7 @@ namespace {
 // (3, -2) pixels, rotates it by 1 degree and scales it by 1% per frame from frame 1, where it is the identity.
 const int kKnownMotionFirstFrame = 1;
 const int kKnownMotionLastFrame = 6;
+const int kKnownMotionFrameCount = kKnownMotionLastFrame - kKnownMotionFirstFrame + 1;
 // The CornerPin points are the corners of the image, far from the tracks: the tracking errors grow there
 const double kCornerPinTolerance = 2.;
 
@@ -379,6 +392,129 @@ recordValue(const std::string& key,
     std::snprintf(buf, sizeof(buf), "%.17g", value);
     ::testing::Test::RecordProperty(key, buf);
 }
+
+// The four points followed by the known-motion tests
+typedef std::array<Point2D, 4> KnownMotionCorners;
+
+// The input of the known-motion tests: a CheckerBoard moved by the known motion through a Transform, connected to the
+// tracker. Sets motionCenter to the center of the motion (the center of the image) and corners to four corners of
+// boxes of the CheckerBoard around it, at the first frame.
+void
+setUpKnownMotion(const NodePtr& tracker,
+                 NatronTest::NodeScope& nodes,
+                 Point2D* motionCenter,
+                 KnownMotionCorners* corners)
+{
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    NodePtr transform = nodes.create(PLUGINID_OFX_TRANSFORM);
+    ASSERT_TRUE( bool(transform) );
+    ASSERT_TRUE( transform->connectInput(checkerBoard, 0) );
+    ASSERT_TRUE( tracker->connectInput(transform, 0) );
+    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamTranslate) );
+    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamRotate) );
+    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamScale) );
+    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamCenter) );
+    ASSERT_TRUE(translate && rotate && scale && center);
+    // the CheckerBoard covers the project format, and its 64x64 boxes start from its center
+    Format format;
+    tracker->getApp()->getProject()->getProjectDefaultFormat(&format);
+    *motionCenter = Point2D{ (format.x1 + format.x2) / 2., (format.y1 + format.y2) / 2. };
+    center->setValue(motionCenter->x, ViewSpec::all(), 0);
+    center->setValue(motionCenter->y, ViewSpec::all(), 1);
+    for (int f = kKnownMotionFirstFrame; f <= kKnownMotionLastFrame; ++f) {
+        const KnownMotion m = knownMotion(f);
+        translate->setValueAtTime(f, m.tx, ViewSpec::all(), 0);
+        translate->setValueAtTime(f, m.ty, ViewSpec::all(), 1);
+        rotate->setValueAtTime(f, m.rotateDegrees, ViewSpec::all(), 0);
+        scale->setValueAtTime(f, m.scale, ViewSpec::all(), 0);
+        scale->setValueAtTime(f, m.scale, ViewSpec::all(), 1);
+    }
+    *corners = KnownMotionCorners{ {
+        { motionCenter->x - 192., motionCenter->y - 128. }, { motionCenter->x + 192., motionCenter->y - 128. },
+        { motionCenter->x + 192., motionCenter->y + 128. }, { motionCenter->x - 192., motionCenter->y + 128. }
+    } };
+}
+
+// Creates four tracks with the given motion model (an index in TrackerContext::getMotionModelsAndHelps()), whose
+// centers are the four points of centers at the given frame
+void
+createKnownMotionTracks(const TrackerContextPtr& context,
+                        int model,
+                        int frame,
+                        const KnownMotionCorners& centers,
+                        std::list<TrackMarkerPtr>* tracks)
+{
+    for (std::size_t i = 0; i < centers.size(); ++i) {
+        TrackMarkerPtr track = context->createMarker();
+        ASSERT_TRUE( bool(track) );
+        KnobChoicePtr motionModel = std::dynamic_pointer_cast<KnobChoice>( track->getKnobByName(kTrackerParamMotionModel) );
+        ASSERT_TRUE( bool(motionModel) );
+        motionModel->setValue(model);
+        track->getCenterKnob()->setValueAtTime(frame, centers[i].x, ViewSpec::all(), 0);
+        track->getCenterKnob()->setValueAtTime(frame, centers[i].y, ViewSpec::all(), 1);
+        tracks->push_back(track);
+    }
+}
+
+// Tracks the tracks from frame start to frame end (excluded) by frameStep, and waits for the end of the tracking
+void
+trackKnownMotion(const NodePtr& tracker,
+                 const TrackerContextPtr& context,
+                 const std::list<TrackMarkerPtr>& tracks,
+                 int start,
+                 int end,
+                 int frameStep)
+{
+    tracker->getApp()->getTimeLine()->seekFrame(start, false, 0, eTimelineChangeReasonOtherSeek);
+    context->trackMarkers(tracks, start, end, frameStep, 0);
+    // the tracking runs in its own thread, which may not have started yet
+    KnobDoublePtr lastTrackCenter = tracks.back()->getCenterKnob();
+    // (it may also end before every frame is tracked, if a track is lost)
+    QElapsedTimer timer;
+    timer.start();
+    bool started = false;
+    while (timer.elapsed() < 60000) {
+        const bool tracking = context->isCurrentlyTracking();
+        started = started || tracking;
+        if ( !tracking && ( started || (lastTrackCenter->getKeyFramesCount(ViewSpec::all(), 0) >= kKnownMotionFrameCount) ) ) {
+            break;
+        }
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    QCoreApplication::processEvents();
+    ASSERT_FALSE( context->isCurrentlyTracking() ) << "the tracking did not end";
+}
+
+// Checks that each track of tracks, which follows the corresponding point of corners (moved by the known motion), has
+// a keyframe at every frame and follows the known motion from firstFrame to lastFrame, and records its centers with
+// keys that start with keyPrefix
+void
+expectKnownMotionTracks(const std::list<TrackMarkerPtr>& tracks,
+                        const Point2D& motionCenter,
+                        const KnownMotionCorners& corners,
+                        int firstFrame,
+                        int lastFrame,
+                        const std::string& keyPrefix)
+{
+    int i = 0;
+    for (const TrackMarkerPtr& track : tracks) {
+        KnobDoublePtr trackCenter = track->getCenterKnob();
+        EXPECT_EQ( kKnownMotionFrameCount, trackCenter->getKeyFramesCount(ViewSpec::all(), 0) );
+        for (int f = firstFrame; f <= lastFrame; ++f) {
+            const Point2D expected = knownMotionPoint(f, motionCenter, corners[i]);
+            const double trackedX = trackCenter->getValueAtTime(f, 0);
+            const double trackedY = trackCenter->getValueAtTime(f, 1);
+            const std::string key = keyPrefix + "_track" + std::to_string(i) + "_frame" + std::to_string(f);
+            recordValue(key + "_x", trackedX);
+            recordValue(key + "_y", trackedY);
+            EXPECT_NEAR(expected.x, trackedX, 0.25) << key;
+            EXPECT_NEAR(expected.y, trackedY, 0.25) << key;
+        }
+        ++i;
+    }
+}
 } // anonymous namespace
 
 // Tracks four corners of a CheckerBoard moved by a known Transform animation with each motion model, then solves a
@@ -395,37 +531,9 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
 
     // destroyed at the end of the test, also when an assertion fails
     NatronTest::NodeScope nodes;
-    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
-    ASSERT_TRUE( bool(checkerBoard) );
-    NodePtr transform = nodes.create(PLUGINID_OFX_TRANSFORM);
-    ASSERT_TRUE( bool(transform) );
-    ASSERT_TRUE( transform->connectInput(checkerBoard, 0) );
-    ASSERT_TRUE( _tracker->connectInput(transform, 0) );
-    KnobDoublePtr translate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamTranslate) );
-    KnobDoublePtr rotate = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamRotate) );
-    KnobDoublePtr scale = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamScale) );
-    KnobDoublePtr center = std::dynamic_pointer_cast<KnobDouble>( transform->getKnobByName(kTransformParamCenter) );
-    ASSERT_TRUE(translate && rotate && scale && center);
-    // the CheckerBoard covers the project format, and its 64x64 boxes start from its center
-    Format format;
-    _tracker->getApp()->getProject()->getProjectDefaultFormat(&format);
-    const Point2D motionCenter{ (format.x1 + format.x2) / 2., (format.y1 + format.y2) / 2. };
-    center->setValue(motionCenter.x, ViewSpec::all(), 0);
-    center->setValue(motionCenter.y, ViewSpec::all(), 1);
-    for (int f = kKnownMotionFirstFrame; f <= kKnownMotionLastFrame; ++f) {
-        const KnownMotion m = knownMotion(f);
-        translate->setValueAtTime(f, m.tx, ViewSpec::all(), 0);
-        translate->setValueAtTime(f, m.ty, ViewSpec::all(), 1);
-        rotate->setValueAtTime(f, m.rotateDegrees, ViewSpec::all(), 0);
-        scale->setValueAtTime(f, m.scale, ViewSpec::all(), 0);
-        scale->setValueAtTime(f, m.scale, ViewSpec::all(), 1);
-    }
-
-    // corners of boxes of the CheckerBoard, around the center of the Transform (also the center of the tracks)
-    const Point2D corners[4] = {
-        { motionCenter.x - 192., motionCenter.y - 128. }, { motionCenter.x + 192., motionCenter.y - 128. },
-        { motionCenter.x + 192., motionCenter.y + 128. }, { motionCenter.x - 192., motionCenter.y + 128. }
-    };
+    Point2D motionCenter;
+    KnownMotionCorners corners;
+    ASSERT_NO_FATAL_FAILURE( setUpKnownMotion(_tracker, nodes, &motionCenter, &corners) );
     std::vector<ChoiceOption> models;
     TrackerContext::getMotionModelsAndHelps(true, &models);
     ASSERT_EQ( 6u, models.size() );
@@ -436,54 +544,11 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
             _context->removeMarker(track);
         }
         tracks.clear();
-        for (int i = 0; i < 4; ++i) {
-            TrackMarkerPtr track = _context->createMarker();
-            ASSERT_TRUE( bool(track) );
-            KnobChoicePtr motionModel = std::dynamic_pointer_cast<KnobChoice>( track->getKnobByName(kTrackerParamMotionModel) );
-            ASSERT_TRUE( bool(motionModel) );
-            motionModel->setValue( (int)m );
-            track->getCenterKnob()->setValueAtTime(kKnownMotionFirstFrame, corners[i].x, ViewSpec::all(), 0);
-            track->getCenterKnob()->setValueAtTime(kKnownMotionFirstFrame, corners[i].y, ViewSpec::all(), 1);
-            tracks.push_back(track);
-        }
-        _tracker->getApp()->getTimeLine()->seekFrame(kKnownMotionFirstFrame, false, 0, eTimelineChangeReasonOtherSeek);
+        ASSERT_NO_FATAL_FAILURE( createKnownMotionTracks(_context, (int)m, kKnownMotionFirstFrame, corners, &tracks) );
         // the last frame is excluded
-        _context->trackMarkers(tracks, kKnownMotionFirstFrame, kKnownMotionLastFrame + 1, 1, 0);
-        // the tracking runs in its own thread, which may not have started yet
-        const int frameCount = kKnownMotionLastFrame - kKnownMotionFirstFrame + 1;
-        KnobDoublePtr lastTrackCenter = tracks.back()->getCenterKnob();
-        // (it may also end before every frame is tracked, if a track is lost)
-        QElapsedTimer timer;
-        timer.start();
-        bool started = false;
-        while (timer.elapsed() < 60000) {
-            const bool tracking = _context->isCurrentlyTracking();
-            started = started || tracking;
-            if ( !tracking && ( started || (lastTrackCenter->getKeyFramesCount(ViewSpec::all(), 0) >= frameCount) ) ) {
-                break;
-            }
-            QCoreApplication::processEvents();
-            QThread::msleep(10);
-        }
-        QCoreApplication::processEvents();
-        ASSERT_FALSE( _context->isCurrentlyTracking() ) << "the tracking did not end";
+        ASSERT_NO_FATAL_FAILURE( trackKnownMotion(_tracker, _context, tracks, kKnownMotionFirstFrame, kKnownMotionLastFrame + 1, 1) );
 
-        int i = 0;
-        for (const TrackMarkerPtr& track : tracks) {
-            KnobDoublePtr trackCenter = track->getCenterKnob();
-            EXPECT_EQ( frameCount, trackCenter->getKeyFramesCount(ViewSpec::all(), 0) );
-            for (int f = kKnownMotionFirstFrame + 1; f <= kKnownMotionLastFrame; ++f) {
-                const Point2D expected = knownMotionPoint(f, motionCenter, corners[i]);
-                const double trackedX = trackCenter->getValueAtTime(f, 0);
-                const double trackedY = trackCenter->getValueAtTime(f, 1);
-                const std::string key = "model" + std::to_string(m) + "_track" + std::to_string(i) + "_frame" + std::to_string(f);
-                recordValue(key + "_x", trackedX);
-                recordValue(key + "_y", trackedY);
-                EXPECT_NEAR(expected.x, trackedX, 0.25) << key;
-                EXPECT_NEAR(expected.y, trackedY, 0.25) << key;
-            }
-            ++i;
-        }
+        expectKnownMotionTracks(tracks, motionCenter, corners, kKnownMotionFirstFrame + 1, kKnownMotionLastFrame, "model" + std::to_string(m) );
 
         // solve a Transform, then a CornerPin, from the tracks
         knob<KnobChoice>(kTrackerParamMotionType)->setValue(kMotionTypeMatchMove);
@@ -529,4 +594,188 @@ TEST_F(TrackerHeadlessTest, TracksAKnownMotion)
         _context->removeMarker(track);
     }
     _context->abortTracking_blocking();
+}
+
+// Tracks the corners of TracksAKnownMotion backwards, from the last frame to the first, with each motion model: the
+// tracks are predicted backwards (TrackerContext::trackMarkers() with a negative frame step) and must follow the
+// known motion. No test tracked backwards before the libmv update of
+// https://github.com/NatronGitHub/Natron/issues/1938.
+TEST_F(TrackerHeadlessTest, TracksAKnownMotionBackwards)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    _context->removeMarker(_track);
+    _track.reset();
+
+    // destroyed at the end of the test, also when an assertion fails
+    NatronTest::NodeScope nodes;
+    Point2D motionCenter;
+    KnownMotionCorners corners;
+    ASSERT_NO_FATAL_FAILURE( setUpKnownMotion(_tracker, nodes, &motionCenter, &corners) );
+    // where the corners are at the last frame, where the tracking starts
+    KnownMotionCorners lastCorners;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        lastCorners[i] = knownMotionPoint(kKnownMotionLastFrame, motionCenter, corners[i]);
+    }
+    std::vector<ChoiceOption> models;
+    TrackerContext::getMotionModelsAndHelps(true, &models);
+    ASSERT_EQ( 6u, models.size() );
+    std::list<TrackMarkerPtr> tracks;
+    for (std::size_t m = 0; m < models.size(); ++m) {
+        SCOPED_TRACE(models[m].id);
+        for (TrackMarkerPtr& track : tracks) {
+            _context->removeMarker(track);
+        }
+        tracks.clear();
+        ASSERT_NO_FATAL_FAILURE( createKnownMotionTracks(_context, (int)m, kKnownMotionLastFrame, lastCorners, &tracks) );
+        // the first frame is tracked, the frame before it is excluded
+        ASSERT_NO_FATAL_FAILURE( trackKnownMotion(_tracker, _context, tracks, kKnownMotionLastFrame, kKnownMotionFirstFrame - 1, -1) );
+
+        expectKnownMotionTracks(tracks, motionCenter, corners, kKnownMotionFirstFrame, kKnownMotionLastFrame - 1, "backwards_model" + std::to_string(m) );
+    }
+    for (TrackMarkerPtr& track : tracks) {
+        _context->removeMarker(track);
+    }
+    _context->abortTracking_blocking();
+}
+
+// Filter, Clamp, Black Outside and Downscale Filtering drive the internal Transform and CornerPin: they are shown
+// with a motion type in both modes. They were hidden in CornerPin mode, where the user could not change them.
+TEST_F(TrackerHeadlessTest, FilteringParametersShownInCornerPinMode)
+{
+    if ( skipped() ) {
+        return;
+    }
+    KnobChoicePtr motionType = knob<KnobChoice>(kTrackerParamMotionType);
+    KnobChoicePtr transformType = knob<KnobChoice>(kTrackerParamTransformType);
+    ASSERT_TRUE(motionType && transformType);
+    std::vector<KnobIPtr> filtering;
+    for (const char* name : { "filter", "clamp", "black_outside" }) {
+        KnobIPtr k = _tracker->getKnobByName(name);
+        EXPECT_TRUE( bool(k) ) << "no " << name << " on the Tracker";
+        if (k) {
+            filtering.push_back(k);
+        }
+    }
+    // Downscale Filtering, or Prefilter Downscaling in older plug-ins (none before Transform 1.1 and CornerPin 2.1)
+    KnobIPtr downscale = downscaleFilteringKnob();
+    if (downscale) {
+        filtering.push_back(downscale);
+    } else {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+    }
+    motionType->setValue(kMotionTypeMatchMove);
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        transformType->setValue(type);
+        for (const KnobIPtr& k : filtering) {
+            EXPECT_FALSE( k->getIsSecret() ) << k->getName() << " hidden in " << (type == kTransformTypeTransform ? "Transform" : "CornerPin") << " mode";
+        }
+    }
+    motionType->setValue(kMotionTypeNone);
+    for (const KnobIPtr& k : filtering) {
+        EXPECT_TRUE( k->getIsSecret() ) << k->getName() << " shown without a motion type";
+    }
+}
+
+// Export creates a Transform or CornerPin node with the filtering parameters of the Tracker: it rendered with the
+// plug-in defaults (e.g. Downscale Filtering Exact while the Tracker had it Off)
+TEST_F(TrackerHeadlessTest, ExportCopiesTheFilteringParameters)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ProjectPtr project = _tracker->getApp()->getProject();
+    animateTrack();
+    _context->solveTransformParams();
+    KnobChoicePtr filter = knob<KnobChoice>("filter");
+    KnobBoolPtr clamp = knob<KnobBool>("clamp");
+    KnobBoolPtr blackOutside = knob<KnobBool>("black_outside");
+    KnobIPtr downscale = downscaleFilteringKnob(); // Transform 1.1 and CornerPin 2.1
+    if (!downscale) {
+        NatronTest::skipPart("the Transform and CornerPin plug-ins have neither Downscale Filtering nor Prefilter Downscaling");
+    }
+    KnobChoicePtr downscaleChoice = std::dynamic_pointer_cast<KnobChoice>(downscale);
+    KnobBoolPtr downscaleBool = std::dynamic_pointer_cast<KnobBool>(downscale);
+    ASSERT_TRUE(filter && clamp && blackOutside);
+    filter->setValue(0); // Impulse
+    clamp->setValue( !clamp->getValue() );
+    blackOutside->setValue( !blackOutside->getValue() );
+    if (downscaleChoice) {
+        downscaleChoice->setValue(2); // Feline
+    } else if (downscaleBool) {
+        downscaleBool->setValue( !downscaleBool->getValue() );
+    }
+    for (int type : { kTransformTypeTransform, kTransformTypeCornerPin }) {
+        SCOPED_TRACE(type == kTransformTypeTransform ? "Transform" : "CornerPin");
+        knob<KnobChoice>(kTrackerParamTransformType)->setValue(type);
+        const NodesList before = project->getNodes();
+        _context->exportTrackDataFromExportOptions();
+        NodePtr exported;
+        for (const NodePtr& n : project->getNodes()) {
+            if ( std::find(before.begin(), before.end(), n) == before.end() ) {
+                exported = n;
+            }
+        }
+        ASSERT_TRUE( bool(exported) ) << "no node exported";
+        NatronTest::NodeScope destroyExported;
+        destroyExported.add(exported);
+        KnobChoicePtr exportedFilter = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName("filter") );
+        KnobBoolPtr exportedClamp = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("clamp") );
+        KnobBoolPtr exportedBlackOutside = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName("black_outside") );
+        ASSERT_TRUE(exportedFilter && exportedClamp && exportedBlackOutside);
+        EXPECT_EQ( filter->getValue(), exportedFilter->getValue() ) << "filter";
+        EXPECT_EQ( clamp->getValue(), exportedClamp->getValue() ) << "clamp";
+        EXPECT_EQ( blackOutside->getValue(), exportedBlackOutside->getValue() ) << "black_outside";
+        if (downscaleChoice) {
+            KnobChoicePtr exportedDownscale = std::dynamic_pointer_cast<KnobChoice>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleChoice->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+        } else if (downscaleBool) {
+            KnobBoolPtr exportedDownscale = std::dynamic_pointer_cast<KnobBool>( exported->getKnobByName( downscale->getName() ) );
+            ASSERT_TRUE( bool(exportedDownscale) );
+            EXPECT_EQ( downscaleBool->getValue(), exportedDownscale->getValue() ) << downscale->getName();
+        }
+    }
+}
+
+// Tracker.isTracking() in Python is True from startTracking(), also before the tracking thread starts (when
+// TrackerContext::isCurrentlyTracking() is still false), until the tracking ends: a script can wait for the end of a
+// tracking (#1256)
+TEST_F(TrackerHeadlessTest, PythonIsTrackingUntilTheEnd)
+{
+    if ( skipped() || !NatronTest::requirePlugins({ PLUGINID_OFX_CHECKERBOARD }, "openfx-misc") ) {
+        return;
+    }
+    ASSERT_TRUE(_tracker && _context && _track);
+    NatronTest::NodeScope nodes;
+    NodePtr checkerBoard = nodes.create(PLUGINID_OFX_CHECKERBOARD);
+    ASSERT_TRUE( bool(checkerBoard) );
+    ASSERT_TRUE( _tracker->connectInput(checkerBoard, 0) );
+    // a corner of the checkerboard (64x64 boxes)
+    KnobDoublePtr center = _track->getCenterKnob();
+    center->setValueAtTime(1, 256., ViewSpec::all(), 0);
+    center->setValueAtTime(1, 256., ViewSpec::all(), 1);
+
+    const std::string script =
+        "import time\n"
+        "tracker = " + _tracker->getApp()->getAppIDString() + ".getNode('" + _tracker->getFullyQualifiedName() + "').getTrackerContext()\n"
+        "tracker.startTracking(tracker.getAllTracks(), 1, 4, True)\n"
+        "started = tracker.isTracking()\n"
+        "deadline = time.time() + 60\n"
+        "while tracker.isTracking() and time.time() < deadline:\n"
+        "    time.sleep(0.01)\n"
+        "ended = not tracker.isTracking()\n"
+        "del tracker\n"
+        "assert started, 'isTracking() is False right after startTracking()'\n"
+        "assert ended, 'the tracking did not end'\n"
+        "del started, ended, deadline\n";
+    std::string error, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, &output) ) << error << output;
+    // frames 2 and 3 tracked (the end frame is not), plus the keyframe at frame 1
+    EXPECT_EQ( 3, center->getKeyFramesCount(ViewSpec::all(), 0) ) << "isTracking() was False before the end of the tracking";
+    EXPECT_FALSE( _context->isTrackingQueuedOrActive() );
+    // the events posted by the tracking
+    QCoreApplication::processEvents();
 }

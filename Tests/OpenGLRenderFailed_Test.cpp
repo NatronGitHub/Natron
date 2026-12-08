@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -47,10 +47,11 @@
 
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Settings.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -71,6 +72,7 @@ struct GLCounters
         , cpuRenders( NatronTestPlugin::counter(id + ".cpuRenders") )
         , textureOK( NatronTestPlugin::counter(id + ".textureOK") )
         , textureErrMemory( NatronTestPlugin::counter(id + ".textureErrMemory") )
+        , textureFailed( NatronTestPlugin::counter(id + ".textureFailed") )
     {
     }
 
@@ -79,40 +81,35 @@ struct GLCounters
     int cpuRendersSince() const { return NatronTestPlugin::counter(id + ".cpuRenders") - cpuRenders; }
     int textureOKSince() const { return NatronTestPlugin::counter(id + ".textureOK") - textureOK; }
     int textureErrMemorySince() const { return NatronTestPlugin::counter(id + ".textureErrMemory") - textureErrMemory; }
+    int textureFailedSince() const { return NatronTestPlugin::counter(id + ".textureFailed") - textureFailed; }
 
     const std::string id;
-    const int glRenders, cpuRenders, textureOK, textureErrMemory;
+    const int glRenders, cpuRenders, textureOK, textureErrMemory, textureFailed;
 };
 
-// A net.natron.test.Generator connected to the input of a new node of pluginID; wide sets the generator's
-// region of definition to (0, 0, 2^17, 1), wider than any GL_MAX_TEXTURE_SIZE.
-std::vector<NodePtr>
-createGraph(const char* pluginID,
+// A new node of pluginID, with a net.natron.test.Generator connected to its input, both destroyed with nodes;
+// null if they could not be created and connected. wide sets the generator's region of definition to
+// (0, 0, 2^17, 1), wider than any GL_MAX_TEXTURE_SIZE.
+NodePtr
+createGraph(NatronTest::NodeScope& nodes,
+            const char* pluginID,
             bool wide)
 {
-    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr node = NatronTestPlugin::createNode(pluginID);
+    const NodePtr source = nodes.create(kNatronTestPluginGenerator);
+    const NodePtr node = nodes.create(pluginID);
 
     if ( !source || !node || !node->getApp()->getProject()->connectNodes(0, source, node) ) {
-        return std::vector<NodePtr>();
+        return NodePtr();
     }
     if (wide) {
         KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( source->getKnobByName("wide") );
         if (!knob) {
-            return std::vector<NodePtr>();
+            return NodePtr();
         }
         knob->setValue(true);
     }
 
-    return { source, node };
-}
-
-void
-destroyGraph(const std::vector<NodePtr>& graph)
-{
-    for (std::vector<NodePtr>::const_reverse_iterator it = graph.rbegin(); it != graph.rend(); ++it) {
-        (*it)->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
-    }
+    return node;
 }
 
 // true if image is a RAM image whose pixel (0, 0) is 1 in all components: the CPU render of the test
@@ -137,11 +134,10 @@ TEST(OpenGLRenderFailed, RetriedOnTheCPU)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginGPURenderFailed);
-    ASSERT_TRUE( source && node );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGPURenderFailed, false);
+    ASSERT_TRUE( bool(node) );
     ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
-    ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, source, node) );
 
     const int glRenders = NatronTestPlugin::counter("GPURenderFailed.glRenders");
     const int cpuRenders = NatronTestPlugin::counter("GPURenderFailed.cpuRenders");
@@ -154,9 +150,6 @@ TEST(OpenGLRenderFailed, RetriedOnTheCPU)
     if (image) {
         EXPECT_EQ( eStorageModeRAM, image->getStorageMode() );
     }
-
-    node->destroyNode(true, false);
-    source->destroyNode(true, false);
 }
 
 TEST(OpenGLRenderFailed, NoCPURenderIsAnError)
@@ -166,11 +159,10 @@ TEST(OpenGLRenderFailed, NoCPURenderIsAnError)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    NodePtr source = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
-    NodePtr node = NatronTestPlugin::createNode(kNatronTestPluginGPUOnlyRenderFailed);
-    ASSERT_TRUE( source && node );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGPUOnlyRenderFailed, false);
+    ASSERT_TRUE( bool(node) );
     ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
-    ASSERT_TRUE( node->getApp()->getProject()->connectNodes(0, source, node) );
 
     const int glRenders = NatronTestPlugin::counter("GPUOnlyRenderFailed.glRenders");
     const int cpuRenders = NatronTestPlugin::counter("GPUOnlyRenderFailed.cpuRenders");
@@ -179,9 +171,6 @@ TEST(OpenGLRenderFailed, NoCPURenderIsAnError)
     // never on the CPU (the user is told why in a persistent message, which is only printed in background
     // mode)
     EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GPUOnlyRenderFailed.cpuRenders") );
-
-    node->destroyNode(true, false);
-    source->destroyNode(true, false);
 }
 
 // kOfxStatErrMemory from the OpenGL render: the frame is rendered again on the CPU.
@@ -192,17 +181,16 @@ TEST(OpenGLRenderFailed, ErrMemoryRetriedOnTheCPU)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    const std::vector<NodePtr> graph = createGraph(kNatronTestPluginGLErrMemory, false);
-    ASSERT_EQ( 2u, graph.size() );
-    ASSERT_EQ( ePluginOpenGLRenderSupportYes, graph[1]->getCurrentOpenGLRenderSupport() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLErrMemory, false);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
 
     const GLCounters counters("GLErrMemory");
-    ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_EQ( 1, counters.glRendersSince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) );
-
-    destroyGraph(graph);
 }
 
 // kOfxStatErrMemory from the OpenGL render of a plug-in that can't render on the CPU: the render fails.
@@ -213,17 +201,16 @@ TEST(OpenGLRenderFailed, ErrMemoryNoCPURenderIsAnError)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    const std::vector<NodePtr> graph = createGraph(kNatronTestPluginGLOnlyErrMemory, false);
-    ASSERT_EQ( 2u, graph.size() );
-    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, graph[1]->getCurrentOpenGLRenderSupport() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLOnlyErrMemory, false);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
 
     const GLCounters counters("GLOnlyErrMemory");
-    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(graph[1], 1.) ) );
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
     EXPECT_EQ( 1, counters.glRendersSince() );
     // (the user is told why in a persistent message, which is only printed in background mode)
     EXPECT_EQ( 0, counters.cpuRendersSince() );
-
-    destroyGraph(graph);
 }
 
 // An input too large for a texture, asked for in getRegionsOfInterest: Natron can't load it before the OpenGL
@@ -236,23 +223,25 @@ TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    const std::vector<NodePtr> graph = createGraph(kNatronTestPluginGLTextureFailed, true);
-    ASSERT_EQ( 2u, graph.size() );
-    ASSERT_EQ( ePluginOpenGLRenderSupportYes, graph[1]->getCurrentOpenGLRenderSupport() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLTextureFailed, true);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
 
     const GLCounters counters("GLTextureFailed");
-    ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
+    // its clipLoadTexture gave kOfxStatErrMemory (NatronGitHub/openfx#430)
+    EXPECT_EQ( 0, counters.textureFailedSince() );
+    EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
-
-    destroyGraph(graph);
 }
 
 // The same, with the input region asked for in the OpenGL render only (clipLoadTexture's bounds), so that Natron
-// renders the input during the action: clipLoadTexture
-// returns kOfxStatErrMemory, and the frame is rendered again on the CPU, although the plug-in ignores the
-// failure and returns kOfxStatOK.
+// renders the input during the action: clipLoadTexture fails with kOfxStatErrMemory (openfx HostSupport's
+// RenderSession: a texture larger than GL_MAX_TEXTURE_SIZE is out of OpenGL memory, NatronGitHub/openfx#430), and the
+// frame is rendered again on the CPU, although the plug-in ignores the failure and returns kOfxStatOK.
 TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLTextureFailedInRender) ) {
@@ -260,19 +249,21 @@ TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    const std::vector<NodePtr> graph = createGraph(kNatronTestPluginGLTextureFailedInRender, true);
-    ASSERT_EQ( 2u, graph.size() );
-    ASSERT_EQ( ePluginOpenGLRenderSupportYes, graph[1]->getCurrentOpenGLRenderSupport() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLTextureFailedInRender, true);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportYes, node->getCurrentOpenGLRenderSupport() );
 
     const GLCounters counters("GLTextureFailedInRender");
-    ImagePtr image = NatronTestPlugin::renderFrame(graph[1], 1.);
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
     EXPECT_EQ( 1, counters.glRendersSince() );
     EXPECT_EQ( 0, counters.textureOKSince() ) << "the plug-in got a texture of an input larger than GL_MAX_TEXTURE_SIZE";
+    // the clipLoadTexture of the OpenGL render failed ("kOfxStatErrMemory - not enough OpenGL memory was available for
+    // the effect to load the texture", ofxGPURender.h: the input is larger than GL_MAX_TEXTURE_SIZE)
+    EXPECT_EQ( 0, counters.textureFailedSince() );
     EXPECT_EQ( 1, counters.textureErrMemorySince() );
     EXPECT_EQ( 1, counters.cpuRendersSince() ) << "the render was not retried on the CPU";
     EXPECT_TRUE( isCPURender(image) ) << "black frame";
-
-    destroyGraph(graph);
 }
 
 // An input too large for a texture, for a plug-in that can't render on the CPU: the render fails.
@@ -283,15 +274,14 @@ TEST(OpenGLRenderFailed, InputTextureFailedNoCPURenderIsAnError)
     }
     NatronTest::ScopedOpenGLRendering enabler;
     ASSERT_TRUE( enabler.isEnabled() );
-    const std::vector<NodePtr> graph = createGraph(kNatronTestPluginGLOnlyTextureFailed, true);
-    ASSERT_EQ( 2u, graph.size() );
-    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, graph[1]->getCurrentOpenGLRenderSupport() );
+    NatronTest::NodeScope nodes;
+    const NodePtr node = createGraph(nodes, kNatronTestPluginGLOnlyTextureFailed, true);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, node->getCurrentOpenGLRenderSupport() );
 
     const GLCounters counters("GLOnlyTextureFailed");
-    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(graph[1], 1.) ) );
+    EXPECT_FALSE( bool( NatronTestPlugin::renderFrame(node, 1.) ) );
     EXPECT_EQ( 0, counters.textureOKSince() );
     // (the user is told why in a persistent message, which is only printed in background mode)
     EXPECT_EQ( 0, counters.cpuRendersSince() );
-
-    destroyGraph(graph);
 }

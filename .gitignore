@@ -33,8 +33,6 @@ DerivedData
 Cache
 TestImages
 TestWrite
-.pro.user
-config.pri
 *.vcxproj
 Info.plist
 *Win32
@@ -201,7 +199,6 @@ $RECYCLE.BIN/
 Makefile
 *.app
 
-*.pro.user.*
 
 # gcov test coverage files
 *.gcda
@@ -237,7 +234,6 @@ bigtosmall.txt
 #Documentation/source/_group*
 #Documentation/source/_prefs.rst
 #Documentation/source/plugins
-.qmake.stash
 App/Natron
 Documentation/html
 Documentation/pdf
@@ -245,44 +241,17 @@ Documentation/pdf
 Documentation/node_modules/
 Documentation/openfx-doxygen/
 Documentation/source/devel/openfx/
-Engine.xcodeproj/
-Gui.xcodeproj/
-HostSupport.xcodeproj/
-Natron.xcodeproj/
-NatronRenderer.xcodeproj/
-Project.xcodeproj/
 PythonBin/natron-python
 Renderer/NatronRenderer
-Serialization.xcodeproj/
 TODO.txt
 TestImages
 TestWrite
-Tests.xcodeproj/
 Tests/Plugins
 Tests/Tests
-config.pri
 # leftover checkout of the removed libs/google-breakpad submodule
 google-breakpad/
-libs/ceres/ceres.xcodeproj/
-libs/md4c/md4c.xcodeproj/
-libs/libmv/LibMV.xcodeproj/
-libs/libtess/libtess.xcodeproj/
-libs/libtess/tess.xcodeproj/
-libs/openMVG/openMVG.xcodeproj/
-libs/qhttpserver/qhttpserver.xcodeproj/
-libs/qhttpserver/src/qhttpserver.xcodeproj/
-libs/yaml-cpp/yaml-cpp-natron.xcodeproj/
-natron-python.xcodeproj/
-natron-python.xcodeproj/
-natron-python.xcodeproj/
 ofxTestLog.txt
 test_dot_generator0.jpg
-tools/normalize/normalize
-tools/normalize/normalize.xcodeproj/
-tools/utils/generateGLIncludes
-tools/utils/generateGLIncludes.pro.user
-tools/utils/generateGLIncludes.xcodeproj/
-Gui/Resources/etc/fonts/fonts.conf
 
 # VS Code
 .vscode/

@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -123,4 +122,42 @@ TEST(CLArgs, WriterFollowedByFileName)
     EXPECT_EQ( 2, cl.getFrameRanges().front().first );
     EXPECT_EQ( 30, cl.getFrameRanges().front().second.first );
     EXPECT_EQ( 50, cl.getFrameRanges().front().second.second );
+}
+
+// --missing-plugins: what a project load does with the nodes whose plug-in is missing (#2134); none without it, an
+// error for an unknown choice or a missing one.
+TEST(CLArgs, MissingPluginsOption)
+{
+    {
+        const char* const args[] = { "--missing-plugins", "placeholder", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        ASSERT_TRUE( bool( cl.getMissingPluginsAction() ) );
+        EXPECT_EQ( eMissingPluginsActionPlaceholder, *cl.getMissingPluginsAction() );
+        EXPECT_TRUE( cl.getScriptFilename().endsWith( QString::fromUtf8("project.ntp") ) );
+    }
+    {
+        const char* const args[] = { "--missing-plugins", "delete", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        ASSERT_TRUE( bool( cl.getMissingPluginsAction() ) );
+        EXPECT_EQ( eMissingPluginsActionDelete, *cl.getMissingPluginsAction() );
+    }
+    {
+        const char* const args[] = { "--missing-plugins", "fail", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        ASSERT_TRUE( bool( cl.getMissingPluginsAction() ) );
+        EXPECT_EQ( eMissingPluginsActionFail, *cl.getMissingPluginsAction() );
+    }
+    {
+        const char* const args[] = { "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        EXPECT_FALSE( bool( cl.getMissingPluginsAction() ) );
+    }
+    for (const char* choice : { "keep", "project.ntp" }) {
+        const char* const args[] = { "--missing-plugins", choice, "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_TRUE( bool( cl.getError() ) ) << choice;
+    }
 }

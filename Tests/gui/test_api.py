@@ -59,7 +59,7 @@ v.fit()
 check(app.waitForRenders(30), "waitForRenders() after fit()")
 
 # after fit(), the image is centred in the viewer: its centre maps to the centre of the widget
-gl = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "Viewer1" and w.metaObject().className().endswith("ViewerGL")]
+gl = [w for w in all_widgets() if w.objectName() == "Viewer1" and w.metaObject().className().endswith("ViewerGL")]
 check(len(gl) == 1, "one ViewerGL named Viewer1")
 x, y = rod_center(gen)
 cx, cy = v.getCenter().x, v.getCenter().y
@@ -109,7 +109,7 @@ wait_idle()
 check(app.getNode(gen.getScriptName()) is None, "app.redo() deleted the node again")
 
 # widget names
-names = set(w.objectName() for w in QtWidgets.QApplication.allWidgets())
+names = set(w.objectName() for w in all_widgets())
 for n in ("nodeGraph", "Viewer1", "TimeLine", "PropertiesBin"):
     check(n in names, "a widget is named %s" % n)
 
@@ -132,7 +132,7 @@ choice = params.getParam("choiceFrom")
 check(choice is not None and choice.getValue() == 0, "choiceFrom is 0")
 # its combo box has the paramName property (its object name, dim-0, is used by the right-click
 # menu): give it a name that penEvent() can find
-combos = [w for w in QtWidgets.QApplication.allWidgets()
+combos = [w for w in all_widgets()
           if w.property("paramName") == "choiceFrom" and w.metaObject().className().endswith("ComboBox")]
 check(len(combos) == 1, "one combo box has paramName choiceFrom: %d" % len(combos))
 combos[0].setObjectName("testChoiceFromComboBox")

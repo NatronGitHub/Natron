@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1802,6 +1802,8 @@ AddKnobDialog::onOkClicked()
 
         if (_imp->originalKnobSerialization) {
             _imp->knob->clone( _imp->originalKnobSerialization->getKnob().get() );
+            // "Animates" unchecked: the keyframes of the parameter are not kept (#2341)
+            _imp->knob->dropKeyFramesIfNotAnimating();
         }
 
         KnobString* isLabelKnob = dynamic_cast<KnobString*>( _imp->knob.get() );

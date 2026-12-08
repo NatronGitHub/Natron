@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -501,8 +501,8 @@ TEST(OfxHostProperties, HostNameInInteractAndThreads)
     const std::string penDown = "HostName.penDown.name.";
     const std::string threaded = "HostName.threaded.name.";
     const std::string sequential = "HostName.sequential.name.";
-    // both multiThread() paths: the thread pool (where QtConcurrent may run a thread function in the calling
-    // thread, when waitForFinished() steals it) and one new thread per thread function (OfxThread)
+    // both multiThread() paths: the thread pool (where the last thread function runs in the calling thread) and one
+    // new thread per thread function (OfxThread)
     const bool oldUseThreadPool = appPTR->getUseThreadPool();
     for (int useThreadPool = 1; useThreadPool >= 0; --useThreadPool) {
         SCOPED_TRACE(useThreadPool ? "thread pool" : "new threads");

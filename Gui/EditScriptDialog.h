@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -81,6 +81,7 @@ protected:
     static QString getHelpThisNodeVariable();
     static QString getHelpThisGroupVariable();
     static QString getHelpThisParamVariable();
+    static QString getHelpThisAppVariable();
     static QString getHelpDimensionVariable();
     static QString getHelpPart2();
     virtual QString getCustomHelp() = 0;

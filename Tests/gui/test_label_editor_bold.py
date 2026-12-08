@@ -16,7 +16,7 @@ label.setValue("<b>a sticky note</b>")  # no font tag
 wait_idle()
 open_settings_panel(bd)  # it reads the label
 
-widgets = QtWidgets.QApplication.allWidgets()
+widgets = all_widgets()
 editors = [w for w in widgets if w.objectName() == label.getScriptName()
            and any(isinstance(c, QtWidgets.QFontComboBox) and w.isAncestorOf(c) for c in widgets)]
 check(len(editors) == 1, "%d label editors" % len(editors))
@@ -86,7 +86,7 @@ class Editor(object):
     """The label editor of a rich-text parameter, found in the open settings panels."""
 
     def __init__(self, param, exclude=()):
-        widgets = QtWidgets.QApplication.allWidgets()
+        widgets = all_widgets()
         editors = [w for w in widgets if w.objectName() == param.getScriptName()
                    and not any(w is e for e in exclude)
                    and any(isinstance(c, QtWidgets.QFontComboBox) and w.isAncestorOf(c) for c in widgets)]

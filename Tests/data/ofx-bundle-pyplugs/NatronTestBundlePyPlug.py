@@ -1,6 +1,6 @@
 """A PyPlug that ships inside an OFX plug-in bundle, for Tests/OfxBundlePyPlugs_Test.cpp.
 
-Tests/CMakeLists.txt and Tests/OfxTestPlugin/OfxTestPlugin.pro copy it, with its icon, to
+Tests/CMakeLists.txt copies it, with its icon, to
 NatronTestPlugin.ofx.bundle/Contents/Resources/PyPlugs/.
 """
 

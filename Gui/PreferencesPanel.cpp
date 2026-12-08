@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -27,9 +27,11 @@
 
 #include <map>
 #include <stdexcept>
+#include <vector>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
+#include <QtCore/QVariant>
 #include <QVBoxLayout>
 
 #include <QScreen>
@@ -75,6 +77,74 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Whether a knob of the settings holds a preference that Discard restores: not a button (whose value is not a
+// preference: setting it runs its action, e.g. Wipe Disk Cache), a page, a group or a separator
+bool
+holdsPreference(KnobI* knob)
+{
+    return !dynamic_cast<KnobButton*>(knob) && !dynamic_cast<KnobPage*>(knob) && !dynamic_cast<KnobGroup*>(knob) &&
+           !dynamic_cast<KnobSeparator*>(knob);
+}
+
+// The values of the dimensions of a knob of the settings (string, choice option ID, int, double, bool), for Discard
+std::vector<QVariant>
+getKnobValues(KnobI* knob)
+{
+    std::vector<QVariant> values;
+    if ( !holdsPreference(knob) ) {
+        return values;
+    }
+    KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knob);
+    KnobChoice* isChoice = dynamic_cast<KnobChoice*>(knob);
+    KnobIntBase* isInt = dynamic_cast<KnobIntBase*>(knob);
+    KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>(knob);
+    KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>(knob);
+
+    for (int i = 0; i < knob->getDimension(); ++i) {
+        if (isString) {
+            values.push_back( QString::fromUtf8( isString->getValue(i).c_str() ) );
+        } else if (isChoice) {
+            // the option ID, as Settings::restoreKnobsFromSettings() restores it: if the options are filled again
+            // (populateChoices()), the same index may name another option
+            values.push_back( QString::fromUtf8( isChoice->getActiveEntry().id.c_str() ) );
+        } else if (isInt) {
+            values.push_back( isInt->getValue(i) );
+        } else if (isDouble) {
+            values.push_back( isDouble->getValue(i) );
+        } else if (isBool) {
+            values.push_back( isBool->getValue(i) );
+        }
+    }
+
+    return values;
+}
+
+// Give a knob of the settings the values that getKnobValues() returned
+void
+setKnobValues(KnobI* knob,
+              const std::vector<QVariant>& values)
+{
+    KnobStringBase* isString = dynamic_cast<KnobStringBase*>(knob);
+    KnobChoice* isChoice = dynamic_cast<KnobChoice*>(knob);
+    KnobIntBase* isInt = dynamic_cast<KnobIntBase*>(knob);
+    KnobDoubleBase* isDouble = dynamic_cast<KnobDoubleBase*>(knob);
+    KnobBoolBase* isBool = dynamic_cast<KnobBoolBase*>(knob);
+
+    for (int i = 0; i < (int)values.size(); ++i) {
+        if (isString) {
+            isString->setValue(values[i].toString().toStdString(), ViewSpec::all(), i);
+        } else if (isChoice) {
+            isChoice->setValueFromID(values[i].toString().toStdString(), i);
+        } else if (isInt) {
+            isInt->setValue(values[i].toInt(), ViewSpec::all(), i);
+        } else if (isDouble) {
+            isDouble->setValue(values[i].toDouble(), ViewSpec::all(), i);
+        } else if (isBool) {
+            isBool->setValue(values[i].toBool(), ViewSpec::all(), i);
+        }
+    }
+}
 
 struct PreferenceTab
 {
@@ -348,6 +418,7 @@ public:
     Button* cancelB;
     Button* okB;
     std::vector<KnobI*> changedKnobs;
+    std::map<KnobI*, std::vector<QVariant> > shownValues; // the values when the window was shown, for Discard
     bool pluginSettingsChanged;
     bool defaultsRestored; // Restore defaults was clicked: Save removes the settings file first (#1808)
     bool closeIsOK;
@@ -390,6 +461,7 @@ public:
         , cancelB(0)
         , okB(0)
         , changedKnobs(0)
+        , shownValues()
         , pluginSettingsChanged(false)
         , defaultsRestored(false)
         , closeIsOK(false)
@@ -1271,6 +1343,14 @@ PreferencesPanel::showEvent(QShowEvent* e)
     }
 
     _imp->changedKnobs.clear();
+    _imp->shownValues.clear();
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    if (settings) {
+        const KnobsVec& knobs = settings->getKnobs();
+        for (KnobsVec::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+            _imp->shownValues[it->get()] = getKnobValues( it->get() );
+        }
+    }
     _imp->pluginSettingsChanged = false;
     _imp->defaultsRestored = false;
     // set again by Save: closing the window otherwise discards the changes, also after an earlier Save (#841)
@@ -1283,8 +1363,15 @@ PreferencesPanel::closeEvent(QCloseEvent*)
     if ( !_imp->closeIsOK && (!_imp->changedKnobs.empty() || _imp->pluginSettingsChanged) ) {
         SettingsPtr settings = appPTR->getCurrentSettings();
         if ( !_imp->changedKnobs.empty() ) {
+            // the values when the window was shown, not those of the settings file: with --no-settings, there
+            // is none, and the saved settings may differ from the session's ("Save settings" unchecked)
             settings->beginChanges();
-            settings->restoreKnobsFromSettings(_imp->changedKnobs);
+            for (std::vector<KnobI*>::const_iterator it = _imp->changedKnobs.begin(); it != _imp->changedKnobs.end(); ++it) {
+                std::map<KnobI*, std::vector<QVariant> >::const_iterator found = _imp->shownValues.find(*it);
+                if ( found != _imp->shownValues.end() ) {
+                    setKnobValues(*it, found->second);
+                }
+            }
             settings->endChanges();
         }
         if (_imp->pluginSettingsChanged) {

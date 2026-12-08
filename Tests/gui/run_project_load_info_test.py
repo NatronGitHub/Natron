@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2026 The Natron developers
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -42,6 +42,10 @@ and variants of it, written by this test:
 - "callback": in a Group, a node whose plug-in does not exist, flagged as saved
   by the GUI (as "nogui"), with an afterProjectLoad callback that reads both
   getters.
+
+NatronRenderer runs with --missing-plugins delete: the nodes whose plug-in is
+missing are deleted, as before that option (without it, these loads fail, see
+run_missing_plugins_test.py).
 
 It reads both getters for a new project, after each load (also a clean load,
 "aftererrors", right after one that lost data), in the afterProjectLoad
@@ -300,7 +304,8 @@ def main(argv):
             tmp_dir, NATRON_DISK_CACHE_PATH=os.path.join(tmp_dir, "cache"))
         script = _write_test_files(tmp_dir, env)
         output = natronrunner.run_ok(
-            cmd_wrapper + [argv[1], "--no-settings", "-t", script], env, TIMEOUT)
+            cmd_wrapper + [argv[1], "--no-settings", "--missing-plugins",
+                           "delete", "-t", script], env, TIMEOUT)
         if output is None:
             return 1
         with open(env["NATRON_TEST_OUTPUT"]) as f:

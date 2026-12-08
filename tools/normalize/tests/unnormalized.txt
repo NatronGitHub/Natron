@@ -1,0 +1,13 @@
+// Input of the normalize_tool test: normalize --modify must turn it into normalized.txt.
+connect( a, SIGNAL( valueChanged(const QString &) ), b, SLOT( onValueChanged( const QString& ) ) );
+connect(a, SIGNAL(clicked( bool )), this, SLOT(onClicked(unsigned int, double)));
+QObject::connect(x, SIGNAL (moved(QList<int> , const QPointF &)), y, SLOT(onMoved(QList<int>,QPointF)));
+// already normalized: left alone
+connect(a, SIGNAL(triggered()), b, SLOT(onTriggered(QString,int)));
+// not SIGNAL()/SLOT() macros, left alone
+public Q_SLOTS:
+Q_SIGNAL void changed( int );
+MYSLOT(const QString &)
+// spans two lines: left alone
+connect(a, SIGNAL(valueChanged(const QString &,
+                                int)), b, SLOT(f()));

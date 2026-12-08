@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -321,10 +321,10 @@ KnobGuiColor::addExtraWidgets(QHBoxLayout* containerLayout)
     _colorSelectorButton->setFocusPolicy(Qt::NoFocus);
 
     _colorSelector = new ColorSelectorWidget( knob->getDimension() == 4, containerLayout->widget() );
-    QObject::connect( _colorSelector, SIGNAL( colorChanged(float, float, float, float) ),
-                      this, SLOT( onColorSelectorChanged(float, float, float, float) ) );
-    QObject::connect( _colorSelector, SIGNAL( updateColor() ),
-                      this, SLOT( updateColorSelector() ) );
+    QObject::connect( _colorSelector, SIGNAL(colorChanged(float,float,float,float)),
+                      this, SLOT(onColorSelectorChanged(float,float,float,float)) );
+    QObject::connect( _colorSelector, SIGNAL(updateColor()),
+                      this, SLOT(updateColorSelector()) );
 
     QWidgetAction *colorPopupAction = new QWidgetAction( containerLayout->widget() );
     colorPopupAction->setDefaultWidget(_colorSelector);

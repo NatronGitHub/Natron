@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -177,11 +177,20 @@ CompleterLineEdit::filterText(const QString & txt)
         }
 #else
 
+        // the labels equal to the typed text first, then those that start with it, then the other matches,
+        // each by decreasing score: "dot" and Return creates a Dot, not the first label with d, o and t in it
+        QStringList exact, prefix;
         for (PluginsNamesMap::iterator it = _imp->names.begin(); it != _imp->names.end(); ++it) {
-            if ( it->second.first.contains(expr) ) {
+            const QString& label = it->second.first;
+            if ( label.compare(txt, Qt::CaseInsensitive) == 0 ) {
+                exact.push_front(it->second.second);
+            } else if ( label.startsWith(txt, Qt::CaseInsensitive) ) {
+                prefix.push_front(it->second.second);
+            } else if ( label.contains(expr) ) {
                 sl.push_front(it->second.second);
             }
         }
+        sl = exact + prefix + sl;
 #endif
     }
     _imp->model->setStringList(sl);

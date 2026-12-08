@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,13 +23,16 @@
 // Engine/OfxEffectInstance.cpp).
 //
 // Like a writer (GenericWriter, openfx-io), the plug-in sets its "premult" and "frameRate" parameters from its Source
-// clip when the user connects it (kOfxChangeUserEdited), and keeps them otherwise: a host that sent
-// kOfxChangeUserEdited after a project load would overwrite the values saved in the project. "file" is never set by
-// the plug-in. Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the plug-in sets
-// "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the output that
-// frame rate: a value changed in the action after the project load must update the metadata. Like WriteFFmpeg with its
-// info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved (kOfxParamPropPersistent = 0)
-// nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any clip change of Source.
+// clip when the user connects it (kOfxChangeUserEdited), unless "setFromSource" is off, and keeps them otherwise: a
+// host that sent kOfxChangeUserEdited after a project load would overwrite the values saved in the project. "file" is
+// never set by the plug-in. Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
+// plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
+// output that frame rate: a value changed in the action after the project load must update the metadata. Like
+// WriteFFmpeg with its info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved
+// (kOfxParamPropPersistent = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
+// clip change of Source. A change of "readSource" reads the RoD of Source in kOfxActionInstanceChanged, as an analysis
+// button does (Tests/DeepGraphRender_Test.cpp). A change of "chainRead" to 1 sets "readSource" in the action; to 2, it
+// sets "frameRate", then reads the RoD of Source.
 // Clips: Source, Mask (optional), Output. Counters ("ProjectLoad.*"):
 // - created: the instances created;
 // - begin.<reason>, end.<reason>: the kOfxActionBegin/EndInstanceChanged actions;
@@ -37,6 +40,8 @@
 // - param.<reason>: the kOfxActionInstanceChanged actions with kOfxPropType = kOfxTypeParameter;
 // - connected: the clip instanceChanged actions where the clip is connected (kOfxImageClipPropConnected);
 // - rod: the clip instanceChanged actions where clipGetRegionOfDefinition gives a non-empty region;
+// - rodWidth: the sum of the widths of those regions;
+// - paramRoD, paramRoDWidth: the same for the changes of "readSource" and "chainRead" (2);
 // - sourcePAR100: the sum of 100 times the pixel aspect ratio of Source in those actions (the clip preferences);
 // - sourceFrameRate: the sum of the frame rates of Source in those actions (the metadata of the input);
 // - error.outsideBracket: an instanceChanged that is not between Begin and End;
@@ -141,6 +146,10 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 24.);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setFromSource", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 1);
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeString, "file", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
@@ -164,6 +173,14 @@ describeInContext(OfxImageEffectHandle effect)
     gPropSuite->propSetInt(props, kOfxParamPropPersistent, 0, 0);
     gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
     gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "readSource", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, "chainRead", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
 
     return kOfxStatOK;
 }
@@ -215,6 +232,7 @@ clipChanged(OfxImageEffectHandle effect,
     const bool hasRoD = (gEffectSuite->clipGetRegionOfDefinition(clip, time, &rod) == kOfxStatOK) && (rod.x2 > rod.x1) && (rod.y2 > rod.y1);
     if (hasRoD) {
         natronTestIncrementCounter("ProjectLoad.rod");
+        natronTestIncrementCounter( "ProjectLoad.rodWidth", (int)(rod.x2 - rod.x1 + 0.5) );
     }
 
     // on any change of the source: the value derived from it
@@ -232,7 +250,12 @@ clipChanged(OfxImageEffectHandle effect,
     }
 
     // the user connected the source: set the parameters from it, as a writer does
-    if ( (clipName == kOfxImageEffectSimpleSourceClipName) && (reason == kOfxChangeUserEdited) ) {
+    OfxParamHandle setFromSource = getParam(effect, "setFromSource");
+    int fromSource = 1;
+    if (setFromSource) {
+        gParamSuite->paramGetValue(setFromSource, &fromSource);
+    }
+    if ( (clipName == kOfxImageEffectSimpleSourceClipName) && (reason == kOfxChangeUserEdited) && fromSource ) {
         OfxParamHandle premult = getParam(effect, "premult");
         OfxParamHandle frameRate = getParam(effect, "frameRate");
         if (premult) {
@@ -335,6 +358,25 @@ projectLoadPluginMain(const char* action,
             clipChanged(effect, name, reason, time);
         } else if (type == kOfxTypeParameter) {
             natronTestIncrementCounter("ProjectLoad.param." + reason);
+            int chainRead = 0;
+            if (name == "chainRead") {
+                gParamSuite->paramGetValue(getParam(effect, "chainRead"), &chainRead);
+                if (chainRead == 1) {
+                    // a parameter whose change reads Source, set in this action
+                    gParamSuite->paramSetValue(getParam(effect, "readSource"), 1);
+                } else if (chainRead == 2) {
+                    // a parameter whose change reads nothing, then Source
+                    gParamSuite->paramSetValue(getParam(effect, "frameRate"), 30.);
+                }
+            }
+            OfxImageClipHandle source = 0;
+            OfxRectD rod = { 0., 0., 0., 0. };
+            if ( ( (name == "readSource") || (chainRead == 2) ) &&
+                 (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &source, 0) == kOfxStatOK) && source &&
+                 (gEffectSuite->clipGetRegionOfDefinition(source, time, &rod) == kOfxStatOK) && (rod.x2 > rod.x1) && (rod.y2 > rod.y1) ) {
+                natronTestIncrementCounter("ProjectLoad.paramRoD");
+                natronTestIncrementCounter( "ProjectLoad.paramRoDWidth", (int)(rod.x2 - rod.x1 + 0.5) );
+            }
         }
 
         return kOfxStatOK;

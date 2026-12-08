@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -199,6 +199,7 @@ struct MinMaxVal
 // (and not static in ViewerInstance.cpp) so that the unit tests can call them (Tests/ViewerTexture_Test.cpp).
 
 /// Converts the tile of args.inputImage to an 8-bit RGBA texture (BGRA U32 pixels). viewer is unused.
+/// Unless args.renderOnlyRoI, the part of the tile buffer that roi does not cover is cleared to transparent black.
 void scaleToTexture8bits(const RectI& roi,
                          const RenderViewerArgs & args,
                          ViewerInstance* viewer,
@@ -206,6 +207,7 @@ void scaleToTexture8bits(const RectI& roi,
                          U32* output);
 
 /// Converts the tile of args.inputImage to a 32-bit float RGBA texture.
+/// Unless args.renderOnlyRoI, the part of the tile buffer that roi does not cover is cleared to transparent black.
 void scaleToTexture32bits(const RectI& roi,
                           const RenderViewerArgs & args,
                           const UpdateViewerParams::CachedTile& tile,
@@ -231,6 +233,31 @@ struct AutoContrastGainOffset
 };
 
 AutoContrastGainOffset autoContrastGainOffset(const MinMaxVal& range);
+
+/// While painting, the viewer draws over the texture of its last render (last) and redraws only the bounding box of
+/// the stroke: true if that texture can be reused for the render of params, whose texture covers rect.
+bool canReuseLastPaintTexture(const UpdateViewerParams& last,
+                              const UpdateViewerParams& params,
+                              const TextureRect& rect);
+
+/// When the texture of the last render is reused while painting: a copy of its buffer (srcBuf, which covers srcRect)
+/// in a new buffer of dstBytesCount bytes for dstRect, which contains srcRect (the rest is transparent black), or null
+/// if the allocation failed. The render draws into its copy: the main thread may still be uploading the buffer of the
+/// last render to the GPU (#2209).
+unsigned char* copyLastPaintTexture(const TextureRect& srcRect,
+                                    const unsigned char* srcBuf,
+                                    const TextureRect& dstRect,
+                                    std::size_t dstBytesCount,
+                                    ImageBitDepthEnum bitdepth);
+
+/// While painting: the texture buffer of the render of params, whose tile covers tile->rect. A copy of the buffer of
+/// the last render (last, null if none) if its texture can be reused (canReuseLastPaintTexture(), copyLastPaintTexture()),
+/// else a new transparent black buffer. Either way params own it (mustFreeRamBuffer), never the buffer of last, which
+/// the main thread may still be uploading (#2209). Returns true if the texture of last was reused; tile->ramBuffer is
+/// null if the allocation failed.
+bool allocatePaintTexture(const UpdateViewerParams* last,
+                          UpdateViewerParams* params,
+                          UpdateViewerParams::CachedTile* tile);
 
 struct ViewerInstance::ViewerInstancePrivate
     : public QObject, public LockManagerI<FrameEntry>

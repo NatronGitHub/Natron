@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -31,6 +31,7 @@
 #include <functional>
 
 #include <map>
+#include <optional>
 #include <vector>
 
 CLANG_DIAG_OFF(deprecated)
@@ -91,8 +92,13 @@ public:
 
     /**
      * @brief Loads the project with the given path and name corresponding to a file on disk.
+     * A node whose plug-in is missing or unsupported on this machine (not installed, or it needs OpenGL and no
+     * renderer is usable) is loaded as a placeholder (see PlaceholderNode). Then, as missingPluginsAction says, or as
+     * AppInstance::chooseMissingPluginsAction() answers if it is none, the load fails with the list of these nodes
+     * (and the project is reset), deletes them, or keeps the placeholders (#2134).
      **/
-    bool loadProject(const QString & path, const QString & name, bool isUntitledAutosave = false, bool attemptToLoadAutosave = true);
+    bool loadProject(const QString & path, const QString & name, bool isUntitledAutosave = false, bool attemptToLoadAutosave = true,
+                     const std::optional<MissingPluginsActionEnum>& missingPluginsAction = std::nullopt);
 
     /**
      * @brief Loads autoSaveName, the auto-save of a project in path, as loadProject() does when the user
@@ -176,7 +182,58 @@ public:
      **/
     bool isLoadingProject() const;
 
+    /**
+     * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
+     * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
+     **/
+    bool isLoadingProjectOlderThan26() const;
+
+    /**
+     * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA
+     * (Image::convertToFormat()): black, or the alpha as in Natron 2.5 and earlier, in a project saved by them (the
+     * "Natron 2.5 Alpha to Color" project setting). The live value: render code reads it from its render args
+     * (EffectInstance::getAlphaToColorOfRender()).
+     **/
+    AlphaToColorEnum getAlphaToColor() const;
+
     bool isLoadingProjectInternal() const;
+
+    /**
+     * @brief True while the script of a Python project or of a PyPlug runs (KeepKeysOfNonAnimatingKnobs_RAII): the
+     * knobs that don't animate keep the keyframes that it sets (Knob<T>::setValueAtTime()), which the caller then drops
+     * with KnobI::dropKeyFramesIfNotAnimating(), keeping the first one by time, as an .ntp load does. The scripts and
+     * the plug-ins see these keyframes until the script ends.
+     **/
+    bool keepsKeysOfNonAnimatingKnobs() const;
+
+    /**
+     * @brief The same for the knobs that have no holder (e.g. the brush options of the Roto items), which can't find
+     * their project: true while any project's window is open.
+     **/
+    static bool anyProjectKeepsKeysOfNonAnimatingKnobs();
+
+    /**
+     * @brief KnobI::dropKeyFramesIfNotAnimating() on every knob of the nodes: their own and user knobs, those of the
+     * decoder or encoder of a Read or a Write, and those of their Roto items.
+     **/
+    static void dropKeyFramesOfNonAnimatingKnobs(const NodesList& nodes);
+
+    /**
+     * @brief The same for all the nodes of the project, in groups and PyPlugs too, and for the project's knobs.
+     **/
+    void dropKeyFramesOfNonAnimatingKnobs();
+
+    class KeepKeysOfNonAnimatingKnobs_RAII
+    {
+    public:
+        explicit KeepKeysOfNonAnimatingKnobs_RAII(const ProjectPtr& project);
+        ~KeepKeysOfNonAnimatingKnobs_RAII();
+        KeepKeysOfNonAnimatingKnobs_RAII(const KeepKeysOfNonAnimatingKnobs_RAII&) = delete;
+        KeepKeysOfNonAnimatingKnobs_RAII& operator=(const KeepKeysOfNonAnimatingKnobs_RAII&) = delete;
+
+    private:
+        ProjectPtr _project;
+    };
 
     QString getProjectFilename() const WARN_UNUSED_RETURN;
 
@@ -297,6 +354,12 @@ public:
 
     std::vector<std::string> getProjectDefaultLayerNames() const;
     std::list<ImagePlaneDesc> getProjectDefaultLayers() const;
+
+    /**
+     * @brief Tests only: the number of times getProjectDefaultLayers() decoded the "Default Layers" parameter
+     * since the last call; resets it to 0.
+     **/
+    unsigned int takeDefaultLayersDecodeCountForTesting() const;
 
     void addProjectDefaultLayer(const ImagePlaneDesc& comps);
 
@@ -539,7 +602,11 @@ public:
 
     void closeProject_blocking(bool aboutToQuit);
 
-    bool addFormat(const std::string& formatSpec);
+    /**
+     * @brief Adds the format of formatSpec ("name widthxheight [pixel aspect ratio]") to the project formats.
+     * Returns false if formatSpec is invalid; *error (if not null) then says why, with the expected form.
+     **/
+    bool addFormat(const std::string& formatSpec, std::string* error = nullptr);
 
     void setTimeLine(const TimeLinePtr& timeline);
 
@@ -586,9 +653,13 @@ private:
 
     void setProjectDefaultFormat(const Format & f);
 
-    bool loadProjectImpl(const QString & path, const QString & name, bool isUntitledAutosave, bool attemptToLoadAutosave, bool isNamedAutoSave);
+    // After a failed load: the auto-save it used is not removed by this project (see removeLastAutosave())
+    void forgetLoadedAutoSave();
+
+    bool loadProjectImpl(const QString & path, const QString & name, bool isUntitledAutosave, bool attemptToLoadAutosave, bool isNamedAutoSave,
+                         const std::optional<MissingPluginsActionEnum>& missingPluginsAction);
     NodesRestoreStatus loadProjectInternal(const QString & path, const QString & name, bool isAutoSave,
-                                           bool isUntitledAutosave, bool* mustSave) WARN_UNUSED_RETURN;
+                                           bool isUntitledAutosave) WARN_UNUSED_RETURN;
 
     // Loads a project saved in eProjectFileFormatPython (see loadProjectImpl())
     void loadPythonProjectInternal(const QString & path, const QString & name);
@@ -640,7 +711,7 @@ private:
 
     void save(ProjectSerialization* serializationObject) const;
 
-    NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path, bool* mustSave) WARN_UNUSED_RETURN;
+    NodesRestoreStatus load(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 
 
     std::unique_ptr<ProjectPrivate> _imp;

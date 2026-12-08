@@ -96,6 +96,27 @@ class ParseTest(unittest.TestCase):
                          [('#9', '2 "### CHANGELOG" headings; only the last '
                            'one is read')])
 
+    def test_trailing_assisted_by_line(self):
+        # The description ends with the Assisted-by line (#2200).
+        body = ('### CHANGELOG\n\nChanges:\n- A line. #5\n\n'
+                'Assisted-by: Claude Code/claude-opus-5-5\n\n')
+        section = cc.parse_changelog_section(body)
+        self.assertEqual([(e.heading, e.text) for e in section.entries],
+                         [('Changes', '- A line. #5')])
+        self.assertEqual(section.unparsed, [])
+        none = cc.parse_changelog_section(
+            '### CHANGELOG\nnone\nAssisted-by: Claude Code/claude-opus-5-5\n')
+        self.assertTrue(none.none)
+        self.assertEqual(none.unparsed, [])
+
+    def test_assisted_by_line_inside_the_section(self):
+        # Only the trailing ones are dropped: one followed by a CHANGELOG
+        # line is reported.
+        body = ('### CHANGELOG\nChanges:\n- A.\nAssisted-by: X\n- B.\n')
+        section = cc.parse_changelog_section(body)
+        self.assertEqual([e.text for e in section.entries], ['- A.', '- B.'])
+        self.assertEqual(section.unparsed, ['Assisted-by: X'])
+
     def test_line_before_any_heading(self):
         section = cc.parse_changelog_section('### CHANGELOG\n- Orphan.\n')
         self.assertEqual([(e.heading, e.text) for e in section.entries],

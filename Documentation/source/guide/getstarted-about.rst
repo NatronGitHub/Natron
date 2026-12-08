@@ -9,4 +9,5 @@ About
    
    getstarted-about-features
    getstarted-about-faq
+   getstarted-about-openfx-software
    getstarted-about-mainconcepts

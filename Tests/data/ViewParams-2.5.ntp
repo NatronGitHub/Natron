@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!DOCTYPE boost_serialization>
+<boost_serialization signature="serialization::archive" version="19">
+<Background_project>1</Background_project>
+<Project class_id="0" tracking_level="0" version="6">
+	<VersionMajor>2</VersionMajor>
+	<VersionMinor>5</VersionMinor>
+	<VersionRev>0</VersionRev>
+	<GitBranch>tags/v2.5.0</GitBranch>
+	<GitCommit>53ee17e34438005425230468916ff223cfd8a403</GitCommit>
+	<OS>MacOSX</OS>
+	<Bits>64</Bits>
+	<NodesCollection class_id="1" tracking_level="0" version="1">
+		<NodesCount>1</NodesCount>
+		<item class_id="2" tracking_level="0" version="15">
+			<Plugin_label>ViewParams1</Plugin_label>
+			<Plugin_script_name>ViewParams1</Plugin_script_name>
+			<Plugin_id>net.natron.test.ViewParams</Plugin_id>
+			<PythonModule></PythonModule>
+			<PythonModuleVersion>0</PythonModuleVersion>
+			<Plugin_major_version>1</Plugin_major_version>
+			<Plugin_minor_version>0</Plugin_minor_version>
+			<KnobsCount>3</KnobsCount>
+			<item class_id="3" tracking_level="0" version="14">
+				<Name>view</Name>
+				<Type>Choice</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item class_id="4" tracking_level="0" version="7">
+					<Enabled>1</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<Value>1</Value>
+					<Default>0</Default>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<ChoiceLabel>R</ChoiceLabel>
+				<UserKnob>0</UserKnob>
+			</item>
+			<item>
+				<Name>view1</Name>
+				<Type>Choice</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item>
+					<Enabled>1</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<Value>1</Value>
+					<Default>0</Default>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<ChoiceLabel>Right</ChoiceLabel>
+				<UserKnob>0</UserKnob>
+			</item>
+			<item>
+				<Name>view2</Name>
+				<Type>Choice</Type>
+				<Dimension>1</Dimension>
+				<Secret>0</Secret>
+				<MasterIsAlias>0</MasterIsAlias>
+				<item>
+					<Enabled>1</Enabled>
+					<HasAnimation>0</HasAnimation>
+					<Value>0</Value>
+					<Default>1</Default>
+					<HasMaster>0</HasMaster>
+					<Expression></Expression>
+					<ExprHasRet>0</ExprHasRet>
+				</item>
+				<ChoiceLabel>Left</ChoiceLabel>
+				<UserKnob>0</UserKnob>
+			</item>
+			<Inputs_map class_id="5" tracking_level="0" version="0">
+				<count>0</count>
+				<item_version>0</item_version>
+			</Inputs_map>
+			<KnobsAge>3</KnobsAge>
+			<MasterNode></MasterNode>
+			<HasRotoContext>0</HasRotoContext>
+			<HasTrackerContext>0</HasTrackerContext>
+			<MultiInstanceParent></MultiInstanceParent>
+			<UserPagesCount>0</UserPagesCount>
+			<PagesCount>0</PagesCount>
+			<Children>0</Children>
+			<UserComponents class_id="6" tracking_level="0" version="0">
+				<count>0</count>
+				<item_version>2</item_version>
+			</UserComponents>
+			<CacheID>ViewParams1</CacheID>
+		</item>
+	</NodesCollection>
+	<ProjectKnobsCount>1</ProjectKnobsCount>
+	<item>
+		<Name>viewsList</Name>
+		<Type>Path</Type>
+		<Dimension>1</Dimension>
+		<Secret>0</Secret>
+		<MasterIsAlias>0</MasterIsAlias>
+		<item>
+			<Enabled>1</Enabled>
+			<HasAnimation>0</HasAnimation>
+			<Value>&lt;Name&gt;L&lt;/Name&gt;&lt;Name&gt;R&lt;/Name&gt;</Value>
+			<Default>&lt;Name&gt;Main&lt;/Name&gt;</Default>
+			<HasMaster>0</HasMaster>
+			<Expression></Expression>
+			<ExprHasRet>0</ExprHasRet>
+		</item>
+		<UserKnob>0</UserKnob>
+	</item>
+	<AdditionalFormats class_id="7" tracking_level="0" version="0">
+		<count>0</count>
+		<item_version>3</item_version>
+	</AdditionalFormats>
+	<Timeline_current_time>1</Timeline_current_time>
+	<CreationDate>1795185672815</CreationDate>
+</Project>
+</boost_serialization>

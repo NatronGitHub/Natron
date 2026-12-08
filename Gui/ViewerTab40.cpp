@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1361,7 +1361,12 @@ ViewerTab::onRenderStatsAvailable(int time,
                                   const RenderStatsMap& stats)
 {
     assert( QThread::currentThread() == qApp->thread() );
-    RenderStatsDialog* dialog = getGui()->getRenderStatsDialog();
+    Gui* gui = getGui();
+    if (!gui) {
+        // the Gui is closing: a render that finished just before the quit reports its stats after it (#2491)
+        return;
+    }
+    RenderStatsDialog* dialog = gui->getRenderStatsDialog();
     if (dialog) {
         dialog->addStats(time, view, wallTime, stats);
     }

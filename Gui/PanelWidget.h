@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -88,9 +88,10 @@ public:
      */
     virtual void onPanelMadeCurrent() {}
 
-protected:
-
+    /// the undo stack of the panel, or NULL
     virtual QUndoStack* getUndoStack() const { return 0; }
+
+protected:
 
     virtual void notifyGuiClosing() {}
 

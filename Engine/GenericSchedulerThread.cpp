@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -325,6 +325,40 @@ GenericSchedulerThread::getThreadState() const
 }
 
 bool
+GenericSchedulerThread::clearQueuedTasks()
+{
+    // the lock order of startTask() and run()
+    QMutexLocker k1(&_imp->enqueuedTasksMutex);
+    QMutexLocker k2(&_imp->abortRequestedMutex);
+    const bool hadTasks = !_imp->enqueuedTasks.empty() || !_imp->queuedTaskWhileProcessingAbort.empty();
+
+    _imp->enqueuedTasks.clear();
+    _imp->queuedTaskWhileProcessingAbort.clear();
+
+    return hadTasks;
+}
+
+bool
+GenericSchedulerThread::hasQueuedTasks() const
+{
+    // the lock order of startTask() and run()
+    QMutexLocker k1(&_imp->enqueuedTasksMutex);
+    QMutexLocker k2(&_imp->abortRequestedMutex);
+
+    return !_imp->enqueuedTasks.empty() || !_imp->queuedTaskWhileProcessingAbort.empty();
+}
+
+bool
+GenericSchedulerThread::hasTaskQueuedOrActive() const
+{
+    // the lock order of startTask() and run(); the thread state is set while enqueuedTasksMutex is held
+    QMutexLocker k1(&_imp->enqueuedTasksMutex);
+    QMutexLocker k2(&_imp->abortRequestedMutex);
+
+    return !_imp->enqueuedTasks.empty() || !_imp->queuedTaskWhileProcessingAbort.empty() || isWorking();
+}
+
+bool
 GenericSchedulerThread::abortThreadedTask(bool keepOldestRender)
 {
     if ( !isRunning() ) {
@@ -500,11 +534,11 @@ GenericSchedulerThread::run()
                         break;
                     }
                 }
-            }
-            {
+                // Active before the task leaves the queue (enqueuedTasksMutex is held), so that hasTaskQueuedOrActive()
+                // never sees an idle thread with an empty queue while a task is starting
                 _imp->setThreadState(eThreadStateActive);
-                Q_EMIT stateChanged( (int)state );
             }
+            Q_EMIT stateChanged( (int)state );
             
             
             if ( args && !args->isNull() ) {

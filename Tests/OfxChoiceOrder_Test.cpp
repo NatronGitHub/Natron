@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -427,10 +427,11 @@ TEST_F(OfxChoiceOrderTest, CopyTakesExplicitOrder)
     destroy(other);
 }
 
-// The display order doesn't change what the project stores (the index and the option string), and a project
-// is restored by option string: an option saved at another index (e.g. by a version of the plug-in that had
-// it elsewhere) is found again.
-TEST_F(OfxChoiceOrderTest, ProjectRestoresByOptionString)
+// The display order doesn't change what the project stores (the index and the option string): "Note that
+// kOfxParamPropChoiceOrder does not affect project storage or operation" (ofxParameter.rst). The plug-in gives no
+// option IDs, so a project restores the saved index, "since the host should only store the index", whatever the
+// option at that index is now called (#1876; it was found by its text). See also Tests/OfxChoiceRestore_Test.cpp.
+TEST_F(OfxChoiceOrderTest, ProjectRestoresTheSavedIndex)
 {
     SKIP_IF_NO_PLUGIN();
     _ordered->setValue(2); // OptC
@@ -451,7 +452,7 @@ TEST_F(OfxChoiceOrderTest, ProjectRestoresByOptionString)
             const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( (*it)->getExtraData() );
             ASSERT_TRUE(data != 0);
             EXPECT_EQ( std::string("OptC"), data->_choiceString );
-            // the index saved by a version of the plug-in where OptC was the first option
+            // the index saved by a version of the plug-in whose first option was called OptC
             KnobChoicePtr serializedKnob = std::dynamic_pointer_cast<KnobChoice>( (*it)->getKnob() );
             ASSERT_TRUE( bool(serializedKnob) );
             serializedKnob->setValue(0);
@@ -463,8 +464,8 @@ TEST_F(OfxChoiceOrderTest, ProjectRestoresByOptionString)
     ASSERT_TRUE( bool(restored) );
     KnobChoicePtr knob = choiceKnob(restored, "ordered");
     ASSERT_TRUE( bool(knob) );
-    EXPECT_EQ( 2, knob->getValue() );
-    EXPECT_EQ( std::string("OptC"), knob->getActiveEntry().id );
+    EXPECT_EQ( 0, knob->getValue() );
+    EXPECT_EQ( std::string("OptA"), knob->getActiveEntry().id );
     const int expected[] = { 0, 1, 3, 2 };
     EXPECT_EQ( Order(expected, expected + 4), knob->getDisplayOrder_mt_safe() );
     destroy(restored);

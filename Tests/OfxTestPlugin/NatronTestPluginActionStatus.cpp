@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -33,6 +33,8 @@
 // - "transform": kFnOfxImageEffectActionGetTransform (nuke/fnOfxExtensions.h; the plug-in sets
 //   kFnOfxImageEffectCanTransform). When the status is kOfxStatOK, it sets the clip name to Source and the
 //   matrix to kTransform (a scale by 2), and otherwise sets neither.
+// - "createInstance" and "beginSequenceRender": kOfxActionCreateInstance and kOfxImageEffectActionBeginSequenceRender
+//   (kOfxStatReplyDefault when the counter is 0, as the plug-in does nothing in them).
 
 #include <chrono>
 #include <cstring>
@@ -188,6 +190,13 @@ actionStatusMain(const char* action,
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         return render(effect);
+    }
+    if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
+         (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) ) {
+        const OfxStatus stat = chosenStatus( (std::strcmp(action, kOfxActionCreateInstance) == 0) ? "createInstance" :
+                                             "beginSequenceRender" );
+
+        return (stat == kOfxStatOK) ? kOfxStatReplyDefault : stat;
     }
 
     return kOfxStatReplyDefault;

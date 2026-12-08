@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -278,6 +278,7 @@ ViewerGL::paintGL()
         return;
     }
     glCheckError();
+    _imp->viewerTab->clearDrawnOverlays();
 
     // query the keyboard modifiers once per paint, not once per overlay draw action
     struct PaintKeyboardModifiersSetter
@@ -1915,6 +1916,9 @@ ViewerGL::mousePressEvent(QMouseEvent* e)
         userRoI = _imp->userRoI;
         userRoIEnabled = _imp->userRoIEnabled;
     }
+    // the drags of the region of interest follow the pointer from the press (penMotionInternal())
+    _imp->userRoIPressPos = zoomPos;
+    _imp->userRoIAtPress = userRoI;
     bool overlaysCaught = false;
     bool mustRedraw = false;
     bool hasPickers = _imp->viewerTab->getGui()->hasPickers();
@@ -2446,118 +2450,46 @@ ViewerGL::penMotionInternal(int x,
         // no need to update the color picker or mouse posn: they should be unchanged
         break;
     }
-    case eMouseStateDraggingRoiBottomEdge: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.y1 - dySinceLastMove) < _imp->userRoI.y2 ) {
-            _imp->userRoI.y1 -= dySinceLastMove;
-            l.unlock();
-            if ( displayingImage() ) {
-                _imp->renderOnPenUp = true;
+    case eMouseStateDraggingRoiBottomEdge:
+    case eMouseStateDraggingRoiLeftEdge:
+    case eMouseStateDraggingRoiRightEdge:
+    case eMouseStateDraggingRoiTopEdge:
+    case eMouseStateDraggingRoiCross:
+    case eMouseStateDraggingRoiTopLeft:
+    case eMouseStateDraggingRoiTopRight:
+    case eMouseStateDraggingRoiBottomRight:
+    case eMouseStateDraggingRoiBottomLeft: {
+        // the edges move with the pointer from where they were at the press, so that they stay under it: an edge
+        // stops at one unit from the opposite edge, and follows the pointer again when it comes back
+        const RectD& r0 = _imp->userRoIAtPress;
+        const double dx = zoomPos.x() - _imp->userRoIPressPos.x();
+        const double dy = zoomPos.y() - _imp->userRoIPressPos.y();
+        const MouseStateEnum ms = _imp->ms;
+        RectD r = r0;
+        if (ms == eMouseStateDraggingRoiCross) {
+            r.translate(dx, dy);
+        } else {
+            const bool left = (ms == eMouseStateDraggingRoiLeftEdge) || (ms == eMouseStateDraggingRoiTopLeft) || (ms == eMouseStateDraggingRoiBottomLeft);
+            const bool right = (ms == eMouseStateDraggingRoiRightEdge) || (ms == eMouseStateDraggingRoiTopRight) || (ms == eMouseStateDraggingRoiBottomRight);
+            const bool bottom = (ms == eMouseStateDraggingRoiBottomEdge) || (ms == eMouseStateDraggingRoiBottomLeft) || (ms == eMouseStateDraggingRoiBottomRight);
+            const bool top = (ms == eMouseStateDraggingRoiTopEdge) || (ms == eMouseStateDraggingRoiTopLeft) || (ms == eMouseStateDraggingRoiTopRight);
+            if (left) {
+                r.x1 = std::min(r0.x1 + dx, r0.x2 - 1);
             }
-            mustRedraw = true;
-        }
-        break;
-    }
-    case eMouseStateDraggingRoiLeftEdge: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.x1 - dxSinceLastMove) < _imp->userRoI.x2 ) {
-            _imp->userRoI.x1 -= dxSinceLastMove;
-            l.unlock();
-            if ( displayingImage() ) {
-                _imp->renderOnPenUp = true;
+            if (right) {
+                r.x2 = std::max(r0.x2 + dx, r0.x1 + 1);
             }
-            mustRedraw = true;
-        }
-        break;
-    }
-    case eMouseStateDraggingRoiRightEdge: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.x2 - dxSinceLastMove) > _imp->userRoI.x1 ) {
-            _imp->userRoI.x2 -= dxSinceLastMove;
-            l.unlock();
-            if ( displayingImage() ) {
-                _imp->renderOnPenUp = true;
+            if (bottom) {
+                r.y1 = std::min(r0.y1 + dy, r0.y2 - 1);
             }
-            mustRedraw = true;
-        }
-        break;
-    }
-    case eMouseStateDraggingRoiTopEdge: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.y2 - dySinceLastMove) > _imp->userRoI.y1 ) {
-            _imp->userRoI.y2 -= dySinceLastMove;
-            l.unlock();
-            if ( displayingImage() ) {
-                _imp->renderOnPenUp = true;
+            if (top) {
+                r.y2 = std::max(r0.y2 + dy, r0.y1 + 1);
             }
-            mustRedraw = true;
         }
-        break;
-    }
-    case eMouseStateDraggingRoiCross: {
         {
             QMutexLocker l(&_imp->userRoIMutex);
-            _imp->userRoI.translate(-dxSinceLastMove, -dySinceLastMove);
+            _imp->userRoI = r;
         }
-        if ( displayingImage() ) {
-            _imp->renderOnPenUp = true;
-        }
-        mustRedraw = true;
-        break;
-    }
-    case eMouseStateDraggingRoiTopLeft: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.y2 - dySinceLastMove) > _imp->userRoI.y1 ) {
-            _imp->userRoI.y2 -= dySinceLastMove;
-        }
-        if ( (_imp->userRoI.x1 - dxSinceLastMove) < _imp->userRoI.x2 ) {
-            _imp->userRoI.x1 -= dxSinceLastMove;
-        }
-        l.unlock();
-        if ( displayingImage() ) {
-            _imp->renderOnPenUp = true;
-        }
-        mustRedraw = true;
-        break;
-    }
-    case eMouseStateDraggingRoiTopRight: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.y2 - dySinceLastMove) > _imp->userRoI.y1 ) {
-            _imp->userRoI.y2 -= dySinceLastMove;
-        }
-        if ( (_imp->userRoI.x2 - dxSinceLastMove) > _imp->userRoI.x1 ) {
-            _imp->userRoI.x2 -= dxSinceLastMove;
-        }
-        l.unlock();
-        if ( displayingImage() ) {
-            _imp->renderOnPenUp = true;
-        }
-        mustRedraw = true;
-        break;
-    }
-    case eMouseStateDraggingRoiBottomRight: {
-        QMutexLocker l(&_imp->userRoIMutex);
-        if ( (_imp->userRoI.x2 - dxSinceLastMove) > _imp->userRoI.x1 ) {
-            _imp->userRoI.x2 -= dxSinceLastMove;
-        }
-        if ( (_imp->userRoI.y1 - dySinceLastMove) < _imp->userRoI.y2 ) {
-            _imp->userRoI.y1 -= dySinceLastMove;
-        }
-        l.unlock();
-        if ( displayingImage() ) {
-            _imp->renderOnPenUp = true;
-        }
-        mustRedraw = true;
-        break;
-    }
-    case eMouseStateDraggingRoiBottomLeft: {
-        if ( (_imp->userRoI.y1 - dySinceLastMove) < _imp->userRoI.y2 ) {
-            _imp->userRoI.y1 -= dySinceLastMove;
-        }
-        if ( (_imp->userRoI.x1 - dxSinceLastMove) < _imp->userRoI.x2 ) {
-            _imp->userRoI.x1 -= dxSinceLastMove;
-        }
-        _imp->userRoIMutex.unlock();
         if ( displayingImage() ) {
             _imp->renderOnPenUp = true;
         }
@@ -2565,12 +2497,13 @@ ViewerGL::penMotionInternal(int x,
         break;
     }
     case eMouseStateBuildingUserRoI: {
-        if ( (_imp->draggedUserRoI.x2 - dxSinceLastMove) > _imp->draggedUserRoI.x1 ) {
-            _imp->draggedUserRoI.x2 -= dxSinceLastMove;
-        }
-        if ( (_imp->draggedUserRoI.y1 - dySinceLastMove) < _imp->draggedUserRoI.y2 ) {
-            _imp->draggedUserRoI.y1 -= dySinceLastMove;
-        }
+        // the rectangle between the press point and the pointer, whichever corner the drag started from, at least one
+        // unit wide and high, as on the press
+        const QPointF& start = _imp->userRoIPressPos;
+        _imp->draggedUserRoI.x1 = std::min( start.x(), zoomPos.x() );
+        _imp->draggedUserRoI.x2 = std::max( std::max( start.x(), zoomPos.x() ), _imp->draggedUserRoI.x1 + 1 );
+        _imp->draggedUserRoI.y1 = std::min( start.y(), zoomPos.y() );
+        _imp->draggedUserRoI.y2 = std::max( std::max( start.y(), zoomPos.y() ), _imp->draggedUserRoI.y1 + 1 );
         if ( displayingImage() ) {
             _imp->renderOnPenUp = true;
         }
@@ -3881,7 +3814,7 @@ ViewerGL::getKeyboardModifiers() const
 {
     // the actual state of the keyboard, not the last event's: this is used by the overlay
     // actions that are not triggered by an input event (draw, gain/lose focus)
-    return QtEnumConvert::fromQtModifiers( _imp->inPaintGL ? _imp->paintKeyboardModifiers : QGuiApplication::queryKeyboardModifiers() );
+    return _imp->inPaintGL ? QtEnumConvert::fromQtModifiers(_imp->paintKeyboardModifiers) : QtEnumConvert::currentKeyboardModifiers();
 }
 
 /**
@@ -3952,9 +3885,13 @@ ViewerGL::removeGUI()
 {
     // always running in the main thread
     assert( qApp && qApp->thread() == QThread::currentThread() );
-    if ( _imp->viewerTab && _imp->viewerTab->getGui() ) {
+    if (_imp->viewerTab) {
+        // the viewer node is being destroyed: the tab must not keep a pointer to it, even when the Gui is closing
+        // (then the tab is deleted with the Gui, after the project is closed) (#2491)
         _imp->viewerTab->discardInternalNodePointer();
-        _imp->viewerTab->getGui()->removeViewerTab(_imp->viewerTab, true, true);
+        if ( _imp->viewerTab->getGui() ) {
+            _imp->viewerTab->getGui()->removeViewerTab(_imp->viewerTab, true, true);
+        }
     }
 }
 

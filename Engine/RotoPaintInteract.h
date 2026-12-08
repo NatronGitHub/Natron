@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,6 +29,7 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <optional>
 #include <QPointF>
 #include <QRectF>
 
@@ -50,6 +51,7 @@ NATRON_NAMESPACE_ENTER
 #define kTransformArrowLenght 10
 #define kTransformArrowWidth 3
 #define kTransformArrowOffsetFromPoint 15
+#define kSelectedCpsBboxMargin 10 // screen pixels around the selected points (#833)
 
 
 // parameters
@@ -398,6 +400,7 @@ struct RotoPaintPrivate
     RotoPaint* publicInterface;
     bool isPaintByDefault;
     KnobBoolWPtr premultKnob;
+    KnobChoiceWPtr premultByKnob; //< what Premultiply multiplies by (RotoPaintPremultiplyByEnum, #2418)
     KnobBoolWPtr enabledKnobs[4];
     RotoPaintInteractPtr ui;
 
@@ -508,8 +511,7 @@ public:
     RotoPaintPrivate* p;
     SelectedItems selectedItems;
     SelectedCPs selectedCps;
-    QRectF selectedCpsBbox;
-    bool showCpsBbox;
+    bool showCpsBbox; // there are at least two selected points, around which a box is drawn
 
     ////This is by default eSelectedCpsTransformModeTranslateAndScale. When clicking the cross-hair in the center this will toggle the transform mode
     ////like it does in inkscape.
@@ -666,9 +668,30 @@ public:
 
     bool removeItemFromSelection(const RotoDrawableItemPtr& b);
 
+    // Updates showCpsBbox after a change of the selected points
     void computeSelectedCpsBBOX();
 
-    QPointF getSelectedCpsBBOXCenter();
+    // The box around the selected points (and their tangents), where the viewer shows them at the current time:
+    // after the transform of their shapes, read every time, so that it follows its changes (#178)
+    QRectF getSelectedCpsBBox() const;
+
+    // The box of the selected points while a SelectedCpsBBoxScope lives (none outside of one)
+    std::optional<QRectF> selectedCpsBboxCache;
+
+    // getSelectedCpsBBox() without the cache
+    QRectF computeSelectedCpsBBoxNow() const;
+
+    QPointF getSelectedCpsBBOXCenter() const;
+
+    // The box around the selected points that is drawn and picked: getSelectedCpsBBox() with a margin of
+    // kSelectedCpsBboxMargin screen pixels, so that its handles are not on the points, nor its middle handles on
+    // its crosshair, when the points are aligned (#833)
+    QRectF getSelectedCpsBBoxWithMargin() const;
+
+    // Whether a click with pen on curve goes to the box of the selected points (its handles, its crosshair, or its
+    // inside with Sticky Bounding Box) before the curve: when the curve has selected points, unless the click opens
+    // the curve's menu or adds a point to it (Ctrl+Alt) (#833)
+    bool boxComesBeforeCurve(const BezierPtr& curve, PenType pen) const;
 
     void drawSelectedCpsBBOX();
 
@@ -689,6 +712,10 @@ public:
     void drawBendedArrow(double centerX, double centerY, double rotate, bool hovered, const std::pair<double, double> & pixelScale);
 
     void handleBezierSelection(const BezierPtr & curve);
+
+    // Deselects the selected points of the shapes that are not selected (any more): the box of the selected points
+    // reads their shapes (#178)
+    void deselectPointsOfUnselectedShapes();
 
     void handleControlPointSelection(const std::pair<BezierCPPtr, BezierCPPtr> & p);
 
@@ -772,6 +799,31 @@ public:
      * this curve. For undo/redo purpose.
      **/
     void removeCurve(const RotoDrawableItemPtr& curve);
+};
+
+// Computes the box of the selected points once while it lives, for an overlay event whose hit tests read it a dozen
+// times; it is computed again when the selected points change or move (RotoPaintInteract::computeSelectedCpsBBOX())
+class SelectedCpsBBoxScope
+{
+public:
+    explicit SelectedCpsBBoxScope(RotoPaintInteract& interact)
+        : _interact(interact)
+        , _outer(interact.selectedCpsBboxCache)
+    {
+        _interact.selectedCpsBboxCache = _interact.computeSelectedCpsBBoxNow();
+    }
+
+    ~SelectedCpsBBoxScope()
+    {
+        _interact.selectedCpsBboxCache = _outer;
+    }
+
+    SelectedCpsBBoxScope(const SelectedCpsBBoxScope&) = delete;
+    SelectedCpsBBoxScope& operator=(const SelectedCpsBBoxScope&) = delete;
+
+private:
+    RotoPaintInteract& _interact;
+    const std::optional<QRectF> _outer;
 };
 
 NATRON_NAMESPACE_EXIT

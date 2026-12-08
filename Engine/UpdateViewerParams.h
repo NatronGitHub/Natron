@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -31,6 +31,7 @@
 #include <string>
 #include <list>
 #include <cstddef>
+#include <memory>
 
 #include "Global/Enums.h"
 
@@ -96,8 +97,9 @@ public:
 
     virtual ~UpdateViewerParams()
     {
-        if (mustFreeRamBuffer) {
-            assert(tiles.size() == 1);
+        // tiles may have been cleared, e.g. by renderViewer() after a failed allocation (a null buffer, #2188)
+        assert(!mustFreeRamBuffer || tiles.size() <= 1);
+        if ( mustFreeRamBuffer && !tiles.empty() ) {
             free(tiles.front().ramBuffer);
         }
     }

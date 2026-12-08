@@ -2,8 +2,8 @@
 
 A project (a Python project written by hand, with the Python API that the format uses) has a Tracker with
 tracks (animated centers, user keyframes, labels; a pattern-matching one if openfx-misc's TrackerPM is
-installed) and a RotoPaint with paint strokes (one with two lines, one in a sub-layer) and a Bezier between
-them. It is saved as text (a.ntp), which is loaded and saved as Python (b.py), which is loaded and saved as
+installed) and a RotoPaint with paint strokes (one with two lines, one in a sub-layer, a Reveal stroke with Black
+Outside on) and a Bezier between them. It is saved as text (a.ntp), which is loaded and saved as Python (b.py), which is loaded and saved as
 text (c.ntp). The tracks and the items of the RotoPaint, dumped with the Python API after each load (points,
 pressures, timestamps, centers per frame...), must be the same, exactly, and so must the TrackerContext and
 RotoContext elements of a.ntp and c.ntp. The values need 17 digits (e.g. 0.1 + 0.2).
@@ -25,7 +25,7 @@ PLUGINS = ("net.sf.openfx.RotoPlugin", "net.sf.openfx.MergePlugin", "net.sf.open
 TRACKER_PM = "net.sf.openfx.TrackerPM"
 FORMATS = NatronEngine.Natron.ProjectFileFormatEnum
 # Parameters of the paint strokes and shapes that the dump has (Engine/RotoContextPrivate.h)
-ITEM_PARAMS = ("brushSize", "brushHardness", "opacity", "color", "center", "lifeTimeFrame")
+ITEM_PARAMS = ("brushSize", "brushHardness", "opacity", "color", "center", "lifeTimeFrame", "blackOutside")
 FRAMES = range(1, 6)
 
 SOURCE = """# -*- coding: utf-8 -*-
@@ -82,6 +82,13 @@ def createProject(app):
     clone.addStroke([(10, 20, 0.5, 0), (30, 40, 0.6, 0.01), (50, 45, 0.7, 0.03), (70, 47, 0.8, 0.05)])
     clone.getParam("lifeTimeFrame").setValue(3)
     clone.setLocked(True)
+    # Black Outside on: a new Clone stroke has it off when the Transform plug-in has Extend Edges (#2417), so a
+    # Python project must say it even at its default value
+    reveal = roto.createStroke(STROKE.eRotoStrokeTypeReveal)
+    reveal.setScriptName("Reveal1")
+    base.addItem(reveal)
+    reveal.addStroke([(60, 20, 1, 0), (80, 30, 1, 0.02)])
+    reveal.getParam("blackOutside").setValue(True)
 
 
 if __name__ == "__main__":
@@ -200,7 +207,9 @@ def main(app):
         loaded = load(app, text1)
         before = dump(loaded)
         natronheadless.check(len(before["tracks"]) == (2 if pm else 1), "tracks: %r" % before["tracks"])
-        natronheadless.check([i["name"] for i in before["roto"]] == ["Brush1", "Shape", "Sub"], "items: %r" % before["roto"])
+        natronheadless.check([i["name"] for i in before["roto"]] == ["Brush1", "Shape", "Sub", "Reveal1"],
+                             "items: %r" % before["roto"])
+        natronheadless.check(before["roto"][3]["params"]["blackOutside"][0]["value"] is True, "Reveal1: %r" % before["roto"][3])
         natronheadless.check(len(before["roto"][0]["lines"]) == 2, "Brush1: %r" % before["roto"][0])
         natronheadless.check(before["roto"][2]["items"][0]["lines"][0][1] == (30, 40, 0.6, 0.01), "Clone1: %r" % before["roto"][2])
         natronheadless.check(loaded.saveProjectCopy(python, FORMATS.eProjectFileFormatPython), "Python save failed")

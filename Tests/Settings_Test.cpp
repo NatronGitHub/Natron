@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -26,17 +25,25 @@
 #include "Global/Macros.h"
 
 #include <iostream>
+#include <list>
+#include <map>
+#include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
+#include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QString>
 #include <QtCore/QTemporaryDir>
 
+#include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/KnobFile.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/Project.h"
 #include "Engine/Settings.h"
 
 #include "TestUtils.h"
@@ -187,4 +194,135 @@ TEST(Settings, RestoreDefaultKeepsSettingsFileUntilSaved)
     // On macOS and Windows the native settings are in the system's preferences, which can't be redirected
     NatronTest::skip("needs file-based native settings (Linux, BSD)");
 #endif
+}
+
+// #1261: the custom OpenColorIO configuration may be a built-in config of the plug-ins' OpenColorIO, given by its URI
+// ("ocio://default" since OpenColorIO 2.2, "ocio://studio-config-latest" since 2.3), which is not a file: it is passed
+// to the plug-ins in the OCIO environment variable. It was rejected with "No such file". (The startup check,
+// doOCIOStartupCheckIfNeeded(), which accepts it too, asks a question and is not tested here.)
+TEST(Settings, CustomOcioConfigAcceptsBuiltinConfigUri)
+{
+    ASSERT_TRUE( appPTR );
+    SettingsPtr settings = appPTR->getCurrentSettings();
+    ASSERT_TRUE( bool(settings) );
+    ASSERT_FALSE( settings->getSaveSettings() ); // --no-settings: the changes below are not saved
+    KnobChoicePtr config = settings->getKnobByNameAndType<KnobChoice>("ocioConfig");
+    ASSERT_TRUE( bool(config) );
+    KnobFilePtr customFile = settings->getKnobByNameAndType<KnobFile>("ocioCustomConfigFile");
+    ASSERT_TRUE( bool(customFile) );
+    const int customIndex = config->getNumEntries() - 1; // "Custom config" is the last entry
+    const int savedIndex = config->getValue();
+    const std::string savedFile = customFile->getValue();
+    const bool hadEnv = qEnvironmentVariableIsSet(NATRON_OCIO_ENV_VAR_NAME);
+    const QByteArray savedEnv = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+
+    // the OCIO environment variable overrides the preferences: unset it while the test chooses the config
+    qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
+    config->setValue(customIndex);
+    customFile->setValue("ocio://default");
+    const QByteArray env = qgetenv(NATRON_OCIO_ENV_VAR_NAME);
+
+    // restore the environment, then the preferences (which read it first)
+    if (hadEnv) {
+        qputenv(NATRON_OCIO_ENV_VAR_NAME, savedEnv);
+    } else {
+        qunsetenv(NATRON_OCIO_ENV_VAR_NAME);
+    }
+    customFile->setValue(savedFile);
+    config->setValue(savedIndex);
+
+    EXPECT_EQ( QByteArray("ocio://default"), env );
+}
+
+namespace {
+// Sets a path variable of the project ([Project], [OCIO]…), and when destroyed, also after a failed ASSERT, restores
+// all of them
+class ProjectPathVariablesGuard
+{
+public:
+    explicit ProjectPathVariablesGuard(const ProjectPtr& project)
+        : _knob( project->getEnvVarKnob() )
+        , _saved( _knob->getValue() )
+    {
+    }
+
+    ProjectPathVariablesGuard(const ProjectPathVariablesGuard&) = delete;
+    ProjectPathVariablesGuard& operator=(const ProjectPathVariablesGuard&) = delete;
+
+    ~ProjectPathVariablesGuard()
+    {
+        _knob->setValue(_saved);
+    }
+
+    void set(const std::string& name,
+             const std::string& value)
+    {
+        std::list<std::vector<std::string> > table;
+        _knob->decodeFromKnobTableFormat(_knob->getValue(), &table);
+        bool found = false;
+        for (std::vector<std::string>& row : table) {
+            if (row[0] == name) {
+                row[1] = value;
+                found = true;
+            }
+        }
+        if (!found) {
+            table.push_back( std::vector<std::string>{name, value} );
+        }
+        _knob->setValue( _knob->encodeToKnobTableFormat(table) );
+    }
+
+private:
+    KnobPathPtr _knob;
+    std::string _saved;
+};
+} // anonymous namespace
+
+// #1261: a URI, e.g. a built-in OCIO config in the OCIO config file parameter of the OpenColorIO plug-ins (whose
+// default is the OCIO environment variable), is not a path relative to the project folder. In a saved project, the
+// plug-ins got "<project folder>/ocio://default".
+TEST(ProjectPaths, UriIsNotRelativeToTheProject)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    const std::string projectDir = QDir::tempPath().toStdString();
+    variables.set(NATRON_PROJECT_ENV_VAR_NAME, projectDir); // a saved project
+
+    std::string uri("ocio://default");
+    project->canonicalizePath(uri);
+    EXPECT_EQ("ocio://default", uri);
+    EXPECT_FALSE( Project::isRelative("ocio://default") );
+    EXPECT_FALSE( Project::isRelative("https://example.com/a.exr") );
+    // a relative path still is relative to the project folder
+    EXPECT_TRUE( Project::isRelative("image.png") );
+    EXPECT_TRUE( Project::isRelative("dir/image://x.png") );
+#ifdef __NATRON_WIN32__
+    EXPECT_FALSE( Project::isRelative("C://dir/image.png") ); // a drive, not a one-letter scheme: still absolute
+#endif
+    std::string uriToMakeRelative("ocio://default");
+    project->makeRelativeToProject(uriToMakeRelative);
+    EXPECT_EQ("ocio://default", uriToMakeRelative);
+    std::string relative("NatronTestNoSuchFile.png");
+    project->canonicalizePath(relative);
+    EXPECT_EQ(projectDir + (projectDir.back() == '/' ? "" : "/") + "NatronTestNoSuchFile.png", relative);
+}
+
+// #1261: a built-in OCIO config (ocio://...) has no folder: the [OCIO] path variable of the projects keeps its value,
+// so that their [OCIO]/... paths still read the files they were saved with. It was set to "".
+TEST(ProjectPaths, BuiltinOcioConfigKeepsOcioPathVariable)
+{
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    ProjectPathVariablesGuard variables(project);
+    variables.set(NATRON_OCIO_ENV_VAR_NAME, "/NatronTest/ocio");
+
+    project->onOCIOConfigPathChanged(std::string(), false); // what a built-in config sets
+    std::map<std::string, std::string> env;
+    project->getEnvironmentVariables(env);
+    EXPECT_EQ("/NatronTest/ocio", env[NATRON_OCIO_ENV_VAR_NAME]);
+
+    // a config file still sets it to its folder
+    project->onOCIOConfigPathChanged("/NatronTest/other", false);
+    env.clear();
+    project->getEnvironmentVariables(env);
+    EXPECT_EQ("/NatronTest/other", env[NATRON_OCIO_ENV_VAR_NAME]);
 }

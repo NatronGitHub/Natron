@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -102,6 +102,10 @@ namespace Interact {
 class Descriptor;
 class Instance;
 }
+namespace OpenGL {
+class Attachment;
+class Context;
+}
 }
 }
 
@@ -148,7 +152,6 @@ class FrameEntry;
 class FrameKey;
 class FrameParams;
 class FramebufferConfig;
-class GLRendererID;
 class GLShader;
 class GPUContextPool;
 class GenericAccess;
@@ -209,10 +212,9 @@ class NodeGuiSerialization;
 class NodeMetadata;
 class NodeRenderWatcher;
 class NodeSerialization;
+struct MissingPluginNode;
 struct NodesRestoreStatus;
 class NodeSettingsPanel;
-class OSGLContext;
-class OSGLContextAttacher;
 class OfxClipInstance;
 class OfxEffectInstance;
 class OfxHost;
@@ -222,7 +224,9 @@ class OfxOverlayInteract;
 class OfxParamOverlayInteract;
 class OfxParamToKnob;
 class OfxStringInstance;
-class OpenGLRendererInfo;
+class OpenGLFrameLease;
+class OpenGLRenderScope;
+struct OpenGLRendererInfo;
 class OpenGLViewerI;
 class OutputEffectInstance;
 class OutputSchedulerThreadStartArgs;
@@ -291,14 +295,6 @@ namespace Transform {
 struct Matrix3x3;
 typedef std::shared_ptr<Matrix3x3> Matrix3x3Ptr;
 }
-
-#ifdef __NATRON_WIN32__
-struct OSGLContext_wgl_data;
-#endif
-#ifdef __NATRON_LINUX__
-class OSGLContext_egl_data;
-class OSGLContext_glx_data;
-#endif
 
 NATRON_PYTHON_NAMESPACE_ENTER
 class App;
@@ -402,8 +398,6 @@ typedef std::shared_ptr<NodeGuiI> NodeGuiIPtr;
 typedef std::shared_ptr<NodeGuiSerialization> NodeGuiSerializationPtr;
 typedef std::shared_ptr<NodeRenderWatcher> NodeRenderWatcherPtr;
 typedef std::shared_ptr<NodeSerialization> NodeSerializationPtr;
-typedef std::shared_ptr<OSGLContext> OSGLContextPtr;
-typedef std::shared_ptr<OSGLContextAttacher> OSGLContextAttacherPtr;
 typedef std::shared_ptr<OfxEffectInstance> OfxEffectInstancePtr;
 typedef std::shared_ptr<OfxParamOverlayInteract> OfxParamOverlayInteractPtr;
 typedef std::shared_ptr<OutputEffectInstance> OutputEffectInstancePtr;
@@ -482,8 +476,6 @@ typedef std::weak_ptr<KnobTable> KnobTableWPtr;
 typedef std::weak_ptr<Node> NodeWPtr;
 typedef std::weak_ptr<NodeCollection> NodeCollectionWPtr;
 typedef std::weak_ptr<NodeGuiI> NodeGuiIWPtr;
-typedef std::weak_ptr<OSGLContext> OSGLContextWPtr;
-typedef std::weak_ptr<OSGLContextAttacher> OSGLContextAttacherWPtr;
 typedef std::weak_ptr<OfxEffectInstance> OfxEffectInstanceWPtr;
 typedef std::weak_ptr<OfxParamOverlayInteract> OfxParamOverlayInteractWPtr;
 typedef std::weak_ptr<OutputEffectInstance> OutputEffectInstanceWPtr;

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -55,6 +55,7 @@
 #include <cstring> // for std::memcpy
 #include <iostream>
 #include <sstream> // stringstream
+#include <utility> // std::as_const
 #include <locale>
 
 #include <QtGlobal> // for Q_OS_*
@@ -95,7 +96,6 @@
 #include <cairo/cairo.h>
 #include <boost/version.hpp>
 #include <ceres/version.h>
-#include <openMVG/version.hpp>
 
 #include <QDateTime>
 #include <QDebug>
@@ -103,6 +103,8 @@
 #include <QSet>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QSysInfo>
 #include <QThread>
 #include <QTimer>
@@ -141,8 +143,8 @@
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxHost.h"
-#include "Engine/OSGLContext.h"
 #include "Engine/OneViewNode.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/ProcessHandler.h" // ProcessInputChannel
 #include "Engine/Project.h"
 #include "Engine/PrecompNode.h"
@@ -160,6 +162,11 @@
 #include "sbkversion.h" // shiboken/pyside version
 
 #include "AppManagerPrivate.h"
+
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+// libX11's (not the Xlib header: its macros, e.g. Status and None, clash with Natron's names)
+extern "C" int XInitThreads(void);
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -371,6 +378,15 @@ AppManager::loadFromArgs(const CLArgs& cl)
 
     // Before creating qApp and before initPython(): the GUI registers the test module only in test mode.
     _imp->testMode = !cl.getTestScript().isEmpty() && !cl.isBackgroundMode();
+    _imp->cacheDirOption = cl.getCacheDir();
+    if ( !_imp->cacheDirOption.isEmpty() && !QDir().mkpath(_imp->cacheDirOption) ) {
+        // no fallback on another folder: it could be the user's caches, the very thing the option avoids (#2276)
+        std::cerr << "Error: --cache-dir: cannot create the folder " << _imp->cacheDirOption.toStdString() << std::endl;
+        _imp->requestedExitCode = 1;
+        _imp->quitRequested = true;
+
+        return false;
+    }
     if ( _imp->testMode && !qEnvironmentVariableIsEmpty("CI") && (qgetenv("NATRON_GUI_TESTS") != "1") ) {
         // In CI, the GUI tests only run where the job enables them (NATRON_GUI_TESTS=1, e.g. under Xvfb with
         // Mesa): skipped here, before anything is initialized, not in the test script, which runs much later.
@@ -430,12 +446,16 @@ AppManager::loadFromArgs(const CLArgs& cl)
 #endif
     }
 
-    // This needs to be done BEFORE creating qApp because
-    // on Linux, X11 will create a context that would corrupt
-    // the XUniqueContext created by Qt
-    // scoped_ptr
+#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+    // libX11 older than 1.8 (e.g. EL9's 1.7) doesn't make itself thread-safe: before any other Xlib call and any
+    // render thread. openfx HostSupport's GLX backend calls Xlib on the render threads, and leaves XInitThreads()
+    // to the host; NatronRenderer has no Qt xcb platform to call it (#1984).
+    XInitThreads();
+#endif
+    // The OpenGL renderers, once, before the OFX plug-in scan: the plug-ins are described with OpenGL rendering
+    // only if a context can be created (kOfxImageEffectPropOpenGLRenderSupported)
     _imp->renderingContextPool.reset( new GPUContextPool() );
-    initializeOpenGLFunctionsOnce(true);
+    _imp->probeOpenGLRendering();
 
     //  QCoreApplication will hold a reference to that appManagerArgc integer until it dies.
     //  Thus ensure that the QCoreApplication is destroyed when returning this function.
@@ -550,6 +570,15 @@ AppManager::~AppManager()
             QMutexLocker k(&_imp->_appInstancesMutex);
             appsEmpty = _imp->_appInstances.empty();
         }
+    }
+
+    // the effects left to destroy on the main thread (GPUContextPool::EffectDeleter), if the event loop did not run
+    // since (a command-line render, a quit right after an effect was released on another thread): before their plug-ins are unloaded (here,
+    // unless cleanUpAtPythonExit() unloaded them, and destroyed these effects first). They
+    // outlived their app (quitNow() above), so their destructors must not need it, its project or their node, as
+    // for any effect whose last reference drops after its node is gone.
+    // (until none is left: a nested call in a destructor's dialog may leave some, and its post would never run)
+    while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
     }
 
     for (PluginsMap::iterator it = _imp->_plugins.begin(); it != _imp->_plugins.end(); ++it) {
@@ -901,6 +930,7 @@ AppManager::loadInternal(const CLArgs& cl)
     setApplicationLocale();
     
     _imp->dialogsDisabled = cl.areDialogsDisabled();
+    _imp->missingPluginsAction = cl.getMissingPluginsAction();
 
     Log::instance(); //< enable logging
 
@@ -917,16 +947,15 @@ AppManager::loadInternal(const CLArgs& cl)
     _imp->_settings = std::make_shared<Settings>();
     _imp->_settings->initializeKnobsPublic();
 
-    bool hasGLForRendering = hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0);
-    if (_imp->hasInitializedOpenGLFunctions && hasGLForRendering) {
-        OSGLContext::getGPUInfos(_imp->openGLRenderers);
-        for (std::list<OpenGLRendererInfo>::iterator it = _imp->openGLRenderers.begin(); it != _imp->openGLRenderers.end(); ++it) {
-            qDebug() << "Found OpenGL Renderer:" << it->rendererName.c_str() << ", Vendor:" << it->vendorName.c_str()
-                     << ", OpenGL Version:" << it->glVersionString.c_str() << ", Max. Texture Size" << it->maxTextureSize <<
-                ",Max GPU Memory:" << printAsRAM(it->maxMemBytes);;
+    if ( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ) {
+        for (const OpenGLRendererInfo& r : getOpenGLRenderers()) {
+            qDebug() << "Found OpenGL Renderer:" << r.rendererName.c_str() << ", Vendor:" << r.vendorName.c_str()
+                     << ", OpenGL Version:" << r.glVersionString.c_str() << ", Backend:" << r.backend.c_str()
+                     << ", Max. Texture Size" << r.maxTextureSize << ", Max GPU Memory:" << printAsRAM(r.maxMemBytes);
         }
     }
-    _imp->_settings->populateOpenGLRenderers(_imp->openGLRenderers);
+    _imp->_settings->populateOpenGLRenderers( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ?
+                                              getOpenGLRenderers() : std::vector<OpenGLRendererInfo>() );
 
 
     // Settings: we must load these and set the custom settings (using python) ASAP, before creating the OFX Plugin Cache
@@ -968,10 +997,18 @@ AppManager::loadInternal(const CLArgs& cl)
     return initGui(cl);
 } // loadInternal
 
-const std::list<OpenGLRendererInfo>&
+const std::vector<OpenGLRendererInfo>&
 AppManager::getOpenGLRenderers() const
 {
-    return _imp->openGLRenderers;
+    return _imp->renderingContextPool->renderers();
+}
+
+void
+AppManager::setOpenGLFunctionLoader(OpenGLFunctionLoader loader)
+{
+    QMutexLocker k(&_imp->openGLFunctionsMutex);
+
+    _imp->openGLFunctionLoader = loader;
 }
 
 void
@@ -984,12 +1021,6 @@ bool
 AppManager::isCopyInputImageForPluginRenderEnabled() const
 {
     return _imp->pluginsUseInputImageCopyToRender;
-}
-
-bool
-AppManager::isOnWayland() const
-{
-    return _imp->onWayland;
 }
 
 bool
@@ -1020,124 +1051,48 @@ AppManager::hasOpenGLForRequirements(OpenGLRequirementsTypeEnum type, QString* m
     return found->second.hasRequirements;
 }
 
-bool
-AppManager::initializeOpenGLFunctionsOnce(bool createOpenGLContext)
+void
+AppManager::setOpenGLContextSaver(const OpenGLContextSaver& saver)
 {
-#ifdef DEBUG
-    // The floating point exceptions that main() traps in debug builds must not be trapped in the OpenGL
-    // driver: Mesa's llvmpipe raises them while it creates a context (SIGFPE in driCreateContextAttribs()
-    // under Xvfb). This runs before the event loop, which does not trap them (see exec()).
-    boost_adaptbx::floating_point::no_exception_trapping noTrap;
-#endif
+    _imp->openGLContextSaver = saver;
+}
+
+std::function<void()>
+AppManager::saveOpenGLContext() const
+{
+    return _imp->openGLContextSaver ? _imp->openGLContextSaver() : std::function<void()>();
+}
+
+void
+AppManager::setViewerOpenGLUnavailable(const QString& error)
+{
     QMutexLocker k(&_imp->openGLFunctionsMutex);
+    AppManagerPrivate::OpenGLRequirementsData& viewerReq = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
 
-    if (!_imp->hasInitializedOpenGLFunctions) {
-        OSGLContextPtr glContext;
-        bool checkRenderingReq = true;
-        if (createOpenGLContext) {
-            try {
-                try {
-                    _imp->initGLAPISpecific();
-                    glContext = _imp->renderingContextPool->attachGLContextToRender(false /*checkIfGLLoaded*/);
-                } catch (const std::exception& e) {
-                    // On Linux, retry once with X11/GLX if Wayland/EGL failed.
-                    if ( !_imp->fallBackToGLX( e.what() ) ) {
-                        throw;
-                    }
-                    const std::string eglError = e.what();
-                    try {
-                        glContext = _imp->renderingContextPool->attachGLContextToRender(false /*checkIfGLLoaded*/);
-                    } catch (const std::exception& e2) {
-                        // Report both failures, not only the last one.
-                        throw std::runtime_error("Wayland/EGL: " + eglError + "; X11/GLX: " + e2.what());
-                    }
-                }
-                if (glContext) {
-                    // Make the context current and check its version
-                    glContext->setContextCurrentNoRender();
-                } else {
-                    AppManagerPrivate::OpenGLRequirementsData& vdata = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
-                    AppManagerPrivate::OpenGLRequirementsData& rdata = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                    rdata.error = tr("Error creating OpenGL context.");
-                    vdata.error = rdata.error;
-                    rdata.hasRequirements = false;
-                    vdata.hasRequirements = false;
-                    AppManagerPrivate::addOpenGLRequirementsString(rdata.error, eOpenGLRequirementsTypeRendering);
-                    AppManagerPrivate::addOpenGLRequirementsString(vdata.error, eOpenGLRequirementsTypeViewer);
-                }
+    viewerReq.hasRequirements = false;
+    viewerReq.error = error;
+    AppManagerPrivate::addOpenGLRequirementsString(viewerReq.error, eOpenGLRequirementsTypeViewer);
+}
 
-
-            } catch (const std::exception& e) {
-                std::cerr << "Error while loading OpenGL: " << e.what() << std::endl;
-                std::cerr << "OpenGL rendering is disabled. " << std::endl;
-                AppManagerPrivate::OpenGLRequirementsData& vdata = _imp->glRequirements[eOpenGLRequirementsTypeViewer];
-                AppManagerPrivate::OpenGLRequirementsData& rdata = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                rdata.hasRequirements = false;
-                vdata.hasRequirements = false;
-                vdata.error = tr("Error while creating OpenGL context: %1").arg(QString::fromUtf8(e.what()));
-                rdata.error = tr("Error while creating OpenGL context: %1").arg(QString::fromUtf8(e.what()));
-                AppManagerPrivate::addOpenGLRequirementsString(rdata.error, eOpenGLRequirementsTypeRendering);
-                AppManagerPrivate::addOpenGLRequirementsString(vdata.error, eOpenGLRequirementsTypeViewer);
-                checkRenderingReq = false;
-            }
-            if (!glContext) {
-                return false;
-            }
+bool
+AppManager::initializeOpenGLFunctionsOnce()
+{
+    {
+        QMutexLocker k(&_imp->openGLFunctionsMutex);
+        if (_imp->hasInitializedOpenGLFunctions) {
+            return false;
         }
-
-        // The following requires a valid OpenGL context to be created
-        _imp->initGl(checkRenderingReq);
-        if (createOpenGLContext) {
-            if (hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering)) {
-                try {
-                    OSGLContext::checkOpenGLVersion();
-                } catch (const std::exception& e) {
-                    AppManagerPrivate::OpenGLRequirementsData& data = _imp->glRequirements[eOpenGLRequirementsTypeRendering];
-                    data.hasRequirements = false;
-                    if ( !data.error.isEmpty() ) {
-                        data.error = QString::fromUtf8( e.what() );
-                    }
-                }
-            }
-            
-            _imp->renderingContextPool->releaseGLContextFromRender(glContext);
-            glContext->unsetCurrentContextNoRender();
-
-            // Clear created contexts because this context was created with the "default" OpenGL renderer and it might be different from the one
-            // selected by the user in the settings (which are not created yet).
-            _imp->renderingContextPool->clear();
-        } else {
-            updateAboutWindowLibrariesVersion();
-        }
-
-        return true;
+        // with the context of the caller current (a context of Qt's, e.g. the viewer's)
+        _imp->initGl();
     }
+    // (without the lock: these read isOpenGLLoaded())
+    if (_imp->_settings) {
+        _imp->_settings->refreshTexturesModeVisibility();
+    }
+    updateAboutWindowLibrariesVersion();
 
-    return false;
+    return true;
 }
-
-#ifdef __NATRON_WIN32__
-const OSGLContext_wgl_data*
-AppManager::getWGLData() const
-{
-    return _imp->wglInfo.get();
-}
-
-#endif
-#ifdef __NATRON_LINUX__
-const OSGLContext_egl_data*
-AppManager::getEGLData() const
-{
-    return _imp->eglInfo.get();
-}
-
-const OSGLContext_glx_data*
-AppManager::getGLXData() const
-{
-    return _imp->glxInfo.get();
-}
-
-#endif
 
 
 bool
@@ -1164,7 +1119,12 @@ AppManager::loadInternalAfterInitGui(const CLArgs& cl)
     }
 
     int oldCacheVersion = 0;
-    if ( isTestMode() ) {
+    if ( !isDefaultDiskCacheLocation() ) {
+        // The cache version of another folder (--cache-dir, NATRON_DISK_CACHE_PATH, the "Disk cache path" preference)
+        // is in that folder: the preferences hold the version of the default folder, which the installed Natron
+        // versions use, and a run with its own caches (e.g. a test) must not make them clear their caches (#2276)
+        oldCacheVersion = exchangeCacheVersionInFolder( getDiskCacheLocation() );
+    } else if ( isTestMode() ) {
         // a test does not record its cache version in the user's preferences (the next launch of an
         // installed Natron would clear the user's caches)
         oldCacheVersion = NATRON_CACHE_VERSION;
@@ -1801,6 +1761,8 @@ AppManager::loadBuiltinNodePlugins(IOPluginsMap* /*readersMap*/,
     registerBuiltInPlugin<TrackerNode>(QString::fromUtf8(NATRON_IMAGES_PATH "trackerNodeIcon.png"), false, false);
     registerBuiltInPlugin<JoinViewsNode>(QString::fromUtf8(NATRON_IMAGES_PATH "joinViewsNode.png"), false, false);
     registerBuiltInPlugin<OneViewNode>(QString::fromUtf8(NATRON_IMAGES_PATH "oneViewNode.png"), false, false);
+    // the nodes of a project whose plug-in is missing (NodeCollectionSerialization::restoreFromSerialization())
+    registerBuiltInPlugin<PlaceholderNode>(QString(), false, true);
 #ifdef NATRON_ENABLE_IO_META_NODES
     registerBuiltInPlugin<ReadNode>(QString::fromUtf8(NATRON_IMAGES_PATH "readImage.png"), false, false);
     registerBuiltInPlugin<WriteNode>(QString::fromUtf8(NATRON_IMAGES_PATH "writeImage.png"), false, false);
@@ -1825,8 +1787,9 @@ AppManager::findAndRunScriptFile(const QString& path,
             QString absolutePath = path + *it;
             QFile file(absolutePath);
             if ( file.open(QIODevice::ReadOnly) ) {
-                QTextStream ts(&file);
-                QString content = ts.readAll();
+                // UTF-8, the encoding of Python 3 source files, whatever the locale (a QTextStream reads the locale
+                // encoding on Qt 5: on Windows, the ANSI code page)
+                QString content = NATRON_PYTHON_NAMESPACE::decodeScriptFile( file.readAll() );
                 // Its failure is given by its result, not by what it or other code wrote to sys.stderr (#1489)
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::runPythonScriptFile(content.toStdString(), &error, &output) ) {
@@ -1857,7 +1820,7 @@ AppManager::findAndRunScriptFile(const QString& path,
 } // findAndRunScriptFile
 
 QStringList
-AppManager::getAllNonOFXPluginsPaths() const
+AppManager::getAllNonOFXPluginsPaths(bool withPathsAddedAfterStartup) const
 {
     QStringList templatesSearchPath;
 
@@ -1931,6 +1894,17 @@ AppManager::getAllNonOFXPluginsPaths() const
         Q_FOREACH(const QString &bundleDir, _imp->ofxHost->getBundlesPyPlugsPaths()) {
             if ( !cleanedSearchPath.contains(bundleDir) ) {
                 templatesSearchPath.push_back(bundleDir);
+            }
+        }
+    }
+
+    // After all the others, those of natron.appendToNatronPath(): loadPythonGroups() collects their PyPlugs last, and
+    // the first PyPlug module found wins, so that this order is their real precedence
+    {
+        QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
+        for ( const QString& dir : std::as_const(_imp->sessionPyPlugsPaths) ) {
+            if ( withPathsAddedAfterStartup || !_imp->pyPlugsPathsAddedAfterStartup.contains(dir) ) {
+                templatesSearchPath.push_back(dir);
             }
         }
     }
@@ -2015,14 +1989,17 @@ AppManager::findAllScriptsRecursive(const QDir& directory,
     QStringList filters;
     filters << QString::fromUtf8("*.py");
     QStringList files = directory.entryList(filters, QDir::Files | QDir::NoDotAndDotDot);
-    bool ok = findAndRunScriptFile( directory.absolutePath() + QChar::fromLatin1('/'), files, QString::fromUtf8("init.py") );
-    if (ok) {
-        foundInit->append( directory.absolutePath() + QString::fromUtf8("/init.py") );
-    }
-    if ( !appPTR->isBackground() ) {
-        ok = findAndRunScriptFile( directory.absolutePath() + QChar::fromLatin1('/'), files, QString::fromUtf8("initGui.py") );
+    // without foundInit, the init scripts are not run
+    if (foundInit) {
+        bool ok = findAndRunScriptFile( directory.absolutePath() + QChar::fromLatin1('/'), files, QString::fromUtf8("init.py") );
         if (ok) {
-            foundInitGui->append( directory.absolutePath() + QString::fromUtf8("/initGui.py") );
+            foundInit->append( directory.absolutePath() + QString::fromUtf8("/init.py") );
+        }
+        if ( foundInitGui && !appPTR->isBackground() ) {
+            ok = findAndRunScriptFile( directory.absolutePath() + QChar::fromLatin1('/'), files, QString::fromUtf8("initGui.py") );
+            if (ok) {
+                foundInitGui->append( directory.absolutePath() + QString::fromUtf8("/initGui.py") );
+            }
         }
     }
 
@@ -2148,7 +2125,17 @@ AppManager::loadPythonGroups()
             QDir d(diffDir);
 
             operateOnPathRecursive(&addToPythonPathFunctor, d);
+            // and load their PyPlugs in this session, not from the next start (#1271); their init.py and initGui.py
+            // are not run (one of them could add a path again)
+            findAllScriptsRecursive(d, allPlugins, 0, 0);
         }
+        // a directory may be in another one of the search path, which is searched recursively
+        allPlugins.removeDuplicates();
+    }
+    {
+        // from now on, appendToNatronPath() no longer loads PyPlugs
+        QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
+        _imp->pyPlugsSearched = true;
     }
 
     appPTR->setLoadingStatus( tr("Loading PyPlugs...") );
@@ -2638,20 +2625,28 @@ AppManager::waitForCacheThreads()
     }
 }
 
-void
-AppManager::retireCacheID(const std::string& cacheID)
+bool
+AppManager::reserveCacheID(const std::string& cacheID)
 {
-    QMutexLocker k(&_imp->retiredCacheIDsMutex);
+    QMutexLocker k(&_imp->cacheIDsMutex);
 
-    _imp->retiredCacheIDs.insert(cacheID);
+    if ( _imp->retiredCacheIDs.count(cacheID) ) {
+        return false;
+    }
+
+    return _imp->liveCacheIDs.insert(cacheID).second;
 }
 
-bool
-AppManager::isCacheIDRetired(const std::string& cacheID) const
+void
+AppManager::releaseCacheID(const std::string& cacheID,
+                           bool retire)
 {
-    QMutexLocker k(&_imp->retiredCacheIDsMutex);
+    QMutexLocker k(&_imp->cacheIDsMutex);
 
-    return _imp->retiredCacheIDs.find(cacheID) != _imp->retiredCacheIDs.end();
+    _imp->liveCacheIDs.erase(cacheID);
+    if (retire) {
+        _imp->retiredCacheIDs.insert(cacheID);
+    }
 }
 
 const QString &
@@ -2945,28 +2940,12 @@ NATRON_NAMESPACE_ANONYMOUS_EXIT
 void
 AppManager::refreshDiskCacheLocation()
 {
-    // The environment variable takes precedence over the "Disk cache path" preference, as documented (#1265).
     // The settings do not exist yet when this is first called by loadInternal().
-    QStringList paths;
-    paths << QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
-    if (_imp->_settings) {
-        paths << _imp->_settings->getDiskCachePath();
-    }
+    const QString environmentVariable = QString::fromUtf8( qgetenv(NATRON_DISK_CACHE_PATH_ENV_VAR) );
+    const QString preference = _imp->_settings ? _imp->_settings->getDiskCachePath() : QString();
+    const QString location = chooseDiskCacheLocation( _imp->cacheDirOption, environmentVariable, preference,
+                                                      StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
     QMutexLocker k(&_imp->diskCachesLocationMutex);
-    QString location;
-    Q_FOREACH(const QString &path, paths) {
-        if ( !path.isEmpty() ) {
-            QDir d(path);
-            // create the full path if the directory does not exist
-            if ( d.exists() || d.mkpath(path) ) {
-                location = path;
-                break;
-            }
-        }
-    }
-    if ( location.isEmpty() ) {
-        location = StandardPaths::writableLocation(StandardPaths::eStandardLocationCache);
-    }
     if ( (location != _imp->diskCachesLocation) || !_imp->diskCachesInstanceFile ) {
         // Tell the other processes that this one uses the caches in the new location
         if (_imp->diskCachesInstanceFile) {
@@ -2982,6 +2961,88 @@ AppManager::refreshDiskCacheLocation()
         _imp->startDiskCachesInstanceFileToucher();
     }
     _imp->diskCachesLocation = location;
+}
+
+QString
+AppManager::chooseDiskCacheLocation(const QString& cacheDirOption,
+                                    const QString& environmentVariable,
+                                    const QString& preference,
+                                    const QString& defaultLocation)
+{
+    // --cache-dir, then the environment variable, then the "Disk cache path" preference, as documented (#1265, #2276).
+    // The folder of --cache-dir was created by loadFromArgs(), which fails if it can't be.
+    if ( !cacheDirOption.isEmpty() ) {
+        return cacheDirOption;
+    }
+    for (const QString& path : { environmentVariable, preference }) {
+        // create the full path if the directory does not exist
+        if ( !path.isEmpty() && ( QDir(path).exists() || QDir().mkpath(path) ) ) {
+            return path;
+        }
+    }
+
+    return defaultLocation;
+}
+
+int
+AppManager::exchangeCacheVersionInFolder(const QString& folder)
+{
+    const QString path = folder + QLatin1Char('/') + QString::fromUtf8(kNatronCacheVersionFileName);
+    // Without a file (e.g. a folder of an earlier version, which kept the version in the preferences), the caches
+    // are kept: each restore file has its own version, and restoreCache() clears a cache of another version.
+    int oldVersion = NATRON_CACHE_VERSION;
+    {
+        QFile file(path);
+        if ( file.exists() ) {
+            oldVersion = 0; // unreadable: another version
+            if ( file.open(QIODevice::ReadOnly) ) {
+                bool ok = false;
+                const int version = QString::fromUtf8( file.readAll() ).trimmed().toInt(&ok);
+                if (ok) {
+                    oldVersion = version;
+                }
+            }
+        }
+    }
+    // replaced atomically: another process reading it never sees a partial file
+    QSaveFile file(path);
+    if ( !file.open(QIODevice::WriteOnly) ||
+         ( file.write( QByteArray::number(NATRON_CACHE_VERSION) + '\n' ) < 0 ) || !file.commit() ) {
+        std::cerr << "Warning: could not write the cache version to " << path.toStdString() << std::endl;
+    }
+
+    return oldVersion;
+}
+
+bool
+AppManager::isSameFolder(const QString& a,
+                         const QString& b)
+{
+    const QFileInfo infoA(a);
+    const QFileInfo infoB(b);
+
+    if ( infoA.exists() && infoB.exists() ) {
+        // the same folder through a symbolic link, or with another case on a case-insensitive file system (macOS)
+#ifdef Q_OS_UNIX
+        struct stat statA {};
+        struct stat statB {};
+        if ( ( stat(QFile::encodeName( infoA.absoluteFilePath() ).constData(), &statA) == 0 ) &&
+             ( stat(QFile::encodeName( infoB.absoluteFilePath() ).constData(), &statB) == 0 ) ) {
+            return (statA.st_dev == statB.st_dev) && (statA.st_ino == statB.st_ino);
+        }
+#endif
+
+        // the canonical paths, compared without case on Windows
+        return infoA == infoB;
+    }
+
+    return QDir::cleanPath( infoA.absoluteFilePath() ) == QDir::cleanPath( infoB.absoluteFilePath() );
+}
+
+bool
+AppManager::isDefaultDiskCacheLocation() const
+{
+    return isSameFolder( getDiskCacheLocation(), StandardPaths::writableLocation(StandardPaths::eStandardLocationCache) );
 }
 
 void
@@ -3112,6 +3173,12 @@ AppManager::setDialogsDisabled(bool disabled)
     _imp->dialogsDisabled = disabled;
 }
 
+std::optional<MissingPluginsActionEnum>
+AppManager::getMissingPluginsAction() const
+{
+    return _imp->missingPluginsAction;
+}
+
 void
 AppManager::requestQuit(int exitCode)
 {
@@ -3151,6 +3218,12 @@ AppManager::setBackgroundRenderFailed()
     _imp->backgroundRenderFailed = true;
 }
 
+void
+AppManager::setInterpreterScriptFailed()
+{
+    _imp->interpreterScriptFailed = true;
+}
+
 int
 AppManager::exitStatus() const
 {
@@ -3161,8 +3234,9 @@ AppManager::exitStatus() const
         return code;
     }
 
-    // A farm manager reads the exit status: a render that failed must not report a success.
-    return _imp->backgroundRenderFailed ? 1 : 0;
+    // A farm manager reads the exit status: a render that failed must not report a success, nor a -t script that
+    // failed (#2371).
+    return (_imp->backgroundRenderFailed || _imp->interpreterScriptFailed) ? 1 : 0;
 }
 
 bool
@@ -3563,40 +3637,16 @@ AppManager::initPython()
         throw std::runtime_error( tr("Error while loading python module %1: %2").arg( QString::fromUtf8( modulename.c_str() ) ).arg( QString::fromUtf8( err.c_str() ) ).toStdString() );
     }
 
-    // A function called with arguments of the wrong types raises a TypeError whose message Shiboken
-    // builds from the function's signatures, with inspect. shiboken2 5.15 replaces
-    // inspect.formatannotation with a function that doesn't take the quote_annotation_strings argument
-    // that Python >= 3.14 passes: building the message fails, and Shiboken calls Py_FatalError
-    // ("seterror_argument did not receive a result") instead of raising the TypeError (#1860).
-    // Shiboken's signature loader, which replaces inspect.formatannotation once per process, is normally
-    // loaded when NatronEngine imports PySide2 (shiboken2/__init__.py); reading __signature__ on a Shiboken
-    // type makes sure it has run. Then, only if formatting a signature fails, wrap the replacement so it
-    // takes the new argument, and honours it as Python 3.14's own inspect.formatannotation does.
-    ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(
-        "def _natron_fix_shiboken_formatannotation():\n"
-        "    import inspect\n"
-        "    getattr(" + modulename + ".PyCoreApplication, '__signature__', None)\n"
-        "    def probe(value: int):\n"
-        "        pass\n"
-        "    try:\n"
-        "        str(inspect.signature(probe))\n"
-        "        return\n"
-        "    except TypeError:\n"
-        "        pass\n"
-        "    shiboken_formatannotation = inspect.formatannotation\n"
-        "    def formatannotation(annotation, base_module=None, *, quote_annotation_strings=True):\n"
-        "        if not quote_annotation_strings and isinstance(annotation, str):\n"
-        "            return annotation\n"
-        "        return shiboken_formatannotation(annotation, base_module)\n"
-        "    inspect.formatannotation = formatannotation\n"
-        "try:\n"
-        "    _natron_fix_shiboken_formatannotation()\n"
-        "finally:\n"
-        "    del _natron_fix_shiboken_formatannotation\n", &err, 0);
+    // Let a wrong argument type raise TypeError with shiboken2 and Python >= 3.14 (#1860, see
+    // fixShiboken2FormatAnnotation()). Shiboken's signature loader, which replaces
+    // inspect.formatannotation once per process, is normally loaded when NatronEngine imports PySide2
+    // (shiboken2/__init__.py); reading __signature__ on a Shiboken type makes sure it has run.
+    ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript("getattr(" + modulename + ".PyCoreApplication, '__signature__', None)\n", &err, 0);
     if (!ok) {
         // not fatal: only the TypeError of a wrong argument type is affected
-        std::cerr << "Warning: could not work around shiboken2's inspect.formatannotation: " << err << std::endl;
+        std::cerr << "Warning: could not load Shiboken's signature support: " << err << std::endl;
     }
+    NATRON_PYTHON_NAMESPACE::fixShiboken2FormatAnnotation();
 
     ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(modulename + ".natron = " + modulename + ".PyCoreApplication()\n", &err, 0);
     assert(ok);
@@ -3814,6 +3864,11 @@ AppManager::cleanUpAtPythonExit()
     // Wait for the images that the caches gave to their cleaner and deleter threads, as ~AppManager does. The caches
     // stay until ~AppManager (after the -t prompt) or exit().
     waitForCacheThreads();
+    // The effects left to destroy on the main thread (GPUContextPool::EffectDeleter: released on another thread, e.g.
+    // a node deleted during a render), which no event loop destroyed: before their plug-ins are
+    // unloaded (until none is left, as in ~AppManager)
+    while ( _imp->renderingContextPool && _imp->renderingContextPool->destroyDetached() ) {
+    }
     // Each loaded plug-in gets kOfxActionUnload, and its binary is unloaded, on the main thread, before exit().
     // The plug-ins are unloaded once: ~OfxHost won't unload them again.
     if (_imp->ofxHost) {
@@ -3954,7 +4009,36 @@ AppManager::getNatronPath()
 void
 AppManager::appendToNatronPath(const std::string& path)
 {
-    appPTR->getCurrentSettings()->appendPythonGroupsPath(path);
+    // Not in the "PyPlugs search path" preference: that would save it when the preferences are saved, and a path
+    // added by a script would stay after the script stops adding it (#1271)
+    const QString dir = QString::fromUtf8( path.c_str() );
+    if ( dir.isEmpty() ) {
+        return;
+    }
+    bool afterStartup;
+    {
+        QMutexLocker k(&_imp->sessionPyPlugsPathsMutex);
+        afterStartup = _imp->pyPlugsSearched;
+        if ( !_imp->sessionPyPlugsPaths.contains(dir) ) {
+            _imp->sessionPyPlugsPaths.push_back(dir);
+            if (afterStartup) {
+                _imp->pyPlugsPathsAddedAfterStartup.push_back(dir);
+            }
+        }
+    }
+    if (afterStartup) {
+        // e.g. from the Script Editor: a script that "installed" a path this way in Natron 2.5 now changes nothing
+        // that lasts. The Script Editor doesn't show std::cerr.
+        const QString message = tr("Warning: natron.appendToNatronPath(\"%1\") after startup: the path is only used in this "
+                                   "session, its PyPlugs are not loaded, and it is not saved. To keep it, add it to the "
+                                   "\"PyPlugs search path\" in the Preferences.").arg(dir);
+        AppInstancePtr app = isBackground() ? AppInstancePtr() : getTopLevelInstance();
+        if (app) {
+            app->appendPlainTextToScriptEditor( message.toStdString() ); // plain text: a path may have < or &
+        } else {
+            std::cerr << message.toStdString() << std::endl;
+        }
+    }
 }
 
 #ifdef __NATRON_WIN32__
@@ -4117,7 +4201,7 @@ QString
 AppManager::getMd4cVersion() const
 {
     // md4c has no version macro or function: NATRON_MD4C_VERSION is defined
-    // by the build system (libs/md4c/CMakeLists.txt, libs.pri)
+    // by the build system (libs/md4c/CMakeLists.txt)
     return QString::fromUtf8(NATRON_MD4C_VERSION);
 }
 
@@ -4126,13 +4210,6 @@ QString
 AppManager::getCeresVersion() const
 {
     return QString::fromUtf8(CERES_VERSION_STRING);
-}
-
-
-QString
-AppManager::getOpenMVGVersion() const
-{
-    return QString::fromUtf8(OPENMVG_VERSION_STRING);
 }
 
 
@@ -4818,6 +4895,45 @@ NATRON_PYTHON_NAMESPACE::isKeyword(const std::string& str)
     return false;
 }
 
+bool
+NATRON_PYTHON_NAMESPACE::raiseIfNotMainThread(const char* function,
+                                               const char* later)
+{
+    if ( QThread::currentThread() == qApp->thread() ) {
+        return false;
+    }
+    if (later) {
+        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread: call %s from a render callback or "
+                     "another thread", function, later);
+    } else {
+        PyErr_Format(PyExc_RuntimeError, "%s must be called from the main thread", function);
+    }
+
+    return true;
+}
+
+bool
+NATRON_PYTHON_NAMESPACE::raiseIfNodeDeleted(const Node* node,
+                                             bool nullIsDestroyed)
+{
+    if (!node) {
+        if (nullIsDestroyed) {
+            PyErr_SetString(PyExc_RuntimeError, "The node was destroyed");
+        }
+
+        return nullIsDestroyed;
+    }
+    // the beforeNodeRemoval callback of a deleted node uses what is being removed: that node, or the deleted Group
+    // being removed that contains it, and every node inside it; any other deleted node raises
+    if ( !node->isDeleted() || Node::isNodeOfRunningCallback(node) ) {
+        return false;
+    }
+    const std::string message = "Node " + node->getScriptName_mt_safe() + " was deleted";
+    PyErr_SetString( PyExc_RuntimeError, message.c_str() );
+
+    return true;
+}
+
 #if !defined(NDEBUG) && !defined(DEBUG_PYTHON_GIL)
 //#pragma message WARN("define DEBUG_PYTHON_GIL in AppManager.h to debug Python GIL issues")
 #endif
@@ -5156,6 +5272,18 @@ NATRON_PYTHON_NAMESPACE::getGroupInfos(const std::string& modulePath,
     return getGroupInfosInternal(modulePath, pythonModule, pluginID, pluginLabel, iconFilePath, grouping, description, isToolset, version);
 }
 
+QString
+NATRON_PYTHON_NAMESPACE::decodeScriptFile(const QByteArray& contents)
+{
+    QString ret = QString::fromUtf8(contents);
+
+    if ( ret.startsWith( QChar(0xFEFF) ) ) {
+        ret.remove(0, 1);
+    }
+
+    return ret;
+}
+
 void
 NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
                                               std::string* error,
@@ -5173,6 +5301,11 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
 
         return;
     }
+    // error may be null, as above
+    std::string ownError;
+    if (!error) {
+        error = &ownError;
+    }
     std::stringstream ss;
     ss << "import inspect\n";
     ss << "args_spec = inspect.getfullargspec(" << pyFunc << ")\n";
@@ -5180,7 +5313,14 @@ NATRON_PYTHON_NAMESPACE::getFunctionArguments(const std::string& pyFunc,
     // no output: what the script writes is forwarded rather than dropped
     bool ok = NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, error, 0);
     if (!ok) {
-        throw std::runtime_error("NATRON_PYTHON_NAMESPACE::getFunctionArguments(): interpretPythonScript(" + script + " failed!");
+        // what is wrong: the last line of the traceback, e.g. "NameError: name 'f' is not defined", which says that
+        // the session doesn't define the function (a project's callback, defined by another script)
+        const QString lines = QString::fromUtf8( error->c_str() ).trimmed();
+        const QString what = lines.mid( lines.lastIndexOf( QLatin1Char('\n') ) + 1 ).trimmed();
+        if ( what.startsWith( QString::fromUtf8("NameError") ) ) {
+            throw std::runtime_error("the " + pyFunc + " callback is not defined");
+        }
+        throw std::runtime_error( "the " + pyFunc + " callback: " + ( what.isEmpty() ? std::string("not a function") : what.toStdString() ) );
     }
     PyObject* mainModule = NATRON_PYTHON_NAMESPACE::getMainModule();
     PyObject* args_specObj = 0;

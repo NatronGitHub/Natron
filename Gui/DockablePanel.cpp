@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -280,12 +280,14 @@ DockablePanel::DockablePanel(Gui* gui,
         _imp->_minimize->setIconSize(mediumIconSize);
         _imp->_minimize->setCheckable(true);
         _imp->_minimize->setFocusPolicy(Qt::NoFocus);
+        _imp->_minimize->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Minimize the panel: only its header is shown."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_minimize, SIGNAL(toggled(bool)), this, SLOT(minimizeOrMaximize(bool)) );
 
         _imp->_floatButton = new Button(QIcon(pixF), QString(), _imp->_headerWidget);
         _imp->_floatButton->setFixedSize(mediumBSize);
         _imp->_floatButton->setIconSize(mediumIconSize);
         _imp->_floatButton->setFocusPolicy(Qt::NoFocus);
+        _imp->_floatButton->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Float the panel in a window of its own, or dock it back."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_floatButton, SIGNAL(clicked()), this, SLOT(floatPanel()) );
 
 
@@ -293,6 +295,7 @@ DockablePanel::DockablePanel(Gui* gui,
         _imp->_cross->setFixedSize(mediumBSize);
         _imp->_cross->setIconSize(mediumIconSize);
         _imp->_cross->setFocusPolicy(Qt::NoFocus);
+        _imp->_cross->setToolTip( NATRON_NAMESPACE::convertFromPlainText(tr("Close the panel."), NATRON_NAMESPACE::WhiteSpaceNormal) );
         QObject::connect( _imp->_cross, SIGNAL(clicked()), this, SLOT(closePanel()) );
 
 
@@ -1058,21 +1061,24 @@ void
 DockablePanel::closeBeforeDeletion()
 {
     if (_imp->_floating && _imp->_gui) {
-        // Do not dock the panel back, as setClosedInternal() does with floatPanel(): that would insert it
-        // into the properties bin and the opened panels, which may close another docked panel when the
-        // maximum number of opened panels is reached. Take it out of its floating window and delete
-        // that window, so that setClosed() below handles it as a docked panel.
-        _imp->_floating = false;
-        FloatingWidget* floatingWidget = _imp->_floatingWidget;
-        _imp->_floatingWidget = 0;
-        if (floatingWidget) {
-            _imp->_gui->unregisterFloatingWindow(floatingWidget);
-            floatingWidget->removeEmbeddedWidget();
-            floatingWidget->deleteLater();
-        }
+        // so that setClosed() below handles it as a docked panel
+        deleteFloatingWindow();
     }
     // Remove it from the opened panels, turn off its color pickers and hide its keyframes from the timeline
     setClosed(true);
+}
+
+void
+DockablePanel::deleteFloatingWindow()
+{
+    _imp->_floating = false;
+    FloatingWidget* floatingWidget = _imp->_floatingWidget;
+    _imp->_floatingWidget = 0;
+    if (floatingWidget) {
+        _imp->_gui->unregisterFloatingWindow(floatingWidget);
+        floatingWidget->removeEmbeddedWidget();
+        floatingWidget->deleteLater();
+    }
 }
 
 void
@@ -1092,9 +1098,18 @@ DockablePanel::setClosedInternal(bool c)
 
 
     if (_imp->_floating) {
-        floatPanel();
+        if (!c) {
+            floatPanel(); // dock it
 
-        return;
+            return;
+        }
+        // Closed (its close button, or its window closed): close it as a docked panel, without docking it in the
+        // properties bin first. Up to Natron 2.5, floatPanel() put it back there, shown and open; docking it may
+        // also close another docked panel, when the maximum number of open panels is reached.
+        deleteFloatingWindow();
+        // back in the properties bin, hidden, as a closed docked panel
+        _imp->_container->insertWidget(0, this);
+        setVisible(false);
     }
 
     if (!c) {

@@ -55,7 +55,7 @@ permissions:
   actions: read
 
 env:
-  OCIO_CONFIG_VERSION: 2.5
+  OCIO_CONFIG_VERSION: 2.6
   NATRON_BUILD: ${{ inputs.natron_build || 'package' }}
   NATRON_REF: ${{ inputs.natron_ref || github.sha }}
   PACKAGE_RUN_ID: ${{ inputs.package_run_id }}
@@ -81,11 +81,11 @@ jobs:
             exit 1
           fi
       - name: Checkout the soak scripts
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           path: soak
       - name: Checkout Natron-Tests
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           path: Natron-Tests
@@ -98,7 +98,7 @@ jobs:
             pkgs+=(build-essential libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev
                    qt5-qmake qtbase5-dev qtdeclarative5-dev
                    python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
-                   libwayland-dev libwayland-client0 libwayland-egl1 extra-cmake-modules libgtest-dev)
+                   libgtest-dev)
           fi
           sudo apt-get install -y "${pkgs[@]}"
           # the watchdog attaches gdb to NatronRenderer, which is not its child
@@ -106,7 +106,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
@@ -136,7 +136,7 @@ jobs:
 
       - name: Checkout the Natron to build (source)
         if: env.NATRON_BUILD == 'source'
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.NATRON_REF }}
           submodules: recursive
@@ -147,10 +147,10 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           mkdir Plugins && (cd Plugins
-            wget -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
             unzip -q openfx-io-build-ubuntu_24-testing.zip
-            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-ubuntu_24-testing.zip
-            unzip -q openfx-misc-build-ubuntu_24-testing.zip)
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+            unzip -q openfx-misc-build-rocky9-testing.zip)
           cmake -S natron -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j$(nproc) --target NatronRenderer
           # the test plug-ins (net.natron.test.Sequential); an old commit may not have them
@@ -174,7 +174,7 @@ jobs:
 
       - name: Upload the soak logs
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: render soak ubuntu-24.04
           path: |
@@ -203,11 +203,11 @@ jobs:
         shell: bash
         run: git config --global core.autocrlf false
       - name: Checkout the soak scripts
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           path: soak
       - name: Checkout Natron-Tests
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
           path: Natron-Tests
@@ -246,7 +246,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
@@ -289,7 +289,7 @@ jobs:
 
       - name: Checkout the Natron to build (source)
         if: env.NATRON_BUILD == 'source'
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.NATRON_REF }}
           submodules: recursive
@@ -300,9 +300,9 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           mkdir ofx-plugins && (cd ofx-plugins
-            wget -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
             unzip -q openfx-io-build-windows_ucrt64-testing.zip
-            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
             unzip -q openfx-misc-build-windows_ucrt64-testing.zip)
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           ninja -C build NatronRenderer
@@ -338,7 +338,7 @@ jobs:
 
       - name: Upload the soak logs
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: render soak windows-latest
           path: |

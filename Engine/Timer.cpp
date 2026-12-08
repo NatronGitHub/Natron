@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -125,16 +125,88 @@ Timer::Timer ()
     : playState (ePlayStateRunning),
     _spf (1 / 24.0),
     _timingError (0),
+    _previousTimingError (0),
+    _previousFramesSinceLastFpsFrame (0),
     _framesSinceLastFpsFrame (0),
     _actualFrameRate (0),
     _mutex()
 {
     gettimeofday (&_lastFrameTime, 0);
     _lastFpsFrameTime = _lastFrameTime;
+    _previousFrameTime = _lastFrameTime;
+    _previousLastFpsFrameTime = _lastFrameTime;
 }
 
 Timer::~Timer()
 {
+}
+
+void
+Timer::getTime(timeval* now) const
+{
+    gettimeofday(now, 0);
+}
+
+void
+Timer::sleepFor(double seconds)
+{
+#ifdef _WIN32
+    Sleep( int (seconds * 1000.0f) );
+#else
+    timespec ts;
+    ts.tv_sec = (time_t) seconds;
+    ts.tv_nsec = (long) ( (seconds - ts.tv_sec) * 1e9f );
+    nanosleep(&ts, 0);
+#endif
+}
+
+void
+Timer::resetTiming()
+{
+    getTime(&_lastFrameTime);
+    _timingError = 0;
+    _lastFpsFrameTime = _lastFrameTime;
+    _framesSinceLastFpsFrame = 0;
+    _previousFrameTime = _lastFrameTime;
+    _previousTimingError = 0;
+    _previousFramesSinceLastFpsFrame = 0;
+    _previousLastFpsFrameTime = _lastFpsFrameTime;
+}
+
+void
+Timer::startPlayback()
+{
+    playState = ePlayStateRunning;
+    // else the time since the end of the previous playback counts as a late frame, and the first frames of this
+    // one are shown without waiting, until the timing error is caught up
+    resetTiming();
+}
+
+void
+Timer::cancelLastFrame()
+{
+    _lastFrameTime = _previousFrameTime;
+    _timingError = _previousTimingError;
+    _framesSinceLastFpsFrame = _previousFramesSinceLastFpsFrame;
+    _lastFpsFrameTime = _previousLastFpsFrameTime;
+}
+
+void
+Timer::continuePlayback()
+{
+    double spf;
+    {
+        QMutexLocker l(&_mutex);
+        spf = _spf;
+    }
+    timeval now;
+    getTime(&now);
+    const double timeSinceLastFrame = now.tv_sec - _lastFrameTime.tv_sec + (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6;
+    if (timeSinceLastFrame > 2 * spf) {
+        startPlayback();
+    } else {
+        playState = ePlayStateRunning;
+    }
 }
 
 void
@@ -145,15 +217,16 @@ Timer::waitUntilNextFrameIsDue ()
         // If we are not running, reset all timing state
         // variables and return without waiting.
         //
-
-        gettimeofday (&_lastFrameTime, 0);
-        _timingError = 0;
-        _lastFpsFrameTime = _lastFrameTime;
-        _framesSinceLastFpsFrame = 0;
+        resetTiming();
 
         return;
     }
 
+
+    _previousFrameTime = _lastFrameTime;
+    _previousTimingError = _timingError;
+    _previousFramesSinceLastFpsFrame = _framesSinceLastFpsFrame;
+    _previousLastFpsFrameTime = _lastFpsFrameTime;
 
     double spf;
     {
@@ -165,7 +238,7 @@ Timer::waitUntilNextFrameIsDue ()
     // was displayed, sleep until exactly _spf seconds have gone by.
     //
     timeval now;
-    gettimeofday (&now, 0);
+    getTime(&now);
 
     double timeSinceLastFrame =  now.tv_sec  - _lastFrameTime.tv_sec +
                                 (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6f;
@@ -174,22 +247,9 @@ Timer::waitUntilNextFrameIsDue ()
     }
     double timeToSleep = spf - timeSinceLastFrame - _timingError;
 
-    #ifdef _WIN32
-
     if (timeToSleep > 0) {
-        Sleep ( int (timeToSleep * 1000.0f) );
+        sleepFor(timeToSleep);
     }
-
-    #else
-
-    if (timeToSleep > 0) {
-        timespec ts;
-        ts.tv_sec = (time_t) timeToSleep;
-        ts.tv_nsec = (long) ( (timeToSleep - ts.tv_sec) * 1e9f );
-        nanosleep (&ts, 0);
-    }
-
-    #endif
 
     //
     // If we slept, it is possible that we woke up a little too early
@@ -199,7 +259,7 @@ Timer::waitUntilNextFrameIsDue ()
     // keep our average frame rate close to one fame every _spf seconds.
     //
 
-    gettimeofday (&now, 0);
+    getTime(&now);
 
     timeSinceLastFrame =  now.tv_sec  - _lastFrameTime.tv_sec +
                          (now.tv_usec - _lastFrameTime.tv_usec) * 1e-6f;

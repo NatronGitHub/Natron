@@ -24,15 +24,13 @@ Basic usage:
     - click in the Viewer to add points; click and drag to add a smooth point
     - click the first point to close the shape
     - for soft edges, drag the feather points out from the shape: the dotted line shows the outer limit of the soft edge
-    - the shape is drawn in the alpha channel by default
+    - by default, Roto draws the shape only in the alpha channel (**A** is checked, **R**, **G** and **B** are not), so it does not change the colors of the image; RotoPaint draws in all four channels
 
     .. image:: _images/TheNodes-Draw/nodes_draw_roto03_feather.jpg
 
 
 
-To edit the shape you have tools in the viewer window:
-
-In the viewer the tools to create or edit shapes are:
+The tools to create and edit shapes are above the Viewer:
     - 1: **Auto-keying**: sets a keyframe on the shape each time you move any part of it. When it is off, click the "+" button (25) to set a keyframe
     - 2: **Feather-link**: when you move a point of the shape, its feather point follows
     - 3: **Display feather**: shows or hides the feather points (dotted line)

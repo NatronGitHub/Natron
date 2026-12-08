@@ -45,9 +45,19 @@ on:
 permissions:
   contents: read
 
+# One group per event type and pull request (or ref): a group has at most one pending run, and GitHub
+# cancels the older pending run when a newer one arrives, even without cancel-in-progress. With the
+# event in the group, a push to RB-2.6 can no longer replace the weekly (schedule) or a manual run
+# that waits for the push run before it (#2497). Pull requests keep one group each, whose newer run
+# cancels the older one (a draft's skipped run and the "ready" run included).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The project of ProjectFileFormat.LargeProject (weekly and manual runs, Linux and Windows), from Natron-Tests
+  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
+  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
   # RB-2.7 is the Qt6 branch: its Linux job builds with Qt6 + PySide6 (-DNATRON_QT6=ON, C++20).
@@ -66,7 +76,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -96,17 +106,47 @@ jobs:
           python-version: '3.14'
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
-      # No per-PR job builds with qmake any more; at least check that the qmake
-      # project files list the same sources as the CMake build.
-      - name: Check that qmake and CMake build the same sources
-        shell: bash
-        run: python3 tools/utils/checkQmakeSources.py
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+      - name: Check that the SIGNAL()/SLOT() strings are normalized
+        # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
+        # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
+        # still reports when the step before it failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          read -r -a dirs <<< "$(.git-hooks/pre-commit --dirs)"
+          status=0
+          files=$(python3 tools/normalize/normalize.py "${dirs[@]}") || status=$?
+          if [ "$status" = 1 ]; then
+            echo "::error::SIGNAL()/SLOT() strings to normalize in:"
+            echo "$files"
+            echo "Fix them with:"
+            echo "  python3 tools/normalize/normalize.py --modify ${files//$'\n'/ }"
+            exit 1
+          elif [ "$status" != 0 ]; then
+            echo "::error::tools/normalize/normalize.py failed (status $status)"
+            exit 1
+          fi
+      # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
+      # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
+      # package-check and release scripts' own tests (a few seconds)
+      - name: Unit tests of the licence, package and release scripts
+        shell: bash
+        run: |
+          tools/license/check-bundled-licenses_test.sh
+          .github/workflows/collect_bundled_licenses_test.sh
+          .github/workflows/sdk_release_test.sh
+          .github/workflows/publish_weekly_test.sh
+          tools/jenkins/release-ref_test.sh
+          tools/jenkins/check-plugin-bundles_test.sh
+          tools/jenkins/check-gpl-libraw_test.sh
+          tools/jenkins/include/scripts/build-Linux-sdk_test.sh
+          .github/workflows/check_natron_tests_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -140,12 +180,13 @@ jobs:
           # No libboost-system-dev: Boost.System is header-only since Boost 1.89, and resolute
           # (Boost 1.90) has no such package. Natron only needs Boost's headers and serialization.
           # libegl-dev and libx11-dev: on 24.04 the Qt5 packages pulled them in, qt6-base-dev doesn't.
+          # No Wayland or extra-cmake-modules packages: Natron has no Wayland OpenGL backend any more
+          # (its contexts come from openfx HostSupport: EGL, then GLX).
           sudo apt-get install -y build-essential libboost-serialization-dev libexpat1-dev libcairo2-dev \
             qt6-base-dev qt6-base-dev-tools libgl-dev libegl-dev libx11-dev \
             python3-dev shiboken6 libshiboken6-dev libpyside6-dev \
             python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-qtpy \
-            libwayland-dev libwayland-client0 libwayland-egl1 \
-            extra-cmake-modules clang llvm ccache xvfb wget unzip libgtest-dev gdb \
+            clang llvm ccache xvfb wget unzip libgtest-dev gdb \
             libgl1-mesa-dri mesa-utils x11-utils openbox
           # Fail here rather than in CMake if a package lacks what the Qt6 build needs.
           command -v shiboken6
@@ -170,26 +211,40 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
+      # ProjectFileFormat.LargeProject (Tests/ProjectFileFormat_Test.cpp, a few seconds) runs only with
+      # NATRON_TEST_LARGE_PROJECT, which this step sets in the weekly and manual runs only, not in pull requests,
+      # branch pushes or tags: an opt-in test that needs a download runs only there (maintainer decision,
+      # 2026-12-04). The project needs the OFX plug-ins (openfx-io, openfx-misc), so the macOS job, which has
+      # none, doesn't run it.
+      - name: Download the large test project (weekly)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
+          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
+
       - name: Download Plugins
-        # The ubuntu_24 testing bundles carry Ubuntu 24.04's libraries but not the
-        # system ones (glibc 2.39 or later): they also run on Ubuntu 26.04.
+        # The testing bundles (openfx-io's ubuntu_24, openfx-misc's rocky9) carry their libraries
+        # but not the system ones (glibc 2.39 or 2.34 or later): they also run on Ubuntu 26.04.
         run: |
           mkdir Plugins && cd Plugins
-          wget https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
           unzip openfx-io-build-ubuntu_24-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them)
-          wget https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-ubuntu_24-testing.zip
-          unzip openfx-misc-build-ubuntu_24-testing.zip
+          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them), built on
+          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle. Shadertoy loads only with OpenGL:
+          # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+          unzip openfx-misc-build-rocky9-testing.zip
           cd ..
 
       - name: Restore ccache
         id: ccache
         if: matrix.config == 'Fast'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.os }}-gcc-${{ matrix.config }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
@@ -225,7 +280,7 @@ jobs:
       - name: Save ccache
         # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
         if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
@@ -245,10 +300,16 @@ jobs:
           # on users' desktops, e.g. the floating Curve Editor of Tests/gui/test_gl_panel_tab_drag.py (#536)
           OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
             ../.github/workflows/with-window-manager.sh ctest -V --no-tests=error -j$(nproc) "${gui[@]}"
+          # the OpenGL render tests once more without any display: the render contexts then come from EGL (a device
+          # or surfaceless), as in a headless NatronRenderer (#1984)
+          if [ "$(uname)" = Linux ]; then
+            OFX_PLUGIN_PATH=$PWD/../Plugins OCIO=$PWD/../OpenColorIO-Configs/blender/config.ocio \
+              env -u DISPLAY -u WAYLAND_DISPLAY ctest -V --no-tests=error -R '^TestsOpenGLSoftware$' -FS OfxPluginCache
+          fi
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.os }} ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
@@ -272,7 +333,7 @@ jobs:
     env:
       CI: 'True'
       PYTHON_VERSION: ${{ matrix.python-version }}
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MATRIX_OS: ${{ matrix.os }}
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -290,7 +351,7 @@ jobs:
         config: ${{ fromJSON((github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.build != 'fast')) && '["Debug","Release"]' || '["Fast"]') }}
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -341,14 +402,24 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
+
+      # ProjectFileFormat.LargeProject, in the weekly and manual runs only, not in pull requests, branch pushes or
+      # tags: an opt-in test that needs a download runs only there (maintainer decision, 2026-12-04; see unix_test).
+      # A Windows path for Tests.exe.
+      - name: Download the large test project (weekly)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
+          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          echo "NATRON_TEST_LARGE_PROJECT=$(cygpath -m "$PWD")/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
       - name: Restore ccache
         id: ccache
         if: matrix.config == 'Fast'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.os }}-ucrt64-gcc-${{ matrix.config }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
@@ -377,7 +448,7 @@ jobs:
       - name: Save ccache
         # only from pushes to master and RB-* (and workflow_dispatch), never from pull requests
         if: matrix.config == 'Fast' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
@@ -394,10 +465,12 @@ jobs:
           # wrong directory and finds no tests (it then exits 0).
           set -e
           mkdir -p ofx-plugins && cd ofx-plugins
-          wget https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
           unzip -q openfx-io-build-windows_ucrt64-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them)
-          wget https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
+          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them). Shadertoy loads
+          # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
+          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
           unzip -q openfx-misc-build-windows_ucrt64-testing.zip
           cd ..
 
@@ -412,7 +485,7 @@ jobs:
 
       - name: Upload ${{ matrix.os }} ${{ matrix.config }} Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.os }} ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log
@@ -448,8 +521,10 @@ jobs:
         shell: bash
     env:
       CI: 'True'
-      OCIO_CONFIG_VERSION: 2.5
+      OCIO_CONFIG_VERSION: 2.6
       MACPORTS_VERSION: 2.12.7
+      # sha256 of MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg (its SHA2-256 in MacPorts-${MACPORTS_VERSION}.chk.txt)
+      MACPORTS_PKG_SHA256: 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63
       MACPORTS_CACHE_VERSION: 2
       MACPORTS_PORTS: >-
         cmake pkgconfig zstd python311 py311-pyside2 py311-qtpy boost expat cairo gtest
@@ -458,13 +533,13 @@ jobs:
       CI_CONFIG: ${{ matrix.config }}
     steps:
       - name: Checkout branch
-        uses: actions/checkout@v4.1.1
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
       - name: Restore MacPorts from cache
         id: macports-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/macports-cache
           key: macports-${{ env.MACPORTS_CACHE_VERSION }}-macos15-arm64-${{ env.MACPORTS_VERSION }}-${{ hashFiles('tools/MacPorts/*/*/Portfile', 'tools/MacPorts/*/*/files/**') }}-${{ env.MACPORTS_PORTS }}
@@ -492,10 +567,16 @@ jobs:
           done
           echo "New PATH: /opt/local/bin:/opt/local/sbin:$newpath"
 
+      # unix_test runs it on Linux; here it runs under macOS's bash 3.2 and BSD tools
+      - name: Unit test of the licence collection script (bash 3.2)
+        shell: bash
+        run: BASH_UNDER_TEST=/bin/bash .github/workflows/collect_bundled_licenses_test.sh
+
       - name: Install MacPorts
         run: |
-          curl -fsSL --retry 5 -o MacPorts.pkg \
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o MacPorts.pkg \
             "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
+          echo "${MACPORTS_PKG_SHA256}  MacPorts.pkg" | shasum -a 256 -c -
           sudo installer -pkg MacPorts.pkg -target /
           rm MacPorts.pkg
           if [ -f ~/macports-cache/opt-local.tar ]; then
@@ -559,7 +640,7 @@ jobs:
 
       - name: Upload MacPorts cache
         if: steps.macports-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/macports-cache
           key: ${{ steps.macports-cache.outputs.cache-primary-key }}
@@ -576,7 +657,10 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          curl -fsSL --retry 5 https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz | tar xzf -
+          # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o ocio-configs.tar.gz https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          tar xzf ocio-configs.tar.gz
+          rm ocio-configs.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
       - name: Build Natron (CMake, ${{ matrix.config }})
@@ -609,7 +693,7 @@ jobs:
 
       - name: Upload macOS Test Log artifacts
         if: always()
-        uses: actions/upload-artifact@v4.3.1
+        uses: actions/upload-artifact@v7
         with:
           name: macos-15 ${{ matrix.config }} Test Logs
           path: ${{ github.workspace }}/build/Testing/Temporary/LastTest.log

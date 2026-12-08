@@ -126,8 +126,7 @@ check_keys([1.0, 30.0], "after undo at frame 20")
 check_point(value_at(30), (cx + 200, cy + 100), "key at frame 30 after undo at frame 20")
 
 # redo, still at frame 20, moves the key at frame 30 again and adds no key at frame 20
-NatronGuiTest.sendKey("Viewer1", "Ctrl+Shift+Z")
-wait_idle()
+redo("Viewer1")
 print("frame 30 after redo at frame 20: %r, keys %r" % (value_at(30), key_times()))
 check_keys([1.0, 30.0], "after redo at frame 20")
 check_point(value_at(30), (cx + 300, cy - 100), "key at frame 30 after redo at frame 20")

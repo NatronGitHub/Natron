@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2026 The Natron developers
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -28,8 +28,9 @@ OpenEXR, ReadOIIO OpenImageIO).
 
 The directories: a '#' or "%02d" in the name (they were taken as frame numbers: "Frog #01/a.exr"
 was read as "Frog 101/a.exr", #848), '@', spaces, non-ASCII characters, a path longer than the
-260 characters of MAX_PATH (not on Windows, where NatronRenderer is not long-path aware, #2039),
-and on Windows the same directory through a UNC path (//localhost/C$/...).
+260 characters of MAX_PATH (on Windows only if the system allows long paths, LongPathsEnabled=1:
+the executables are long-path aware, #2039), and on Windows the same directory through a UNC path
+(//localhost/C$/...).
 
 Variables still work: a sequence "Frog #01/seq.####.png" (the frame number in the file name), and a
 "%V" in a directory name, which is the view name ("views Main/").
@@ -82,6 +83,23 @@ def long_directory(out):
     while len(path) <= LONG_PATH:
         path += "/" + "long_directory_name_%02d" % (len(path) % 100)
     return path
+
+
+def long_paths_enabled():
+    """Returns whether the system allows paths longer than MAX_PATH (always, except on Windows).
+
+    On Windows, a long-path aware program (longPathAware in its manifest, Natron.manifest) gets
+    them only if the registry value LongPathsEnabled is 1.
+    """
+    if sys.platform != "win32":
+        return True
+    import winreg  # pylint: disable=import-outside-toplevel,import-error
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                            r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+            return winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1
+    except OSError:
+        return False
 
 
 def unc_path(path):
@@ -233,12 +251,12 @@ def main(app):
             natronheadless.check_rendered(reference)  # skips without OCIO
 
         directories = [out + "/" + d for d in DIRECTORIES]
-        if sys.platform == "win32":
-            # NatronRenderer.exe is not long-path aware (no longPathAware manifest): even Python's
-            # os.makedirs() fails there with "The filename or extension is too long" (#2039)
-            print("Windows: the path longer than MAX_PATH is not tested (#2039)")
-        else:
+        if long_paths_enabled():
             directories.append(long_directory(out))
+        else:
+            # without it, even Python's os.makedirs() fails with "The filename or extension is
+            # too long" (WinError 206)
+            print("Windows: LongPathsEnabled is not 1, the path longer than MAX_PATH is not tested")
         unc = unc_path(out + "/" + DIRECTORIES[0])
         for d in directories:
             os.makedirs(d)

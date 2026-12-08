@@ -327,7 +327,7 @@ add_library(ceres STATIC ${ceres_HEADERS} ${ceres_SOURCES})
 # neither glog nor gflags.
 target_include_directories(ceres SYSTEM
     PUBLIC
-        ../Eigen3 config include internal/ceres/miniglog
+        ../Eigen config include internal/ceres/miniglog
     PRIVATE
         internal
 )

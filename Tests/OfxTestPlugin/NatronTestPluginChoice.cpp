@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -29,12 +29,25 @@
 // "To query whether a host supports this, a plugin should attempt to set the property and check the return
 // status").
 //
+// net.natron.test.ChoiceRestore (Tests/OfxChoiceRestore_Test.cpp): how a project restores a Choice param (#1876).
+// Params:
+// - noIDs: options B, C, D, without option IDs (no kOfxParamPropChoiceEnum), as a plug-in that doesn't use Natron's
+//   extension: restored by the saved index;
+// - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID;
+// - dynamic: options A, B when described, which the instance replaces by X, Y, Z when it is created, as a menu built
+//   from the inputs: its options are not fixed;
+// - fromInput: options A, B when described, which the instance replaces by X, Y, Z when its Source clip changes and has
+//   an image (a non-empty region of definition), as a menu built from the inputs, which a project only connects after
+//   it has loaded the values.
+//
 // net.natron.test.StrChoice (Tests/OfxStrChoiceParam_Test.cpp): OFX 1.5 StrChoice params
 // (kOfxParamTypeStrChoice). Params:
 // - str: enums red, green, blue, alpha, options Red, Green, Blue, Alpha, default blue, order 0, 20, 10, 30
 //   (displayed as Red, Blue, Green, Alpha);
 // - strNoDefault: enums first, second, options First, Second, no default (the first option);
-// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1.
+// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1;
+// - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
+//   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
 // (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed.
 
@@ -230,6 +243,10 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
     const char* const noDefaultEnums[] = { "first", "second" };
     const char* const noDefaultOptions[] = { "First", "Second" };
     defineStrChoice(paramSet, "strNoDefault", noDefaultEnums, noDefaultOptions, 2);
+    const char* const longEnums[] = { "an.enum.longer.than.the.short.string.buffer.one",
+                                      "an.enum.longer.than.the.short.string.buffer.two" };
+    const char* const longOptions[] = { "Long one", "Long two" };
+    defineStrChoice(paramSet, "strLong", longEnums, longOptions, 2);
     const char* const animatesEnums[] = { "a", "b" };
     props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesEnums, 2);
     if (props) {
@@ -290,6 +307,120 @@ strChoicePluginMain(const char* action,
     return kOfxStatReplyDefault;
 }
 
+OfxStatus
+describeInContextChoiceRestore(OfxImageEffectHandle effect)
+{
+    OfxStatus stat = defineClips(effect);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    OfxParamSetHandle paramSet;
+    stat = gEffectSuite->getParamSet(effect, &paramSet);
+    if (stat != kOfxStatOK) {
+        return stat;
+    }
+    const char* const noIDs[] = { "B", "C", "D" };
+    if ( !defineChoice(paramSet, "noIDs", noIDs, 3, 0, 0) ) {
+        return kOfxStatFailed;
+    }
+    const char* const withIDs[] = { "A", "B", "C" };
+    const char* const ids[] = { "a", "b", "c" };
+    OfxPropertySetHandle props = defineChoice(paramSet, "withIDs", withIDs, 3, 0, 0);
+    if (!props) {
+        return kOfxStatFailed;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (gPropSuite->propSetString(props, kOfxParamPropChoiceEnum, i, ids[i]) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+    }
+    const char* const dynamic[] = { "A", "B" };
+    if ( !defineChoice(paramSet, "dynamic", dynamic, 2, 0, 0) || !defineChoice(paramSet, "fromInput", dynamic, 2, 0, 0) ) {
+        return kOfxStatFailed;
+    }
+
+    return kOfxStatOK;
+}
+
+// the instance sets the options X, Y, Z of the param name
+OfxStatus
+setInstanceOptions(OfxImageEffectHandle effect,
+                   const char* name)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    OfxPropertySetHandle props;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, name, &param, &props) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    // as the Support library's ChoiceParam::resetOptions() and appendOption()
+    if (gPropSuite->propReset(props, kOfxParamPropChoiceOption) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    const char* const options[] = { "X", "Y", "Z" };
+    for (int i = 0; i < 3; ++i) {
+        if (gPropSuite->propSetString(props, kOfxParamPropChoiceOption, i, options[i]) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+    }
+
+    return kOfxStatOK;
+}
+
+// a change of the Source clip, which has an image: the options of "fromInput" follow it
+OfxStatus
+instanceChangedChoiceRestore(OfxImageEffectHandle effect,
+                             OfxPropertySetHandle inArgs)
+{
+    const char* type = 0;
+    const char* name = 0;
+    double time = 0.;
+    if ( !inArgs ||
+         (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) != kOfxStatOK) || !type ||
+         (std::strcmp(type, kOfxTypeClip) != 0) ||
+         (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ||
+         (std::strcmp(name, kOfxImageEffectSimpleSourceClipName) != 0) ) {
+        return kOfxStatReplyDefault;
+    }
+    gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    OfxImageClipHandle clip = 0;
+    OfxRectD rod = { 0., 0., 0., 0. };
+    if ( (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &clip, 0) != kOfxStatOK) ||
+         (gEffectSuite->clipGetRegionOfDefinition(clip, time, &rod) != kOfxStatOK) || (rod.x2 <= rod.x1) || (rod.y2 <= rod.y1) ) {
+        return kOfxStatOK;
+    }
+
+    return setInstanceOptions(effect, "fromInput");
+}
+
+OfxStatus
+choiceRestorePluginMain(const char* action,
+                        const void* handle,
+                        OfxPropertySetHandle inArgs,
+                        OfxPropertySetHandle /*outArgs*/)
+{
+    OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
+
+    if (std::strcmp(action, kOfxActionLoad) == 0) {
+        return loadSuites();
+    }
+    if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        return describe(effect, "ChoiceRestoreTest");
+    }
+    if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
+        return describeInContextChoiceRestore(effect);
+    }
+    if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
+        return setInstanceOptions(effect, "dynamic");
+    }
+    if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
+        return instanceChangedChoiceRestore(effect, inArgs);
+    }
+
+    return kOfxStatReplyDefault;
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -305,4 +436,9 @@ OfxPlugin gStrChoicePlugin = {
     kOfxImageEffectPluginApi, 1, "net.natron.test.StrChoice", 1, 0, setHost, strChoicePluginMain
 };
 NatronTestPluginRegistrar gStrChoiceRegistrar(&gStrChoicePlugin);
+
+OfxPlugin gChoiceRestorePlugin = {
+    kOfxImageEffectPluginApi, 1, "net.natron.test.ChoiceRestore", 1, 0, setHost, choiceRestorePluginMain
+};
+NatronTestPluginRegistrar gChoiceRestoreRegistrar(&gChoiceRestorePlugin);
 } // anonymous namespace

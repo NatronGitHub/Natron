@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -84,6 +84,7 @@ DopeSheetEditor::DopeSheetEditor(Gui *gui,
     PanelWidget(this, gui),
     _imp( new DopeSheetEditorPrivate(this) )
 {
+    setObjectName( QString::fromUtf8("DopeSheetEditor") );
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     _imp->mainLayout = new QVBoxLayout(this);
@@ -96,11 +97,13 @@ DopeSheetEditor::DopeSheetEditor(Gui *gui,
     _imp->model = new DopeSheet(gui, this, timeline);
 
     _imp->hierarchyView = new HierarchyView(_imp->model, gui, _imp->splitter);
+    _imp->hierarchyView->setObjectName( QString::fromUtf8("DopeSheetHierarchy") );
 
     _imp->splitter->addWidget(_imp->hierarchyView);
     _imp->splitter->setStretchFactor(0, 1);
 
     _imp->dopeSheetView = new DopeSheetView(_imp->model, _imp->hierarchyView, gui, timeline, _imp->splitter);
+    _imp->dopeSheetView->setObjectName( QString::fromUtf8("DopeSheetView") );
 
     _imp->splitter->addWidget(_imp->dopeSheetView);
     _imp->splitter->setStretchFactor(1, 5);

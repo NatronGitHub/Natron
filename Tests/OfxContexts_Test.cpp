@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,6 +21,9 @@
 // context supported by host, host should not enable the plug-in." (ofxCore.h), and a context whose
 // DescribeInContext returns kOfxStatErrMissingHostFeature "will be ignored by the host"
 // (ofxImageEffect.h).
+// The 'Transition' parameter of the transition context "cannot be labelled, positioned or controlled by the plug-in in
+// anyway, it can only have it's value read, which will have a number returned between the value of 0 and 1"
+// (ofxImageEffectContexts.rst): the host gives it its label, hint, 0-1 range and place (#87).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -38,10 +41,12 @@
 
 #include <ofxImageEffect.h>
 #include <ofxNatron.h>
+#include <ofxParam.h>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxHost.h"
@@ -54,6 +59,7 @@
 #define kNatronTestPluginRetimerOnly "net.natron.test.RetimerOnly"
 #define kNatronTestPluginRetimerOrFilter "net.natron.test.RetimerOrFilter"
 #define kNatronTestPluginContextFallback "net.natron.test.ContextFallback"
+#define kNatronTestPluginTransition "net.natron.test.Transition"
 
 NATRON_NAMESPACE_USING
 
@@ -157,4 +163,58 @@ TEST(OfxContexts, MissingHostFeatureFallback)
     EXPECT_EQ( std::string(kOfxImageEffectContextFilter), createAndGetContext(kNatronTestPluginContextFallback) );
     EXPECT_EQ( describedGeneral, NatronTestPlugin::counter("ContextFallback.describe." kOfxImageEffectContextGeneral) );
     EXPECT_EQ( describedFilter, NatronTestPlugin::counter("ContextFallback.describe." kOfxImageEffectContextFilter) );
+}
+
+// The plug-in gives the 'Transition' parameter a label, a hint, a 5-10 range, a group, the second place on its page,
+// and hides it: Natron shows it, on the main page before the plug-in's other parameters, with its own label and hint and a 0-1 range, as a host
+// "completely responsible for any user interface for that parameter" (ofxImageEffectContexts.rst).
+TEST(OfxContexts, TransitionParamControlledByHost)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginTransition) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginTransition);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    CreateNodeArgs args( kNatronTestPluginTransition, app->getProject() );
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    NodePtr node = app->createNode(args);
+    ASSERT_TRUE( bool(node) );
+    OfxEffectInstance* effect = dynamic_cast<OfxEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE(effect && effect->effectInstance());
+    EXPECT_EQ( std::string(kOfxImageEffectContextTransition), effect->effectInstance()->getContext() );
+
+    KnobDoublePtr transition = std::dynamic_pointer_cast<KnobDouble>( node->getKnobByName(kOfxImageEffectTransitionParamName) );
+    ASSERT_TRUE( bool(transition) );
+    EXPECT_EQ( std::string(kOfxImageEffectTransitionParamName), transition->getLabel() );
+    EXPECT_NE( std::string::npos, transition->getHintToolTip().find("SourceFrom") ) << transition->getHintToolTip();
+    EXPECT_EQ( 0., transition->getMinimum() );
+    EXPECT_EQ( 1., transition->getMaximum() );
+    EXPECT_EQ( 0., transition->getDisplayMinimum() );
+    EXPECT_EQ( 1., transition->getDisplayMaximum() );
+    EXPECT_FALSE( transition->getIsSecret() );
+
+    // on the main page, in no group, before the plug-in's other parameters (Natron's own parameters, e.g. the
+    // channel checkboxes, may come first)
+    KnobPagePtr page = std::dynamic_pointer_cast<KnobPage>( transition->getParentKnob() );
+    ASSERT_TRUE( bool(page) ) << "the parameter is not on a page";
+    EXPECT_EQ( std::string("Controls"), page->getName() );
+    std::vector<KnobIPtr> children = page->getChildren();
+    std::vector<std::string> pluginParams; // in the order of the page
+    for (const KnobIPtr& child : children) {
+        const std::string name = child->getName();
+        if ( (name == kOfxImageEffectTransitionParamName) || (name == "other") || (name == "group") ) {
+            pluginParams.push_back(name);
+        }
+    }
+    const std::vector<std::string> expectedOrder = { kOfxImageEffectTransitionParamName, "other", "group" };
+    EXPECT_EQ(expectedOrder, pluginParams);
+
+    // the plug-in reads the host's range on the parameter instance
+    OFX::Host::Param::Instance* param = NatronTestPlugin::ofxParam(node, kOfxImageEffectTransitionParamName);
+    ASSERT_TRUE(param);
+    EXPECT_EQ( 1., param->getProperties().getDoubleProperty(kOfxParamPropMax) );
+    EXPECT_EQ( std::string(), param->getParentName() );
+
+    node->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
 }

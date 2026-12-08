@@ -1,7 +1,6 @@
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2023 The Natron developers
-# (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -24,6 +23,10 @@ set(NatronPython_SOURCES
     ../Global/ProcInfo.cpp
     ../Global/StrUtils.cpp 
 )
+if(WIN32)
+    # the application manifest: long paths (#2039)
+    list(APPEND NatronPython_SOURCES ../NatronManifest.rc)
+endif()
 add_executable(NatronPython ${NatronPython_SOURCES})
 natron_set_main_thread_stack_size(NatronPython)
 set_target_properties(NatronPython PROPERTIES OUTPUT_NAME "natron-python")

@@ -1,6 +1,7 @@
 # Helpers shared by the GUI tests (Natron --test test_*.py); see Documentation/source/devel/guitesting.rst.
 # The test script directory is on sys.path, so a test does "from natrontest import *".
 import ctypes
+import gc
 import importlib
 import os
 import sys
@@ -43,6 +44,55 @@ def qt_modules():
     return tuple(importlib.import_module(pyside + "." + name) for name in ("QtCore", "QtGui", "QtWidgets"))
 
 
+def _widgets_only(widgets):
+    """The elements of widgets (a list from QApplication) that are QWidget wrappers.
+
+    Shiboken finds the wrapper of a C++ object by its address. The wrapper of an object that is not a QObject (e.g. a
+    QTreeWidgetItem of the dope sheet) stays registered after C++ deletes the object, while Python still references
+    it, and a widget made later at that address comes back as that wrapper, which has no metaObject(). gc.collect()
+    first frees the wrappers that only a reference cycle keeps (e.g. a recursive nested function); a widget whose
+    address still matches a stale wrapper is missing from the list.
+    """
+    QtWidgets = qt_modules()[2]
+    return [w for w in widgets if isinstance(w, QtWidgets.QWidget)]
+
+
+def all_widgets():
+    """QApplication.allWidgets(), without the stale wrappers of other objects (see _widgets_only())."""
+    gc.collect()
+    return _widgets_only(qt_modules()[2].QApplication.allWidgets())
+
+
+def top_level_widgets():
+    """QApplication.topLevelWidgets(), without the stale wrappers of other objects (see _widgets_only())."""
+    gc.collect()
+    return _widgets_only(qt_modules()[2].QApplication.topLevelWidgets())
+
+
+def tree_rows(view):
+    """The (text, QModelIndex) pairs of the rows of view, a QTreeView.
+
+    Every row at any depth, not in the view's order. Read through the model, with no QTreeWidgetItem wrapper (see
+    the GUI testing guide); use an index before the rows change.
+    """
+    model = view.model()
+    rows = []
+    parents = [qt_modules()[0].QModelIndex()]  # the root
+    while parents:
+        parent = parents.pop()
+        for row in range(model.rowCount(parent)):
+            index = model.index(row, 0, parent)
+            rows.append((index.data(), index))
+            parents.append(index)
+    return rows
+
+
+def tree_children(index):
+    """The texts of the rows under the row at index (a QModelIndex from tree_rows())."""
+    model = index.model()
+    return [model.index(row, 0, index).data() for row in range(model.rowCount(index))]
+
+
 def test_plugin_counter(name):
     """A counter of the test plug-in (see Tests/OfxTestPlugin/NatronTestPlugin.cpp), e.g. "Generator.render"."""
     path = os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")
@@ -78,6 +128,16 @@ def open_settings_panel(node):
     wait_idle()
 
 
+def close_settings_panel(node):
+    """Closes the settings panel of node, as its close button does."""
+    QtCore = qt_modules()[0]
+    panels = [w for w in all_widgets() if w.objectName() == node.getScriptName()
+              and w.metaObject().className().endswith("NodeSettingsPanel")]
+    check(len(panels) == 1, "%d settings panels named %s" % (len(panels), node.getScriptName()))
+    check(QtCore.QMetaObject.invokeMethod(panels[0], "closePanel"), "closePanel() failed")
+    wait_idle()
+
+
 def check(cond, msg):
     if not cond:
         raise AssertionError(msg)
@@ -106,10 +166,33 @@ def rod_center(node):
     return ((rod.left() + rod.right()) / 2.0, (rod.bottom() + rod.top()) / 2.0)
 
 
+def pane_widgets():
+    """The panes (Natron::TabWidget widgets) alive, closed ones included: a closed pane stays alive until it is deleted.
+
+    GuiApp.getTabWidget(name) gives the pane of an open one (name: its objectName()).
+    """
+    return [w for w in all_widgets() if w.metaObject().className() == "Natron::TabWidget"]
+
+
 def fit_viewer(name="Viewer1"):
     """Fit the image in the viewer (the F key)."""
     NatronGuiTest.sendKey(name, "F")
     wait_idle()
+
+
+def displayed_red(x, y, viewer="Viewer1"):
+    """The red value (0-255) that the viewer displays at the widget position (x, y), once redrawn."""
+    natron.getGuiInstance(0).getViewer(viewer).redraw()
+    wait_idle()
+    return NatronGuiTest.getDisplayedPixel(viewer, x, y)[0]
+
+
+def roto_items(context):
+    """The items of the base layer of a Roto context, as BezierCurve or StrokeItem objects.
+
+    getChildren() gives ItemBase objects.
+    """
+    return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
 
 
 def srgb8(linear):
@@ -119,3 +202,387 @@ def srgb8(linear):
     else:
         v = 1.055 * linear ** (1.0 / 2.4) - 0.055
     return int(round(v * 255.0))
+
+
+# ---- Node graph, properties panel and project helpers (#2316)
+
+DOT = "fr.inria.built-in.Dot"
+
+
+def node_center(node):
+    """The centre of node in the node graph coordinates of NatronGuiTest.penEvent()."""
+    x, y = node.getPosition()
+    w, h = node.getSize()
+    return (x + w / 2.0, y + h / 2.0)
+
+
+def click(target, x, y, button="left", modifiers=""):
+    """A click (move, press, release) at (x, y) in target (see NatronGuiTest.penEvent()), then wait."""
+    NatronGuiTest.penEvent(target, "move", x, y, button="none", modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "press", x, y, button=button, modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "release", x, y, button=button, modifiers=modifiers)
+    wait_idle()
+
+
+def redo_shortcut():
+    """The Edit > Redo shortcut of this platform (QKeySequence::Redo: Ctrl+Shift+Z or Ctrl+Y)."""
+    QtGui = qt_modules()[1]
+    return QtGui.QKeySequence(QtGui.QKeySequence.Redo).toString(QtGui.QKeySequence.PortableText)
+
+
+def undo(target="NodeGraph"):
+    """Ctrl+Z in target (Edit > Undo, on the undo stack of target), then wait."""
+    NatronGuiTest.sendKey(target, "Ctrl+Z")
+    wait_idle()
+
+
+def redo(target="NodeGraph"):
+    """The redo shortcut in target (Edit > Redo), then wait."""
+    NatronGuiTest.sendKey(target, redo_shortcut())
+    wait_idle()
+
+
+def nodes_of(group, plugin_id):
+    """The nodes of a plug-in in group (app or a Group node)."""
+    return [n for n in group.getChildren() if n.getPluginID() == plugin_id]
+
+
+def input_name(node, i):
+    """The script name of the node connected to input i of node, or None."""
+    inp = node.getInput(i)
+    return None if inp is None else inp.getScriptName()
+
+
+def dot(name, x, y):
+    """Creates a Dot named name (its script name and label) at (x, y) in the project's node graph."""
+    n = natron.getGuiInstance(0).createNode(DOT)
+    check(n is not None, "createNode(Dot) failed")
+    n.setScriptName(name)
+    n.setLabel(name)
+    n.setPosition(x, y)
+    return n
+
+
+def selected_names():
+    """The script names of the selected nodes of the project's node graph, sorted."""
+    return sorted(n.getScriptName() for n in natron.getGuiInstance(0).getSelectedNodes())
+
+
+def press_key(widget, key, modifiers=0):
+    """Send a key press and release to a PySide widget (key: a Qt.Key name without "Key_", e.g. "Return")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    k = getattr(QtCore.Qt, "Key_" + key)
+    mods = QtCore.Qt.KeyboardModifiers(modifiers) if modifiers else QtCore.Qt.NoModifier
+    for event_type in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QKeyEvent(event_type, k, mods))
+    QtCore.QCoreApplication.processEvents()
+
+
+def type_text(widget, text):
+    """Type text in a PySide widget (a line edit, a text edit, a spin box), one key event per character."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    for ch in text:
+        if ch == "\n":
+            press_key(widget, "Return")
+            continue
+        code = ord(ch.upper()) if ch.isalnum() and ord(ch) < 128 else 0
+        for event_type in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
+            QtWidgets.QApplication.sendEvent(widget, QtGui.QKeyEvent(event_type, code, QtCore.Qt.NoModifier, ch))
+    QtCore.QCoreApplication.processEvents()
+
+
+def _shiboken():
+    QtCore = qt_modules()[0]
+    return importlib.import_module("shiboken6" if QtCore.__name__.startswith("PySide6") else "shiboken2")
+
+
+def alive(widget):
+    """Whether the C++ object of a PySide wrapper still exists."""
+    return _shiboken().isValid(widget)
+
+
+_kept_wrappers = []
+
+
+def find_widgets(predicate):
+    """The widgets w of QApplication.allWidgets() for which predicate(w) is true.
+
+    With PySide, deleting the Python wrapper of a widget can invalidate the wrappers of its children ("Internal
+    C++ object already deleted", although the widget exists): the wrappers made here are kept until Natron exits.
+    """
+    widgets = all_widgets()
+    _kept_wrappers.append(widgets)
+    return [w for w in widgets if alive(w) and predicate(w)]
+
+
+def _has_ancestor(w, predicate):
+    while w is not None:
+        if predicate(w):
+            return True
+        w = w.parentWidget()
+    return False
+
+
+def param_widgets(param_name, class_name=None):
+    """The visible widgets of a parameter in the open settings panels (the widgets with its paramName property and
+    their children), of a class (e.g. "SpinBox", without the namespace) if given, from left to right."""
+    def match(w):
+        if class_name is not None and w.metaObject().className().split("::")[-1] != class_name:
+            return False
+        return w.isVisible() and _has_ancestor(w, lambda a: a.property("paramName") == param_name)
+
+    def position(w):
+        p = w.mapTo(w.window(), qt_modules()[0].QPoint(0, 0))
+        return (p.y(), p.x())
+    return sorted(find_widgets(match), key=position)
+
+
+def mouse_click(widget, x=5, y=5, button="left", modifiers=None):
+    """A click (press, release) on a PySide widget, at its widget coordinates (x, y)."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    b = {"left": QtCore.Qt.LeftButton, "right": QtCore.Qt.RightButton, "middle": QtCore.Qt.MiddleButton}[button]
+    mods = modifiers if modifiers is not None else QtCore.Qt.NoModifier
+    pos = QtCore.QPointF(x, y)
+    glob = QtCore.QPointF(widget.mapToGlobal(QtCore.QPoint(x, y)))
+    for event_type, buttons in ((QtCore.QEvent.MouseButtonPress, b),
+                                (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton)):
+        QtWidgets.QApplication.sendEvent(widget, QtGui.QMouseEvent(event_type, pos, glob, b, buttons, mods))
+    QtCore.QCoreApplication.processEvents()
+
+
+def context_menu(widget, answer):
+    """Open the right-click menu of a PySide widget and trigger its item answer (see setDialogAnswers())."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    NatronGuiTest.setDialogAnswers([answer])
+    pos = QtCore.QPoint(5, 5)
+    event = QtGui.QContextMenuEvent(QtGui.QContextMenuEvent.Mouse, pos, widget.mapToGlobal(pos))
+    QtWidgets.QApplication.sendEvent(widget, event)
+    wait_idle()
+    NatronGuiTest.setDialogAnswers([])
+
+
+def set_field(widget, text):
+    """Replace the text of a line edit or spin box of a parameter and press Return, as the user does."""
+    widget.selectAll()
+    type_text(widget, text)
+    press_key(widget, "Return")
+    wait_idle()
+
+
+def settings_panel(node):
+    """The settings panel (Natron::NodeSettingsPanel) of node, by its fully qualified name."""
+    name = node.getScriptName()
+    panels = find_widgets(lambda w: w.metaObject().className() == "Natron::NodeSettingsPanel"
+                          and (w.objectName() == name or w.objectName().endswith("." + name)))
+    check(len(panels) == 1, "the settings panel of %s: %r" % (name, [p.objectName() for p in panels]))
+    return panels[0]
+
+
+def click_page(node, label):
+    """Click the tab of the page label of the settings panel of node."""
+    panel = settings_panel(node)
+    bars = find_widgets(lambda w: w.metaObject().className() == "QTabBar" and w.isVisible()
+                        and _has_ancestor(w, lambda a: a.metaObject().className() == "Natron::NodeSettingsPanel"
+                                          and a.objectName() == panel.objectName()))
+    check(len(bars) >= 1, "no pages in the panel of %s" % node.getScriptName())
+    bar = bars[0]
+    labels = [bar.tabText(i) for i in range(bar.count())]
+    check(label in labels, "no page %r in the panel of %s: %r" % (label, node.getScriptName(), labels))
+    center = bar.tabRect(labels.index(label)).center()
+    mouse_click(bar, center.x(), center.y())
+    wait_idle()
+    check(bar.currentIndex() == labels.index(label), "the click did not show the page %r" % label)
+
+
+def undo_action_text():
+    """The text of Edit > Undo (the name of the undo step of the active undo stack, e.g. "Undo Move node(s)")."""
+    QtCore, QtGui, QtWidgets = qt_modules()
+    undo_keys = QtGui.QKeySequence(QtGui.QKeySequence.Undo)
+    windows = find_widgets(lambda w: w.metaObject().className() == "Natron::Gui")
+    check(len(windows) == 1, "main windows: %r" % windows)
+    actions = list(windows[0].menuBar().actions())
+    while actions:
+        a = actions.pop(0)
+        if a.menu() is not None:
+            actions += a.menu().actions()
+        elif undo_keys in a.shortcuts() or a.shortcut() == undo_keys:
+            return a.text().replace("&", "")
+    raise AssertionError("no Edit > Undo action")
+
+
+def find_widget(name):
+    """The widget with that objectName, the visible one first (as the targets of NatronGuiTest), e.g. a control of
+    the viewer (see "Widget names" in Documentation/source/devel/python-gui.rst)."""
+    found = [w for w in all_widgets() if w.objectName() == name]
+    check(found, "no widget named %s" % name)
+    visible = [w for w in found if w.isVisible()]
+    return (visible or found)[0]
+
+
+def click_widget(name, button="left", modifiers=""):
+    """Clicks the centre of the widget named name, as the user does."""
+    w = find_widget(name)
+    x, y = w.width() / 2.0, w.height() / 2.0
+    NatronGuiTest.penEvent(name, "move", x, y, "none", modifiers)
+    NatronGuiTest.penEvent(name, "press", x, y, button, modifiers)
+    NatronGuiTest.penEvent(name, "release", x, y, button, modifiers)
+
+
+def choose(name, item):
+    """Opens the combo box (a Natron ComboBox) named name with a click, and chooses item in its menu."""
+    NatronGuiTest.setDialogAnswers([item])
+    click_widget(name)
+    wait_idle()
+
+
+def type_in_field(name, text):
+    """Types text in the line edit or spin box named name, replacing its text, then presses Return (type_text() types
+    in a PySide widget)."""
+    NatronGuiTest.sendKey(name, "Ctrl+A")
+    for c in text:
+        # "," separates the keys of a key sequence
+        NatronGuiTest.sendKey(name, "Comma" if c == "," else c)
+    NatronGuiTest.sendKey(name, "Return")
+    wait_idle()
+
+
+def menu_items(name):
+    """Opens the menu of the combo box named name with a click, and closes it: {item text: enabled}."""
+    QtWidgets = qt_modules()[2]
+    items = {}
+
+    def handler(title, text, className):
+        del title, text, className  # unused
+        menu = QtWidgets.QApplication.activePopupWidget()
+        items.update({a.text().replace("&", ""): a.isEnabled() for a in menu.actions() if not a.isSeparator()})
+        menu.close()
+        return None
+
+    NatronGuiTest.setDialogAnswers([handler])
+    click_widget(name)
+    wait_idle()
+    return items
+
+
+# ---- animation panels (Curve Editor, Dope Sheet, timeline)
+
+
+def double_click(target, x, y, modifiers=""):
+    """A double click in target at (x, y), as Qt delivers it: a click (move, press, release, then wait), then a
+    double click and a release, then wait."""
+    click(target, x, y, modifiers=modifiers)
+    NatronGuiTest.penEvent(target, "doubleclick", x, y, "left", modifiers)
+    NatronGuiTest.penEvent(target, "release", x, y, "left", modifiers)
+    wait_idle()
+
+
+def click_tree_item(tree, path, modifiers=""):
+    """Click the item at path ("Generator1/par") of the tree with that object name."""
+    x, y = NatronGuiTest.getTreeItemPosition(tree, path)
+    click(tree, x, y, modifiers=modifiers)
+
+
+def show_tab(objectName):
+    """Make the tab whose widget has that object name (e.g. "CurveEditor") the current tab of its pane, as a
+    click on the tab does."""
+    app = natron.getGuiInstance(0)
+    for w in pane_widgets():
+        pane = app.getTabWidget(w.objectName())
+        if pane is None:
+            continue
+        current = pane.getCurrentIndex()
+        for i in range(pane.count()):
+            pane.setCurrentIndex(i)
+            tab = pane.currentWidget()
+            if tab is not None and tab.objectName() == objectName:
+                wait_idle()
+                return pane
+        pane.setCurrentIndex(current)
+    raise AssertionError("no tab %s in the panes" % objectName)
+
+
+def is_visible_in(target, x, y):
+    """Whether the target coordinates (x, y) (e.g. a keyframe in the Curve Editor) are in the widget."""
+    wx, wy, w, h = NatronGuiTest.getWidgetPosition(target, x, y)
+    return 0 <= wx < w and 0 <= wy < h
+
+
+def undo_index(target):
+    """The number of commands that can be undone on the undo stack of a panel or of a node's panel."""
+    return NatronGuiTest.getUndoStack(target)["index"]
+
+
+def key_frames(param, dimension=0):
+    """The (time, value) of the keyframes of an animated parameter."""
+    keys = []
+    for i in range(param.getNumKeys(dimension)):
+        t = param.getKeyTime(i, dimension)[1]
+        keys.append((t, param.getValueAtTime(t, dimension)))
+    return keys
+
+
+# The sizes, in widget pixels, of the handles that the Dope Sheet draws (Gui/DopeSheetView.cpp): a keyframe is
+# KF_PIXMAP_SIZE = 14 wide, so the box of the selected keyframes extends 7 pixels (KF_X_OFFSET) left and right of
+# them; the handle of an end of a clip, or of an edge of the box, is DISTANCE_ACCEPTANCE_FROM_READER_EDGE = 14
+# pixels wide, outside the end.
+DOPE_SHEET_KEYFRAME_HALF_WIDTH = 7
+DOPE_SHEET_HANDLE_WIDTH = 14
+
+
+def frames_per_pixel(target, y=0.0):
+    """The frames per widget pixel of a view with a time axis (the Dope Sheet, the timeline, the Curve Editor)."""
+    return 1.0 / (NatronGuiTest.getWidgetPosition(target, 1, y)[0] - NatronGuiTest.getWidgetPosition(target, 0, y)[0])
+
+
+def run_checks(checks):
+    """Runs each check (a function; its docstring says what it guards) and fails at the end if one failed, so
+    that one run shows every failure. A check calls NatronGuiTest.skip() to skip itself only. The top-level
+    nodes that a check leaves behind (it failed or skipped before deleting them) are deleted after it, so that
+    they don't make the later checks fail."""
+    import traceback
+    app = natron.getGuiInstance(0)
+    failed = []
+    for c in checks:
+        before = set(n.getScriptName() for n in app.getChildren())
+        try:
+            c()
+            print("PASS %s" % c.__name__)
+        except NatronGuiTest.Skip as e:
+            print("SKIP %s: %s" % (c.__name__, e))
+        except Exception:
+            print("FAIL %s: %s" % (c.__name__, (c.__doc__ or "").strip().splitlines()[0]))
+            traceback.print_exc()
+            failed.append(c.__name__)
+        finally:
+            for n in app.getChildren():
+                if n.getScriptName() not in before:
+                    n.destroy()
+            wait_idle()
+    check(not failed, "failed: %s" % ", ".join(failed))
+
+
+def play_and_stop_before_quit(app):
+    """Plays a Generator in Viewer1 (L) for a few frames, then stops it (K) and waits until the stop is processed:
+    the viewer then arms its 200 ms timer (the player buttons), and the test must end within that time, for the
+    exit tests that call NatronGuiTest.holdQuitAfterGuiClosing()."""
+    require_plugin(GENERATOR)
+    first, last = 1, 10
+    app.getProjectParam("frameRange").set(first, last)
+    viewer = viewer_node(app)
+    v = app.getViewer("Viewer1")
+    v.setFrameRange(first, last)
+    gen = app.createNode(GENERATOR)
+    check(gen is not None, "createNode(%s) failed" % GENERATOR)
+    viewer.connectInput(0, gen)
+    v.seek(first)
+    wait_idle()
+    NatronGuiTest.sendKey("Viewer1", "L")
+    try:
+        played = wait_until(lambda: v.getCurrentFrame() >= first + 3, 20,
+                            step=lambda: NatronGuiTest.waitIdle(0.05, 0.0))
+    finally:
+        NatronGuiTest.sendKey("Viewer1", "K")
+    check(played, "the playback did not reach frame %d: at frame %d" % (first + 3, v.getCurrentFrame()))
+    # no settle time: the stop is processed (the timer is armed), and the timer has not fired yet
+    check(NatronGuiTest.waitIdle(10, 0.0), "the playback did not stop with K")
+    print("stopped at frame %d" % v.getCurrentFrame())

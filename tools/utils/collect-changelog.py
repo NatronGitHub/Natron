@@ -91,6 +91,9 @@ _SUBHEADING_RE = re.compile(r'^#{4,6}\s+(?P<name>.+?)\s*#*$')
 _COLON_HEADING_RE = re.compile(r'^(?:\*\*)?(?P<name>[^-*\s][^:]*?):(?:\*\*)?$')
 _NONE_RE = re.compile(r'^(?:-\s+)?none\.?$', re.IGNORECASE)
 _FENCE_RE = re.compile(r'^\s*(```|~~~)')
+# The line that ends every PR description, after its CHANGELOG section
+# (guidelines.rst, "Commits"): not a CHANGELOG line.
+_ASSISTED_BY_RE = re.compile(r'^Assisted-by:\s*\S', re.IGNORECASE)
 _COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
 # A bare "#123", not preceded by a repository name as in "openfx-io#343".
 _BARE_REF_RE = re.compile(r'(?<![\w/.-])#(\d+)\b')
@@ -159,7 +162,8 @@ def parse_changelog_section(body: str) -> ParsedSection:
 
     The last such heading outside fenced code blocks and HTML comments is
     used. The section ends at the next heading of level 1 to 3, a
-    <details> tag, a horizontal rule, or the end of the description.
+    <details> tag, a horizontal rule, or the end of the description; the
+    "Assisted-by:" lines at its end are not part of it.
 
     Args:
         body: The PR description (Markdown).
@@ -175,12 +179,18 @@ def parse_changelog_section(body: str) -> ParsedSection:
         return section
     section.found = True
     section.headings = len(starts)
+    section_lines = []
+    for raw in lines[starts[-1] + 1:]:
+        if _END_RE.match(raw.strip()):
+            break
+        section_lines.append(raw)
+    while section_lines and (not section_lines[-1].strip() or
+                             _ASSISTED_BY_RE.match(section_lines[-1].strip())):
+        section_lines.pop()
     heading = None
     in_entry = False
-    for raw in lines[starts[-1] + 1:]:
+    for raw in section_lines:
         line = raw.strip()
-        if _END_RE.match(line):
-            break
         if not line:
             continue
         if _NONE_RE.match(line):

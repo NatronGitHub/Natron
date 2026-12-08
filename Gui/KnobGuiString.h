@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -246,6 +246,9 @@ private:
 
     // Sets the Bold and Italic flags and buttons from the tags that the editor adds around the label text
     void syncBoldItalicWithText(const QString& text);
+
+    // Sets the font size, family and color, and their fields, from the font tag of the label (#1897)
+    void syncFontWithText(const QString& text);
 
 
     QString addHtmlTags(QString text) const;

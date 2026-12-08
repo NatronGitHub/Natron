@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -63,6 +63,25 @@ CLANG_DIAG_ON(uninitialized)
 NATRON_NAMESPACE_ENTER
 
 /**
+ * @brief A node of a project file whose plug-in is missing or unsupported on this machine: it was loaded as a
+ * placeholder (see PlaceholderNode), which the load then keeps or deletes (see MissingPluginsActionEnum).
+ **/
+struct MissingPluginNode
+{
+    NodeWPtr placeholder; // null if the placeholder could not be created either
+    std::string name; // the fully qualified name of the node
+    std::string pluginID;
+    int pluginMajorVersion = -1;
+    int pluginMinorVersion = -1;
+    QString reason; // see PlaceholderNode::getMissingPluginReason()
+
+    /**
+     * @brief The list of these nodes for the user, one per line: name, plug-in and reason.
+     **/
+    static QString describe(const std::list<MissingPluginNode>& nodes);
+};
+
+/**
  * @brief What restoring the nodes of a project file reported (see NodeCollectionSerialization::restoreFromSerialization()).
  **/
 struct NodesRestoreStatus
@@ -73,11 +92,14 @@ struct NodesRestoreStatus
     // Something in the file was not restored (a node that could not be created, an input connection,
     // a link to a master node, the PyPlug of a node): the project would be saved without it. It always comes with showErrorLog.
     bool dataLost = false;
+    // The nodes whose plug-in is missing or unsupported, loaded as placeholders, in the order of the file.
+    std::list<MissingPluginNode> missingPlugins;
 
     NodesRestoreStatus& operator|=(const NodesRestoreStatus& other)
     {
         showErrorLog = showErrorLog || other.showErrorLog;
         dataLost = dataLost || other.dataLost;
+        missingPlugins.insert( missingPlugins.end(), other.missingPlugins.begin(), other.missingPlugins.end() );
 
         return *this;
     }
@@ -113,6 +135,13 @@ public:
         _serializedNodes.push_back(s);
     }
 
+    /**
+     * @brief Restores serializedNodes in group. createNodes: create the nodes (the project, a Group). Otherwise the
+     * nodes are those that the script of a PyPlug made in group (and in the Groups and PyPlugs inside it): each saved
+     * node gives its saved state (parameters, Roto shapes, tracks, links and expressions) to the node of the same
+     * script name, which the script made with the same plug-in and major version; another saved node is reported in
+     * the error log, not created. The connections are the script's.
+     **/
     static NodesRestoreStatus restoreFromSerialization(const std::list<NodeSerializationPtr> & serializedNodes,
                                                        const NodeCollectionPtr& group,
                                                        bool createNodes,

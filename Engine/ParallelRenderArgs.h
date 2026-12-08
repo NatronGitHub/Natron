@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -33,6 +33,8 @@
 #include <map>
 #include <list>
 #include <functional>
+#include <memory>
+#include <thread>
 
 #include <QMutex>
 
@@ -61,6 +63,19 @@ struct InputMatrix
     EffectInstancePtr newInputEffect;
     Transform::Matrix3x3Ptr cat;
     int newInputNbToFetchFrom;
+    // the edge handling of the folded transforms (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h): the value
+    // of the folded node closest to the source that isn't 0 (none), or 0
+    int transformEdges = 0;
+    // whether the effect that receives the folded transform repeats the edges of the source: the folded value is
+    // Extend Edges, or it is 0 and that effect's transform action succeeds with an edge handling that isn't Black
+    // Outside, or it is 0 and that effect only applies transforms (a masked Transform) and its transform action fails
+    // (its edge handling isn't known). Its region of interest, mapped by the inverse of the folded matrix, is then
+    // clamped into the source instead of intersected with it (EffectInstance::transformInputRois(), in the request pass;
+    // EffectInstance::clampRoIToSourceEdges()), so that a region that misses the source still
+    // gets the edge pixels it repeats. A transform that doesn't report its edge handling (openfx-supportext before
+    // the edge-handling extension) reads as 0, so it counts as repeating even with Black Outside: its output is the
+    // same, at the cost of rendering that strip
+    bool repeatsEdges = false;
 };
 
 typedef std::map<int, InputMatrix> InputMatrixMap;
@@ -118,8 +133,12 @@ public:
     ///Various stats local to the render of a frame
     RenderStatsPtr stats;
 
-    ///The OpenGL context to use for the render of this frame
-    OSGLContextWPtr openGLContext;
+    ///The OpenGL context of the render of this frame (owned by its ParallelRenderArgsSetter), nullptr if none
+    const OpenGLFrameLease* openGLLease;
+
+    ///A plug-in that needs OpenGL is upstream of this node in the frame: the node renders its tiles and the thread
+    ///functions of its plug-in on the frame's thread, one after the other (OpenGLParallelWork, #1927)
+    bool upstreamNeedsOpenGL;
 
     ///The texture index of the viewer being rendered, only useful for abortable renders
     int textureIndex;
@@ -130,6 +149,10 @@ public:
 
     ///Current OpenGL support: it might change during instanceChanged action
     PluginOpenGLRenderSupport currentOpenglSupport;
+
+    ///The color channels of an alpha-only image converted to RGB or RGBA, from the project when the render started
+    ///(Project::getAlphaToColor())
+    AlphaToColorEnum alphaToColor;
 
     /// is this a render due to user interaction ? Generally this is true when rendering because
     /// of a user parameter tweek or timeline seek, or more generally by calling RenderEngine::renderCurrentFrame
@@ -232,6 +255,10 @@ struct FrameViewRequestGlobalData
     RectD rod;
     bool isProjectFormat;
 
+    ///The input whose edges the effect's own transform repeats, or -1 (EffectInstance::getOwnTransformRepeatedEdgesInput()),
+    ///set on first request
+    int ownTransformRepeatedEdgesInput = -1;
+
     //Identity data, set on first request
     bool isIdentity;
     int identityInputNb;
@@ -303,11 +330,62 @@ typedef std::map<NodePtr, NodeFrameRequestPtr> FrameRequestMap;
 
 class ParallelRenderArgsSetter
 {
-    NodesList nodes;
-
 protected:
 
-    OSGLContextWPtr _openGLContext;
+    /// the OpenGL context of the frame (declared first: released after the thread-local storage is reset)
+    std::unique_ptr<OpenGLFrameLease> _openGLLease;
+
+    /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
+    AlphaToColorEnum getAlphaToColor() const { return _alphaToColor; }
+
+public:
+
+    /// When the nodes of the tree other than its root get their render args
+    enum class TreeSetupEnum
+    {
+        eTreeSetupNow, // in the constructor
+        eTreeSetupWhenUsed // when this thread first needs them (see useTLSOf() and setUpPendingTree())
+    };
+
+private:
+
+    NodesList nodes;
+
+    // The arguments of the constructor, to set up the tree later (eTreeSetupWhenUsed)
+    double _time;
+    ViewIdx _view;
+    bool _isRenderUserInteraction;
+    bool _isSequential;
+    AbortableRenderInfoPtr _abortInfo;
+    NodePtr _treeRoot;
+    int _textureIndex;
+    const TimeLine* _timeline;
+    NodePtr _activeRotoPaintNode;
+    bool _isAnalysis;
+    bool _draftMode;
+    RenderStatsPtr _stats;
+    FrameOrderRenderPtr _frameOrderRender;
+    bool _isFrameRender;
+    bool _doNanHandling;
+    AlphaToColorEnum _alphaToColor; //< the project's, when the render started (ParallelRenderArgs::alphaToColor)
+
+    // eTreeSetupWhenUsed: the render args the root got in the constructor, before the tree was known (no OpenGL
+    // context, nothing upstream needing OpenGL), completed by setUpTree(); null with eTreeSetupNow
+    ParallelRenderArgsPtr _rootArgs;
+
+    // eTreeSetupWhenUsed: the thread that created the setter, the only one that may set up its tree or destroy it
+    std::thread::id _ownerThread;
+
+    // eTreeSetupWhenUsed: the pending setter of this thread when this one was made, with the same root, time and view,
+    // whose tree is still not set up (a parameter that the "instance changed" action of a parameter change sets,
+    // #2185). This setter sets it up before its own tree, and makes it pending again when it is destroyed first.
+    ParallelRenderArgsSetter* _outerPendingTree;
+
+    // The setter of this thread whose tree is not set up yet, if any. Only the newest setter of a thread can be
+    // pending: a new setter sets up the tree of the pending one first (or, with the same root, time and view, when it
+    // sets up its own, see _outerPendingTree), so that the render args of every node are stacked in the order of the
+    // setters.
+    static thread_local ParallelRenderArgsSetter* tPendingTree;
 
 public:
 
@@ -317,6 +395,16 @@ public:
      * We do this because TLS is needed to know the correct frame, view at which the frame is evaluated (i.e rendered)
      * even in nodes that do not belong in the tree. The reason why is because the nodes in the tree may have parameters
      * relying on other nodes that do not belong in the tree through expressions.
+     * isFrameRender: the render of a frame by a render thread (a render on disk, the viewer's), which may wait for an
+     * OpenGL context (OpenGLFrameLease). The other render args (actions, previews, analysis) never wait for one: they
+     * take a free context or render on the CPU.
+     * With eTreeSetupWhenUsed, only treeRoot gets its render args at once (unless it has internal nodes or children
+     * with render args of their own: a Roto or RotoPaint node, a multi-instance node, which set up the tree at once).
+     * The other nodes get the same render args as with eTreeSetupNow, and the OpenGL context of the frame is taken, as
+     * soon as this thread uses the thread-local storage of another effect, renders, asks about the OpenGL context or
+     * the OFX threads, spawns threads or creates another setter. An action of treeRoot that does not look upstream
+     * (most "input changed" actions) then costs O(1) instead of O(size of the tree) (#1845). Such a setter must be
+     * destroyed on the thread that created it (a local variable).
      **/
     ParallelRenderArgsSetter(double time,
                              ViewIdx view,
@@ -330,11 +418,54 @@ public:
                              bool isAnalysis,
                              bool draftMode,
                              const RenderStatsPtr& stats,
-                             const FrameOrderRenderPtr& frameOrderRender = FrameOrderRenderPtr());
+                             const FrameOrderRenderPtr& frameOrderRender = FrameOrderRenderPtr(),
+                             bool isFrameRender = false,
+                             TreeSetupEnum treeSetup = TreeSetupEnum::eTreeSetupNow);
+
+    ParallelRenderArgsSetter(const ParallelRenderArgsSetter&) = delete;
+    ParallelRenderArgsSetter& operator=(const ParallelRenderArgsSetter&) = delete;
 
     void updateNodesRequest(const FrameRequestMap& request);
 
     virtual ~ParallelRenderArgsSetter();
+
+    /**
+     * @brief This thread is about to use the thread-local storage of effect: if the tree of a setter of this thread is
+     * not set up yet and effect is not its root, set it up now. EffectInstance calls it before every access to its
+     * thread-local storage. Setting up the tree reads the inputs, hashes and parameters of every node of the tree:
+     * never get the thread-local storage of an effect while holding a lock of a node or of a group
+     * (CP.22: https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown).
+     * It does not throw, since it runs inside OFX suite functions and destructors: a set-up that fails is logged and
+     * not retried, and the nodes left without render args behave as outside any setter, or keep the render args of an
+     * outer setter of this thread.
+     **/
+    static void useTLSOf(const EffectInstance* effect);
+
+    /**
+     * @brief This thread is about to render, to read the OpenGL state of its frame, or to spawn threads that copy its
+     * thread-local storage: set up the tree of the pending setter of this thread, if any.
+     **/
+    static void setUpPendingTree();
+
+    /**
+     * @brief The number of nodes to which the setters of every thread have given render args since the program
+     * started: their cost, for the tests (#1845). A diagnostic only, which no logic may depend on.
+     **/
+    static unsigned long long getNodesSetUpCount();
+
+private:
+
+    // Give node its render args; visitsCount is the number of connections through which the tree reaches it.
+    // openGLNeededUpstream: whether a plug-in that needs OpenGL is upstream of each node already visited, nullptr
+    // without an OpenGL context (then no node has one upstream)
+    void setUpNode(const NodePtr& node, int visitsCount, std::map<const Node*, bool>* openGLNeededUpstream);
+
+    // Take the OpenGL context of the frame if the tree needs one, and give the render args to the nodes of the tree
+    // that do not have them yet
+    void setUpTree();
+
+    // setUpTree() of pending, which logs what it throws
+    static void setUpTreeNoThrow(ParallelRenderArgsSetter* pending) noexcept;
 };
 
 NATRON_NAMESPACE_EXIT

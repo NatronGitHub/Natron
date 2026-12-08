@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,13 +29,17 @@
 #include <cassert>
 #include <iterator> // next
 #include <list>
+#include <atomic>
+#include <mutex>
 #include <stdexcept>
 #include <sstream> // stringstream
+#include <thread>
 
 #include "Engine/AppInstance.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/ParallelRenderArgs.h"
 #include "Engine/ViewIdx.h"
 
 
@@ -450,8 +454,6 @@ EffectInstance::Implementation::Implementation(EffectInstance* publicInterface)
     , metadata()
     , runningClipPreferences(false)
     , overlaysViewport(0)
-    , attachedContextsMutex()
-    , attachedContexts()
     , mainInstance(0)
     , isDoingInstanceSafeRender(false)
     , renderClonesMutex()
@@ -480,8 +482,6 @@ EffectInstance::Implementation::Implementation(const Implementation& other)
 , metadata(other.metadata)
 , runningClipPreferences(other.runningClipPreferences)
 , overlaysViewport(other.overlaysViewport)
-, attachedContextsMutex()
-, attachedContexts()
 , mainInstance(other._publicInterface)
 , isDoingInstanceSafeRender(false)
 , renderClonesMutex()
@@ -765,11 +765,48 @@ EffectInstance::Implementation::ScopedRenderArgs::ScopedRenderArgs(const EffectT
     tlsData->currentRenderArgs = otherThreadData->currentRenderArgs;
 }
 
+namespace {
+// EffectInstance::setTileEndHookOfThisThreadForTesting(): armed is false in the renders, but for the tests
+std::atomic<bool> gTileEndHookArmed(false);
+std::mutex gTileEndHookMutex;
+void (*gTileEndHook)() = nullptr;
+std::thread::id gTileEndHookThread;
+} // anonymous namespace
+
+void
+EffectInstance::setTileEndHookOfThisThreadForTesting( void (*hook)() )
+{
+    std::lock_guard<std::mutex> l(gTileEndHookMutex);
+
+    gTileEndHook = hook;
+    gTileEndHookThread = std::this_thread::get_id();
+    gTileEndHookArmed = (hook != nullptr);
+}
+
 EffectInstance::Implementation::ScopedRenderArgs::~ScopedRenderArgs()
 {
     assert(tlsData);
+    if (gTileEndHookArmed) {
+        void (*hook)() = nullptr;
+        {
+            std::lock_guard<std::mutex> l(gTileEndHookMutex);
+            if ( gTileEndHook && (gTileEndHookThread == std::this_thread::get_id()) ) {
+                hook = gTileEndHook;
+                gTileEndHook = nullptr;
+                gTileEndHookArmed = false;
+            }
+        }
+        if (hook) {
+            hook();
+        }
+    }
     tlsData->currentRenderArgs.outputPlanes.clear();
     tlsData->currentRenderArgs.inputImages.clear();
+    // The input effects: the thread-local storage would keep them alive after the render, e.g. the effect of a node
+    // deleted since, which would then be destroyed when this thread cleans up its storage, maybe on a render thread
+    // (#1861)
+    tlsData->currentRenderArgs.regionOfInterestResults.clear();
+    tlsData->currentRenderArgs.identityInput.reset();
     tlsData->currentRenderArgs.validArgs = false;
 }
 
@@ -797,7 +834,7 @@ void
 EffectInstance::Implementation::addInputImageTempPointer(int inputNb,
                                                          const ImagePtr & img)
 {
-    EffectTLSDataPtr tls = tlsData->getTLSData();
+    EffectTLSDataPtr tls = getTLSData();
 
     if (!tls) {
         return;
@@ -808,12 +845,28 @@ EffectInstance::Implementation::addInputImageTempPointer(int inputNb,
 void
 EffectInstance::Implementation::clearInputImagePointers()
 {
-    EffectTLSDataPtr tls = tlsData->getTLSData();
+    EffectTLSDataPtr tls = getTLSData();
 
     if (!tls) {
         return;
     }
     tls->currentRenderArgs.inputImages.clear();
+}
+
+EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::getTLSData() const
+{
+    ParallelRenderArgsSetter::useTLSOf(_publicInterface);
+
+    return tlsData->getTLSData();
+}
+
+EffectInstance::EffectTLSDataPtr
+EffectInstance::Implementation::getOrCreateTLSData() const
+{
+    ParallelRenderArgsSetter::useTLSOf(_publicInterface);
+
+    return tlsData->getOrCreateTLSData();
 }
 
 NATRON_NAMESPACE_EXIT

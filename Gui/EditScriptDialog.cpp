@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -218,15 +218,8 @@ EditScriptDialog::create(const QString& initialScript,
     QObject::connect( _imp->expressionEdit, SIGNAL(textChanged()), this, SLOT(onTextEditChanged()) );
     _imp->expressionEdit->setFocus();
 
-    QString fontFamily = QString::fromUtf8( appPTR->getCurrentSettings()->getSEFontFamily().c_str() );
-    int fontSize = appPTR->getCurrentSettings()->getSEFontSize();
-    QFont font(fontFamily, fontSize);
-    if ( font.exactMatch() ) {
-        _imp->expressionEdit->setFont(font);
-        _imp->resultEdit->setFont(font);
-    }
-    QFontMetrics fm = _imp->expressionEdit->fontMetrics();
-    _imp->expressionEdit->setTabStopDistance( 4 * fm.horizontalAdvance( QLatin1Char(' ') ) );
+    setScriptEditorFont(_imp->expressionEdit);
+    setScriptEditorFont(_imp->resultEdit);
 } // EditScriptDialog::create
 
 void
@@ -268,6 +261,14 @@ QString
 EditScriptDialog::getHelpThisParamVariable()
 {
     return tr("<p>The <i>thisParam</i> variable has been defined for convenience when editing an expression. It refers to the current parameter.</p>");
+}
+
+QString
+EditScriptDialog::getHelpThisAppVariable()
+{
+    return tr("<p>The <i>thisApp</i> variable is the application instance of the project. It reaches any node of the project by its path, "
+              "e.g. <i>thisApp.Group1.Blur1</i>, also a node outside the scope, and it stays right when the project is opened in "
+              "another instance, unlike <i>app1.Group1.Blur1</i>.</p>");
 }
 
 QString

@@ -3,17 +3,20 @@
 
 # FFmpeg for openfx-io, GPL-2.0-or-later: --enable-gpl without --enable-version3
 # (MSYS2's own ffmpeg is GPLv3). The same version and configuration as Natron's
-# macOS build (tools/MacPorts/multimedia/ffmpeg, variants +gpl2 +natronmini):
-# no ass, bluray, network TLS, fontconfig, freetype, fribidi, SDL2, iconv, zimg
-# or VMAF. Installed in the private prefix ${MINGW_PREFIX}/ffmpeg-gpl2, so that
+# macOS build (tools/MacPorts/multimedia/ffmpeg, variants +gpl2 +natronmini) and
+# Linux build: no ass, bluray, network TLS, fontconfig, freetype, fribidi,
+# harfbuzz, SDL2, iconv, zimg, VMAF, vid.stab, SVT-AV1 or zvbi (zvbi's PDC and
+# packet 8/30 decoders are GPL-2.0-only, which can't be combined with the LGPL-3
+# libheif in openfx-io; openfx-io decodes no teletext).
+# Installed in the private prefix ${MINGW_PREFIX}/ffmpeg-gpl2, so that
 # it doesn't clash with MSYS2's ffmpeg.
 
 _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-gpl2"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2"
 pkgver=9.0.2
-pkgrel=2
-pkgdesc="Complete solution to record, convert and stream audio and video, GPLv2 build for Natron (mingw-w64)"
+pkgrel=4
+pkgdesc="Complete solution to record, convert and stream audio and video, GPL-2.0-or-later build for Natron (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
 url="https://ffmpeg.org/"
@@ -22,7 +25,6 @@ options=('staticlibs' 'strip')
 depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-bzip2"
          "${MINGW_PACKAGE_PREFIX}-dav1d"
-         "${MINGW_PACKAGE_PREFIX}-harfbuzz"
          "${MINGW_PACKAGE_PREFIX}-lame"
          "${MINGW_PACKAGE_PREFIX}-lcms2"
          "${MINGW_PACKAGE_PREFIX}-libmodplug"
@@ -38,13 +40,10 @@ depends=("${MINGW_PACKAGE_PREFIX}-aom"
          "${MINGW_PACKAGE_PREFIX}-opus"
          "${MINGW_PACKAGE_PREFIX}-snappy"
          "${MINGW_PACKAGE_PREFIX}-speex"
-         "${MINGW_PACKAGE_PREFIX}-svt-av1"
-         "${MINGW_PACKAGE_PREFIX}-vid.stab"
          "${MINGW_PACKAGE_PREFIX}-x265"
          "${MINGW_PACKAGE_PREFIX}-xvidcore"
          "${MINGW_PACKAGE_PREFIX}-xz"
-         "${MINGW_PACKAGE_PREFIX}-zlib"
-         "${MINGW_PACKAGE_PREFIX}-zvbi")
+         "${MINGW_PACKAGE_PREFIX}-zlib")
 makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
              "${MINGW_PACKAGE_PREFIX}-pkgconf"
              "${MINGW_PACKAGE_PREFIX}-nasm")
@@ -76,6 +75,9 @@ build() {
   mkdir -p "${srcdir}/build-${MINGW_CHOST}"
   cd "${srcdir}/build-${MINGW_CHOST}"
 
+  # The same options as Natron's macOS (tools/MacPorts/multimedia/ffmpeg, +natronmini) and Linux
+  # (tools/jenkins/include/scripts/pkg/ffmpeg.sh) FFmpeg, apart from the threads and the hardware
+  # codecs: --disable-autodetect, so that only these libraries are used. Keep the three in step.
   ../${_realname}-${pkgver}/configure \
     --prefix=${MINGW_PREFIX}/ffmpeg-gpl2 \
     --target-os=mingw32 \
@@ -90,36 +92,40 @@ build() {
     --enable-pic \
     --enable-runtime-cpudetect \
     --enable-gpl \
-    --enable-avfilter \
-    --enable-swscale \
-    --enable-swresample \
-    --enable-dxva2 \
-    --enable-d3d11va \
-    --enable-lcms2 \
-    --enable-libaom \
-    --enable-libdav1d \
-    --enable-libharfbuzz \
-    --enable-libmodplug \
-    --enable-libmp3lame \
-    --enable-libopenh264 \
-    --enable-libopenjpeg \
-    --enable-libopus \
-    --enable-librsvg \
-    --enable-libsnappy \
-    --enable-libsoxr \
-    --enable-libspeex \
-    --enable-libsvtav1 \
-    --enable-libtheora \
-    --enable-libvidstab \
-    --enable-libvorbis \
-    --enable-libvpx \
-    --enable-libwebp \
     --enable-libx264 \
     --enable-libx265 \
     --enable-libxvid \
-    --enable-libzvbi \
-    --enable-lzma \
+    --disable-autodetect \
+    --enable-w32threads \
+    --enable-dxva2 \
+    --enable-d3d11va \
+    --enable-avfilter \
+    --enable-swscale \
+    --enable-swresample \
     --enable-zlib \
+    --enable-bzlib \
+    --enable-lzma \
+    --enable-lcms2 \
+    --enable-libaom \
+    --enable-libdav1d \
+    --enable-libvpx \
+    --enable-libopenh264 \
+    --enable-libopenjpeg \
+    --enable-libtheora \
+    --enable-libsnappy \
+    --enable-libwebp \
+    --enable-librsvg \
+    --enable-libmp3lame \
+    --enable-libopus \
+    --enable-libvorbis \
+    --enable-libspeex \
+    --enable-libsoxr \
+    --enable-libmodplug \
+    --disable-iconv \
+    --disable-libvmaf \
+    --disable-libplacebo \
+    --disable-opencl \
+    --disable-vulkan \
     --disable-libass \
     --disable-libbluray \
     --disable-gnutls \
@@ -128,15 +134,26 @@ build() {
     --disable-libfreetype \
     --disable-libfribidi \
     --disable-sdl2 \
-    --disable-iconv \
     --disable-libzimg \
-    --disable-libvmaf \
-    --disable-libplacebo \
-    --disable-opencl \
-    --disable-vulkan \
     --logfile=config.log
 
   make
+}
+
+check() {
+  cd "${srcdir}/build-${MINGW_CHOST}"
+  # The GPL packages are GPL 2.0 or later as a whole only if FFmpeg is: no version3
+  # (which would make it GPL 3.0) and no nonfree code
+  if grep -E -e '--enable-(nonfree|version3)' config.h; then
+    echo "Error: natron_ffmpeg-gpl2 is configured with version3 or nonfree code"
+    return 1
+  fi
+  for lib in libavcodec libavdevice libavfilter libavformat libavutil libswresample libswscale; do
+    if ! grep -a -q "${lib} license: GPL version 2 or later" ${lib}/*.dll; then
+      echo "Error: ${lib} is not GPL 2.0 or later"
+      return 1
+    fi
+  done
 }
 
 package() {

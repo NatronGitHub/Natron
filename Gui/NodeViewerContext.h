@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -63,7 +63,18 @@ public:
         return NodeViewerContextPtr( new NodeViewerContext(node, viewer) );
     }
 
+    /**
+     * @brief Connects the context to the node and to the viewer. The widgets (the toolbar and the row of
+     * parameters) are not created here but by createWidgetsIfNeeded(): a project may have many nodes with a
+     * viewer interface and several viewers, and most of these interfaces are never shown.
+     **/
     void createGui();
+
+    /**
+     * @brief Creates the widgets of the viewer interface, hidden, if this was not done yet.
+     * To call before the toolbar or the container widget is used.
+     **/
+    void createWidgetsIfNeeded();
 
     virtual ~NodeViewerContext();
 

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -36,9 +36,6 @@
 #include "Global/MathUtils.h"
 #include "Engine/AppManager.h"
 #include "Engine/ViewIdx.h"
-#include "Engine/GPUContextPool.h"
-#include "Engine/OSGLContext.h"
-#include "Engine/GLShader.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -1085,7 +1082,6 @@ Image::copyAndResizeIfNeeded(const RectI& newBounds,
                              bool setBitmapTo1,
                              ImagePtr* output)
 {
-    assert(getStorageMode() != eStorageModeGLTex);
     if ( getBounds().contains(newBounds) ) {
         return false;
     }
@@ -1113,8 +1109,6 @@ Image::ensureBounds(const RectI& newBounds,
                     bool fillWithBlackAndTransparent,
                     bool setBitmapTo1)
 {
-    // OpenGL textures are not resizable yet
-    assert(_params->getStorageInfo().mode != eStorageModeGLTex);
     if ( getBounds().contains(newBounds) ) {
         return false;
     }
@@ -1139,215 +1133,32 @@ Image::ensureBounds(const RectI& newBounds,
     return true;
 }
 
-void
-Image::applyTextureMapping(const RectI& bounds,
-                           const RectI& roi)
-{
-    glViewport( roi.x1 - bounds.x1, roi.y1 - bounds.y1, roi.width(), roi.height() );
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho( roi.x1, roi.x2,
-             roi.y1, roi.y2,
-             -10.0 * (roi.y2 - roi.y1), 10.0 * (roi.y2 - roi.y1) );
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    glCheckError();
-
-    // Compute the texture coordinates to match the srcRoi
-    Point srcTexCoords[4], vertexCoords[4];
-    vertexCoords[0].x = roi.x1;
-    vertexCoords[0].y = roi.y1;
-    srcTexCoords[0].x = (roi.x1 - bounds.x1) / (double)bounds.width();
-    srcTexCoords[0].y = (roi.y1 - bounds.y1) / (double)bounds.height();
-
-    vertexCoords[1].x = roi.x2;
-    vertexCoords[1].y = roi.y1;
-    srcTexCoords[1].x = (roi.x2 - bounds.x1) / (double)bounds.width();
-    srcTexCoords[1].y = (roi.y1 - bounds.y1) / (double)bounds.height();
-
-    vertexCoords[2].x = roi.x2;
-    vertexCoords[2].y = roi.y2;
-    srcTexCoords[2].x = (roi.x2 - bounds.x1) / (double)bounds.width();
-    srcTexCoords[2].y = (roi.y2 - bounds.y1) / (double)bounds.height();
-
-    vertexCoords[3].x = roi.x1;
-    vertexCoords[3].y = roi.y2;
-    srcTexCoords[3].x = (roi.x1 - bounds.x1) / (double)bounds.width();
-    srcTexCoords[3].y = (roi.y2 - bounds.y1) / (double)bounds.height();
-
-    glBegin(GL_POLYGON);
-    for (int i = 0; i < 4; ++i) {
-        glTexCoord2d(srcTexCoords[i].x, srcTexCoords[i].y);
-        glVertex2d(vertexCoords[i].x, vertexCoords[i].y);
-    }
-    glEnd();
-    glCheckError();
-}
-
 // code proofread and fixed by @devernay on 8/8/2014
 void
 Image::pasteFrom(const Image & src,
                  const RectI & srcRoi,
-                 bool copyBitmap,
-                 const OSGLContextPtr& glContext)
+                 bool copyBitmap)
 {
     if (this == &src) {
         return;
     }
-    StorageModeEnum thisStorage = getStorageMode();
-    StorageModeEnum otherStorage = src.getStorageMode();
+    ImageBitDepthEnum depth = getBitDepth();
 
-    if ( (thisStorage == eStorageModeGLTex) && (otherStorage == eStorageModeGLTex) ) {
-        // OpenGL texture to OpenGL texture
-        assert(_params->getStorageInfo().textureTarget == src.getParams()->getStorageInfo().textureTarget);
-
-        RectI dstBounds = getBounds();
-        RectI srcBounds = src.getBounds();
-        GLuint fboID = glContext->getFBOId();
-
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        int target = getGLTextureTarget();
-        glEnable(target);
-        glBindTexture( target, getGLTextureID() );
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, getGLTextureID(), 0 /*LoD*/);
-        glCheckFramebufferError();
-        glBindTexture( target, src.getGLTextureID() );
-
-        applyTextureMapping(dstBounds, srcRoi);
-
-        glBindTexture(target, 0);
-        glCheckError();
-    } else if ( (thisStorage == eStorageModeGLTex) && (otherStorage != eStorageModeGLTex) ) {
-        // RAM image to OpenGL texture
-        const RectI& dstBounds = getBounds();
-        const RectI& srcBounds = src.getBounds();
-
-        // only copy the intersection of roi, bounds and otherBounds
-        const RectI roi = srcRoi.intersect(dstBounds).intersect(srcBounds);
-        if (roi.isNull()) {
-            // no intersection between srcRoi and the bounds of this image or
-            // the bounds of the other image
-            return;
-        }
-        GLuint pboID = glContext->getPBOId();
-        int target = getGLTextureTarget();
-        glEnable(target);
-
-        // bind PBO to update texture source
-        glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, pboID);
-
-        std::size_t dataSize = roi.area() * 4 * src.getParams()->getStorageInfo().dataTypeSize;
-
-        // Note that glMapBufferARB() causes sync issue.
-        // If GPU is working with this buffer, glMapBufferARB() will wait(stall)
-        // until GPU to finish its job. To avoid waiting (idle), you can call
-        // first glBufferDataARB() with NULL pointer before glMapBufferARB().
-        // If you do that, the previous data in PBO will be discarded and
-        // glMapBufferARB() returns a new allocated pointer immediately
-        // even if GPU is still working with the previous data.
-        glBufferDataARB(GL_PIXEL_UNPACK_BUFFER_ARB, dataSize, 0, GL_DYNAMIC_DRAW_ARB);
-
-        // map the buffer object into client's memory
-        void* gpuData = glMapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, GL_WRITE_ONLY_ARB);
-        assert(gpuData);
-        if (gpuData) {
-            // update data directly on the mapped buffer
-            ImagePtr tmpImg = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), src.getRoD(), roi, 0, src.getPixelAspectRatio(), src.getBitDepth(), src.getPremultiplication(), src.getFieldingOrder(), false, eStorageModeRAM);
-            tmpImg->pasteFrom(src, roi);
-
-            Image::ReadAccess racc(tmpImg ? tmpImg.get() : this);
-            const unsigned char* srcdata = racc.pixelAt(roi.x1, roi.y1);
-            assert(srcdata);
-            
-            memcpy(gpuData, srcdata, dataSize);
-
-            GLboolean result = glUnmapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB); // release the mapped buffer
-            assert(result == GL_TRUE);
-            Q_UNUSED(result);
-        }
-
-        // bind the texture
-        glBindTexture( target, getGLTextureID() );
-        // copy pixels from PBO to texture object
-        // Use offset instead of pointer (last parameter is 0).
-        glTexSubImage2D(target,
-                        0,              // level
-                        roi.x1, roi.y1,               // xoffset, yoffset
-                        roi.width(), roi.height(),
-                        src.getGLTextureFormat(),            // format
-                        src.getGLTextureType(),       // type
-                        0);
-
-        glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, 0);
-        glBindTexture(target, 0);
-        glCheckError();
-    } else if ( (thisStorage != eStorageModeGLTex) && (otherStorage == eStorageModeGLTex) ) {
-        // OpenGL texture to RAM image
-
-        const RectI& dstBounds = getBounds();
-        const RectI& srcBounds = src.getBounds();
-
-        // only copy the intersection of roi, bounds and otherBounds
-        const RectI roi = srcRoi.intersect(dstBounds).intersect(srcBounds);
-        if (roi.isNull()) {
-            // no intersection between srcRoi and the bounds of this image or
-            // the bounds of the other image
-            return;
-        }
-
-        GLuint fboID = glContext->getFBOId();
-
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        int target = src.getGLTextureTarget();
-        glEnable(target);
-        glBindTexture( target, src.getGLTextureID() );
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, src.getGLTextureID(), 0 /*LoD*/);
-        //glViewport( 0, 0, srcBounds.width(), srcBounds.height() );
-        glViewport( roi.x1 - srcBounds.x1, roi.y1 - srcBounds.y1, roi.width(), roi.height() );
-        glCheckFramebufferError();
-        // Ensure all drawing commands are finished
-        glFlush();
-        glFinish();
-        glCheckError();
-        // Read to a temporary RGBA buffer then convert to the image which may not be RGBA
-        ImagePtr tmpImg = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), getRoD(), roi, 0, getPixelAspectRatio(), getBitDepth(), getPremultiplication(), getFieldingOrder(), false, eStorageModeRAM);
-
-        {
-            Image::WriteAccess tmpAcc(tmpImg ? tmpImg.get() : this);
-            unsigned char* data = tmpAcc.pixelAt(roi.x1, roi.y1);
-
-            glReadPixels(roi.x1 - srcBounds.x1, roi.y1 - srcBounds.y1, roi.width(), roi.height(), src.getGLTextureFormat(), src.getGLTextureType(), (GLvoid*)data);
-            glBindTexture(target, 0);
-        }
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glCheckError();
-
-        // Ok now convert from RGBA to this image format if needed
-        if ( tmpImg->getComponentsCount() != getComponentsCount() ) {
-            tmpImg->convertToFormat(roi, eViewerColorSpaceLinear, eViewerColorSpaceLinear, 3, false, false, this);
-        } else {
-            pasteFrom(*tmpImg, roi, false);
-        }
-    } else {
-        assert(getStorageMode() != eStorageModeGLTex && src.getStorageMode() != eStorageModeGLTex);
-        ImageBitDepthEnum depth = getBitDepth();
-
-        switch (depth) {
-        case eImageBitDepthByte:
-            pasteFromForDepth<unsigned char>(src, srcRoi, copyBitmap, true);
-            break;
-        case eImageBitDepthShort:
-            pasteFromForDepth<unsigned short>(src, srcRoi, copyBitmap, true);
-            break;
-        case eImageBitDepthHalf:
-            assert(false);
-            break;
-        case eImageBitDepthFloat:
-            pasteFromForDepth<float>(src, srcRoi, copyBitmap, true);
-            break;
-        case eImageBitDepthNone:
-            break;
-        }
+    switch (depth) {
+    case eImageBitDepthByte:
+        pasteFromForDepth<unsigned char>(src, srcRoi, copyBitmap, true);
+        break;
+    case eImageBitDepthShort:
+        pasteFromForDepth<unsigned short>(src, srcRoi, copyBitmap, true);
+        break;
+    case eImageBitDepthHalf:
+        assert(false);
+        break;
+    case eImageBitDepthFloat:
+        pasteFromForDepth<float>(src, srcRoi, copyBitmap, true);
+        break;
+    case eImageBitDepthNone:
+        break;
     }
 } // pasteFrom
 
@@ -1424,50 +1235,9 @@ Image::fill(const RectI & roi,
             float r,
             float g,
             float b,
-            float a,
-            const OSGLContextPtr& glContext)
+            float a)
 {
     QWriteLocker k(&_entryLock);
-
-    if (getStorageMode() == eStorageModeGLTex) {
-        const RectI realRoI = roi.intersect(_bounds);
-        if (realRoI.isNull()) {
-            // no intersection between roi and the bounds of the image
-            return;
-        }
-
-        assert(glContext);
-        GLShaderPtr shader = glContext->getOrCreateFillShader();
-        assert(shader);
-        GLuint fboID = glContext->getFBOId();
-
-        glBindFramebuffer(GL_FRAMEBUFFER, fboID);
-        int target = getGLTextureTarget();
-        glEnable(target);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture( target, getGLTextureID() );
-
-        glTexParameteri (target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri (target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-        glTexParameteri (target, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri (target, GL_TEXTURE_WRAP_T, GL_REPEAT);
-
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, getGLTextureID(), 0 /*LoD*/);
-        glCheckFramebufferError();
-
-        shader->bind();
-        OfxRGBAColourF fillColor = {r, g, b, a};
-        shader->setUniform("fillColor", fillColor);
-        applyTextureMapping(_bounds, realRoI);
-        shader->unbind();
-
-
-        glBindTexture(target, 0);
-        glCheckError();
-
-        return;
-    }
 
     switch ( getBitDepth() ) {
     case eImageBitDepthByte:
@@ -1488,15 +1258,8 @@ Image::fill(const RectI & roi,
 } // fill
 
 void
-Image::fillZero(const RectI& roi,
-                const OSGLContextPtr& glContext)
+Image::fillZero(const RectI& roi)
 {
-    if (getStorageMode() == eStorageModeGLTex) {
-        fill(roi, 0., 0., 0., 0., glContext);
-
-        return;
-    }
-
     QWriteLocker k(&_entryLock);
     const RectI intersection = roi.intersect(_bounds);
 
@@ -1532,41 +1295,6 @@ Image::fillZero(const RectI& roi,
     for (int y = intersection.y1; y < intersection.y2; ++y, dstPixels += rowSize) {
         std::memset(dstPixels, 0, roiMemSize);
     }
-}
-
-void
-Image::fillBoundsZero(const OSGLContextPtr& glContext)
-{
-    if (getStorageMode() == eStorageModeGLTex) {
-        fill(getBounds(), 0., 0., 0., 0., glContext);
-
-        return;
-    }
-
-    QWriteLocker k(&_entryLock);
-    std::size_t rowSize =  (std::size_t)_nbComponents;
-
-    switch ( getBitDepth() ) {
-    case eImageBitDepthByte:
-        rowSize *= sizeof(unsigned char);
-        break;
-    case eImageBitDepthShort:
-        rowSize *= sizeof(unsigned short);
-        break;
-    case eImageBitDepthHalf:
-        rowSize *= sizeof(unsigned short);
-        break;
-    case eImageBitDepthFloat:
-        rowSize *= sizeof(float);
-        break;
-    case eImageBitDepthNone:
-
-        return;
-    }
-
-    std::size_t roiMemSize = rowSize * _bounds.width() * _bounds.height();
-    char* dstPixels = (char*)pixelAt(_bounds.x1, _bounds.y1);
-    std::memset(dstPixels, 0, roiMemSize);
 }
 
 unsigned char*
@@ -2104,7 +1832,6 @@ Image::downscaleMipmap(const RectD& dstRod,
                        bool copyBitMap,
                        Image* output) const
 {
-    assert(getStorageMode() != eStorageModeGLTex);
 
     ///You should not call this function with a level equal to 0.
     assert(toLevel >  fromLevel);
@@ -2136,9 +1863,6 @@ Image::checkForNaNsAndFix(const RectI& roi)
     if (getBitDepth() != eImageBitDepthFloat) {
         return false;
     }
-    if (getStorageMode() == eStorageModeGLTex) {
-        return false;
-    }
 
     QWriteLocker k(&_entryLock);
     unsigned int compsCount = getComponentsCount();
@@ -2167,9 +1891,6 @@ bool
 Image::checkForNaNsNoLock(const RectI& roi) const
 {
     if (getBitDepth() != eImageBitDepthFloat) {
-        return false;
-    }
-    if (getStorageMode() == eStorageModeGLTex) {
         return false;
     }
 
@@ -2291,7 +2012,6 @@ Image::upscaleMipmap(const RectI & roi,
                      unsigned int toLevel,
                      Image* output) const
 {
-    assert(getStorageMode() != eStorageModeGLTex);
 
     switch ( getBitDepth() ) {
     case eImageBitDepthByte:
@@ -2509,14 +2229,12 @@ Image::premultForDepth(const RectI& roi)
 void
 Image::premultImage(const RectI& roi)
 {
-    assert(getStorageMode() != eStorageModeGLTex);
     premultForDepth<true>(roi);
 }
 
 void
 Image::unpremultImage(const RectI& roi)
 {
-    assert(getStorageMode() != eStorageModeGLTex);
     premultForDepth<false>(roi);
 }
 

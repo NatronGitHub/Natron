@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -158,6 +158,10 @@ public:
     virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
     void refreshSelectionBboxAndRedraw();
+
+    /// the times of the left and right edges of the clip of a node (a Read, a time node or a group) as drawn (last is
+    /// one frame after the last frame shown); false if it has none
+    bool getClipRange(const NodePtr& node, double* first, double* last) const;
 
 public Q_SLOTS:
     void redraw() OVERRIDE FINAL;

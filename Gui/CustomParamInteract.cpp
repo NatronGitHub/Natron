@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -158,6 +158,7 @@ CustomParamInteract::paintGL()
             explicit InPaintGL_RAII(bool& f) : flag(f) { flag = true; }
             ~InPaintGL_RAII() { flag = false; }
         } inPaintGL(_imp->inPaintGL);
+        _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
         _imp->entryPoint->drawAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
         glCheckError();
     } // GLProtectAttrib a(GL_TRANSFORM_BIT);
@@ -361,6 +362,7 @@ CustomParamInteract::mousePressEvent(QMouseEvent* e)
     pos.y = height() - 1 - e->y();
     viewportPos.x = pos.x;
     viewportPos.y = pos.y;
+    _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat = _imp->entryPoint->penDownAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 1.);
     if (stat == kOfxStatOK) {
         update();
@@ -382,6 +384,7 @@ CustomParamInteract::mouseMoveEvent(QMouseEvent* e)
     viewportPos.y = pos.y;
     // without mouse tracking, the motion events come with a button down
     const double pressure = (e->buttons() == Qt::NoButton) ? 0. : 1.;
+    _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat = _imp->entryPoint->penMotionAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, pressure);
     if (stat == kOfxStatOK) {
         update();
@@ -403,6 +406,7 @@ CustomParamInteract::mouseReleaseEvent(QMouseEvent* e)
     viewportPos.y = pos.y;
     // the button is up: pressure 0 ("If a pen has only two states (eg: a mouse button), these should map
     // to 0.0 and 1.0", ofxInteract.h)
+    _imp->entryPoint->setKeyModifiers( QtEnumConvert::fromQtModifiers( e->modifiers() ) );
     OfxStatus stat = _imp->entryPoint->penUpAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, pos, viewportPos, /*pressure=*/ 0.);
     if (stat == kOfxStatOK) {
         update();
@@ -420,6 +424,7 @@ CustomParamInteract::focusInEvent(QFocusEvent* /*e*/)
         return;
     }
     double time = timeLine->currentFrame();
+    _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
     OfxStatus stat = _imp->entryPoint->gainFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
     if (stat == kOfxStatOK) {
         update();
@@ -437,6 +442,7 @@ CustomParamInteract::focusOutEvent(QFocusEvent* /*e*/)
         return;
     }
     double time = timeLine->currentFrame();
+    _imp->entryPoint->setKeyModifiers( QtEnumConvert::currentKeyboardModifiers() );
     OfxStatus stat = _imp->entryPoint->loseFocusAction(time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0);
     if (stat == kOfxStatOK) {
         update();
@@ -451,11 +457,13 @@ CustomParamInteract::keyPressEvent(QKeyEvent* e)
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), true) );
     OfxStatus stat;
     if ( e->isAutoRepeat() ) {
-        stat = _imp->entryPoint->keyRepeatAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)QtEnumConvert::fromQtKey( (Qt::Key)e->key() ), keyStr.data() );
+        stat = _imp->entryPoint->keyRepeatAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
     } else {
-        stat = _imp->entryPoint->keyDownAction( time, scale, /*view=*/ 0,_imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)QtEnumConvert::fromQtKey( (Qt::Key)e->key() ), keyStr.data() );
+        stat = _imp->entryPoint->keyDownAction( time, scale, /*view=*/ 0,_imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
     }
     if (stat == kOfxStatOK) {
         update();
@@ -473,7 +481,9 @@ CustomParamInteract::keyReleaseEvent(QKeyEvent* e)
     scale.x = scale.y = 1.;
     double time = _imp->knob.lock()->getKnob()->getHolder()->getApp()->getTimeLine()->currentFrame();
     QByteArray keyStr = OfxParamOverlayInteract::keyStringFromText( e->text() );
-    OfxStatus stat = _imp->entryPoint->keyUpAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)QtEnumConvert::fromQtKey( (Qt::Key)e->key() ), keyStr.data() );
+    const Key key = QtEnumConvert::fromQtKey( (Qt::Key)e->key() );
+    _imp->entryPoint->setKeyModifiers( keyModifiersAfterKeyEvent(key, QtEnumConvert::fromQtModifiers( e->modifiers() ), false) );
+    OfxStatus stat = _imp->entryPoint->keyUpAction( time, scale, /*view=*/ 0, _imp->entryPoint->hasColorPicker() ? &_imp->entryPoint->getLastColorPickerColor() : /*colourPicker=*/0, (int)key, keyStr.data() );
     if (stat == kOfxStatOK) {
         update();
     } else {

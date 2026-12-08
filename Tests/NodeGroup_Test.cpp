@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -358,6 +357,89 @@ TEST(NodeGroup, ActivateGroupKeepsNodesDeletedBeforeTheGroupDeactivated)
     groupNode->destroyNode(true, false);
 }
 
+// A parameter of a Group that is linked to, or an alias of, a parameter of a node inside it (an exposed parameter) keeps
+// its link when that node is deleted (it is unlinked only when a project load deletes the node for good, see
+// MissingPlugins.DeleteDropsTheLinksAndExpressionsToDeletedNodes), so that undoing the deletion gives it back, as when
+// the Group is deleted with its nodes and the deletion is undone. A project reset after a value was set on such a
+// parameter clears the Group's nodes with the links in place: unlinking them there crashed (#2280).
+TEST(NodeGroup, DeletingAChildKeepsTheGroupParametersForUndo)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.ProjectLoad" }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    const NatronTest::ProjectResetScope resetProject;
+    project->resetProject();
+
+    // Grp: [ Input, Output, Child ], with the Group's parameters natronTestAlias (an alias of Child.frameRate, set to
+    // 0.3) and natronTestLink (linked to Child.derived)
+    NodePtr groupNode, child;
+    const auto build = [&]() {
+        groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project);
+        ASSERT_TRUE( bool(groupNode) );
+        groupNode->setScriptName("Grp");
+        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+        ASSERT_TRUE( bool(group) );
+        child = NatronTest::createNode("net.natron.test.ProjectLoad", group, kNoInitialNodes);
+        ASSERT_TRUE( bool(child) );
+        child->setScriptName("Child");
+        const std::string a = app->getAppIDString();
+        std::string err, output;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                         "g = " + a + ".Grp\n"
+                         "c = " + a + ".Grp.Child\n"
+                         "alias = g.createDoubleParam('natronTestAlias', 'Alias')\n"
+                         // the Group's parameter is controlled by the child's
+                         "c.getParam('frameRate').setAsAlias(alias)\n"
+                         "link = g.createDoubleParam('natronTestLink', 'Link')\n"
+                         "link.slaveTo(c.getParam('derived'), 0, 0)\n"
+                         "g.refreshUserParamsGUI()\n"
+                         "alias.set(0.3)\n"
+                         "del g, c, alias, link\n", &err, &output) ) << err << output;
+    };
+
+    // the Group's nodes are cleared with the links in place, as at quit
+    build();
+    ASSERT_FALSE( HasFatalFailure() );
+    groupNode.reset();
+    child.reset();
+    project->resetProject();
+    EXPECT_TRUE( project->getNodes().empty() );
+
+    // a deletion of the child, or of the Group, then undone
+    build();
+    ASSERT_FALSE( HasFatalFailure() );
+    KnobIPtr alias = groupNode->getKnobByName("natronTestAlias");
+    KnobIPtr link = groupNode->getKnobByName("natronTestLink");
+    ASSERT_TRUE(alias && link);
+    KnobIPtr childFrameRate = child->getKnobByName("frameRate");
+    KnobIPtr childDerived = child->getKnobByName("derived");
+    ASSERT_TRUE(childFrameRate && childDerived);
+    ASSERT_EQ( childFrameRate, alias->getAliasMaster() );
+    ASSERT_EQ( childDerived, link->getMaster(0).second );
+
+    // What deleting a node does (like PythonUndoGroupCommand::deleteNode(), without a render), and undoing it.
+    const auto deleteNode = [](const NodePtr& node) {
+        node->deactivate(std::list<NodePtr>(), true /*disconnectAll*/, false /*reconnect*/, true /*hideGui*/,
+                         false /*triggerRender*/, true /*unslaveKnobs*/);
+    };
+    const auto undeleteNode = [](const NodePtr& node) {
+        node->activate(std::list<NodePtr>(), true /*restoreAll*/, false /*triggerRender*/);
+    };
+    for (const NodePtr& deleted : { child, groupNode }) {
+        SCOPED_TRACE( deleted->getScriptName() );
+        deleteNode(deleted);
+        undeleteNode(deleted);
+        EXPECT_EQ( childFrameRate, alias->getAliasMaster() );
+        EXPECT_EQ( childFrameRate, alias->getMaster(0).second );
+        EXPECT_EQ( childDerived, link->getMaster(0).second );
+    }
+    // the link follows the child again
+    std::dynamic_pointer_cast<KnobDouble>(childDerived)->setValue(5.);
+    EXPECT_EQ( 5., std::dynamic_pointer_cast<KnobDouble>(link)->getValue() );
+}
+
 // Node::forceRefreshAllInputRelatedData() on a Group refreshed the nodes after its Input nodes, and the nodes
 // downstream, but not the Group node itself, which it had marked dirty, nor its Input nodes, which the walk
 // upstream skips: they kept stale input-related data (metadata, layer menus...). Both the refresh on project
@@ -612,4 +694,57 @@ TEST(NodeGroup, NestedGroupsAreRefreshed)
     const std::vector<NodePtr> nodes = loadedNodes(app, names);
     ASSERT_FALSE( nodes.empty() );
     EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the load";
+}
+
+// A metadata-changing edit upstream of nested Groups (the frame rate of the generator, a clip preferences slave
+// parameter) refreshes the metadata of every node downstream: the refresh (EffectInstance::refreshMetadata_recursive())
+// followed getOutputsWithGroupRedirection(), which jumps over the Groups, their Input nodes and their Output nodes, so
+// that the inner Group and the outer Output node kept the frame rate they had before the edit (#1988). A Viewer inside the
+// outer Group connected to its Output node rendered with that metadata.
+//
+//  Generator --> Outer [ Input --> Inner [ Input --> Dot --> Output ] --> Output ] --> Dot
+TEST(NodeGroup, NestedGroupsMetadataRefreshedAfterAnEdit)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginGenerator) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginGenerator);
+
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    const double fps = app->getProjectFrameRate() * 2.;
+    const double otherFps = app->getProjectFrameRate() * 3.;
+
+    NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator, project);
+    NodePtr outerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, kNoInitialNodes);
+    ASSERT_TRUE(generator && outerNode);
+    ASSERT_TRUE( setGeneratorFrameRate(generator, fps) );
+    NodeGroupPtr outer = std::dynamic_pointer_cast<NodeGroup>( outerNode->getEffectInstance() );
+    ASSERT_TRUE( bool(outer) );
+    NodePtr outerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, outer, kNoInitialNodes);
+    NodePtr innerNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, outer, kNoInitialNodes);
+    NodePtr outerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, outer, kNoInitialNodes);
+    ASSERT_TRUE(outerInput && innerNode && outerOutput);
+    NodeGroupPtr inner = std::dynamic_pointer_cast<NodeGroup>( innerNode->getEffectInstance() );
+    ASSERT_TRUE( bool(inner) );
+    NodePtr innerInput = NatronTest::createNode(PLUGINID_NATRON_INPUT, inner, kNoInitialNodes);
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT, inner, kNoInitialNodes);
+    NodePtr innerOutput = NatronTest::createNode(PLUGINID_NATRON_OUTPUT, inner, kNoInitialNodes);
+    NodePtr downstream = NatronTest::createNode(PLUGINID_NATRON_DOT, project);
+    ASSERT_TRUE(innerInput && dot && innerOutput && downstream);
+    ASSERT_TRUE( dot->connectInput(innerInput, 0) );
+    ASSERT_TRUE( innerOutput->connectInput(dot, 0) );
+    ASSERT_TRUE( innerNode->connectInput(outerInput, 0) );
+    ASSERT_TRUE( outerOutput->connectInput(innerNode, 0) );
+    ASSERT_TRUE( downstream->connectInput(outerNode, 0) );
+    ASSERT_TRUE( outerNode->connectInput(generator, 0) );
+    const std::vector<NodePtr> nodes = {
+        generator, outerNode, outerInput, innerNode, innerInput, dot, innerOutput, outerOutput, downstream
+    };
+    ASSERT_EQ( "", staleNodes(nodes, fps) ) << "after the connection of the outer Group";
+
+    ASSERT_TRUE( setGeneratorFrameRate(generator, otherFps) );
+    EXPECT_EQ( "", staleNodes(nodes, otherFps) ) << "after the change of the frame rate of the generator";
 }

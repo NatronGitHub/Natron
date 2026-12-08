@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "Engine/AppManager.h"
 #include "Engine/AppInstance.h"
 #include "Engine/Node.h"
 #include "Engine/PyNode.h"
@@ -38,6 +39,20 @@
 
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// The tracks of a destroyed or deleted Tracker node can't be used (see raiseIfNodeDeleted()). The Tracker and its tracks
+// hold the context weakly, and the context its node: either goes away with the node.
+static bool
+raiseIfContextDeleted(const TrackerContextPtr& context)
+{
+    return raiseIfNodeDeleted(context ? context->getNode().get() : nullptr, true);
+}
+
+static bool
+raiseIfMarkerDeleted(const TrackMarkerPtr& marker)
+{
+    return marker && raiseIfContextDeleted( marker->getContext() );
+}
 
 Track::Track(const TrackMarkerPtr& marker)
     : _marker(marker)
@@ -51,6 +66,9 @@ Track::~Track()
 void
 Track::setScriptName(const QString& scriptName)
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -61,6 +79,7 @@ Track::setScriptName(const QString& scriptName)
 QString
 Track::getScriptName() const
 {
+    // identity: answers for the tracks of a deleted node too, as Effect.getScriptName() does
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return QString();
@@ -71,6 +90,9 @@ Track::getScriptName() const
 Param*
 Track::getParam(const QString& scriptName) const
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return {};
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return 0;
@@ -88,6 +110,9 @@ Track::getParam(const QString& scriptName) const
 std::list<Param*>
 Track::getParams() const
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return {};
+    }
     
     std::list<Param*> ret;
     TrackMarkerPtr marker = getInternalMarker();
@@ -109,6 +134,9 @@ Track::getParams() const
 void
 Track::setLabel(const QString& label)
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -119,6 +147,7 @@ Track::setLabel(const QString& label)
 QString
 Track::getLabel() const
 {
+    // identity: answers for the tracks of a deleted node too, as Effect.getScriptName() does
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return QString();
@@ -130,6 +159,9 @@ Track::getLabel() const
 void
 Track::getUserKeyframes(std::list<int>* frames) const
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -142,6 +174,9 @@ Track::getUserKeyframes(std::list<int>* frames) const
 void
 Track::setUserKeyframe(int frame)
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -152,6 +187,9 @@ Track::setUserKeyframe(int frame)
 void
 Track::removeUserKeyframe(int frame)
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -162,6 +200,9 @@ Track::removeUserKeyframe(int frame)
 void
 Track::reset()
 {
+    if ( raiseIfMarkerDeleted( _marker.lock() ) ) {
+        return;
+    }
     TrackMarkerPtr marker = getInternalMarker();
     if (!marker) {
         return;
@@ -181,6 +222,9 @@ Tracker::~Tracker()
 Track*
 Tracker::getTrackByName(const QString& name) const
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return {};
+    }
     TrackerContextPtr ctx = getInternalContext();
     if (!ctx) {
         return 0;
@@ -200,6 +244,9 @@ Tracker::startTracking(const std::list<Track*>& marks,
                        int end,
                        bool forward)
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return;
+    }
     TrackerContextPtr ctx = getInternalContext();
     if (!ctx) {
         return;
@@ -216,6 +263,9 @@ Tracker::startTracking(const std::list<Track*>& marks,
 void
 Tracker::stopTracking()
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return;
+    }
     TrackerContextPtr ctx = getInternalContext();
     if (!ctx) {
         return;
@@ -223,9 +273,24 @@ Tracker::stopTracking()
     ctx->abortTracking();
 }
 
+bool
+Tracker::isTracking() const
+{
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return {};
+    }
+    TrackerContextPtr ctx = getInternalContext();
+
+    // from startTracking(): the tracking thread may not have started yet (isCurrentlyTracking() is false then)
+    return ctx && ctx->isTrackingQueuedOrActive();
+}
+
 void
 Tracker::getAllTracks(std::list<Track*>* tracks) const
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return;
+    }
     TrackerContextPtr ctx = getInternalContext();
     if (!ctx) {
         return;
@@ -241,6 +306,9 @@ Tracker::getAllTracks(std::list<Track*>* tracks) const
 void
 Tracker::getSelectedTracks(std::list<Track*>* tracks) const
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return;
+    }
     TrackerContextPtr ctx = getInternalContext();
     if (!ctx) {
         return;
@@ -286,6 +354,9 @@ newTrack(const TrackerContextPtr& ctx,
 Track*
 Tracker::createTrack()
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return {};
+    }
     TrackerContextPtr ctx = getInternalContext();
 
     return newTrack(ctx, [&] { return ctx->createMarker(); });
@@ -294,6 +365,9 @@ Tracker::createTrack()
 Track*
 Tracker::createTrack(bool usePatternMatching)
 {
+    if ( raiseIfContextDeleted( _ctx.lock() ) ) {
+        return {};
+    }
     TrackerContextPtr ctx = getInternalContext();
 
     return newTrack(ctx, [&] { return ctx->createMarker(usePatternMatching); });

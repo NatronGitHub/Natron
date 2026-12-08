@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -27,7 +27,9 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <vector>
 
 // Qt includes
 #include <QDebug>
@@ -151,9 +153,7 @@ public:
     ~DopeSheetPrivate();
 
     /* functions */
-    Node * getNearestTimeFromOutputs_recursive(Node *node, std::list<Node*>& markedNodes) const;
-    Node * getNearestReaderFromInputs_recursive(Node *node, std::list<Node*>& markedNodes) const;
-    void getInputsConnected_recursive(Node *node, std::vector<DSNodePtr> *result) const;
+    void getInputsConnected(Node *node, std::vector<DSNodePtr> *result) const;
 
     void pushUndoCommand(QUndoCommand *cmd);
 
@@ -194,91 +194,116 @@ DopeSheetPrivate::pushUndoCommand(QUndoCommand *cmd)
     }
 }
 
-Node*
-DopeSheetPrivate::getNearestTimeFromOutputs_recursive(Node *node,
-                                                      std::list<Node*>& markedNodes) const
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The nodes of nodes that still exist, in order
+template <typename Nodes>
+std::vector<NodePtr>
+lockedNodes(const Nodes& nodes)
 {
-    const NodesWList &outputs = node->getGuiOutputs();
+    std::vector<NodePtr> locked;
 
-    if ( std::find(markedNodes.begin(), markedNodes.end(), node) != markedNodes.end() ) {
-        return 0;
-    }
-    markedNodes.push_back(node);
-    for (NodesWList::const_iterator it = outputs.begin(); it != outputs.end(); ++it) {
-        NodePtr output = it->lock();
-        std::string pluginID = output->getPluginID();
-
-        if ( (pluginID == PLUGINID_OFX_RETIME)
-             || ( pluginID == PLUGINID_OFX_TIMEOFFSET)
-             || ( pluginID == PLUGINID_OFX_FRAMERANGE) ) {
-            return output.get();
-        } else {
-            Node* ret =  getNearestTimeFromOutputs_recursive(output.get(), markedNodes);
-            if (ret) {
-                return ret;
-            }
+    for (typename Nodes::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+        NodePtr node = it->lock();
+        if (node) {
+            locked.push_back(node);
         }
     }
 
-    return 0;
+    return locked;
 }
 
-Node *
-DopeSheetPrivate::getNearestReaderFromInputs_recursive(Node *node,
-                                                       std::list<Node*>& markedNodes) const
+// The first node, depth first from node through next(), for which isFound() is true, each node visited once, or NULL.
+// The order of the recursion
+//     Node* find(n) { if (n is marked) return NULL; mark n; for (m : next(n)) { if (isFound(m)) return m; if (find(m)) return it; } return NULL; }
+// without its stack frame per node, which overflowed the stack on deep graphs; the marked nodes are in a set, where
+// they were in a list searched at each visit (quadratic).
+template <typename Next, typename IsFound>
+Node*
+findNearest(Node* node,
+            Next next,
+            IsFound isFound)
 {
-    const std::vector<NodeWPtr> &inputs = node->getGuiInputs();
+    struct Frame
+    {
+        std::vector<NodePtr> next;
+        std::size_t i; // the next node of next to look at
+    };
+    std::set<const Node*> marked;
+    std::vector<Frame> stack;
 
-    if ( std::find(markedNodes.begin(), markedNodes.end(), node) != markedNodes.end() ) {
-        return 0;
-    }
-    markedNodes.push_back(node);
-    for (std::vector<NodeWPtr>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
-        NodePtr input = it->lock();
-
-        if (!input) {
+    marked.insert(node);
+    stack.push_back( Frame{next(node), 0} );
+    while ( !stack.empty() ) {
+        Frame& frame = stack.back();
+        if ( frame.i >= frame.next.size() ) {
+            stack.pop_back();
             continue;
         }
-
-        std::string pluginID = input->getPluginID();
-#ifndef NATRON_ENABLE_IO_META_NODES
-        if ( ReadNode::isBundledReader( pluginID, input->getApp()->wasProjectCreatedWithLowerCaseIDs() ) ) {
-#else
-        if (pluginID == PLUGINID_NATRON_READ) {
-#endif
-
-            return input.get();
-        } else {
-            Node* ret = getNearestReaderFromInputs_recursive(input.get(), markedNodes);
-            if (ret) {
-                return ret;
-            }
+        const NodePtr n = frame.next[frame.i++]; // a copy: the push below may move the frame
+        if ( isFound(n) ) {
+            return n.get();
+        }
+        if ( marked.insert( n.get() ).second ) {
+            stack.push_back( Frame{next( n.get() ), 0} );
         }
     }
 
     return NULL;
 }
 
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+// The DSNodes of the nodes upstream of node, each once, in the order of the rows that the former recursion gave
+// (HierarchyView::onNodeAdded() moves the row of each node of the list to the end, in turn). That recursion listed the
+// nodes in the pre-order of a depth-first walk, a node once per path to it (exponential on a chain of diamonds), so
+// that the row of a node was where its last path put it. The last visits of that pre-order, in order, are the reverse
+// of the post-order of the walk that takes the inputs in the reverse order, each node once: computed here without a
+// recursion and with each node visited once.
 void
-DopeSheetPrivate::getInputsConnected_recursive(Node *node,
-                                               std::vector<DSNodePtr> *result) const
+DopeSheetPrivate::getInputsConnected(Node *node,
+                                     std::vector<DSNodePtr> *result) const
 {
-    const std::vector<NodeWPtr> &inputs = node->getGuiInputs();
+    struct Frame
+    {
+        NodePtr node;
+        std::vector<NodePtr> inputs; // last first
+        std::size_t next;
+    };
+    const auto enter = [](const NodePtr& n) {
+        std::vector<NodePtr> inputs = lockedNodes( n->getGuiInputs() );
+        std::reverse( inputs.begin(), inputs.end() );
 
-    for (std::vector<NodeWPtr>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
-        NodePtr input = it->lock();
-
-        if (!input) {
+        return Frame{n, std::move(inputs), 0};
+    };
+    std::set<const Node*> visited;
+    std::vector<NodePtr> postOrder;
+    std::vector<NodePtr> roots = lockedNodes( node->getGuiInputs() );
+    std::reverse( roots.begin(), roots.end() );
+    for (const NodePtr& root : roots) {
+        if ( !visited.insert( root.get() ).second ) {
             continue;
         }
-
-        DSNodePtr dsNode = q_ptr->findDSNode( input.get() );
-
+        std::vector<Frame> stack;
+        stack.push_back( enter(root) );
+        while ( !stack.empty() ) {
+            Frame& frame = stack.back();
+            if ( frame.next < frame.inputs.size() ) {
+                const NodePtr input = frame.inputs[frame.next++]; // a copy: the push below may move the frame
+                if ( visited.insert( input.get() ).second ) {
+                    stack.push_back( enter(input) );
+                }
+                continue;
+            }
+            postOrder.push_back( std::move(frame.node) );
+            stack.pop_back();
+        }
+    }
+    for (std::vector<NodePtr>::const_reverse_iterator it = postOrder.rbegin(); it != postOrder.rend(); ++it) {
+        DSNodePtr dsNode = q_ptr->findDSNode( it->get() );
         if (dsNode) {
             result->push_back(dsNode);
         }
-
-        getInputsConnected_recursive(input.get(), result);
     }
 }
 
@@ -537,7 +562,7 @@ std::vector<DSNodePtr> DopeSheet::getImportantNodes(DSNode *dsNode) const
             }
         }
     } else if ( dsNode->isTimeNode() ) {
-        _imp->getInputsConnected_recursive(dsNode->getInternalNode().get(), &ret);
+        _imp->getInputsConnected(dsNode->getInternalNode().get(), &ret);
     }
 
 
@@ -551,20 +576,34 @@ std::vector<DSNodePtr> DopeSheet::getImportantNodes(DSNode *dsNode) const
  */
 DSNodePtr DopeSheet::getNearestTimeNodeFromOutputs(DSNode *dsNode) const
 {
-    std::list<Node*> markedNodes;
-    Node *timeNode = _imp->getNearestTimeFromOutputs_recursive(dsNode->getInternalNode().get(), markedNodes);
+    const auto outputs = [](Node* node) {
+        return lockedNodes( node->getGuiOutputs() );
+    };
+    const auto isTimeNode = [](const NodePtr& node) {
+        const std::string pluginID = node->getPluginID();
 
-    return findDSNode(timeNode);
+        return (pluginID == PLUGINID_OFX_RETIME) || (pluginID == PLUGINID_OFX_TIMEOFFSET) || (pluginID == PLUGINID_OFX_FRAMERANGE);
+    };
+
+    return findDSNode( findNearest(dsNode->getInternalNode().get(), outputs, isTimeNode) );
 }
 
 Node *
 DopeSheet::getNearestReader(DSNode *timeNode) const
 {
     assert( timeNode->isTimeNode() );
-    std::list<Node*> markedNodes;
-    Node *nearestReader = _imp->getNearestReaderFromInputs_recursive(timeNode->getInternalNode().get(), markedNodes);
+    const auto inputs = [](Node* node) {
+        return lockedNodes( node->getGuiInputs() );
+    };
+    const auto isReader = [](const NodePtr& node) {
+#ifndef NATRON_ENABLE_IO_META_NODES
+        return ReadNode::isBundledReader( node->getPluginID(), node->getApp()->wasProjectCreatedWithLowerCaseIDs() );
+#else
+        return node->getPluginID() == PLUGINID_NATRON_READ;
+#endif
+    };
 
-    return nearestReader;
+    return findNearest(timeNode->getInternalNode().get(), inputs, isReader);
 }
 
 DopeSheetSelectionModel *
@@ -930,15 +969,12 @@ DopeSheet::pasteKeys(bool relative)
 }
 
 void
-DopeSheet::pasteKeys(const std::vector<DopeSheetKey>& keys, bool relative, bool setValuesFromDestination)
+DopeSheet::pasteKeys(const std::vector<DopeSheetKey>& keys,
+                     const std::list<DSKnobPtr>& dstKnobs,
+                     bool relative,
+                     bool setValuesFromDestination)
 {
-    if ( !keys.empty() ) {
-        std::list<DSKnobPtr> dstKnobs;
-        _imp->editor->getHierarchyView()->getSelectedDSKnobs(&dstKnobs);
-        if (dstKnobs.empty()) {
-            Dialogs::warningDialog(tr("Paste").toStdString(), tr("You must select at least one parameter dimension on the left to perform this action").toStdString());
-            return;
-        }
+    if ( !keys.empty() && !dstKnobs.empty() ) {
         if (!setValuesFromDestination) {
             warnAboutStringKeysMismatch(keys, dstKnobs);
         }

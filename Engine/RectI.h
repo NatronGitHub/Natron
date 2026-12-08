@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -506,7 +506,11 @@ public:
     }
 };
 
+#if !defined(Q_MOC_RUN) && !defined(SBK_RUN)
+// clang-format off
 GCC_DIAG_ON(strict-overflow)
+// clang-format on
+#endif
 
 
 /// equality of boxes

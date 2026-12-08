@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -57,7 +57,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/Settings.h"
@@ -88,6 +88,32 @@ inline void
 skipPart(const std::string& reason)
 {
     std::cerr << "[  PARTIAL  ] " << currentTestName() << ": part not run: " << reason << std::endl;
+}
+
+// The budget of the tests that check that an operation stays linear in the size of the graph (#2215), in one place:
+// the cost of the operation is measured on a graph of some size, and on one kGrowthSizeRatio times larger. The cost
+// may grow twice as fast as the size: kGrowthSizeRatio times if linear, kGrowthSizeRatio^2 times if quadratic. Most
+// of these tests count (render args set up, RoD requests, names read...): a count, unlike a time, can't make the test
+// fail on a loaded machine. The one that times (OperationCost.ReadingAParameterIsLinear) compares times in
+// microseconds, which a loaded machine can still change: it runs only in TestsPerf, alone.
+constexpr int kGrowthSizeRatio = 10;
+
+inline testing::AssertionResult
+growsLinearly(unsigned long long smallCount,
+              unsigned long long largeCount)
+{
+    const unsigned long long budget = 2ULL * kGrowthSizeRatio * smallCount;
+
+    if (smallCount == 0) {
+        return testing::AssertionFailure() << "nothing was counted on the small graph";
+    }
+    if (largeCount > budget) {
+        return testing::AssertionFailure() << "the count went from " << smallCount << " to " << largeCount
+                                           << " for a graph " << kGrowthSizeRatio << " times larger (budget: " << budget
+                                           << ")";
+    }
+
+    return testing::AssertionSuccess();
 }
 
 // true if the host loaded a plug-in with that ID (any version)
@@ -157,7 +183,7 @@ public:
     NodeScope(const NodeScope&) = delete;
     NodeScope& operator=(const NodeScope&) = delete;
 
-    // a destructor must not throw (C.36): a failure is reported as a test failure
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~NodeScope()
     {
         for (std::vector<NATRON_NAMESPACE::NodePtr>::reverse_iterator it = _nodes.rbegin(); it != _nodes.rend(); ++it) {
@@ -165,6 +191,8 @@ public:
                 (*it)->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
             } catch (const std::exception& e) {
                 ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": " << e.what();
+            } catch (...) {
+                ADD_FAILURE() << "destroying node " << (*it)->getScriptName_mt_safe() << ": unknown exception";
             }
         }
     }
@@ -198,12 +226,15 @@ struct ProjectResetScope
     ProjectResetScope(const ProjectResetScope&) = delete;
     ProjectResetScope& operator=(const ProjectResetScope&) = delete;
 
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~ProjectResetScope()
     {
         try {
             NATRON_NAMESPACE::appPTR->getTopLevelInstance()->getProject()->resetProject();
         } catch (const std::exception& e) {
             ADD_FAILURE() << "resetting the project: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "resetting the project: unknown exception";
         }
     }
 };
@@ -227,13 +258,15 @@ public:
     SmallProjectScope(const SmallProjectScope&) = delete;
     SmallProjectScope& operator=(const SmallProjectScope&) = delete;
 
-    // a destructor must not throw (C.36): a failure is reported as a test failure
+    // a destructor must not throw (C.36, C.37): a failure, whatever its type, is reported as a test failure
     ~SmallProjectScope()
     {
         try {
             project->reset(false, true);
         } catch (const std::exception& e) {
             ADD_FAILURE() << "resetting the project: " << e.what();
+        } catch (...) {
+            ADD_FAILURE() << "resetting the project: unknown exception";
         }
     }
 
@@ -263,18 +296,13 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
-// false, and the test is skipped, if OpenGL rendering can't be enabled. OpenGL may load without any renderer
-// that can render: e.g. on the Linux CI (Xvfb, Mesa llvmpipe), OSGLContext_x11::getGPUInfos() skips the
-// renderers that are not accelerated, so the "OpenGL Rendering" preference is hidden and
+// false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
+// software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
+// (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and
 // Settings::isOpenGLRenderingEnabled() is always false.
 [[nodiscard]] inline bool
 requireOpenGLRendering()
 {
-    if ( !NATRON_NAMESPACE::appPTR->isOpenGLLoaded() ) {
-        skip("OpenGL could not be loaded");
-
-        return false;
-    }
     if ( !NATRON_NAMESPACE::appPTR->hasOpenGLForRequirements(NATRON_NAMESPACE::eOpenGLRequirementsTypeRendering) ||
          NATRON_NAMESPACE::appPTR->getOpenGLRenderers().empty() ) {
         skip("no OpenGL renderer can be used for OpenGL rendering");
@@ -351,6 +379,43 @@ private:
     NATRON_NAMESPACE::KnobChoice* _knob;
     int _savedValue;
     std::map<QString, QByteArray> _ofxCacheFiles;
+};
+
+// Sets the preference "System RAM to keep free (% of total RAM)" for the lifetime of the object. Before it creates an
+// image, the cache evicts the images not in use while the free RAM is below that part of the total RAM
+// (AppManager::checkCacheFreeMemoryIsGoodEnough()). A test that depends on what the cache keeps sets it, so that it
+// does not depend on how much RAM the machine has free: at 0 %, nothing is evicted for that reason; at 90 %, the cache
+// evicts before each new image, unless the machine has more than 90 % of its RAM free.
+class ScopedRAMToKeepFree
+{
+public:
+    explicit ScopedRAMToKeepFree(int percent)
+        : _knob( std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobInt>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("unreachableRAMPercent") ) )
+        , _old( _knob ? _knob->getValue() : 0 )
+    {
+        if (_knob) {
+            _knob->setValue(percent);
+        }
+    }
+
+    ScopedRAMToKeepFree(const ScopedRAMToKeepFree&) = delete;
+    ScopedRAMToKeepFree& operator=(const ScopedRAMToKeepFree&) = delete;
+
+    ~ScopedRAMToKeepFree()
+    {
+        if (_knob) {
+            _knob->setValue(_old);
+        }
+    }
+
+    bool isValid() const
+    {
+        return bool(_knob);
+    }
+
+private:
+    const NATRON_NAMESPACE::KnobIntPtr _knob;
+    const int _old;
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.

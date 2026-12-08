@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -71,6 +71,12 @@ public:
 
 
     RotoStrokeType getBrushType() const;
+
+    // The values of a new stroke (made in the viewer or by Python, not loaded, pasted or duplicated) that differ from
+    // the defaults of its parameters: a Clone or Reveal stroke extends the edges of its source (#2417), with Black
+    // Outside off, when its Transform plug-in has Extend Edges, and its clone transform is centred on the format of
+    // the RotoPaint node (#2492). Call after createNodes().
+    void setNewStrokeDefaults();
 
     bool isEmpty() const;
 

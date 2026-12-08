@@ -11,7 +11,7 @@
 #   SDK steps: disk nobrew clt macports macports_conf overlay sync pins osmesa compiler tools libs python_qt
 #              dmgtools rebuild_target fixups
 #   env:       REDO="step..." re-runs steps already marked done; PROXY=socks5h://... for internet access
-#              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15-intel runner),
+#              BUNDLE_ONLY_REBUILD=1: on a macOS newer than the target (GitHub's macos-15 runners),
 #              install from MacPorts' binary archives, and rebuild from source only the ports whose
 #              files go into the DMG (bundled_ports), not the build tools
 #   others:    sync (re-publish the overlay), update (refresh an existing SDK), cleanup (shrink the image), build (build Natron)
@@ -21,7 +21,7 @@ set -euo pipefail
 # This script changes the machine it runs on: it removes Homebrew and the Command Line Tools,
 # sets the system proxy, rewrites ~/.zprofile and the git configuration. Refuse to run anywhere
 # but in a tart VM driven by natron-sdk.sh/natron-build.sh (vm_start writes /tmp/natron-tart-id),
-# or on a throw-away GitHub-hosted runner (.github/workflows/macos_x86_64_sdk.yml).
+# or on a throw-away GitHub-hosted runner (.github/workflows/macos_sdk.yml).
 if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
     :
 elif [ "$(sysctl -n kern.hv_vmm_present 2> /dev/null)" != 1 ] ||
@@ -54,6 +54,11 @@ if   [ "$os_major" -ge 25 ]; then clang_version=22
 elif [ "$os_major" -ge 24 ]; then clang_version=18
 elif [ "$os_major" -gt 10 ]; then clang_version=17
 else                              clang_version=11; fi
+
+# Downloads retry transient network errors (a DNS failure, a reset connection, an HTTP 5xx).
+# --retry-all-errors needs curl 7.71 (macOS 12 and later); output goes to files (-o), which curl
+# truncates before a retry, never to a pipe, where a retry would append a second copy.
+CURL_RETRY=(--retry 5 --retry-delay 10 --retry-all-errors)
 
 # Internet access through the SOCKS proxy provided by the host's SSH connection, if any
 # (curl, git, MacPorts and osmesa-install all honor ALL_PROXY; sudo needs it passed explicitly).
@@ -292,7 +297,7 @@ step_macports() {
     if [ -x /opt/local/bin/port ] && [ "$(port version | awk '{print $2}')" = "$MACPORTS_VERSION" ]; then
         port version; return
     fi
-    local mac_major name pkg dl
+    local mac_major name pkg dl sum
     mac_major=$(sw_vers -productVersion | cut -d. -f1)
     case "$mac_major" in
         13) name=Ventura ;; 14) name=Sonoma ;; 15) name=Sequoia ;; 26) name=Tahoe ;; 27) name=GoldenGate ;;
@@ -300,10 +305,12 @@ step_macports() {
     esac
     pkg=MacPorts-${MACPORTS_VERSION}-${mac_major}-${name}.pkg
     dl=$(mktemp -d /tmp/macports-dl.XXXX)
-    curl -fsSL -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
-    curl -fsSL -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
-    grep -q "SHA256($pkg)= $(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)" "$dl/chk.txt" ||
-        grep -q "MD5($pkg)= $(md5 -q "$dl/$pkg")" "$dl/chk.txt" || { echo "checksum mismatch for $pkg"; exit 1; }
+    curl -fsSL "${CURL_RETRY[@]}" -o "$dl/$pkg" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/$pkg"
+    curl -fsSL "${CURL_RETRY[@]}" -o "$dl/chk.txt" "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}.chk.txt"
+    # (chk.txt has whole "SHA2-256(<file>)= <sum>" lines; an empty sum would match a line's prefix)
+    sum=$(shasum -a 256 "$dl/$pkg" | cut -d' ' -f1)
+    [ -n "$sum" ] && grep -qxF "SHA2-256($pkg)= $sum" "$dl/chk.txt" ||
+        { echo "checksum mismatch for $pkg"; exit 1; }
     # Developer ID signature of the MacPorts release manager (notarization can't be checked
     # online from a guest without direct internet access)
     pkgutil --check-signature "$dl/$pkg" > "$dl/sig.txt" || true
@@ -399,16 +406,28 @@ step_overlay() {
 # and Windows (tools/MINGW-packages/mingw-w64-osmesa); see INSTALL_MACOS.md, install section 4.
 osmesa_version=25.0.7
 osmesa_llvm_version=19.1.7
+# The osmesa-install commit that built them is in OSMESA_STAMP (#2050): a new pin with the same
+# Mesa and LLVM versions (a new patch) rebuilds them too. The commit is the one of the
+# osmesa-install checkout (in CI, NATRON_OSMESA_INSTALL_COMMIT of tools/jenkins/macos-release.sh),
+# or, for the copy that tart-common.sh syncs into a VM (no .git), its .osmesa-install-commit; with
+# neither, it is not checked.
+OSMESA_STAMP=/opt/osmesa/osmesa-install-commit
+osmesa_commit() {
+    git -C "$OSMESA_SRC" rev-parse HEAD 2> /dev/null || cat "$OSMESA_SRC/.osmesa-install-commit" 2> /dev/null || true
+}
 osmesa_ok() {
+    local commit
+    commit=$(osmesa_commit)
     [ -f /opt/osmesa/lib/libMangledOSMesa32.a ] && [ -x /opt/llvm/bin/llvm-config ] &&
         grep -qx "Version: $osmesa_version" /opt/osmesa/lib/pkgconfig/osmesa.pc &&
         [ "$(/opt/llvm/bin/llvm-config --version)" = "$osmesa_llvm_version" ] &&
+        { [ -z "$commit" ] || [ "$(cat "$OSMESA_STAMP" 2> /dev/null)" = "$commit" ]; } &&
         "$CHECK_MINOS" -N -t "$macos_target" /opt/osmesa/lib /opt/llvm/lib/libLLVMSupport.a > /dev/null
 }
 step_osmesa() {
     if osmesa_ok; then return; fi
     if [ -d /opt/osmesa/lib ] || [ -d /opt/llvm/lib ]; then
-        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, or built for a macOS newer than $macos_target: rebuilding them"
+        echo "OSMesa/LLVM missing, not Mesa $osmesa_version / LLVM $osmesa_llvm_version, not built by osmesa-install $(osmesa_commit), or built for a macOS newer than $macos_target: rebuilding them"
         sudo rm -rf /opt/osmesa /opt/llvm
     fi
     sudo mkdir -p /opt/osmesa /opt/llvm
@@ -417,11 +436,13 @@ step_osmesa() {
     mkdir -p "$OSMESA_SRC/build"
     (cd "$OSMESA_SRC/build" && env OSMESA_VERSION="$osmesa_version" LLVM_VERSION="$osmesa_llvm_version" LLVM_BUILD=1 \
         PYTHON="/opt/local/bin/python$pyver" MKJOBS="$JOBS" MACOSX_DEPLOYMENT_TARGET="$macos_target" ../osmesa-install.sh)
+    osmesa_commit > "$OSMESA_STAMP"
     osmesa_ok
 }
 
-# Natron and the plug-ins are built with Apple clang and MacPorts' libomp (compiler-common.sh);
-# the MacPorts clang is for the qmake fallback (-fopenmp).
+# Natron and the plug-ins are built with Apple clang, the plug-ins with MacPorts' libomp
+# (compiler-common.sh); the MacPorts clang is the fallback when Apple clang can't build
+# with libomp, or with NATRON_MACOS_CLANG=macports.
 step_compiler() {
     $PORT install libomp
     sudo port setrequested libomp
@@ -462,7 +483,7 @@ step_libs() {
     $PORT install cairo -x11
     $PORT install x264 x265
     $PORT install libvpx +highbitdepth
-    $PORT install libraw +gpl2
+    $PORT install libraw +gpl2 +gpl3
     $PORT uninstall ilmbase opencv4 field3d || true
     $PORT install -f openexr
     $PORT install minizip-ng pystring
@@ -475,7 +496,6 @@ step_libs() {
     $PORT install librsvg -quartz
     $PORT install poppler librevenge libcdr-0.1 sox libzip
     sudo sed -i '' -e 's/Zstd::Zstd/zstd/' /opt/local/lib/pkgconfig/libzip.pc
-    $PORT install ImageMagick +natron -x11
     $PORT install ImageMagick7 +natron -x11 -openexr
     $PORT install ffmpeg +gpl2 +highbitdepth +natronmini
     # COMMERCIAL builds (NATRON_LICENSE=COMMERCIAL): LGPL FFmpeg, LibRaw and libheif in libexec
@@ -486,14 +506,14 @@ step_libs() {
 # pip can't use a SOCKS proxy (vendored urllib3 bug), so fetch the wheel with curl,
 # check it against the expected sha256, and install it offline.
 pip_install_wheel() { # project version sha256
-    local json url file sha d
+    local url file sha d
     d=$(mktemp -d /tmp/wheel.XXXX)
-    json=$(curl -fsSL "https://pypi.org/pypi/$1/$2/json")
-    read -r url sha < <(printf '%s' "$json" | python$pyver -c 'import json,sys
+    curl -fsSL "${CURL_RETRY[@]}" -o "$d/release.json" "https://pypi.org/pypi/$1/$2/json"
+    read -r url sha < <(python$pyver -c 'import json,sys
 u=[u for u in json.load(sys.stdin)["urls"] if u["packagetype"]=="bdist_wheel"][0]
-print(u["url"], u["digests"]["sha256"])')
+print(u["url"], u["digests"]["sha256"])' < "$d/release.json")
     file=$d/$(basename "$url")
-    curl -fsSL -o "$file" "$url"
+    curl -fsSL "${CURL_RETRY[@]}" -o "$file" "$url"
     [ "$sha" = "$3" ] || { echo "PyPI lists sha256 $sha for $1 $2, expected $3"; return 1; }
     [ "$(shasum -a 256 "$file" | cut -d" " -f1)" = "$3" ] || { echo "sha256 mismatch for $file"; return 1; }
     sudo pip-$pyver install --no-index --no-deps "$file"
@@ -542,7 +562,7 @@ step_dmgtools() {
     [ -e /opt/local/bin/dmgbuild ] || sudo ln -s dmgbuild-$pyver /opt/local/bin/dmgbuild
     command -v dmgbuild || { echo "dmgbuild not in PATH"; ls /opt/local/bin | grep -i dmgbuild || true; exit 1; }
     dmgbuild --help > /dev/null
-    command -v oiiotool && command -v identify
+    command -v oiiotool && command -v sips
 }
 
 
@@ -633,7 +653,7 @@ step_python_migrate() {
 bundle_roots() {
     echo dbus glib2 libjpeg-turbo libpng tiff expat libmng boost cairo x264 x265 libvpx libraw \
         openexr minizip-ng pystring opencolorio opencolorio1 seexpr211 librsvg poppler librevenge \
-        libcdr-0.1 sox libzip ImageMagick ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
+        libcdr-0.1 sox libzip ImageMagick7 ffmpeg openimageio python$pyv py$pyv-pyside2 libomp
     port -q installed active | awk '$1 ~ /^qt5-/ {print $1}'
 }
 macho_files() { # NUL-separated paths on stdin: print the Mach-O files
@@ -807,6 +827,16 @@ step_update() {
     overlay_check "; reintegrate it on the host first"
     # pinned ports first, so that their dependents are upgraded against the right versions
     step_pins
+    # ImageMagick 6: no longer used (the DMG reads the background size with sips), for the images
+    # created before step_libs dropped it; kept if another installed port still depends on it.
+    # Before the outdated ports, so that it isn't upgraded first; every installed version, since
+    # with several installed "port uninstall ImageMagick" refuses to choose.
+    if port -q installed ImageMagick 2>/dev/null | grep -q . && [ -z "$(port -q dependents ImageMagick 2>/dev/null)" ]; then
+        echo "===== uninstalling ImageMagick (6)"
+        for v in $(port -q installed ImageMagick | awk '{print $2}'); do
+            $PORT uninstall ImageMagick "$v"
+        done
+    fi
     local outdated
     outdated=$(port -q echo outdated | awk '{print $1}')
     for p in $outdated; do
@@ -828,6 +858,20 @@ step_update() {
         rm -f "$LOGDIR/ffmpeg-novmaf.pending"
         # libvmaf is no longer needed by anything
         $PORT -N uninstall libvmaf 2>/dev/null || true
+    fi
+    # LibRaw's GPL3 demosaic pack (AMaZE): step_libs installs "libraw +gpl2 +gpl3", but step_pins
+    # and "upgrade" keep the installed variants, so reinstall a libraw without +gpl3 (installing
+    # the other variant of the same version activates it in place of the old one). The marker
+    # makes an interrupted reinstall resumable.
+    if [ -f "$LOGDIR/libraw-gpl3.pending" ] || ! port -q installed libraw 2>/dev/null | grep '(active)' | grep -q '+gpl3'; then
+        echo "===== reinstalling libraw +gpl2 +gpl3"
+        touch "$LOGDIR/libraw-gpl3.pending"
+        $PORT install libraw +gpl2 +gpl3
+        if ! port -q installed libraw | grep '(active)' | grep -q '+gpl2+gpl3'; then
+            echo "Error: libraw +gpl2 +gpl3 is not active after its reinstall"
+            exit 1
+        fi
+        rm -f "$LOGDIR/libraw-gpl3.pending"
     fi
     # COMMERCIAL builds: LGPL FFmpeg, LibRaw and libheif (images made before these subports)
     for p in ffmpeg-lgpl libraw-lgpl libheif-lgpl; do

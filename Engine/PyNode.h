@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -180,7 +180,8 @@ public:
     Double2DParam* createDouble2DParam(const QString& name, const QString& label);
     Double3DParam* createDouble3DParam(const QString& name, const QString& label);
     BooleanParam* createBooleanParam(const QString& name, const QString& label);
-    ChoiceParam* createChoiceParam(const QString& name, const QString& label);
+    // dimension: 1, or 2 for the menus of an OpenFX view pair
+    ChoiceParam* createChoiceParam(const QString& name, const QString& label, int dimension = 1);
     ColorParam* createColorParam(const QString& name, const QString& label, bool useAlpha);
     StringParam* createStringParam(const QString& name, const QString& label);
     FileParam* createFileParam(const QString& name, const QString& label);
@@ -249,10 +250,34 @@ public:
     bool isOutputNode();
 
     /**
-     * @brief Removes the node from the project. It will no longer be possible to use it.
+     * @brief Removes the node from the project. It will no longer be possible to use it. Main thread only: raises
+     * RuntimeError on another thread (e.g. in a render callback), where destroyLater() must be used.
      * @param autoReconnect If set to true, outputs connected to this node will try to connect to the input of this node automatically.
      **/
     void destroy(bool autoReconnect = true);
+
+    /**
+     * @brief As destroy(), from any thread: on another thread than the main thread, or in a render callback of the
+     * node, no render of the node starts any more, and the main thread destroys the node once it runs its events and
+     * the render callbacks of the node have returned. Otherwise, it is destroy(). Only the renders of the node
+     * itself are refused: a render that is already running keeps the node until it ends, and other renders go
+     * through it until it is deleted.
+     * A second call, or destroy() while the deletion is pending, does nothing.
+     **/
+    void destroyLater(bool autoReconnect = true);
+
+    /**
+     * @brief connectInput(), disconnectInput(), setScriptName() and setLabel(), from any thread. They raise
+     * RuntimeError at once if this node or the input was destroyed. On the main thread, outside a render callback,
+     * when no queued edit waits, they make the edit at once (and raise its errors). Otherwise they queue it, as
+     * destroyLater() does: the main thread makes it once it runs its events and the render callback that called
+     * this has returned, in the order of the calls, and prints its errors (a failed connection or renaming, a node
+     * deleted meanwhile). The edit of a node freed meanwhile, or of a project that closes, is dropped.
+     **/
+    void connectInputLater(int inputNumber, const Effect* input);
+    void disconnectInputLater(int inputNumber);
+    void setScriptNameLater(const QString& scriptName);
+    void setLabelLater(const QString& label);
 
     /**
      * @brief Returns the maximum number of inputs that can be connected to the node.
@@ -295,6 +320,18 @@ public:
      * or the App for a node at the top level of the project. The caller is responsible for freeing it.
      **/
     Group* getContainerGroup() const;
+
+    /**
+     * @brief Makes this node a clone of original, as Clone Nodes in the Node Graph (None: Declone). See
+     * Effect.rst (Effect.setCloneOf()) for the conditions.
+     * @returns False if this node can't be a clone of original, True otherwise.
+     **/
+    bool setCloneOf(const Effect* original);
+
+    /**
+     * @brief Returns the node of which this node is a clone, or None. The caller is responsible for freeing it.
+     **/
+    Effect* getCloneOf() const;
 
     /**
      * @brief Returns the name of the Effect as used internally
@@ -428,6 +465,15 @@ public:
     Natron::ImagePremultiplicationEnum getPremult() const;
 
     void setPagesOrder(const QStringList& pages);
+
+    // A Group converted from a PyPlug ("Convert to Group"): the PyPlug it was, which Export as PyPlug proposes. The
+    // grouping is like "Other/My Tools". Python projects call it, as .ntp projects save them.
+    void setConvertedPyPlugInfo(const QString& pluginID,
+                                int version,
+                                const QString& label = QString(),
+                                const QString& grouping = QString(),
+                                const QString& description = QString(),
+                                const QString& iconFilePath = QString());
 
 private:
 

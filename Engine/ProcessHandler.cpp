@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -49,6 +49,26 @@
 
 NATRON_NAMESPACE_ENTER
 
+QStringList
+ProcessHandler::processArguments(const std::string& writerScriptName,
+                                 const QString& ipcPipe,
+                                 const QString& projectPath)
+{
+    QStringList args;
+
+    args << QString::fromUtf8("-b") << QString::fromUtf8("-w") << QString::fromUtf8( writerScriptName.c_str() );
+    args << QString::fromUtf8("--IPCpipe") << ipcPipe;
+    // the render uses the disk caches of this process, wherever they come from (--cache-dir, NATRON_DISK_CACHE_PATH,
+    // the "Disk cache path" preference, which the render may read with another value, or the default folder) (#2276)
+    args << QString::fromUtf8("--cache-dir") << appPTR->getDiskCacheLocation();
+    // the project saved for this render has the nodes that this session loaded as placeholders (#2134): load them as
+    // placeholders too, so that the nodes that don't need them still render
+    args << QString::fromUtf8("--missing-plugins") << QString::fromUtf8("placeholder");
+    args << projectPath;
+
+    return args;
+}
+
 ProcessHandler::ProcessHandler(const QString & projectPath,
                                OutputEffectInstance* writer)
     : _process(new QProcess)
@@ -96,9 +116,7 @@ ProcessHandler::ProcessHandler(const QString & projectPath,
     _ipcServer->listen(tmpFileName);
 
 
-    _processArgs << QString::fromUtf8("-b") << QString::fromUtf8("-w") << QString::fromUtf8( _writerScriptName.c_str() );
-    _processArgs << QString::fromUtf8("--IPCpipe") <<  tmpFileName;
-    _processArgs << projectPath;
+    _processArgs = processArguments(_writerScriptName, tmpFileName, projectPath);
 
     ///connect the useful slots of the process
     QObject::connect( _process, SIGNAL(readyReadStandardOutput()), this, SLOT(onStandardOutputBytesWritten()) );
@@ -307,6 +325,7 @@ ProcessInputChannel::ProcessInputChannel(const QString & mainProcessServerName)
     , _pendingOutput()
     , _initialized(false)
     , _mustQuit(false)
+    , _abortReceived(false)
 {
     // The sockets are created, used and destroyed by run() only, on this thread (#1887): a QLocalSocket must only be
     // used from its own thread (writing the output pipe from the render threads made Qt warn, e.g. "QSocketNotifier:
@@ -370,20 +389,26 @@ ProcessInputChannel::sendPendingOutput()
 bool
 ProcessInputChannel::onInputChannelMessageReceived()
 {
-    QString str = QString::fromUtf8( _backgroundInputPipe->readLine() );
+    // every complete line: several messages may arrive at once
+    while ( _backgroundInputPipe->canReadLine() ) {
+        QString str = QString::fromUtf8( _backgroundInputPipe->readLine() );
 
-    while ( str.endsWith( QChar::fromLatin1('\n') ) ) {
-        str.chop(1);
-    }
-    if ( str.startsWith( QString::fromUtf8(kAbortRenderingStringShort) ) ) {
-        qDebug() << "Aborting render!";
-        appPTR->abortAnyProcessing();
+        while ( str.endsWith( QChar::fromLatin1('\n') ) ) {
+            str.chop(1);
+        }
+        if ( str.startsWith( QString::fromUtf8(kAbortRenderingStringShort) ) ) {
+            qDebug() << "Aborting render!";
+            appPTR->abortAnyProcessing();
+            _abortReceived = true;
 
-        return true;
-    } else {
-        std::cerr << "Error: Unable to interpret message: " << str.toStdString() << std::endl;
-        throw std::runtime_error("ProcessInputChannel::onInputChannelMessageReceived() received erroneous message");
+            return true;
+        }
+        // the main process only sends the abort message: an unknown one must not terminate the render (#2095)
+        std::cerr << "Warning: ignoring an unknown message on the input pipe of the background process: "
+                  << str.toStdString() << std::endl;
     }
+
+    return false;
 }
 
 void
@@ -411,7 +436,9 @@ ProcessInputChannel::run()
                 qDebug() << "Background process now closing the input channel...";
                 listening = false;
             } else if (_backgroundInputPipe->state() != QLocalSocket::ConnectedState) {
-                // the main process closed the pipe: waitForReadyRead() would return at once, wait for the output
+                // the main process closed the pipe: waitForReadyRead() would return at once, wait for the output.
+                // The lines it wrote before closing it are still read (e.g. an abort sent just before).
+                onInputChannelMessageReceived();
                 listening = false;
             }
         } else {

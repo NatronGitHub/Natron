@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -719,7 +719,8 @@ FileSystemModel::absoluteFilePath(const QString& directory,
 #ifdef Q_OS_UNIX
     path = AppManager::qt_tildeExpansion(path);
 #endif
-    // Same rule as Project::isRelative(), plus network shares
+    // Same rule as Project::isRelative() for paths, plus network shares. Unlike it, a URI (scheme://..., e.g. a built-in
+    // OpenColorIO config) is not recognized: the file dialog only shows files, and a URI is typed in the parameter itself.
     bool isAbsolute = startsWithDriveName(path) || path.startsWith( QLatin1Char('/') );
 #ifdef __NATRON_WIN32__
     isAbsolute = isAbsolute || path.startsWith( QLatin1Char('\\') ) || ( path.size() >= 2 && path.at(1) == QLatin1Char(':') );

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -45,6 +45,10 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QGuiApplication>
 #include <QScreen>
 #include <QFileOpenEvent>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QPointer>
+#include <QSurface>
 #include <QTimer>
 #include <QWindow>
 CLANG_DIAG_ON(deprecated)
@@ -325,6 +329,17 @@ public:
     }
 };
 
+namespace {
+// glad's loader for the viewer's OpenGL: Qt's, for the context current on this thread (a QOpenGLWidget's)
+void*
+qtOpenGLProcAddress(const char* name)
+{
+    QOpenGLContext* context = QOpenGLContext::currentContext();
+
+    return context ? reinterpret_cast<void*>( context->getProcAddress(name) ) : nullptr;
+}
+} // anon namespace
+
 void
 GuiApplicationManager::initializeQApp(int &argc,
                                       char** argv)
@@ -367,6 +382,40 @@ GuiApplicationManager::initializeQApp(int &argc,
     setCurrentLogicalDPI(dpiX, dpiY);
 
     app->setQuitOnLastWindowClosed(true);
+
+    // The OpenGL functions of the viewer and the other OpenGL widgets (glad's) are those of Qt's contexts, with Qt's
+    // loader; the renders use HostSupport's contexts and loader (#1984). Load them now, in a context of Qt's on an
+    // offscreen surface, to check the viewer's OpenGL requirements before the first window is created.
+    setOpenGLFunctionLoader(&qtOpenGLProcAddress);
+    // HostSupport's contexts leave none current: the main thread's Qt context is made current again after their use
+    // there (MainThreadOpenGLGuard)
+    setOpenGLContextSaver([]() -> std::function<void()> {
+        QOpenGLContext* context = QOpenGLContext::currentContext();
+        if (!context) {
+            return std::function<void()>();
+        }
+        QPointer<QOpenGLContext> weakContext(context);
+        QSurface* surface = context->surface();
+
+        // (a QSurface is not a QObject: Qt makes the context done current when its surface is destroyed while it
+        // is current, so a context whose surface() changed or is null is not made current on the old one)
+        return [weakContext, surface]() {
+            if ( weakContext && surface && (weakContext->surface() == surface) ) {
+                weakContext->makeCurrent(surface);
+            }
+        };
+    });
+    {
+        QOffscreenSurface surface;
+        surface.create();
+        QOpenGLContext context;
+        if ( context.create() && context.makeCurrent(&surface) ) {
+            initializeOpenGLFunctionsOnce();
+            context.doneCurrent();
+        } else {
+            setViewerOpenGLUnavailable( tr("Could not create an OpenGL context for the viewer.") );
+        }
+    }
 
     if ( isGuiTestNoFocus() ) {
 #ifdef Q_OS_DARWIN

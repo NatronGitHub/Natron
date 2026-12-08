@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -27,10 +27,12 @@
 #include "KnobImpl.h"
 
 #include <algorithm> // min, max
+#include <atomic>
 #include <cassert>
 #include <stdexcept>
 #include <sstream> // stringstream
 #include <cctype> // isspace
+#include <set>
 #include <cstring> // memcpy
 #include <iostream>
 
@@ -309,6 +311,10 @@ findMaster(const KnobIPtr & knob,
                 return otherKnobs[j];
             }
         }
+        // a placeholder (PlaceholderNode) doesn't have the parameters that the project file doesn't save
+        if ( KnobIPtr created = masterNode->getEffectInstance()->createKnobForLink(knob, masterKnobName) ) {
+            return created;
+        }
         qDebug() << "Link slave/master for" << knob->getName().c_str() << "cound not find knob" << masterNodeNameToFind.c_str()  << '/' << masterTrackName.c_str() << '/' << masterKnobName.c_str();
     }
 
@@ -480,9 +486,10 @@ struct KnobHelperPrivate
     std::string inViewerContextLabel;
     bool inViewerContextHasShortcut;
     KnobIWPtr parentKnob;
-    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled
+    mutable QMutex stateMutex; // protects IsSecret defaultIsSecret enabled stateSetByPlugin
     bool IsSecret, defaultIsSecret, inViewerContextSecret;
     std::vector<bool> enabled, defaultEnabled;
+    bool stateSetByPlugin; // see setStateSetByPlugin()
     bool CanUndo;
     bool canUndoSet; // setCanUndo() was called
     QMutex evaluateOnChangeMutex;
@@ -499,6 +506,12 @@ struct KnobHelperPrivate
     ///A slave link CANNOT be master at the same time (i.e: if _slaveLinks[i] != NULL  then _masterLinks[i] == NULL )
     mutable QReadWriteLock mastersMutex; //< protects _masters & ignoreMasterPersistence & listeners
     MastersMap masters; //from what knob is slaved each curve if any
+
+    // False as long as the parameter never had an expression that reads another parameter, nor a master: set (and never
+    // cleared) where a dependency is added (addListener()) and where a master is set (slaveToInternal()), under the mutex that
+    // protects each. getAllExpressionDependenciesRecursive() reads it first, without a lock: it is called for each
+    // parameter of each node upstream each time the render args of a tree are set.
+    std::atomic<bool> mayReadOtherParameters;
     bool ignoreMasterPersistence; //< when true masters will not be serialized
 
     //Used when this knob is an alias of another knob. The other knob is set in "slaveForAlias"
@@ -575,6 +588,7 @@ struct KnobHelperPrivate
         , inViewerContextSecret(false)
         , enabled(dimension_)
         , defaultEnabled(dimension_)
+        , stateSetByPlugin(false)
         , CanUndo(true)
         , canUndoSet(false)
         , evaluateOnChangeMutex()
@@ -587,6 +601,7 @@ struct KnobHelperPrivate
         , curves(dimension_)
         , mastersMutex()
         , masters(dimension_)
+        , mayReadOtherParameters(false)
         , ignoreMasterPersistence(false)
         , slaveForAlias()
         , listeners()
@@ -636,7 +651,7 @@ struct KnobHelperPrivate
 
     void parseListenersFromExpression(int dimension);
 
-    std::string declarePythonVariables(bool addTab, int dimension);
+    std::string declarePythonVariables(bool addTab, int dimension, const std::string& expression);
 
     bool shouldUseGuiCurve() const
     {
@@ -1604,6 +1619,13 @@ KnobHelper::removeAnimationWithReason(ViewSpec view,
     if (curve) {
         curve->clearKeyFrames();
     }
+    // the curve of the GUI (Curve Editor, Dope Sheet) too, as the other edits of the keyframes do
+    if (!useGuiCurve && hasGui) {
+        CurvePtr guiCurve = hasGui->getCurve(view, dimension);
+        if (guiCurve) {
+            guiCurve->clearKeyFrames();
+        }
+    }
 
     if ( _signalSlotHandler && (reason != eValueChangedReasonUserEdited) ) {
         _signalSlotHandler->s_animationRemoved(view, dimension);
@@ -2403,23 +2425,43 @@ parseTokenFrom(int fromDim,
         throw std::invalid_argument("Invalid expr");
     }
 
-    //Find the start of the symbol
+    // Find the start of the symbol: back to an operator, a space, a comma or an opening parenthesis, bracket or brace
+    // that are not inside the parentheses, brackets or braces of the symbol itself, e.g.
+    // getattr(thisGroup, "Blur" + str(n)).size, which stopped at the space and the "+" inside them, so that the script
+    // that registers the dependencies was invalid. A string literal is skipped whole: the characters inside it are
+    // not counted.
     int i = (int)*tokenStart - 2;
-    int nClosingParenthesisMet = 0;
+    int depth = 0; // the parentheses, brackets and braces closed, from the end of the symbol
     while (i >= 0) {
-        if (str[i] == ')') {
-            ++nClosingParenthesisMet;
-        }
-        if ( std::isspace(str[i]) ||
-             ( str[i] == '=') ||
-             ( str[i] == '\n') ||
-             ( str[i] == '\t') ||
-             ( str[i] == '+') ||
-             ( str[i] == '-') ||
-             ( str[i] == '*') ||
-             ( str[i] == '/') ||
-             ( str[i] == '%') ||
-             ( ( str[i] == '(') && !nClosingParenthesisMet ) ) {
+        const char c = str[i];
+        if ( (c == '"') || (c == '\'') ) {
+            // back to the opening quote: a quote that an odd number of backslashes precede is escaped ("a\\" ends
+            // with an escaped backslash, not an escaped quote). The same in a raw string (r"..."), as Python reads
+            // it: "even in a raw literal, quotes can be escaped with a backslash, but the backslash remains in the
+            // result" (The Python Language Reference, String and Bytes literals), so r"a\" is not a string.
+            const auto isEscaped = [&str](int pos) {
+                int backslashes = 0;
+                for (int k = pos - 1; (k >= 0) && (str[k] == '\\'); --k) {
+                    ++backslashes;
+                }
+
+                return (backslashes % 2) == 1;
+            };
+            --i;
+            while ( (i >= 0) && !( (str[i] == c) && !isEscaped(i) ) ) {
+                --i;
+            }
+            if (i < 0) {
+                break; // no opening quote: the symbol starts at the start
+            }
+        } else if ( (c == ')') || (c == ']') || (c == '}') ) {
+            ++depth;
+        } else if ( (c == '(') || (c == '[') || (c == '{') ) {
+            if (depth == 0) {
+                break;
+            }
+            --depth;
+        } else if ( (depth == 0) && ( std::isspace( (unsigned char)c ) || std::strchr("=+-*/%,<>!&|^~:;", c) ) ) {
             break;
         }
         --i;
@@ -2460,11 +2502,25 @@ extractAllOcurrences(const std::string& str,
     return true;
 }
 
+namespace {
+// the nodes declared in the scopes of the expressions (see KnobHelper::getExpressionScopeNodesCount())
+std::atomic<unsigned long long> gExpressionScopeNodes(0);
+}
+
+// static
+unsigned long long
+KnobHelper::getExpressionScopeNodesCount()
+{
+    return gExpressionScopeNodes.load(std::memory_order_relaxed);
+}
+
 std::string
 KnobHelperPrivate::declarePythonVariables(bool addTab,
-                                          int dim)
+                                          int dim,
+                                          const std::string& expression)
 {
-    if (!holder) {
+    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
+    if ( !holder || !holder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
@@ -2492,7 +2548,12 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
     //Define all nodes reachable through expressions in the scope
 
 
-    //Define all nodes in the same group reachable by their bare script-name
+    // Define the nodes of the same group that the expression names by their bare script-name: each word of the
+    // expression (an identifier, or a word in a string, as for eval("Blur1")) that is the name of a node, and its own
+    // node. Declaring every node of the group made each evaluation of an expression, and its compilation, linear in
+    // the number of nodes, so that loading a project with an expression on each node was quadratic (#2215). An
+    // expression that may name a node only at run time (eval(), exec(), compile(), locals(), vars(), dir(),
+    // globals()) still gets every node of the group, as before.
     std::string collectionScriptName;
     if (isParentGrp) {
         collectionScriptName = isParentGrp->getNode()->getFullyQualifiedName();
@@ -2500,7 +2561,47 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         collectionScriptName = appID;
     }
     if (collection) {
-        NodesList siblings = collection->getNodes();
+        // the characters of a word: ASCII letters and digits, '_', and the bytes of the non-ASCII characters (UTF-8),
+        // whatever the locale (a Python identifier may have non-ASCII letters)
+        const auto isWordChar = [](unsigned char c) {
+            return ( (c >= 'a') && (c <= 'z') ) || ( (c >= 'A') && (c <= 'Z') ) || ( (c >= '0') && (c <= '9') ) || (c == '_') || (c >= 0x80);
+        };
+        static const std::set<std::string> kRunTimeNames = {"eval", "exec", "compile", "locals", "vars", "dir", "globals"};
+        NodesList siblings;
+        std::set<std::string> words;
+        bool allNodes = false;
+        if (effect) {
+            // its own node too: thisNode is defined from it below
+            siblings.push_back( effect->getNode() );
+            words.insert( effect->getNode()->getScriptName_mt_safe() );
+        }
+        for (std::size_t i = 0; i < expression.size() && !allNodes;) {
+            const unsigned char c = expression[i];
+            if ( !isWordChar(c) ) {
+                ++i;
+                continue;
+            }
+            std::size_t j = i + 1;
+            while ( ( j < expression.size() ) && isWordChar( (unsigned char)expression[j] ) ) {
+                ++j;
+            }
+            const std::string word = expression.substr(i, j - i);
+            i = j;
+            if ( (c >= '0') && (c <= '9') ) {
+                continue; // a number
+            }
+            if ( kRunTimeNames.count(word) ) {
+                allNodes = true;
+            } else if ( words.insert(word).second ) {
+                NodePtr sibling = collection->getNodeByName(word);
+                if (sibling) {
+                    siblings.push_back(sibling);
+                }
+            }
+        }
+        if (allNodes) {
+            siblings = collection->getNodes();
+        }
         for (NodesList::iterator it = siblings.begin(); it != siblings.end(); ++it) {
             if ( (*it)->isActivated() && !(*it)->getParentMultiInstance() ) {
                 std::string scriptName = (*it)->getScriptName_mt_safe();
@@ -2508,6 +2609,7 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
                     throw std::runtime_error(scriptName + " is a Python keyword");
                 }
                 std::string fullName = appID + "." + (*it)->getFullyQualifiedName();
+                gExpressionScopeNodes.fetch_add(1, std::memory_order_relaxed);
                 ss << tabStr << "if hasattr(";
                 if (isParentGrp) {
                     ss << appID << ".";
@@ -2519,16 +2621,28 @@ KnobHelperPrivate::declarePythonVariables(bool addTab,
         }
     }
 
+    // the instance that evaluates the expression, which reaches any node of its project as thisApp.Group1.Blur1,
+    // whatever the name of the instance (app1, app2...)
+    ss << tabStr << "thisApp = " << appID << "\n";
     if (isParentGrp) {
         ss << tabStr << "thisGroup = " << appID << "." << collectionScriptName << "\n";
     } else {
         ss << tabStr << "thisGroup = " << appID << "\n";
     }
+    bool hasThisParam = false;
     if (effect) {
         NodePtr node = effect->getNode();
         assert(node);
         ss << tabStr << "thisNode = " << node->getScriptName_mt_safe() <<  "\n";
         ss << tabStr << "thisParam = thisNode." << name << "\n";
+        hasThisParam = true;
+    } else if ( dynamic_cast<Project*>(holder) ) {
+        // a parameter of the project settings: the same variables as the parameters of the nodes, but thisNode,
+        // e.g. for curve(frame, 0) in what Ctrl+Shift+drag writes (KnobI::getLinkExpression())
+        ss << tabStr << "thisParam = " << appID << ".getProjectParam(\"" << name << "\")\n";
+        hasThisParam = true;
+    }
+    if (hasThisParam) {
         ///Now define the variables in the scope
         ss << tabStr << "random = thisParam.random\n";
         ss << tabStr << "randomInt = thisParam.randomInt\n";
@@ -2605,7 +2719,7 @@ KnobHelperPrivate::parseListenersFromExpression(int dimension)
         return;
     }
 
-    std::string declarations = declarePythonVariables(false, dimension);
+    std::string declarations = declarePythonVariables(false, dimension, expressionCopy);
     std::stringstream ss;
     ss << "frame=0\n";
     ss << "view=0\n";
@@ -2674,11 +2788,12 @@ KnobHelper::validateExpression(const std::string& expression,
     }
 
     KnobHolder* holder = getHolder();
-    if (!holder) {
+    // an application-global holder (the preferences, Settings) has no application instance, nor Python variable
+    if ( !holder || !holder->getApp() ) {
         throw std::runtime_error("This parameter cannot have an expression");
     }
 
-    std::string appID = getHolder()->getApp()->getAppIDString();
+    std::string appID = holder->getApp()->getAppIDString();
     std::string exprFuncPrefix;
     EffectInstance* effect = dynamic_cast<EffectInstance*>(holder);
     if (effect) {
@@ -2704,7 +2819,7 @@ KnobHelper::validateExpression(const std::string& expression,
 
     std::stringstream ss;
     ss << "def "  << exprFuncName << "(frame, view):\n";
-    ss << _imp->declarePythonVariables(true, dimension);
+    ss << _imp->declarePythonVariables(true, dimension, expression);
 
 
     std::string script = ss.str();
@@ -2959,16 +3074,13 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     if (!holder) {
         return;
     }
-    EffectInstance* isEffect = dynamic_cast<EffectInstance*>(holder);
-    if (!isEffect) {
-        return;
-    }
-
-    isEffect->beginChanges();
+    // any holder: also a parameter of the project settings, whose expression may name a node (thisApp.Blur1)
     std::string hasExpr = getExpression(dimension);
     if ( hasExpr.empty() ) {
         return;
     }
+
+    holder->beginChanges();
     bool hasRetVar = isExpressionUsingRetVariable(dimension);
     try {
         //Change in expressions the script-name
@@ -2979,7 +3091,7 @@ KnobHelper::replaceNodeNameInExpression(int dimension,
     } catch (...) {
     }
 
-    isEffect->endChanges(true);
+    holder->endChanges(true);
 }
 
 bool
@@ -3349,6 +3461,22 @@ KnobHelper::getDefaultIsSecret() const
     QMutexLocker k(&_imp->stateMutex);
 
     return _imp->defaultIsSecret;
+}
+
+void
+KnobHelper::setStateSetByPlugin()
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    _imp->stateSetByPlugin = true;
+}
+
+bool
+KnobHelper::isStateSetByPlugin() const
+{
+    QMutexLocker k(&_imp->stateMutex);
+
+    return _imp->stateSetByPlugin;
 }
 
 void
@@ -3739,6 +3867,10 @@ KnobHelper::slaveToInternal(int dimension,
         //avoid recursion
         return false;
     }
+    if ( areOfDifferentApps( this, other.get() ) ) {
+        // a parameter only follows parameters of its own project
+        return false;
+    }
     {
         QWriteLocker l(&_imp->mastersMutex);
         if ( _imp->masters[dimension].second.lock() ) {
@@ -3747,6 +3879,10 @@ KnobHelper::slaveToInternal(int dimension,
         _imp->ignoreMasterPersistence = ignoreMasterPersistence;
         _imp->masters[dimension].second = other;
         _imp->masters[dimension].first = otherDimension;
+        _imp->mayReadOtherParameters.store(true);
+        if (_imp->holder) {
+            _imp->holder->onKnobMayReadOtherParameters();
+        }
     }
 
     KnobHelper* masterKnob = dynamic_cast<KnobHelper*>( other.get() );
@@ -3767,6 +3903,9 @@ KnobHelper::slaveToInternal(int dimension,
     }
 
     bool hasChanged = cloneAndCheckIfChanged(other.get(), dimension, otherDimension);
+    // a knob that doesn't animate keeps no copy of the master's keyframes under the link, which an Unlink without copy
+    // would give back (#2341): its own value becomes the first one's
+    dropKeyFramesIfNotAnimating();
 
     //Do not disable buttons when they are slaved
     KnobButton* isBtn = dynamic_cast<KnobButton*>(this);
@@ -4382,6 +4521,10 @@ KnobHelper::addListener(const bool isExpression,
         std::lock_guard<std::mutex> k(listenerIsHelper->_imp->expressionMutex);
         assert(listenerDimension >= 0 && listenerDimension < listenerIsHelper->_imp->dimension);
         listenerIsHelper->_imp->expressions[listenerDimension].dependencies.push_back( std::make_pair(thisShared, listenedToDimension) );
+        listenerIsHelper->_imp->mayReadOtherParameters.store(true);
+        if (listenerIsHelper->_imp->holder) {
+            listenerIsHelper->_imp->holder->onKnobMayReadOtherParameters();
+        }
     }
 }
 
@@ -4703,7 +4846,8 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         newKnob->setDisplayMinimumsAndMaximums( isDbl->getDisplayMinimums(), isDbl->getDisplayMaximums() );
         output = newKnob;
     } else if (isChoice) {
-        KnobChoicePtr newKnob = otherHolder->createChoiceKnob(newScriptName, newLabel, isUserKnob);
+        // a view pair has two dimensions (the alias needs the same dimensions, setKnobAsAliasOfThis())
+        KnobChoicePtr newKnob = otherHolder->createChoiceKnob(newScriptName, newLabel, isUserKnob, getDimension());
         if (!newKnob) {
             return KnobIPtr();
         }
@@ -4835,7 +4979,10 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
         }
         // get(frame), not get(): get() returns the value at the current time, so a link
         // to an animated parameter would not be animated (#1336)
-        if (output->getDimension() > 1) {
+        if ( (output->getDimension() > 1) && dynamic_cast<KnobChoice*>( output.get() ) ) {
+            // ChoiceParam.get() returns the value of the first dimension only (a view pair has two)
+            ss << ".getValueAtTime(frame, dimension)";
+        } else if (output->getDimension() > 1) {
             ss << ".get(frame)[dimension]";
         } else {
             ss << ".get(frame)";
@@ -4858,6 +5005,101 @@ KnobHelper::createDuplicateOnHolder(KnobHolder* otherHolder,
 
     return output;
 } // KnobHelper::createDuplicateOnNode
+
+// How an expression of a parameter of target names the node source, with the shortest name that its scope
+// resolves (see the scope of an expression in Documentation/source/devel/paramExpressions.rst): thisNode for
+// target itself, thisGroup for the group that contains target, the path from the group of target for a node
+// in that group or in a group inside it (Blur1, Group1.Blur1), else (or without a target node) its path from
+// the project of the instance that evaluates the expression (thisApp.Group1.Blur1), the only way to reach a node
+// outside the scope of target. Not app1.Group1.Blur1, which reads app1 when the project is in another instance.
+static std::string
+expressionNodePrefix(const NodePtr& source,
+                     const NodePtr& target)
+{
+    const std::string fromProject = "thisApp." + source->getFullyQualifiedName();
+    if (!target) { // e.g. a parameter of the project settings
+        return fromProject;
+    }
+    if (source == target) {
+        return "thisNode";
+    }
+    const NodeCollectionPtr targetGroup = target->getGroup();
+    NodeGroup* isGroup = dynamic_cast<NodeGroup*>( targetGroup.get() );
+    if ( isGroup && (isGroup->getNode() == source) ) {
+        return "thisGroup";
+    }
+    // the nodes of the group of target are in its scope by their names, and a Group node has its nodes as attributes
+    std::string path = source->getScriptName_mt_safe();
+    NodeCollectionPtr group = source->getGroup();
+    while (group && group != targetGroup) {
+        NodeGroup* isParentGroup = dynamic_cast<NodeGroup*>( group.get() );
+        if (!isParentGroup) {
+            return fromProject; // the project is reached: source is not inside the group of target
+        }
+        const NodePtr groupNode = isParentGroup->getNode();
+        path = groupNode->getScriptName_mt_safe() + "." + path;
+        group = groupNode->getGroup();
+    }
+
+    return group ? path : fromProject;
+}
+
+// static
+std::string
+KnobI::getLinkExpression(const KnobIPtr& source,
+                         int sourceDimension,
+                         const KnobIPtr& target,
+                         int targetDimension)
+{
+    EffectInstance* effect = dynamic_cast<EffectInstance*>( source->getHolder() );
+    if ( !effect || areOfDifferentApps( source.get(), target.get() ) ) {
+        return std::string();
+    }
+    EffectInstance* targetEffect = dynamic_cast<EffectInstance*>( target->getHolder() );
+    if ( !targetEffect && !dynamic_cast<Project*>( target->getHolder() ) ) {
+        // e.g. a parameter of a Python panel, or a preference: its expressions have no curve() (see
+        // KnobHelperPrivate::declarePythonVariables()), or it cannot have one
+        return std::string();
+    }
+    const NodePtr targetNode = targetEffect ? targetEffect->getNode() : NodePtr();
+    std::stringstream ss;
+    ss << expressionNodePrefix(effect->getNode(), targetNode) << "." << source->getName();
+    ss << ".getValue(";
+    if (source->getDimension() > 1) {
+        if (sourceDimension == -1) {
+            ss << "dimension";
+        } else {
+            ss << sourceDimension;
+        }
+    }
+    ss << ")";
+    ss << " * curve(frame,";
+    if (targetDimension == -1) {
+        ss << "dimension";
+    } else {
+        ss << targetDimension;
+    }
+    ss << ")";
+
+    return ss.str();
+}
+
+// static
+bool
+KnobI::areOfDifferentApps(const KnobI* lhs,
+                          const KnobI* rhs)
+{
+    const KnobHolder* lhsHolder = lhs->getHolder();
+    const KnobHolder* rhsHolder = rhs->getHolder();
+
+    if (!lhsHolder || !rhsHolder) {
+        return false; // a parameter without a holder belongs to no project
+    }
+
+    // a holder without an application instance is application-global (the preferences, Settings): it only links to
+    // another application-global parameter
+    return lhsHolder->getApp() != rhsHolder->getApp();
+}
 
 bool
 KnobI::areTypesCompatibleForSlave(KnobI* lhs,
@@ -4895,7 +5137,7 @@ KnobHelper::setKnobAsAliasOfThis(const KnobIPtr& master,
 {
     //Sanity check
     if ( !master || ( master->getDimension() != getDimension() ) ||
-         ( master->typeName() != typeName() ) ) {
+         ( master->typeName() != typeName() ) || ( doAlias && areOfDifferentApps( this, master.get() ) ) ) {
         return false;
     }
 
@@ -4950,15 +5192,21 @@ KnobHelper::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) cons
     getAllExpressionDependenciesRecursiveInternal(nodes, visitedKnobs);
 }
 
+namespace {
+// see KnobHolder::getExpressionDependenciesHoldersWalkedCount()
+std::atomic<unsigned long long> gExpressionDependenciesHoldersWalkedCount(0);
+std::atomic<unsigned long long> gExpressionDependenciesKnobsWalkedCount(0);
+}
+
 void
 KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nodes,
                                                           std::set<const KnobHelper*>& visitedKnobs) const
 {
-    // Parameters may read each other through their expressions (a.x = b.y, b.y = a.x): follow each one once,
-    // otherwise this recursed until the stack overflowed (#1564)
-    if ( !visitedKnobs.insert(this).second ) {
+    // Most parameters never read another one: no lock, no allocation for them (see mayReadOtherParameters)
+    if ( !_imp->mayReadOtherParameters.load() ) {
         return;
     }
+    gExpressionDependenciesKnobsWalkedCount.fetch_add(1, std::memory_order_relaxed);
 
     std::set<KnobIPtr> deps;
     {
@@ -4984,6 +5232,17 @@ KnobHelper::getAllExpressionDependenciesRecursiveInternal(std::set<NodePtr>& nod
             }
         }
     }
+    // It reads no other parameter now: nothing to follow, and nothing to remember (no cycle can go through it)
+    if ( deps.empty() ) {
+        return;
+    }
+
+    // Parameters may read each other through their expressions (a.x = b.y, b.y = a.x): follow each one once,
+    // otherwise this recursed until the stack overflowed (#1564)
+    if ( !visitedKnobs.insert(this).second ) {
+        return;
+    }
+
     std::list<KnobIPtr> knobsToInspectRecursive;
 
     for (std::set<KnobIPtr>::iterator it = deps.begin(); it != deps.end(); ++it) {
@@ -5014,6 +5273,10 @@ struct KnobHolder::KnobHolderPrivate
     AppInstanceWPtr app;
     QMutex knobsMutex;
     std::vector<KnobIPtr> knobs;
+
+    // True once a parameter of the holder may read another parameter (see KnobHelperPrivate::mayReadOtherParameters);
+    // never cleared.
+    std::atomic<bool> aKnobMayReadOtherParameters;
     bool knobsInitialized;
     bool isInitializingKnobs;
     bool isSlave;
@@ -5049,6 +5312,7 @@ struct KnobHolder::KnobHolderPrivate
         : app(appInstance_)
         , knobsMutex()
         , knobs()
+        , aKnobMayReadOtherParameters(false)
         , knobsInitialized(false)
         , isInitializingKnobs(false)
         , isSlave(false)
@@ -5125,11 +5389,11 @@ KnobHolder::KnobHolder(const KnobHolder& other)
 : QObject()
 , _imp (new KnobHolderPrivate(*other._imp))
 {
-    QObject::connect( this, SIGNAL( doEndChangesOnMainThread() ), this, SLOT( onDoEndChangesOnMainThreadTriggered() ) );
-    QObject::connect( this, SIGNAL( doEvaluateOnMainThread(bool, bool) ), this,
-                     SLOT( onDoEvaluateOnMainThread(bool, bool) ) );
-    QObject::connect( this, SIGNAL( doValueChangeOnMainThread(KnobI*, int, double, ViewSpec, bool) ), this,
-                     SLOT( onDoValueChangeOnMainThread(KnobI*, int, double, ViewSpec, bool) ) );
+    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
+    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
+                     SLOT(onDoEvaluateOnMainThread(bool,bool)) );
+    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
+                     SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::~KnobHolder()
@@ -5594,9 +5858,10 @@ KnobHolder::createBoolKnob(const std::string& name,
 KnobChoicePtr
 KnobHolder::createChoiceKnob(const std::string& name,
                              const std::string& label,
-                             bool userKnob)
+                             bool userKnob,
+                             int dimension)
 {
-    return createUserKnob<KnobChoice>(this, name, label, 1, userKnob);
+    return createUserKnob<KnobChoice>(this, name, label, dimension, userKnob);
 }
 
 KnobButtonPtr
@@ -5983,13 +6248,41 @@ KnobHolder::isSetValueCurrentlyPossible() const
 }
 
 void
+KnobHolder::onKnobMayReadOtherParameters()
+{
+    _imp->aKnobMayReadOtherParameters.store(true);
+}
+
+void
 KnobHolder::getAllExpressionDependenciesRecursive(std::set<NodePtr>& nodes) const
 {
+    // This is called for each node upstream each time the render args of a tree are set up (ParallelRenderArgsSetter):
+    // do not go through the parameters of a node that has no expression and no link, which is most of them. Each of
+    // them took two locks and allocated a set node, about 70 per node for a Grade.
+    if ( !_imp->aKnobMayReadOtherParameters.load() ) {
+        return;
+    }
+    gExpressionDependenciesHoldersWalkedCount.fetch_add(1, std::memory_order_relaxed);
+
     QMutexLocker k(&_imp->knobsMutex);
 
     for (KnobsVec::const_iterator it = _imp->knobs.begin(); it != _imp->knobs.end(); ++it) {
         (*it)->getAllExpressionDependenciesRecursive(nodes);
     }
+}
+
+// static
+unsigned long long
+KnobHolder::getExpressionDependenciesHoldersWalkedCount()
+{
+    return gExpressionDependenciesHoldersWalkedCount.load(std::memory_order_relaxed);
+}
+
+// static
+unsigned long long
+KnobHolder::getExpressionDependenciesKnobsWalkedCount()
+{
+    return gExpressionDependenciesKnobsWalkedCount.load(std::memory_order_relaxed);
 }
 
 KnobHolder::MultipleParamsEditEnum
@@ -6344,7 +6637,9 @@ KnobHolder::resetKnobsToDefaultValues(const std::list<KnobIPtr>& knobs,
 
     // Then call the knob changed handlers, in one group of value changes: an OpenFX effect gets a single
     // kOfxActionBeginInstanceChanged/kOfxActionEndInstanceChanged pair around the kOfxActionInstanceChanged actions of
-    // its parameters.
+    // its parameters. In a block, declared first and ended last: what the plug-in sets in its
+    // kOfxActionEndInstanceChanged is evaluated once the action has returned (#2102).
+    KnobChanges_RAII changes(this);
     KnobsValuesChangedGroup_RAII group(this);
     group.setReason(eValueChangedReasonRestoreDefault);
     for (std::list<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
@@ -6649,6 +6944,17 @@ template class Knob<int>;
 template class Knob<double>;
 template class Knob<bool>;
 template class Knob<std::string>;
+
+void
+KnobI::restoreSecretAndEnabled(const KnobI& saved)
+{
+    setSecret( saved.getIsSecret() );
+    if ( getDimension() == saved.getDimension() ) {
+        for (int i = 0; i < getDimension(); ++i) {
+            setEnabled( i, saved.isEnabled(i) );
+        }
+    }
+}
 
 NATRON_NAMESPACE_EXIT
 

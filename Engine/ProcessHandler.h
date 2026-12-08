@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <string>
 
 CLANG_DIAG_OFF(deprecated)
@@ -112,6 +113,10 @@ public:
                    OutputEffectInstance* writer);
 
     virtual ~ProcessHandler();
+
+    /// The arguments of the background render process
+    static QStringList processArguments(const std::string& writerScriptName, const QString& ipcPipe,
+                                        const QString& projectPath);
 
     const QString & getProcessLog() const;
     OutputEffectInstance* getWriter() const
@@ -225,6 +230,15 @@ public:
      **/
     void writeToOutputChannel(const QString & message);
 
+    /**
+     * @brief True once the abort message of the main process arrived on the input pipe, after the render was told to
+     * abort (AppManager::abortAnyProcessing()). Thread-safe.
+     **/
+    bool isAbortReceived() const
+    {
+        return _abortReceived;
+    }
+
 private:
 
     /**
@@ -235,8 +249,8 @@ private:
     virtual void run() OVERRIDE FINAL;
 
     /**
-     * @brief Reads a message that the main process wrote to the input pipe. Called by run().
-     * @returns True if the input channel should close (the render was aborted). Throws on an unknown message.
+     * @brief Reads the messages that the main process wrote to the input pipe (every complete line). Called by run().
+     * @returns True if the input channel should close (the render was aborted). An unknown message is logged and ignored.
      **/
     bool onInputChannelMessageReceived();
 
@@ -268,6 +282,7 @@ private:
     QByteArray _pendingOutput; //< the messages written by writeToOutputChannel(), not sent yet
     bool _initialized; //< set by run() after initialize(): the constructor waits for it
     bool _mustQuit; //< set by the destructor: run() sends the pending output and returns
+    std::atomic<bool> _abortReceived; //< see isAbortReceived()
 };
 
 NATRON_NAMESPACE_EXIT

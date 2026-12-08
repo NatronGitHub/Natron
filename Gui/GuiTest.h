@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -31,6 +30,8 @@
 #include <QtCore/QPoint>
 #include <QtCore/QString>
 
+class QDrag;
+
 
 NATRON_NAMESPACE_ENTER
 
@@ -50,6 +51,13 @@ namespace GuiTest {
 QPoint cursorPos();
 
 /**
+ * @brief Starts a drag and drop, as QDrag::exec(), which follows the real mouse. In test mode, it returns at
+ * once and keeps the drag: the next synthetic pen events (NatronGuiTest.penEvent()) send drag events to their
+ * target (enter, leave and move events, and a drop event on release), with the modifiers of the pen event.
+ **/
+void execDrag(QDrag* drag);
+
+/**
  * @brief Registers the NatronGuiTest built-in module, and starts watching the modal dialogs (an unexpected
  * one fails the test). Must be called before Python is initialized, once qApp exists.
  **/
@@ -60,6 +68,15 @@ void install();
  * Natron then quits as natron.quit(status) does (AppManager::requestQuit()).
  **/
 void scheduleTestScript(const QString& path);
+
+/**
+ * @brief For the GUI tests only (NatronGuiTest.holdQuitAfterGuiClosing()): GuiAppInstance::aboutToQuit() calls it
+ * twice once the Gui is closing (Gui::notifyGuiClosing()): before it closes the project (afterProjectReset false),
+ * and after, right before it processes the remaining events (afterProjectReset true). At the point the test chose,
+ * it processes the events for the time the test set, so that the timers of the panels fire there: the quit itself
+ * lasts a few milliseconds, during which a timer armed just before can fire (#2491). Does nothing otherwise.
+ **/
+void holdQuitAfterGuiClosing(bool afterProjectReset);
 
 } // namespace GuiTest
 

@@ -2,8 +2,13 @@
 
 # Install Qt5
 # see https://www.linuxfromscratch.org/blfs/view/svn/x/qt5.html
-# Note: This is excluding qtwebengine, which is available separately (for security reasons):
-# https://www.linuxfromscratch.org/blfs/view/svn/x/qtwebengine.html
+# Only the repositories of the Qt modules that the packages ship (tools/jenkins/qt-modules.sh,
+# #2311): qtbase (Core, Gui, Widgets, Network, Concurrent, DBus, PrintSupport, Xml, the xcb
+# platform plug-in), qtsvg (Svg), qtimageformats (more image format plug-ins), qttools (the UiTools library
+# of PySide2's QtUiTools) and qtxmlpatterns (for the shiboken2 generator, see pkg/pyside2.sh). The
+# others (qtwebengine, qt3d, qtdeclarative, qtmultimedia...) are skipped: without qtdeclarative,
+# PySide2's libpyside2 is built without the QML engine (Qml, in the list for macOS and Windows).
+QT5_REPOSITORIES="qtbase qtsvg qtimageformats qttools qtxmlpatterns"
 QT5_VERSION=5.15.19
 QT5_VERSION_SHORT=${QT5_VERSION%.*}
 QT5_TAR="qt-everywhere-opensource-src-${QT5_VERSION}.tar.xz"
@@ -37,6 +42,14 @@ if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc"
         patch -Np1 -i "$SRC_PATH/$QT5_PATCH"
     fi
     mkdir -pv qtbase/.git
+    QT5_SKIP=()
+    for r in qt*/; do
+        r="${r%/}"
+        case " $QT5_REPOSITORIES " in
+            *" $r "*) ;;
+            *) QT5_SKIP+=( -skip "$r" ) ;;
+        esac
+    done
     # -no-pch: the precompiled headers use several GB of disk space (the 40 GB podman VM was full)
     # Install Qt5 by running the following commands: 
     env CFLAGS="$BF" CXXFLAGS="$BF" OPENSSL_LIBS="-L$SDK_HOME/lib -lssl -lcrypto" ./configure -prefix "$QT5PREFIX" \
@@ -55,8 +68,7 @@ if build_step && { force_build || { [ ! -s "$QT5PREFIX/lib/pkgconfig/Qt5Core.pc"
             -xcb                                      \
             -xcb-xlib                                 \
             -xkbcommon                                \
-            -skip qtwebengine                         \
-            -skip qtlocation
+            "${QT5_SKIP[@]}"
     make -j${MKJOBS}
     make install
     # The X11 platform plug-in, which Natron needs: -xcb makes configure fail if its

@@ -4,7 +4,7 @@ Python Bindings (Shiboken / PySide)
 ===================================
 
 Natron embeds a Python 3 interpreter and exposes much of its API to Python. This
-powers parameter expressions, user scripts and callbacks, PyPlugs, and custom
+powers parameter expressions, user scripts and callbacks, :term:`PyPlugs <PyPlug>`, and custom
 GUI panels — everything documented in the :ref:`developers-guide`. This chapter
 covers the *machinery* that produces those bindings. The build regenerates them
 whenever a header or a typesystem file changes.
@@ -32,7 +32,10 @@ The pieces
   the matching typesystem file.
 - **The global headers** — the header that Shiboken parses.
   ``Engine/Pyside_Engine_Python.h`` and ``Gui/Pyside_Gui_Python.h`` include
-  ``Python.h``, the PySide global header and the ``Py*`` headers. CMake passes
+  ``Python.h``, the PySide global header and the ``Py*`` headers. They include
+  ``Global/ShibokenClangCompat.h`` first: it gives parse-only stand-ins for the
+  builtins and macros that Shiboken's libclang lacks and the SDK's libc++ uses
+  (see :doc:`building`). CMake passes
   ``PySide2_Engine_Python.h`` or ``PySide6_Engine_Python.h`` (and the ``Gui``
   equivalents), chosen from the PySide major version: they define
   ``SBK2_RUN`` or ``SBK6_RUN`` for version-specific tweaks (the PySide6 one
@@ -109,12 +112,6 @@ In the CMake build (``Engine/CMakeLists.txt`` and ``Gui/CMakeLists.txt``):
 4. The wrappers are compiled into the ``NatronEngine`` and ``NatronGui``
    static libraries.
 
-The qmake build cannot run Shiboken: the release script runs the same steps
-before qmake (``tools/jenkins/build-natron.sh``, Qt 5 only), with
-``shiboken2``, then ``sourceCleanup.py``. It also adds ``Shiboken/`` to the
-typesystem path; that directory only holds an empty placeholder
-``typesystem_widgets.xml`` left over from Shiboken 1.2.
-
 At run time, ``AppManager::initPython()`` (``Engine/AppManager.cpp``) calls
 ``initBuiltinPythonModules()`` before the interpreter starts: it registers
 ``PyInit_NatronEngine`` (generated in the module wrapper) with
@@ -173,8 +170,8 @@ GIL while it runs Python, through ``PythonGILLocker`` (``Engine/AppManager.h``).
   and waits for the GIL. Short locks that are never held while taking the GIL (e.g.
   the value of a knob) are fine. Release the GIL first with ``PythonGILUnlocker``, a
   no-op on threads that don't hold it, as in ``OfxClipInstance::getInputImageInternal()`` and
-  ``OfxHost::multiThread()`` (#1653), ``OfxEffectInstance::onMetadataRefreshed()``
-  and ``OfxHost::mutexLock()`` (#1862), or ``AppInstance::startWritersRendering()``.
+  ``OfxHost::multiThread()``, ``OfxEffectInstance::onMetadataRefreshed()``
+  and ``OfxHost::mutexLock()``, or ``AppInstance::startWritersRendering()``.
   See `CP.21 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_
   and `CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_.
 - No Python API may be called while a ``PythonGILUnlocker`` exists, except through a

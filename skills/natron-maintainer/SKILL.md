@@ -1,6 +1,6 @@
 ---
 name: natron-maintainer
-description: Domain knowledge for working on the Natron compositor's own C++ source code (Engine/Gui/HostSupport). Use when navigating, fixing, or extending the Natron codebase, doing Qt5/Qt6 work, building Natron, building its Sphinx docs, or triaging its GitHub issues.
+description: Domain knowledge for working on the Natron compositor's own C++ source code (Engine/Gui, and the OpenFX host in libs/OpenFX/HostSupport). Use when navigating, fixing, or extending the Natron codebase, doing Qt5/Qt6 work, building Natron, building its Sphinx docs, or triaging its GitHub issues.
 version: 1.0.0
 tags: [skill, natron, compositor, openfx, qt, cpp]
 ---
@@ -9,14 +9,15 @@ tags: [skill, natron, compositor, openfx, qt, cpp]
 
 ## Overview
 Natron is a node-based OpenFX-host video compositor. Its code is a stack:
-OpenFX host (``HostSupport`` + ``libs/OpenFX``) → engine (``Engine``) → Qt GUI
-(``Gui``), with thin ``App``/``Renderer`` entry points. Dependencies point
+OpenFX host (``libs/OpenFX/HostSupport``, CMake target ``OfxHost``, alias
+``HostSupport``) → engine (``Engine``) → Qt GUI (``Gui``), with thin
+``App``/``Renderer``/``PythonBin`` entry points. Dependencies point
 **downward only**: ``Engine`` must never include a ``Gui`` header (so the
 headless ``NatronRenderer`` can link ``Engine`` without ``Gui``).
 
 ## Usage
 Use this skill when:
-- Navigating or modifying the Natron C++ source (Engine/Gui/Global/HostSupport).
+- Navigating or modifying the Natron C++ source (Engine/Gui/Global, the OFX glue ``Engine/Ofx*``).
 - Adding or fixing a node, knob (parameter), render behavior, or the cache.
 - Doing Qt 5 / Qt 6 migration work or touching the Python (Shiboken/PySide) bindings.
 - Building Natron, running its tests, or building the Sphinx documentation.
@@ -41,17 +42,20 @@ depth; this skill is the quick map.
   hashed RAM/disk ``Cache``. Per-render context lives in thread-local
   ``ParallelRenderArgs`` installed by ``ParallelRenderArgsSetter``.
 - **Params are "knobs":** ``KnobI`` → ``KnobHelper`` → concrete ``KnobInt`` /
-  ``KnobDouble`` / … ; owned by a ``KnobHolder``; created via
-  ``appPTR->getKnobFactory().createKnob<K>(...)``. Knobs are NOT ``QObject`` —
+  ``KnobDouble`` / … ; owned by a ``KnobHolder``; created with
+  ``AppManager::createKnob<K>(holder, label, dimension)``. Knobs are NOT ``QObject`` —
   each has a ``KnobSignalSlotHandler`` companion for signals.
 - **Natron IS an OpenFX host:** most nodes are OFX plug-ins; ``Engine/Ofx*`` glues
-  the generic host in ``HostSupport``/``libs/OpenFX`` to Natron's node/knob/image
-  model.
+  the generic host of ``libs/OpenFX/HostSupport`` (namespace ``OFX::Host``) to
+  Natron's node/knob/image model.
 
-- **The two executables** share the Engine (``Gui`` links it; ``NatronRenderer``
-  links it without ``Gui``). A third binary, ``natron-python``, is a full Python
-  interpreter with Natron's modules; it also installs PyPI packages into Natron's
-  bundled Python via ``natron-python -m pip install <package>``.
+- **Three executables:** ``Natron`` (GUI) and ``NatronRenderer`` (headless)
+  share the Engine (``Natron`` links ``Gui``, ``NatronRenderer`` links the
+  Engine without ``Gui``). ``natron-python`` (``PythonBin/python_main.cpp``) is a
+  plain Python interpreter (``runPythonMain``, the equivalent of ``Py_Main``) with Natron's Python environment: it
+  does not link the Engine, so ``NatronEngine`` can't be imported there. Its main
+  use is ``natron-python -m pip install <package>``, which installs PyPI
+  packages into Natron's bundled Python.
 
 ## File-Naming Conventions (learn these first)
 
@@ -86,19 +90,23 @@ depth; this skill is the quick map.
 
 ## Quick Reference
 
-Build (CMake, preferred; supports Qt6):
+Build (CMake, the only build system; supports Qt6):
 ```bash
 cmake -S . -B build -DNATRON_QT6=OFF          # Qt5+PySide2 (default)
 cmake -S . -B build -DNATRON_QT6=ON           # Qt6.3+PySide6+OpenGLWidgets
 cmake --build build -j
 ctest --test-dir build                        # unit tests (or -DNATRON_BUILD_TESTS=OFF)
 ```
-The qmake build (``qmake -r Project.pro && make``) is **deprecated** (#1181): it still works on RB-2.6, where the release scripts in ``tools/jenkins`` use it only with ``NATRON_BUILD_SYSTEM=qmake`` (CMake is their default), and will be removed on RB-2.7 first. qmake doesn't run shiboken, so only CMake builds the Qt6 bindings. Use CMake (see ``INSTALL_*.md``).
+Natron, its CI and the release scripts in ``tools/jenkins`` build with CMake (see ``INSTALL_*.md``).
 
 Code style (enforced by ``.git-hooks/pre-commit``):
 ```bash
-astyle -p -H -f -j -z2 -c -k3 -U -A8 -n path/to/File.cpp && git add path/to/File.cpp
+.git-hooks/pre-commit --fix path/to/File.cpp && git add path/to/File.cpp   # astyle, keeps the *_DIAG_* warning names
 ```
+The hook (and the Linux CI job) also requires normalized ``SIGNAL()``/``SLOT()`` strings:
+``python3 tools/normalize/normalize.py --modify path/to/File.cpp`` (the Qt 5 rules, or Qt 6's with ``--qt=6``;
+standard Python 3.8+; the C++ ``normalize`` built with the tests is its reference). ``--fix`` runs it after astyle,
+whose ``-p`` pads the commas in the strings.
 
 Docs (Sphinx; sources in ``Documentation/source``):
 ```bash
@@ -118,32 +126,29 @@ Do NOT hand-edit ``index.rst`` (except to add a whole new guide to the toctree),
   ``UseUnicodePropertiesOption`` when a pattern uses ``\w``/``\b``/``\d``.
 - **Done (#1186–#1188):** Engine, Gui and the bindings compile with Qt6
   (checked on Windows and Linux, Qt5 unchanged); CMake ``NATRON_QT6=ON``
-  generates the Shiboken6/PySide6 bindings; qmake has an untested Qt6 path that
-  generates no bindings; ``QtCompat::MutexLock`` (QMutex or QRecursiveMutex,
+  generates the Shiboken6/PySide6 bindings; ``QtCompat::MutexLock`` (QMutex or QRecursiveMutex,
   null locks nothing) and ``QtCompat::QEnterEvent`` (for ``enterEvent``
   overrides) in ``Global/QtCompat.h``.
 - **Done (#1469, #1148):** C++20 with Qt6 (C++17 with Qt5).
 - **To do:** validate PySide6 bindings and the Qt6 GUI at run time (enum/flag
   issue #854; ``QT_API`` is ``pyside6`` with Qt6, #1262); Qt6 CI build (weekly/on demand, not
-  per PR). No more Qt6 work on the deprecated qmake
-  build (CMake is the Qt6 build). Qt5-preserving Qt6 work goes to RB-2.6;
+  per PR). Qt5-preserving Qt6 work goes to RB-2.6;
   RB-2.7 is the Qt6 branch.
 - Keep Qt 5.15 working: prefer APIs present in both; else shim in
   ``QtCompat.h``; else guard with ``#if QT_VERSION >= QT_VERSION_CHECK(6,0,0)``.
 - Full plan: ``Documentation/source/maintainers/qt6-migration.rst``.
 
-## Issue Triage Method
+## Issue Triage
 
-Fetch open issues via the GitHub API and aggregate by label:
+The triage is the labels: every issue has one ``prio:`` and one ``difficulty:``
+label (about a third each), plus ``type:*`` and ``func:*``. The method is in
+the Project Guidelines' "Issues" section
+(``Documentation/source/maintainers/guidelines.rst``). List a queue with
+``gh``:
 ```bash
-curl -s "https://api.github.com/repos/NatronGitHub/Natron/issues?state=open&per_page=100&page=1"
+gh issue list -R NatronGitHub/Natron -l prio:high --limit 100
+gh issue list -R NatronGitHub/Natron -l prio:high -l difficulty:easy
 ```
-Exclude items with a ``pull_request`` key (those are PRs). Labels: ``type:*``,
-``func:*``, ``prio:*``, ``difficulty:*``, ``status:*``. Prioritize:
-**P0** stability/data-loss (crashes, cannot-launch, cannot-render), **P1**
-sustainability (Qt6, CI, distribution), **P2** confirmed functional bugs +
-popular features, **P3** polish. Full analysis:
-``Documentation/source/maintainers/issue-triage.rst``.
 
 ## Common Mistakes
 - Including a ``Gui`` header from ``Engine`` (breaks the headless renderer). Use a
@@ -154,4 +159,3 @@ popular features, **P3** polish. Full analysis:
   project files).
 - Making a core value-type a ``QObject`` for signals — use the
   ``KnobSignalSlotHandler`` companion pattern.
-- Adding or removing a source file in CMake only: while the deprecated qmake build exists, the ``*.pro`` files must list the same sources (``tools/utils/checkQmakeSources.py``).

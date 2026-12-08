@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -890,6 +890,7 @@ struct HostOverlayPrivate
     QPointF lastPenPos;
     TextRenderer textRenderer;
     bool interactiveDrag;
+    std::list<std::string> drawnParams; // getDrawnParams()
 
     HostOverlayPrivate(HostOverlay* publicInterface,
                        const NodeGuiPtr& node)
@@ -999,6 +1000,7 @@ PositionInteract::draw(double time,
     if ( !knob || !knob->shouldDrawOverlayInteract()) {
         return;
     }
+    _overlay->recordDrawnParam(knob);
 
     float pR = 1.f;
     float pG = 1.f;
@@ -1397,6 +1399,7 @@ TransformInteract::draw(double time,
     if ( !translateKnob || !translateKnob->shouldDrawOverlayInteract() ) {
         return;
     }
+    _overlay->recordDrawnParam(translateKnob);
 
     OfxPointD center;
     OfxPointD translate;
@@ -1537,6 +1540,7 @@ CornerPinInteract::draw(double time,
     if ( !from1Knob || !from1Knob->shouldDrawOverlayInteract() ) {
         return;
     }
+    _overlay->recordDrawnParam(from1Knob);
 
     GLdouble projection[16];
     glGetDoublev( GL_PROJECTION_MATRIX, projection);
@@ -1681,6 +1685,26 @@ HostOverlay::draw(double time,
     for (DefaultInteractIPtrList::reverse_iterator it = _imp->interacts.rbegin(); it != _imp->interacts.rend(); ++it) {
         (*it)->draw(time, renderScale, view, pscale, _imp->lastPenPos, color, shadow, font, fm);
     }
+}
+
+void
+HostOverlay::clearDrawnParams()
+{
+    _imp->drawnParams.clear();
+}
+
+void
+HostOverlay::recordDrawnParam(const KnobIPtr& knob)
+{
+    if ( appPTR->isTestMode() ) {
+        _imp->drawnParams.push_back( knob->getName() );
+    }
+}
+
+const std::list<std::string>&
+HostOverlay::getDrawnParams() const
+{
+    return _imp->drawnParams;
 }
 
 bool

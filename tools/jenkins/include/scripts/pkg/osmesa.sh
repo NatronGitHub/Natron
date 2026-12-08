@@ -19,7 +19,7 @@ OSMESA_LLVM_SHA256=82401fea7b79d0078043f7598b835284d6650a75b93e64b6f761ea7b63097
 OSMESA_LLVM_SITE="https://github.com/llvm/llvm-project/releases/download/llvmorg-${OSMESA_LLVM_VERSION}"
 # osmesa-install.sh, the script that builds LLVM and Mesa: a fixed commit, as the tarballs
 OSMESA_INSTALL_GIT=https://github.com/devernay/osmesa-install
-OSMESA_INSTALL_COMMIT=b9817c24ff9f2eee3b55d95e4b6d7fc1a85eda20
+OSMESA_INSTALL_COMMIT=0d71274b26e4834226decd532fa7b3e0fef2f206
 # Mesa's meson build needs Python 3 with mako and PyYAML (and packaging, installed by meson.sh).
 # sha256 of the PyPI wheels, checked by pip --require-hashes (MarkupSafe and PyYAML: the CPython 3.11
 # manylinux wheels).
@@ -40,13 +40,18 @@ if build_step && { force_build || { [ "${REBUILD_OSMESA:-}" = "1" ]; }; }; then
     rm -rf "$SDK_HOME/osmesa" || true
     rm -rf "$SDK_HOME/llvm" || true
 fi
-if build_step && { force_build || { [ ! -s "$SDK_HOME/osmesa/lib/pkgconfig/osmesa.pc" ] || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/osmesa/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion osmesa)" != "$OSMESA_VERSION" ] || [ "$("$SDK_HOME/llvm/bin/llvm-config" --version 2>/dev/null)" != "$OSMESA_LLVM_VERSION" ]; }; }; then
+# the osmesa-install commit that built them (#2050): a new pin with the same Mesa and LLVM versions
+# (a new patch) rebuilds them too
+OSMESA_STAMP="$SDK_HOME/osmesa/osmesa-install-commit"
+if build_step && { force_build || { [ ! -s "$SDK_HOME/osmesa/lib/pkgconfig/osmesa.pc" ] || [ "$(cat "$OSMESA_STAMP" 2>/dev/null)" != "$OSMESA_INSTALL_COMMIT" ] || [ "$(env PKG_CONFIG_PATH=$SDK_HOME/osmesa/lib/pkgconfig:$PKG_CONFIG_PATH pkg-config --modversion osmesa)" != "$OSMESA_VERSION" ] || [ "$("$SDK_HOME/llvm/bin/llvm-config" --version 2>/dev/null)" != "$OSMESA_LLVM_VERSION" ]; }; }; then
     start_build
+    OSMESA_OLD_STAMP=$(cat "$OSMESA_STAMP" 2>/dev/null || true)
     # (no files left from another Mesa version, e.g. Mesa 18's libGL and gl.pc)
     rm -rf "${SDK_HOME}/osmesa"
     mkdir -p "${SDK_HOME}/osmesa"
     LLVM_BUILD=0
-    if [ ! -s "$SDK_HOME/llvm/bin/llvm-config" ] || [ "$($SDK_HOME/llvm/bin/llvm-config --version)" != "$OSMESA_LLVM_VERSION" ]; then
+    # (LLVM too, for another osmesa-install commit: it builds LLVM, and its patches may have changed)
+    if [ "$OSMESA_OLD_STAMP" != "$OSMESA_INSTALL_COMMIT" ] || [ ! -s "$SDK_HOME/llvm/bin/llvm-config" ] || [ "$($SDK_HOME/llvm/bin/llvm-config --version)" != "$OSMESA_LLVM_VERSION" ]; then
         LLVM_BUILD=1
         # (nor from another LLVM version)
         rm -rf "${SDK_HOME}/llvm"
@@ -79,5 +84,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/osmesa/lib/pkgconfig/osmes
         echo "Error: $SDK_HOME/osmesa/lib/libMangledOSMesa32.a uses libdrm or lm-sensors"
         exit 1
     fi
+    echo "$OSMESA_INSTALL_COMMIT" > "$OSMESA_STAMP"
     end_build
 fi

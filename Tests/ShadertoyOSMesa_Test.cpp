@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -82,8 +82,8 @@ const double kFrame = 12.;
 // The references were rendered on macOS arm64 with Mesa 25.0.7 and LLVM 19.1.7, and checked against
 // the same shaders evaluated in double precision (bilinear filtering and mirror wrapping included):
 // every value is within 5e-7, with llvmpipe and softpipe. They are shared by every platform and
-// OSMesa of the packages (on RB-2.6, Mesa 25.0.7 everywhere since #1974; LLVM 19.1.7 on Linux and
-// macOS, MSYS2's LLVM on Windows), whose renders may still differ with the CPU (x86_64, arm64) and
+// OSMesa of the packages (on RB-2.6, Mesa 25.0.7 everywhere since #1974, with osmesa-install's
+// LLVM 19.1.7 on every platform since #2042 and #2141), whose renders may still differ with the CPU (x86_64, arm64) and
 // the LLVM build, by the approximations of sin, exp and pow and by fused multiply-adds; each test
 // prints its largest difference, the measured margin. 1e-3 is far above these; a broken render
 // (black, garbage, wrong filter or wrap mode, wrong iTime or iResolution, 8-bit textures) differs

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,6 +28,8 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm> // min, max
+#include <cmath>
 #include <set>
 #include <list>
 #include <map>
@@ -43,6 +45,8 @@ CLANG_DIAG_OFF(uninitialized)
 #include <QGraphicsPixmapItem>
 #include <QPainter>
 #include <QPointF>
+#include <QRectF>
+#include <QSize>
 #include <QColor>
 #include <QPen>
 #include <QStyleOptionGraphicsItem>
@@ -66,6 +70,32 @@ CLANG_DIAG_ON(uninitialized)
 #define NATRON_SCENE_MIN 0
 
 NATRON_NAMESPACE_ENTER
+
+// The navigator shows sceneR (the nodes and the visible part of the graph) in a thumbnail of navWidth x navHeight
+// pixels, centred, with the aspect ratio of sceneR. Gives the scale from the scene to the thumbnail and the size of
+// sceneR in it, or false if there is nothing to show. The scene fits in the thumbnail, and its size is at least one
+// pixel each way: a lower bound on the scale made a scene much longer than wide (a chain of thousands of nodes)
+// larger than the thumbnail one way and less than a pixel the other, and QPainter can't paint on an empty image
+// (each item of the scene printed "QPainter::... Painter not active" warnings, #2516).
+inline bool
+navigatorGeometry(const QRectF& sceneR,
+                  int navWidth,
+                  int navHeight,
+                  double* scale,
+                  QSize* sceneSize)
+{
+    if ( (navWidth <= 0) || (navHeight <= 0) ) {
+        return false;
+    }
+    *scale = std::min( navWidth / sceneR.width(), navHeight / sceneR.height() );
+    if ( !(*scale > 0.) || !std::isfinite(*scale) ) {
+        return false;
+    }
+    sceneSize->setWidth( std::max( 1, std::min( navWidth, (int)std::floor(sceneR.width() * *scale) ) ) );
+    sceneSize->setHeight( std::max( 1, std::min( navHeight, (int)std::floor(sceneR.height() * *scale) ) ) );
+
+    return true;
+}
 
 enum EventStateEnum
 {

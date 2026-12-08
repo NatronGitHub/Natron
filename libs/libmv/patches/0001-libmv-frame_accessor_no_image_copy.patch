@@ -1,8 +1,29 @@
-diff --git a/libs/libmv/libmv/autotrack/autotrack.cc b/libs/libmv/libmv/autotrack/autotrack.cc
-index 4c7bdf1..1ac73ac 100644
---- a/libs/libmv/libmv/autotrack/autotrack.cc
-+++ b/libs/libmv/libmv/autotrack/autotrack.cc
-@@ -92,7 +92,7 @@ void MarkerToArrays(const Marker& marker, double* x, double* y) {
+Subject: [PATCH 0001] autotrack: FrameAccessor::GetImage returns the cached image, no copy
+
+What: FrameAccessor::GetImage() and the GetImageForMarker() helper take a
+FloatImage** and return a pointer to an image owned by the accessor (valid until
+ReleaseImage()), instead of filling a caller-owned FloatImage. AutoTrack::
+TrackMarker() dereferences the two images it gets.
+
+Why Natron needs it: Engine/TrackerFrameAccessor caches the converted
+(grayscale, cropped) frames, and every track of every frame reads from that
+cache; copying the reference and the tracked image for each marker and frame is
+avoidable work.
+
+Upstream: no equivalent. Blender's FrameAccessor still copies into the
+destination image.
+
+Apply from libs/libmv with: patch -p1 < patches/0001-libmv-frame_accessor_no_image_copy.patch
+---
+ libmv/autotrack/autotrack.cc     | 10 +++++-----
+ libmv/autotrack/frame_accessor.h |  2 +-
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/libmv/autotrack/autotrack.cc b/libmv/autotrack/autotrack.cc
+index 5cd9bf5..308c543 100644
+--- a/libmv/autotrack/autotrack.cc
++++ b/libmv/autotrack/autotrack.cc
+@@ -88,7 +88,7 @@ void MarkerToArrays(const Marker& marker, double* x, double* y) {
  
  FrameAccessor::Key GetImageForMarker(const Marker& marker,
                                       FrameAccessor* frame_accessor,
@@ -11,25 +32,25 @@ index 4c7bdf1..1ac73ac 100644
    // TODO(sergey): Currently we pass float region to the accessor,
    // but we don't want the accessor to decide the rounding, so we
    // do rounding here.
-@@ -140,7 +140,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
+@@ -157,7 +157,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
  
    // TODO(keir): Technically this could take a smaller slice from the source
    // image instead of taking one the size of the search window.
 -  FloatImage reference_image;
 +  FloatImage* reference_image;
-   FrameAccessor::Key reference_key = GetImageForMarker(reference_marker,
-                                                        frame_accessor_,
-                                                        &reference_image);
-@@ -149,7 +149,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
-     return false;
-   }
+   FrameAccessor::Key reference_key =
+       GetImageForMarker(reference_marker, frame_accessor_, &reference_image);
+   if (!reference_key) {
+@@ -169,7 +169,7 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
+   FrameAccessor::Key reference_mask_key =
+       GetMaskForMarker(reference_marker, frame_accessor_, &reference_mask);
  
 -  FloatImage tracked_image;
 +  FloatImage* tracked_image;
-   FrameAccessor::Key tracked_key = GetImageForMarker(*tracked_marker,
-                                                      frame_accessor_,
-                                                      &tracked_image);
-@@ -169,8 +169,8 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
+   FrameAccessor::Key tracked_key =
+       GetImageForMarker(*tracked_marker, frame_accessor_, &tracked_image);
+   if (!tracked_key) {
+@@ -192,8 +192,8 @@ bool AutoTrack::TrackMarker(Marker* tracked_marker,
    }
    local_track_region_options.num_extra_points = 1;  // For center point.
    local_track_region_options.attempt_refine_before_brute = predicted_position;
@@ -37,14 +58,14 @@ index 4c7bdf1..1ac73ac 100644
 -              tracked_image,
 +  TrackRegion(*reference_image,
 +              *tracked_image,
-               x1, y1,
+               x1,
+               y1,
                local_track_region_options,
-               x2, y2,
-diff --git a/libs/libmv/libmv/autotrack/frame_accessor.h b/libs/libmv/libmv/autotrack/frame_accessor.h
-index 8de5d86..5fcb5d2 100644
---- a/libs/libmv/libmv/autotrack/frame_accessor.h
-+++ b/libs/libmv/libmv/autotrack/frame_accessor.h
-@@ -70,7 +70,7 @@ struct FrameAccessor {
+diff --git a/libmv/autotrack/frame_accessor.h b/libmv/autotrack/frame_accessor.h
+index e9308dc..cd3dc09 100644
+--- a/libmv/autotrack/frame_accessor.h
++++ b/libmv/autotrack/frame_accessor.h
+@@ -67,7 +67,7 @@ struct FrameAccessor {
                         int downscale,               // Downscale by 2^downscale.
                         const Region* region,        // Get full image if NULL.
                         const Transform* transform,  // May be NULL.

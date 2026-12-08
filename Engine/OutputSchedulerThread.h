@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -139,6 +139,9 @@ public:
     int frameStep;
     std::vector<ViewIdx> viewsToRender;
     RenderDirectionEnum processTimelineDirection, pushTimelineDirection;
+    // A restart of a running playback (renderCurrentFrame() after an abort, e.g. for a parameter change): it goes on
+    // with the frame after the one displayed, at the same pace
+    bool isPlaybackRestart = false;
 
 
     OutputSchedulerThreadStartArgs(bool isBlocking,
@@ -235,7 +238,8 @@ public:
      **/
     void renderFromCurrentFrame(bool enableRenderStats,
                                 const std::vector<ViewIdx>& viewsToRender,
-                                RenderDirectionEnum forward);
+                                RenderDirectionEnum forward,
+                                bool isPlaybackRestart = false);
 
 
     /**
@@ -388,8 +392,10 @@ protected:
 
     /**
      * @brief Callback when startRender() is called
+     * @returns false if the render failed (it was notified with notifyRenderFailure()): startRender() then
+     * doesn't start it.
      **/
-    virtual void aboutToStartRender() {}
+    virtual bool aboutToStartRender() { return true; }
 
     /**
      * @brief Called by startRender(): set if the frames must be rendered one at a time, in frame order, on a
@@ -485,7 +491,7 @@ private:
 
     virtual void handleRenderFailure(const std::string& errorMessage) OVERRIDE FINAL;
     virtual SchedulingPolicyEnum getSchedulingPolicy() const OVERRIDE FINAL;
-    virtual void aboutToStartRender() OVERRIDE FINAL;
+    virtual bool aboutToStartRender() OVERRIDE FINAL;
     virtual FrameOrderRenderPtr createFrameOrderRender() const OVERRIDE FINAL;
     virtual void onRenderStopped(bool aborted) OVERRIDE FINAL;
     OutputEffectInstanceWPtr _effect;
@@ -657,6 +663,13 @@ public:
     void renderCurrentFrame(bool enableRenderStats, bool canAbort);
 
     /**
+     * @brief Renders the current frame of a viewer at once, with the current-frame scheduler, never as a playback
+     * (re)start, unlike renderCurrentFrame(), which is posted and continues a playback that auto-restart allows.
+     * Main thread only.
+     **/
+    void renderCurrentFrameNotAsPlayback(bool enableRenderStats, bool canAbort);
+
+    /**
      * @brief Whether the playback can be automatically restarted by a single render request
      **/
     bool isPlaybackAutoRestartEnabled() const;
@@ -703,8 +716,15 @@ public:
      * @returns False if the no thread was currently running, true if the abort request was taken into account.
      * The AutoRestart version attempts to restart the playback upon a call to renderCurrentFrame
      **/
-    bool abortRenderingAutoRestart();
+    bool abortRenderingAutoRestart(bool keepOldestRender = true);
     bool abortRenderingNoRestart(bool keepOldestRender = true);
+
+    /**
+     * @brief The user's stop of a playback (K, the stop button): unlike abortRenderingNoRestart(), it also stops a
+     * playback that is between the abort for a restart and that restart, and drops the queued playback start.
+     * A playback start that it drops ends with renderFinished(1), as an aborted render does.
+     **/
+    void stopPlayback();
 
 private:
 

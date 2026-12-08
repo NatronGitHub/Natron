@@ -18,25 +18,65 @@ of `Qt <https://www.qt.io/>`_, and understand the basics of image processing and
 OpenGL. You do **not** need prior knowledge of the OpenFX standard — it is
 introduced where needed.
 
+Your first week
+---------------
+
+A reading path for a new maintainer, from the big picture to one concrete
+change:
+
+1. :ref:`maint-overview` (the layers and the runtime objects), then the
+   :ref:`maint-codebase-map`.
+2. :ref:`maint-design`: the idioms every file uses.
+3. :ref:`maint-rendering`, ending with the :ref:`worked example
+   <maint-renderroi-example>` of one ``renderRoI`` call.
+4. :ref:`maint-knobs`: how a parameter stores, animates and links its values.
+5. :ref:`Build Natron <maint-building>` and run one test of the knob links:
+   ``Tests --gtest_filter='KnobSlave*'`` (see :ref:`maint-tests`).
+
+The :ref:`maint-glossary` defines the engine terms (RoD, RoI, render clone,
+knobs age, request pass…) that these chapters use.
+
 .. toctree::
     :maxdepth: 2
+    :caption: Start here
 
     overview
-    building
-    build-macos
-    sdk-source-mirror
     codebase-map
-    design-techniques
+    building
+    glossary
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Architecture
+
     engine
     gui
     rendering
     openfx-host
-    ofx-host-conformance
     python-bindings
     subsystems
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Working on the code
+
+    design-techniques
     contributing
     guidelines
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Build and release
+
     github-builds
+    build-macos
+    sdk-source-mirror
     qt6-migration
+
+.. toctree::
+    :maxdepth: 2
+    :caption: Audits and snapshots
+
+    ofx-host-conformance
     todo
     issue-triage

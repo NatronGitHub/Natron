@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -434,6 +434,64 @@ getOperatorStrings(std::vector<ChoiceOption>* operators)
         option.tooltip = Merge::getOperatorHelpString( (MergingFunctionEnum)i );
     }
 }
+
+/**
+ * @brief Whether the operator is a blending mode: a function of the colours of A and B, channel by channel, that does
+ * not use their alphas (multiply, plus...), as opposed to the compositing operators (over, in, mask...) and the HSL
+ * modes. The same list as isMaskable() in openfx-misc's SupportExt/ofxsMerging.h, for which the Merge node enables
+ * its Alpha masking parameter.
+ **/
+inline bool
+isMaskable(MergingFunctionEnum operation)
+{
+    switch (operation) {
+    case eMergeAverage:
+    case eMergeColorBurn:
+    case eMergeColorDodge:
+    case eMergeDifference:
+    case eMergeDivide:
+    case eMergeExclusion:
+    case eMergeFrom:
+    case eMergeFreeze:
+    case eMergeGeometric:
+    case eMergeGrainExtract:
+    case eMergeGrainMerge:
+    case eMergeHardLight:
+    case eMergeHypot:
+    case eMergeMax:
+    case eMergeMin:
+    case eMergeMinus:
+    case eMergeMultiply:
+    case eMergeOverlay:
+    case eMergePinLight:
+    case eMergePlus:
+    case eMergeReflect:
+    case eMergeSoftLight:
+
+        return true;
+    case eMergeATop:
+    case eMergeColor:
+    case eMergeConjointOver:
+    case eMergeCopy:
+    case eMergeDisjointOver:
+    case eMergeHue:
+    case eMergeIn:
+    case eMergeLuminosity:
+    case eMergeMask:
+    case eMergeMatte:
+    case eMergeOut:
+    case eMergeOver:
+    case eMergeSaturation:
+    case eMergeScreen:
+    case eMergeStencil:
+    case eMergeUnder:
+    case eMergeXOR:
+
+        return false;
+    }
+
+    return false;
+} // isMaskable
 } // namespace Merge
 
 NATRON_NAMESPACE_EXIT

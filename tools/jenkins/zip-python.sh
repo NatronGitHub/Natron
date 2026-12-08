@@ -30,8 +30,23 @@ if [ "$PYV" = 3 ]; then
         # stdlib (compileall + zip) instead of downloading it.
         PYVERFULL=3.11.9
     fi
+    # sha256 of each embedded zip (python.org lists its MD5): add the version when it changes
+    case "$PYVERFULL" in
+        3.11.9) PYEMBED_SHA256=009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b ;;
+        *) (>&2 echo "Error: zip-python.sh has no sha256 for python-${PYVERFULL}-embed-amd64.zip"); exit 1 ;;
+    esac
     # curl (unlike wget) honors ALL_PROXY, e.g. a SOCKS proxy in a build VM; -f: fail on HTTP errors
-    curl -f -L -sS --retry 5 --connect-timeout 30 -O "https://www.python.org/ftp/python/${PYVERFULL}/python-${PYVERFULL}-embed-amd64.zip"
+    curl -f -L -sS --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -O "https://www.python.org/ftp/python/${PYVERFULL}/python-${PYVERFULL}-embed-amd64.zip"
+    if command -v sha256sum > /dev/null 2>&1; then
+        PYEMBED_SUM=$(sha256sum "python-${PYVERFULL}-embed-amd64.zip" | cut -d' ' -f1)
+    else
+        PYEMBED_SUM=$(shasum -a 256 "python-${PYVERFULL}-embed-amd64.zip" | cut -d' ' -f1)
+    fi
+    if [ "$PYEMBED_SUM" != "$PYEMBED_SHA256" ]; then
+        (>&2 echo "Error: python-${PYVERFULL}-embed-amd64.zip has sha256 $PYEMBED_SUM, expected $PYEMBED_SHA256")
+        rm -f "python-${PYVERFULL}-embed-amd64.zip"
+        exit 1
+    fi
     unzip "python-${PYVERFULL}-embed-amd64.zip" "python${PYVERNODOT}.zip"
     rm "python-${PYVERFULL}-embed-amd64.zip"
     rm -rf python${PYVER}

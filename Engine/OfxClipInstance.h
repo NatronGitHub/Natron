@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -213,10 +213,23 @@ public:
     {
     }
 
-    void setClipTLS(ViewIdx view,
-                    unsigned int mipmapLevel,
-                    const ImagePlaneDesc& components);
-    void invalidateClipTLS();
+    struct ClipTLSData;
+    typedef std::shared_ptr<ClipTLSData> ClipDataTLSPtr;
+
+    /**
+     * @brief Pushes the view, mipmap level and components of an action on the clip thread storage of this thread.
+     * Returns that storage: invalidateClipTLS() pops them from it.
+     **/
+    ClipDataTLSPtr setClipTLS(ViewIdx view,
+                              unsigned int mipmapLevel,
+                              const ImagePlaneDesc& components);
+    void invalidateClipTLS(const ClipDataTLSPtr& tls);
+
+    /**
+     * @brief The number of setClipTLS() calls made on this thread, for all the clips, that invalidateClipTLS() has
+     * not undone yet: the clip thread storages that the actions running on this thread use.
+     **/
+    static int clipTLSDepthOnThisThread() WARN_UNUSED_RETURN;
 
     //returns the index of this clip if it is an input clip, otherwise -1.
     int getInputNb() const WARN_UNUSED_RETURN;
@@ -323,17 +336,15 @@ private:
         }
     };
 
-    typedef std::shared_ptr<ClipTLSData> ClipDataTLSPtr;
-
 private:
     EffectInstancePtr getEffectHolder() const;
 
     void getRegionOfDefinitionInternal(OfxTime time, ViewIdx view, unsigned int mipmapLevel, EffectInstance* associatedNode,
                                        OfxRectD* rod) const;
 
-    bool getInputImageInternal(const OfxTime time, const ViewSpec view, const OfxRectD *optionalBounds, const std::string* ofxPlane, const ImageBitDepthEnum* textureDepth, OFX::Host::ImageEffect::Image** image, OFX::Host::ImageEffect::Texture** texture);
-    bool getOutputImageInternal(const std::string* ofxPlane, const ImageBitDepthEnum* textureDepth, OFX::Host::ImageEffect::Image** image, OFX::Host::ImageEffect::Texture** texture);
-    bool getImagePlaneInternal(OfxTime time, ViewSpec view, const OfxRectD *optionalBounds, const std::string* ofxPlane, const ImageBitDepthEnum* textureDepth, OFX::Host::ImageEffect::Image** image, OFX::Host::ImageEffect::Texture** texture);
+    bool getInputImageInternal(const OfxTime time, const ViewSpec view, const OfxRectD *optionalBounds, const std::string* ofxPlane, OFX::Host::ImageEffect::Image** image);
+    bool getOutputImageInternal(const std::string* ofxPlane, OFX::Host::ImageEffect::Image** image);
+    bool getImagePlaneInternal(OfxTime time, ViewSpec view, const OfxRectD *optionalBounds, const std::string* ofxPlane, OFX::Host::ImageEffect::Image** image);
 
 private:
     friend struct OfxClipInstancePrivate;
@@ -363,6 +374,7 @@ public:
                             AccessEnum accessMode,
                             const RectI& renderWindow,
                             const Transform::Matrix3x3Ptr& mat,
+                            int transformEdges, // kNatronOfxImageEffectPropTransformEdges, with mat
                             const std::string& components,
                             int nComps,
                             double par);
@@ -387,30 +399,12 @@ public:
                        OfxImageCommon::AccessEnum accessMode,
                        const RectI& renderWindow,
                        const Transform::Matrix3x3Ptr& mat,
+                       int transformEdges,
                        const std::string& components,
                        int nComps,
                       double par)
         : OFX::Host::ImageEffect::Image()
-        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, components, nComps, par)
-    {
-    }
-};
-
-class OfxTexture
-    : public OFX::Host::ImageEffect::Texture
-      , public OfxImageCommon
-{
-public:
-    explicit OfxTexture( const OfxClipInstance::RenderActionDataPtr& renderData,
-                         const NATRON_NAMESPACE::ImagePtr& internalImage,
-                         OfxImageCommon::AccessEnum accessMode,
-                         const RectI& renderWindow,
-                         const Transform::Matrix3x3Ptr& mat,
-                         const std::string& components,
-                         int nComps,
-                        double par)
-        : OFX::Host::ImageEffect::Texture()
-        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, components, nComps, par)
+        , OfxImageCommon(this, renderData, internalImage, accessMode, renderWindow, mat, transformEdges, components, nComps, par)
     {
     }
 };

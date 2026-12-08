@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- ***** BEGIN LICENSE BLOCK *****
   - This file is part of Natron <https://natrongithub.github.io/>,
-  - Copyright (C) 2018-2023 The Natron developers
+  - Copyright (C) 2018-2027 The Natron developers
   - Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
   -
   - Natron is free software: you can redistribute it and/or modify
@@ -46,6 +46,9 @@
         <modify-function signature="getSelectedNodes(Group*)const">
             <inject-code class="target" position="beginning">
                 std::list&lt;Effect*&gt; effects = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+                if (PyErr_Occurred()) { // RuntimeError: the group was deleted
+                    return 0;
+                }
                 PyObject* ret = PyList_New((int) effects.size());
                 int idx = 0;
                 for (std::list&lt;Effect*&gt;::iterator it = effects.begin(); it!=effects.end(); ++it,++idx) {
@@ -87,6 +90,22 @@
     </object-type>
     
     <object-type name="PyViewer">
+        <!-- the template is in typesystem_engine.xml -->
+        <modify-function signature="getPlaybackMode()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getCompositingOperator()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getChannels()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getImage(RectD*,std::vector&lt;float&gt;*,int,const RectD*)const">
             <modify-argument index="return">
                 <replace-type modified-type="PyObject"/>
@@ -127,8 +146,11 @@
                 <remove-argument/>
             </modify-argument>
             <inject-code class="target" position="beginning">
-                int x,y;
+                int x = 0, y = 0;
                 %CPPSELF.%FUNCTION_NAME(&amp;x,&amp;y);
+                if ( PyErr_Occurred() ) { // RuntimeError: the node was destroyed
+                    return 0;
+                }
                 %PYARG_0 = PyTuple_New(2);
                 PyTuple_SET_ITEM(%PYARG_0, 0, %CONVERTTOPYTHON[int](x));
                 PyTuple_SET_ITEM(%PYARG_0, 1, %CONVERTTOPYTHON[int](y));
@@ -179,14 +201,26 @@
     
     <object-type name="PyTabWidget">
         <modify-function signature="splitHorizontally()">
-            <modify-argument index="return">
-                <define-ownership class="target" owner="target"/>
-            </modify-argument>
+            <!-- Python owns the new pane object. Not None: Shiboken::Object::getOwnership(None) clears the
+                 RuntimeError raised for a closed pane (#2086). -->
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+                if (%0) {
+                    Shiboken::Object::getOwnership(%PYARG_0);
+                }
+            </inject-code>
         </modify-function>
         <modify-function signature="splitVertically()">
-            <modify-argument index="return">
-                <define-ownership class="target" owner="target"/>
-            </modify-argument>
+            <!-- Python owns the new pane object. Not None: Shiboken::Object::getOwnership(None) clears the
+                 RuntimeError raised for a closed pane (#2086). -->
+            <inject-code class="target" position="beginning">
+                %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME();
+                %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+                if (%0) {
+                    Shiboken::Object::getOwnership(%PYARG_0);
+                }
+            </inject-code>
         </modify-function>
         <modify-function signature="appendTab(PyPanel*)">
             <inject-code class="target" position="beginning">

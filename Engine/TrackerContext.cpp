@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -28,6 +28,7 @@
 #include <limits>
 #include <set>
 #include <sstream> // stringstream
+#include <utility> // pair
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -531,6 +532,12 @@ TrackerContext::isCurrentlyTracking() const
     return _imp->scheduler.isWorking();
 }
 
+bool
+TrackerContext::isTrackingQueuedOrActive() const
+{
+    return _imp->scheduler.hasTaskQueuedOrActive();
+}
+
 void
 TrackerContext::abortTracking()
 {
@@ -965,6 +972,22 @@ TrackerContext::exportTrackDataFromExportOptions()
         }
     }
 
+    // The filtering parameters, which drive the internal Transform and CornerPin (Downscale Filtering: if the
+    // Tracker has it, under the name the plug-ins have)
+    {
+        const KnobIPtr filtering[] = {
+            _imp->filter.lock(),
+            _imp->clamp.lock(),
+            _imp->blackOutside.lock(),
+            _imp->downscaleFiltering.lock(),
+        };
+        for (const KnobIPtr& trackerKnob : filtering) {
+            KnobIPtr knob = trackerKnob ? createdNode->getKnobByName( trackerKnob->getName() ) : KnobIPtr();
+            if ( knob && (knob->typeName() == trackerKnob->typeName()) ) {
+                knob->cloneAndUpdateGui( trackerKnob.get() );
+            }
+        }
+    }
     {
         KnobIPtr knob = createdNode->getKnobByName(kTransformParamMotionBlur);
         if (knob) {

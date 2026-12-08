@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -87,7 +87,8 @@ NoOpBase::getTransform(double /*time*/,
                        bool /*draftRender*/,
                        ViewIdx /*view*/,
                        EffectInstancePtr* inputToTransform,
-                       Transform::Matrix3x3* transform)
+                       Transform::Matrix3x3* transform,
+                       int* /*transformEdges*/) // none: stays 0
 {
     *inputToTransform = getInput(0);
     if (!*inputToTransform) {

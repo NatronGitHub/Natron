@@ -1,7 +1,8 @@
 #!/bin/bash
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <http://www.natron.fr/>,
-# Copyright (C) 2016 INRIA and Alexandre Gauthier
+# Copyright (C) 2018-2027 The Natron developers
+# Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -30,6 +31,8 @@ echo "*** Linux installer..."
 source common.sh
 source manageBuildOptions.sh
 source manageLog.sh
+# shellcheck source=qt-modules.sh
+source qt-modules.sh
 updateBuildOptions
 
 pushd () {
@@ -265,6 +268,13 @@ function checkBundle() {
     echo "* $dir: $elfs ELF files; no system library bundled, every needed library is bundled or a system library, no symbol version newer than $SYSTEM_SYMVER_MAX"
 }
 
+# qtLinkedOK FILE: succeed if the ELF file FILE links only the Qt modules that Natron ships
+# (qt-modules.sh, #2311)
+function qtLinkedOK() {
+    # shellcheck disable=SC2046 # (one library name per word)
+    natron_qt_shipped $(objdump -p "$1" 2>/dev/null | awk '$1 == "NEEDED" {print $2}')
+}
+
 # Print the system libraries (SYSTEM_LIBS_RE) needed by the ELF files in a directory.
 function systemLibsNeeded() {
     local f lib
@@ -393,6 +403,20 @@ cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronIcon256_linux.png" "${TMP_PORTA
 cp "${TMP_BINARIES_PATH}/Resources/pixmaps/natronProjectIcon_linux.png" "${TMP_PORTABLE_DIR}/Resources/pixmaps/"
 cp -pPR "${SDK_HOME}/share/poppler" "${TMP_PORTABLE_DIR}/Resources/"
 cp -pPR "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/* "${TMP_PORTABLE_DIR}/bin/"
+# Only the Qt plug-ins that link no other Qt module than those of qt-modules.sh (#2311): not, e.g.,
+# the SQL drivers (no MySQL or PostgreSQL client libraries and licences in the package, as on
+# Windows, #2228), the EGLFS platform plug-ins or Qt 3D's scene parsers
+for d in "${SDK_HOME}/qt${QT_VERSION_MAJOR}/plugins"/*/; do
+    d="${TMP_PORTABLE_DIR}/bin/$(basename "$d")"
+    for p in "$d"/*.so; do
+        if [ -f "$p" ] && { ! natron_qt_plugin_dir_shipped "$d" || ! qtLinkedOK "$p"; }; then
+            echo "* Leaving out the Qt plug-in ${p#"${TMP_PORTABLE_DIR}/bin/"}"
+            rm -f "$p"
+        fi
+    done
+    rmdir "$d" 2>/dev/null || true # (if it is empty now)
+done
+unset d p
 
 # Copy dependencies
 for i in $CORE_DEPENDS; do
@@ -474,6 +498,16 @@ done
 # The PySide2 wheel's own Qt (PySide2/Qt) is not used: the SDK replaced its
 # libraries with links to the SDK's Qt, which is bundled in lib/.
 rm -rf "${TMP_PORTABLE_DIR}/Plugins/PySide2/Qt"
+# Only the PySide modules that link no other Qt module than those of qt-modules.sh (#2311), with
+# their .pyi
+for p in "${TMP_PORTABLE_DIR}/Plugins/PySide2"/Qt*.so; do
+    if [ -f "$p" ] && ! qtLinkedOK "$p"; then
+        m="$(basename "$p")"
+        echo "* Leaving out PySide2.${m%%.*}"
+        rm -f "${TMP_PORTABLE_DIR}/Plugins/PySide2/${m%%.*}".*
+    fi
+done
+unset p m
 
 # Remove unused stuff
 rm -rf "${TMP_PORTABLE_DIR}/lib/python${PYVER}"/{test,config,config-"${PYVER}${PYTHON_ABIFLAGS}"}
@@ -491,8 +525,8 @@ for y in $PYDYNLOAD_DEPENDS; do
     fi
 done
 
-# Copy PySide dependencies
-PYSIDE_DEPENDS=$(sdkDepends $(for p in "${pyside_packages[@]}"; do find "${SDK_HOME}/lib/python${PYVER}/site-packages/$p" -maxdepth 1 -type f -name '*.so*'; done))
+# Copy PySide dependencies (of the shipped PySide modules)
+PYSIDE_DEPENDS=$(sdkDepends $(for p in "${pyside_packages[@]}"; do find "${TMP_PORTABLE_DIR}/Plugins/$p" -maxdepth 1 -type f -name '*.so*'; done))
 for y in $PYSIDE_DEPENDS; do
     dep=$(basename "$y")
     if [ ! -f "${TMP_PORTABLE_DIR}/lib/$dep" ]; then
@@ -500,8 +534,9 @@ for y in $PYSIDE_DEPENDS; do
     fi
 done
 
-# Remove any pycache
-(cd "${TMP_PORTABLE_DIR}" ; find . -name __pycache__ -exec rm -rf {} \;) || true
+# Remove any pycache. -prune: find must not descend into the directories it removes (it printed
+# a "No such file or directory" error for each of them), and a real rm failure must stop the build
+(cd "${TMP_PORTABLE_DIR}" ; find . -type d -name __pycache__ -prune -exec rm -rf {} +)
 
 # Strip pyside and python depends
 if [ "${COMPILE_TYPE}" != "debug" ]; then
@@ -649,6 +684,8 @@ installPlugin "Shadertoy" "$ALL_NATRON_LIBS"
 installPlugin "Arena" "$ALL_NATRON_LIBS"
 installPlugin "ArenaCL" "$ALL_NATRON_LIBS"
 installPlugin "GMIC" "$ALL_NATRON_LIBS"
+# installPlugin skips a missing bundle: the package must have them all (#2281)
+"$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 
 # Generate documentation
 bash "$CWD"/gen-natron-doc.sh
@@ -656,6 +693,15 @@ bash "$CWD"/gen-natron-doc.sh
 # No system runtime may be bundled, and the binaries must run with the system libraries of
 # the oldest supported distribution (Rocky Linux 9)
 checkBundle "${TMP_PORTABLE_DIR}"
+# only the Qt libraries of qt-modules.sh (#2311)
+natron_qt_check_libs "${TMP_PORTABLE_DIR}/lib"
+# every bundled library has a licence entry (#2228)
+"$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
+# GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
+# notices say
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    "$CWD"/check-gpl-libraw.sh "${TMP_PORTABLE_DIR}"
+fi
 
 # The OFX plug-in bundles, with openfx's linuxCheckBundle.sh: it also checks their DT_RUNPATH/
 # DT_RPATH, which fixrpath and installPlugin set with "patchelf ... || true", and that every
@@ -674,14 +720,15 @@ rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # The tests need no display: use Qt's offscreen platform with or without valgrind.
 # Not on aarch64, where valgrind is too slow (see build-natron.sh).
 # No Python caches (PYTHONDONTWRITEBYTECODE): Tests loads the PyPlugs, and their __pycache__ would
-# be put in the archive with the tree (#1923).
+# be put in the archive with the tree (#1923). run_with_backtrace (common.sh): a hung test prints the
+# backtraces of all threads (#2137).
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
-    # without DeepGraphRender.VeryDeepChain, too slow under valgrind (see build-natron.sh)
-    env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER=-DeepGraphRender.VeryDeepChain QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
+    # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh)
+    run_with_backtrace 1800 env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"
-    env PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen $TIMEOUT -s KILL 1800 "${TMP_PORTABLE_DIR}/bin/Tests"
+    run_with_backtrace 1800 env PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen "${TMP_PORTABLE_DIR}/bin/Tests"
 fi
 rm "${TMP_PORTABLE_DIR}/bin/Tests"
 

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -21,10 +21,12 @@
 // built in the build tree and never installed. Each plug-in records what happened in named counters,
 // which the tests read with NatronTestPluginGetCounter().
 //
-// - net.natron.test.ParamInteract: a Double parameter with a parameter interact. Counts whether the
-//   interact is destroyed before or after its effect instance ("An interact instance must always be
+// - net.natron.test.ParamInteract: two Double parameters with a parameter interact. Counts whether the
+//   interacts are destroyed before or after their effect instance ("An interact instance must always be
 //   associated with an effect instance, so it gets created after the effect and destroyed before the
-//   effect", ofxInteracts.rst).
+//   effect", ofxInteracts.rst). The interact sizes (kOfxParamPropInteractSizeAspect, MinimumSize and
+//   PreferedSize) are 2.5, 20.5x15.25 and 200x50 on the parameter descriptor of "value", and 3, 30.5x25.75 and
+//   300x60 on the interact descriptor, where "legacy" gets them (Tests/OfxParamInteract_Test.cpp).
 // - net.natron.test.SingleInstance: sets kOfxImageEffectPluginPropSingleInstance, and counts its live
 //   instances. Its kOfxImageEffectActionGetRegionOfDefinition blocks while the counter
 //   SingleInstance.blockRoD is set.
@@ -42,6 +44,7 @@
 //     choosing a preset sets "presetA", "presetB" and "presetC" in a paramEditBegin/paramEditEnd block,
 //     and sets "preset" back to 0;
 //   - "uiOnly" has kOfxParamPropEvaluateOnChange=0, "noUndo" has kOfxParamPropCanUndo=0;
+//   - "doubleStatic", "double2DStatic" and "stringStatic" have kOfxParamPropAnimates=0 (Tests/KnobNonAnimatingKeys_Test.cpp);
 //   - "double2DRanged" sets a range (kOfxParamPropMin/Max 0 to 1) but no display range, which the range resets
 //     (Tests/OfxParamRange_Test.cpp);
 //   - "intRect", "intRect2", "doubleRect" and "doubleRect2" are Natron rectangles (kNatronOfxParamPropTypeRectangle):
@@ -54,11 +57,16 @@
 //   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
+//   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
+//   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
+//   without a parameter change (so the hashes stay the same).
 // - net.natron.test.MultiPAR: two inputs, Source and B, and kOfxImageEffectPropSupportsMultipleClipPARs.
 //   It records the pixel aspect ratio of each input clip and image, times 1000, in render.
 // - net.natron.test.ClipGetImage: asks for a small region of Source in getRegionsOfInterest; in render,
 //   fetches that small region, then a larger one, and counts the images that don't cover the requested
-//   region (clipped to the RoD) and the calls that returned the same handle twice.
+//   region (clipped to the RoD) and the calls that returned the same handle twice. A render calls the function
+//   of NatronTestPluginSetClipGetImageRenderHook(), once, after it has fetched its images
+//   (Tests/RenderTLSLifetime_Test.cpp).
 // - net.natron.test.Sequential and net.natron.test.SequentialStatus: kOfxImageEffectInstancePropSequentialRender
 //   is 1 and 0 on their descriptors. They count the renders with kOfxImageEffectPropSequentialRenderStatus 1
 //   or 0, the renders with status 1 that are not in frame order (neither the frame of the previous render
@@ -77,8 +85,8 @@
 //   loads the Source texture, ignores a failure, writes nothing and returns kOfxStatOK (a black frame).
 //   net.natron.test.GLTextureFailedInRender asks for an empty region of Source and loads that large region in
 //   the OpenGL render (with the bounds argument of clipLoadTexture), which Natron renders then. They count the
-//   clipLoadTexture calls that returned kOfxStatOK and kOfxStatErrMemory ("<id>.textureOK",
-//   "<id>.textureErrMemory").
+//   clipLoadTexture calls that returned kOfxStatOK, kOfxStatErrMemory and kOfxStatFailed ("<id>.textureOK",
+//   "<id>.textureErrMemory", "<id>.textureFailed").
 //   The CPU renders of these plug-ins fill the output with 1.
 // - net.natron.test.Generator: its "wide" parameter sets its region of definition to (0, 0, kWideWidth, 1).
 // - net.natron.test.Question: the "ask", "askFromThread" and "askHost" push buttons post a kOfxMessageQuestion
@@ -100,6 +108,7 @@
 // "unload <id> live=<live instances>" to the file it names, for the tests that check what a Natron
 // process did before it exited (Tests/gui/run_renderer_exit_unload_test.py, #1557).
 
+#include <atomic>
 #include <chrono>
 #include <climits>
 #include <cstdio>
@@ -159,6 +168,8 @@ const OfxMessageSuiteV1* gMessageSuite = 0;
 // everything below is protected by gMutex: the host may call the actions from several threads
 std::mutex gMutex;
 std::map<std::string, int> gCounters;
+// the function of NatronTestPluginSetClipGetImageRenderHook()
+std::atomic<void (*)()> gClipGetImageRenderHook{nullptr};
 std::set<OfxImageEffectHandle> gLiveEffects;
 std::map<OfxInteractHandle, OfxImageEffectHandle> gInteractEffects;
 // net.natron.test.Params: the parameter sets of the live instances, and the reasons of the
@@ -359,6 +370,17 @@ paramInteractMain(const char* action,
     OfxInteractHandle interact = (OfxInteractHandle)handle;
 
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        // the size properties where plug-ins written for older hosts set them: on the interact descriptor
+        OfxPropertySetHandle props;
+        if (gInteractSuite->interactGetPropertySet(interact, &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        const double minimumSize[2] = { 30.5, 25.75 };
+        const int preferredSize[2] = { 300, 60 };
+        gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 3.);
+        gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
+        gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxActionCreateInstance) == 0) {
@@ -421,6 +443,17 @@ paramInteractPluginMain(const char* action,
         OfxParamSetHandle paramSet = getParamSet(effect);
         OfxPropertySetHandle props;
         if ( !paramSet || (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "value", &props) != kOfxStatOK) ) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
+        // the size properties where ofxParam.h puts them: on the parameter descriptor
+        const double minimumSize[2] = { 20.5, 15.25 };
+        const int preferredSize[2] = { 200, 50 };
+        gPropSuite->propSetDouble(props, kOfxParamPropInteractSizeAspect, 0, 2.5);
+        gPropSuite->propSetDoubleN(props, kOfxParamPropInteractMinimumSize, 2, minimumSize);
+        gPropSuite->propSetIntN(props, kOfxParamPropInteractPreferedSize, 2, preferredSize);
+        // "legacy": the same interact, with the size properties on the interact descriptor only
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "legacy", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
         gPropSuite->propSetPointer(props, kOfxParamPropInteractV1, 0, (void*)&paramInteractMain);
@@ -698,6 +731,18 @@ paramsDescribeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetInt(props, kOfxParamPropCanUndo, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeDouble, "doubleStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeDouble2D, "double2DStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
+    if (paramsDefine(paramSet, kOfxParamTypeString, "stringStatic", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     // a range without a display range: setting the range resets the display range to it (ofxParam.h)
     if (paramsDefine(paramSet, kOfxParamTypeDouble2D, "double2DRanged", &props) != kOfxStatOK) {
         return kOfxStatFailed;
@@ -963,46 +1008,13 @@ contains(const OfxRectI& outer,
     return outer.x1 <= inner.x1 && outer.y1 <= inner.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
 }
 
-// Fill the render window of the output image (RGBA float, the only format the plug-ins support) with
-// value, in a CPU render.
+// Fill the render window of the output image with value, in a CPU render.
 OfxStatus
 fillOutput(OfxImageEffectHandle effect,
            OfxPropertySetHandle inArgs,
            float value)
 {
-    OfxTime time = 0.;
-    OfxRectI renderWindow;
-    OfxImageClipHandle output = getClip(effect, kOfxImageEffectOutputClipName);
-    OfxPropertySetHandle image = 0;
-
-    if ( !output || (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
-         (gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1) != kOfxStatOK) ||
-         (gEffectSuite->clipGetImage(output, time, 0, &image) != kOfxStatOK) ) {
-        return kOfxStatFailed;
-    }
-    void* data = 0;
-    OfxRectI bounds;
-    int rowBytes = 0;
-    OfxStatus stat = kOfxStatOK;
-    if ( (gPropSuite->propGetPointer(image, kOfxImagePropData, 0, &data) != kOfxStatOK) ||
-         (gPropSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) != kOfxStatOK) ||
-         (gPropSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) || !data ) {
-        stat = kOfxStatFailed;
-    } else {
-        const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
-        const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
-        const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
-        const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
-        for (int y = y1; y < y2; ++y) {
-            float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
-            for (int x = x1; x < x2; ++x, pix += 4) {
-                pix[0] = pix[1] = pix[2] = pix[3] = value;
-            }
-        }
-    }
-    gEffectSuite->clipReleaseImage(image);
-
-    return stat;
+    return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, value);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1055,6 +1067,17 @@ generatorPluginMain(const char* action,
         }
 
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) {
+        bool failRoD;
+        {
+            std::lock_guard<std::mutex> l(gMutex);
+            ++gCounters["Generator.regionOfDefinition"];
+            failRoD = gCounters["Generator.failRoD"] != 0;
+        }
+        if (failRoD) {
+            return kOfxStatFailed;
+        }
     }
     if ( (std::strcmp(action, kOfxImageEffectActionGetRegionOfDefinition) == 0) ||
          (std::strcmp(action, kOfxImageEffectActionRender) == 0) ) {
@@ -1277,6 +1300,9 @@ clipGetImagePluginMain(const char* action,
         }
         if (large2) {
             gEffectSuite->clipReleaseImage(large2);
+        }
+        if ( void (*hook)() = gClipGetImageRenderHook.exchange(nullptr) ) {
+            hook();
         }
 
         return fillOutput(effect, inArgs, 0.f);
@@ -1575,6 +1601,8 @@ gpuRenderFailedMain(const char* action,
                     glSuite->clipFreeTexture(texture);
                 } else if (stat == kOfxStatErrMemory) {
                     incrementCounter(id + ".textureErrMemory");
+                } else if (stat == kOfxStatFailed) {
+                    incrementCounter(id + ".textureFailed");
                 }
 
                 // a plug-in that goes on without its input: a black frame
@@ -1739,6 +1767,49 @@ natronTestSetCounter(const std::string& name,
     setCounter(name, value);
 }
 
+OfxStatus
+natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
+                     const OfxImageEffectSuiteV1* effectSuite,
+                     OfxImageEffectHandle effect,
+                     OfxPropertySetHandle inArgs,
+                     float value)
+{
+    OfxTime time = 0.;
+    OfxRectI renderWindow;
+    OfxImageClipHandle output = 0;
+    OfxPropertySetHandle image = 0;
+
+    if ( (effectSuite->clipGetHandle(effect, kOfxImageEffectOutputClipName, &output, 0) != kOfxStatOK) || !output ||
+         (propSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (propSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1) != kOfxStatOK) ||
+         (effectSuite->clipGetImage(output, time, 0, &image) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    void* data = 0;
+    OfxRectI bounds;
+    int rowBytes = 0;
+    OfxStatus stat = kOfxStatOK;
+    if ( (propSuite->propGetPointer(image, kOfxImagePropData, 0, &data) != kOfxStatOK) ||
+         (propSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) != kOfxStatOK) ||
+         (propSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) || !data ) {
+        stat = kOfxStatFailed;
+    } else {
+        const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
+        const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
+        const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
+        const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
+        for (int y = y1; y < y2; ++y) {
+            float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
+            for (int x = x1; x < x2; ++x, pix += 4) {
+                pix[0] = pix[1] = pix[2] = pix[3] = value;
+            }
+        }
+    }
+    effectSuite->clipReleaseImage(image);
+
+    return stat;
+}
+
 int
 natronTestExchangeCounter(const std::string& name,
                           int value)
@@ -1808,6 +1879,16 @@ NatronTestPluginGetCounter(const char* name)
 {
     return natronTestGetCounter(name);
 }
+// For the tests (Tests/OfxTestPlugin.h): hook is called by the next render of a ClipGetImage plug-in, once (nullptr:
+// none).
+OfxExport void NatronTestPluginSetClipGetImageRenderHook( void (*hook)() );
+
+OfxExport void
+NatronTestPluginSetClipGetImageRenderHook( void (*hook)() )
+{
+    gClipGetImageRenderHook = hook;
+}
+
 // For the tests (Tests/OfxTestPlugin.h): set a counter, e.g. to reset a maximum.
 OfxExport void NatronTestPluginSetCounter(const char* name, int value);
 

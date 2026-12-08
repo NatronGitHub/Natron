@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -20,6 +19,8 @@
 // Tests of the cache IDs of the nodes, which identify the owner of each cache entry:
 // - #1848: the asynchronous removal of the cache entries of a destroyed node must not remove those of a node
 //   created afterwards with the same name.
+// - #1855: two live nodes never share a cache ID, in any group or project of the process, so that the cleanup of
+//   one never removes the entries of the other; a project opened again keeps its cache IDs.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -30,14 +31,19 @@
 #include "Global/Macros.h"
 
 #include <list>
+#include <map>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <gtest/gtest.h>
+
+#include <QtCore/QTemporaryDir>
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CacheEntryHolder.h"
+#include "Engine/CLArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/FrameEntry.h"
 #include "Engine/FrameKey.h"
@@ -46,6 +52,8 @@
 #include "Engine/ImageKey.h"
 #include "Engine/ImagePlaneDesc.h"
 #include "Engine/Node.h"
+#include "Engine/NodeGroup.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
 #include "Engine/TextureRect.h"
 #include "Engine/ViewIdx.h"
@@ -98,6 +106,47 @@ protected:
 
     NodePtr _node;
 };
+
+// Creates in group a copy of the serialized node, and of the nodes in it, as NodeGraphPrivate::pasteNode() does for
+// a paste, a duplicate or Ctrl+G (Group from selection)
+NodePtr
+pasteNode(const NodeSerializationPtr& serialization,
+          const NodeCollectionPtr& group)
+{
+    CreateNodeArgs args(serialization->getPluginID(), group);
+    args.setProperty<NodeSerializationPtr>(kCreateNodeArgsPropNodeSerialization, serialization);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+    NodePtr node = group->getApplication()->createNode(args);
+    NodeGroupPtr isGroup = node ? std::dynamic_pointer_cast<NodeGroup>( node->getEffectInstance() ) : NodeGroupPtr();
+    if (isGroup) {
+        const std::list<NodeSerializationPtr>& children = serialization->getNodesCollection();
+        for (std::list<NodeSerializationPtr>::const_iterator it = children.begin(); it != children.end(); ++it) {
+            pasteNode(*it, isGroup);
+        }
+    }
+
+    return node;
+}
+
+// Each cache ID of the nodes of the projects, with the first node that has it: a failure names both nodes
+void
+expectUniqueCacheIDs(const std::list<ProjectPtr>& projects)
+{
+    std::map<std::string, std::string> owners;
+    for (std::list<ProjectPtr>::const_iterator p = projects.begin(); p != projects.end(); ++p) {
+        NodesList nodes;
+        (*p)->getNodes_recursive(nodes, false);
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            const std::string name = (*p)->getApp()->getAppIDString() + '.' + (*it)->getFullyQualifiedName();
+            const std::pair<std::map<std::string, std::string>::iterator, bool> inserted =
+                owners.insert( std::make_pair( (*it)->getCacheID(), name ) );
+            EXPECT_TRUE(inserted.second) << "cache ID " << (*it)->getCacheID() << " of " << name << " and "
+                                         << inserted.first->second;
+        }
+    }
+}
 } // anonymous namespace
 
 // #1848: destroying a node queues the removal of its entries from the node cache, the disk cache and the viewer
@@ -166,4 +215,111 @@ TEST_F(CacheHolderID, CleanupOfDestroyedNodeKeepsEntriesOfNewNodeWithSameName)
     std::list<FrameEntryPtr> textures;
     EXPECT_TRUE( appPTR->getTexture(frameKey, &textures) ) << "viewer cache, cache ID " << node->getCacheID();
     textures.clear();
+}
+
+// #1855: a node pasted into another group keeps its script name, so the serialized cache ID of the original was
+// free in that group: the copy got it. Destroying the copy, or a change of its hash, then removed the cache entries
+// of the original.
+TEST(CacheIDUnique, PasteIntoAnotherGroup)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NodePtr original = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(original) );
+    NodePtr groupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(groupNode) );
+    NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( groupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(group) );
+
+    NodePtr copy = pasteNode(std::make_shared<NodeSerialization>(original), group);
+    ASSERT_TRUE( bool(copy) );
+    ASSERT_EQ( original->getScriptName(), copy->getScriptName() );
+    EXPECT_NE( original->getCacheID(), copy->getCacheID() );
+    expectUniqueCacheIDs({ project });
+}
+
+// #1855: Ctrl+G (Group from selection) copies the selected nodes into a new Group (see
+// GroupFromSelectionCommand::redo()) and keeps the originals for undo. A selected Group is copied with the nodes
+// in it, whose serialized cache IDs were free in the new Group.
+TEST(CacheIDUnique, GroupFromSelection)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    NodePtr innerGroupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(innerGroupNode) );
+    NodeGroupPtr innerGroup = std::dynamic_pointer_cast<NodeGroup>( innerGroupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(innerGroup) );
+    ASSERT_TRUE( bool( NatronTest::createNode(PLUGINID_NATRON_DOT, innerGroup) ) );
+
+    // The selection is the Dot and the Group with its Dot
+    NodePtr newGroupNode = NatronTest::createNode(PLUGINID_NATRON_GROUP, project, NatronTest::GroupInitialNodes::eNone);
+    ASSERT_TRUE( bool(newGroupNode) );
+    NodeGroupPtr newGroup = std::dynamic_pointer_cast<NodeGroup>( newGroupNode->getEffectInstance() );
+    ASSERT_TRUE( bool(newGroup) );
+    ASSERT_TRUE( bool( pasteNode(std::make_shared<NodeSerialization>(dot), newGroup) ) );
+    ASSERT_TRUE( bool( pasteNode(std::make_shared<NodeSerialization>(innerGroupNode), newGroup) ) );
+    ASSERT_EQ( 3u, newGroup->getNodes().size() + innerGroup->getNodes().size() );
+
+    expectUniqueCacheIDs({ project });
+}
+
+// #1855: two projects in one process (a second window, the internal project of a Precomp node) have nodes with
+// the same fully qualified names, which were their cache IDs.
+TEST(CacheIDUnique, TwoProjects)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    // a second project: an internal instance, as the one of a Precomp node
+    AppInstancePtr app2 = appPTR->newBackgroundInstance(CLArgs(), true);
+    ASSERT_TRUE( bool(app2) );
+    // Quits the second app when the test ends, also when an ASSERT fails: its nodes would keep their cache IDs
+    struct QuitOnExit
+    {
+        AppInstancePtr app;
+        ~QuitOnExit() { app->quitNow(); }
+    } quitApp2 = { app2 };
+    // the Dot of the second project, and a copy of the Dot of the first one (copied from one window to the other)
+    NodePtr dot2;
+    {
+        CreateNodeArgs args( PLUGINID_NATRON_DOT, app2->getProject() );
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+        dot2 = app2->createNode(args);
+    }
+    ASSERT_TRUE( bool(dot2) );
+    EXPECT_EQ( dot->getFullyQualifiedName(), dot2->getFullyQualifiedName() );
+    EXPECT_TRUE( bool( pasteNode(std::make_shared<NodeSerialization>(dot), app2->getProject()) ) );
+
+    expectUniqueCacheIDs({ app->getProject(), app2->getProject() });
+}
+
+// #1855: a project opened again in the same process keeps the cache IDs it was saved with, so that its cache
+// entries stay valid: closing a project releases the cache IDs of its nodes, and retires none (it removes none of
+// their cache entries). It also passed before the fix, which kept no list of the live cache IDs: it guards the
+// release of the cache IDs when the project closes.
+TEST(CacheIDUnique, ProjectOpenedAgainKeepsItsCacheIDs)
+{
+    NatronTest::ProjectResetScope resetProject; // removes the nodes, also when an ASSERT fails
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("cacheid.ntp");
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    NodePtr dot = NatronTest::createNode(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( bool(dot) );
+    const std::string scriptName = dot->getScriptName();
+    const std::string cacheID = dot->getCacheID();
+    ASSERT_FALSE( cacheID.empty() );
+    ASSERT_TRUE( project->saveProject(dir, name, 0) );
+    dot.reset();
+
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(scriptName);
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( cacheID, loaded->getCacheID() );
 }

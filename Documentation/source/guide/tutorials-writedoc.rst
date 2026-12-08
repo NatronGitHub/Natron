@@ -24,6 +24,10 @@ Most contributions go to the :ref:`user-guide`, in
 ``Documentation/source/guide``. To change a page, open its ``.rst`` file in
 any plain-text editor.
 
+Describe what Natron does now, and what is known not to work, in plain words:
+the documentation doesn't cite GitHub issues or pull requests (no ``#NNNN``
+and no links to them). Mention the issue in your pull request instead.
+
 .. note:: Some files are generated from Natron and the plug-ins, by
    ``tools/genStaticDocs.sh``, and must not be edited by hand:
 

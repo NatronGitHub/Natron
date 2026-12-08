@@ -17,7 +17,7 @@ Nodes and the graph
   ``AppManager`` factory path.
 - ``NodeCollection`` and ``NodeGroup`` (``NodeGroup.cpp``): containers of nodes.
   ``NodeGroup`` is both an effect and a collection, giving Natron recursive
-  sub-graphs and PyPlugs. ``GroupInput``/``GroupOutput`` are the group's I/O
+  sub-graphs and :term:`PyPlugs <PyPlug>`. ``GroupInput``/``GroupOutput`` are the group's I/O
   proxies.
 - ``Project`` (``Project.cpp``, ``ProjectPrivate.*``): the document root, a
   ``NodeCollection`` and a ``KnobHolder``. Owns project format, frame range,
@@ -29,28 +29,18 @@ Effects
 - ``EffectInstance`` (``EffectInstance.cpp``, ``EffectInstanceRenderRoI.cpp``,
   ``EffectInstancePrivate.*``): the abstract behavior of a node and the entry
   point to rendering (:ref:`maint-rendering`). Defines the *actions* an effect
-  supports — region of definition, region of interest, frames needed, get
+  supports — :term:`region of definition`, :term:`region of interest`, frames needed, get
   metadata, and render.
 - ``OutputEffectInstance``: base for effects that can *drive* a render (it
-  owns a ``RenderEngine``). Despite the name, it is the base of most effects:
-  OpenFX effects, the Viewer, groups and the no-op nodes (see
-  :ref:`maint-architecture`).
-- OpenFX effects: ``OfxEffectInstance`` (through ``AbstractOfxEffectInstance``)
-  wraps a plug-in; see :ref:`maint-openfx`.
-- Built-in effects, by base class:
-
-  - ``OutputEffectInstance``: ``ViewerInstance``, ``DiskCacheNode``,
-    ``NoOpBase`` (and its subclasses ``Dot``, ``Backdrop``, ``GroupInput``,
-    ``GroupOutput``), ``NodeGroup``;
-  - ``NodeGroup``: ``WriteNode`` (which embeds an OFX writer plug-in) and
-    ``TrackerNode``;
-  - ``EffectInstance``: ``ReadNode`` (which embeds an OFX reader plug-in),
-    ``RotoPaint`` (and its subclass ``RotoNode``), ``RotoSmear`` (internal,
-    used by smear strokes), ``PrecompNode``, ``OneViewNode``,
-    ``JoinViewsNode``.
-
-  They are registered in ``AppManager::loadBuiltinNodePlugins()``; see
-  :ref:`maint-builtin-node` to add one.
+  owns a ``RenderEngine``). Despite the name, it is the base of most effects.
+- OpenFX effects: ``OfxEffectInstance`` wraps a plug-in; see
+  :ref:`maint-openfx`.
+- Built-in effects: ``ViewerInstance``, ``ReadNode`` and ``WriteNode`` (which
+  embed an OFX reader or writer plug-in), ``RotoPaint``, ``TrackerNode``,
+  ``NodeGroup``, ``Dot``, ``Backdrop``, ``PrecompNode``, … Which class derives
+  from which is in :ref:`maint-effect-hierarchy`. They are registered in
+  ``AppManager::loadBuiltinNodePlugins()``; see :ref:`maint-builtin-node` to
+  add one.
 
 Parameters: the Knob system
 ---------------------------
@@ -124,9 +114,15 @@ Tracking
 The planar/point tracker: ``TrackerContext`` (``TrackerContext.cpp``,
 ``TrackerContextPrivate.*``), ``TrackMarker``, ``TrackerNode`` +
 ``TrackerNodeInteract`` (the built-in node and its overlay), and
-``TrackerFrameAccessor`` (feeds pixels to the solver). The heavy lifting is done
-by the bundled **libmv** (``mv::AutoTrack``), **ceres** and **openMVG**
-libraries.
+``TrackerFrameAccessor`` (feeds pixels to the solver). The tracking itself is
+done by the bundled **libmv** (``mv::AutoTrack``) and **ceres** libraries. The
+Transform and CornerPin models are fitted to the tracks by Natron's PROSAC
+robust estimator (namespace ``Robust``, Eigen only): ``Prosac.h`` (the
+estimator), ``ProsacKernelAdaptor.h`` (normalization, scoring, M-estimator and
+least squares), ``RobustSolvers.h`` (the translation, similarity, homography
+and fundamental-matrix solvers), ``RobustSampling.h`` and
+``RobustEstimationTypes.h``. The model search is tested by ``ModelSearch.*`` in
+``Tests/Tracker_Test.cpp``.
 
 Application services
 --------------------
@@ -142,10 +138,11 @@ Application services
 - ``TimeLine``: the current-frame model.
 - ``StandardPaths``, ``ProcInfo``, ``MemoryInfo``, ``Log``: environment,
   process and logging utilities.
-- ``OSGLContext`` (+ ``_mac``/``_win``/``_x11``/``_wayland`` backends, with the
-  ``_xdg`` helper on Linux): off-screen OpenGL contexts for GPU rendering
-  (on Linux the X11 and Wayland backends use the internal ``OSGLContext_glx_data``
-  / ``OSGLContext_egl_data`` structures). ``GPUContextPool`` pools them.
+- ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts
+  of the renders. The contexts themselves are openfx HostSupport's
+  (``ofxhOpenGLContext.h``). The pool lists the renderers and the devices of
+  the Preferences, and gives a frame render its context and an instance its
+  OpenGL render; see :ref:`maint-gpu-contexts`.
 
 The Python API
 --------------

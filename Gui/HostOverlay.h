@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -27,6 +27,9 @@
 // ***** END PYTHON BLOCK *****
 
 #include "Global/Macros.h"
+
+#include <list>
+#include <string>
 
 #include "Global/GlobalDefines.h"
 
@@ -156,6 +159,12 @@ public:
     void draw(double time,
               const RenderScale& renderScale,
               ViewIdx view);
+
+    // In test mode, the handles that draw() drew since clearDrawnParams(), in drawing order: the script name of the
+    // parameter of each (the position, translate or from1 parameter), for NatronGuiTest.getOverlayInfo()
+    void clearDrawnParams();
+    void recordDrawnParam(const KnobIPtr& knob);
+    const std::list<std::string>& getDrawnParams() const;
 
 
     bool penMotion(double time,

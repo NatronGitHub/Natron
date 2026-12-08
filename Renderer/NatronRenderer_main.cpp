@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -46,6 +46,18 @@
 #include "Engine/CLArgs.h"
 
 NATRON_NAMESPACE_USING
+
+#ifdef Q_OS_WIN
+// Hybrid laptops (NVIDIA Optimus, AMD PowerXpress): the drivers run an executable that exports these symbols with
+// the value 1 on the discrete, high-performance GPU. They must be exported by the executable itself, not by a
+// library (they were in Engine/OSGLContext_win.cpp, disabled, before #1984). Natron's OpenGL renders and its
+// viewer then use that GPU.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
 
 
 #ifdef Q_OS_WIN

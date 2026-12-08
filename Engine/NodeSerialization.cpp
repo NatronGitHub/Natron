@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -31,8 +31,10 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/Knob.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
+#include "Engine/PlaceholderNode.h"
 #include "Engine/RotoLayer.h"
 #include "Engine/NodeGroupSerialization.h"
 #include "Engine/RotoContext.h"
@@ -54,8 +56,28 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
     , _hasTrackerContext(false)
     , _node()
     , _pythonModuleVersion(0)
+    , _convertedPyPlugVersion(0)
 {
     if (n) {
+        if ( PlaceholderNode* placeholder = dynamic_cast<PlaceholderNode*>( n->getEffectInstance().get() ) ) {
+            // the node it stands for, as the project file has it, with the name, the connections, the links and the
+            // expressions it has now
+            if ( const NodeSerializationPtr saved = placeholder->getSavedNode() ) {
+                placeholder->refreshSavedLinksAndExpressions();
+                *this = *saved;
+                _node = n;
+                _nodeLabel = n->getLabel_mt_safe();
+                _nodeScriptName = n->getScriptName_mt_safe();
+                _inputs.clear();
+                // the inputs of a project of Natron 1 are by index, those of the plug-in by label: lost
+                if ( serializeInputs && saved->getOldInputs().empty() ) {
+                    n->getInputNames(_inputs);
+                }
+                _oldInputs.clear();
+
+                return;
+            }
+        }
         _node = n;
 
         ///All this code is MT-safe
@@ -109,7 +131,9 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
                     continue;
                 }
 
-                if ( !knobs[i]->hasModificationsForSerialization() ) {
+                // (a menu that has a saved option that it doesn't have yet keeps it, whatever its value)
+                const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( knobs[i].get() );
+                if ( !knobs[i]->hasModificationsForSerialization() && ( !isChoice || isChoice->getPendingOptionID().empty() ) ) {
                     continue;
                 }
             }
@@ -138,6 +162,16 @@ NodeSerialization::NodeSerialization(const NodePtr & n,
         if ( !n->hasPyPlugBeenEdited() ) {
             _pythonModule = n->getPluginPythonModule();
             _pythonModuleVersion = n->getMajorVersion();
+        } else if ( !n->isPyPlug() ) {
+            // a PyPlug converted to a Group keeps what Export as PyPlug proposes (#1754)
+            _convertedPyPlugID = n->getPyPlugID();
+            if ( !_convertedPyPlugID.empty() ) {
+                _convertedPyPlugVersion = n->getPyPlugMajorVersion();
+                _convertedPyPlugLabel = n->getPyPlugLabel();
+                _convertedPyPlugDescription = n->getPyPlugDescription();
+                _convertedPyPlugIconFilePath = n->getPyPlugIconFilePath();
+                _convertedPyPlugGrouping = n->getPyPlugGroupingString();
+            }
         }
 
         _pluginMajorVersion = n->getMajorVersion();

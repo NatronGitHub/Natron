@@ -288,6 +288,7 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
 
     cd "$TMP_PATH/openfx-misc"
 
+    # With an OSMesa link-flags.txt (below), llvm-config only checks that the archive's LLVM runs.
     llvmversion="$(${LLVM_PATH}/bin/llvm-config --version)"
     case "$llvmversion" in
         2.*)
@@ -318,14 +319,17 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     MESALIB="-lOSMesa"
     if [ -s "$OSMESA_PATH/lib/libMangledOSMesa32.a" ]; then
         MESALIB="-lMangledOSMesa32"
-        if [ "$PKGOS" = "Windows" ]; then
-            # The static OSMesa (Mesa >= 25, mingw-w64-osmesa) needs the Windows system
-            # libraries of its osmesa.pc's Libs.private: synchronization (WaitOnAddress and
-            # WakeByAddress* in Mesa's futex.c) and ws2_32 (#1858).
-            MESALIB="${MESALIB} -lsynchronization -lws2_32"
-        fi
     fi
     GLULIB="-lMangledGLU"
+    # An osmesa-install archive (on Windows, Natron's osmesa package, which has it in
+    # ${MINGW_PREFIX}/osmesa) lists all the libraries to link, in order, in link-flags.txt: OSMesa,
+    # GLU, its LLVM (in ../llvm/lib), and the system and C++ runtime libraries (on Windows,
+    # synchronization and ws2_32 for Mesa, #1858, and libstdc++ or libc++, #2141; on macOS and
+    # Linux, zlib for Mesa's shader cache, also linked below without link-flags.txt).
+    misc_link_flags=""
+    if [ -s "$OSMESA_PATH/link-flags.txt" ]; then
+        misc_link_flags="$(tr '\r\n' '  ' < "$OSMESA_PATH/link-flags.txt")"
+    fi
 
     # openfx-misc builds with openfx's CMake helpers since openfx-misc#152 (with Apple clang,
     # OpenMP comes from MacPorts' libomp).
@@ -336,12 +340,40 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
     misc_llvm="$LLVM_PATH"
     misc_sdk="$SDK_HOME"
     misc_llvm_lib="$LLVM_LIB"
+    # The licences of the OSMesa, GLU and LLVM linked statically into Shadertoy, from Natron's
+    # tools/license/components (the checkout of launchBuildMain.sh, else the one of these scripts):
+    # openfx-misc installs them into Shadertoy.ofx.bundle/Contents/Resources/licenses (#2140)
+    misc_components=""
+    for d in "$TMP_PATH/Natron/tools/license/components" "$CWD/../license/components"; do
+        if [ -s "$d/LICENSE-LLVM.txt" ]; then
+            misc_components="$d"
+            break
+        fi
+    done
+    if [ -z "$misc_components" ]; then
+        (>&2 echo "Error: no Natron tools/license/components with LICENSE-LLVM.txt, for the licences of Shadertoy's OSMesa and LLVM")
+        exit 1
+    fi
+    misc_licenses="$TMP_PATH/osmesa-licenses"
+    rm -rf "$misc_licenses"
+    mkdir -p "$misc_licenses"
+    cp "$misc_components/LICENSE-Mesa.txt" "$misc_components/LICENSE-LLVM.txt" "$misc_licenses/"
+    # GLU's libtess, and the rest of GLU, are under the SGI Free Software License B
+    cp "$misc_components/LICENSE-libtess.txt" "$misc_licenses/LICENSE-GLU.txt"
     if [ "$PKGOS" = "Windows" ]; then
         # cmake.exe is a native program: pass Windows paths (untested here)
         misc_osmesa="$(cygpath -m "$OSMESA_PATH")"
         misc_llvm="$(cygpath -m "$LLVM_PATH")"
         misc_sdk="$(cygpath -m "$SDK_HOME")"
         misc_llvm_lib="${LLVM_LIB//-L${LLVM_PATH}/-L${misc_llvm}}"
+        misc_licenses="$(cygpath -m "$misc_licenses")"
+    fi
+    if [ -n "$misc_link_flags" ]; then
+        # the archive's LLVM, not MSYS2's static LLVM of another version in ${MINGW_PREFIX}/lib (#2042)
+        misc_osmesa_libs="-L${misc_osmesa}/lib -L${misc_osmesa}/../llvm/lib ${misc_link_flags}"
+    else
+        # LLVM's -L comes before the SDK's, where another LLVM may be
+        misc_osmesa_libs="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_llvm}/lib -L${misc_sdk}/lib -lz ${misc_llvm_lib}"
     fi
     # BUILD_DEBUGPROXY: not shipped (its default is ON in Debug builds)
     ofx_cmake_build \
@@ -349,8 +381,9 @@ if [ "$BUILD_MISC" = "1" ] && [ -d "$TMP_PATH/openfx-misc" ]; then
         -DUSE_OSMESA=ON \
         -DOSMESA_PATH="${misc_osmesa}" \
         -DLLVM_PATH="${misc_llvm}" \
+        -DOSMESA_LICENSES_DIR="${misc_licenses}" \
         -DOSMESA_INCLUDES="${misc_osmesa}/include" \
-        -DOSMESA_LIBRARIES="-L${misc_osmesa}/lib ${GLULIB} ${MESALIB} -L${misc_sdk}/lib -lz -L${misc_llvm}/lib ${misc_llvm_lib}"
+        -DOSMESA_LIBRARIES="${misc_osmesa_libs}"
     echo "Info: build openfx-misc using cmake... done!"
 
     # The PIKColor and EdgeBlur PyPlugs ship with openfx-misc, in <bundle>/Contents/Resources/PyPlugs/, where Natron
@@ -563,7 +596,7 @@ if [ "$BUILD_GMIC" = "1" ] && [ -d "$TMP_PATH/openfx-gmic" ]; then
 fi
 
 # macOS COMMERCIAL builds (#1302, #1177): openimageio links MacPorts' libheif, which links the GPL
-# x264 and x265, and MacPorts' libraw (+gpl2), so osxDeploy.sh (ofx_deploy_bundle) bundles them,
+# x264 and x265, and MacPorts' libraw (+gpl2 +gpl3), so osxDeploy.sh (ofx_deploy_bundle) bundles them,
 # and also bundles only one of the two libraw_r.*.dylib that openimageio and openfx-io link. In
 # every plug-in bundle, replace each library that the LGPL prefixes (common.sh) also have with
 # theirs: the same file name, version and ABI. Then remove the bundled libraries that only the

@@ -3,118 +3,86 @@
 # OSMesa (off-screen Mesa, llvmpipe driver) and GLU, built by osmesa-install
 # (https://github.com/devernay/osmesa-install), installed in the private prefix
 # ${MINGW_PREFIX}/osmesa. Mesa 25.0 is the last Mesa with OSMesa. On Windows,
-# osmesa-install only builds static libraries, linked with MSYS2's static LLVM.
+# osmesa-install only builds static libraries.
 # This replaces the old prebuilt MINGW64 package (Mesa 17.1.10 and LLVM 3.9.1),
 # which was downloaded from SourceForge because it could no longer be built.
+#
+# The package is osmesa-install's prebuilt archive, as are its Linux and macOS
+# builds (the same Mesa and LLVM): OSMesa and GLU in ${MINGW_PREFIX}/osmesa, and
+# the static LLVM they were built with in ${MINGW_PREFIX}/llvm (osmesa.pc and
+# OSMesaConfig.cmake look for it in ../llvm). So the package doesn't depend on
+# MSYS2's rolling llvm, which broke the package repository on every MSYS2 LLVM
+# update (#2042 on UCRT64, #2141 on CLANGARM64).
 
 _realname=osmesa-install
 _osmesa=25.0.7
+_llvm=19.1.7
+_release=osmesa-mesa-${_osmesa}-llvm-${_llvm}
 pkgbase=mingw-w64-${_realname}
 pkgname="${MINGW_PACKAGE_PREFIX}-osmesa"
-gitcommit=7b47351
-pkgver=0.${gitcommit}.${_osmesa}
-pkgrel=1
+# Mesa's version (up from 0.<osmesa-install commit>.<Mesa version>, the
+# version of the source builds)
+pkgver=${_osmesa}
+pkgrel=2
 pkgdesc="OSMesa, off-screen Mesa with the llvmpipe driver, and GLU (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
 url="https://github.com/devernay/osmesa-install"
-license=('spdx:MIT' 'spdx:SGI-B-2.0')  # Mesa; GLU
-# OSMesa links MSYS2's static LLVM libraries, which must be the exact LLVM
-# version it was built with: package() pins it. Rebuild this package on every
-# MSYS2 LLVM update.
-depends=("${MINGW_PACKAGE_PREFIX}-llvm"
-         "${MINGW_PACKAGE_PREFIX}-zstd"
-         "${MINGW_PACKAGE_PREFIX}-libxml2"
-         "${MINGW_PACKAGE_PREFIX}-zlib")
-makedepends=("git"
-             "curl"
-             "xz"
-             "make"
-             "patch"
-             "diffutils"
-             "tar"
-             "bison"
-             "flex"
-             "autoconf"
-             "automake"
-             "libtool"
-             "${MINGW_PACKAGE_PREFIX}-cc"
-             "${MINGW_PACKAGE_PREFIX}-binutils"
-             "${MINGW_PACKAGE_PREFIX}-pkgconf"
-             "${MINGW_PACKAGE_PREFIX}-cmake"
-             "${MINGW_PACKAGE_PREFIX}-meson"
-             "${MINGW_PACKAGE_PREFIX}-ninja"
-             "${MINGW_PACKAGE_PREFIX}-python"
-             "${MINGW_PACKAGE_PREFIX}-python-mako"
-             "${MINGW_PACKAGE_PREFIX}-python-yaml"
-             "${MINGW_PACKAGE_PREFIX}-python-packaging"
-             "${MINGW_PACKAGE_PREFIX}-zlib"
-             "${MINGW_PACKAGE_PREFIX}-llvm"
-             "${MINGW_PACKAGE_PREFIX}-freeglut")
+license=('spdx:MIT' 'spdx:SGI-B-2.0'  # Mesa; GLU
+         'spdx:Apache-2.0 WITH LLVM-exception')  # the bundled LLVM
 options=('staticlibs' '!strip')
-source=("${_realname}"::"git+https://github.com/devernay/osmesa-install#commit=${gitcommit}")
-sha256sums=('SKIP')
+
+# The archive of each environment: release tag, name and sha256 (from the
+# release's SHA256SUMS). Pin the tag and the sha256, never /releases/latest:
+# a release is a GitHub pre-release until osmesa-install has published every
+# platform's archive (its release/finalize.sh).
+# Release r3 (osmesa-install 0d71274) on both environments: the same Mesa and
+# LLVM as before, with the llvmpipe fixes that make ARM renders match x86_64.
+# Its Windows archives have no shader cache and need no zlib (link-flags.txt
+# is unchanged).
+_tag=${_release}-r3
+case "${MSYSTEM}" in
+  UCRT64)
+    _archive=${_realname}-${_tag}-windows-ucrt64-x86_64
+    _archive_sha256=031034aa5b4441dd397631a01d1f2b5511cc7891a174ca6bc41f9a045eed7df9
+    ;;
+  CLANGARM64)
+    # built with clang and libc++
+    _archive=${_realname}-${_tag}-windows-clangarm64-aarch64
+    _archive_sha256=fb328272b37c8a6b61ecfa4cab11ae291e982ff9d4b9cb75df98f27a2153e902
+    ;;
+  *)
+    echo "mingw-w64-osmesa: no osmesa-install archive for MSYSTEM=${MSYSTEM:-unset} (UCRT64 or CLANGARM64 only)" >&2
+    exit 1
+    ;;
+esac
+
+# The libraries are static and the archive's LLVM has no zlib, zstd or
+# libxml2, so they need no other package. llvm/bin/llvm-config.exe (used by
+# build-plugins.sh) imports the C++ runtime: libstdc++-6, libgcc_s_seh-1 and
+# libwinpthread-1 on UCRT64, libc++ on CLANGARM64.
+depends=("${MINGW_PACKAGE_PREFIX}-cc-libs")
+source=("https://github.com/devernay/osmesa-install/releases/download/${_tag}/${_archive}.tar.xz")
+sha256sums=("${_archive_sha256}")
 
 prepare() {
-  cd "${srcdir}/${_realname}"
-  # osmesa_mt_test, the multithreading test that osmesa-install builds (as C++) and runs, passes
-  # the thread number through a void* as a long, which is 32 bits on 64-bit Windows: g++
-  # -fpermissive only warns, clang (CLANGARM64, #1494) stops with "cast from pointer to smaller
-  # type 'long' loses information". Use intptr_t. The test isn't installed: the UCRT64 package
-  # is unchanged.
-  grep -q '(int)(long)arg' osdemo/osmesa_mt_test.c
-  sed -i -e 's|(int)(long)arg|(int)(intptr_t)arg|' -e 's|(void \*)(long)i|(void *)(intptr_t)i|' \
-    -e 's|^#include <stdlib.h>$|#include <stdlib.h>\n#include <stdint.h>|' osdemo/osmesa_mt_test.c
-}
-
-build() {
-  cd "${srcdir}/${_realname}"
-  [[ -d "build" ]] && rm -rf "build"
-  mkdir -p build && cd build
-
-  # osmesa-install installs into its prefix during the build; package() moves
-  # it into the package.
-  if [ -d "${MINGW_PREFIX}/osmesa" ]; then
-    echo "Please remove the existing ${MINGW_PREFIX}/osmesa first!"
-    exit 1
-  fi
-  # osmesa-install wants an existing, writable prefix.
-  mkdir -p "${MINGW_PREFIX}/osmesa"
-
-  # GLU 9.0.1 is C++98 code that uses 'register', which C++17 (clang's default
-  # standard) removed: gcc only warns, clang (CLANGARM64, #1494) stops with
-  # "ISO C++17 does not allow 'register' storage class specifier". osmesa-install
-  # passes CXXFLAGS to Mesa and GLU; Mesa doesn't use 'register'.
-  case "${MINGW_PACKAGE_PREFIX}" in
-    *-clang-*) export CXXFLAGS="${CXXFLAGS:-} -Wno-register" ;;
-  esac
-
-  env OSMESA_VERSION="${_osmesa}" OSMESA_DRIVER=3 \
-    OSMESA_PREFIX="${MINGW_PREFIX}/osmesa" \
-    LLVM_PREFIX="${MINGW_PREFIX}" LLVM_BUILD=auto \
-    PYTHON="${MINGW_PREFIX}/bin/python3" \
-    MKJOBS="$(nproc)" \
-    bash ../osmesa-install.sh
+  # the archive must be the Mesa and LLVM this package says it is (llvm-config.h has CRLFs)
+  cd "${srcdir}/${_archive}"
+  grep -qx "Version: ${_osmesa}" osmesa/lib/pkgconfig/osmesa.pc
+  grep -q "^#define LLVM_VERSION_STRING \"${_llvm}\"" llvm/include/llvm/Config/llvm-config.h
 }
 
 package() {
-  # pin the exact LLVM version the static libraries were built against
-  local _llvmver=$(pacman -Q "${MINGW_PACKAGE_PREFIX}-llvm" | cut -d' ' -f2 | sed 's/-[^-]*$//')
-  depends=("${MINGW_PACKAGE_PREFIX}-llvm=${_llvmver}"
-           "${MINGW_PACKAGE_PREFIX}-zstd"
-           "${MINGW_PACKAGE_PREFIX}-libxml2"
-           "${MINGW_PACKAGE_PREFIX}-zlib")
-
+  cd "${srcdir}/${_archive}"
+  # osmesa/ and llvm/ side by side, as in the archive: osmesa.pc and
+  # OSMesaConfig.cmake are relocatable and find LLVM in ../llvm.
+  # tools/jenkins/common.sh takes ${MINGW_PREFIX}/llvm as LLVM_PATH (its
+  # llvm-config).
   mkdir -p "${pkgdir}${MINGW_PREFIX}"
-  mv "${MINGW_PREFIX}/osmesa" "${pkgdir}${MINGW_PREFIX}/"
-  local _osmesa_dir="${pkgdir}${MINGW_PREFIX}/osmesa"
-
-  # Only static libraries are built on Windows: don't ship import libraries
-  # without their DLLs (-lopengl32 could otherwise resolve to Mesa's).
-  rm -f "${_osmesa_dir}"/lib/*.dll.a
-  find "${_osmesa_dir}" -name "*.bak" -delete
-
-  # fix the hard-coded Windows paths (D:/.../ucrt64) in the .pc and .la files
-  local PREFIX_WIN=$(cygpath -m ${MINGW_PREFIX})
-  find "${_osmesa_dir}" \( -name '*.pc' -o -name '*.la' \) -exec sed -i -e "s|${PREFIX_WIN}|${MINGW_PREFIX}|g" {} \;
+  cp -R osmesa llvm "${pkgdir}${MINGW_PREFIX}/"
+  # the libraries to link, in order (OSMesa, GLU, LLVM, system and C++ runtime
+  # libraries), for tools/jenkins/build-plugins.sh: osmesa/link-flags.txt
+  install -m644 link-flags.txt "${pkgdir}${MINGW_PREFIX}/osmesa/"
+  install -Dm644 -t "${pkgdir}${MINGW_PREFIX}/share/licenses/osmesa" licenses/*
+  install -Dm644 -t "${pkgdir}${MINGW_PREFIX}/share/doc/osmesa" README.txt link-flags.txt
 }

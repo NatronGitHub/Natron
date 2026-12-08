@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -156,6 +156,14 @@ InfoViewerWidget::InfoViewerWidget(const QString & description,
         int width = fm.horizontalAdvance( QString::fromUtf8("H:000 S:0.00 V:0.00 L:0.00000") );
         hvl_lastOption->setMinimumWidth(width);
     }
+
+    // stable names (PySide, GUI tests)
+    imageFormat->setObjectName( QString::fromUtf8("infoImageFormat") );
+    resolution->setObjectName( QString::fromUtf8("infoResolution") );
+    coordDispWindow->setObjectName( QString::fromUtf8("infoBoundingBox") );
+    coordMouse->setObjectName( QString::fromUtf8("infoMouse") );
+    rgbaValues->setObjectName( QString::fromUtf8("infoRGBA") );
+    hvl_lastOption->setObjectName( QString::fromUtf8("infoHSVL") );
 
     layout->addWidget(descriptionLabel);
     layout->addWidget(imageFormat);

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -32,6 +32,7 @@
 #include <list>
 #include <atomic>
 #include <set>
+#include <stdexcept>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -46,6 +47,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Format.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/KnobFile.h"
 #include "Engine/KnobFactory.h"
@@ -56,6 +58,29 @@ CLANG_DIAG_ON(uninitialized)
 
 
 NATRON_NAMESPACE_ENTER
+
+// A project load failed because nodes have a missing or unsupported plug-in (see Project::loadProject()): the
+// project is reset, and the message lists them. listShown: the user saw the list and cancelled the load (see
+// AppInstance::chooseMissingPluginsAction()): no error dialog.
+class MissingPluginsError
+    : public std::runtime_error
+{
+public:
+    MissingPluginsError(const std::string& what,
+                        bool listShown)
+        : std::runtime_error(what)
+        , _listShown(listShown)
+    {
+    }
+
+    bool isListShown() const
+    {
+        return _listShown;
+    }
+
+private:
+    bool _listShown;
+};
 
 struct ProjectPrivate
 {
@@ -74,6 +99,8 @@ public:
     bool fileHasGuiData = false; //< see Project::fileHasGuiData(), protected by projectLock
     // While a Python project runs (see Project::onGuiDataSet()). Atomic: nodes set them without the projectLock
     std::atomic<bool> runningPythonProjectScript{false};
+    // > 0 while a script replays the keyframes of a project or a PyPlug (Project::keepsKeysOfNonAnimatingKnobs())
+    std::atomic<int> keepingKeysOfNonAnimatingKnobs{0};
     std::atomic<bool> pythonProjectSetGuiData{false};
     // In background mode, the ProjectGui part of the loaded file (window layout, viewer settings...) without the
     // GUI data of the nodes, which they keep (Node::getGuiDataWithoutGui()) or, for the Viewers, their group
@@ -97,6 +124,13 @@ public:
     KnobButtonPtr addFormatKnob;
     KnobPathPtr viewsList;
     KnobLayersPtr defaultLayersList;
+    // the layers decoded from defaultLayersList by Project::getProjectDefaultLayers(), and the value they were decoded from
+    mutable QMutex defaultLayersCacheMutex;
+    mutable std::string defaultLayersCacheKey;
+    mutable std::list<ImagePlaneDesc> defaultLayersCache;
+    // tests only: the number of times getProjectDefaultLayers() decoded defaultLayersList, see
+    // Project::takeDefaultLayersDecodeCountForTesting()
+    mutable std::atomic<unsigned int> defaultLayersDecodeCount{0};
     KnobButtonPtr setupForStereoButton;
     KnobBoolPtr previewMode; //< auto or manual
     KnobChoicePtr colorSpace8u;
@@ -104,6 +138,7 @@ public:
     KnobChoicePtr colorSpace32f;
     KnobDoublePtr frameRate;
     KnobChoicePtr gpuSupport;
+    KnobBoolPtr natron25AlphaToColor; //< alpha-only images converted to color as Natron 2.5 did (getAlphaToColor())
     KnobIntPtr frameRange;
     KnobBoolPtr lockFrameRange;
     KnobStringPtr natronVersion;
@@ -144,12 +179,20 @@ public:
 
     std::list<RenderWatcher> renderWatchers;
 
+    // The missingPluginsAction of the load in progress (see Project::loadProject()), main thread only
+    std::optional<MissingPluginsActionEnum> missingPluginsAction;
+
     ProjectPrivate(Project* project);
 
-    NodesRestoreStatus restoreFromSerialization(const ProjectSerialization & obj, const QString& name, const QString& path, bool* mustSave) WARN_UNUSED_RETURN;
+    NodesRestoreStatus restoreFromSerialization(const ProjectSerialization & obj, const QString& name, const QString& path) WARN_UNUSED_RETURN;
 
     bool findFormat(int index, Format* format) const;
     bool findFormat(const std::string& formatSpec, Format* format) const;
+    /**
+     * @brief The index in the formats of the project format menu of the format of index savedIndex in that menu before
+     * Natron 2.2, which added formats to the built-in ones; -1 if there is none
+     **/
+    int formatIndexFromBefore22(int savedIndex) const;
     /**
      * @brief Auto fills the project directory parameter given the project file path
      **/
@@ -185,74 +228,6 @@ public:
 
         return formatStr;
     }
-
-    static bool generateFormatFromString(const QString& spec,
-                                         Format* f)
-    {
-        QString str = spec.trimmed();
-
-        // Some old specs were like this: ' 960 x 540 1" meaning we have to remove spaces before 'x' and after
-        int foundX = str.lastIndexOf( QLatin1Char('x') );
-
-        if (foundX == -1) {
-            return false;
-        }
-
-        QString widthStr, heightStr, formatName, parStr;
-        int i = foundX - 1;
-
-        // Iterate backward to get width string, then forward
-        // ignore initial spaces
-        while ( i >= 0 && str[i] == QLatin1Char(' ') ) {
-            --i;
-        }
-
-        while ( i >= 0 && str[i] != QLatin1Char(' ') ) {
-            widthStr.push_front(str[i]);
-            --i;
-        }
-
-        while ( i >= 0 && str[i] == QLatin1Char(' ') ) {
-            --i;
-        }
-
-        while ( i >= 0 && str[i] != QLatin1Char(' ') ) {
-            formatName.push_front(str[i]);
-            --i;
-        }
-
-        i = foundX + 1;
-        while ( i < str.size() && str[i] == QLatin1Char(' ') ) {
-            ++i;
-        }
-
-        while ( i < str.size() && str[i] != QLatin1Char(' ') ) {
-            heightStr.push_back(str[i]);
-            ++i;
-        }
-
-        while ( i < str.size() && str[i] == QLatin1Char(' ') ) {
-            ++i;
-        }
-
-        while ( i < str.size() && str[i] != QLatin1Char(' ') ) {
-            parStr.push_back(str[i]);
-            ++i;
-        }
-
-
-        f->setName( formatName.toStdString() );
-        f->x1 = 0;
-        f->y1 = 0;
-        f->x2 = widthStr.toInt();
-        f->y2 = heightStr.toInt();
-
-        if ( !parStr.isEmpty() ) {
-            f->setPixelAspectRatio( parStr.toDouble() );
-        }
-
-        return true;
-    } // generateFormatFromString
 };
 
 NATRON_NAMESPACE_EXIT

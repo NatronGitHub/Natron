@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -29,6 +29,7 @@
 #include <stdexcept>
 
 #include <QDebug>
+#include <QCoreApplication>
 
 #include "Global/GlobalDefines.h"
 
@@ -48,6 +49,19 @@
 NATRON_NAMESPACE_ENTER
 
 //////////////////////////////ADD MULTIPLE KEYS COMMAND//////////////////////////////////////////////
+// The name of the undo step: "Add keyframe" for one key (e.g. Set Key on a parameter of one dimension)
+static QString
+addKeysText(const AddKeysCommand::KeysToAddList& keys)
+{
+    std::size_t n = 0;
+    for (AddKeysCommand::KeysToAddList::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        n += it->keyframes.size();
+    }
+
+    return (n == 1) ? QCoreApplication::translate("AddKeysCommand", "Add keyframe") :
+           QCoreApplication::translate("AddKeysCommand", "Add keyframes");
+}
+
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
                                const KeysToAddList & keys,
                                QUndoCommand *parent)
@@ -55,6 +69,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     , _keys(keys)
     , _curveWidget(editor)
 {
+    setText( addKeysText(_keys) );
 }
 
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
@@ -80,7 +95,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     k.keyframes = keys;
     _keys.push_back(k);
 
-    setText( tr("Add multiple keyframes") );
+    setText( addKeysText(_keys) );
 }
 
 void
@@ -847,6 +862,19 @@ TransformKeysCommand::TransformKeysCommand(CurveWidget* widget,
 {
     _matrix = Transform::matTransformCanonical(tx, ty, sx, sy, 0, 0, true, 0, centerX, centerY);
     _invMatrix = Transform::matTransformCanonical(-tx, -ty, 1. / sx, 1. / sy, 0, 0, true, 0, centerX, centerY);
+    for (SelectedKeys::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
+        KnobIPtr knob = isKnobCurve ? isKnobCurve->getInternalKnob() : KnobIPtr();
+        if ( knob && !dynamic_cast<KnobParametric*>( knob.get() ) ) {
+            CurvePtr curve = knob->getCurve( ViewIdx(0), isKnobCurve->getDimension() );
+            if (curve) {
+                _oldCurves[it->first] = std::make_shared<Curve>(*curve);
+            }
+        }
+        for (std::list<KeyPtr>::const_iterator k = it->second.begin(); k != it->second.end(); ++k) {
+            _oldKeys.push_back( std::make_pair( *k, (*k)->key ) );
+        }
+    }
 }
 
 TransformKeysCommand::~TransformKeysCommand()
@@ -921,7 +949,8 @@ transform(const Transform::Matrix3x3& matrix,
 }
 
 void
-TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix)
+TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix,
+                                    bool undo)
 {
     std::list<KnobHolder*> differentKnobs;
     std::list<RotoContextPtr> rotoToEvaluate;
@@ -948,8 +977,34 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix)
     }
 
 
+    if ( undo && _newKeys.empty() ) {
+        // the first undo: the state after the transform, for the redos (the transforms of a drag are merged)
+        for (std::map<CurveGuiPtr, CurvePtr>::const_iterator it = _oldCurves.begin(); it != _oldCurves.end(); ++it) {
+            KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
+            CurvePtr curve = isKnobCurve->getInternalKnob()->getCurve( ViewIdx(0), isKnobCurve->getDimension() );
+            if (curve) {
+                _newCurves[it->first] = std::make_shared<Curve>(*curve);
+            }
+        }
+        for (std::list<std::pair<KeyPtr, KeyFrame> >::const_iterator it = _oldKeys.begin(); it != _oldKeys.end(); ++it) {
+            _newKeys.push_back( std::make_pair( it->first, it->first->key ) );
+        }
+    }
+    const std::map<CurveGuiPtr, CurvePtr>& curves = undo ? _oldCurves : _newCurves;
     for (SelectedKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
-        transform(matrix, it->first.get(), it->second);
+        std::map<CurveGuiPtr, CurvePtr>::const_iterator saved = curves.find(it->first);
+        if ( saved != curves.end() ) {
+            KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
+            isKnobCurve->getInternalKnob()->cloneCurve(ViewSpec::all(), isKnobCurve->getDimension(), *saved->second);
+        } else {
+            transform(matrix, it->first.get(), it->second);
+        }
+    }
+    const std::list<std::pair<KeyPtr, KeyFrame> >& keys = undo ? _oldKeys : _newKeys;
+    for (std::list<std::pair<KeyPtr, KeyFrame> >::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        it->first->key = it->second;
+    }
+    for (SelectedKeys::iterator it = _keys.begin(); it != _keys.end(); ++it) {
         _widget->updateSelectionAfterCurveChange( it->first.get() );
     }
 
@@ -971,13 +1026,13 @@ TransformKeysCommand::transformKeys(const Transform::Matrix3x3& matrix)
 void
 TransformKeysCommand::undo()
 {
-    transformKeys(_invMatrix);
+    transformKeys(_invMatrix, true);
 }
 
 void
 TransformKeysCommand::redo()
 {
-    transformKeys(_matrix);
+    transformKeys(_matrix, false);
 }
 
 int
@@ -1005,6 +1060,9 @@ TransformKeysCommand::mergeWith(const QUndoCommand * command)
 
         _matrix = matMul(_matrix, cmd->_matrix);
         _invMatrix = matMul(_invMatrix, cmd->_invMatrix);
+        // the state after the transform changed: saved again at the next undo
+        _newCurves.clear();
+        _newKeys.clear();
 
         return true;
     } else {

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -840,8 +840,10 @@ Gui::renderAllViewers(bool canAbort)
 {
     assert( QThread::currentThread() == qApp->thread() );
     for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
-        if ( (*it)->isVisible() ) {
-            (*it)->getInternalNode()->renderCurrentFrame(canAbort);
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        // no viewer node: it was destroyed (the project was closed at quit)
+        if ( viewer && (*it)->isVisible() ) {
+            viewer->renderCurrentFrame(canAbort);
         }
     }
 }
@@ -851,8 +853,10 @@ Gui::abortAllViewers()
 {
     assert( QThread::currentThread() == qApp->thread() );
     for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
-        if ( (*it)->isVisible() ) {
-            (*it)->getInternalNode()->getNode()->abortAnyProcessing_non_blocking();
+        ViewerInstance* viewer = (*it)->getInternalNode();
+        // no viewer node: it was destroyed (the project was closed at quit)
+        if ( viewer && (*it)->isVisible() ) {
+            viewer->getNode()->abortAnyProcessing_non_blocking();
         }
     }
 }

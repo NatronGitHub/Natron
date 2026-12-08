@@ -21,6 +21,11 @@ more information.
   For an image sequence, put ``#`` characters where the frame number goes,
   one per digit: ``render.####.exr`` writes ``render.0001.exr``,
   ``render.0002.exr``, and so on.
+- The **Encoder** menu chooses the plug-in that writes the file. **Default**
+  uses the best plug-in for the extension; the other entries are the plug-ins
+  that can write it, best first, shown by their plug-in ID (for example
+  ``fr.inria.openfx.WriteFFmpeg``). A project keeps the
+  version of the encoder that it was saved with (see :ref:`decoder-version`).
 - Choose the frames to render with **Frame Range**: **Union of input
   ranges**, **Project frame range**, or **Manual** with **First Frame** and
   **Last Frame**. In the screenshot below, the range is 1 to 665.
@@ -71,8 +76,6 @@ Interpretation
 
 These settings change how the image is written to disk.
 
-.. image:: _images/TheNodes-Image/read_node_interpret_footage.jpg
-
 - **Input Premult**
 
    If the image has transparent areas and the graph keeps track of
@@ -93,9 +96,11 @@ These settings change how the image is written to disk.
 
 .. note::
    For QuickTime and other movie files, alpha is also an encoder option
-   (**Alpha**). Most codecs cannot store an alpha channel: among those
-   Natron can write, ProRes 4444 and Hap Alpha can, but DNxHD and DNxHR
-   cannot.
+   (**Alpha**). Most codecs cannot store an alpha channel: among the codecs
+   for digital intermediates, only ProRes 4444 / 4444 XQ and FFV1 can, while
+   DNxHD, DNxHR and the other ProRes profiles drop it (see
+   :ref:`tutorials-ffmpeg-di`). Hap (with the **Hap Alpha** format) also
+   stores alpha. Image sequences (EXR, TIFF, PNG, DPX) can store alpha.
 
 
 Encoding

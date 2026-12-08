@@ -43,7 +43,6 @@ extensions = [
 mermaid_params = [
     '--puppeteerConfigFile', os.path.join(os.path.dirname(os.path.abspath(__file__)), '_ext', 'puppeteer-config.json'),
     '--backgroundColor', 'white',
-    '--pdfFit',
     '--scale', '2',
 ]
 
@@ -73,7 +72,7 @@ master_doc = 'index'
 
 # General information about the project.
 project = 'Natron'
-copyright = '2013-2026 The Natron documentation authors, licensed under CC BY-SA 4.0'
+copyright = '2013-2027 The Natron documentation authors, licensed under CC BY-SA 4.0'
 
 # The version info for the project you're documenting, acts as replacement for
 # |version| and |release|, also used in various other places throughout the

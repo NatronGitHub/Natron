@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -258,9 +258,6 @@ public:
      * write lock from this image.
      **/
     bool copyAndResizeIfNeeded(const RectI& newBounds, bool fillWithBlackAndTransparent, bool setBitmapTo1, ImagePtr* output);
-
-
-    static void applyTextureMapping(const RectI& bounds, const RectI& roi);
 
 private:
 
@@ -576,6 +573,7 @@ private:
                                         ViewerColorSpaceEnum dstColorSpace,
                                         int channelForAlpha,
                                         bool useAlpha0,
+                                        AlphaToColorEnum alphaToColor,
                                         bool copyBitmap,
                                         bool requiresUnpremult);
 
@@ -588,6 +586,7 @@ private:
                                                     ViewerColorSpaceEnum srcColorSpace,
                                                     ViewerColorSpaceEnum dstColorSpace,
                                                     bool useAlpha0,
+                                                    AlphaToColorEnum alphaToColor,
                                                     bool copyBitmap,
                                                     int channelForAlpha);
 
@@ -599,6 +598,7 @@ private:
                                                      Image & dstImg,
                                                      bool copyBitmap,
                                                      bool useAlpha0,
+                                                     AlphaToColorEnum alphaToColor,
                                                      ViewerColorSpaceEnum srcColorSpace,
                                                      ViewerColorSpaceEnum dstColorSpace,
                                                      int channelForAlpha);
@@ -612,6 +612,7 @@ private:
                                                 ViewerColorSpaceEnum dstColorSpace,
                                                 int channelForAlpha,
                                                 bool useAlpha0,
+                                                AlphaToColorEnum alphaToColor,
                                                 bool copyBitmap,
                                                 bool requiresUnpremult);
 
@@ -737,11 +738,9 @@ public:
      * For example if the image comps is eImageComponentAlpha, then only the alpha value 'a' will
      * be used.
      **/
-    void fill( const RectI & roi, float r, float g, float b, float a, const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void fill( const RectI & roi, float r, float g, float b, float a );
 
-    void fillZero( const RectI& roi, const OSGLContextPtr& glContext = OSGLContextPtr() );
-
-    void fillBoundsZero( const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void fillZero( const RectI& roi );
 
     /**
      * @brief Same as fill(const RectI&,float,float,float,float) but fills the R,G and B
@@ -749,17 +748,16 @@ public:
      **/
     void fill( const RectI & rect,
                float colorValue = 0.f,
-               float alphaValue = 1.f,
-               const OSGLContextPtr& glContext = OSGLContextPtr() )
+               float alphaValue = 1.f )
     {
-        fill(rect, colorValue, colorValue, colorValue, alphaValue, glContext);
+        fill(rect, colorValue, colorValue, colorValue, alphaValue);
     }
 
     /**
      * @brief Copies the content of the portion defined by roi of the other image pixels into this image.
      * The internal bitmap will be copied as well
      **/
-    void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true, const OSGLContextPtr& glContext = OSGLContextPtr() );
+    void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true );
 
     /**
      * @brief Downscales a portion of this image into output.
@@ -789,6 +787,8 @@ public:
      * 2) RGBA to alpha
      * 3) RGB to RGBA
      * 4) RGB to alpha
+     * 5) alpha to RGB or RGBA: an alpha-only image has no color channel, so R, G and B are 0 (RGBA gets the alpha), or
+     *    the alpha with eAlphaToColorCopyAlpha, as in Natron 2.5 and earlier (see Project::getAlphaToColor())
      *
      * Also this function converts to the output bit depth.
      *
@@ -809,6 +809,8 @@ public:
      * @param requiresUnpremult If true, if a component conversion from RGBA to RGB happens
      * the RGB channels will be divided by the alpha channel when copied to the output image.
      *
+     * @param alphaToColor The R, G and B of case 5).
+     *
      * Note that this function is mainly used for the following conversion:
      * RGBA --> Alpha
      * or bit depth conversion
@@ -820,6 +822,7 @@ public:
                          int channelForAlpha,
                          bool copyBitMap,
                          bool requiresUnpremult,
+                         AlphaToColorEnum alphaToColor,
                          Image* dstImg) const;
 
     void convertToFormatAlpha0(const RectI & renderWindow,
@@ -828,6 +831,7 @@ public:
                                int channelForAlpha,
                                bool copyBitMap,
                                bool requiresUnpremult,
+                               AlphaToColorEnum alphaToColor,
                                Image* dstImg) const;
 
 private:
@@ -838,6 +842,7 @@ private:
                                ViewerColorSpaceEnum dstColorSpace,
                                int channelForAlpha,
                                bool useAlpha0,
+                               AlphaToColorEnum alphaToColor,
                                bool copyBitMap,
                                bool requiresUnpremult,
                                Image* dstImg) const;
@@ -872,8 +877,7 @@ public:
                                   ImagePremultiplicationEnum originalImagePremult,
                                   std::bitset<4> processChannels,
                                   const ImagePtr& originalImage,
-                                  bool ignorePremult,
-                                  const OSGLContextPtr& glContext = OSGLContextPtr() );
+                                  bool ignorePremult );
 
     /**
      * @brief Mask the image by the given mask and also disolves it to the originalImg with the given mix.
@@ -883,8 +887,7 @@ public:
                        const Image* originalImg,
                        bool masked,
                        bool maskInvert,
-                       float mix,
-                       const OSGLContextPtr& glContext = OSGLContextPtr() );
+                       float mix );
 
     /**
      * @brief Eeturns true if image contains NaNs or infinite values, and fix them.

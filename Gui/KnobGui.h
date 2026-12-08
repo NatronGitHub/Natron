@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -226,7 +226,8 @@ public:
         if (knob) {
             addedKey = knob->setValueAtTime(time, v, view, dimension, reason, newKey);
         }
-        if ( (knob) && (reason == eValueChangedReasonUserEdited) ) {
+        // a mark for a new key only, as setValue() does: a modified key has one already
+        if ( knob && (reason == eValueChangedReasonUserEdited) && (addedKey == KnobHelper::eValueChangedReturnCodeKeyframeAdded) ) {
             assert(newKey);
             setKeyframeMarkerOnTimeline( newKey->getTime() );
         }

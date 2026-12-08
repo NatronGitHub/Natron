@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -131,12 +131,24 @@ public:
 
 
     ///called by load() and OfxEffectInstance, do not call this!
-    void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false);
+    // The knobs of loadedEmbeddedNode, if any, are not loaded: it is the decoder (encoder) that a Read (Write) node
+    // created from the same serialization, which loaded them before its create instance action (#2407, #2408).
+    // With overScriptValues, the node was made by the script of a PyPlug, and the serialization is the whole state that
+    // the node had when it was saved: a knob that the serialization doesn't have gets its default value, and the
+    // expressions and links that it doesn't have are removed (the alias links made by the script are kept).
+    void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
+                   const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
 
 
-    void loadKnob(const KnobIPtr & knob,
+    // returns whether the serialization has a value for the knob
+    bool loadKnob(const KnobIPtr & knob,
                   const NodeSerialization & serialization,
                   bool updateKnobGui = false);
+    // the same, from the knobs of a serialization of a node of the given plug-in version
+    bool loadKnob(const KnobIPtr & knob,
+                  const std::list<KnobSerializationPtr>& knobsValues,
+                  int pluginMajorVersion,
+                  int pluginMinorVersion);
 
     ///Set values for Knobs given their serialization
     void setValuesFromSerialization(const CreateNodeArgs& args);
@@ -169,6 +181,19 @@ public:
     void restoreKnobsLinks(const NodesList & allNodes,
                            const std::map<std::string, std::string>& oldNewScriptNamesMapping,
                            bool throwOnFailure);
+
+private:
+
+    // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
+    // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
+    // savedChoiceName receives the name of the choice in the saved project.
+    KnobChoicePtr getChoiceOfPre23PlaneHelper(const KnobSerialization& saved, std::string* savedChoiceName) const;
+
+    // Whether saved is the saved output layer of a writer of Natron 2.0-2.2 ("outputChannelsChoice"), set to the Color
+    // plane, the plane that writers write today
+    bool isWriterColorLayerHelper(const KnobSerialization& saved) const;
+
+public:
 
     void restoreUserKnobs(const NodeSerialization& serialization);
 
@@ -257,18 +282,18 @@ public:
 
 
     /**
-     * @brief Appends to viewers the Viewers downstream of this node (this node included), each once, in the order of a
-     * depth-first walk through the outputs (getOutputsWithGroupRedirection()) that visits each node once and doesn't go
-     * past a Viewer. The walk is iterative (#1950). Takes the locks of getOutputsWithGroupRedirection() one call at a
-     * time, and no other lock.
+     * @brief Returns the Viewers downstream of this node (this node included), each once, in the order of a depth-first
+     * walk through the outputs (getOutputsWithGroupRedirection()) that visits each node once and doesn't go past a
+     * Viewer. The walk is iterative (#1950). Takes the locks of getOutputsWithGroupRedirection() one call at a time, and
+     * no other lock.
      **/
-    void hasViewersConnected(std::list<ViewerInstance* >* viewers) const;
+    std::list<ViewerInstance*> getConnectedViewers() const;
 
     /**
      * @brief The same for the output nodes (isOutput(): Writers, DiskCache, Viewers...) other than GroupOutput nodes: the
      * walk doesn't go past an output node.
      **/
-    void hasOutputNodesConnected(std::list<OutputEffectInstance* >* writers) const;
+    std::list<OutputEffectInstance*> getConnectedOutputNodes() const;
 
     /**
      * @brief Forwarded to the live effect instance
@@ -565,6 +590,16 @@ public:
      **/
     void getOutputsWithGroupRedirection(NodesList& outputs) const;
 
+    // The nodes that the walks of the input-related data (markInputRelatedDataDirtyRecursive(),
+    // refreshInputRelatedDataRecursiveInternal(), EffectInstance::refreshMetadata_recursive()) visit after this one:
+    // its outputs, one node at a time. Unlike
+    // getOutputsWithGroupRedirection(), they don't jump over the containers: from a Group node, its Input nodes; from
+    // an Output node (or the output node of a Precomp), the outputs of its Group (or Precomp) node; else the outputs
+    // of this node, Group nodes included (#2100). The outputs of a Group node are not listed: their data depends on
+    // the inputs of the Group only through its Input nodes, so a Group without Input nodes, or whose Input nodes lead
+    // to nothing, doesn't reach them, which is correct.
+    void getInputRelatedDataOutputs(NodesList& outputs) const;
+
     /**
      * @brief Each input name is appended to the vector, in the same order
      * as they are in the internal inputs vector. Disconnected inputs are
@@ -762,6 +797,8 @@ public:
     std::string getPyPlugLabel() const;
     std::string getPyPlugDescription() const;
     void getPyPlugGrouping(std::list<std::string>* grouping) const;
+    // the grouping as the PyPlug scripts and the project files write it: "Other/My Tools"
+    std::string getPyPlugGroupingString() const;
     std::string getPyPlugIconFilePath() const;
     int getPyPlugMajorVersion() const;
 
@@ -819,6 +856,49 @@ public:
         static bool isRunning();
     };
 
+    /**
+     * @brief Marks the node for a deletion that the main thread does later (Effect.destroyLater(), called from a
+     * render callback or another thread): from now on, no render of the node starts (a Write node's render, a
+     * preview), until unmarkDestroyPending(). Any thread.
+     * @returns False if the node was marked already: the deletion is pending.
+     **/
+    bool markDestroyPending();
+
+    /**
+     * @brief Called on the main thread once the deletion that markDestroyPending() announced was done (or is not
+     * needed any more): the node is then deleted (destroyed, or deactivated in an undo group, which undo may revert).
+     **/
+    void unmarkDestroyPending();
+
+    /// Whether markDestroyPending() was called and the main thread has not done the deletion yet. Any thread.
+    bool isDestroyPending() const;
+
+    /**
+     * @brief While an object of this class exists, a render callback of the node (beforeRender, beforeFrameRender,
+     * afterFrameRender, afterRender) runs, on any thread: the deletion that Effect.destroyLater() queued waits until
+     * the callbacks of the node it deletes, and the callback that called it, have returned.
+     **/
+    class RenderCallbackScope
+    {
+        const NodePtr _node;
+        // Alive while the callback runs (see runningCallbackOfThread())
+        const std::shared_ptr<int> _running;
+        const RenderCallbackScope* const _previous;
+
+    public:
+        explicit RenderCallbackScope(const NodePtr& node);
+        ~RenderCallbackScope();
+        RenderCallbackScope(const RenderCallbackScope&) = delete;
+        RenderCallbackScope& operator=(const RenderCallbackScope&) = delete;
+
+        /// The innermost render callback that runs on this thread: the pointer expires when it returns (it is
+        /// expired at once if no render callback runs on this thread).
+        static std::weak_ptr<int> runningCallbackOfThread();
+    };
+
+    /// Whether a render callback of the node runs (see RenderCallbackScope). Any thread.
+    bool isRenderCallbackRunning() const;
+
 private:
 
     void doDestroyNodeInternalEnd(bool autoReconnect);
@@ -867,6 +947,65 @@ public:
      * @brief Returns true if the node is active for use in the graph editor. MT-safe
      **/
     bool isActivated() const;
+
+    /**
+     * @brief Whether the node was deleted: deactivate() took it out of the graph, and it is kept only so that undo can
+     * activate it again. A multi-instance node deactivated without hiding its GUI (the main instance of a Natron 1
+     * tracker) stays in the graph and is not deleted, nor is a node that is not part of the project (the internal nodes
+     * of a Roto item). Any thread (the Python API checks it, e.g. in an expression evaluated by a render).
+     **/
+    bool isDeleted() const;
+
+    /**
+     * @brief While an object of this class exists on the thread, the changes that a deleted node refuses
+     * (refuseChangeIfDeleted()) are allowed: undo and redo change the inputs of deleted nodes while they restore the
+     * graph (activate(), deactivate(), the undo commands). This is for the Engine's own work only: the Python API
+     * checks every deleted node inside it too, and the callbacks that it runs on a deleted node run under a
+     * CallbackUsesNode_RAII.
+     **/
+    class DeletedNodeChangesAllowed_RAII
+    {
+    public:
+        DeletedNodeChangesAllowed_RAII();
+        ~DeletedNodeChangesAllowed_RAII();
+        DeletedNodeChangesAllowed_RAII(const DeletedNodeChangesAllowed_RAII&) = delete;
+        DeletedNodeChangesAllowed_RAII& operator=(const DeletedNodeChangesAllowed_RAII&) = delete;
+    };
+
+    /**
+     * @brief While a Python callback of a deleted node runs (its beforeNodeRemoval callback, which deactivate() runs
+     * once the node is out of the graph), the Python API lets the callback use that node: the node of the innermost
+     * such scope of the thread, or the deleted Group being removed that contains it, and every node inside it, are not
+     * checked (see raiseIfNodeDeleted()). Every other deleted
+     * node is, and the changes that a deleted node refuses (refuseChangeIfDeleted()) are refused in the callback,
+     * also inside a DeletedNodeChangesAllowed_RAII.
+     **/
+    class CallbackUsesNode_RAII
+    {
+        const Node* _previousNode;
+        int _previousAllowed;
+
+    public:
+        explicit CallbackUsesNode_RAII(const Node* node);
+        ~CallbackUsesNode_RAII();
+        CallbackUsesNode_RAII(const CallbackUsesNode_RAII&) = delete;
+        CallbackUsesNode_RAII& operator=(const CallbackUsesNode_RAII&) = delete;
+    };
+
+    // Whether node is in what the running callback of the thread removes: the deleted Group being removed (the
+    // outermost deleted Group that contains the callback's node, or that node) and every node inside it (see
+    // CallbackUsesNode_RAII)
+    static bool isNodeOfRunningCallback(const Node* node);
+
+private:
+    /**
+     * @brief Whether a change of this node (its inputs, its script-name) must be refused because it was deleted, or
+     * because input (if not null) was: then it writes "Node <name> was deleted" to the error log. A deleted node
+     * refuses every change to its state; undo and redo restore it (see DeletedNodeChangesAllowed_RAII).
+     **/
+    bool refuseChangeIfDeleted(const Node* input = 0) const;
+
+public:
 
 
     /**
@@ -997,6 +1136,12 @@ public:
     void onInputsRestoredAfterProjectLoad();
 
     /**
+     * @brief The load that restored the knobs (a project, a node tree created from a serialization) has finished:
+     * the menus restored by their saved index forget their saved option (KnobChoice::forgetSavedOption()).
+     **/
+    void forgetSavedChoiceOptions();
+
+    /**
      * @brief A render thread storage on the tree of this node, at the current frame, as for an instance changed action
      * (see onInputChanged()): set while the returned object exists.
      **/
@@ -1037,11 +1182,9 @@ public:
      **/
     void replaceCustomDataInlabel(const QString & data);
 
-private:
-
+    // Writes the text of the node (its sublabel, e.g. the file of a Read) in a label that doesn't have it, as when
+    // the node is loaded
     void restoreSublabel();
-
-public:
 
     /**
      * @brief The nodes on the paths from this node up to target through the inputs (getInput(), with the group
@@ -1168,6 +1311,12 @@ public:
      * Returns true if it couldn't detect any cycle, false otherwise.
      **/
     bool checkIfConnectingInputIsOk(Node* input) const;
+
+    /**
+     * @brief The number of nodes that the cycle checks of checkIfConnectingInputIsOk() visited since the start, for the
+     * tests that check that connecting a node costs the same whatever the size of the graph.
+     **/
+    static unsigned long long getCycleCheckVisitsCount();
 
     bool isForceCachingEnabled() const;
 
@@ -1464,15 +1613,6 @@ private:
 
     void refreshInputRelatedDataRecursiveInternal(InputRelatedDataRefresh& refresh);
 
-    // The nodes that the walks of the input-related data (markInputRelatedDataDirtyRecursive(),
-    // refreshInputRelatedDataRecursiveInternal()) visit after this one: its outputs, one node at a time. Unlike
-    // getOutputsWithGroupRedirection(), they don't jump over the containers: from a Group node, its Input nodes; from
-    // an Output node (or the output node of a Precomp), the outputs of its Group (or Precomp) node; else the outputs
-    // of this node, Group nodes included (#2100). The outputs of a Group node are not listed: their data depends on
-    // the inputs of the Group only through its Input nodes, so a Group without Input nodes, or whose Input nodes lead
-    // to nothing, doesn't reach them, which is correct.
-    void getInputRelatedDataOutputs(NodesList& outputs) const;
-
     void refreshInputRelatedDataRecursive();
 
     void refreshAllInputRelatedData(bool canChangeValues);
@@ -1643,10 +1783,11 @@ private:
 
 
     /**
-     * @brief Set ok to true if input is upstream of this node: every upstream
-     * node is visited once.
+     * @brief Whether this node is upstream of output: through the render and GUI inputs, not through a deactivated
+     * node. Each node is visited at most once; the cost is that of the shorter of a walk upstream of output and a walk
+     * downstream of this node.
      **/
-    void isNodeUpstream(const Node* input, bool* ok) const;
+    bool isUpstreamOf(const Node* output) const;
 
     void declareNodeVariableToPython(const std::string& nodeName);
     void setNodeVariableToPython(const std::string& oldName, const std::string& newName);

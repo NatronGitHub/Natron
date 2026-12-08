@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -237,6 +237,12 @@ KnobGui::pasteClipBoard(int targetDimension)
 
     if ( !KnobI::areTypesCompatibleForSlave( fromKnob.get(), knob.get() ) ) {
         Dialogs::errorDialog( tr("Paste").toStdString(), tr("You can only copy/paste between parameters of the same type. To overcome this, use an expression instead.").toStdString() );
+
+        return;
+    }
+
+    if ( (type == eKnobClipBoardTypeCopyLink) && KnobI::areOfDifferentApps( fromKnob.get(), knob.get() ) ) {
+        Dialogs::errorDialog( tr("Paste Link").toStdString(), tr("You can only link parameters of the same project. To overcome this, copy the value or the animation instead.").toStdString() );
 
         return;
     }

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -38,8 +38,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "Engine/AppManager.h"
 #include "Engine/KnobTypes.h"
@@ -47,6 +49,7 @@
 #include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 #define kNatronTestPluginRenderLockUnsafe "net.natron.test.RenderLockUnsafe"
 #define kNatronTestPluginRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
@@ -108,21 +111,31 @@ waitForCounter(const char* name)
     return NatronTestPlugin::counter(name) != 0;
 }
 
+// The frames that LockOfInstanceSafeNode renders: 1 and 2, and the frames that its actions fetch, 100 above
+const int kRenderLockTimes[] = { 1, 2, 101, 102 };
+
+// The number of render actions of the test plug-ins with that label at that time (see NatronTestPluginRenderLock.cpp)
+int
+renders(const std::string& label,
+        int time)
+{
+    return NatronTestPlugin::counter("RenderLock." + label + ".renders." + std::to_string(time));
+}
+
 bool
 requireRenderLockPlugins()
 {
-    for (const char* id : { kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe, kNatronTestPluginRenderLockInstanceSafe,
-                            kNatronTestPluginRenderLockUnsafeGL }) {
-        if ( !NatronTestPlugin::isAvailable(id) ) {
-            NatronTestPlugin::reportMissing(id);
-
-            return false;
-        }
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginRenderLockUnsafe,
+                                                 kNatronTestPluginRenderLockInstanceSafe, kNatronTestPluginRenderLockUnsafeGL }) ) {
+        return false;
     }
     for (const char* label : { "Unsafe", "InstanceSafe", "UnsafeGL", "Test" }) {
         for (const char* counter : { ".inRender", ".waitTimeout", ".fetched", ".renderedByFetcher", ".renderedElsewhere", ".overlap", ".concurrent",
                                      ".glRenders", ".textureErrMemory" }) {
             NatronTestPlugin::setCounter(std::string("RenderLock.") + label + counter, 0);
+        }
+        for (int time : kRenderLockTimes) {
+            NatronTestPlugin::setCounter(std::string("RenderLock.") + label + ".renders." + std::to_string(time), 0);
         }
     }
 
@@ -204,19 +217,56 @@ TEST(OfxRenderLock, LockOfInstanceSafeNode)
 
     // The images that the render of frame 2 (of U1) and the render of frame 1 (of S) need before they take the
     // lock of S and P's lock, already in the cache: the renders get them without waiting for the lock that the
-    // other one holds
-    ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(u1, 2.) ) );
-    ASSERT_TRUE( bool( NatronTestPlugin::renderFrame(s, 1.) ) );
+    // other one holds. The test holds them, since the cache never evicts an image in use: when the free RAM is below
+    // the "System RAM to keep free" preference, the cache evicts the images not in use before it creates one, and the
+    // render of frame 1 would then render S(1) again and wait for the lock of S. The test must not depend on how much
+    // RAM is free: at 90 %, the cache evicts before each new image on nearly every machine.
+    NatronTest::ScopedRAMToKeepFree lowOnRAM(90);
+    ASSERT_TRUE( lowOnRAM.isValid() );
+    ImagePtr u1Frame2 = NatronTestPlugin::renderFrame(u1, 2.);
+    ASSERT_TRUE( bool(u1Frame2) );
+    ImagePtr sFrame1 = NatronTestPlugin::renderFrame(s, 1.);
+    ASSERT_TRUE( bool(sFrame1) );
+
+    // the render actions of the two renders, from here (U1 and U2 have the label Unsafe, S InstanceSafe)
+    std::map<std::pair<std::string, int>, int> rendersBefore;
+    for (const char* label : { "Unsafe", "InstanceSafe" }) {
+        for (int time : kRenderLockTimes) {
+            rendersBefore[std::make_pair(label, time)] = renders(label, time);
+        }
+    }
+    const auto rendersDuring = [&rendersBefore](const std::string& label, int time) {
+        return renders(label, time) - rendersBefore[std::make_pair(label, time)];
+    };
 
     std::atomic<int> finished(0);
     // frame 2: holds the lock of S in the action of S, until the render of frame 1 is in the action of U2
     RenderThread render2(u2, 2., finished);
     EXPECT_TRUE( waitForCounter("RenderLock.InstanceSafe.inRender") );
     // frame 1: holds P's lock in the action of U2
+    const std::chrono::steady_clock::time_point render1Start = std::chrono::steady_clock::now();
     RenderThread render1(u2, 1., finished);
+    while ( (NatronTestPlugin::counter("RenderLock.Unsafe.inRender") == 0) && (finished < 2) &&
+            (std::chrono::steady_clock::now() < render1Start + kDeadlockTime) ) {
+        std::this_thread::sleep_for( std::chrono::milliseconds(1) );
+    }
+    const std::string toActionOfU2 = NatronTestPlugin::counter("RenderLock.Unsafe.inRender") == 0 ? std::string("never reached") :
+                                     std::to_string( std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - render1Start).count() ) + " ms";
     waitOrExit(finished, 2);
     EXPECT_TRUE( render1.join() );
     EXPECT_TRUE( render2.join() );
+    std::string rendered; // the render actions of the two renders, for the failure messages
+    for (const auto& before : rendersBefore) {
+        const std::string& label = before.first.first;
+        const int time = before.first.second;
+        rendered += " " + label + "." + std::to_string(time) + ":" + std::to_string( rendersDuring(label, time) );
+    }
+    SCOPED_TRACE("the render of frame 1 to the action of U2: " + toActionOfU2 + "; render actions by label.time:" + rendered);
+    // the renders took U1(2) and S(1) from the cache: at frames 1 and 2, they rendered U2 and S(2) only
+    EXPECT_EQ( 0, rendersDuring("InstanceSafe", 1) ) << "S(1) was rendered again";
+    EXPECT_EQ( 1, rendersDuring("InstanceSafe", 2) );
+    EXPECT_EQ( 1, rendersDuring("Unsafe", 1) ) << "U2(1) only: U1(1) was rendered for S(1)";
+    EXPECT_EQ( 1, rendersDuring("Unsafe", 2) ) << "U2(2) only: U1(2) was rendered again";
     // the renders met in the actions, and the images rendered in clipGetImage were fetched
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.Unsafe.waitTimeout") );
     EXPECT_EQ( 0, NatronTestPlugin::counter("RenderLock.InstanceSafe.waitTimeout") );
@@ -296,7 +346,7 @@ requireOpenGLRenderLock(NatronTest::ScopedOpenGLRendering& enabler)
     // TestsOpenGLSoftware exists to run these tests: there, no OpenGL rendering (e.g. no X display) is a failure
     const char* softwareRenderer = std::getenv("NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER");
     if ( softwareRenderer && (std::string(softwareRenderer) == "1") &&
-         ( !appPTR->isOpenGLLoaded() || appPTR->getOpenGLRenderers().empty() ) ) {
+         ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) || appPTR->getOpenGLRenderers().empty() ) ) {
         ADD_FAILURE() << "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER is set, but OpenGL rendering can't be used (is there an X display?)";
 
         return false;

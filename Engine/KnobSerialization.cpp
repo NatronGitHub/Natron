@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -37,7 +37,6 @@
 #include <QDateTime>
 #include <QDebug>
 
-#include <ofxNatron.h>
 
 #include "Global/StrUtils.h"
 
@@ -110,6 +109,24 @@ ValueSerialization::initForSave(const KnobIPtr & knob,
     _dimension = dimension;
     _expression = expr;
     _exprHasRetVar = exprHasRetVar;
+    setMasterFrom(knob, dimension);
+}
+
+void
+ValueSerialization::setLinkAndExpressionFrom(const KnobIPtr & knob,
+                                             int dimension)
+{
+    _expression = knob->getExpression(dimension);
+    _exprHasRetVar = knob->isExpressionUsingRetVariable(dimension);
+    setMasterFrom(knob, dimension);
+}
+
+void
+ValueSerialization::setMasterFrom(const KnobIPtr & knob,
+                                  int dimension)
+{
+    _hasMaster = knob->isSlave(dimension);
+    _master = MasterSerialization();
 
     std::pair<int, KnobIPtr> m = knob->getMaster(dimension);
 
@@ -618,6 +635,27 @@ public:
             setNatronVersionMax(f, 2, 2, 99);
             filters.push_back(f);
         }
+        {
+            // Premult and Unpremult used the host's channel selector of their Source input (Node::createChannelSelector())
+            // until openfx-misc gave them their own plane choice (Natron 2.3): the saved plane goes to that choice
+            KnobNameFilter f;
+            f.replacement = "inputPlane";
+            KnobMatch& m = addKnobFilter(f, "Source_channels", equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.Premult", 2);
+            addPluginMatch(m, "net.sf.openfx.Unpremult", 2);
+            setNatronVersionMax(f, 2, 2, 99);
+            filters.push_back(f);
+        }
+        {
+            // Shuffle's output layer was the host-named "outputChannels" (kNatronOfxParamOutputChannels) until
+            // openfx-misc renamed it (13dbb4cf, first in Natron 2.3.0)
+            KnobNameFilter f;
+            f.replacement = "outputLayer";
+            KnobMatch& m = addKnobFilter(f, kNatronOfxParamOutputChannels, equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.ShufflePlugin");
+            setNatronVersionMax(f, 2, 2, 99);
+            filters.push_back(f);
+        }
     }
 };
 
@@ -764,7 +802,7 @@ public:
         {
             KnobChoiceOptionFilter f = channelsFilterBase;
             addOptionFilter(f, "A.b", equalsStringCaseInsensitive);
-            f.replacement = "A." kNatronColorPlaneID ".b";
+            f.replacement = "A." kNatronColorPlaneID ".B";
             filters.push_back(f);
         }
         {
@@ -965,6 +1003,99 @@ filterKnobChoiceOptionCompat(const std::string& pluginID, int pluginVersionMajor
     return false;
 }
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The Double parameters that a plug-in no longer has, which made no difference at 0 (filterKnobObsoleteCompat())
+const struct
+{
+    const char* pluginID;
+    int pluginVersionMajor;
+    const char* name;
+} obsoleteParams[] = {
+    // secret coefficients of LensDistortion, never used, removed in 2016
+    { "net.sf.openfx.LensDistortion", 2, "k3" },
+    { "net.sf.openfx.LensDistortion", 2, "p1" },
+    { "net.sf.openfx.LensDistortion", 2, "p2" },
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+bool
+filterKnobObsoleteCompat(const std::string& pluginID,
+                         int pluginVersionMajor,
+                         const KnobSerialization& saved)
+{
+    const KnobIPtr knob = saved.getKnob();
+    KnobDouble* isDouble = dynamic_cast<KnobDouble*>( knob.get() );
+
+    if ( !isDouble || saved.hasLinksOrExpressions() ) {
+        return false;
+    }
+    for (const auto& p : obsoleteParams) {
+        if ( (pluginID != p.pluginID) || (pluginVersionMajor != p.pluginVersionMajor) || (knob->getName() != p.name) ) {
+            continue;
+        }
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            if ( knob->isAnimated(i) || (isDouble->getValue(i) != 0.) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The Choice parameters that replaced a Boolean (filterKnobChoiceReplacedBooleanCompat())
+const struct
+{
+    const char* choice;
+    const char* boolean;
+} choicesReplacingBooleans[] = {
+    { "downscaleFiltering", "prefilter" }, // the Transform plug-ins (SupportExt's ofxsFilter.h) and the Tracker (#2315)
+    { "cloneDownscaleFiltering", "clonePrefilter" }, // RotoPaint and its Clone and Reveal strokes
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+const char*
+filterKnobChoiceReplacedBooleanCompat(const std::string& choiceName)
+{
+    for (const auto& r : choicesReplacingBooleans) {
+        if (choiceName == r.choice) {
+            return r.boolean;
+        }
+    }
+
+    return nullptr;
+}
+
+const char*
+filterKnobBooleanReplacedByChoiceCompat(const std::string& booleanName)
+{
+    for (const auto& r : choicesReplacingBooleans) {
+        if (booleanName == r.boolean) {
+            return r.choice;
+        }
+    }
+
+    return nullptr;
+}
+
+void
+loadChoiceFromReplacedBoolean(KnobChoice& choice,
+                              KnobI& savedBoolean)
+{
+    assert( dynamic_cast<KnobBool*>(&savedBoolean) );
+    choice.clone(&savedBoolean); // false and true are the options 0 and 1
+    const int index = choice.getValue();
+    if ( (index >= 0) && ( index < choice.getNumEntries() ) ) {
+        choice.setActiveEntry( choice.getEntry(index) );
+    }
+}
 
 // declared in KnobSerialization.h
 std::list<KnobSerializationPtr>

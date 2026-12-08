@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -33,6 +33,7 @@
 #include <QHBoxLayout>
 #include <QPalette>
 #include <QFrame>
+#include <QPointer>
 #include <QUndoStack>
 #include <QUndoCommand>
 #include <ofxKeySyms.h>
@@ -72,13 +73,16 @@ public:
     ViewerTab* viewerTab;
     KnobIsMap knobsMapping;
     QString currentRole, currentTool;
-    QToolBar* toolbar;
+    // The toolbar and the row of parameters are children of the viewer, which may delete them first
+    QPointer<QToolBar> toolbar;
     std::map<QString, ViewerToolButton*> toolButtons;
-    ColoredFrame* mainContainer;
+    QPointer<ColoredFrame> mainContainer;
     QHBoxLayout* mainContainerLayout;
     Label* nodeLabel;
     QWidget* widgetsContainer;
     QVBoxLayout* widgetsContainerLayout;
+    bool connected;
+    bool widgetsCreated;
 
     NodeViewerContextPrivate(NodeViewerContext* pi,
                              const NodeGuiPtr& node,
@@ -90,13 +94,15 @@ public:
         , knobsMapping()
         , currentRole()
         , currentTool()
-        , toolbar(0)
+        , toolbar()
         , toolButtons()
-        , mainContainer(0)
+        , mainContainer()
         , mainContainerLayout(0)
         , nodeLabel(0)
         , widgetsContainer(0)
         , widgetsContainerLayout(0)
+        , connected(false)
+        , widgetsCreated(false)
     {
     }
 
@@ -152,18 +158,54 @@ NodeViewerContext::NodeViewerContext(const NodeGuiPtr& node,
 
 NodeViewerContext::~NodeViewerContext()
 {
+    // The interface goes with its node (or its viewer): delete its widgets, which belong to the viewer and would
+    // otherwise stay there, hidden, until the viewer is deleted
+    for (KnobIsMap::iterator it = _imp->knobsMapping.begin(); it != _imp->knobsMapping.end(); ++it) {
+        if (it->second) {
+            it->second->setGuiRemoved();
+        }
+    }
+    delete _imp->toolbar.data();
+    delete _imp->mainContainer.data();
 }
 
 void
 NodeViewerContext::createGui()
 {
-    QObject::connect( _imp->viewer, &ViewerGL::selectionRectangleChanged, this, &NodeViewerContext::updateSelectionFromViewerSelectionRectangle, Qt::UniqueConnection );
-    QObject::connect( _imp->viewer, &ViewerGL::selectionCleared, this, &NodeViewerContext::onViewerSelectionCleared, Qt::UniqueConnection );
+    if (_imp->connected) {
+        return;
+    }
+    _imp->connected = true;
+    // Not Qt::UniqueConnection: to check that a connection is unique, Qt goes through the connections of the signal, and
+    // each node of the project has a context connected to these two signals of the viewer
+    QObject::connect( _imp->viewer, &ViewerGL::selectionRectangleChanged, this, &NodeViewerContext::updateSelectionFromViewerSelectionRectangle );
+    QObject::connect( _imp->viewer, &ViewerGL::selectionCleared, this, &NodeViewerContext::onViewerSelectionCleared );
     NodeGuiPtr node = _imp->getNode();
     QObject::connect( node.get(), SIGNAL(settingsPanelClosed(bool)), this, SLOT(onNodeSettingsPanelClosed(bool)), Qt::UniqueConnection );
     QObject::connect( node.get(), SIGNAL(settingsPanelMinimized()), this, SLOT(onNodeSettingsPanelMinimized()), Qt::UniqueConnection );
     QObject::connect( node.get(), SIGNAL(settingsPanelMaximized()), this, SLOT(onNodeSettingsPanelMaximized()), Qt::UniqueConnection );
-    KnobsVec knobsOrdered = node->getNode()->getEffectInstance()->getViewerUIKnobs();
+}
+
+void
+NodeViewerContext::createWidgetsIfNeeded()
+{
+    if (_imp->widgetsCreated) {
+        return;
+    }
+    NodeGuiPtr node = _imp->getNode();
+    if (!node || !_imp->viewer) {
+        return;
+    }
+    // Called when the interface is first shown, which may be long after the node was created: check that its
+    // effect still exists (Node::destroyNode() resets it)
+    NodePtr internalNode = node->getNode();
+    EffectInstancePtr effect = internalNode ? internalNode->getEffectInstance() : EffectInstancePtr();
+    if (!effect) {
+        return;
+    }
+    _imp->widgetsCreated = true;
+
+    KnobsVec knobsOrdered = effect->getViewerUIKnobs();
 
 
     if ( !knobsOrdered.empty() ) {
@@ -171,8 +213,8 @@ NodeViewerContext::createGui()
         _imp->mainContainerLayout = new QHBoxLayout(_imp->mainContainer);
         _imp->mainContainerLayout->setContentsMargins(0, 0, 0, 0);
         _imp->mainContainerLayout->setSpacing(0);
-        _imp->nodeLabel = new Label(QString::fromUtf8( node->getNode()->getLabel().c_str() ), _imp->mainContainer);
-        QObject::connect( node->getNode().get(), SIGNAL(labelChanged(QString)), _imp->nodeLabel, SLOT(setText(QString)) );
+        _imp->nodeLabel = new Label(QString::fromUtf8( internalNode->getLabel().c_str() ), _imp->mainContainer);
+        QObject::connect( internalNode.get(), SIGNAL(labelChanged(QString)), _imp->nodeLabel, SLOT(setText(QString)) );
         _imp->widgetsContainer = new QWidget(_imp->mainContainer);
         _imp->widgetsContainerLayout = new QVBoxLayout(_imp->widgetsContainer);
         _imp->widgetsContainerLayout->setContentsMargins(0, 0, 0, 0);
@@ -186,7 +228,7 @@ NodeViewerContext::createGui()
         _imp->createKnobs(knobsOrdered);
     }
 
-    const KnobsVec& allKnobs = node->getNode()->getKnobs();
+    const KnobsVec& allKnobs = internalNode->getKnobs();
     KnobPage* toolbarPage = 0;
     for (KnobsVec::const_iterator it = allKnobs.begin(); it != allKnobs.end(); ++it) {
         KnobPage* isPage = dynamic_cast<KnobPage*>( it->get() );
@@ -232,7 +274,15 @@ NodeViewerContext::createGui()
             }
         }
     }
-} // NodeViewerContext::createGui
+
+    // Hidden until ViewerTab::setPluginViewerInterface() puts them in the viewer
+    if (_imp->toolbar) {
+        _imp->toolbar->hide();
+    }
+    if (_imp->mainContainer) {
+        _imp->mainContainer->hide();
+    }
+} // NodeViewerContext::createWidgetsIfNeeded
 
 static void
 addSpacer(QBoxLayout* layout)

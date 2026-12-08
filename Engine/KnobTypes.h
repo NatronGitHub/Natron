@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -531,6 +531,14 @@ public:
 
     bool isActiveEntryPresentInEntries() const;
 
+    /**
+     * @brief The saved option of a menu whose options come from the inputs or the host (not hasFixedOptions(), not a
+     * StrChoice param or a view param, e.g. a layer menu), which the menu doesn't have yet: the active entry, selected once the options have it
+     * (findAndSetOldChoice()). Empty if there is none. The project files keep it: ChoiceLabel in a .ntp
+     * (KnobSerialization), param.set() in a .py.
+     **/
+    std::string getPendingOptionID() const;
+
     std::vector<ChoiceOption> getEntries_mt_safe() const;
     ChoiceOption getEntry(int v) const;
     /// the ID of the entry index, empty if there is no such entry
@@ -566,7 +574,25 @@ public:
         // value, as the spec recommends. The default is not loaded from the project: it is an option index.
         // setValueFromID() and the options set again (populateChoices()...) also match the exact ID only;
         // an option that the plug-in removed from an instance gives the default too.
-        eOptionRestorationExactIDOrDefault
+        eOptionRestorationExactIDOrDefault,
+        // The value is an index that keeps its meaning when the options change: the view params of the Nuke
+        // OFX extension (OfxViewChooserInstance, OfxViewPairInstance), whose options are the project's views
+        // and whose value is a view index. A loaded project restores every dimension as a choice is restored, by
+        // the saved option ID (the view name) and the saved index (restoreIndices()); a file that saved the
+        // indices only keeps them. Setting the options again does not change the value: the owner remaps it
+        // when the views change. An index that is not an option is shown and read as the first option (the
+        // main view).
+        eOptionRestorationIndex,
+        // OFX Choice params whose plug-in gives no option IDs (kOfxParamPropChoiceEnum), with fixed options
+        // (hasFixedOptions()): "plugins can change the *text* of options strings in new versions with no
+        // compatibility impact, since the host should only store the index" (ofxParameter.rst). A loaded project
+        // restores the saved index, whatever the text of its option now (#1876); a saved index that is not an option
+        // falls back to the match of the saved option, as eOptionRestorationMatch. The knobs are loaded before the
+        // plug-in creates its instance and before the inputs are connected, and the plug-in may then set other
+        // options: the saved option is kept (restoreSavedOption()) until the load has finished
+        // (forgetSavedOption()), or until a value that the load didn't set. Setting the options again follows the
+        // selected option as eOptionRestorationMatch does.
+        eOptionRestorationSavedIndex
     };
 
     void setOptionRestoration(OptionRestorationEnum restoration)
@@ -579,8 +605,45 @@ public:
         return _optionRestoration;
     }
 
+    /**
+     * @brief index if it is the index of an option, else 0, the first option (for eOptionRestorationIndex: the main
+     * view of a view param).
+     **/
+    int optionIndexOrFirst(int index) const;
+
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
-    void choiceRestoration(KnobChoice* knob, const std::string& optionID, int id);
+    // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices())
+    void choiceRestoration( KnobChoice* knob, const std::string& optionID, int id,
+                            const std::vector<std::string>& dimensionOptionIDs = std::vector<std::string>() );
+
+    /**
+     * @brief eOptionRestorationIndex: the values (indices) of every dimension, the animation, the visibility and the
+     * enabled state of a loaded knob, a choice (choiceRestoration()) or an Int (the fallback of a view param on
+     * hosts without view params), of the same dimension. optionIDs, if not empty, are the saved option IDs of the
+     * dimensions (ChoiceExtraData::_dimensionChoiceStrings): each dimension that is not animated gets the option
+     * that a choice gets from its saved option ID and index (restorationIndex_locked()), and keeps the saved
+     * index if no option matches.
+     **/
+    void restoreIndices( KnobI* knob, const std::vector<std::string>& optionIDs = std::vector<std::string>() );
+
+    /**
+     * @brief Whether optionID is one of the options, as setValueFromID() matches it.
+     **/
+    bool hasOption_mt_safe(const std::string& optionID) const;
+
+    enum MissingOptionEnum
+    {
+        eMissingOptionUsingDefault = 0, // the default replaces it
+        eMissingOptionUsingFirst, // the first option replaces it: the default is not one of the options
+        eMissingOptionUnchanged, // the value stays used
+        eMissingOptionUsingMainView // a view param (eOptionRestorationIndex): the main view replaces a removed view
+    };
+
+    /**
+     * @brief The option optionID, from a project or Python, does not exist (#2072): print a warning, and write it in
+     * the log, naming the node, the parameter, optionID and the option used instead (what).
+     **/
+    void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
 
     /**
      * @brief When set the menu will have a "New" entry which the user can select to create a new entry on its own.
@@ -598,6 +661,36 @@ public:
     {
         return _isCascading;
     }
+
+    /**
+     * @brief Whether the options are fixed: an OpenFX Choice param whose options the plug-in only set when it described
+     * it (not changed on the instance through kOfxParamPropChoiceOption, and without
+     * kNatronOfxParamPropChoiceHostCanAddOptions). The options of other menus may come from the inputs (layer menus,
+     * Shuffle) or from the host, and may not be there yet when a project is loaded. False by default, so also for
+     * StrChoice params and Natron's own menus.
+     **/
+    void setFixedOptions(bool fixed)
+    {
+        _fixedOptions = fixed;
+    }
+
+    bool hasFixedOptions() const
+    {
+        return _fixedOptions;
+    }
+
+    /**
+     * @brief eOptionRestorationSavedIndex: the menu was restored by its saved index, among the options that the
+     * plug-in described; the plug-in now sets other options while the node is loaded: the saved option becomes the
+     * active entry again, so that the new options find it as eOptionRestorationMatch does.
+     **/
+    void restoreSavedOption();
+
+    /**
+     * @brief The load (of a project, a PyPlug, a pasted node...) has finished, its inputs connected: the saved option
+     * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()).
+     **/
+    void forgetSavedOption();
 
     /// set the KnobChoice value from the label
     ValueChangedReturnCodeEnum setValueFromID(const std::string & value,
@@ -630,6 +723,17 @@ private:
     // eOptionRestorationExactIDOrDefault), -1 if none; the caller holds _entriesMutex
     int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry) const;
 
+    // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
+    bool isActiveEntryPresentInEntries_locked() const;
+
+    // restoreIndices(): each dimension that is not animated gets the option of its ID in optionIDs, if any
+    // (restorationIndex_locked()), and keeps its index otherwise
+    void restoreOptions(const std::vector<std::string>& optionIDs);
+
+    // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
+    // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
+    int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
+
     // displayOrder if it is a permutation of 0..nEntries-1 other than the identity, else an empty vector (the
     // natural order)
     static std::vector<int> validDisplayOrder(const std::vector<int>& displayOrder, std::size_t nEntries);
@@ -651,6 +755,33 @@ private:
     bool _addNewChoice;
     static const std::string _typeNameStr;
     bool _isCascading;
+    bool _fixedOptions; // setFixedOptions()
+    std::string _savedOptionID; // restoreSavedOption(), protected by _entriesMutex
+    bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
+
+    // the value changes in the scope are a restoration's: they keep _savedOptionID
+    class RestoringValueScope
+    {
+    public:
+        explicit RestoringValueScope(KnobChoice* knob)
+            : _knob(knob)
+            , _previous(knob->_restoringValue)
+        {
+            _knob->_restoringValue = true;
+        }
+
+        ~RestoringValueScope()
+        {
+            _knob->_restoringValue = _previous;
+        }
+
+        RestoringValueScope(const RestoringValueScope&) = delete;
+        RestoringValueScope& operator=(const RestoringValueScope&) = delete;
+
+    private:
+        KnobChoice* _knob;
+        bool _previous;
+    };
     OptionRestorationEnum _optionRestoration; // set when the knob is created
 };
 
@@ -871,12 +1002,6 @@ public:
         return !_multiLine;
     }
 
-    /**
-     * @brief Relevant for multi-lines with rich text enables. It tells if
-     * the string has content without the html tags
-     **/
-    bool hasContentWithoutHtmlTags();
-
 private:
 
     virtual bool canAnimate() const OVERRIDE FINAL;
@@ -944,7 +1069,7 @@ public:
 
     /**
      * @brief The text that holds a value in the project: kSerializationPrefix, then the data in base64. The knob
-     * is saved as a String knob with this value (see KnobSerialization::save()), which Natron 2.5 can read.
+     * is saved as a String knob with this value (see KnobSerialization::save()), the knob layout of Natron 2.5.
      **/
     static std::string encodeForSerialization(const std::string& data);
 

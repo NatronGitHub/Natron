@@ -9,8 +9,9 @@ This chapter explains how to install, update and uninstall Natron on Windows.
 Requirements
 ------------
 
-Natron needs 64-bit Windows 10 or later on an x86-64 processor, and a graphics
-card with OpenGL 2.0. See :ref:`system-requirements` for the details.
+Natron needs 64-bit Windows 10 or later on an x86-64 processor, or Windows 11 on
+an ARM64 processor (a preview, see below), and a graphics card with OpenGL 2.0.
+See :ref:`system-requirements` for the details.
 
 Download
 --------
@@ -27,7 +28,7 @@ for Windows. There are two downloads; choose one:
   software.
 
 The ARM64 files (``Natron-<version>-Windows-arm64-Setup.exe`` and
-``Natron-<version>-Windows-arm64.zip``), for Windows on Arm, are a preview.
+``Natron-<version>-Windows-arm64.zip``), for Windows 11 on Arm, are a preview.
 
 Windows may show a *Windows protected your PC* warning the first time you start
 ``Setup.exe`` or Natron, because the Natron programs are not signed. Click
@@ -178,7 +179,8 @@ Software OpenGL
 
 If your graphics driver doesn't provide the OpenGL features that Natron needs,
 use the software OpenGL renderer that comes with Natron. It is much slower
-than a graphics card.
+than a graphics card. Only the x86-64 builds include it: the Windows on Arm
+(ARM64) builds do not have a software renderer yet.
 
 - If you installed Natron: run ``Setup.exe`` again and select the *OpenGL
   Software Renderer (FOR LEGACY HARDWARE ONLY)* component. To use the graphics

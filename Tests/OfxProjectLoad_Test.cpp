@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -18,9 +18,10 @@
 
 // After a project load, when the inputs are connected and the clip preferences computed, Natron sends each OFX
 // effect one kOfxActionInstanceChanged per input clip with an input node, with kOfxTypeClip and
-// kOfxChangePluginEdited (#1107; openfx main, after 1.5.1, from #184/#191, asks for an instanceChanged then, with
-// kOfxChangeUserEdited: see kProjectLoadChangeReason in Engine/OfxEffectInstance.cpp and
-// https://github.com/AcademySoftwareFoundation/openfx/issues/294). The test plug-in net.natron.test.ProjectLoad
+// kOfxChangePluginEdited (#1107; openfx main, after 1.5.1, asks for it in the kOfxActionInstanceChanged doc, while its
+// kOfxActionCreateInstance doc still says kOfxChangeUserEdited: see kProjectLoadChangeReason in
+// Engine/OfxEffectInstance.cpp and https://github.com/AcademySoftwareFoundation/openfx/issues/294). The same after a
+// PyPlug instance and a Python project (#1100). The test plug-in net.natron.test.ProjectLoad
 // (Tests/OfxTestPlugin/NatronTestPluginProjectLoad.cpp) counts these actions and, like a writer, sets parameters from
 // its source clip when the user connects it: the values saved in the project must be the ones it has after the
 // project is loaded.
@@ -35,6 +36,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -511,11 +513,11 @@ TEST(OfxProjectLoad, AnimatedValueChangedAfterLoadIsLogged)
     project->resetProject();
 }
 
-// A project whose PyPlug was updated at load is saved right after the load (Project::loadProject()), but not if the
-// plug-ins changed saved values in the actions after the load: the project stays modified, and the user decides.
+// A project whose PyPlug was updated at load is not saved by the load, which never writes the file (#2424): it is
+// modified, and the user decides, also when the plug-ins changed saved values in the actions after the load.
 // The PyPlug makes a node that derives "derived" from its Source, through the GroupInput: the action changes it only
 // when the PyPlug is connected.
-TEST(OfxProjectLoad, PyPlugUpdateIsNotSavedWhenValuesChanged)
+TEST(OfxProjectLoad, PyPlugUpdateIsNotSaved)
 {
     if ( !pluginsAvailable() ) {
         return;
@@ -594,25 +596,232 @@ TEST(OfxProjectLoad, PyPlugUpdateIsNotSavedWhenValuesChanged)
         const bool loaded = project->loadProject(dir, name);
         output = testing::internal::GetCapturedStdout();
         ASSERT_TRUE(loaded) << output;
-        // the update was offered and accepted (the background app answers yes): see the unconnected case
-        const QByteArray contents = readFile(dir + name);
-        const std::string line = loggedLine(output, kChangedLog);
-        if (connected) {
-            // not saved: the file still has version 1, and the project is modified
-            EXPECT_EQ( 1, contents.count("<PythonModuleVersion>1</PythonModuleVersion>") ) << "connected " << connected;
-            EXPECT_FALSE( project->isSaveUpToDate() );
-            EXPECT_NE( std::string::npos, line.find("The updated PyPlugs were not saved") ) << output;
-        } else {
-            // saved right after the load, with version 2
-            EXPECT_EQ( 1, contents.count("<PythonModuleVersion>2</PythonModuleVersion>") ) << "connected " << connected;
-            EXPECT_TRUE( project->isSaveUpToDate() );
-            EXPECT_EQ( std::string(), line ) << output;
-        }
+        // the update was offered and accepted (the background app answers yes), and not saved: the file is
+        // unchanged (no backup either), and the project is modified
+        EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
+        EXPECT_EQ( 1, readFile(dir + name).count("<PythonModuleVersion>1</PythonModuleVersion>") ) << "connected " << connected;
+        EXPECT_FALSE( QFile::exists( dir + name + QString::fromUtf8(".~1~") ) ) << "connected " << connected;
+        EXPECT_FALSE( project->isSaveUpToDate() ) << "connected " << connected;
+        EXPECT_NE( std::string::npos, output.find("the project uses the updated PyPlugs") ) << output;
+        // the plug-in changed "derived" only when connected
+        EXPECT_EQ( connected != 0, !loggedLine(output, kChangedLog).empty() ) << output;
     }
 
     project->resetProject();
     loadFromPyFile->setValue(oldLoadFromPyFile);
     ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.remove('" + tmpDir.path().toStdString() + "')\n", &err, &output) ) << err;
+}
+
+// The same instanceChanged after the creation of a PyPlug instance, a toolset and a Python project (#1100,
+// https://github.com/NatronGitHub/Natron/issues/1100): their scripts connect the nodes while the node tree is created,
+// when Natron calls no instanceChanged (Node::onInputChanged()), so that the plug-in never heard of its connected
+// input. It gets one, on Source, with kOfxChangePluginEdited, once the clip preferences are computed (the pixel aspect
+// ratio of the source), in a bracket, and none later. The values that the script set are kept: the plug-in would set
+// premult and frameRate from its source on kOfxChangeUserEdited. A Python project that fails gets none, then or later:
+// its nodes stay, and are discarded from the queue (InputsConnectedInNodeTree_RAII). (A paste
+// in the node graph goes through the same code, NodeCollection::forceComputeInputDependentDataOnAllTrees(), but needs
+// the GUI.)
+TEST(OfxProjectLoad, InstanceChangedAfterPyPlugToolsetAndPythonProject)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // in group: a generator with a pixel aspect ratio of 2, connected to the Source of a plug-in named "connected",
+    // whose premult and frameRate the script sets
+    const std::string nodes = std::string("    gen = app.createNode('" kNatronTestPluginGenerator "', -1, group)\n"
+                                          "    gen.getParam('par').setValue(2.)\n"
+                                          "    n = app.createNode('" kNatronTestPluginProjectLoad "', -1, group)\n"
+                                          "    n.setScriptName('connected')\n"
+                                          "    n.getParam('premult').setValue(False)\n"
+                                          "    n.getParam('frameRate').setValue(12.5)\n"
+                                          "    for i in range(n.getMaxInputCount()):\n"
+                                          "        if n.getInputLabel(i) == '" kOfxImageEffectSimpleSourceClipName "':\n"
+                                          "            n.connectInput(i, gen)\n");
+    std::map<std::string, int> expected;
+    expected["ProjectLoad.created"] = 1;
+    expected["ProjectLoad.begin." kOfxChangePluginEdited] = 1;
+    expected["ProjectLoad.end." kOfxChangePluginEdited] = 1;
+    expected["ProjectLoad.clip." kOfxImageEffectSimpleSourceClipName "." kOfxChangePluginEdited] = 1;
+    expected["ProjectLoad.connected"] = 1;
+    expected["ProjectLoad.rod"] = 1;
+    expected["ProjectLoad.sourcePAR100"] = 200;
+    std::map<std::string, int> createdOnly;
+    createdOnly["ProjectLoad.created"] = 1;
+    // the counters that changed, but the frame rate of the source (the project's)
+    const auto changedSince = [](const std::map<std::string, int>& start) {
+        std::map<std::string, int> delta = countersSince(start);
+        delta.erase("ProjectLoad.sourceFrameRate");
+
+        return delta;
+    };
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    // the values that the script set, then no second notification at the next refresh of the project
+    const auto checkKeptAndNotNotifiedAgain = [&project](const NodePtr& connected,
+                                                         const char* what) {
+        ASSERT_TRUE( bool(connected) ) << what;
+        EXPECT_FALSE( knob<KnobBool>(connected, "premult")->getValue() ) << what;
+        EXPECT_EQ( 12.5, knob<KnobDouble>(connected, "frameRate")->getValue() ) << what;
+        const std::map<std::string, int> start = readCounters();
+        project->forceComputeInputDependentDataOnAllTrees();
+        EXPECT_EQ( (std::map<std::string, int>()), countersSince(start) ) << what;
+    };
+
+    // PyPlugs and a toolset: module NatronTestInstanceChanged<name>, plug-in net.natron.test.InstanceChanged<name>
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\nsys.path.insert(0, '" + tmpDir.path().toStdString() + "')\n", &err, &output) ) << err;
+    std::vector<Plugin*> registered;
+    std::vector<std::string> modules;
+    // Also when an assertion fails: an empty project, the plug-ins deactivated (there is no way to unregister a
+    // plug-in), their modules unloaded and the directory out of sys.path, before the directory is removed.
+    struct Cleanup
+    {
+        ProjectPtr project;
+        const std::vector<Plugin*>& plugins;
+        const std::vector<std::string>& modules;
+        std::string path;
+
+        ~Cleanup()
+        {
+            project->resetProject();
+            for (Plugin* plugin : plugins) {
+                plugin->setActivated(false);
+            }
+            std::string script = "import sys\nif '" + path + "' in sys.path:\n    sys.path.remove('" + path + "')\n";
+            for (const std::string& module : modules) {
+                script += "sys.modules.pop('" + module + "', None)\n";
+            }
+            std::string error;
+            NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &error, 0);
+        }
+    } cleanup = { project, registered, modules, tmpDir.path().toStdString() };
+    const auto registerPyPlug = [&](const std::string& name,
+                                    const std::string& createInstance,
+                                    bool toolset) -> std::string {
+        const std::string pluginID = "net.natron.test.InstanceChanged" + name;
+        const QString moduleName = QString::fromUtf8( ("NatronTestInstanceChanged" + name).c_str() );
+        const std::string script = std::string("from NatronEngine import *\n"
+                                               "def getPluginID():\n"
+                                               "    return '") + pluginID + "'\n"
+                                   "def getLabel():\n"
+                                   "    return 'InstanceChanged" + name + "'\n"
+                                   "def getVersion():\n"
+                                   "    return 1\n"
+                                   "def getGrouping():\n"
+                                   "    return 'Other/Test'\n"
+                                   "def createInstance(app, group):\n" + createInstance;
+        if ( !writeFile( dir + moduleName + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) ) {
+            ADD_FAILURE() << "could not write " << moduleName.toStdString() << ".py";
+
+            return std::string();
+        }
+        // The import system caches the directory listing, which a file written in the same clock tick as the previous
+        // import from this directory may not be in: the toolset import below, or the PyPlug import at node creation,
+        // then fails. It failed in the Windows packages (#2431).
+        std::string error;
+        if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import importlib\nimportlib.invalidate_caches()\n", &error, 0) ) {
+            ADD_FAILURE() << "importlib.invalidate_caches(): " << error;
+
+            return std::string();
+        }
+        Plugin* plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                                 QString::fromUtf8( pluginID.c_str() ), QString::fromUtf8( ("InstanceChanged" + name).c_str() ),
+                                                 QString(), QStringList(), false, false, 0, false, 1, 0, false );
+        if (!plugin) {
+            ADD_FAILURE() << "could not register " << pluginID;
+
+            return std::string();
+        }
+        plugin->setPythonModule(dir + moduleName);
+        plugin->setToolsetScript(toolset);
+        registered.push_back(plugin);
+        modules.push_back( moduleName.toStdString() );
+        // the PyPlug scan imports the toolsets at startup (a PyPlug is imported when its node is created)
+        if ( toolset && !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import " + moduleName.toStdString() + "\n", &error, 0) ) {
+            ADD_FAILURE() << "import " << moduleName.toStdString() << ": " << error;
+
+            return std::string();
+        }
+
+        return pluginID;
+    };
+    const auto createPyPlug = [&](const std::string& pluginID) {
+        CreateNodeArgs args( pluginID, project );
+        args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+        args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+
+        return app->createNode(args);
+    };
+
+    // a PyPlug: the nodes are inside it, and its output is not connected
+    {
+        const std::string pyPlugID = registerPyPlug("PyPlug", nodes, false);
+        ASSERT_FALSE( pyPlugID.empty() );
+        project->resetProject();
+        const std::map<std::string, int> start = readCounters();
+        NodePtr pyPlug = createPyPlug(pyPlugID);
+        ASSERT_TRUE( bool(pyPlug) );
+        EXPECT_EQ( expected, changedSince(start) ) << "PyPlug";
+        NodeGroup* group = pyPlug->isEffectGroup();
+        ASSERT_TRUE(group);
+        checkKeptAndNotNotifiedAgain(group->getNodeByName("connected"), "PyPlug");
+    }
+    // a toolset: the nodes are in the project, and nothing else refreshes them
+    {
+        const std::string toolsetID = registerPyPlug("Toolset", "    group = app\n" + nodes, true);
+        ASSERT_FALSE( toolsetID.empty() );
+        project->resetProject();
+        const std::map<std::string, int> start = readCounters();
+        EXPECT_FALSE( bool( createPyPlug(toolsetID) ) ); // a toolset creates no node of its own
+        EXPECT_EQ( expected, changedSince(start) ) << "toolset";
+        checkKeptAndNotNotifiedAgain(project->getNodeByName("connected"), "toolset");
+    }
+    // a PyPlug whose script fails after it connected its nodes: it is destroyed with its nodes, which the notification
+    // skips (this case doesn't test the discard of the queue: the failing Python project below does)
+    {
+        const std::string failingID = registerPyPlug("Failing", nodes + "    raise RuntimeError('failing PyPlug')\n", false);
+        ASSERT_FALSE( failingID.empty() );
+        project->resetProject();
+        const std::map<std::string, int> start = readCounters();
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        EXPECT_FALSE( bool( createPyPlug(failingID) ) );
+        testing::internal::GetCapturedStderr();
+        testing::internal::GetCapturedStdout();
+        project->forceComputeInputDependentDataOnAllTrees();
+        EXPECT_EQ( createdOnly, changedSince(start) ) << "failing PyPlug";
+    }
+    project->resetProject();
+
+    // a Python project (Project::exportToPython(): a createProject(app) function, run by runPythonProjectScript())
+    const QString projectScript = dir + QString::fromUtf8("InstanceChangedProject.py");
+    const std::string projectContents = "def createProject(app):\n"
+                                        "    group = app\n" + nodes +
+                                        "createProject(app)\n";
+    ASSERT_TRUE( writeFile( projectScript, QByteArray( projectContents.c_str() ) ) );
+    {
+        const std::map<std::string, int> start = readCounters();
+        ASSERT_TRUE( app->runPythonProjectScript(projectScript, &err) ) << err;
+        EXPECT_EQ( expected, changedSince(start) ) << "Python project";
+        checkKeptAndNotNotifiedAgain(project->getNodeByName("connected"), "Python project");
+    }
+    project->resetProject();
+    // a Python project that fails after it connected its nodes: they stay, but are not told, then or later
+    const QString failingScript = dir + QString::fromUtf8("InstanceChangedFailingProject.py");
+    const std::string failingContents = "def createProject(app):\n"
+                                        "    group = app\n" + nodes +
+                                        "    raise RuntimeError('failing project')\n"
+                                        "createProject(app)\n";
+    ASSERT_TRUE( writeFile( failingScript, QByteArray( failingContents.c_str() ) ) );
+    {
+        const std::map<std::string, int> start = readCounters();
+        EXPECT_FALSE( app->runPythonProjectScript(failingScript, &err) );
+        project->forceComputeInputDependentDataOnAllTrees();
+        EXPECT_EQ( createdOnly, changedSince(start) ) << "failing Python project";
+    }
 }
 
 // A project's PyPlug whose file moved since the project was saved is found by its file name in the PyPlug search
@@ -694,8 +903,10 @@ TEST(OfxProjectLoad, MovedPyPlugIsFoundInSearchPaths)
     const bool loaded = project->loadProject(dir, name);
     output = testing::internal::GetCapturedStdout();
     EXPECT_TRUE(loaded) << output;
-    // the update was offered and accepted (the background app answers yes), and saved right after the load
-    EXPECT_EQ( 1, readFile(dir + name).count(version2) ) << output;
+    // the update was offered and accepted (the background app answers yes); the load doesn't write the file (#2424)
+    EXPECT_NE( std::string::npos, output.find("QUESTION ASKED: New PyPlug version") ) << output;
+    EXPECT_EQ( contents, readFile(dir + name) ) << output;
+    EXPECT_FALSE( project->isSaveUpToDate() );
 
     project->resetProject();
     if (hadPluginPath) {

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -88,6 +88,19 @@ public:
 
     void    waitUntilNextFrameIsDue ();
 
+    // Sets playState to ePlayStateRunning for a new playback: its first frame is due one frame duration from now,
+    // however long ago the last frame of the previous playback was.
+    void startPlayback();
+
+    // The frame that the last waitUntilNextFrameIsDue() waited for is not displayed (the playback was aborted): the
+    // next frame is due one frame duration after the one before it.
+    void cancelLastFrame();
+
+    // Sets playState to ePlayStateRunning for a playback that goes on after a restart: its next frame is due one frame
+    // duration after the last one displayed, unless that was more than two frame durations ago (the playback was
+    // stopped meanwhile), which would let the next frames through at once: then as startPlayback().
+    void continuePlayback();
+
 
     //-------------------------------------------------
     // Set and get the frame rate, in frames per second
@@ -109,13 +122,28 @@ Q_SIGNALS:
 
     void fpsChanged(double actualfps, double desiredfps);
 
+protected:
+
+    // The clock and the sleep of the frame pacing (gettimeofday() and the system sleep). A test replaces them with a
+    // test clock, whose sleeps last exactly what it decides: on a loaded machine a sleep can last a frame longer than
+    // asked, and the pacing then shortens the next waits to catch up, so that wall-clock waits can't be checked.
+    // Called from startPlayback() on, not by the constructor.
+    virtual void getTime(timeval* now) const;
+    virtual void sleepFor(double seconds);
+
 private:
+
+    void resetTiming();
 
     double _spf;                 // desired frame rate,
     // in seconds per frame
     timeval _lastFrameTime;         // time when we displayed the
     // last frame
     double _timingError;             // cumulative timing error
+    timeval _previousFrameTime;      // _lastFrameTime, _timingError, _framesSinceLastFpsFrame and
+    double _previousTimingError;     // _lastFpsFrameTime before the last waitUntilNextFrameIsDue(),
+    int _previousFramesSinceLastFpsFrame; // for cancelLastFrame()
+    timeval _previousLastFpsFrameTime;
     timeval _lastFpsFrameTime;      // state to keep track of the
     int _framesSinceLastFpsFrame;       // actual frame rate, averaged
     double _actualFrameRate;         // over several frames

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -417,6 +417,13 @@ enum ImagePremultiplicationEnum
     eImagePremultiplicationUnPremultiplied,
 };
 
+// The color channels of an alpha-only image converted to RGB or RGBA (Image::convertToFormat())
+enum AlphaToColorEnum
+{
+    eAlphaToColorBlack = 0, // R, G and B are 0, as in the reference host (Natron 2.6)
+    eAlphaToColorCopyAlpha, // R, G and B are the alpha (Natron 2.5 and earlier)
+};
+
 enum ImageFieldingOrderEnum
 {
     eImageFieldingOrderNone, // no fielding
@@ -460,9 +467,18 @@ enum ImageBitDepthEnum
 enum ProjectFileFormatEnum
 {
     eProjectFileFormatNone = -1, // no format yet (a new project, never saved), or not a project file
-    eProjectFileFormatText = 0, // XML text: readable, diffable, and compatible with Natron 2.5 and earlier
+    eProjectFileFormatText = 0, // XML text: readable and diffable (Natron 2.5 cannot open the projects saved by 2.6, #1754)
     eProjectFileFormatBinary = 1, // portable binary (see PortableBinaryArchive.h): faster and smaller, Natron 2.6 and later
     eProjectFileFormatPython = 2, // a Python script that rebuilds the project (see Project::exportToPython()), Natron 2.6 and later
+};
+
+// What a project load does with the nodes whose plug-in is missing or unsupported on this machine (not installed,
+// or it needs OpenGL and no OpenGL renderer is usable): see Project::loadProject().
+enum MissingPluginsActionEnum
+{
+    eMissingPluginsActionFail = 0, // the load fails, with the list of these nodes
+    eMissingPluginsActionDelete, // they are deleted, and the rest of the project is loaded
+    eMissingPluginsActionPlaceholder, // each one is a placeholder node (see PlaceholderNode), which always fails to render
 };
 
 enum SequentialPreferenceEnum
@@ -476,8 +492,7 @@ enum StorageModeEnum
 {
     eStorageModeNone = 0, //< no memory will be allocated
     eStorageModeRAM, //< will be allocated in RAM using malloc or a malloc based implementation (such as std::vector)
-    eStorageModeDisk, //< will be allocated on virtual memory using mmap(). Fall-back on disk is assured by the operating system
-    eStorageModeGLTex //< will be allocated as an OpenGL texture
+    eStorageModeDisk //< will be allocated on virtual memory using mmap(). Fall-back on disk is assured by the operating system
 };
 
 enum OrientationEnum

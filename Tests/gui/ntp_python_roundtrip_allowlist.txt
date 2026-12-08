@@ -1,6 +1,7 @@
 # The known differences of run_ntp_python_roundtrip_test.py (#2001): what a project loses when it is
 # saved as Python, compared with the .ntp. Each entry names the issue that tracks the loss; remove it
-# when the issue is fixed (the test prints the entries that no difference used).
+# when the issue is fixed (the test prints the entries that no difference used), unless its comment says
+# that the difference is kept by design.
 #
 # Each line: <issue> <difference path pattern> [<project pattern>]
 # The patterns are shell patterns (* also matches /), on the paths that the test prints, e.g.
@@ -14,92 +15,44 @@
 #2004 */CacheID
 #2004 */KnobsAge
 
-# The enabled state of the GPU Rendering project parameter, which comes from the preferences
-#2005 /Project/{gpuRendering}/#0/Enabled
-
-# The visibility and enabled state that plug-ins give their parameters
-#2006 *}/Secret
-#2006 *}/#*/Enabled
-#2006 */{screenAlpha}
-#2006 */{highDefUpstream}
-
-# NatronRenderer drops the Viewers of Python projects
-#2007 /Project/NodesCollection/*{Viewer*}
-#2007 /ProjectGui/NodesGui/*{Viewer*}
-
 # The Viewer settings and the window layout
 #1937 /ProjectGui/Gui_Layout/*
 #1937 /ProjectGui/ViewersData/*
 #1937 /ProjectGui/OpenedPanels/*
+# The colour and the size of a Viewer node, which a .py doesn't set: without a GUI, a Viewer gets the default
+# colour of the preferences, and no size (the GUI computes it)
+#1937 /ProjectGui/NodesGui/*{Viewer*}/[rgb]
+#1937 /ProjectGui/NodesGui/*{Viewer*}/Width
+#1937 /ProjectGui/NodesGui/*{Viewer*}/Height
 
-# Smooth and Cubic keyframes become Free, with other derivatives
+# Kept by design (#2009 is fixed): an older project keeps the derivatives that it saved, which 2.6 no longer
+# computes (they depended on the order the keyframes were set in), so that it renders as before; the Python
+# export writes such Smooth or Cubic keyframes as Free, with these derivatives (e.g. TestTimeBlur)
 #2009 */Curve/KeyFrameSet/#*/InterpolationMethod
 #2009 */Curve/KeyFrameSet/#*/*Derivative
 #2009 */ParametricCurves/#*/KeyFrameSet/#*/*
 
-# Read and Write nodes: the decoder, and what it (or the encoder) sets from the file
-#2010 */{decodingPlugin*}*
-#2010 */{firstFrame}*
-#2010 */{lastFrame}*
-#2010 */{startingTime}*
-#2010 */{frameRate}*
-#2010 */{filePremult}*
-#2010 */{outputPremult}*
-#2010 */{ocioInputSpace}*
-#2010 */{ocioOutputSpace}*
-#2010 */{outputLayerChoice}*
-#2010 */{onMissingFrame}*
-#2010 */{ParamExistingInstance}*
-#2010 */{quality}*
-#2010 */{tileSize}*
-#2010 */{gopSize}*
-#2010 */{bFrames}*
-#2010 */{transformCenter}*
+# The default of the layer menu (channels) of two nodes of the BayMax projects 21 and 22: the export writes the
+# option at the saved default index, a layer that the menu doesn't have yet when the .py loads
+#2538 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
+#2538 /Project/NodesCollection/{ZRemap_Normalize_Z}/{Invert1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
 
-# The font of node labels, and their automatic part
-#2011 */{userTextArea}/#0/Value
-#2011 */{Label}/#0/Value
-
-# The current frame, and the value of animated parameters at that frame
-#2012 /Project/Timeline_current_time
-#2012 */Value(animated)
-
-# Layer choices of older projects, when their inputs' images are missing (BayMax, when its images
-# could not be downloaded)
-#2013 *_channels}* BayMax*
-#2013 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Value BayMax*
-#2013 */{outputA}/#*/Value BayMax*
-
-# PyPlug instances get the installed PyPlug's parameter definitions, and plug-in parameters the
-# installed plug-in's defaults
-#2014 *}/#*/Default
+# Kept by design (#2014 is closed, the Developers Guide says so: python-projects.rst): PyPlug instances
+# get the installed PyPlug's parameter definitions. (The defaults of plug-in parameters that the .ntp saved
+# are written since #2010, the layer menus above aside.)
 #2014 /Project/NodesCollection/{Glow1}/* TestGlow*test.ntp
 #2014 /Project/NodesCollection/{LightWrap}/* BayMax*
 #2014 /Project/NodesCollection/{Fill1}/* TestFill*
 #2014 /Project/NodesCollection/{PIKColor}/* TestPIK*
 
-# Roto: the centers and the control-point curves
-#2015 */RotoContext/*
-#2015 */{*Roto*}/{center}*
-#2015 */{*Roto*}/{cloneCenter}*
-#2015 */{*Roto*}/{cloneFilter}*
+# The selection of a Roto node's shapes (a .py keeps none, and Python has no function to select a shape); with it,
+# what a .ntp saves for a selected shape: its parameters are slaved to the Roto panel's, whose enabled, visible and
+# default states it saves instead of the shape's own (serializeRotoKnob()). The values are compared.
+#2455 */RotoContext/Selection/*
+#2455 */RotoDrawableItemSerialization/Item*/Secret
+#2455 */RotoDrawableItemSerialization/Item*/#*/Enabled
+#2455 */RotoDrawableItemSerialization/Item*/#*/Default
 
-# Clones
-#2016 */MasterNode
-
-# Values that the plug-in set, not the user
-#2017 */{maskChannel_*}*
-#2017 */{outputComponents}*
-#2017 */{NatronParamFormatSize}*
-#2017 */{toneRanges}*
-#2017 */{dissolveCurve}*
-#2017 */{warp}*
-#2017 */{formatType}/#*/Value
-#2017 */{enableAlpha}/#*/Value
-#2017 */{bitDepth}/#*/Value
-#2017 */{ocioInputSpaceSet}/#*/Value
-
-# The page order of nodes without user pages (the path doesn't tell whether a node has user pages:
-# the entry also allows a different page order of the others)
-#2018 *}/name
-#2018 *}/name#*
+# Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
+# getParam() returns None, so the exported lines do nothing
+#2456 */{extraMatrix}*

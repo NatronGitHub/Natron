@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -26,6 +26,7 @@
 #include "DopeSheetView.h"
 
 #include <algorithm> // min, max
+#include <cmath> // trunc
 #include <limits>
 #include <stdexcept>
 
@@ -281,6 +282,7 @@ public:
     std::map<DSNode *, FrameRange > nodeRanges;
     std::list<DSNode*> nodeRangesBeingComputed; // to avoid recursion in groups
     int rangeComputationRecursion;
+    class RangeBeingComputed;
 
     // for rendering
     double _screenPixelRatio;
@@ -313,6 +315,7 @@ public:
 
     // for clip (Reader, Time nodes) user interaction
     DSNodePtr currentEditedReader;
+    int trimFrameAtPress; // the first (left trim) or last (right trim) frame of currentEditedReader at the press
 
 
     // UI
@@ -341,6 +344,7 @@ DopeSheetViewPrivate::DopeSheetViewPrivate(DopeSheetView *qq)
     , keyDragLastMovement()
     , eventState(DopeSheetView::esNoEditingState)
     , currentEditedReader()
+    , trimFrameAtPress(0)
     , contextMenu( new Menu(q_ptr) )
 {
 }
@@ -1841,6 +1845,39 @@ DopeSheetViewPrivate::computeSelectedKeysBRect()
     }
 } // DopeSheetViewPrivate::computeSelectedKeysBRect
 
+// A node marked as "being computed" by a compute*Range() function (nodeRangesBeingComputed, against the recursion in
+// groups) until that function returns, at any of its returns: left marked, its range would never be computed
+// again.
+class DopeSheetViewPrivate::RangeBeingComputed
+{
+public:
+    RangeBeingComputed(DopeSheetViewPrivate* view,
+                       DSNode* node)
+        : _view(view)
+        , _node(node)
+    {
+        _view->nodeRangesBeingComputed.push_back(_node);
+        ++_view->rangeComputationRecursion;
+    }
+
+    ~RangeBeingComputed()
+    {
+        --_view->rangeComputationRecursion;
+        std::list<DSNode*>::iterator found = std::find(_view->nodeRangesBeingComputed.begin(), _view->nodeRangesBeingComputed.end(), _node);
+        assert( found != _view->nodeRangesBeingComputed.end() );
+        if ( found != _view->nodeRangesBeingComputed.end() ) {
+            _view->nodeRangesBeingComputed.erase(found);
+        }
+    }
+
+    RangeBeingComputed(const RangeBeingComputed&) = delete;
+    RangeBeingComputed& operator=(const RangeBeingComputed&) = delete;
+
+private:
+    DopeSheetViewPrivate* _view;
+    DSNode* _node;
+};
+
 void
 DopeSheetViewPrivate::computeRangesBelow(DSNode *dsNode)
 {
@@ -1889,22 +1926,15 @@ DopeSheetViewPrivate::computeReaderRange(DSNode *reader)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(reader);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, reader); // until the return
 
     NodePtr node = reader->getInternalNode();
 
     KnobIntBase *startingTimeKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameStartingTime).get() );
-    if (!startingTimeKnob) {
-        return;
-    }
     KnobIntBase *firstFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameFirstFrame).get() );
-    if (!firstFrameKnob) {
-        return;
-    }
     KnobIntBase *lastFrameKnob = dynamic_cast<KnobIntBase *>( node->getKnobByName(kReaderParamNameLastFrame).get() );
-    if (!lastFrameKnob) {
-        return;
+    if (!startingTimeKnob || !firstFrameKnob || !lastFrameKnob) {
+        return; // no frame range (yet)
     }
 
     int startingTimeValue = startingTimeKnob->getValue();
@@ -1928,10 +1958,6 @@ DopeSheetViewPrivate::computeReaderRange(DSNode *reader)
         }
     }
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), reader);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 } // DopeSheetViewPrivate::computeReaderRange
 
 void
@@ -1941,78 +1967,23 @@ DopeSheetViewPrivate::computeRetimeRange(DSNode *retimer)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(retimer);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, retimer); // until the return
 
     NodePtr node = retimer->getInternalNode();
     if (!node) {
         return;
     }
-    NodePtr input = node->getInput(0);
-    if (input) {
-        U64 nodeHash = node->getHashValue();
-        double inputFirst, inputLast;
-        input->getEffectInstance()->getFrameRange_public(input->getHashValue(), &inputFirst, &inputLast);
-
-        FramesNeededMap framesFirst = node->getEffectInstance()->getFramesNeeded_public(nodeHash, inputFirst, ViewIdx(0), 0);
-        FramesNeededMap framesLast = node->getEffectInstance()->getFramesNeeded_public(nodeHash, inputLast, ViewIdx(0), 0);
-        assert( !framesFirst.empty() && !framesLast.empty() );
-        if ( framesFirst.empty() || framesLast.empty() ) {
-            return;
-        }
-
-        FrameRange range;
-#ifdef DEBUG
-//#pragma message WARN("only considering first view")
-#endif
-        {
-            const FrameRangesMap& rangeFirst = framesFirst[0];
-            assert( !rangeFirst.empty() );
-            if ( rangeFirst.empty() ) {
-                return;
-            }
-            FrameRangesMap::const_iterator it = rangeFirst.find( ViewIdx(0) );
-            assert( it != rangeFirst.end() );
-            if ( it == rangeFirst.end() ) {
-                return;
-            }
-            const std::vector<OfxRangeD>& frames = it->second;
-            assert( !frames.empty() );
-            if ( frames.empty() ) {
-                return;
-            }
-            range.first = (frames.front().min);
-        }
-        {
-            FrameRangesMap& rangeLast = framesLast[0];
-            assert( !rangeLast.empty() );
-            if ( rangeLast.empty() ) {
-                return;
-            }
-            FrameRangesMap::const_iterator it = rangeLast.find( ViewIdx(0) );
-            assert( it != rangeLast.end() );
-            if ( it == rangeLast.end() ) {
-                return;
-            }
-            const std::vector<OfxRangeD>& frames = it->second;
-            assert( !frames.empty() );
-            if ( frames.empty() ) {
-                return;
-            }
-            range.second = (frames.front().min);
-        }
-
-        nodeRanges[retimer] = range;
-    } else {
+    if ( !node->getInput(0) ) {
         nodeRanges[retimer] = FrameRange();
-    }
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), retimer);
-    assert( found != nodeRangesBeingComputed.end() );
-    if ( found != nodeRangesBeingComputed.end() ) {
-        nodeRangesBeingComputed.erase(found);
+        return;
     }
+    // The clip of a Retime is its output range, the frames it produces: its time domain
+    // (kOfxImageEffectActionGetTimeDomain, whose frame range is the first and the last frame), not the input
+    // frames that it reads. As for a Read, the clip is drawn from the first frame to the end of the last one.
+    double first = 0., last = 0.;
+    node->getEffectInstance()->getFrameRange_public(node->getHashValue(), &first, &last);
+    nodeRanges[retimer] = FrameRange(first, last + 1);
 } // DopeSheetViewPrivate::computeRetimeRange
 
 void
@@ -2022,23 +1993,36 @@ DopeSheetViewPrivate::computeTimeOffsetRange(DSNode *timeOffset)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(timeOffset);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, timeOffset); // until the return
 
     FrameRange range(0, 0);
 
     // Retrieve nearest reader useful values
     {
         DSNodePtr nearestReader = model->findDSNode( model->getNearestReader(timeOffset) );
+        std::map<DSNode *, FrameRange >::const_iterator foundReader = nodeRanges.end();
         if (nearestReader) {
-            assert( nodeRanges.find( nearestReader.get() ) != nodeRanges.end() );
-            FrameRange nearestReaderRange = nodeRanges.find( nearestReader.get() )->second; // map::at() is C++11
+            foundReader = nodeRanges.find( nearestReader.get() );
+            if ( foundReader == nodeRanges.end() ) {
+                // the range of the reader is not computed yet (e.g. the TimeOffset is added to the Dope Sheet
+                // while the ranges below the reader are computed): compute it first
+                computeNodeRange( nearestReader.get() );
+                foundReader = nodeRanges.find( nearestReader.get() );
+            }
+        }
+        if ( foundReader != nodeRanges.end() ) {
+            FrameRange nearestReaderRange = foundReader->second;
 
-            // Retrieve the time offset values
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( timeOffset->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
+            // Retrieve the time offset values: a double parameter in the TimeOffset plug-in of openfx-misc (version 2),
+            // which offsets by its integer part, an integer one before (the cast to an integer parameter failed an
+            // assertion)
+            KnobIPtr timeOffsetKnob = timeOffset->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset);
+            KnobIntBase* isIntOffset = dynamic_cast<KnobIntBase *>( timeOffsetKnob.get() );
+            KnobDoubleBase* isDoubleOffset = dynamic_cast<KnobDoubleBase *>( timeOffsetKnob.get() );
+            assert(isIntOffset || isDoubleOffset);
 
-            int timeOffsetValue = timeOffsetKnob->getValue();
+            const int timeOffsetValue = isIntOffset ? isIntOffset->getValue() :
+                                        ( isDoubleOffset ? (int)std::trunc( isDoubleOffset->getValue() ) : 0 );
 
             range.first = nearestReaderRange.first + timeOffsetValue;
             range.second = nearestReaderRange.second + timeOffsetValue;
@@ -2047,10 +2031,6 @@ DopeSheetViewPrivate::computeTimeOffsetRange(DSNode *timeOffset)
 
     nodeRanges[timeOffset] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), timeOffset);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 }
 
 void
@@ -2060,8 +2040,7 @@ DopeSheetViewPrivate::computeFRRange(DSNode *frameRange)
         return;
     }
 
-    nodeRangesBeingComputed.push_back(frameRange);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, frameRange); // until the return
 
     NodePtr node = frameRange->getInternalNode();
 
@@ -2074,10 +2053,6 @@ DopeSheetViewPrivate::computeFRRange(DSNode *frameRange)
 
     nodeRanges[frameRange] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), frameRange);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 }
 
 void
@@ -2101,8 +2076,7 @@ DopeSheetViewPrivate::computeGroupRange(DSNode *group)
         throw std::logic_error("DopeSheetViewPrivate::computeGroupRange: node is not a group");
     }
 
-    nodeRangesBeingComputed.push_back(group);
-    ++rangeComputationRecursion;
+    RangeBeingComputed beingComputed(this, group); // until the return
 
 
     NodesList nodes = nodegroup->getNodes();
@@ -2164,10 +2138,6 @@ DopeSheetViewPrivate::computeGroupRange(DSNode *group)
 
     nodeRanges[group] = range;
 
-    --rangeComputationRecursion;
-    std::list<DSNode*>::iterator found = std::find(nodeRangesBeingComputed.begin(), nodeRangesBeingComputed.end(), group);
-    assert( found != nodeRangesBeingComputed.end() );
-    nodeRangesBeingComputed.erase(found);
 } // DopeSheetViewPrivate::computeGroupRange
 
 void
@@ -2201,10 +2171,13 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
         bool shiftHeld = modCASIsShift(e);
         QPointF center;
         if (!shiftHeld) {
+            // the fixed end is the first (or last) selected keyframe, not the edge of the box drawn around
+            // it, which computeSelectedKeysBRect() widens by the half width of a keyframe
+            const double halfKeyWidth = zoomContext.toZoomCoordinates(KF_X_OFFSET, 0).x() - zoomContext.toZoomCoordinates(0, 0).x();
             if (eventState == DopeSheetView::esTransformingKeyframesMiddleLeft) {
-                center.rx() = selectedKeysBRect.x2;
+                center.rx() = selectedKeysBRect.x2 - halfKeyWidth;
             } else {
-                center.rx() = selectedKeysBRect.x1;
+                center.rx() = selectedKeysBRect.x1 + halfKeyWidth;
             }
             center.ry() = (selectedKeysBRect.y1 + selectedKeysBRect.y2) / 2.;
         } else {
@@ -2245,32 +2218,18 @@ DopeSheetViewPrivate::onMouseLeftButtonDrag(QMouseEvent *e)
 
         break;
     }
-    case DopeSheetView::esReaderLeftTrim: {
-        if ( (dt >= 1.0f) || (dt <= -1.0f) ) {
-            if (gui) {
-                gui->setDraftRenderEnabled(true);
-            }
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( currentEditedReader->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
-
-            double newFirstFrame = std::floor(currentTime - timeOffsetKnob->getValue() + 0.5);
-
-            model->trimReaderLeft(currentEditedReader, newFirstFrame);
-        }
-
-        break;
-    }
+    case DopeSheetView::esReaderLeftTrim:
     case DopeSheetView::esReaderRightTrim: {
-        if ( (dt >= 1.0f) || (dt <= -1.0f) ) {
-            if (gui) {
-                gui->setDraftRenderEnabled(true);
-            }
-            KnobIntBase *timeOffsetKnob = dynamic_cast<KnobIntBase *>( currentEditedReader->getInternalNode()->getKnobByName(kReaderParamNameTimeOffset).get() );
-            assert(timeOffsetKnob);
-
-            double newLastFrame = std::floor(currentTime - timeOffsetKnob->getValue() + 0.5);
-
-            model->trimReaderRight(currentEditedReader, newLastFrame);
+        // the end moves by the motion since the press, in frames: the end under the mouse when the press was on
+        // it, and no jump at the first motion (the press is anywhere in the handle, around the drawn end)
+        if (gui) {
+            gui->setDraftRenderEnabled(true);
+        }
+        const double motion = std::floor(currentTime - lastZoomCoordsOnMousePress.x() + 0.5);
+        if (eventState == DopeSheetView::esReaderLeftTrim) {
+            model->trimReaderLeft(currentEditedReader, trimFrameAtPress + motion);
+        } else {
+            model->trimReaderRight(currentEditedReader, trimFrameAtPress + motion);
         }
 
         break;
@@ -3150,6 +3109,23 @@ DopeSheetView::onHierarchyViewScrollbarMoved(int /*value*/)
     redraw();
 }
 
+bool
+DopeSheetView::getClipRange(const NodePtr& node,
+                            double* first,
+                            double* last) const
+{
+    DSNodePtr dsNode = _imp->model->findDSNode( node.get() );
+    std::map<DSNode *, FrameRange >::const_iterator found = dsNode ? _imp->nodeRanges.find( dsNode.get() ) : _imp->nodeRanges.end();
+
+    if ( found == _imp->nodeRanges.end() ) {
+        return false;
+    }
+    *first = found->second.first;
+    *last = found->second.second;
+
+    return true;
+}
+
 void
 DopeSheetView::refreshSelectionBboxAndRedraw()
 {
@@ -3327,6 +3303,16 @@ DopeSheetView::paintGL()
     glCheckError();
 } // DopeSheetView::paintGL
 
+// The value of the integer parameter "name" (First Frame, Last Frame) of a Read node, or 0
+static int
+readerFrameKnobValue(const DSNodePtr& reader,
+                     const char* name)
+{
+    KnobIntBase* knob = dynamic_cast<KnobIntBase*>( reader->getInternalNode()->getKnobByName(name).get() );
+
+    return knob ? knob->getValue() : 0;
+}
+
 void
 DopeSheetView::mousePressEvent(QMouseEvent *e)
 {
@@ -3429,6 +3415,7 @@ DopeSheetView::mousePressEvent(QMouseEvent *e)
 
                             _imp->model->getSelectionModel()->makeSelection(keysUnderMouse, selectedNodes, sFlags);
                             _imp->eventState = DopeSheetView::esReaderLeftTrim;
+                            _imp->trimFrameAtPress = readerFrameKnobValue(it->second, kReaderParamNameFirstFrame);
                             didSomething = true;
                             break;
                         } else if ( _imp->isNearByClipRectRight(clickZoomCoords, nodeClipRect) ) {
@@ -3438,6 +3425,7 @@ DopeSheetView::mousePressEvent(QMouseEvent *e)
 
                             _imp->model->getSelectionModel()->makeSelection(keysUnderMouse, selectedNodes, sFlags);
                             _imp->eventState = DopeSheetView::esReaderRightTrim;
+                            _imp->trimFrameAtPress = readerFrameKnobValue(it->second, kReaderParamNameLastFrame);
                             didSomething = true;
                             break;
                         } else if ( _imp->model->canSlipReader(it->second) && _imp->isNearByClipRectBottom(clickZoomCoords, nodeClipRect) ) {
@@ -3660,7 +3648,8 @@ DopeSheetView::mouseDoubleClickEvent(QMouseEvent *e)
                 KeyFrame k(keyframeTime, 0);
                 DopeSheetKey key(dsKnob, k);
                 toPaste.push_back(key);
-                _imp->model->pasteKeys(toPaste, true, true);
+                // on the row that was double-clicked (not the rows selected in the tree)
+                _imp->model->pasteKeys( toPaste, std::list<DSKnobPtr>(1, dsKnob), true, true );
             }
         }
     }

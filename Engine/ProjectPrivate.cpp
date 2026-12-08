@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -26,6 +26,7 @@
 #include "ProjectPrivate.h"
 
 #include <algorithm>
+#include <iterator> // std::size
 #include <list>
 #include <set>
 #include <vector>
@@ -42,7 +43,6 @@
 #include "Global/PythonUtils.h"
 
 #include "Engine/AppInstance.h"
-#include "Engine/AppManager.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/GroupInput.h"
@@ -62,47 +62,6 @@
 NATRON_NAMESPACE_ENTER
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
-
-// Append the nodes of app to ordered, each once, a node after the nodes upstream of it: its inputs (Node::getInput()
-// already redirects a Group to its GroupOutput's input, a GroupInput to the input of its Group, and a Precomp to its
-// output node, which belongs to the Precomp's own app, loaded before), and the nodes inside it for a Group. The
-// GroupInput case below is redundant with the redirections, but keeps a GroupInput after the input of its Group if
-// getInput() is not redirected (e.g. when the Group has no GroupOutput).
-void
-appendUpstreamFirst(const NodePtr& node,
-                    const AppInstance* app,
-                    std::set<Node*>* visited,
-                    NodesList* ordered)
-{
-    if ( !node || (node->getApp().get() != app) || !visited->insert( node.get() ).second ) {
-        return;
-    }
-    for (int i = 0; i < node->getNInputs(); ++i) {
-        appendUpstreamFirst(node->getInput(i), app, visited, ordered);
-    }
-    if ( dynamic_cast<GroupInput*>( node->getEffectInstance().get() ) ) {
-        NodeGroupPtr group = std::dynamic_pointer_cast<NodeGroup>( node->getGroup() );
-        if (group) {
-            std::vector<NodePtr> groupInputs;
-            group->getInputs(&groupInputs, false);
-            for (std::size_t i = 0; i < groupInputs.size(); ++i) {
-                if (groupInputs[i] == node) {
-                    appendUpstreamFirst(group->getNode()->getInput( (int)i ), app, visited, ordered);
-                }
-            }
-        }
-    }
-    NodeGroup* isGroup = node->isEffectGroup();
-    if (isGroup) {
-        NodesList children = isGroup->getNodes();
-        for (NodesList::iterator it = children.begin(); it != children.end(); ++it) {
-            if ( (*it)->isActivated() ) {
-                appendUpstreamFirst(*it, app, visited, ordered);
-            }
-        }
-    }
-    ordered->push_back(node);
-}
 
 // Append to names, once each, the names of the nodes of app whose effects are in holders, as the user sees them: the
 // Write or Read node rather than the reader or writer it embeds.
@@ -196,14 +155,61 @@ ProjectPrivate::ProjectPrivate(Project* project)
     autoSaveTimer->setSingleShot(true);
 }
 
+// The links, aliases and expressions of the other nodes to the parameters of node, which the load deletes (its plug-in
+// is missing): they are written to the log. Deleting the node unlinks them, with their values, and makes the
+// expressions invalid (Node::deactivate()), as a node deleted in the node graph does. Node::deactivate() keeps those of
+// the node's parent Group (for undo): the deletion of the load can't be undone, and a link to a deleted node would be
+// saved without its node, so that the project would not load again. They are unlinked here.
+static void
+unlinkDependentsOfDeletedNode(const NodePtr& node)
+{
+    const NodeGroup* parentGroup = dynamic_cast<const NodeGroup*>( node->getGroup().get() );
+    const KnobsVec& knobs = node->getKnobs();
+
+    for (KnobsVec::const_iterator k = knobs.begin(); k != knobs.end(); ++k) {
+        KnobI::ListenerDimsMap listeners;
+        (*k)->getListeners(listeners);
+        for (KnobI::ListenerDimsMap::const_iterator it = listeners.begin(); it != listeners.end(); ++it) {
+            const KnobIPtr listener = it->first.lock();
+            EffectInstance* effect = listener ? dynamic_cast<EffectInstance*>( listener->getHolder() ) : 0;
+            const NodePtr listenerNode = effect ? effect->getNode() : NodePtr();
+            if ( !listenerNode || (listenerNode == node) ) {
+                continue;
+            }
+            if ( parentGroup && (effect == parentGroup) ) {
+                effect->beginChanges();
+                for (int dim = 0; dim < listener->getDimension(); ++dim) {
+                    if (listener->getMaster(dim).second == *k) {
+                        listener->unSlave(dim, true);
+                    }
+                    if ( !listener->getExpression(dim).empty() ) {
+                        listener->setExpressionInvalid( dim, false, ProjectPrivate::tr("Missing node %1 in expression.")
+                                                        .arg( QString::fromUtf8( node->getFullyQualifiedName().c_str() ) ).toStdString() );
+                    }
+                }
+                if (listener->getAliasMaster() == *k) {
+                    listener->setKnobAsAliasOfThis(*k, false);
+                }
+                effect->endChanges(true);
+            }
+            appPTR->writeToErrorLog_mt_safe( ProjectPrivate::tr("Project"), QDateTime::currentDateTime(),
+                                             ProjectPrivate::tr("Warning: %1.%2 depended on %3.%4, whose node was deleted: its link is removed, or its expression is invalid.")
+                                             .arg( QString::fromUtf8( listenerNode->getFullyQualifiedName().c_str() ),
+                                                   QString::fromUtf8( listener->getName().c_str() ),
+                                                   QString::fromUtf8( node->getFullyQualifiedName().c_str() ),
+                                                   QString::fromUtf8( (*k)->getName().c_str() ) ) );
+        }
+    }
+}
+
 NodesRestoreStatus
 ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                          const QString& name,
-                                         const QString& path,
-                                         bool* mustSave)
+                                         const QString& path)
 {
     /*1st OFF RESTORE THE PROJECT KNOBS*/
     NodesRestoreStatus status;
+    bool pyPlugsUpdated = false; // the user accepted a newer or older version of a PyPlug of the file
     std::vector<std::string> linksErrors;
     {
         CreatingNodeTreeFlag_RAII creatingNodeTreeFlag( _publicInterface->getApp() );
@@ -261,6 +267,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                 std::string optionID = choiceData->_choiceString;
                                 // first, try to get the id the easy way ( see choiceMatch() )
                                 int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
+                                if ( optionID.empty() && (isChoice == formatKnob.get()) ) {
+                                    // a format saved without its label, as only Natron 0.9 saved it: its index is in
+                                    // the built-in formats of then, the ones of before Natron 2.2
+                                    const ProjectBeingLoadedInfo& info = _publicInterface->getApp()->getProjectBeingLoadedInfo();
+                                    if ( (info.vMajor < 2) || ( (info.vMajor == 2) && (info.vMinor < 2) ) ) {
+                                        id = formatIndexFromBefore22( choiceSerialized->getValue() );
+                                    }
+                                }
 //#pragma message WARN("TODO: choice id filters")
                                 //if (id < 0) {
                                 //    // no luck, try the filters
@@ -293,6 +307,16 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
             }
         }
 
+        // A project saved by Natron 2.5 or earlier has no "Natron 2.5 Alpha to Color": it converts alpha-only images as
+        // they did. A project saved by 2.6 without it has the default; one with it got its value above.
+        if ( std::none_of( projectSerializedValues.begin(), projectSerializedValues.end(),
+                           [this](const KnobSerializationPtr& k) { return k->getName() == natron25AlphaToColor->getName(); } ) ) {
+            natron25AlphaToColor->setValue( _publicInterface->isLoadingProjectOlderThan26() );
+            // set while the project loads, the value doesn't update whether it differs from the default, which
+            // tells whether the project saves it
+            natron25AlphaToColor->computeHasModifications();
+        }
+
         /// 2) restore the timeline
         timeline->seekFrame(obj.getCurrentTime(), false, 0, eTimelineChangeReasonOtherSeek);
 
@@ -304,100 +328,120 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                                                        _publicInterface->shared_from_this(), true, &processedModules);
         for (std::map<std::string, bool>::iterator it = processedModules.begin(); it != processedModules.end(); ++it) {
             if (it->second) {
-                *mustSave = true;
+                pyPlugsUpdated = true;
                 break;
             }
         }
 
-        // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization()
-        NodesList allNodes;
-        const std::map<std::string, std::string> oldNewScriptNamesMapping;
-        _publicInterface->getNodes_recursive(allNodes, false);
-        for (NodesList::iterator n = allNodes.begin(); n != allNodes.end(); ++n) {
-            // find all KnobIs in the node, restore links
-            std::vector<KnobIPtr> knobs = (*n)->getKnobs(); // copy the knobs vector
-            for (std::vector<KnobIPtr>::iterator k = knobs.begin(); k != knobs.end(); ++k) {
-                // Even if there are links errors, do our best to restore the project, then display an error dialog.
-                try {
-                    (*k)->restoreLinks(allNodes, oldNewScriptNamesMapping, true); // error if links cannot be restored
-                } catch (const std::exception& e) {
-                    linksErrors.push_back( e.what() );
+        // restore the Knob links stored in the Knobs during NodeCollectionSerialization::restoreFromSerialization(),
+        // before the placeholders are deleted below: the links to them are then removed as when a node is deleted
+        {
+            NodesList allNodes; // released before the deletion
+            const std::map<std::string, std::string> oldNewScriptNamesMapping;
+            _publicInterface->getNodes_recursive(allNodes, false);
+            for (NodesList::iterator n = allNodes.begin(); n != allNodes.end(); ++n) {
+                // find all KnobIs in the node, restore links
+                std::vector<KnobIPtr> knobs = (*n)->getKnobs(); // copy the knobs vector
+                for (std::vector<KnobIPtr>::iterator k = knobs.begin(); k != knobs.end(); ++k) {
+                    // Even if there are links errors, do our best to restore the project, then display an error dialog.
+                    try {
+                        (*k)->restoreLinks(allNodes, oldNewScriptNamesMapping, true); // error if links cannot be restored
+                    } catch (const std::exception& e) {
+                        linksErrors.push_back( e.what() );
+                    }
                 }
+            }
+        }
+
+        // the nodes whose plug-in is missing or unsupported are placeholders: keep them, delete them, or fail (#2134)
+        if ( !status.missingPlugins.empty() ) {
+            const QString file = path + name;
+            bool listShown = false;
+            const MissingPluginsActionEnum action = missingPluginsAction ? *missingPluginsAction :
+                                                    _publicInterface->getApp()->chooseMissingPluginsAction(file, status.missingPlugins, &listShown);
+            const QString list = MissingPluginNode::describe(status.missingPlugins);
+            switch (action) {
+            case eMissingPluginsActionPlaceholder:
+                // nothing is lost: saving the project writes them back
+                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                 tr("These nodes are placeholders, which keep their parameters and cannot render:\n%1").arg(list) );
+                break;
+            case eMissingPluginsActionDelete:
+                for (std::list<MissingPluginNode>::const_iterator it = status.missingPlugins.begin(); it != status.missingPlugins.end(); ++it) {
+                    if ( NodePtr placeholder = it->placeholder.lock() ) {
+                        unlinkDependentsOfDeletedNode(placeholder);
+                        placeholder->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+                    }
+                }
+                appPTR->writeToErrorLog_mt_safe( tr("Project"), QDateTime::currentDateTime(),
+                                                 tr("These nodes were deleted:\n%1").arg(list) );
+                status.dataLost = true;
+                break;
+            case eMissingPluginsActionFail:
+            default:
+                throw MissingPluginsError( tr("%1 has nodes whose plug-in is missing or unsupported on this machine:\n%2\n"
+                                              "To load it anyway, delete these nodes or replace them with placeholder nodes, "
+                                              "which keep their parameters and cannot render: see the --missing-plugins option of %3Renderer, "
+                                              "or the missingPlugins argument of App.loadProject().")
+                                           .arg(file, list, QString::fromUtf8(NATRON_APPLICATION_NAME)).toStdString(),
+                                           listShown );
             }
         }
 
         _publicInterface->getApp()->updateProjectLoadStatus( tr("Restoring graph stream preferences...") );
     } // CreatingNodeTreeFlag_RAII creatingNodeTreeFlag(_publicInterface->getApp());
 
-    _publicInterface->forceComputeInputDependentDataOnAllTrees();
+    // The nodes, their links and their expressions are restored. The refresh of the input-related data and the
+    // "inputs restored" actions below each ask for the RoD of the tree upstream, so that a node whose RoD fails (a Read
+    // without its file) was asked again, through the whole chain above, by each effect downstream of it: O(n^2) for a
+    // chain of n effects (#1850). The RoD failures are remembered during each of these two steps, and forgotten
+    // after it: the metadata, which the key of a failure doesn't include, is refreshed by the first step, and the
+    // first request after the load asks again (the file may be there now).
+    {
+        RoDFailureScope rodFailures;
+        _publicInterface->forceComputeInputDependentDataOnAllTrees();
+    }
 
     // All the nodes, links and input connections are restored and the clip preferences computed: tell the effects
-    // that their inputs are connected, before anything is rendered (#1107, see OfxEffectInstance::onInputsRestoredAfterProjectLoad()). Upstream nodes first, so that
-    // an effect sees the metadata of its inputs as refreshed after their own action.
-    // The render thread storage that the actions need is set once on the tree of each root (a node that no node of
-    // the project reads), not once per effect: setting it walks the whole upstream tree, so once per effect costs
-    // O(n^2) on a chain of n effects (3 s for 1000 Multiply nodes, instead of 8 ms, #1447). It is set again after an
-    // action changed a knob (the hashes changed). Setting it may wait for an OpenGL context of the pool, as in
-    // Node::onInputChanged().
+    // that their inputs are connected, before anything is rendered (#1107, see OfxEffectInstance::onInputsRestoredAfterProjectLoad()),
+    // upstream nodes first, with the render thread storage set once per tree (AppInstance::notifyInputsRestored()).
     // The knob changed handlers aren't called while the project is loading (KnobHolder::endChanges()), and the knobs
     // age isn't incremented: if a knob that affects the render or the metadata changed in an action, give its node,
     // and the nodes whose links or expressions follow it, a new age (hence a new hash, so that no image cached for
     // the old values is used), and refresh their input related data (clip preferences, metadata) and those of their
-    // outputs. Their hashes changed: set the render thread storage again for the next action. Display-only knobs,
+    // outputs. Their hashes changed: the render thread storage is set again for the next action. Display-only knobs,
     // which many plug-ins set from their inputs (e.g. the info parameters of WriteFFmpeg), are neither saved nor
     // rendered: they change nothing. If a saved knob changed, the values the project has are not the saved ones: the
     // project is marked as modified, and the nodes are listed in the Script Editor (stdout in background mode).
     std::vector<std::string> changedDuringLoad; // the nodes whose saved values changed, in the order of the changes
     std::vector<std::string> animatedNotSet; // the nodes whose saved animated values a plug-in tried to set
     {
-        const AppInstance* app = _publicInterface->getApp().get();
-        NodesList nodes, roots;
+        RoDFailureScope rodFailures; // see above
+        const AppInstancePtr app = _publicInterface->getApp();
+        NodesList nodes;
         _publicInterface->getNodes_recursive(nodes, true);
-        for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-            NodesList outputs;
-            (*it)->getOutputsWithGroupRedirection(outputs);
-            bool isRoot = true;
-            for (NodesList::iterator o = outputs.begin(); o != outputs.end() && isRoot; ++o) {
-                isRoot = ( (*o)->getApp().get() != app );
+        app->notifyInputsRestored(nodes, [&app, &changedDuringLoad, &animatedNotSet](const NodePtr& node) {
+            KnobHolder::ValueChanges changes;
+            {
+                KnobHolder::ValueChangesRecorder recorder(&changes);
+                node->onInputsRestoredAfterProjectLoad();
             }
-            if (isRoot) {
-                roots.push_back(*it);
-            }
-        }
-        // the roots, then any node they don't reach
-        roots.insert( roots.end(), nodes.begin(), nodes.end() );
-        std::set<Node*> visited;
-        for (NodesList::iterator root = roots.begin(); root != roots.end(); ++root) {
-            NodesList tree;
-            appendUpstreamFirst(*root, app, &visited, &tree);
-            ParallelRenderArgsSetterPtr renderArgs;
-            for (NodesList::iterator it = tree.begin(); it != tree.end(); ++it) {
-                if ( !(*it)->getEffectInstance()->wantsInputsRestoredAfterProjectLoad() ) {
-                    continue;
-                }
-                if (!renderArgs) {
-                    renderArgs = (*root)->createRenderArgsForInstanceChanged();
-                }
-                KnobHolder::ValueChanges changes;
-                {
-                    KnobHolder::ValueChangesRecorder recorder(&changes);
-                    (*it)->onInputsRestoredAfterProjectLoad();
-                }
-                appendNodeNames(changes.persistent, app, &changedDuringLoad);
-                appendNodeNames(changes.animatedNotSet, app, &animatedNotSet);
-                if ( changes.significant.empty() ) {
-                    continue;
-                }
-                renderArgs.reset();
-                for (std::set<KnobHolder*>::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
-                    EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
-                    NodePtr node = effect ? effect->getNode() : NodePtr();
-                    if ( node && (node->getApp().get() == app) ) {
-                        node->incrementKnobsAge();
-                        node->forceRefreshAllInputRelatedData();
-                    }
+            appendNodeNames(changes.persistent, app.get(), &changedDuringLoad);
+            appendNodeNames(changes.animatedNotSet, app.get(), &animatedNotSet);
+            for (std::set<KnobHolder*>::const_iterator h = changes.significant.begin(); h != changes.significant.end(); ++h) {
+                EffectInstance* effect = dynamic_cast<EffectInstance*>(*h);
+                NodePtr changed = effect ? effect->getNode() : NodePtr();
+                if ( changed && (changed->getApp() == app) ) {
+                    changed->incrementKnobsAge();
+                    changed->forceRefreshAllInputRelatedData();
                 }
             }
+
+            return !changes.significant.empty();
+        });
+        // the load has finished: the menus restored by index don't need their saved option any more
+        for (NodesList::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
+            (*it)->forgetSavedChoiceOptions();
         }
     }
 
@@ -411,15 +455,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
     if ( !changedDuringLoad.empty() ) {
         // modified, as after loading an auto-save (see Project::loadProjectInternal() and Project::isSaveUpToDate())
         ageSinceLastSave = QDateTime();
-        QString message = tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)").arg( joinNames(changedDuringLoad) );
-        // Project::loadProject() saves a project whose PyPlugs were updated right after the load: that would write
-        // the values the plug-ins changed without the user seeing them. The user saves (or not) the project instead.
-        if (*mustSave) {
-            *mustSave = false;
-            message += QLatin1Char(' ');
-            message += tr("The updated PyPlugs were not saved: save the project to keep them.");
-        }
-        _publicInterface->getApp()->appendToScriptEditor( message.toStdString() );
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: plug-ins changed parameter values in: %1 (the project is marked modified)")
+                                                          .arg( joinNames(changedDuringLoad) ).toStdString() );
+    }
+    if (pyPlugsUpdated) {
+        // Loading never writes the file (a test run, or a user who only looks at an old project, would change it):
+        // the project is modified, and the user saves it (or not) to keep the updated PyPlugs
+        ageSinceLastSave = QDateTime();
+        _publicInterface->getApp()->appendToScriptEditor( tr("Project load: the project uses the updated PyPlugs (the project is marked modified): save it to keep them.").toStdString() );
     }
     if ( !animatedNotSet.empty() ) {
         // no keyframe is set while a project is loading (Knob<T>::setValue()): the animation is kept
@@ -444,6 +487,37 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 
     return status;
 } // restoreFromSerialization
+
+// The built-in formats before Natron 2.2, which added HD_720, UHD_4K, 2K_DCP and 4K_DCP among them
+// (AppManagerPrivate::loadBuiltinFormats()); the other formats of the menu came after them, as now
+constexpr const char* builtinFormatsBefore22[] = {
+    "PC_Video", "NTSC", "PAL", "HD", "NTSC_16:9", "PAL_16:9", "1K_Super_35(full-ap)", "1K_Cinemascope",
+    "2K_Super_35(full-ap)", "2K_Cinemascope", "4K_Super_35(full-ap)", "4K_Cinemascope",
+    "square_256", "square_512", "square_1K", "square_2K",
+};
+constexpr int nBuiltinFormatsBefore22 = static_cast<int>( std::size(builtinFormatsBefore22) );
+constexpr int builtinFormatsAddedIn22 = 4;
+
+int
+ProjectPrivate::formatIndexFromBefore22(int savedIndex) const
+{
+    if (savedIndex < 0) {
+        return -1;
+    }
+    if (savedIndex >= nBuiltinFormatsBefore22) {
+        const int index = savedIndex + builtinFormatsAddedIn22;
+
+        return ( index < static_cast<int>( builtinFormats.size() + additionalFormats.size() ) ) ? index : -1;
+    }
+    int i = 0;
+    for (std::list<Format>::const_iterator it = builtinFormats.begin(); it != builtinFormats.end(); ++it, ++i) {
+        if (it->getName() == builtinFormatsBefore22[savedIndex]) {
+            return i;
+        }
+    }
+
+    return -1;
+}
 
 bool
 ProjectPrivate::findFormat(int index,

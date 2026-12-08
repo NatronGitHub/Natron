@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -76,6 +76,27 @@ PyObject* initializePython3(const std::vector<wchar_t*>& commandLineArgsWide,
 int runPythonMain(int argc, wchar_t** argv, const std::wstring& pythonHome);
 
 std::string PyStringToStdString(PyObject* obj);
+
+/**
+ * @brief Lets shiboken2 5.15 raise TypeError for wrong argument types with Python >= 3.14 (#1860).
+ *
+ * Shiboken builds the message of that TypeError from the function's signatures, with inspect.
+ * shiboken2's signature loader replaces inspect.formatannotation with a function that doesn't take
+ * the quote_annotation_strings argument that Python >= 3.14 passes: building the message fails, and
+ * Shiboken calls Py_FatalError ("seterror_argument did not receive a result") instead of raising.
+ * Call this once the loader has run: only if formatting a signature fails, it wraps the replacement
+ * so that it takes the new argument, and honours it as Python 3.14's own inspect.formatannotation.
+ * Takes the GIL. A failure is not fatal: it prints a warning and the Python error to stderr.
+ **/
+void fixShiboken2FormatAnnotation();
+
+/**
+ * @brief The same as fixShiboken2FormatAnnotation() (only with Python >= 3.14), for an interpreter
+ * that has not imported shiboken2 yet (natron-python, #2127): it runs right after shiboken2 is
+ * imported, if it ever is. Nothing else changes: no module is imported, and nothing is printed.
+ * If the workaround fails, it prints a warning and the import of shiboken2 still succeeds.
+ **/
+void fixShiboken2FormatAnnotationOnImport();
 
 NATRON_PYTHON_NAMESPACE_EXIT
 

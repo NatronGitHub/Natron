@@ -124,7 +124,10 @@ Closes the tab at the given *index*, effectively destroying it.
 
 Closes this pane, effectively destroying it. Note that all tabs will not be destroyed but instead
 moved to another existing pane. The pane loses its script name: the *app.<name>* attribute goes away,
-and a new pane may take the name. Don't use this object any more.
+and a new pane may take the name. Don't use this object any more: the pane is deleted when Natron next
+processes its events, and from then on any function of this object (and of the other
+:doc:`PyTabWidget` objects of this pane) raises :class:`RuntimeError`. Up to Natron 2.5, they used
+the deleted pane, which could crash Natron.
 
 .. warning::
 

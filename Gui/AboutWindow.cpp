@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -47,7 +47,7 @@ CLANG_DIAG_ON(deprecated)
 #include "Global/GitVersion.h"
 
 #include "Engine/AppManager.h"
-#include "Engine/OSGLContext.h"
+#include "Engine/GPUContextPool.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
 #include "Gui/Button.h"
@@ -128,9 +128,10 @@ AboutWindow::AboutWindow(QWidget* parent)
     {
         QString licenseStr;
         QFile license( QString::fromUtf8(":LICENSE_SHORT.txt") );
-        license.open(QIODevice::ReadOnly | QIODevice::Text);
-        licenseStr = NATRON_NAMESPACE::convertFromPlainText(QString::fromUtf8( license.readAll() ), NATRON_NAMESPACE::WhiteSpaceNormal);
-        aboutText.append(licenseStr);
+        if ( license.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+            licenseStr = NATRON_NAMESPACE::convertFromPlainText(QString::fromUtf8( license.readAll() ), NATRON_NAMESPACE::WhiteSpaceNormal);
+            aboutText.append(licenseStr);
+        }
     }
     {
         QString endAbout = QString::fromUtf8("<p>%1</p>").arg( tr("See the <a href=\"%2\">%1 website</a> "
@@ -143,35 +144,6 @@ AboutWindow::AboutWindow(QWidget* parent)
         QString argStr = ( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_COMMIT "\">")
                            + QString::fromUtf8(GIT_COMMIT).mid(0, 7)
                            + QString::fromUtf8("</a>") );
-#ifdef _OPENMP
-#if _OPENMP == 200505
-// since GCC 4.2
-#define OPENMP_VERSION_STRING "2.5"
-#elif _OPENMP == 200805
-// since GCC 4.4
-#define OPENMP_VERSION_STRING "3.0"
-#elif _OPENMP == 201107
-// since GCC 4.7
-#define OPENMP_VERSION_STRING "3.1"
-#elif _OPENMP == 201307
-// since GCC 4.9
-#define OPENMP_VERSION_STRING "4.0"
-#elif _OPENMP == 201511
-// since GCC 6.1
-#define OPENMP_VERSION_STRING "4.5"
-#elif _OPENMP == 201811
-#define OPENMP_VERSION_STRING "5.0"
-#elif _OPENMP == 202011
-#define OPENMP_VERSION_STRING "5.1"
-#else
-#define OPENMP_VERSION_STRING STRINGIZE_CPP_NAME(_OPENMP)
-#endif
-
-#define OPENMP_STRING " with OpenMP " OPENMP_VERSION_STRING
-#else
-#define OPENMP_STRING ""
-#endif
-
 #if BOOST_ARCH_ALPHA
 #define BOOST_ARCH_NAME BOOST_ARCH_ALPHA_NAME
 #elif BOOST_ARCH_ARM
@@ -359,7 +331,7 @@ AboutWindow::AboutWindow(QWidget* parent)
                                                                "code branch %1 at version %2 using %3 targeting %4 for %5.")
                                                             .arg( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_BRANCH "\">" GIT_BRANCH "</a>") ) // %1
                                                             .arg(argStr) // %2
-                                                            .arg( QString::fromUtf8(BOOST_COMPILER OPENMP_STRING) ) // %3
+                                                            .arg( QString::fromUtf8(BOOST_COMPILER) ) // %3
                                                             .arg( QString::fromUtf8(BOOST_ARCH_NAME) ) // %4
                                                             .arg(osVer) );// %5
 
@@ -443,8 +415,9 @@ AboutWindow::AboutWindow(QWidget* parent)
     _changelogText->setOpenExternalLinks(true);
     {
         QFile changelogFile( QString::fromUtf8(":CHANGELOG.md") );
-        changelogFile.open(QIODevice::ReadOnly | QIODevice::Text);
-        _changelogText->setText( QString::fromUtf8( changelogFile.readAll() ) );
+        if ( changelogFile.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+            _changelogText->setText( QString::fromUtf8( changelogFile.readAll() ) );
+        }
     }
     _tabWidget->addTab( _changelogText, tr("Changelog") );
 
@@ -458,17 +431,31 @@ AboutWindow::AboutWindow(QWidget* parent)
     _teamText->setOpenExternalLinks(false);
     {
         QFile team_file( QString::fromUtf8(":CONTRIBUTORS.txt") );
-        team_file.open(QIODevice::ReadOnly | QIODevice::Text);
-        _teamText->setText( QString::fromUtf8( team_file.readAll() ) );
+        if ( team_file.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+            _teamText->setText( QString::fromUtf8( team_file.readAll() ) );
+        }
     }
     _tabWidget->addTab( _teamText, tr("Contributors") );
 
     _licenseText = new QTextBrowser(_tabWidget);
     _licenseText->setOpenExternalLinks(false);
     {
-        QFile license( QString::fromUtf8(":LICENSE.txt") );
-        license.open(QIODevice::ReadOnly | QIODevice::Text);
-        _licenseText->setText( QString::fromUtf8( license.readAll() ) );
+        // The source code is GPL 2.0 or later, the binary packages GPL 3.0 as a whole: show both texts.
+        // The same notice is on the licence page of the Windows installer
+        // (tools/jenkins/build-Windows-installer.sh) and in README.md: keep them in step.
+        QString licenseStr = tr("Natron's source code is licensed under the GNU General Public License, "
+                                "version 2 or (at your option) any later version. The binary packages "
+                                "distributed by the Natron developers also contain components under the "
+                                "GPL 3.0, the LGPL 3.0 and the Apache 2.0 licence, so they are distributed "
+                                "under the GPL 3.0 as a whole. Both licences follow: version 2, then version 3.");
+        const char* const files[] = { ":LICENSE.txt", ":LICENSE-GPL-3.0.txt" };
+        for (const char* fileName : files) {
+            QFile license( QString::fromUtf8(fileName) );
+            if ( license.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+                licenseStr += QString::fromUtf8("\n\n\n") + QString::fromUtf8( license.readAll() );
+            }
+        }
+        _licenseText->setPlainText(licenseStr);
     }
     _tabWidget->addTab( _licenseText, tr("License") );
 
@@ -577,22 +564,19 @@ AboutWindow::updateLibrariesVersions()
                                          "<p>Cairo %4</p>"
                                          "<p>md4c %5</p>"
                                          "<p>Ceres %6</p>"
-                                         "<p>OpenMVG %7</p>"
                                          )
                        .arg( QString::fromUtf8(PY_VERSION) )
                        .arg( appPTR->getQtVersion() )
                        .arg( appPTR->getBoostVersion() )
                        .arg( appPTR->getCairoVersion() )
                        .arg( appPTR->getMd4cVersion() )
-                       .arg( appPTR->getCeresVersion() )
-                       .arg( appPTR->getOpenMVGVersion() );
-    std::list<OpenGLRendererInfo> openGLRenderers;
-    OSGLContext::getGPUInfos(openGLRenderers);
+                       .arg( appPTR->getCeresVersion() );
+    const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         libsText += (QLatin1String("<h3>") +
                      tr("OpenGL renderers:") +
                      QLatin1String("</h3>"));
-        for (std::list<OpenGLRendererInfo>::iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
+        for (std::vector<OpenGLRendererInfo>::const_iterator it = openGLRenderers.begin(); it != openGLRenderers.end(); ++it) {
             libsText += (QLatin1String("<p>") +
                          tr("%1 from %2").arg( QString::fromUtf8( it->rendererName.c_str() ) )
                                         .arg( QString::fromUtf8( it->vendorName.c_str() ) ) +
