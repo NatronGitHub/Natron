@@ -4138,7 +4138,10 @@ EffectInstance::getFrameRange_public(U64 hash,
         }
         NON_RECURSIVE_ACTION();
         getFrameRange(first, last);
-        _imp->actionsCache->setTimeDomainResult(hash, *first, *last);
+        // before the plug-in instance is set up, getFrameRange() gives the default frame range, not the effect's (#2439)
+        if ( isEffectCreated() ) {
+            _imp->actionsCache->setTimeDomainResult(hash, *first, *last);
+        }
     }
 }
 

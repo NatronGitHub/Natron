@@ -82,6 +82,7 @@ set(Tests_SOURCES
     OfxClipTLS_Test.cpp
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
+    OfxFrameRange_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
     OfxImageMemory_Test.cpp

@@ -1,0 +1,63 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// The frame range of an OFX effect that the host asks for before the plug-in instance is initialized (#2439):
+// OfxEffectInstance::getFrameRange() returned without setting its outputs, and getFrameRange_public() cached
+// whatever they held, which later calls with the same hash returned. The plug-in
+// (Tests/OfxTestPlugin/NatronTestPluginFrameRange.cpp) reads its Output clip's frame range in
+// kOfxActionCreateInstance: it gets the default frame range of an effect without inputs, not unset values; once
+// created, the frame range is its time domain.
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <gtest/gtest.h>
+
+#include "Engine/EffectInstance.h"
+#include "Engine/Node.h"
+
+#include "OfxTestPlugin.h"
+
+#define kNatronTestPluginFrameRange "net.natron.test.FrameRange"
+
+NATRON_NAMESPACE_USING
+
+TEST(OfxFrameRange, NotCachedBeforeInitialization)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginFrameRange }) ) {
+        return;
+    }
+    const int reads = NatronTestPlugin::counter("FrameRange.readInCreate");
+    const int defaults = NatronTestPlugin::counter("FrameRange.defaultInCreate");
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginFrameRange);
+    ASSERT_TRUE( bool(node) );
+    ASSERT_EQ( reads + 1, NatronTestPlugin::counter("FrameRange.readInCreate") );
+    EXPECT_EQ( defaults + 1, NatronTestPlugin::counter("FrameRange.defaultInCreate") );
+
+    EffectInstancePtr effect = node->getEffectInstance();
+    double first = 0., last = 0.;
+    effect->getFrameRange_public(effect->getRenderHash(), &first, &last);
+    EXPECT_EQ(10., first);
+    EXPECT_EQ(20., last);
+}
