@@ -1153,7 +1153,8 @@ CLArgsPrivate::parse()
         std::string pythonConform = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendlyWithDots( it->toStdString() );
         if (it->toStdString() != pythonConform) {
             std::cout << tr("The name of the Write node specified is not valid: it cannot contain non alpha-numerical "
-                            "characters and must not start with a digit.").toStdString() << std::endl;
+                            "characters other than the dots that separate a group from the node inside it (Group1.Write1), "
+                            "and must not start with a digit.").toStdString() << std::endl;
             error = 1;
 
             return;
@@ -1212,10 +1213,12 @@ CLArgsPrivate::parse()
 
 
         //Check that the name is conform to a Python acceptable script name
-        std::string pythonConform = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendly( it->toStdString() );
+        // A Read node inside a group is given by its fully qualified name (Group1.Read1), as for -w.
+        std::string pythonConform = NATRON_PYTHON_NAMESPACE::makeNameScriptFriendlyWithDots( it->toStdString() );
         if (it->toStdString() != pythonConform) {
             std::cout << tr("The name of the Read node specified is not valid: it cannot contain non alpha-numerical "
-                            "characters and must not start with a digit.").toStdString() << std::endl;
+                            "characters other than the dots that separate a group from the node inside it (Group1.Read1), "
+                            "and must not start with a digit.").toStdString() << std::endl;
             error = 1;
 
             return;

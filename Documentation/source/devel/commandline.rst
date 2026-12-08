@@ -200,7 +200,8 @@ Rendering a project
 
 .. option:: -w <WriteNode> [<filename>], --writer <WriteNode> [<filename>]
 
-   Render only with the Write node whose script name is *WriteNode*. If there is no such node,
+   Render only with the Write node whose script name is *WriteNode*. A node inside a group is given
+   by its fully qualified name, with dots between the groups and the node: ``Group1.Write1``. If there is no such node,
    Natron exits with an error. Without any :option:`-w` option, all the Write nodes of the
    project are rendered. The option can be given several times to render several Write nodes.
 
@@ -210,7 +211,8 @@ Rendering a project
 .. option:: -i <ReadNode> <filename>, --reader <ReadNode> <filename>
 
    Set the file (or image sequence, or video) read by the Read node whose script name is
-   *ReadNode*. If there is no such node, Natron exits with an error.
+   *ReadNode*, which is a fully qualified name for a node inside a group (``Group1.Read1``), as for
+   :option:`-w`. If there is no such node, Natron exits with an error.
 
 .. option:: -l <script.py>, --onload <script.py>
 
