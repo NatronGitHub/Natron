@@ -202,7 +202,14 @@ CopiedTLS_RAII::CopiedTLS_RAII(QThread* fromThread)
     : _otherThread( fromThread != QThread::currentThread() )
 {
     if (_otherThread) {
-        appPTR->getAppTLS()->copyTLS( fromThread, QThread::currentThread() );
+        try {
+            appPTR->getAppTLS()->copyTLS( fromThread, QThread::currentThread() );
+        } catch (...) {
+            // the destructor of a partly constructed object does not run: clean up the part of the copy that was
+            // made, so that the next job of a pool thread does not start with it (#2519)
+            appPTR->getAppTLS()->cleanupTLSForThread();
+            throw;
+        }
     }
 }
 

@@ -27,6 +27,9 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <new>
+#include <set>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -70,6 +73,52 @@ struct GatedData
 };
 
 GatedData::Gate* GatedData::gate = nullptr;
+
+// A holder whose copy throws part-way, as TLSHolder<EffectTLSData>::copyTLS() does when make_shared runs out of
+// memory: it keeps its copy for the thread, then throws std::bad_alloc. TLSHolder<T>::copyTLS() is final, so it
+// derives from TLSHolderBase.
+class ThrowingCopyHolder
+    : public TLSHolderBase
+{
+public:
+    bool hasCopyFor(const QThread* thread) const
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+
+        return _copies.count(thread) != 0;
+    }
+
+protected:
+    virtual bool canCleanupPerThreadData(const QThread* curThread) const OVERRIDE FINAL
+    {
+        return hasCopyFor(curThread);
+    }
+
+    virtual CleanupResult cleanupPerThreadData(const QThread* curThread) const OVERRIDE FINAL
+    {
+        std::lock_guard<std::mutex> l(_mutex);
+        CleanupResult result;
+
+        _copies.erase(curThread);
+        result.holderEmpty = _copies.empty();
+
+        return result;
+    }
+
+    virtual void copyTLS(const QThread* /*fromThread*/,
+                         const QThread* toThread) const OVERRIDE FINAL
+    {
+        {
+            std::lock_guard<std::mutex> l(_mutex);
+            _copies.insert(toThread);
+        }
+        throw std::bad_alloc();
+    }
+
+private:
+    mutable std::mutex _mutex;
+    mutable std::set<const QThread*> _copies;
+};
 
 // Runs f() on a new thread, which then cleans up its thread-local storage, as the threads of Natron do when they end.
 template <typename F>
@@ -146,4 +195,39 @@ TEST(AppTLS, CleanupOfAnotherThreadKeepsAHolderWhoseDataIsBeingCreated)
 
     ASSERT_TRUE(creating);
     EXPECT_FALSE(dataAfterCleanup) << "the data of the thread stayed in the holder after the thread cleaned up its storage";
+}
+
+// When the copy of the storage of another thread throws part-way (std::bad_alloc), the constructor of CopiedTLS_RAII
+// does not finish, so its destructor does not run: the constructor must clean up the part of the copy that was made,
+// and the data that the thread had made before the copy (threadFunctionWrapper() makes the OfxHostTLSData first),
+// otherwise the next job of a pool thread starts with them (https://github.com/NatronGitHub/Natron/issues/2519). A
+// thread of its own, not a pool thread: the check doesn't depend on which thread the pool reuses.
+TEST(AppTLS, CopiedTLSCleansUpAPartialCopyThatThrows)
+{
+    std::shared_ptr<TLSHolder<TestData> > ownData = std::make_shared<TLSHolder<TestData> >();
+    std::shared_ptr<ThrowingCopyHolder> throwing = std::make_shared<ThrowingCopyHolder>();
+    QThread* callingThread = QThread::currentThread();
+    bool threw = false;
+    bool copyLeft = true;
+    bool ownDataLeft = true;
+
+    std::thread worker([&]() {
+        (void)ownData->getOrCreateTLSData();
+        appPTR->getAppTLS()->registerTLSHolder(throwing); // only now: every copy of storage throws while it lives
+        try {
+            const CopiedTLS_RAII copiedTLS(callingThread);
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        copyLeft = throwing->hasCopyFor( QThread::currentThread() );
+        ownDataLeft = bool( ownData->getTLSData() );
+        appPTR->getAppTLS()->cleanupTLSForThread(); // the end of the thread
+    });
+    worker.join();
+    // AppTLS keeps a weak_ptr, and skips an expired one: the later copies in this process don't throw
+    throwing.reset();
+
+    ASSERT_TRUE(threw) << "the exception of the copy reaches the caller";
+    EXPECT_FALSE(copyLeft) << "the partial copy stayed on the thread";
+    EXPECT_FALSE(ownDataLeft) << "the data that the thread made before the copy stayed";
 }
