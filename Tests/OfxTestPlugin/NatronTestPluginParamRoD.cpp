@@ -21,7 +21,7 @@
 // - "ParamRoD.rod.<size>": the size read by kOfxImageEffectActionGetRegionOfDefinition;
 // - "ParamRoD.render.<size>": the size read by kOfxImageEffectActionRender;
 // - "ParamRoD.renderWidth.<width>": the width of the render window.
-// Its render action does not write the output image.
+// Its render action fills the output image with 0, so that the host never reads uninitialised pixels (#2571).
 
 #include <cstring>
 #include <sstream>
@@ -134,7 +134,7 @@ paramRoDMain(const char* action,
             count("renderWidth", window[2] - window[0]);
         }
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
