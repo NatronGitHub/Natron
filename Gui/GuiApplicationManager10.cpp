@@ -754,9 +754,12 @@ GuiApplicationManager::matchesKeybind(const std::string & stdgroup,
 
 
     for (std::list<Qt::KeyboardModifiers>::const_iterator it = keybind->modifiers.begin(); it != keybind->modifiers.end(); ++it, ++kit) {
-        if ( matchesModifers(onlyCAS, *it, keybind->ignoreMask) ) {
-            // modifiers are equal, now test symbol
-            return matchesKey( (Qt::Key)symbol, *kit );
+        // A keypad shortcut (the Roto nudges, Keypad+4...) matches only the key of the keypad. The others match
+        // both keys, and the arrows, which have the keypad modifier on macOS (#195).
+        const Qt::KeyboardModifiers eventModifiers = it->testFlag(Qt::KeypadModifier) ? ( onlyCAS | (modifiers & Qt::KeypadModifier) ) : onlyCAS;
+        // the next shortcut (the alternative one) may have the same modifiers
+        if ( matchesModifers(eventModifiers, *it, keybind->ignoreMask) && matchesKey( (Qt::Key)symbol, *kit ) ) {
+            return true;
         }
     }
 

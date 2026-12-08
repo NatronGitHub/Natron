@@ -253,6 +253,29 @@ struct GuiShortCutGroup
 
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
+// The shortcut that KeybindRecorder shows as text. Qt doesn't parse the native text of a keypad key ("Num1" on macOS)
+// back (#195): the keypad part is removed before parsing, then added as the modifier.
+static QKeySequence
+keySequenceFromNativeText(QString text)
+{
+    const QString keypad = QKeySequence(Qt::KeypadModifier).toString(QKeySequence::NativeText);
+
+    if ( keypad.isEmpty() || !text.contains(keypad) ) {
+        return QKeySequence(text, QKeySequence::NativeText);
+    }
+    text.remove(keypad);
+    QKeySequence seq(text, QKeySequence::NativeText);
+    if ( seq.isEmpty() ) {
+        return seq;
+    }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    return QKeySequence( QKeyCombination(seq[0].keyboardModifiers() | Qt::KeypadModifier, seq[0].key()) );
+#else
+    return QKeySequence( seq[0] | static_cast<int>(Qt::KeypadModifier) );
+#endif
+}
+
 static QString
 keybindToString(const Qt::KeyboardModifiers & modifiers,
                 Qt::Key key)
@@ -1599,6 +1622,10 @@ KeybindRecorder::keyPressEvent(QKeyEvent* e)
         seq = new QKeySequence(Qt::META);
     } else if (e->key() == Qt::Key_Alt) {
         seq = new QKeySequence(Qt::ALT);
+    } else if ( e->modifiers().testFlag(Qt::KeypadModifier) && (e->key() != Qt::Key_Left) && (e->key() != Qt::Key_Right) &&
+                (e->key() != Qt::Key_Up) && (e->key() != Qt::Key_Down) ) {
+        // a key of the keypad, which is not the key of the same name (#195); the arrows have the keypad modifier on macOS
+        seq = new QKeySequence( e->key() | static_cast<int>(Qt::KeypadModifier) );
     } else {
         seq = new QKeySequence( e->key() );
     }
@@ -1666,8 +1693,8 @@ PreferencesPanel::onValidateShortcutButtonClicked()
     }
 
     QTreeWidgetItem* selection = items.front();
-    QKeySequence seq(text, QKeySequence::NativeText);
-    QKeySequence altseq(altText, QKeySequence::NativeText);
+    QKeySequence seq = keySequenceFromNativeText(text);
+    QKeySequence altseq = keySequenceFromNativeText(altText);
     BoundAction* action = _imp->getActionForTreeItem(selection);
     QTreeWidgetItem* parent = selection->parent();
     while (parent) {
@@ -1714,6 +1741,8 @@ PreferencesPanel::onValidateShortcutButtonClicked()
 
     selection->setText(1, text);
     action->modifiers.clear();
+    // the keys go with the modifiers, one of each per shortcut (matchesKeybind()): the old keys went on matching
+    ka->currentShortcut.clear();
     if ( !text.isEmpty() ) {
         action->modifiers.push_back(modifiers);
         ka->currentShortcut.push_back(symbol);
