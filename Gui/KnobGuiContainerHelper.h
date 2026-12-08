@@ -83,7 +83,7 @@ public:
         : QObject()
         , _container(container)
     {
-        QObject::connect(this, SIGNAL( deleteCurCmdLater() ), this, SLOT( onDeleteCurCmdLaterTriggered() ), Qt::QueuedConnection);
+        QObject::connect(this, SIGNAL(deleteCurCmdLater()), this, SLOT(onDeleteCurCmdLaterTriggered()), Qt::QueuedConnection);
     }
 
     virtual ~KnobGuiContainerSignalsHandler()
