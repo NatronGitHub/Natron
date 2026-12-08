@@ -805,6 +805,9 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
         // This is not always possible (e.g. if a param has a wrong value).
         if (supportsRenderScaleMaybe() == eSupportsMaybe) {
             // does the effect support renderscale?
+            // The effect is not initialized yet, so getFrameRange() returns the default range:
+            // the union of the connected inputs' ranges, or these sentinels for an effect with
+            // no connected input, which then probes at the current frame.
             double first = std::numeric_limits<int>::min(), last = std::numeric_limits<int>::max();
             getFrameRange(&first, &last);
             if ( (first == std::numeric_limits<int>::min()) || (last == std::numeric_limits<int>::max()) ) {
@@ -1105,7 +1108,9 @@ OfxEffectInstance::createRenderClone()
 bool
 OfxEffectInstance::isEffectCreated() const
 {
-    return _imp->created;
+    // created: kOfxActionCreateInstance succeeded and the instance is not suspended; initialized: the host has
+    // finished setting the instance up (createOfxImageEffectInstance(), resumeSingleInstance())
+    return _imp->created && _imp->initialized;
 }
 
 bool
@@ -2346,7 +2351,10 @@ OfxEffectInstance::getFrameRange(double *first,
                                  double *last)
 {
     assert(_imp->context != eContextNone);
-    if (!_imp->initialized) {
+    if ( !isEffectCreated() ) {
+        // no time domain action yet (or any more): the default, which getFrameRange_public() doesn't cache (#2439)
+        EffectInstance::getFrameRange(first, last);
+
         return;
     }
     OfxRangeD range;
