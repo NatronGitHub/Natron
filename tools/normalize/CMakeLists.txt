@@ -1,7 +1,8 @@
 # normalize: checks (or fixes, with --modify) that the SIGNAL()/SLOT() strings of Natron's own code
-# are normalized. The CI and the pre-commit hook run normalize.py (the Qt 5 rules, standard Python);
-# this C++ tool, which calls Qt's own QMetaObject::normalizedSignature(), is the reference it is
-# tested against. Built with the tests and never installed (README.md).
+# are normalized. The CI and the pre-commit hook run normalize.py (the Qt 5 rules by default, Qt 6's
+# with --qt=6; standard Python); this C++ tool, which calls Qt's own
+# QMetaObject::normalizedSignature(), is the reference it is tested against, with the rules of
+# the Qt it is built with. Built with the tests and never installed (README.md).
 add_executable(normalize main.cpp)
 target_link_libraries(normalize PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 if(WIN32 AND NOT MSVC)
@@ -15,7 +16,8 @@ if(WIN32 AND NOT MSVC)
 endif()
 
 # Both tools on a scratch directory (the files listed, --modify, line endings, exit statuses), then
-# normalize.py against the C++ tool on a generated corpus (Qt 5 builds) and on the source tree.
+# normalize.py --qt=QT_VERSION_MAJOR against the C++ tool on a generated corpus and on the source
+# tree.
 add_test(NAME normalize_tool
     COMMAND ${CMAKE_COMMAND}
         -DNORMALIZE=$<TARGET_FILE:normalize>

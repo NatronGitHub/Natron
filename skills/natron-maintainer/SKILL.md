@@ -104,9 +104,9 @@ Code style (enforced by ``.git-hooks/pre-commit``):
 .git-hooks/pre-commit --fix path/to/File.cpp && git add path/to/File.cpp   # astyle, keeps the *_DIAG_* warning names
 ```
 The hook (and the Linux CI job) also requires normalized ``SIGNAL()``/``SLOT()`` strings:
-``python3 tools/normalize/normalize.py --modify path/to/File.cpp`` (the Qt 5 rules, standard Python 3.8+; the C++
-``normalize`` built with the tests is its reference). ``--fix`` runs it after astyle, whose ``-p`` pads the commas in
-the strings.
+``python3 tools/normalize/normalize.py --modify path/to/File.cpp`` (the Qt 5 rules, or Qt 6's with ``--qt=6``;
+standard Python 3.8+; the C++ ``normalize`` built with the tests is its reference). ``--fix`` runs it after astyle,
+whose ``-p`` pads the commas in the strings.
 
 Docs (Sphinx; sources in ``Documentation/source``):
 ```bash
