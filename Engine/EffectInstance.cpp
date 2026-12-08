@@ -4879,6 +4879,20 @@ EffectInstance::getThreadLocalRenderedPlanes(std::map<ImagePlaneDesc, EffectInst
 }
 
 bool
+EffectInstance::getThreadLocalPlaneBeingRendered(ImagePlaneDesc* planeBeingRendered) const
+{
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    if (tls && tls->currentRenderArgs.validArgs) {
+        *planeBeingRendered = tls->currentRenderArgs.outputPlaneBeingRendered;
+
+        return true;
+    }
+
+    return false;
+}
+
+bool
 EffectInstance::getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededComps) const
 {
     EffectTLSDataPtr tls = _imp->getTLSData();

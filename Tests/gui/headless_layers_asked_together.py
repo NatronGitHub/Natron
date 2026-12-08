@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2023 The Natron developers
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -38,6 +38,14 @@ them up:
   from its input the first of the layers asked. Every layer of the file was the color.
 
 The file is read back: its color and its layer are those of the source.
+
+A third pass uses the Blur with testLayer as its Source layer (Output on the color): the color is
+the layer converted, and the image was stored under the layer instead of the color, over the layer
+that passes through. The file is read back: its layer is the source layer, and the alpha of its
+color is the layer. The RGB of the color is not checked: how a one-channel layer that is not alpha
+becomes RGBA is being changed (#2554), and that change will also change the alpha checked here.
+Without the fix, this pass does not write a wrong file: the render of its Write hangs, and the test
+fails on its ctest timeout.
 """
 
 import os
@@ -88,6 +96,7 @@ def write_layers(app, node, path):
 
 
 def near(pixel, expected):
+    """Whether pixel has the channels of expected, each within 1e-4."""
     return len(pixel) == len(expected) and all(abs(a - b) < 1e-4 for a, b in zip(pixel, expected))
 
 
@@ -97,7 +106,7 @@ def main(app):
         out = tmp.replace("\\", "/")
         app.addFormat("layers %dx%d 1" % (SIZE, SIZE))
         fmt = app.getProjectParam("outputFormat")
-        options = [o for o in fmt.getOptions()]
+        options = list(fmt.getOptions())
         natronheadless.check(any(o.startswith("layers") for o in options), "the format of the project cannot be set")
         fmt.set([o.startswith("layers") for o in options].index(True))
         app.addProjectLayer(NatronEngine.ImageLayer("testLayer", "testLayer", ["matte"]))
@@ -120,17 +129,29 @@ def main(app):
         natronheadless.check(layers is not None, "no Read node")
         layers.getParam("ocioOutputSpace").set(layers.getParam("ocioInputSpace").get())
 
-        for plugin in ("net.sf.cimg.CImgBlur", "net.sf.openfx.Reformat"):
-            name = plugin.split(".")[-1]
+        # (plugin, Source layer of the Blur or None)
+        for plugin, source_layer in (("net.sf.cimg.CImgBlur", None), ("net.sf.openfx.Reformat", None),
+                                     ("net.sf.cimg.CImgBlur", "testLayer")):
+            name = plugin.split(".")[-1] + ("_" + source_layer if source_layer else "")
             between = app.createNode(plugin)
             natronheadless.check(between.connectInput(0, layers), "%s cannot be connected" % name)
-            if name == "Reformat":
+            if plugin == "net.sf.openfx.Reformat":
                 # a box of the size of the input: nothing is resized
                 natronheadless.set_option(between, "reformatType", "box")
                 between.getParam("boxSize").set(SIZE, SIZE)
                 natronheadless.check(between.getParam("processAllPlanes").get(), "Reformat does not process all the layers")
             else:
                 natronheadless.check(not between.getParam("processAllPlanes").get(), "Blur processes all the layers")
+                # a Blur of size 0 is an identity
+                size = between.getParam("size")
+                size.set(0, 0)
+                natronheadless.check(size.getValue(0) == 0 and size.getValue(1) == 0, "the Blur size is not 0")
+                if source_layer:
+                    selector = between.getParam("Source_channels")
+                    natronheadless.check(selector is not None, "the Blur has no Source layer")
+                    options = [o for o in selector.getOptions() if source_layer in o]
+                    natronheadless.check(options, "no %s in the Source layers of the Blur" % source_layer)
+                    natronheadless.set_option(between, "Source_channels", options[0])
 
             path = "%s/%s.exr" % (out, name)
             write_layers(app, between, path)
@@ -138,21 +159,29 @@ def main(app):
             back = app.createReader(path)
             natronheadless.check(back is not None, "no Read node")
             back.getParam("ocioOutputSpace").set(back.getParam("ocioInputSpace").get())
-            pixel = render_pixel(app, back, "%s/%s_color.pfm" % (out, name))
-            natronheadless.check(near(pixel, (0.2, 0.4, 0.6)), "color written through %s: %s" % (name, pixel))
+            if not source_layer:
+                pixel = render_pixel(app, back, "%s/%s_color.pfm" % (out, name))
+                natronheadless.check(near(pixel, (0.2, 0.4, 0.6)), "color written through %s: %s" % (name, pixel))
 
-            # the layer in the red channel, green and blue from the color plane
+            # the layer in the red channel; green and blue from the color plane, or its alpha
             from_layer = app.createNode("net.sf.openfx.ShufflePlugin")
             natronheadless.check(from_layer.connectInput(0, back), "the second Shuffle cannot be connected")
             auto = from_layer.getParam("setGBAFromR")
             if auto is not None:
                 auto.set(False)
             natronheadless.set_option(from_layer, "outputR", "B.testLayer.matte")
+            if source_layer:
+                natronheadless.set_option(from_layer, "outputG", "B.%s.A" % COLOUR)
             pixel = render_pixel(app, from_layer, "%s/%s_layer.pfm" % (out, name))
-            natronheadless.check(near(pixel, (0.4, 0.4, 0.6)), "layer written through %s, in red: %s" % (name, pixel))
-            print("%s: the color and the layer are written as they are" % name)
+            if source_layer:
+                # the layer passes through; the color is the layer, in its alpha (see the docstring)
+                natronheadless.check(near(pixel[:2], (0.4, 0.4)),
+                                     "layer written through %s, in red, alpha of the color in green: %s" % (name, pixel))
+                print("%s: the layer passes through and the color is the layer" % name)
+            else:
+                natronheadless.check(near(pixel, (0.4, 0.4, 0.6)), "layer written through %s, in red: %s" % (name, pixel))
+                print("%s: the color and the layer are written as they are" % name)
             for node in (from_layer, back, between):
                 node.destroy()
-
 
 natronheadless.run(main)

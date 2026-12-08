@@ -886,13 +886,11 @@ OfxClipInstance::getInputImageInternal(const OfxTime time,
                     comp = found->second.front();
                     foundCompsInTLS = true;
                     if ( (found->second.size() > 1) && !effect->isMultiPlanar() ) {
-                        // An effect that processes all the layers, asked for several of them at once, renders
-                        // them one after the other: the layer to fetch is the one being rendered, not the
-                        // first of those asked.
-                        std::map<ImagePlaneDesc, EffectInstance::PlaneToRender> renderedPlanes;
+                        // An effect that is not multi-planar and is asked for several planes at once (all the
+                        // layers, or a paired plane: motion vectors, disparity) renders them one after the
+                        // other: the plane to fetch is the one being rendered, not the first of those asked.
                         ImagePlaneDesc planeBeingRendered;
-                        RectI renderWindow;
-                        if ( effect->getThreadLocalRenderedPlanes(&renderedPlanes, &planeBeingRendered, &renderWindow) &&
+                        if ( effect->getThreadLocalPlaneBeingRendered(&planeBeingRendered) &&
                              (planeBeingRendered.getNumComponents() > 0) ) {
                             std::list<ImagePlaneDesc>::const_iterator same = ImagePlaneDesc::findEquivalentLayer( planeBeingRendered, found->second.begin(), found->second.end() );
                             if ( same != found->second.end() ) {
