@@ -80,6 +80,7 @@
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/OfxHost.h"
@@ -1905,8 +1906,14 @@ Node::makeInfoForInput(int inputNumber) const
         input = _imp->effect;
     }
 
+    // An unconnected input of an OFX effect still has the properties that the plug-in reads from its clip (#121)
+    OfxClipInstance* unconnectedClip = 0;
     if (!input) {
-        return "";
+        OfxEffectInstance* isOfx = dynamic_cast<OfxEffectInstance*>( _imp->effect.get() );
+        unconnectedClip = isOfx ? isOfx->getClipCorrespondingToInput(inputNumber) : 0;
+        if (!unconnectedClip) {
+            return "";
+        }
     }
 
 
@@ -1920,6 +1927,28 @@ Node::makeInfoForInput(int inputNumber) const
             inputName = tr("Output");
         }
         ss << "<b><font color=\"orange\">" << tr("%1:").arg(inputName).toStdString() << "</font></b><br />";
+    }
+    if (unconnectedClip) {
+        ss << "<font color=#c8c8c8>" << tr("not connected").toStdString() << "</font><br />";
+        ss << "<b>" << tr("Components:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getComponents()
+           << " (" << tr("unmapped: %1").arg( QString::fromUtf8( unconnectedClip->getUnmappedComponents().c_str() ) ).toStdString() << ")</font><br />";
+        ss << "<b>" << tr("BitDepth:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getPixelDepth()
+           << " (" << tr("unmapped: %1").arg( QString::fromUtf8( unconnectedClip->getUnmappedBitDepth().c_str() ) ).toStdString() << ")</font><br />";
+        ss << "<b>" << tr("Alpha premultiplication:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getPremult() << "</font><br />";
+        // read without the clip preferences lock that setAspectRatio() takes: a stale value is harmless in this panel
+        ss << "<b>" << tr("Pixel aspect ratio:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getAspectRatio() << "</font><br />";
+        ss << "<b>" << tr("Field order:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getFieldOrder() << "</font><br />";
+        ss << "<b>" << tr("Continuous samples:").toStdString() << "</b> <font color=#c8c8c8>"
+           << ( unconnectedClip->getContinuousSamples() ? tr("yes") : tr("no") ).toStdString() << "</font><br />";
+        ss << "<b>" << tr("Frame rate:").toStdString() << "</b> <font color=#c8c8c8>" << tr("%1fps").arg( unconnectedClip->getFrameRate() ).toStdString()
+           << " (" << tr("unmapped: %1fps").arg( unconnectedClip->getUnmappedFrameRate() ).toStdString() << ")</font><br />";
+        double first = 1., last = 1., unmappedFirst = 1., unmappedLast = 1.;
+        unconnectedClip->getFrameRange(first, last);
+        unconnectedClip->getUnmappedFrameRange(unmappedFirst, unmappedLast);
+        ss << "<b>" << tr("Frame range:").toStdString() << "</b> <font color=#c8c8c8>" << first << " - " << last
+           << " (" << tr("unmapped: %1 - %2").arg(unmappedFirst).arg(unmappedLast).toStdString() << ")</font><br />";
+
+        return ss.str();
     }
     { // image format
         ss << "<b>" << tr("Layers:").toStdString() << "</b> <font color=#c8c8c8>";

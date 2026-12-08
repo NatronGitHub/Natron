@@ -62,6 +62,7 @@ set(Tests_SOURCES
     NatronPath_Test.cpp
     NodeCreatedCallback_Test.cpp
     NodeGroup_Test.cpp
+    NodeInfo_Test.cpp
     NodeInputs_Test.cpp
     NodePresets_Test.cpp
     NodePreview_Test.cpp
