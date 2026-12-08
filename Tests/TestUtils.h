@@ -39,6 +39,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -56,6 +57,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Plugin.h"
@@ -381,41 +383,58 @@ private:
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
 
-// Sets the preference "System RAM to keep free (% of total RAM)" for the lifetime of the object. Before it creates an
-// image, the cache evicts the images not in use while the free RAM is below that part of the total RAM
-// (AppManager::checkCacheFreeMemoryIsGoodEnough()). A test that depends on what the cache keeps sets it, so that it
-// does not depend on how much RAM the machine has free: at 0 %, nothing is evicted for that reason; at 90 %, the cache
-// evicts before each new image, unless the machine has more than 90 % of its RAM free.
-class ScopedRAMToKeepFree
+// Makes the memory pressure monitor of the node cache (MemoryPressureMonitor) see the given level for the lifetime of the
+// object, instead of the system's: it trims the cache when the system is short of memory. A test that depends on what
+// the cache keeps sees no pressure, so that it does not depend on how much memory the machine has free.
+class ScopedMemoryPressure
 {
 public:
-    explicit ScopedRAMToKeepFree(int percent)
-        : _knob( std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobInt>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("unreachableRAMPercent") ) )
-        , _old( _knob ? _knob->getValue() : 0 )
+    explicit ScopedMemoryPressure(NATRON_NAMESPACE::MemoryPressureLevelEnum level)
+        : _previous( NATRON_NAMESPACE::appPTR->setMemoryPressureSource( std::make_unique<Source>(level) ) )
     {
-        if (_knob) {
-            _knob->setValue(percent);
+    }
+
+    ScopedMemoryPressure(const ScopedMemoryPressure&) = delete;
+    ScopedMemoryPressure& operator=(const ScopedMemoryPressure&) = delete;
+
+    ~ScopedMemoryPressure()
+    {
+        if (_previous) {
+            NATRON_NAMESPACE::appPTR->setMemoryPressureSource( std::move(_previous) );
         }
     }
 
-    ScopedRAMToKeepFree(const ScopedRAMToKeepFree&) = delete;
-    ScopedRAMToKeepFree& operator=(const ScopedRAMToKeepFree&) = delete;
-
-    ~ScopedRAMToKeepFree()
-    {
-        if (_knob) {
-            _knob->setValue(_old);
-        }
-    }
-
+    // false if the node cache has no monitor (the caches are not created)
     bool isValid() const
     {
-        return bool(_knob);
+        return bool(_previous);
     }
 
 private:
-    const NATRON_NAMESPACE::KnobIntPtr _knob;
-    const int _old;
+    class Source
+        : public NATRON_NAMESPACE::MemoryPressureSource
+    {
+    public:
+        explicit Source(NATRON_NAMESPACE::MemoryPressureLevelEnum level)
+            : _level(level)
+        {
+        }
+
+        virtual NATRON_NAMESPACE::MemoryPressureLevelEnum currentLevel() OVERRIDE FINAL
+        {
+            return _level;
+        }
+
+        virtual const char* name() const OVERRIDE FINAL
+        {
+            return "test";
+        }
+
+    private:
+        const NATRON_NAMESPACE::MemoryPressureLevelEnum _level;
+    };
+
+    std::unique_ptr<NATRON_NAMESPACE::MemoryPressureSource> _previous;
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.

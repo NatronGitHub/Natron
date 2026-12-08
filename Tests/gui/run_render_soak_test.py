@@ -87,7 +87,9 @@ GRAPH_SCRIPT = os.path.join(HERE, "render_soak_graph.py")
 ABORT_STATUS = 3  # natron.quit() status of an aborted render (render_soak_graph.py)
 # threading configurations: name -> --setting commands. Single-threaded and the "parallel renders" values that
 # the reports of #248 mention (1, 2, 4, 8), the thread pool off, and the RAM settings of the cache
-# (maxRAMPercent: the cache evicts images all the time; unreachableRAMPercent: "System RAM to keep free").
+# (maxRAMPercent: the cache evicts images all the time; unreachableRAMPercent: "System RAM to keep free", the
+# free-RAM rule of the memory pressure monitor, which these configurations force on every system with
+# NATRON_MEMORY_PRESSURE_SOURCE=freeram: elsewhere it applies only between the system's memory pressure signals).
 CONFIGS = {
     "default": [],
     "1thread": ["noRenderThreads=1"],
@@ -483,6 +485,8 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
     stats = ["-s"] if with_stats and driver == "cli" else []
     base_env = dict(SOAK_OUT=out_dir, SOAK_GRAPH=graph, SOAK_SIZE=opts.size, SOAK_INPUT=os.path.join(work, "input"),
                     NATRON_DISK_CACHE_PATH=cache, SOAK_RUN_GAIN=repr(gain))
+    if any(s.startswith("unreachableRAMPercent=") for s in CONFIGS[config]):
+        base_env["NATRON_MEMORY_PRESSURE_SOURCE"] = "freeram"
     summary = {"run": index, "graph": graph, "driver": driver, "config": config, "frames": last - first + 1,
                # BayMax: its configurations render frames first..last once in all
                "writers": 1 if graph == "baymax" else len(writers), "stats": bool(stats), "result": "ok",

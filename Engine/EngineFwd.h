@@ -201,6 +201,7 @@ class KnobTable;
 class LibraryBinary;
 class LogEntry;
 class MemoryFile;
+class MemoryPressureSource;
 class Node;
 class NodeBackdropSerialization;
 class NodeCollection;

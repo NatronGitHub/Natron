@@ -409,11 +409,11 @@ TEST(OpenGLRender, TilesRenderUpstreamOnTheCPU)
     ASSERT_TRUE( connect(gradient, tiles) );
     ASSERT_TRUE( setMode(gradient, 2) );
     // Natron renders the rectangles left to render of a cached image as tiles in parallel: the middle first, cached,
-    // and kept in the cache (#2225): the cache removes no image for lack of free RAM, and the removals of the images
+    // and kept in the cache (#2225): the cache removes no image for lack of memory, and the removals of the images
     // of the nodes destroyed before, done by the cache's threads, are over before it is cached (they could remove it:
     // an identical node has the same image hash)
     ASSERT_TRUE( forceCaching(tiles) );
-    NatronTest::ScopedRAMToKeepFree noEviction(0);
+    NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
     ASSERT_TRUE( noEviction.isValid() );
     appPTR->waitForCacheThreads();
     const RectI middle(400, 200, 600, 300);
@@ -457,7 +457,7 @@ TEST(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
     // the middle first, cached (and kept, as above, #2225): the rest are several rectangles, which would be tiles
     // rendered in parallel
     ASSERT_TRUE( forceCaching(tiles) );
-    NatronTest::ScopedRAMToKeepFree noEviction(0);
+    NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
     ASSERT_TRUE( noEviction.isValid() );
     appPTR->waitForCacheThreads();
     const RectI middle(400, 200, 600, 300);
