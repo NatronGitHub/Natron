@@ -135,6 +135,7 @@ set(Tests_SOURCES
     PythonUndoGroup_Test.cpp
     QHttpServer_Test.cpp
     ProjectFileFormat_Test.cpp
+    ProjectObsoleteParams_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
     ReadNodeInputs_Test.cpp
