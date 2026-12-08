@@ -2527,10 +2527,17 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
 
                 return eRenderingFunctorRetOK;
             } else {
-                assert( identityPlanes.size() == planes.planes.size() );
-
-                std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.begin();
-                for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it, ++idIt) {
+                for (std::map<ImagePlaneDesc, EffectInstance::PlaneToRender>::iterator it = planes.planes.begin(); it != planes.planes.end(); ++it) {
+                    // the image of the same plane (the identity input may lack some of the planes asked; both maps
+                    // are keyed by plane, and a colour plane is a colour plane whatever its components)
+                    std::map<ImagePlaneDesc, ImagePtr>::iterator idIt = identityPlanes.find(it->first);
+                    if ( idIt == identityPlanes.end() ) {
+                        it->second.renderMappedImage->fillZero(renderMappedRectToRender);
+                        if ( frameArgs->stats && frameArgs->stats->isInDepthProfilingEnabled() ) {
+                            frameArgs->stats->addRenderInfosForNode( _publicInterface->getNode(),  tls->currentRenderArgs.identityInput->getNode(), it->first.getChannelsLabel(), renderMappedRectToRender, timeRecorder->getTimeSinceCreation() );
+                        }
+                        continue;
+                    }
                     if ( renderFullScaleThenDownscale && ( idIt->second->getMipmapLevel() > it->second.fullscaleImage->getMipmapLevel() ) ) {
                         if ( !idIt->second->getBounds().contains(renderMappedRectToRender) ) {
                             ///Fill the RoI with 0's as the identity input image might have bounds contained into the RoI
