@@ -216,7 +216,7 @@ This setting indicates the percentage of the total RAM which can be used by the 
 
 **System RAM to keep free (% of total RAM)**
 
-This determines how much RAM should be kept free for other applications running on the same system. When this limit is reached, the caches start recycling memory instead of growing. This value should reflect the amount of memory you want to keep available on your computer for other usage. A low value may result in a massive slowdown and high disk usage.
+How much RAM to leave to the system and the other applications. When the free RAM goes below this limit, the RAM cache is trimmed by a quarter at a time, the least recently used images first, and it grows again only once this much RAM plus 5 % of the RAM is free. On macOS, on Windows and on Linux with pressure stall information, the RAM cache is also trimmed when the system reports memory pressure, and this limit decides the rest of the time (on macOS, a report that the pressure is back to normal also lets the RAM cache grow again). On macOS, the free RAM is the memory that macOS counts as available (neither wired nor compressed). A value that is too low can make the whole computer slow.
 
 **Maximum playback disk cache size (GiB)**
 
