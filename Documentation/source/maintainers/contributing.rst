@@ -167,7 +167,12 @@ a time. A crash at exit with some plug-ins only prints a warning, unless
 ``--strict-exit`` is given. ``--debugger`` (or ``NATRON_TEST_WRAPPER=/path/to/wrapper``)
 runs Natron under lldb with ``Tests/gui/natron-lldb.sh``: a crash prints the backtraces
 of all threads and exits with status 139, without the macOS crash dialog. The same
-script can run ``NatronRenderer``, ``natron-python`` or ``Tests``.
+script can run ``NatronRenderer``, ``natron-python`` or ``Tests``. It passes SIGTERM and
+SIGINT to the program, and kills the program when it is itself interrupted (by
+``timeout -s TERM``). ``NATRON_LLDB_STDIN`` gives the program's input (``/dev/null`` by
+default), ``NATRON_LLDB_ENV="NAME=value ..."`` sets environment variables that macOS
+strips from lldb's own (``DYLD_*``), and ``NATRON_LLDB_PASSTHROUGH=1`` keeps the caller's
+standard input and outputs for the program; the script's header has the details.
 
 Caches of the test runs
 ~~~~~~~~~~~~~~~~~~~~~~~
