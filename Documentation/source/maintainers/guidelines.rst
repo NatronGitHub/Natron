@@ -848,6 +848,11 @@ same time, such as the maintainer's macOS build Mac.
   is free and the disk has at least 30 GB free (50 GB for the second slot);
   otherwise it waits. The container SDK image build may run beside the two
   slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **One heavy job without a slot per session.** Besides the slots and the
+  container SDK image build, each session may run one heavy job that takes no
+  slot at a time: a reference-host render, a virtual machine, or a single test
+  under the debugger. *Why: these jobs use several cores each, and several of
+  them at once overloaded the machine while the build slots were idle.*
 - **Installs are the owner's.** Only the machine's owner uses ``sudo`` and
   installs or upgrades the ports (see ``INSTALL_MACOS.md``); a job that needs
   a missing port stops and asks.
