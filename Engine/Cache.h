@@ -892,10 +892,6 @@ private:
     {
         //_lock must not be taken here
 
-        ///Before allocating the memory check that there's enough space to fit in memory
-        appPTR->checkCacheFreeMemoryIsGoodEnough();
-
-
         ///Just in case, we don't allow more than X files to be removed at once.
         int safeCounter = 0;
         ///If too many files are opened, fall-back on RAM storage.
@@ -920,7 +916,6 @@ private:
             std::list<EntryTypePtr> entriesToBeDeleted;
             double occupationPercentage = (double)memoryCacheSize / maximumInMemorySize;
             ///While the current cache size can't fit the new entry, erase the last recently used entries.
-            ///Also if the total free RAM is under the limit of the system free RAM to keep free, erase LRU entries.
             ///(The memory pressure cap, set by trimInMemoryPortion(), lowers the maximum while the system is short of memory.)
             while (occupationPercentage > NATRON_CACHE_LIMIT_PERCENT) {
                 std::list<EntryTypePtr> deleted;

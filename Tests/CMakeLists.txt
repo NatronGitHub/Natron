@@ -54,6 +54,7 @@ set(Tests_SOURCES
     Markdown_Test.cpp
     MaskChannel_Test.cpp
     MemoryInfo_Test.cpp
+    MemoryPressure_Test.cpp
     MissingPlugins_Test.cpp
     MultiInputLinks_Test.cpp
     NaNGuards_FastMath.cpp

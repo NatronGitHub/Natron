@@ -15,8 +15,9 @@ how the cache stays within its size limits. The render side (when
          entry with the right mip-map level is picked, or one of a higher
          resolution is downscaled. On a miss, the output image is allocated:
          outside the cache if shouldCacheOutput says no, otherwise with
-         getOrCreate, which checks the free memory and evicts least-recently-
-         used entries while the cache is more than 90 percent full. When a node
+         getOrCreate, which evicts least-recently-used entries while the
+         cache is more than 90 percent full (of its size, or of the smaller
+         size it was trimmed to under memory pressure). When a node
          hash changes, the CacheCleanerThread removes the node entries that
          have another hash.
    :caption: Looking up and filling an image cache (Cache.h,
@@ -32,8 +33,7 @@ how the cache stays within its size limits. The render side (when
        M --> B{"shouldCacheOutput()?"}
        B -- no --> X["new Image, outside the cache"]
        B -- yes --> C["Cache::getOrCreate(key, params)<br/>→ createInternal()"]
-       C --> G1["checkCacheFreeMemoryIsGoodEnough()"]
-       G1 --> G2{"cache more than 90% full?"}
+       C --> G2{"cache more than 90% full?<br/>(of the pressure cap, if trimmed)"}
        G2 -- yes --> G3["evict the LRU entry: to the disk part,<br/>or delete it on the DeleterThread"] --> G2
        G2 -- no --> G4["new entry in _memoryCache"]
        N["node hash changed"] -.-> CL["CacheCleanerThread removes the node's<br/>entries that have another hash"]
@@ -100,11 +100,10 @@ parameters.
 
 ``getOrCreate(key, params, locker, &entry)``
     Returns the entry whose parameters match, or creates one. Before creating
-    it, the cache makes room (``createInternal``): it checks that enough
-    physical RAM is free (``AppManager::checkCacheFreeMemoryIsGoodEnough``,
-    which evicts node-cache images while the free RAM is below the *System RAM
-    to keep free (% of total RAM)* preference), then evicts least-recently-used entries while
-    the cache is more than 90% full (``NATRON_CACHE_LIMIT_PERCENT``). An entry
+    it, the cache makes room (``createInternal``): it evicts entries while
+    the cache is more than 90% full
+    (``NATRON_CACHE_LIMIT_PERCENT``) of its maximum size, or of the cap that a
+    memory pressure trim set (see below), the least recently used first. An entry
     evicted from RAM that has a backing file goes to the disk part; others are
     deleted. The deletion itself happens on a background ``DeleterThread``,
     because freeing large buffers is slow.
@@ -183,6 +182,64 @@ When a node's hash changes, its old images can never be requested again.
 queues a request on the cache's ``CacheCleanerThread`` (``Cache.h``): the
 cleaner thread removes, in the background, the entries of that node (same
 cache ID) whose hash differs from the new one.
+
+Memory pressure
+---------------
+
+The only fixed limit of the node cache is its maximum size (the *Maximum
+amount of RAM memory used for caching* preference). Below it, the cache
+shrinks only when the operating system says that memory is short:
+``MemoryPressureMonitor`` (``Engine/MemoryPressure.h``), owned by
+``AppManager`` and started with the caches, reads a
+``MemoryPressureSource`` once a second on its own thread:
+
+- macOS: a ``DISPATCH_SOURCE_TYPE_MEMORYPRESSURE`` dispatch source, the
+  notifications that ``memory_pressure`` reports (normal, warning, critical),
+  starting from ``kern.memorystatus_vm_pressure_level`` (the same values);
+- Linux: pressure stall information (PSI). Two triggers on
+  ``/proc/pressure/memory`` (``some 150000 2000000`` for a warning, ``full
+  150000 2000000`` for critical: a stall of 150 ms in 2 s); each level lasts
+  two windows after the last event of its trigger (``psiTriggerLevel()``,
+  ``kPSITriggerHold``), since the trigger fires every window or a little
+  later during a stall and the monitor sees it at its next poll. A
+  process without ``CAP_SYS_RESOURCE`` can create triggers only since Linux
+  6.5, with a window that is a multiple of 2 s. Where it can't, the 10 s
+  averages of the same file (7.5 % or more of stalls). PSI is off by default
+  in the RHEL and Rocky Linux kernels (``psi=1`` turns it on): there, the
+  file doesn't exist and the free-RAM rule applies alone;
+- Windows: the low memory notification (``CreateMemoryResourceNotification``);
+- elsewhere (BSD, Linux without PSI), or when the environment variable
+  ``NATRON_MEMORY_PRESSURE_SOURCE`` is ``freeram`` (the render soak test sets
+  it to stress the evictions): the free-RAM rule alone.
+
+The free-RAM rule (``FreeRAMPressureSource``) compares the free RAM with the
+*System RAM to keep free* preference: a warning at or below it, *steady* (no
+trim, and the cache doesn't grow back) up to 5 % of the RAM above it, normal
+above. On macOS, the free RAM is the memory that the kernel counts as
+available (``machAvailablePages()`` in ``Engine/MemoryInfo.h``), the free
+percentage of ``memory_pressure``.
+
+The systems keep signalling pressure long after it started (macOS stays at
+the warning level for hours, with much of the memory available; PSI events
+come every window while the stalls last), and trimming at each of them would
+empty the cache. So the signals go through ``NotifiedPressure``: each rise of
+the signalled level to a warning or critical trims once, and the free-RAM
+rule decides the rest of the time. On macOS, a notification of the normal
+level is normal (the cache may grow up to its maximum). The level read when
+Natron starts only sets the starting point, and a fall from critical to
+warning doesn't trim.
+
+On a warning, ``AppManager::trimNodeCache()`` trims the in-memory portion
+to 75 % of its size (25 % when critical) with ``Cache::trimInMemoryPortion()``,
+and caps it there: new entries evict older ones instead of growing the cache,
+until the level is normal again (``Cache::allowGrowth()``). A trim of an
+empty cache sets no cap; when entries in use stop a trim above its target,
+the cap is what is left. A trim happens at most every 5 seconds, except a
+critical trim right after a warning trim. Entries in use are never evicted.
+The order is the same as when the cache is full: the least recently used
+entries first (``Cache::tryEvictInMemoryEntry()``). The tests replace the
+source with ``AppManager::setMemoryPressureSource()``
+(``NatronTest::ScopedMemoryPressure``).
 
 Which node outputs are cached
 -----------------------------

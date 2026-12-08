@@ -217,12 +217,11 @@ TEST(OfxRenderLock, LockOfInstanceSafeNode)
 
     // The images that the render of frame 2 (of U1) and the render of frame 1 (of S) need before they take the
     // lock of S and P's lock, already in the cache: the renders get them without waiting for the lock that the
-    // other one holds. The test holds them, since the cache never evicts an image in use: when the free RAM is below
-    // the "System RAM to keep free" preference, the cache evicts the images not in use before it creates one, and the
-    // render of frame 1 would then render S(1) again and wait for the lock of S. The test must not depend on how much
-    // RAM is free: at 90 %, the cache evicts before each new image on nearly every machine.
-    NatronTest::ScopedRAMToKeepFree lowOnRAM(90);
-    ASSERT_TRUE( lowOnRAM.isValid() );
+    // other one holds. The test holds them, since the cache never evicts an image in use: when the system is short of
+    // memory, the cache evicts images not in use, and the render of frame 1 would then render S(1) again and wait for
+    // the lock of S. The test must not depend on how much memory is free: the cache sees no memory pressure.
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
     ImagePtr u1Frame2 = NatronTestPlugin::renderFrame(u1, 2.);
     ASSERT_TRUE( bool(u1Frame2) );
     ImagePtr sFrame1 = NatronTestPlugin::renderFrame(s, 1.);

@@ -21,8 +21,8 @@
 // - #1130: removing the entries of a node keeps the LRU order of the other entries;
 // - #2292: removing the entries of a node keeps those of an identical node, which share their hash lists;
 // - #2595: the trims under memory pressure (least recently used first, never the images in use, a cap until the
-//   pressure is gone, none after a trim that evicted nothing). The eviction order stays plain LRU (#2606 discusses
-//   changing it).
+//   pressure is gone, none after a trim that evicted nothing), and the chain from the monitor to the node cache. The
+//   eviction order stays plain LRU (#2606 discusses changing it).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -33,9 +33,11 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <chrono>
 #include <list>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -48,6 +50,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Image.h"
 #include "Engine/ImageKey.h"
+#include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/ViewIdx.h"
@@ -372,4 +375,59 @@ TEST_F(ImageCacheTest, TrimCapsTheCacheUntilAllowGrowth)
     }
     _cache->waitForDeleterThread();
     EXPECT_LT( cap + imageSize, _cache->getMemoryCacheSize() ) << "the cache did not grow again";
+}
+
+// #2595: the chain from the memory pressure monitor to Natron's node cache: a warning trims the node cache to 75 % (on
+// the monitor's thread, within a poll period), and the cache grows again once the level is normal. The test empties the
+// node cache first and measures all of it
+TEST_F(ImageCacheTest, NodeCacheIsTrimmedWhenTheSystemIsShortOfMemory)
+{
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    if ( !noPressure.isValid() ) {
+        NatronTest::skip("the node cache has no memory pressure monitor");
+
+        return;
+    }
+    std::size_t imageSize = 0;
+    const auto fill = [this, &imageSize](U64 firstHash) {
+        for (int i = 0; i < 8; ++i) {
+            ImageParamsPtr params = Image::makeParams(RectD(0., 0., 64., 64.), 1., 0, false, ImagePlaneDesc::getRGBAComponents(),
+                                                      eImageBitDepthByte, eImagePremultiplicationPremultiplied,
+                                                      eImageFieldingOrderNone, eStorageModeRAM);
+            ImagePtr image;
+            appPTR->getImageOrCreate(makeKey(_holderA, firstHash + i), params, &image);
+            ASSERT_TRUE( bool(image) );
+            image->allocateMemory();
+            imageSize = image->size();
+        }
+    };
+    // the images of earlier tests would be evicted first, and a large one would take the trim far below 75 %
+    appPTR->clearNodeCache();
+    appPTR->waitForCacheThreads();
+    fill(0xF000);
+    appPTR->waitForCacheThreads();
+    const U64 full = appPTR->getCachesTotalMemorySize();
+    ASSERT_LT( (U64)0, full );
+
+    const U64 target = (U64)(full * MemoryPressureMonitor::kWarnKeep);
+    U64 trimmed = full;
+    {
+        NatronTest::ScopedMemoryPressure warn(eMemoryPressureLevelWarn);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while ( (trimmed > target) && (std::chrono::steady_clock::now() < deadline) ) {
+            std::this_thread::sleep_for( std::chrono::milliseconds(50) );
+            appPTR->waitForCacheThreads();
+            trimmed = appPTR->getCachesTotalMemorySize();
+        }
+    }
+    EXPECT_LE(trimmed, target) << "the warning did not trim the node cache to " << MemoryPressureMonitor::kWarnKeep << " of its size";
+    EXPECT_LT( (U64)(full * MemoryPressureMonitor::kCriticalKeep), trimmed ) << "the warning trimmed like a critical level";
+
+    // back to normal: leaving the scope restores the previous source, which lifts the cap at once (setSource()), and new
+    // images add up again
+    appPTR->waitForCacheThreads();
+    const U64 before = appPTR->getCachesTotalMemorySize();
+    fill(0xF100);
+    appPTR->waitForCacheThreads();
+    EXPECT_LE(before + 8 * imageSize, appPTR->getCachesTotalMemorySize() ) << "the node cache did not grow again";
 }
