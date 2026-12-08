@@ -1623,7 +1623,10 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 *image = *it;
                 break;
             } else {
-                if ( (*it)->getStorageMode() != eStorageModeRAM || (imgMMlevel >= mipmapLevel) || !convertible ||
+                // A finer image in RAM (the node cache) or on disk (the cache of the DiskCache node) is downscaled.
+                // (OpenGL renders are not cached: they are read back into RAM images that are not cached.)
+                const StorageModeEnum imgStorage = (*it)->getStorageMode();
+                if ( ( (imgStorage != eStorageModeRAM) && (imgStorage != eStorageModeDisk) ) || (imgMMlevel >= mipmapLevel) || !convertible ||
                      ( getSizeOfForBitDepth(imgDepth) < getSizeOfForBitDepth(bitdepth) ) ) {
                     ///Either smaller resolution or not enough components or bit-depth is not as deep, don't use the image
                     continue;
@@ -1673,7 +1676,9 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                                                                                oldParams->getBitDepth(),
                                                                                oldParams->getPremultiplication(),
                                                                                oldParams->getFieldingOrder(),
-                                                                               eStorageModeRAM);
+                                                                               // in the same cache as the finer image, where the
+                                                                               // next lookup of this node finds it
+                                                                               imageToConvert->getStorageMode() );
 
 
 

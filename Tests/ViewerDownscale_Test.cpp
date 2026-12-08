@@ -664,3 +664,55 @@ TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
         EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
     }
 }
+
+// A DiskCache node rendered at a render scale below 1 uses its image cached on disk at a finer scale if it's already
+// cached: EffectInstance::getImageFromCacheAndConvertIfNeeded() downscales it into the DiskCache node's cache (on
+// disk), where the next lookup finds it. The lookup is called directly: in background mode the DiskCache node is an
+// identity (EffectInstance::isIdentity_public()), so a render of it never reaches its cache.
+TEST(ViewerDownscale, DiskCacheImageAtFinerScaleIsDownscaledOnDisk)
+{
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    NatronTest::NodeScope nodes;
+    NodePtr diskCache = nodes.create(PLUGINID_NATRON_DISKCACHE);
+    ASSERT_TRUE( bool(diskCache) );
+    EffectInstancePtr effect = diskCache->getEffectInstance();
+    const ImageKey key( diskCache.get(), 0x2595259525952595ULL, false, 1., ViewIdx(0), 1., false, false );
+    const RectD rod(0., 0., 201., 101.);
+    const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
+    {
+        ImagePtr fine;
+        appPTR->getImageOrCreate_diskCache(key, Image::makeParams(rod, 1., 0, false, rgba, eImageBitDepthFloat,
+                                                                  eImagePremultiplicationOpaque, eImageFieldingOrderNone,
+                                                                  eStorageModeDisk), &fine);
+        ASSERT_TRUE( bool(fine) );
+        fine->allocateMemory();
+        fine->fill(fine->getBounds(), 0.5, 0.5, 0.5, 1.);
+        fine->markForRendered( fine->getBounds() );
+    }
+
+    for (unsigned int level = 1; level <= 2; ++level) {
+        const RectI bounds = rod.toPixelEnclosing(level, 1.);
+        ImagePtr image;
+        effect->getImageFromCacheAndConvertIfNeeded(true, eStorageModeDisk, key, level, &bounds, &rod, eImageBitDepthFloat,
+                                                    rgba, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+        ASSERT_TRUE( bool(image) ) << "level " << level;
+        EXPECT_EQ( level, image->getMipmapLevel() );
+        EXPECT_EQ( eStorageModeDisk, image->getStorageMode() ) << "level " << level;
+        EXPECT_TRUE( image->isComplete() ) << "level " << level;
+        Image::ReadAccess acc( image.get() );
+        const float* p = reinterpret_cast<const float*>( acc.pixelAt(bounds.x2 - 1, bounds.y2 - 1) ); // the edge
+        EXPECT_EQ(0.5f, p[0]) << "level " << level;
+        EXPECT_EQ(1.f, p[3]) << "level " << level;
+
+        // the next lookup finds it in the disk cache
+        std::list<ImagePtr> images;
+        ASSERT_TRUE( appPTR->getImage_diskCache(key, &images) );
+        bool found = false;
+        for (const ImagePtr& cached : images) {
+            found = found || ( (cached->getMipmapLevel() == level) && (cached->getStorageMode() == eStorageModeDisk) );
+        }
+        EXPECT_TRUE(found) << "level " << level;
+    }
+    appPTR->clearDiskCache();
+}
