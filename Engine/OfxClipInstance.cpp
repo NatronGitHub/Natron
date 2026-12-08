@@ -166,6 +166,9 @@ OfxClipInstance::getIsMask() const
     return _imp->mask;
 }
 
+// "kOfxBitDepthNone (implying a clip is unconnected, not valid for an image)" (kOfxImageClipPropUnmappedPixelDepth,
+// ofxImageEffect.h) for an input clip, also an optional one, as for the components (#2473); it was the deepest depth
+// that the plug-in supports
 const std::string &
 OfxClipInstance::getUnmappedBitDepth() const
 {
@@ -174,6 +177,10 @@ OfxClipInstance::getUnmappedBitDepth() const
     static const std::string halfStr(kOfxBitDepthHalf);
     static const std::string floatStr(kOfxBitDepthFloat);
     static const std::string noneStr(kOfxBitDepthNone);
+
+    if ( !_isOutput && !getConnected() ) {
+        return noneStr;
+    }
     EffectInstancePtr inputNode = getAssociatedNode();
 
     if (inputNode) {
@@ -217,6 +224,20 @@ OfxClipInstance::getUnmappedBitDepth() const
 
     return noneStr;
 } // OfxClipInstance::getUnmappedBitDepth
+
+// "kOfxBitDepthNone (implying a clip is unconnected, not valid for an image)" (kOfxImageEffectPropPixelDepth,
+// ofxImageEffect.h), whatever the clip preferences gave the input (#2473)
+const std::string &
+OfxClipInstance::getPixelDepth() const
+{
+    if ( !_isOutput && !getConnected() ) {
+        static const std::string none(kOfxBitDepthNone);
+
+        return none;
+    }
+
+    return OFX::Host::ImageEffect::ClipInstance::getPixelDepth();
+}
 
 // "kOfxImageComponentNone (implying a clip is unconnected)" (kOfxImageClipPropUnmappedComponents, ofxImageEffect.h)
 // for an input clip, also an optional one (#2302); it was given the components of another input

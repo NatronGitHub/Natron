@@ -90,6 +90,9 @@ public:
     ///    - kOfxBitDepthFloat
     const std::string &getUnmappedBitDepth() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    /// The depth that the clip preferences gave the clip, kOfxBitDepthNone for an unconnected input clip
+    virtual const std::string &getPixelDepth() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
     /// Get the Raw Unmapped Components from the host
     ///
     /// \returns
