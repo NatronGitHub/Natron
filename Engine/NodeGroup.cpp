@@ -1477,9 +1477,11 @@ double
 NodeGroup::getCurrentTime() const
 {
     NodePtr node = getOutputNodeInput(false);
+    // null if the node was destroyed during a render (Node::destroyNode() on the main thread)
+    EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
 
-    if (node) {
-        return node->getEffectInstance()->getCurrentTime();
+    if (effect) {
+        return effect->getCurrentTime();
     }
 
     return EffectInstance::getCurrentTime();
@@ -1489,9 +1491,11 @@ ViewIdx
 NodeGroup::getCurrentView() const
 {
     NodePtr node = getOutputNodeInput(false);
+    // null if the node was destroyed during a render (Node::destroyNode() on the main thread)
+    EffectInstancePtr effect = node ? node->getEffectInstance() : EffectInstancePtr();
 
-    if (node) {
-        return node->getEffectInstance()->getCurrentView();
+    if (effect) {
+        return effect->getCurrentView();
     }
 
     return EffectInstance::getCurrentView();

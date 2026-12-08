@@ -337,6 +337,9 @@ public:
 
     //to the inputs in a thread-safe manner.
     EffectInstancePtr effect;  //< the effect hosted by this node
+    // protects effect: render threads copy it (Node::getEffectInstance()) while the main thread may reset it
+    // (Node::destroyNode())
+    mutable QMutex effectMutex;
 
     ///The accepted components in input and in output of the plug-in
     ///These two are also protected by inputsMutex

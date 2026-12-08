@@ -437,9 +437,10 @@ Node::getOpenGLRenderUnavailableMessage() const
 SequentialPreferenceEnum
 Node::getCurrentSequentialRenderSupport() const
 {
+    EffectInstancePtr effect = getEffectInstance();
     // Not cached in refreshDynamicProperties(): an OFX plug-in may set kOfxImageEffectInstancePropSequentialRender on
     // its instance in any action, and OfxEffectInstance::getSequentialPreference() reads it.
-    return _imp->effect ? _imp->effect->getSequentialPreference() : eSequentialPreferenceNotSequential;
+    return effect ? effect->getSequentialPreference() : eSequentialPreferenceNotSequential;
 }
 
 void
@@ -523,7 +524,10 @@ Node::prepareForNextPaintStrokeRender()
         QMutexLocker k(&_imp->lastStrokeMovementMutex);
         _imp->strokeBitmapCleared = false;
     }
-    _imp->effect->clearActionsCache();
+    EffectInstancePtr effect = getEffectInstance();
+    if (effect) {
+        effect->clearActionsCache();
+    }
 }
 
 void
@@ -534,7 +538,10 @@ Node::setLastPaintStrokeDataNoRotopaint()
         _imp->strokeBitmapCleared = false;
         _imp->duringPaintStrokeCreation = true;
     }
-    _imp->effect->setDuringPaintStrokeCreationThreadLocal(true);
+    EffectInstancePtr effect = getEffectInstance();
+    if (effect) {
+        effect->setDuringPaintStrokeCreationThreadLocal(true);
+    }
 }
 
 void
@@ -556,7 +563,8 @@ void
 Node::getPaintStrokeRoD(double time,
                         RectD* bbox) const
 {
-    bool duringPaintStroke = _imp->effect->isDuringPaintStrokeCreationThreadLocal();
+    EffectInstancePtr effect = getEffectInstance();
+    bool duringPaintStroke = effect && effect->isDuringPaintStrokeCreationThreadLocal();
     QMutexLocker k(&_imp->lastStrokeMovementMutex);
 
     if (duringPaintStroke) {
@@ -1090,7 +1098,8 @@ Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey(U64 nodeHashKey)
     }
     appPTR->removeAllImagesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
     appPTR->removeAllImagesFromDiskCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
-    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( effect.get() );
     if (isViewer) {
         //Also remove from viewer cache
         appPTR->removeAllTexturesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
@@ -3030,8 +3039,15 @@ Node::setEffect(const EffectInstancePtr& effect)
 {
     ////Only called by the main-thread
     assert( QThread::currentThread() == qApp->thread() );
-    _imp->effect = effect;
-    _imp->effect->initializeData();
+    EffectInstancePtr previous = effect;
+    {
+        QMutexLocker k(&_imp->effectMutex);
+        previous.swap(_imp->effect);
+    }
+    // the previous effect (none from the only caller, OfxHost) is released here, outside the lock: its destructor may
+    // call getEffectInstance()
+    previous.reset();
+    effect->initializeData();
 
 
 #ifdef NATRON_ENABLE_IO_META_NODES
@@ -3055,7 +3071,9 @@ Node::setEffect(const EffectInstancePtr& effect)
 EffectInstancePtr
 Node::getEffectInstance() const
 {
-    ///Thread safe as it never changes
+    // a render thread may read it while the main thread destroys the node (Node::destroyNode())
+    QMutexLocker k(&_imp->effectMutex);
+
     return _imp->effect;
 }
 
@@ -3150,7 +3168,12 @@ Node::getMinorVersion() const
 void
 Node::clearLastRenderedImage()
 {
-    _imp->effect->clearLastRenderedImage();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return;
+    }
+
+    effect->clearLastRenderedImage();
 }
 
 /*After this call this node still knows the link to the old inputs/outputs
@@ -3602,13 +3625,13 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
 KnobIPtr
 Node::getKnobByName(const std::string & name) const
 {
-    ///MT-safe, never changes
     assert(_imp->knobsInitialized);
-    if (!_imp->effect) {
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
         return KnobIPtr();
     }
 
-    return _imp->effect->getKnobByName(name);
+    return effect->getKnobByName(name);
 }
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
@@ -3924,21 +3947,34 @@ Node::makePreviewImage(SequenceTime time,
 bool
 Node::isInputNode() const
 {
-    ///MT-safe, never changes
-    return _imp->effect->isGenerator() && ! _imp->effect->isFilter();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isGenerator() && !effect->isFilter();
 }
 
 bool
 Node::isOutputNode() const
-{   ///MT-safe, never changes
-    return _imp->effect->isOutput();
+{
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isOutput();
 }
 
 bool
 Node::isOpenFXNode() const
 {
-    ///MT-safe, never changes
-    return _imp->effect->isOpenFX();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isOpenFX();
 }
 
 bool
@@ -3956,19 +3992,22 @@ Node::isRotoNode() const
 bool
 Node::isRotoPaintingNode() const
 {
-    return _imp->effect ? _imp->effect->isRotoPaintNode() : false;
+    EffectInstancePtr effect = getEffectInstance();
+    return effect ? effect->isRotoPaintNode() : false;
 }
 
 ViewerInstance*
 Node::isEffectViewer() const
 {
-    return dynamic_cast<ViewerInstance*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    return dynamic_cast<ViewerInstance*>( effect.get() );
 }
 
 NodeGroup*
 Node::isEffectGroup() const
 {
-    return dynamic_cast<NodeGroup*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    return dynamic_cast<NodeGroup*>( effect.get() );
 }
 
 RotoContextPtr
@@ -4001,8 +4040,14 @@ Node::getRotoAge() const
 const KnobsVec &
 Node::getKnobs() const
 {
-    ///MT-safe from EffectInstance::getKnobs()
-    return _imp->effect->getKnobs();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        static const KnobsVec noKnobs;
+
+        return noKnobs;
+    }
+
+    return effect->getKnobs();
 }
 
 void
@@ -4189,10 +4234,12 @@ Node::getPyPlugMajorVersion() const
 bool
 Node::makePreviewByDefault() const
 {
-    ///MT-safe, never changes
-    assert(_imp->effect);
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
 
-    return _imp->effect->makePreviewByDefault();
+    return effect->makePreviewByDefault();
 }
 
 void
@@ -4225,22 +4272,25 @@ Node::isPreviewEnabled() const
 bool
 Node::aborted() const
 {
-    ///MT-safe from EffectInstance
-    assert(_imp->effect);
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return true;
+    }
 
-    return _imp->effect->aborted();
+    return effect->aborted();
 }
 
 bool
 Node::message(MessageTypeEnum type,
               const std::string & content) const
 {
+    EffectInstancePtr effect = getEffectInstance();
     if (type == eMessageTypeQuestion) {
         return question(content) == eStandardButtonYes;
     }
 
     ///If the node was aborted, don't transmit any message because we could cause a deadlock
-    if ( _imp->effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently)) {
+    if ( !effect || effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently)) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return false;
     }
@@ -4298,11 +4348,12 @@ Node::message(MessageTypeEnum type,
 StandardButtonEnum
 Node::question(const std::string & content) const
 {
+    EffectInstancePtr effect = getEffectInstance();
     // Only the user may answer: whenever nobody is asked, return eStandardButtonNoButton, never a reply
     // (OFX: "It is an error to post a question message if the plugin is not in an interactive session").
 
     ///If the node was aborted, don't transmit any message because we could cause a deadlock
-    if ( _imp->effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently) ) {
+    if ( !effect || effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently) ) {
         std::cerr << getScriptName_mt_safe() << " question (not asked): " << content << std::endl;
 
         return eStandardButtonNoButton;
@@ -4909,7 +4960,9 @@ Node::findClosestSupportedComponents(int inputNb,
         }
     }
 
-    return findClosestInList( comp, comps, _imp->effect->isMultiPlanar() );
+    EffectInstancePtr effect = getEffectInstance();
+
+    return findClosestInList( comp, comps, effect ? effect->isMultiPlanar() : false );
 }
 
 int
@@ -5985,7 +6038,11 @@ Node::isNodeDisabled() const
 
     int lifeTimeFirst, lifeTimeEnd;
     bool lifeTimeEnabled = isLifetimeActivated(&lifeTimeFirst, &lifeTimeEnd);
-    double curFrame = _imp->effect->getCurrentTime();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return thisDisabled;
+    }
+    double curFrame = effect->getCurrentTime();
     bool enabled = ( !lifeTimeEnabled || (curFrame >= lifeTimeFirst && curFrame <= lifeTimeEnd) ) && !thisDisabled;
 
     return !enabled;
@@ -6107,7 +6164,12 @@ Node::getNodeExtraLabel() const
 bool
 Node::isTrackerNodePlugin() const
 {
-    return _imp->effect->isTrackerNodePlugin();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isTrackerNodePlugin();
 }
 
 bool
@@ -6461,6 +6523,11 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
      * - The node does not support tiles
      */
 
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
     std::list<const Node*> outputs;
     addIdentityNodesDownstream(this, time, view, &outputs);
     std::size_t sz = outputs.size();
@@ -6500,17 +6567,17 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
                 //that output node, hence requesting this node a lot. Cache it.
                 return true;
             }
-            if ( _imp->effect->doesTemporalClipAccess() ) {
+            if ( effect->doesTemporalClipAccess() ) {
                 //Very heavy to compute since many frames are fetched upstream. Cache it.
                 return true;
             }
-            if ( !_imp->effect->supportsTiles() ) {
+            if ( !effect->supportsTiles() ) {
                 //No tiles, image is going to be produced fully, cache it to prevent multiple access
 
                 //with different RoIs
                 return true;
             }
-            if (_imp->effect->getRecursionLevel() > 0) {
+            if (effect->getRecursionLevel() > 0) {
                 //We are in a call from getImage() and the image needs to be computed, so likely in an
 
                 //analysis pass. Cache it because the image is likely to get asked for severla times.

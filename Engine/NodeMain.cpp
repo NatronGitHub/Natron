@@ -909,7 +909,15 @@ Node::doDestroyNodeInternalEnd(bool autoReconnect)
     if (_imp->effect) {
         _imp->effect->clearPluginMemoryChunks();
     }
-    _imp->effect.reset();
+    {
+        // a render thread may copy it meanwhile (getEffectInstance()); the effect itself is released outside the
+        // lock, by the last of its owners
+        EffectInstancePtr effect;
+        {
+            QMutexLocker k(&_imp->effectMutex);
+            effect.swap(_imp->effect);
+        }
+    }
 
     ///If inside the group, remove it from the group
     ///the use_count() after the call to removeNode should be 2 and should be the shared_ptr held by the caller and the
