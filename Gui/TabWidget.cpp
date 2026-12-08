@@ -916,6 +916,11 @@ TabWidget::splitInternal(bool autoSave,
 
     assert(parentIsSplitter || parentIsFloating);
 
+    // The two panes share the size of this one, and the new splitter is resized to it before it is shown:
+    // QWidget::setVisible() gives a widget that was never resized, in a parent without a layout (a QSplitter),
+    // its size hint, 10000x10000 with the Curve Editor in it (#2591).
+    const QSize paneSize = size();
+
     /*We need to know the position in the container layout of the old tab widget*/
     int oldIndexInParentSplitter = -1;
     QList<int> oldSizeInParentSplitter;
@@ -944,7 +949,7 @@ TabWidget::splitInternal(bool autoSave,
     /*Resize the whole thing so each split gets the same size*/
     QSize splitterSize;
     if (parentIsSplitter) {
-        splitterSize = newSplitter->sizeHint();
+        splitterSize = paneSize;
     } else {
         splitterSize = parentIsFloating->size();
     }
@@ -959,6 +964,7 @@ TabWidget::splitInternal(bool autoSave,
     } else {
         assert(false);
     }
+    newSplitter->resize(splitterSize);
     newSplitter->setSizes_mt_safe(sizes);
 
     if (parentIsSplitter) {

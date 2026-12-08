@@ -382,6 +382,9 @@ TimeLineGui::paintGL()
 
 
     glCheckError();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
 
     {
         double screenPixelRatio = _imp->viewerTab->getViewer()->getScreenPixelRatio();
