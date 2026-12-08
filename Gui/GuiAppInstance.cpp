@@ -325,8 +325,10 @@ GuiAppInstance::loadInternal(const CLArgs& cl,
     SettingsPtr nSettings = appPTR->getCurrentSettings();
     QObject::connect( getProject().get(), SIGNAL(formatChanged(Format)), this, SLOT(projectFormatChanged(Format)) );
 
-    // no update check in test mode (--test): no network access, no question
-    if ( !appPTR->isTestMode() ) {
+    // no update check in test mode (--test): no network access, no question. Nor in a homemade build ("Devel"), whose
+    // updates come from the sources it was built from
+    const bool develBuild = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_DEVEL);
+    if ( !appPTR->isTestMode() && !develBuild ) {
         QSettings settings( QString::fromUtf8(NATRON_ORGANIZATION_NAME), QString::fromUtf8(NATRON_APPLICATION_NAME) );
         if ( !settings.contains( QString::fromUtf8("checkForUpdates") ) ) {
             const std::string title = tr("Updates").toStdString();
