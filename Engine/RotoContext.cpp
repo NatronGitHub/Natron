@@ -3240,7 +3240,7 @@ RotoStrokeItem::renderSingleStroke(const RectD& pointsBbox,
                                     fielding,
                                     false) );
             source->fillZero(pixelPointsBbox);
-            (*image)->downscaleMipmap( pointsBbox, oldBounds, (*image)->getMipmapLevel(), source->getMipmapLevel(), false, source.get() );
+            (*image)->downscaleMipmap( otherRoD, oldBounds, (*image)->getMipmapLevel(), source->getMipmapLevel(), false, source.get() );
             *image = source;
         } else {
             RectD otherRoD = (*image)->getRoD();

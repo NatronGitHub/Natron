@@ -33,7 +33,7 @@
 // - net.natron.test.SyncPrivateData: keeps the number of changes of its "value" parameter in private
 //   data, and only writes it to its "changeCount" parameter in kOfxActionSyncPrivateData.
 // - net.natron.test.Params: parameters of every type, to test the parameter suite and the parameter
-//   actions:
+//   actions (its render fills its output with 0):
 //   - pairs of parameters "<type>From" and "<type>To" of each type, for paramCopy;
 //   - the custom parameters have an interpolation callback (kOfxParamPropCustomInterpCallbackV1), which
 //     checks that its first argument is the parameter set of an instance;
@@ -89,6 +89,8 @@
 //   "<id>.textureErrMemory", "<id>.textureFailed").
 //   The CPU renders of these plug-ins fill the output with 1.
 // - net.natron.test.Generator: its "wide" parameter sets its region of definition to (0, 0, kWideWidth, 1).
+//   Its "opaque" parameter (a clip preferences slave parameter) makes its output opaque: alpha 1, and
+//   kOfxImageOpaque in getClipPreferences.
 // - net.natron.test.Question: the "ask", "askFromThread" and "askHost" push buttons post a kOfxMessageQuestion
 //   from kOfxActionInstanceChanged, on the calling thread, on a thread of the plug-in, or on the host (a NULL
 //   handle), and count the replies.
@@ -942,6 +944,11 @@ paramsPluginMain(const char* action,
         return kOfxStatOK;
     } else if (std::strcmp(action, kOfxActionInstanceChanged) == 0) {
         return paramsInstanceChanged(effect, inArgs);
+    } else if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        // the Viewer downscale tests downscale its output: write it
+        incrementCounter("Params.render");
+
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return commonAction(action, effect, "Params");
@@ -1008,13 +1015,23 @@ contains(const OfxRectI& outer,
     return outer.x1 <= inner.x1 && outer.y1 <= inner.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
 }
 
-// Fill the render window of the output image with value, in a CPU render.
+// Fill the render window of the output image with value (red, green and blue) and alpha, in a CPU render.
+OfxStatus
+fillOutput(OfxImageEffectHandle effect,
+           OfxPropertySetHandle inArgs,
+           float value,
+           float alpha)
+{
+    return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, value, alpha);
+}
+
+// The same, with alpha = value
 OfxStatus
 fillOutput(OfxImageEffectHandle effect,
            OfxPropertySetHandle inArgs,
            float value)
 {
-    return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, value);
+    return fillOutput(effect, inArgs, value, value);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1040,6 +1057,7 @@ generatorPluginMain(const char* action,
         // and getClipPreferences is called again when "par" or "fps" changes
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 0, "par");
         gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 1, "fps");
+        gPropSuite->propSetString(props, kOfxImageEffectPropClipPreferencesSlaveParam, 2, "opaque");
 
         return kOfxStatOK;
     }
@@ -1063,6 +1081,9 @@ generatorPluginMain(const char* action,
             return kOfxStatFailed;
         }
         if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "wide", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "opaque", &props) != kOfxStatOK) {
             return kOfxStatFailed;
         }
 
@@ -1110,6 +1131,14 @@ generatorPluginMain(const char* action,
             gParamSuite->paramGetValue(param, &par);
         }
         gPropSuite->propSetDouble(outArgs, "OfxImageClipPropPAR_" kOfxImageEffectOutputClipName, 0, par);
+        int opaque = 0;
+        param = getParam(effect, "opaque");
+        if (param) {
+            gParamSuite->paramGetValue(param, &opaque);
+        }
+        if (opaque) {
+            gPropSuite->propSetString(outArgs, kOfxImageEffectPropPreMultiplication, 0, kOfxImageOpaque);
+        }
         double fps = 0.;
         param = getParam(effect, "fps");
         if (param) {
@@ -1123,8 +1152,13 @@ generatorPluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         incrementCounter("Generator.render");
+        int opaque = 0;
+        OfxParamHandle param = getParam(effect, "opaque");
+        if (param) {
+            gParamSuite->paramGetValue(param, &opaque);
+        }
 
-        return fillOutput(effect, inArgs, 0.5f);
+        return fillOutput(effect, inArgs, 0.5f, opaque ? 1.f : 0.5f);
     }
 
     return commonAction(action, effect, "Generator");
@@ -1774,6 +1808,17 @@ natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
                      OfxPropertySetHandle inArgs,
                      float value)
 {
+    return natronTestFillOutput(propSuite, effectSuite, effect, inArgs, value, value);
+}
+
+OfxStatus
+natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
+                     const OfxImageEffectSuiteV1* effectSuite,
+                     OfxImageEffectHandle effect,
+                     OfxPropertySetHandle inArgs,
+                     float value,
+                     float alpha)
+{
     OfxTime time = 0.;
     OfxRectI renderWindow;
     OfxImageClipHandle output = 0;
@@ -1801,7 +1846,8 @@ natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
         for (int y = y1; y < y2; ++y) {
             float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
             for (int x = x1; x < x2; ++x, pix += 4) {
-                pix[0] = pix[1] = pix[2] = pix[3] = value;
+                pix[0] = pix[1] = pix[2] = value;
+                pix[3] = alpha;
             }
         }
     }

@@ -760,10 +760,22 @@ public:
     void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true );
 
     /**
-     * @brief Downscales a portion of this image into output.
-     * This function will adjust roi to the largest enclosed rectangle for the
-     * given mipmap level,
-     * and then computes the mipmap of the given level of that rectangle.
+     * @brief Downscales a portion of this image into output, by halving it level by level (a box filter).
+     * Only the largest enclosed rectangle of roi at the given mipmap level is computed, and marked rendered if
+     * copyBitMap is true, except on the sides where roi reaches the RoD (rod, in canonical coordinates): there the
+     * pixels that straddle the edge of the RoD are computed too, as the average of their source pixels inside the
+     * RoD. The image is not defined outside its RoD, so these pixels are neither darkened by black nor made
+     * transparent (an opaque image stays opaque, and a RoD that is the project format behaves as if the image
+     * extended beyond it). Where roi stops inside the RoD, the pixels across that side are not marked rendered (they
+     * would need source pixels that this image does not have): they are not computed, or, across the short side of a
+     * single row, column or pixel, computed from the source pixels that this image has.
+     * This is not exactly the image rendered at the coarser level, even inside the RoD. Two differences are known at
+     * its edges:
+     * - each level averages the pixels of the level before, so from an odd size, at two or more levels below, the
+     *   source pixels of a pixel along the edge do not have equal weights (e.g. 3 source pixels weighted 1/4, 1/4
+     *   and 1/2 instead of 1/3 each);
+     * - a premultiplied shape whose hard edge is exactly on the RoD edge gets the full coverage of its pixels inside
+     *   the RoD, where a render at the coarser level may give a partial coverage.
      **/
     void downscaleMipmap(const RectD& rod,
                          const RectI & roi,
@@ -1000,33 +1012,38 @@ private:
 
     /**
      * @brief Given the output buffer,the region of interest and the mip map level, this
-     * function computes the mip map of this image in the given roi.
+     * function computes the mip map of this image in the given roi, level levels below fromLevel, the mipmap level
+     * of the pixels of this image (which decides which of them are inside the RoD, dstRoD).
      * If roi is NOT a power of 2, then it will be rounded to the closest power of 2.
      **/
-    void buildMipmapLevel(const RectD& dstRoD, const RectI & roiCanonical, unsigned int level, bool copyBitMap,
-                          Image* output) const;
+    void buildMipmapLevel(const RectD& dstRoD, const RectI & roiCanonical, unsigned int fromLevel, unsigned int level,
+                          bool copyBitMap, Image* output) const;
 
 
     /**
-     * @brief Halve the given roi of this image into output.
-     * If the RoI bounds are odd, the largest enclosing RoI with even bounds will be considered.
+     * @brief Halve the given roi of this image into output: each pixel of output is the average of the pixels of
+     * roi that it covers, inside rodPixels (the RoD at the mipmap level of this image).
+     * Only the largest enclosed rectangle of the halved roi is computed, except that on a side where roi reaches
+     * the RoD, the pixels that straddle its edge are computed too (see downscaleMipmap()). With an empty rodPixels,
+     * only the largest enclosed rectangle is computed.
      **/
-    void halveRoI(const RectI & roi, bool copyBitMap,
+    void halveRoI(const RectI & roi, const RectI & rodPixels, bool copyBitMap,
                   Image* output) const;
 
 
     template <typename PIX, int maxValue>
     void halveRoIForDepth(const RectI & roi,
+                          const RectI & rodPixels,
                           bool copyBitMap,
                           Image* output) const;
 
     /**
      * @brief Same as halveRoI but for 1D only (either width == 1 or height == 1)
      **/
-    void halve1DImage(const RectI & roi, Image* output) const;
+    void halve1DImage(const RectI & roi, const RectI & rodPixels, bool copyBitMap, Image* output) const;
 
     template <typename PIX, int maxValue>
-    void halve1DImageForDepth(const RectI & roi, Image* output) const;
+    void halve1DImageForDepth(const RectI & roi, const RectI & rodPixels, bool copyBitMap, Image* output) const;
 
     template <typename PIX, int maxValue>
     void upscaleMipmapForDepth(const RectI & roi, unsigned int fromLevel, unsigned int toLevel, Image* output) const;
