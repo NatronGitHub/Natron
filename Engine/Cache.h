@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <utility>
 #include <algorithm> // min, max
+#include <limits>
 #include <string>
 #include <stdexcept>
 
@@ -433,13 +434,14 @@ private:
 
     std::size_t _maximumInMemorySize;     // the maximum size of the in-memory portion of the cache.(in % of the maximum cache size)
     std::size_t _maximumCacheSize;     // maximum size allowed for the cache
+    std::size_t _memoryPressureCap;     // the maximum in-memory size while the system is short of memory, set by trimInMemoryPortion() (none: SIZE_MAX)
 
     /*mutable because we need to change modify it in the sealEntryInternal function which
          is called by an external object that have a const ref to the cache.
      */
     mutable std::size_t _memoryCacheSize;     // current size of the cache in bytes
     mutable std::size_t _diskCacheSize;
-    mutable QMutex _sizeLock; // protects _memoryCacheSize & _diskCacheSize & _maximumInMemorySize & _maximumCacheSize
+    mutable QMutex _sizeLock; // protects _memoryCacheSize & _diskCacheSize & _maximumInMemorySize & _maximumCacheSize & _memoryPressureCap
     mutable QMutex _lock; //protects _memoryCache & _diskCache
     mutable QMutex _getLock;  //prevents get() and getOrCreate() to be called simultaneously
 
@@ -492,6 +494,7 @@ public:
         : CacheAPI()
         , _maximumInMemorySize(maximumCacheSize * maximumInMemoryPercentage)
         , _maximumCacheSize(maximumCacheSize)
+        , _memoryPressureCap( std::numeric_limits<std::size_t>::max() )
         , _memoryCacheSize(0)
         , _diskCacheSize(0)
         , _sizeLock()
@@ -910,7 +913,7 @@ private:
         {
             QMutexLocker k(&_sizeLock);
             memoryCacheSize = _memoryCacheSize;
-            maximumInMemorySize = std::max( (std::size_t)1, _maximumInMemorySize );
+            maximumInMemorySize = getEffectiveMaximumInMemorySize();
         }
         {
             QMutexLocker locker(&_lock);
@@ -918,6 +921,7 @@ private:
             double occupationPercentage = (double)memoryCacheSize / maximumInMemorySize;
             ///While the current cache size can't fit the new entry, erase the last recently used entries.
             ///Also if the total free RAM is under the limit of the system free RAM to keep free, erase LRU entries.
+            ///(The memory pressure cap, set by trimInMemoryPortion(), lowers the maximum while the system is short of memory.)
             while (occupationPercentage > NATRON_CACHE_LIMIT_PERCENT) {
                 std::list<EntryTypePtr> deleted;
                 if ( !tryEvictInMemoryEntry(deleted) ) {
@@ -1257,7 +1261,7 @@ public:
             {
                 QMutexLocker k(&_sizeLock);
                 memoryCacheSize = _memoryCacheSize;
-                maximumInMemorySize = std::max( (std::size_t)1, _maximumInMemorySize );
+                maximumInMemorySize = getEffectiveMaximumInMemorySize();
             }
             double occupationPercentage = (double)memoryCacheSize / maximumInMemorySize;
             while (occupationPercentage >= NATRON_CACHE_LIMIT_PERCENT) {
@@ -1554,6 +1558,54 @@ public:
         QMutexLocker k(&_sizeLock);
 
         return _maximumInMemorySize;
+    }
+
+    /**
+     * @brief Trims the in-memory portion to keepFraction of its size, the least recently used entries first, and caps it
+     * there until allowGrowth() (the system is short of memory: see MemoryPressureMonitor). Entries in use are never
+     * evicted (the cap is then what is left, above the target). An evicted entry with a backing file goes to the disk
+     * portion, as in clearExceedingEntries(). A trim of an empty in-memory portion sets no cap: a cap at 0 would stop it
+     * caching.
+     **/
+    void trimInMemoryPortion(double keepFraction)
+    {
+        ///Make sure the shared_ptrs live in this list and are destroyed not while under the lock
+        std::list<EntryTypePtr> entriesToBeDeleted;
+        {
+            QMutexLocker locker(&_lock);
+            U64 memoryCacheSize;
+            {
+                QMutexLocker k(&_sizeLock);
+                memoryCacheSize = _memoryCacheSize;
+            }
+            const bool empty = (memoryCacheSize == 0);
+            const U64 target = (U64)(memoryCacheSize * keepFraction);
+            while (memoryCacheSize > target) {
+                std::list<EntryTypePtr> deleted;
+                if ( !tryEvictInMemoryEntry(deleted) ) {
+                    break;
+                }
+                for (typename std::list<EntryTypePtr>::iterator it = deleted.begin(); it != deleted.end(); ++it) {
+                    if ( !(*it)->isStoredOnDisk() ) {
+                        memoryCacheSize = (*it)->size() > memoryCacheSize ? 0 : memoryCacheSize - (*it)->size();
+                    }
+                    entriesToBeDeleted.push_back(*it);
+                }
+            }
+            if (!empty) {
+                // what is left if entries in use stopped the trim above the target
+                QMutexLocker k(&_sizeLock);
+                _memoryPressureCap = std::min( _memoryPressureCap, (std::size_t)std::max(target, memoryCacheSize) );
+            }
+        }
+    }
+
+    // Removes the cap of trimInMemoryPortion(): the system has memory again
+    void allowGrowth()
+    {
+        QMutexLocker k(&_sizeLock);
+
+        _memoryPressureCap = std::numeric_limits<std::size_t>::max();
     }
 
     std::size_t getMemoryCacheSize() const
@@ -1982,6 +2034,12 @@ private:
                 getValueFromIterator(existingEntry).push_back(entry);
             }
         }
+    }
+
+    // the maximum size of the in-memory portion, lowered by the memory pressure cap; _sizeLock must be taken
+    std::size_t getEffectiveMaximumInMemorySize() const
+    {
+        return std::max( (std::size_t)1, std::min(_maximumInMemorySize, _memoryPressureCap) );
     }
 
     bool tryEvictInMemoryEntry(std::list<EntryTypePtr> & entriesToBeDeleted) const
