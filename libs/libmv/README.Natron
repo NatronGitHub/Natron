@@ -71,7 +71,7 @@ off for the bundled libraries, and the astyle pre-commit hook skips libs/.
   ERROR macro).
 - 0006-libmv-eigen-3.4-jacobisvd.patch: track_region.cc uses jacobiSvd(unsigned)
   with Eigen < 3.4.90: Blender 18a01ebc6b0 moved to the Eigen 5 form,
-  jacobiSvd<Options>(). The bundled Eigen (libs/Eigen3) is 5.0.1 and compiles
+  jacobiSvd<Options>(). The bundled Eigen (libs/Eigen) is 5.0.1 and compiles
   the upstream line; the patch is for NATRON_SYSTEM_LIBS, where libmv builds
   with the Eigen of the installed Ceres, often 3.4.0. Drop it when
   NATRON_SYSTEM_LIBS requires Eigen >= 3.4.90.
@@ -116,7 +116,7 @@ CMakeLists.txt reads files.txt and builds the static library mv from its .cc
 files (its .h files are listed as headers), with
 ${NATRON_THIRD_PARTY_NO_WARNINGS} (-w, or /w with MSVC), libs/libmv as a
 PUBLIC system include directory, and links Ceres::ceres: the bundled Ceres 2.2
-(libs/ceres, with Eigen 5.0.1 from libs/Eigen3 and Ceres' miniglog as
+(libs/ceres, with Eigen 5.0.1 from libs/Eigen and Ceres' miniglog as
 glog/logging.h, MAX_LOG_LEVEL=0), or an installed Ceres with
 NATRON_SYSTEM_LIBS. No other compile definition is needed: define TRACE_LIB_MV
 to get libmv's LG debug log. The code compiles as C++17 and C++20.

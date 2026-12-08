@@ -5,7 +5,7 @@ Eigen >= 3.4.90, and the run-time options form, jacobiSvd(unsigned), otherwise.
 
 Why Natron needs it: Blender 18a01ebc6b0 switched to
 jacobiSvd<Options>(), which only exists in Eigen 3.4.90 and later (Eigen 5).
-The bundled Eigen (libs/Eigen3) is 5.0.1 and takes the upstream form, but with
+The bundled Eigen (libs/Eigen) is 5.0.1 and takes the upstream form, but with
 NATRON_SYSTEM_LIBS libmv builds with the Eigen of the installed Ceres, and
 system Eigen packages are often 3.4.0. Both forms compute the same
 decomposition.
