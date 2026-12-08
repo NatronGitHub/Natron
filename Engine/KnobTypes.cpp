@@ -30,7 +30,7 @@
 #include <cmath>
 #include <locale>
 #include <sstream>
-#include <algorithm> // min, max
+#include <algorithm> // min, max, any_of
 #include <cassert>
 #include <iostream>
 #include <stdexcept>
@@ -860,20 +860,35 @@ KnobChoice::getDisplayOrder_mt_safe() const
 }
 
 bool
+KnobChoice::isActiveEntryPresentInEntries_locked() const
+{
+    if ( _currentEntry.id.empty() ) {
+        return true;
+    }
+
+    return std::any_of( _entries.begin(), _entries.end(), [this](const ChoiceOption& e) { return e.id == _currentEntry.id; } );
+}
+
+bool
 KnobChoice::isActiveEntryPresentInEntries() const
 {
     QMutexLocker k(&_entriesMutex);
 
-    if ( _currentEntry.id.empty() ) {
-        return true;
-    }
-    for (std::size_t i = 0; i < _entries.size(); ++i) {
-        if (_entries[i].id == _currentEntry.id) {
-            return true;
-        }
-    }
+    return isActiveEntryPresentInEntries_locked();
+}
 
-    return false;
+std::string
+KnobChoice::getPendingOptionID() const
+{
+    // (a StrChoice param stores the enum of its value: "The host stores the string value rather than the index of the
+    // option", OFX 1.5 "String-Valued Choice Parameters")
+    if ( _fixedOptions || (_optionRestoration == eOptionRestorationIndex) ||
+         (_optionRestoration == eOptionRestorationExactIDOrDefault) ) {
+        return std::string();
+    }
+    QMutexLocker k(&_entriesMutex);
+
+    return isActiveEntryPresentInEntries_locked() ? std::string() : _currentEntry.id;
 }
 
 ChoiceOption

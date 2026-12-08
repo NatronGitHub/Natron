@@ -5389,11 +5389,11 @@ KnobHolder::KnobHolder(const KnobHolder& other)
 : QObject()
 , _imp (new KnobHolderPrivate(*other._imp))
 {
-    QObject::connect( this, SIGNAL( doEndChangesOnMainThread() ), this, SLOT( onDoEndChangesOnMainThreadTriggered() ) );
-    QObject::connect( this, SIGNAL( doEvaluateOnMainThread(bool, bool) ), this,
-                     SLOT( onDoEvaluateOnMainThread(bool, bool) ) );
-    QObject::connect( this, SIGNAL( doValueChangeOnMainThread(KnobI*, int, double, ViewSpec, bool) ), this,
-                     SLOT( onDoValueChangeOnMainThread(KnobI*, int, double, ViewSpec, bool) ) );
+    QObject::connect( this, SIGNAL(doEndChangesOnMainThread()), this, SLOT(onDoEndChangesOnMainThreadTriggered()) );
+    QObject::connect( this, SIGNAL(doEvaluateOnMainThread(bool,bool)), this,
+                     SLOT(onDoEvaluateOnMainThread(bool,bool)) );
+    QObject::connect( this, SIGNAL(doValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)), this,
+                     SLOT(onDoValueChangeOnMainThread(KnobI*,int,double,ViewSpec,bool)) );
 }
 
 KnobHolder::~KnobHolder()

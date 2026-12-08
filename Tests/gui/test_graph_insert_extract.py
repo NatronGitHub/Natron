@@ -56,11 +56,7 @@ def dope_sheet_names():
     """The names that the Dope Sheet lists (its nodes and their parameters)."""
     names = []
     for view in find_widgets(lambda w: w.metaObject().className() == "Natron::HierarchyView"):
-        items = [view.topLevelItem(i) for i in range(view.topLevelItemCount())]
-        while items:
-            item = items.pop()
-            names.append(item.text(0))
-            items += [item.child(i) for i in range(item.childCount())]
+        names += [text for text, _ in tree_rows(view)]
     return names
 
 

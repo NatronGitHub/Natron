@@ -557,6 +557,9 @@ add_subdirectory(Gui)
 
 if(NATRON_BUILD_TESTS)
     add_subdirectory(Tests)
+    # tools/normalize: the C++ SIGNAL()/SLOT() normalizer, the reference that its normalize_tool
+    # test checks normalize.py (the CI and pre-commit check) against; not installed
+    add_subdirectory(tools/normalize)
 endif()
 
 add_subdirectory(App)

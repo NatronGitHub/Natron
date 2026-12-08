@@ -112,6 +112,26 @@ jobs:
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+      - name: Check that the SIGNAL()/SLOT() strings are normalized
+        # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
+        # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
+        # still reports when the step before it failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          read -r -a dirs <<< "$(.git-hooks/pre-commit --dirs)"
+          status=0
+          files=$(python3 tools/normalize/normalize.py "${dirs[@]}") || status=$?
+          if [ "$status" = 1 ]; then
+            echo "::error::SIGNAL()/SLOT() strings to normalize in:"
+            echo "$files"
+            echo "Fix them with:"
+            echo "  python3 tools/normalize/normalize.py --modify ${files//$'\n'/ }"
+            exit 1
+          elif [ "$status" != 0 ]; then
+            echo "::error::tools/normalize/normalize.py failed (status $status)"
+            exit 1
+          fi
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
       # package-check and release scripts' own tests (a few seconds)
@@ -191,7 +211,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
@@ -203,7 +223,7 @@ jobs:
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
           echo "NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
@@ -212,11 +232,12 @@ jobs:
         # but not the system ones (glibc 2.39 or 2.34 or later): they also run on Ubuntu 26.04.
         run: |
           mkdir Plugins && cd Plugins
-          wget https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
           unzip openfx-io-build-ubuntu_24-testing.zip
           # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them), built on
-          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle
-          wget https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle. Shadertoy loads only with OpenGL:
+          # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
           unzip openfx-misc-build-rocky9-testing.zip
           cd ..
 
@@ -381,7 +402,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          wget https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
@@ -391,7 +412,7 @@ jobs:
       - name: Download the large test project (weekly)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          wget -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
           echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
           echo "NATRON_TEST_LARGE_PROJECT=$(cygpath -m "$PWD")/Spaceship_Natron_23.ntp" >> "$GITHUB_ENV"
 
@@ -444,10 +465,12 @@ jobs:
           # wrong directory and finds no tests (it then exits 0).
           set -e
           mkdir -p ofx-plugins && cd ofx-plugins
-          wget https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
           unzip -q openfx-io-build-windows_ucrt64-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them)
-          wget https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
+          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them). Shadertoy loads
+          # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
+          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
           unzip -q openfx-misc-build-windows_ucrt64-testing.zip
           cd ..
 
@@ -551,7 +574,7 @@ jobs:
 
       - name: Install MacPorts
         run: |
-          curl -fsSL --retry 5 -o MacPorts.pkg \
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o MacPorts.pkg \
             "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-15-Sequoia.pkg"
           echo "${MACPORTS_PKG_SHA256}  MacPorts.pkg" | shasum -a 256 -c -
           sudo installer -pkg MacPorts.pkg -target /
@@ -634,7 +657,10 @@ jobs:
 
       - name: Download OpenColorIO-Configs
         run: |
-          curl -fsSL --retry 5 https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz | tar xzf -
+          # (to a file: after a failed partial transfer, a retry would append a second copy to a pipe)
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o ocio-configs.tar.gz https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          tar xzf ocio-configs.tar.gz
+          rm ocio-configs.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
 
       - name: Build Natron (CMake, ${{ matrix.config }})

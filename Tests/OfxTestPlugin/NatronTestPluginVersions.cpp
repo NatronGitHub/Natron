@@ -18,7 +18,7 @@
 
 // A reader and a writer, each in two major versions, 90.0 and 91.0 (Tests/ReadWriteVersion_Test.cpp, #1681):
 // a project loads the version of the decoder or encoder of its Read and Write nodes that it was saved with,
-// not the newest one. They read and write nothing.
+// not the newest one. They read and write nothing (their output image is 0).
 // The Read and Write nodes only wrap the bundled readers and writers (ReadNode::isBundledReader(),
 // WriteNode::isBundledWriter()), so they use the IDs of ReadCDR (openfx-arena) and WritePFM (openfx-io),
 // with majors above those of the real plug-ins, and only the "natrontestversion" file extension.
@@ -158,7 +158,8 @@ versionPluginMain(bool isReader,
         return kOfxStatReplyDefault;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        // nothing is read or written, but the host reads the output image (#2571)
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

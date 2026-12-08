@@ -244,6 +244,14 @@ TEST_F(OfxClipRoDView, ClipRoDOfEachView)
         EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(reader, kTime, true, AbortableRenderInfoPtr(), nullptr, view) ) ) << "view " << view;
         expectClipRoDs("render", view);
     }
+    // the test plug-ins write their output: a node whose output contained NaN values (uninitialised memory,
+    // #2571) would have a persistent warning
+    EXPECT_FALSE( reader->hasPersistentMessage() );
+    for (int inputNb = 0; inputNb < join->getNInputs(); ++inputNb) {
+        NodePtr generator = join->getInput(inputNb);
+        ASSERT_TRUE( bool(generator) ) << "input " << inputNb;
+        EXPECT_FALSE( generator->hasPersistentMessage() ) << "input " << inputNb;
+    }
 }
 
 // every view of OneView is the chosen view of its input, with the RoD of that view, also for a view of

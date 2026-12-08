@@ -635,6 +635,27 @@ public:
             setNatronVersionMax(f, 2, 2, 99);
             filters.push_back(f);
         }
+        {
+            // Premult and Unpremult used the host's channel selector of their Source input (Node::createChannelSelector())
+            // until openfx-misc gave them their own plane choice (Natron 2.3): the saved plane goes to that choice
+            KnobNameFilter f;
+            f.replacement = "inputPlane";
+            KnobMatch& m = addKnobFilter(f, "Source_channels", equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.Premult", 2);
+            addPluginMatch(m, "net.sf.openfx.Unpremult", 2);
+            setNatronVersionMax(f, 2, 2, 99);
+            filters.push_back(f);
+        }
+        {
+            // Shuffle's output layer was the host-named "outputChannels" (kNatronOfxParamOutputChannels) until
+            // openfx-misc renamed it (13dbb4cf, first in Natron 2.3.0)
+            KnobNameFilter f;
+            f.replacement = "outputLayer";
+            KnobMatch& m = addKnobFilter(f, kNatronOfxParamOutputChannels, equalsStringCaseSensitive);
+            addPluginMatch(m, "net.sf.openfx.ShufflePlugin");
+            setNatronVersionMax(f, 2, 2, 99);
+            filters.push_back(f);
+        }
     }
 };
 
@@ -781,7 +802,7 @@ public:
         {
             KnobChoiceOptionFilter f = channelsFilterBase;
             addOptionFilter(f, "A.b", equalsStringCaseInsensitive);
-            f.replacement = "A." kNatronColorPlaneID ".b";
+            f.replacement = "A." kNatronColorPlaneID ".B";
             filters.push_back(f);
         }
         {
@@ -979,6 +1000,50 @@ filterKnobChoiceOptionCompat(const std::string& pluginID, int pluginVersionMajor
         }
 
     }
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The Double parameters that a plug-in no longer has, which made no difference at 0 (filterKnobObsoleteCompat())
+const struct
+{
+    const char* pluginID;
+    int pluginVersionMajor;
+    const char* name;
+} obsoleteParams[] = {
+    // secret coefficients of LensDistortion, never used, removed in 2016
+    { "net.sf.openfx.LensDistortion", 2, "k3" },
+    { "net.sf.openfx.LensDistortion", 2, "p1" },
+    { "net.sf.openfx.LensDistortion", 2, "p2" },
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+bool
+filterKnobObsoleteCompat(const std::string& pluginID,
+                         int pluginVersionMajor,
+                         const KnobSerialization& saved)
+{
+    const KnobIPtr knob = saved.getKnob();
+    KnobDouble* isDouble = dynamic_cast<KnobDouble*>( knob.get() );
+
+    if ( !isDouble || saved.hasLinksOrExpressions() ) {
+        return false;
+    }
+    for (const auto& p : obsoleteParams) {
+        if ( (pluginID != p.pluginID) || (pluginVersionMajor != p.pluginVersionMajor) || (knob->getName() != p.name) ) {
+            continue;
+        }
+        for (int i = 0; i < knob->getDimension(); ++i) {
+            if ( knob->isAnimated(i) || (isDouble->getValue(i) != 0.) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     return false;
 }
 

@@ -1008,46 +1008,13 @@ contains(const OfxRectI& outer,
     return outer.x1 <= inner.x1 && outer.y1 <= inner.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
 }
 
-// Fill the render window of the output image (RGBA float, the only format the plug-ins support) with
-// value, in a CPU render.
+// Fill the render window of the output image with value, in a CPU render.
 OfxStatus
 fillOutput(OfxImageEffectHandle effect,
            OfxPropertySetHandle inArgs,
            float value)
 {
-    OfxTime time = 0.;
-    OfxRectI renderWindow;
-    OfxImageClipHandle output = getClip(effect, kOfxImageEffectOutputClipName);
-    OfxPropertySetHandle image = 0;
-
-    if ( !output || (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
-         (gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1) != kOfxStatOK) ||
-         (gEffectSuite->clipGetImage(output, time, 0, &image) != kOfxStatOK) ) {
-        return kOfxStatFailed;
-    }
-    void* data = 0;
-    OfxRectI bounds;
-    int rowBytes = 0;
-    OfxStatus stat = kOfxStatOK;
-    if ( (gPropSuite->propGetPointer(image, kOfxImagePropData, 0, &data) != kOfxStatOK) ||
-         (gPropSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) != kOfxStatOK) ||
-         (gPropSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) || !data ) {
-        stat = kOfxStatFailed;
-    } else {
-        const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
-        const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
-        const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
-        const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
-        for (int y = y1; y < y2; ++y) {
-            float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
-            for (int x = x1; x < x2; ++x, pix += 4) {
-                pix[0] = pix[1] = pix[2] = pix[3] = value;
-            }
-        }
-    }
-    gEffectSuite->clipReleaseImage(image);
-
-    return stat;
+    return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, value);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1798,6 +1765,49 @@ natronTestSetCounter(const std::string& name,
                      int value)
 {
     setCounter(name, value);
+}
+
+OfxStatus
+natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
+                     const OfxImageEffectSuiteV1* effectSuite,
+                     OfxImageEffectHandle effect,
+                     OfxPropertySetHandle inArgs,
+                     float value)
+{
+    OfxTime time = 0.;
+    OfxRectI renderWindow;
+    OfxImageClipHandle output = 0;
+    OfxPropertySetHandle image = 0;
+
+    if ( (effectSuite->clipGetHandle(effect, kOfxImageEffectOutputClipName, &output, 0) != kOfxStatOK) || !output ||
+         (propSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) != kOfxStatOK) ||
+         (propSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1) != kOfxStatOK) ||
+         (effectSuite->clipGetImage(output, time, 0, &image) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    void* data = 0;
+    OfxRectI bounds;
+    int rowBytes = 0;
+    OfxStatus stat = kOfxStatOK;
+    if ( (propSuite->propGetPointer(image, kOfxImagePropData, 0, &data) != kOfxStatOK) ||
+         (propSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) != kOfxStatOK) ||
+         (propSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) || !data ) {
+        stat = kOfxStatFailed;
+    } else {
+        const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
+        const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
+        const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
+        const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
+        for (int y = y1; y < y2; ++y) {
+            float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
+            for (int x = x1; x < x2; ++x, pix += 4) {
+                pix[0] = pix[1] = pix[2] = pix[3] = value;
+            }
+        }
+    }
+    effectSuite->clipReleaseImage(image);
+
+    return stat;
 }
 
 int

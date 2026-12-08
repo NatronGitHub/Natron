@@ -135,6 +135,8 @@ set(Tests_SOURCES
     PythonUndoGroup_Test.cpp
     QHttpServer_Test.cpp
     ProjectFileFormat_Test.cpp
+    ProjectFormatLoad_Test.cpp
+    ProjectObsoleteParams_Test.cpp
     ProjectPythonRoundTrip_Test.cpp
     PythonExpressionScope_Test.cpp
     ReadNodeInputs_Test.cpp
@@ -160,6 +162,7 @@ set(Tests_SOURCES
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
     TransformDownscaleFiltering_Test.cpp
+    UpdateCheck_Test.cpp
     ViewerCache_Test.cpp
     ViewerTexture_Test.cpp
     WriteNodeReadBack_Test.cpp
@@ -640,6 +643,10 @@ set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/init"
     "NATRON_TEST_APPENDED_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/appended"
     "PYTHONDONTWRITEBYTECODE=1")
+# Shadertoy (openfx-misc) is described only to a host that renders with OpenGL: with a software renderer only (Mesa's
+# llvmpipe on the Linux CI runners), Natron renders with it only when allowed, otherwise the test skips (#2526)
+set_property(TEST headless.destroy_gl_node_during_render APPEND PROPERTY ENVIRONMENT
+    "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
 # natron-python, which does not run Natron's Python initialization: a PySide call with an argument of
 # the wrong type raises TypeError (#2127)
 add_test(NAME natron_python.wrong_argument_type

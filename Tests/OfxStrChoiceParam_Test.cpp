@@ -536,6 +536,16 @@ TEST_F(OfxStrChoiceParamTest, InstanceRemovesSelectedEnum)
     EXPECT_EQ( std::vector<int>(shrunk, shrunk + 3), _knob->getDisplayOrder_mt_safe() );
     // the menu shows that alpha is missing; it is selected again if the plug-in adds it back
     EXPECT_FALSE( _knob->isActiveEntryPresentInEntries() );
+    // a project stores the enum of the value, "the string value" (the .ntp and the .py)
+    {
+        KnobSerialization saved(_knob);
+        const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( saved.getExtraData() );
+        ASSERT_TRUE(data != 0);
+        EXPECT_EQ( std::string("blue"), data->_choiceString );
+        const std::string py = appPTR->getTopLevelInstance()->getProject()->exportToPython().toStdString();
+        EXPECT_NE( std::string::npos, py.find("param.set(\"blue\")") ) << py;
+        EXPECT_EQ( std::string::npos, py.find("param.set(\"alpha\")") ) << py;
+    }
     const char* const backOptions[] = { "Blue", "Red", "Green", "Alpha" };
     const char* const backEnums[] = { "blue", "red", "green", "alpha" };
     ASSERT_EQ( kOfxStatOK, propSuite->propSetStringN(props, kOfxParamPropChoiceOption, 4, backOptions) );

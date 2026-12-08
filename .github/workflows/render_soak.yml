@@ -106,7 +106,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
@@ -147,9 +147,9 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           mkdir Plugins && (cd Plugins
-            wget -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
             unzip -q openfx-io-build-ubuntu_24-testing.zip
-            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
             unzip -q openfx-misc-build-rocky9-testing.zip)
           cmake -S natron -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j$(nproc) --target NatronRenderer
@@ -246,7 +246,7 @@ jobs:
 
       - name: Download OpenColorIO-Configs and BayMax
         run: |
-          wget -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           tar xzf Natron-v${OCIO_CONFIG_VERSION}.tar.gz
           mv OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION} OpenColorIO-Configs
           bash soak/tools/utils/download_baymax.sh Natron-Tests
@@ -300,9 +300,9 @@ jobs:
         run: |
           git -C natron log -1 --format='Soaking Natron %H (%ci) %s'
           mkdir ofx-plugins && (cd ofx-plugins
-            wget -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
             unzip -q openfx-io-build-windows_ucrt64-testing.zip
-            wget -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
+            wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
             unzip -q openfx-misc-build-windows_ucrt64-testing.zip)
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           ninja -C build NatronRenderer

@@ -948,12 +948,10 @@ EffectInstance::getImage(int inputNb,
             ///RoI is in canonical coordinates since the results of getRegionsOfInterest is in canonical coords.
             roi = found->second;
         } else {
-            ///Oops, we didn't find the roi in the thread-storage... use  the RoD instead...
-            if (inputEffect && !isAnalysisPass) {
-                qDebug() << QThread::currentThread() << getScriptName_mt_safe().c_str() << "[Bug] RoI not found in TLS...falling back on RoD when calling getImage() on" <<
-                    inputEffect->getScriptName_mt_safe().c_str();
-            }
-
+            // No RoI for this input: use its RoD. This is expected, not a bug (#2570): outside the render action
+            // (instanceChanged, an analysis, a thread of the plug-in) there is no RoI, and in the render action a
+            // plug-in may fetch an input at a frame or a region that it did not ask for (getFramesNeeded,
+            // getRegionsOfInterest: an empty region removes the input from the map).
 
             //We are either in analysis or in an unknown thread
             //do not set identity flags, request for RoI the full RoD of the input
@@ -1065,7 +1063,8 @@ EffectInstance::getImage(int inputNb,
             return ImagePtr();
         }
 
-        if ( inputImg && inputImagesThreadLocal.empty() ) {
+        // no thread-local storage on a thread that Natron doesn't know (see below, #2520)
+        if ( tls && inputImg && inputImagesThreadLocal.empty() ) {
             ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
             tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
         }
@@ -1181,7 +1180,9 @@ EffectInstance::getImage(int inputNb,
 
 #endif
 
-    if ( inputImagesThreadLocal.empty() ) {
+    // no thread-local storage on a thread that Natron doesn't know (one of the plug-in's own), which got made-up
+    // arguments above: dereferencing it crashed (#2520)
+    if ( tls && inputImagesThreadLocal.empty() ) {
         ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
         tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
     }

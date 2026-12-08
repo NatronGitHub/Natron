@@ -50,6 +50,7 @@
 #include <QEventLoop>
 #include <QSettings>
 #include <QThread>
+#include <QTimer>
 #include <QNetworkReply>
 
 // ofxhPropertySuite.h:565:37: warning: 'this' pointer cannot be null in well-defined C++ code; comparison may be assumed to always evaluate to true [-Wtautological-undefined-compare]
@@ -91,6 +92,13 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/WriteNode.h"
 
 NATRON_NAMESPACE_ENTER
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// the longest wait of the update check at launch (checkForNewVersion())
+constexpr int updateCheckTimeoutMs = 5000;
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 FlagSetter::FlagSetter(bool initialValue,
                        bool* p)
@@ -607,16 +615,41 @@ AppInstance::computeHashAfterNodeTreeCreation(const NodePtr& node)
 void
 AppInstance::checkForNewVersion() const
 {
-    FileDownloader* downloader = new FileDownloader( QUrl( QString::fromUtf8(NATRON_LATEST_VERSION_URL) ), false );
-    QObject::connect( downloader, SIGNAL(downloaded()), this, SLOT(newVersionCheckDownloaded()) );
-    QObject::connect( downloader, SIGNAL(error()), this, SLOT(newVersionCheckError()) );
+    checkForNewVersion(QString::fromUtf8(NATRON_LATEST_VERSION_URL), updateCheckTimeoutMs);
+}
 
-    ///make the call blocking
-    AppManager::NestedEventLoopRAII nestedLoop; // natron.quit() waits for the end of this loop
-    QEventLoop loop;
+bool
+AppInstance::checkForNewVersion(const QString& url,
+                                int timeoutMs) const
+{
+    // deleted at the end of the check, with its reply
+    std::unique_ptr<FileDownloader> downloader = std::make_unique<FileDownloader>(QUrl(url), false);
+    QNetworkReply* reply = downloader->getReply();
 
-    connect( downloader->getReply(), SIGNAL(finished()), &loop, SLOT(quit()) );
-    loop.exec();
+    QObject::connect( downloader.get(), SIGNAL(downloaded()), this, SLOT(newVersionCheckDownloaded()) );
+
+    if ( !reply->isFinished() ) {
+        // make the call blocking, for timeoutMs at most: without an answer (no network, a server or a firewall that
+        // does not answer), the launch goes on
+        AppManager::NestedEventLoopRAII nestedLoop; // natron.quit() waits for the end of this loop
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect( &timeout, SIGNAL(timeout()), &loop, SLOT(quit()) );
+        // (an error is followed by finished(); quitting on the error, before the reply finished, would abort it)
+        QObject::connect( reply, SIGNAL(finished()), &loop, SLOT(quit()) );
+        timeout.start(timeoutMs);
+        loop.exec();
+    }
+
+    const bool answered = reply->isFinished();
+    // no slot of this app is called once the check ended: abort() emits the signals of the reply
+    QObject::disconnect(downloader.get(), nullptr, this, nullptr);
+    if (!answered) {
+        reply->abort();
+    }
+
+    return answered;
 }
 
 //return -1 if a < b, 0 if a == b and 1 if a > b
@@ -715,9 +748,7 @@ AppInstance::newVersionCheckDownloaded()
             }
         }
     }
-
-    downloader->deleteLater();
-
+    // checkForNewVersion() deletes the downloader
 
     if ( extractedFileVersionStr.isEmpty() || (extractedFileVersionStr.toInt() < NATRON_LAST_VERSION_FILE_VERSION) ) {
         //The file cannot be decoded here
@@ -782,16 +813,6 @@ AppInstance::newVersionCheckDownloaded()
         Dialogs::informationDialog( tr("New version").toStdString(), text.toStdString(), true );
     }
 } // AppInstance::newVersionCheckDownloaded
-
-void
-AppInstance::newVersionCheckError()
-{
-    ///Nothing to do,
-    FileDownloader* downloader = qobject_cast<FileDownloader*>( sender() );
-
-    assert(downloader);
-    downloader->deleteLater();
-}
 
 void
 AppInstance::getWritersWorkForCL(const CLArgs& cl,

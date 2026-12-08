@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!DOCTYPE boost_serialization>
+<boost_serialization signature="serialization::archive" version="10">
+<Background_project>1</Background_project>
+<Project class_id="0" tracking_level="0" version="1">
+	<NodesCount>0</NodesCount>
+	<ProjectKnobsCount>1</ProjectKnobsCount>
+	<item class_id="1" tracking_level="0" version="2">
+		<Name>outputFormat</Name>
+		<Type>Choice</Type>
+		<Dimension>1</Dimension>
+		<Secret>0</Secret>
+		<item class_id="2" tracking_level="0" version="0">
+			<Enabled>1</Enabled>
+			<HasAnimation>0</HasAnimation>
+			<Value>16</Value>
+			<HasMaster>0</HasMaster>
+		</item>
+	</item>
+	<AdditionalFormats class_id="3" tracking_level="0" version="0">
+		<count>1</count>
+		<item_version>3</item_version>
+		<item class_id="4" tracking_level="0" version="3">
+			<RectI class_id="5" tracking_level="0" version="0">
+				<Left>0</Left>
+				<Bottom>0</Bottom>
+				<Right>960</Right>
+				<Top>540</Top>
+			</RectI>
+			<Pixel_aspect_ratio>1</Pixel_aspect_ratio>
+			<Name></Name>
+		</item>
+	</AdditionalFormats>
+	<Timeline_current_time>1</Timeline_current_time>
+	<Timeline_left_bound>1</Timeline_left_bound>
+	<Timeline_right_bound>100</Timeline_right_bound>
+	<NodeCounters class_id="6" tracking_level="0" version="0">
+		<count>0</count>
+		<item_version>0</item_version>
+	</NodeCounters>
+	<CreationDate>1407000000000</CreationDate>
+</Project>
+</boost_serialization>

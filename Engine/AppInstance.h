@@ -382,9 +382,16 @@ public:
     }
 
     /**
-     * @brief Checks for a new version of Natron
+     * @brief Checks for a new version of Natron, waiting a few seconds at most for the answer
      **/
     void checkForNewVersion() const;
+
+    /**
+     * @brief Checks for a new version of Natron with the file at url: false if it got no answer (the file, or an
+     * error) within timeoutMs, after which it stops waiting
+     **/
+    bool checkForNewVersion(const QString& url, int timeoutMs) const;
+
     virtual void onMaxPanelsOpenedChanged(int /*maxPanels*/)
     {
     }
@@ -630,8 +637,6 @@ public Q_SLOTS:
     void clearAllLastRenderedImages();
 
     void newVersionCheckDownloaded();
-
-    void newVersionCheckError();
 
     void onBackgroundRenderProcessFinished();
 

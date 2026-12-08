@@ -26,6 +26,7 @@
 #include "ProjectPrivate.h"
 
 #include <algorithm>
+#include <iterator> // std::size
 #include <list>
 #include <set>
 #include <vector>
@@ -266,6 +267,14 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                 std::string optionID = choiceData->_choiceString;
                                 // first, try to get the id the easy way ( see choiceMatch() )
                                 int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
+                                if ( optionID.empty() && (isChoice == formatKnob.get()) ) {
+                                    // a format saved without its label, as only Natron 0.9 saved it: its index is in
+                                    // the built-in formats of then, the ones of before Natron 2.2
+                                    const ProjectBeingLoadedInfo& info = _publicInterface->getApp()->getProjectBeingLoadedInfo();
+                                    if ( (info.vMajor < 2) || ( (info.vMajor == 2) && (info.vMinor < 2) ) ) {
+                                        id = formatIndexFromBefore22( choiceSerialized->getValue() );
+                                    }
+                                }
 //#pragma message WARN("TODO: choice id filters")
                                 //if (id < 0) {
                                 //    // no luck, try the filters
@@ -478,6 +487,37 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
 
     return status;
 } // restoreFromSerialization
+
+// The built-in formats before Natron 2.2, which added HD_720, UHD_4K, 2K_DCP and 4K_DCP among them
+// (AppManagerPrivate::loadBuiltinFormats()); the other formats of the menu came after them, as now
+constexpr const char* builtinFormatsBefore22[] = {
+    "PC_Video", "NTSC", "PAL", "HD", "NTSC_16:9", "PAL_16:9", "1K_Super_35(full-ap)", "1K_Cinemascope",
+    "2K_Super_35(full-ap)", "2K_Cinemascope", "4K_Super_35(full-ap)", "4K_Cinemascope",
+    "square_256", "square_512", "square_1K", "square_2K",
+};
+constexpr int nBuiltinFormatsBefore22 = static_cast<int>( std::size(builtinFormatsBefore22) );
+constexpr int builtinFormatsAddedIn22 = 4;
+
+int
+ProjectPrivate::formatIndexFromBefore22(int savedIndex) const
+{
+    if (savedIndex < 0) {
+        return -1;
+    }
+    if (savedIndex >= nBuiltinFormatsBefore22) {
+        const int index = savedIndex + builtinFormatsAddedIn22;
+
+        return ( index < static_cast<int>( builtinFormats.size() + additionalFormats.size() ) ) ? index : -1;
+    }
+    int i = 0;
+    for (std::list<Format>::const_iterator it = builtinFormats.begin(); it != builtinFormats.end(); ++it, ++i) {
+        if (it->getName() == builtinFormatsBefore22[savedIndex]) {
+            return i;
+        }
+    }
+
+    return -1;
+}
 
 bool
 ProjectPrivate::findFormat(int index,

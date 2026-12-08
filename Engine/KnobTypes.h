@@ -531,6 +531,14 @@ public:
 
     bool isActiveEntryPresentInEntries() const;
 
+    /**
+     * @brief The saved option of a menu whose options come from the inputs or the host (not hasFixedOptions(), not a
+     * StrChoice param or a view param, e.g. a layer menu), which the menu doesn't have yet: the active entry, selected once the options have it
+     * (findAndSetOldChoice()). Empty if there is none. The project files keep it: ChoiceLabel in a .ntp
+     * (KnobSerialization), param.set() in a .py.
+     **/
+    std::string getPendingOptionID() const;
+
     std::vector<ChoiceOption> getEntries_mt_safe() const;
     ChoiceOption getEntry(int v) const;
     /// the ID of the entry index, empty if there is no such entry
@@ -714,6 +722,9 @@ private:
     // the index of the entry that matches optionID (choiceMatch(), or the exact ID for
     // eOptionRestorationExactIDOrDefault), -1 if none; the caller holds _entriesMutex
     int matchOption_locked(const std::string& optionID, ChoiceOption* matchedEntry) const;
+
+    // isActiveEntryPresentInEntries(); the caller holds _entriesMutex
+    bool isActiveEntryPresentInEntries_locked() const;
 
     // restoreIndices(): each dimension that is not animated gets the option of its ID in optionIDs, if any
     // (restorationIndex_locked()), and keeps its index otherwise

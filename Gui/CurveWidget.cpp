@@ -2279,7 +2279,11 @@ CurveWidget::exportCurveToAscii()
         ///setup the file
         QString name = dialog.getFilePath();
         QFile file(name);
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        if ( !file.open(QIODevice::WriteOnly | QIODevice::Text) ) {
+            Dialogs::errorDialog( tr("Curve Export").toStdString(), tr("Cannot write %1: %2").arg( name, file.errorString() ).toStdString() );
+
+            return;
+        }
         QTextStream ts(&file);
 
         for (int i = 0; i < count; ++i) {
@@ -2359,7 +2363,11 @@ CurveWidget::importCurveFromAscii()
         }
 
         QFile file( dialog.getFilePath() );
-        file.open(QIODevice::ReadOnly);
+        if ( !file.open(QIODevice::ReadOnly) ) {
+            Dialogs::errorDialog( tr("Curve Import").toStdString(), tr("Cannot read %1: %2").arg( file.fileName(), file.errorString() ).toStdString() );
+
+            return;
+        }
         QTextStream ts(&file);
         std::map<CurveGuiPtr, std::vector<double> > curvesValues;
         ///scan the file to get the curve values

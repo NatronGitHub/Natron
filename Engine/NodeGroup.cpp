@@ -2214,7 +2214,9 @@ exportKnobValues(int indentLevel,
     const NodePtr decoder = isReadNode ? isReadNode->getEmbeddedReader() : NodePtr();
     const bool isDecoderGuessMarker = decoder && (knob->getName() == kOfxIOParamExistingInstance) &&
                                       (decoder->getKnobByName( knob->getName() ) == knob);
-    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isDecoderGuessMarker ||
+    // A menu with a saved option that it doesn't have yet is saved whatever its value (NodeSerialization)
+    const std::string pendingOption = isChoice ? isChoice->getPendingOptionID() : std::string();
+    const bool savedInNtp = (exportedValues == eExportedValuesAll) || isDecoderGuessMarker || !pendingOption.empty() ||
                             ( isProjectKnob ? projectKnobChanged : knob->hasModificationsForSerialization() );
     // Before the first line of the parameter: defines param
     auto defineParam = [&]() {
@@ -2398,10 +2400,17 @@ exportKnobValues(int indentLevel,
                     // The option that the .ntp file restores: the active entry. If it is not one of the options (a
                     // project saved with an option that the plug-in no longer has, e.g. a stale label, #2159), the .ntp
                     // loader keeps the saved index: a menu with fixed options is written by the option at that index.
-                    // A menu whose options come from the inputs (layer menus, Shuffle) keeps the saved option, found
-                    // again once the inputs are there (#2013).
+                    // A StrChoice param, whose instance no longer has the selected enum, is written by the enum of its
+                    // value too, which the .ntp file stores. A menu whose options come from the inputs (layer menus,
+                    // Shuffle) keeps the saved option, found again once the inputs are there (#2013).
                     std::string option = isChoice->getActiveEntry().id;
-                    if ( isChoice->hasFixedOptions() && !isChoice->isActiveEntryPresentInEntries() ) {
+                    if ( !pendingOption.empty() ) {
+                        // the index too, which the .ntp file keeps until the options have the saved one
+                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValue(") + NUM_INT( isChoice->getValue(i, ViewIdx(0), true) ) + QLatin1Char(')') );
+                    }
+                    if ( ( isChoice->hasFixedOptions() ||
+                           (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) &&
+                         !isChoice->isActiveEntryPresentInEntries() ) {
                         const std::string atIndex = isChoice->getEntryID_mt_safe( isChoice->getValue(i, ViewIdx(0), true) );
                         if ( !atIndex.empty() ) {
                             option = atIndex;
@@ -2439,7 +2448,7 @@ exportKnobValues(int indentLevel,
     // which the script sets after creating the node (e.g. ColorLookup shows its Display for its hidden parameter
     // hasBackgroundInteract)
     const bool writeAllState = !knob->isUserKnob() && !isProjectKnob &&
-                               ( knob->hasModificationsForSerialization() || isEncoderKnob ||
+                               ( knob->hasModificationsForSerialization() || !pendingOption.empty() || isEncoderKnob ||
                                  ( knobHelper && knobHelper->isStateSetByPlugin() ) );
     if (knob->isUserKnob() && isSecretByDefault) {
         writeParamLine( QString::fromUtf8("param.setVisibleByDefault(False)") );

@@ -321,10 +321,10 @@ KnobGuiColor::addExtraWidgets(QHBoxLayout* containerLayout)
     _colorSelectorButton->setFocusPolicy(Qt::NoFocus);
 
     _colorSelector = new ColorSelectorWidget( knob->getDimension() == 4, containerLayout->widget() );
-    QObject::connect( _colorSelector, SIGNAL( colorChanged(float, float, float, float) ),
-                      this, SLOT( onColorSelectorChanged(float, float, float, float) ) );
-    QObject::connect( _colorSelector, SIGNAL( updateColor() ),
-                      this, SLOT( updateColorSelector() ) );
+    QObject::connect( _colorSelector, SIGNAL(colorChanged(float,float,float,float)),
+                      this, SLOT(onColorSelectorChanged(float,float,float,float)) );
+    QObject::connect( _colorSelector, SIGNAL(updateColor()),
+                      this, SLOT(updateColorSelector()) );
 
     QWidgetAction *colorPopupAction = new QWidgetAction( containerLayout->widget() );
     colorPopupAction->setDefaultWidget(_colorSelector);

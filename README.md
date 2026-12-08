@@ -132,7 +132,7 @@ Additionally, each stable release supported has a branch on its own. For example
 
 Feel free to report bugs, discuss tasks, or pick up work there. If you want to make changes, please fork, edit, and [send us a pull request](https://github.com/NatronGitHub/Natron/pull/new/RB-2.6), preferably on the ["RB-2.6"](https://github.com/NatronGitHub/Natron/tree/RB-2.6) branch.
 
-There's a `.git-hooks` directory in the root. This contains a `pre-commit` hook that verifies code styling before accepting changes. You can add this to your local repository's `.git/hooks/` directory by doing the following:
+There's a `.git-hooks` directory in the root. This contains a `pre-commit` hook that verifies code styling, and that the `SIGNAL()`/`SLOT()` strings are normalized (`tools/normalize`), before accepting changes. You can add this to your local repository's `.git/hooks/` directory by doing the following:
 
 ```shell
 cd Natron
@@ -140,4 +140,4 @@ mkdir .git/hooks
 ln -s ../../.git-hooks/pre-commit .git/hooks/pre-commit
 ```
 
-Pull requests that don't match the project code style are still likely to be accepted after manually formatting and amending your changeset. The formatting tool (`astyle`) is completely automated; please try to use it.
+Pull requests that don't match the project code style are still likely to be accepted after manually formatting and amending your changeset. The formatting tool (`astyle`) is completely automated; please try to use it: `.git-hooks/pre-commit --fix path/to/File.cpp` formats a file the way the hook checks it.

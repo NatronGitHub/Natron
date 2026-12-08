@@ -29,6 +29,8 @@
 #include <vector>
 
 #include <ofxCore.h>
+#include <ofxImageEffect.h>
+#include <ofxProperty.h>
 
 // the plug-ins registered by the other source files of the bundle
 std::vector<OfxPlugin*>& natronTestExtraPlugins();
@@ -53,5 +55,11 @@ void natronTestSetCounter(const std::string& name, int value);
 // set the named counter of the bundle to value and return its previous value, in one step (thread-safe):
 // e.g. natronTestExchangeCounter(name, 0) != 0 is true for only one of the threads that test-and-clear it
 int natronTestExchangeCounter(const std::string& name, int value);
+
+// fill the render window of the output image (RGBA float) with value, in the CPU render action whose
+// arguments are inArgs, with the suites of the calling plug-in. A plug-in whose render action leaves its output
+// unwritten makes the host read uninitialised memory (#2571).
+OfxStatus natronTestFillOutput(const OfxPropertySuiteV1* propSuite, const OfxImageEffectSuiteV1* effectSuite,
+                               OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, float value);
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_NATRONTESTPLUGINREGISTRY_H
