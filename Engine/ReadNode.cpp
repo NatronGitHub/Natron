@@ -947,7 +947,7 @@ ReadNodePrivate::refreshPluginSelectorKnob()
     assert(fileKnob);
     std::string filePattern = fileKnob->getValue();
     std::vector<ChoiceOption> entries, help;
-    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", ReadNode::tr("Use the default plug-in chosen from the Preferences to read this file format").toStdString()));
+    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", ReadNode::tr("Use the plug-in that Natron prefers for this file extension").toStdString()));
 
     QString qpattern = QString::fromUtf8( filePattern.c_str() );
     std::string ext = QtCompat::removeFileExtension(qpattern).toLower().toStdString();
@@ -1147,7 +1147,7 @@ std::string
 ReadNode::getPluginDescription() const
 {
     return "Node used to read images or videos from disk. The image/video is identified by its filename and "
-           "its extension. Given the extension, the Reader selected from the Preferences to decode that specific format will be used. ";
+           "its extension. Unless another decoder is chosen, the one that Natron prefers for that extension is used. ";
 }
 
 void
@@ -1256,7 +1256,7 @@ ReadNode::initializeKnobs()
     pluginSelector->setAnimationEnabled(false);
     pluginSelector->setName(kNatronReadNodeParamDecodingPluginChoice);
     pluginSelector->setHintToolTip( tr("Select the internal decoder plug-in used for this file format. By default this uses "
-                                       "the plug-in selected for this file extension in the Preferences of Natron") );
+                                       "the plug-in that Natron prefers for this file extension.") );
     pluginSelector->setEvaluateOnChange(false);
     _imp->pluginSelectorKnob = pluginSelector;
     controlpage->addKnob(pluginSelector);
