@@ -62,7 +62,7 @@ Third-party dependencies
 ------------------------
 
 Some dependencies are **bundled** in ``libs/`` and built from source as part of
-the project: ``ceres`` and ``libmv`` (the tracker), ``Eigen3``
+the project: ``ceres`` and ``libmv`` (the tracker), ``Eigen``
 (headers), ``md4c`` (CommonMark Markdown → HTML for node docs and tooltips),
 ``libtess`` (polygon tessellation for roto), ``qhttpserver`` (the internal
 documentation web server) and ``SequenceParsing`` (image sequence detection). ``-DNATRON_SYSTEM_LIBS=ON``
