@@ -8,7 +8,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/publish_weekly_test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 # gh release view TAG [--json assets ...]: the assets in $tmp/assets-TAG ("<date> <name>" lines;
-# none if missing); gh release upload/delete-asset: logged as "TAG upload|delete NAME"
+# none if missing), its isPrerelease in $tmp/prerelease-TAG (true if missing); gh release upload/delete-asset/edit:
+# logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY.txt is kept in $tmp)
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
 [ "$1" = release ] || exit 1
@@ -18,16 +19,22 @@ case $cmd in
 view)
     case "$*" in
     *createdAt*) cat "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
+    *isPrerelease*) cat "$GH_FAKE/prerelease-$tag" 2> /dev/null || echo true ;;
     *--json*) awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     esac ;;
 create) ;;
-upload) for f in "$@"; do [ "$f" = --clobber ] || echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"; done ;;
+upload) for f in "$@"; do
+        [ "$f" != --clobber ] || continue
+        echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"
+        [ "$(basename "$f")" != LATEST_WEEKLY.txt ] || cp "$f" "$GH_FAKE/LATEST_WEEKLY.txt"
+    done ;;
+edit) echo "$tag edit $*" >> "$GH_FAKE/log" ;;
 delete-asset) echo "$tag delete $1" >> "$GH_FAKE/log" ;;
 *) exit 1 ;;
 esac
 EOF
 chmod +x "$tmp/bin/gh"
-export PATH=$tmp/bin:$PATH GH_FAKE=$tmp GITHUB_REF_NAME=RB-2.6 GITHUB_SHA=0123456789abcdef \
+export PATH=$tmp/bin:$PATH GH_FAKE=$tmp GITHUB_REF_NAME=RB-2.6 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 \
     BUILD_DATE=20261206 GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=1
 fails=0
 check() { # NAME EXPECTED_LINES...: every line is in the log
@@ -67,6 +74,19 @@ check "Linux: dated names on natron-weekly" \
     "natron-weekly upload $w.tar.xz" "natron-weekly upload $w.tar.xz.sha256" \
     "natron-weekly upload $w-tests.txt" "natron-weekly upload $w-tests-failures.zip" "natron-weekly upload $w-commits.txt"
 absent "Linux: no macOS 15 handling" 'macos15'
+before "Linux: the update feed after the package" "natron-weekly upload $w.tar.xz" "natron-weekly upload LATEST_WEEKLY.txt"
+if grep -qxF "Development status: Snapshot" "$tmp/LATEST_WEEKLY.txt" && grep -qxF "Build date: 20261206" "$tmp/LATEST_WEEKLY.txt" &&
+    grep -qxF "Git commit: $GITHUB_SHA" "$tmp/LATEST_WEEKLY.txt" && grep -qE '^Software version: [0-9]+\.[0-9]+\.[0-9]+$' "$tmp/LATEST_WEEKLY.txt"; then
+    echo "PASS Linux: LATEST_WEEKLY.txt"
+else
+    echo "FAIL Linux: LATEST_WEEKLY.txt:"; cat "$tmp/LATEST_WEEKLY.txt"; fails=$((fails + 1))
+fi
+absent "Linux: natron-weekly already a pre-release" 'edit'
+echo false > "$tmp/prerelease-natron-weekly"
+: > "$tmp/log"
+"$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+check "natron-weekly made a pre-release again" "natron-weekly edit --prerelease"
+rm "$tmp/prerelease-natron-weekly"
 
 # a dated build older than 30 days, two newer ones: only the old one is pruned
 for d in 20261001-aaaaaaa 20261108-bbbbbbb 20261115-ccccccc; do

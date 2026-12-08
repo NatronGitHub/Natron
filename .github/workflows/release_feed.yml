@@ -1,0 +1,66 @@
+name: Release version feed
+
+# The update feed of the stable releases: LATEST_VERSION.txt (.github/workflows/version_feed.sh), uploaded as an
+# asset of a stable release (a v<MAJOR>.<MINOR>.<REVISION> tag) when the maintainer turns its pre-release, which
+# the package workflows created, into a release (the "released" activity; see "Releases" in
+# Documentation/source/maintainers/github-builds.rst). GitHub runs this file from the tag, so only the releases
+# tagged after it was merged get the feed. NATRON_LATEST_VERSION_URL (Global/Macros.h),
+# https://github.com/NatronGitHub/Natron/releases/latest/download/LATEST_VERSION.txt, redirects to the asset of
+# the latest stable release: a 404 until a release has one. Pre-releases never change it. A run by hand
+# uploads it again for a stable release tag that has this file.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The stable release tag (e.g. v2.6.0)'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  feed:
+    name: LATEST_VERSION.txt
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/version_feed.sh
+            tools/jenkins/release-ref.sh
+            Global/Macros.h
+          sparse-checkout-cone-mode: false
+      - name: Write LATEST_VERSION.txt and upload it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          source tools/jenkins/release-ref.sh
+          release=$(natron_release_tag "$TAG") || { echo "::error::$TAG is not a Natron release tag"; exit 1; }
+          read -r version status _ <<< "$release"
+          [ "$status" = STABLE ] ||
+            { echo "::error::$TAG is a pre-release tag ($status): no LATEST_VERSION.txt"; exit 1; }
+          if [ "$(gh release view "$TAG" --json isPrerelease,isDraft --jq '.isPrerelease or .isDraft')" != false ]; then
+            echo "::error::the release $TAG is a draft or a pre-release: no LATEST_VERSION.txt"; exit 1
+          fi
+          # the date of the tagged commit (UTC): a snapshot built from a later commit is not told about this release
+          date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d)
+          # Build number 0, as the release builds (build-natron.sh passes none for STABLE): Natron 2.5 and older
+          # compare it at the same version, so a 1 would offer a release to itself
+          .github/workflows/version_feed.sh . Release 0 "$date" "$(git rev-parse HEAD)" > LATEST_VERSION.txt
+          cat LATEST_VERSION.txt
+          grep -qxF "Software version: $version" LATEST_VERSION.txt ||
+            { echo "::error::the version of Global/Macros.h is not the one of $TAG ($version)"; exit 1; }
+          gh release upload "$TAG" LATEST_VERSION.txt --clobber
+          if [ "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" != "$TAG" ]; then
+            echo "::warning::$TAG is not the latest release:" \
+              "releases/latest/download/LATEST_VERSION.txt is still the one of the latest release"
+          fi

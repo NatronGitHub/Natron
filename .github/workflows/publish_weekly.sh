@@ -20,8 +20,13 @@
 # without -m, when that test job got no runner) are deleted from natron_testing, so that all the
 # PLATFORM assets there come from this run.
 #
-# The build key (the FILEs -build-key.txt and -build-inputs.txt) goes up last on natron-weekly
-# (one upload per file), where it marks the build as complete (sdk_release.sh unchanged). On
+# Then LATEST_WEEKLY.txt, the update feed of the weekly builds that snapshots read (version_feed.sh: the version of
+# Global/Macros.h, BUILD_DATE and GITHUB_SHA), replaces its copy on natron-weekly (a stable name, never pruned): the
+# feed is the one of the latest package published, whatever its platform. natron-weekly stays a pre-release, so
+# that releases/latest is the latest stable release.
+#
+# The build key (the FILEs -build-key.txt and -build-inputs.txt) goes up last among the build's files on
+# natron-weekly (one upload per file), where it marks the build as complete (sdk_release.sh unchanged). On
 # natron_testing it goes up with the package, in one gh upload, whose files gh sends in parallel.
 set -euo pipefail
 
@@ -87,3 +92,14 @@ fi
     "${files[@]}" ${m15[@]+"${m15[@]}"} ${key[@]+"${key[@]}"}
 # only the dated ids, <YYYYMMDD>-<sha>: the stable names never match
 "$dir/sdk_release.sh" prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "$stable-"
+
+# the update feed of the weekly builds (a failed upload only delays it to the next package)
+if [ "$(gh release view natron-weekly --json isPrerelease --jq .isPrerelease)" = false ]; then
+    echo "natron-weekly is not a pre-release: marking it as one (releases/latest must be the latest stable release)"
+    gh release edit natron-weekly --prerelease
+fi
+feed=$(mktemp -d "${TMPDIR:-/tmp}/publish_weekly.XXXXXX")
+"$dir/version_feed.sh" "$dir/../.." Snapshot 0 "$BUILD_DATE" "$GITHUB_SHA" > "$feed/LATEST_WEEKLY.txt"
+gh release upload natron-weekly "$feed/LATEST_WEEKLY.txt" --clobber ||
+    echo "::warning::LATEST_WEEKLY.txt was not uploaded to natron-weekly"
+rm -rf "$feed"

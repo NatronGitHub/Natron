@@ -721,6 +721,8 @@ jobs:
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/sdk_release.sh
             .github/workflows/publish_weekly.sh
+            .github/workflows/version_feed.sh
+            Global/Macros.h
             tools/MINGW-packages/windows_pacman_repo_version.txt
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
