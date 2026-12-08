@@ -1626,9 +1626,11 @@ OutputSchedulerThread::notifyFrameRendered(int frame,
             ss << outputNodeName << ", " << appStr << ")";
             std::string script = ss.str();
             try {
-                runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
+                if ( !runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) ) {
+                    return;
+                }
             } catch (const std::exception& e) {
-                notifyRenderFailure( e.what() );
+                notifyCallbackFailure( e.what() );
 
                 return;
             }
@@ -1864,30 +1866,51 @@ OutputSchedulerThread::getEngine() const
     return _imp->engine;
 }
 
-void
+bool
 OutputSchedulerThread::runCallbackWithVariables(const QString& callback)
 {
-    if ( !callback.isEmpty() ) {
-        OutputEffectInstancePtr effect = _imp->outputEffect.lock();
-        QString script = callback;
-        std::string appID = effect->getApp()->getAppIDString();
-        std::string nodeName = effect->getNode()->getFullyQualifiedName();
-        std::string nodeFullName = appID + "." + nodeName;
-        script.append( QString::fromUtf8( nodeFullName.c_str() ) );
-        script.append( QLatin1Char(',') );
-        script.append( QString::fromUtf8( appID.c_str() ) );
-        script.append( QString::fromUtf8(")\n") );
-
-        std::string err, output;
-        // a deletion that the callback queues (Effect.destroyLater()) waits until it returns
-        const Node::RenderCallbackScope callbackRuns( effect->getNode() );
-        if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(callback.toStdString(), &err, &output) ) {
-            effect->getApp()->appendToScriptEditor("Failed to run callback: " + err);
-            throw std::runtime_error(err);
-        } else if ( !output.empty() ) {
-            effect->getApp()->appendToScriptEditor(output);
-        }
+    if ( callback.isEmpty() ) {
+        return true;
     }
+    OutputEffectInstancePtr effect = _imp->outputEffect.lock();
+    NodePtr node = effect ? effect->getNode() : NodePtr();
+    if ( !node || !node->isActivated() ) {
+        // the output node was deleted during the render: its Python variable is gone, and its render stops (#2524)
+        _imp->engine->abortRenderingNoRestart();
+
+        return false;
+    }
+
+    std::string err, output;
+    // a deletion that the callback queues (Effect.destroyLater()) waits until it returns
+    const Node::RenderCallbackScope callbackRuns(node);
+    if ( !NATRON_PYTHON_NAMESPACE::interpretPythonScript(callback.toStdString(), &err, &output) ) {
+        // the node may have been deleted while the callback started: Node::deactivate() deletes its Python variable
+        // after it marks it as deactivated, and notifyCallbackFailure() then aborts the render quietly
+        if ( node->isActivated() ) {
+            effect->getApp()->appendToScriptEditor("Failed to run callback: " + err);
+        }
+        throw std::runtime_error(err);
+    } else if ( !output.empty() ) {
+        effect->getApp()->appendToScriptEditor(output);
+    }
+
+    return true;
+}
+
+void
+OutputSchedulerThread::notifyCallbackFailure(const std::string& errorMessage)
+{
+    OutputEffectInstancePtr effect = _imp->outputEffect.lock();
+    NodePtr node = effect ? effect->getNode() : NodePtr();
+
+    if ( !node || !node->isActivated() ) {
+        // deleted during the render (#2524)
+        _imp->engine->abortRenderingNoRestart();
+
+        return;
+    }
+    notifyRenderFailure(errorMessage);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2087,9 +2110,11 @@ private:
             ss << cb << "(" << time << ", " << outputNodeName << ", " << appStr << ")";
             std::string script = ss.str();
             try {
-                _imp->scheduler->runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
+                if ( !_imp->scheduler->runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) ) {
+                    return;
+                }
             } catch (const std::exception &e) {
-                _imp->scheduler->notifyRenderFailure( e.what() );
+                _imp->scheduler->notifyCallbackFailure( e.what() );
 
                 return;
             }
@@ -2530,9 +2555,11 @@ DefaultScheduler::aboutToStartRender()
         ss << cb << "(" << outputNodeName << ", " << appStr << ")";
         std::string script = ss.str();
         try {
-            runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
+            if ( !runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) ) {
+                return false;
+            }
         } catch (const std::exception &e) {
-            notifyRenderFailure( e.what() );
+            notifyCallbackFailure( e.what() );
 
             return false;
         }
@@ -2579,7 +2606,7 @@ DefaultScheduler::onRenderStopped(bool aborted)
         ss << outputNodeName << ", " << appStr << ")";
         std::string script = ss.str();
         try {
-            runCallbackWithVariables( QString::fromUtf8( script.c_str() ) );
+            ignore_result( runCallbackWithVariables( QString::fromUtf8( script.c_str() ) ) );
         } catch (...) {
             //Ignore expcetions in callback since the render is finished anyway
         }

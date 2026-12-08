@@ -437,11 +437,12 @@ if(Python3_Interpreter_FOUND)
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RendererExitUnloadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
     # a node deleted during an app.render() of NatronRenderer, whose effect is released on a render thread, is destroyed
-    # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240)
+    # before the plug-ins are unloaded, and NatronRenderer exits normally (#2240); a deleted Write node's render is
+    # aborted, without running its callbacks (#2524). Three runs of at most 130 s.
     add_test(NAME RendererDeleteDuringRenderTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_delete_during_render_test.py
                 $<TARGET_FILE:NatronRenderer> "${NATRON_TESTS_OFX_PLUGIN_DIR}")
-    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 300)
+    set_tests_properties(RendererDeleteDuringRenderTest PROPERTIES TIMEOUT 420)
     # --cache-dir: the cache version of the folder is in the folder (written, compared, the caches restored or
     # cleared), never in the preferences (#2276)
     add_test(NAME RendererCacheDirTest

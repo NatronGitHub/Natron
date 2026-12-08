@@ -32,6 +32,11 @@ With NATRON_TEST_PLUGIN_ACTION_LOG set, the test plug-ins log their kOfxActionLo
 number of live instances: each one must be unloaded once, with no instance left. Two runs: the script ends by itself,
 and with sys.exit() (which unloads the plug-ins through another path, see run_renderer_exit_unload_test.py). The exit
 status must be the one of the script.
+A third run deletes the Write node itself (#2524): its deletion removes its Python variable (app.Write1) before its
+render stops, and its next render callback failed ("Failed to run callback", an AttributeError). Its afterFrameRender
+callback waits until the deletion is done, so that the next callbacks (afterFrameRender, then afterRender, which runs
+when the render stops) always come after it. The render is aborted now: its callbacks don't run once the node is
+deleted.
 
 Exit status: 0 on success, 1 on failure (also when the test plug-in is not in /path/to/test/OfxPlugins).
 --debugger runs NatronRenderer under natron-lldb.sh, or set NATRON_TEST_WRAPPER (see natronrunner.py).
@@ -44,7 +49,7 @@ import tempfile
 
 import natronrunner
 
-CASE_TIMEOUT = 120  # seconds per NatronRenderer run: the 2 runs (plus 10 s grace each) must fit in the ctest TIMEOUT
+CASE_TIMEOUT = 120  # seconds per NatronRenderer run: the 3 runs (plus 10 s grace each) must fit in the ctest TIMEOUT
 FRAMES = 200
 
 SCRIPT = """
@@ -61,27 +66,39 @@ fetch.connectInput(0, gen)
 write = app.createWriter(os.path.join(OUT, "frame_####.natrontestversion"))
 write.connectInput(0, fetch)
 middle = threading.Event()
+deleted_event = threading.Event()
 def afterFrame(frame, thisNode, app):
     if frame == %(middle)d:
         middle.set()
+        if %(wait)r:
+            # the render goes on once the node is deleted, so that its next callback comes after the deletion
+            deleted_event.wait(30)
 __main__.afterFrame = afterFrame
 write.getParam("afterFrameRender").set("afterFrame")
+def afterRender(aborted, thisNode, app):
+    pass
+__main__.afterRender = afterRender
+# it runs when the render stops, also after the deletion of the Write node
+write.getParam("afterRender").set("afterRender")
 # the render on a Python thread, so that the main thread deletes the node during the render, as the Natron GUI does
 # (a node may only be deleted on the main thread)
 render = threading.Thread(target=lambda: app.render(write, 1, %(frames)d))
 render.start()
 deleted = middle.wait(60)
 if deleted:
-    fetch.destroy(True)
+    %(victim)s.destroy(True)
+    deleted_event.set()
     sys.stdout.write("deleted during the render\\n"); sys.stdout.flush()
 render.join()
 sys.stdout.write("render returned, deleted: %%s\\n" %% deleted); sys.stdout.flush()
 """
 
 CASES = [
-    # (name, script ending, expected exit status)
-    ("the script ends", "", 0),
-    ("sys.exit() after the render", "sys.exit(3)\n", 3),
+    # (name, node deleted, its afterFrameRender callback waits for the deletion, script ending, expected exit status)
+    ("the script ends", "fetch", False, "", 0),
+    ("sys.exit() after the render", "fetch", False, "sys.exit(3)\n", 3),
+    # sys.exit(): with the script's Write node gone, NatronRenderer would then fail to render the project's writers
+    ("the Write node is deleted", "write", True, "sys.exit(0)\n", 0),
 ]
 
 
@@ -113,12 +130,13 @@ def check_log(log_path):
 
 
 def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
-    name, ending, expected_status = case
+    name, victim, wait, ending, expected_status = case
     frames_dir = os.path.join(out_dir, "frames_%d" % index)
     os.makedirs(frames_dir)
     script = os.path.join(out_dir, "delete_during_render_%d.py" % index)
     with open(script, "w") as f:
-        f.write(SCRIPT % {"out": frames_dir, "middle": FRAMES // 2, "frames": FRAMES} + ending)
+        f.write(SCRIPT % {"out": frames_dir, "middle": FRAMES // 2, "frames": FRAMES, "victim": victim,
+                             "wait": wait} + ending)
     log_path = os.path.join(out_dir, "actions_%d.log" % index)
     env = natronrunner.natron_env(out_dir, OFX_PLUGIN_PATH=plugin_dir, NATRON_TEST_PLUGIN_ACTION_LOG=log_path,
                                   NATRON_DISK_CACHE_PATH=os.path.join(out_dir, "cache_%d" % index))
@@ -136,6 +154,10 @@ def run_case(renderer, cmd_wrapper, plugin_dir, out_dir, index, case):
         ok = False
     if status != expected_status:
         print("FAILED (%s): the exit status should be %d" % (name, expected_status))
+        ok = False
+    # the callbacks of the deleted Write node don't run (#2524)
+    if "Failed to run callback" in out:
+        print("FAILED (%s): a render callback failed" % name)
         ok = False
     for error in check_log(log_path):
         print("FAILED (%s): %s" % (name, error))
