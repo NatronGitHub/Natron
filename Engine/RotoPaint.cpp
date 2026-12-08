@@ -1746,7 +1746,12 @@ RotoPaint::render(const RenderActionArgs& args)
                                     eStorageModeRAM /*returnOpenGLtex*/,
                                     args.time);
         std::map<ImagePlaneDesc, ImagePtr> rotoPaintImages;
-        RenderRoIRetCode code = bottomMerge->getEffectInstance()->renderRoI(rotoPaintArgs, &rotoPaintImages);
+        EffectInstancePtr bottomMergeEffect = bottomMerge->getEffectInstance();
+        if (!bottomMergeEffect) {
+            // destroyed during the render (Node::destroyNode() on the main thread)
+            return eStatusFailed;
+        }
+        RenderRoIRetCode code = bottomMergeEffect->renderRoI(rotoPaintArgs, &rotoPaintImages);
         if (code == eRenderRoIRetCodeFailed) {
             return eStatusFailed;
         } else if (code == eRenderRoIRetCodeAborted) {

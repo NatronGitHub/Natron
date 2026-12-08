@@ -333,14 +333,15 @@ public:
     {
         ///There can be a case where the viewer input tree does not belong to the project, for example
         ///for the File Dialog preview.
-        if ( viewerInput && !viewerInput->getGroup() ) {
+        EffectInstancePtr viewerInputEffect = viewerInput ? viewerInput->getEffectInstance() : EffectInstancePtr();
+        if ( viewerInputEffect && !viewerInput->getGroup() ) {
             viewerInputNode = viewerInput;
             bool doNanHandling = appPTR->getCurrentSettings()->isNaNHandlingEnabled();
             U64 nodeHash = viewerInput->getHashValue();
 
 
-            viewerInput->getEffectInstance()->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,  abortInfo, treeRoot, 1, NodeFrameRequestPtr(), _openGLLease.get(), textureIndex, timeline, isAnalysis, false, NodesList(), viewerInput->getCurrentRenderThreadSafety(), viewerInput->getCurrentOpenGLRenderSupport(), doNanHandling, draftMode, stats);
-            viewerInput->getEffectInstance()->getParallelRenderArgsTLS()->alphaToColor = getAlphaToColor();
+            viewerInputEffect->setParallelRenderArgsTLS(time, view, isRenderUserInteraction, isSequential, nodeHash,  abortInfo, treeRoot, 1, NodeFrameRequestPtr(), _openGLLease.get(), textureIndex, timeline, isAnalysis, false, NodesList(), viewerInput->getCurrentRenderThreadSafety(), viewerInput->getCurrentOpenGLRenderSupport(), doNanHandling, draftMode, stats);
+            viewerInputEffect->getParallelRenderArgsTLS()->alphaToColor = getAlphaToColor();
         }
     }
 
@@ -350,7 +351,9 @@ public:
             updateLastStrokeDataUpstream(viewerNode.get(), rotoNode, true);
         }
         if (viewerInputNode) {
-            viewerInputNode->getEffectInstance()->invalidateParallelRenderArgsTLS();
+            if (EffectInstancePtr viewerInputEffect = viewerInputNode->getEffectInstance()) {
+                viewerInputEffect->invalidateParallelRenderArgsTLS();
+            }
         }
     }
 };
@@ -369,10 +372,11 @@ ViewerInstance::getViewerArgsAndRenderViewer(SequenceTime time,
     ///This is used only by the rotopaint while drawing. We must clear the action cache of the rotopaint node before calling
     ///getRoD or this will not work
     assert(rotoPaintNode);
-    if ( !rotoPaintNode->getEffectInstance() ) {
+    EffectInstancePtr rotoPaintEffect = rotoPaintNode->getEffectInstance();
+    if (!rotoPaintEffect) {
         return eViewerRenderRetCodeFail;
     }
-    rotoPaintNode->getEffectInstance()->clearActionsCache();
+    rotoPaintEffect->clearActionsCache();
 
     ViewerRenderRetCode status[2] = {
         eViewerRenderRetCodeFail, eViewerRenderRetCodeFail
@@ -652,10 +656,15 @@ checkTreeCanRender_internal(Node* node,
     marked.push_back(node);
 
     // check that the nodes upstream have all their nonoptional inputs connected
+    EffectInstancePtr effect = node->getEffectInstance();
+    if (!effect) {
+        // destroyed during the render (Node::destroyNode() on the main thread)
+        return false;
+    }
     int maxInput = node->getNInputs();
     for (int i = 0; i < maxInput; ++i) {
         NodePtr input = node->getInput(i);
-        bool optional = node->getEffectInstance()->isInputOptional(i);
+        bool optional = effect->isInputOptional(i);
         if (optional) {
             continue;
         }

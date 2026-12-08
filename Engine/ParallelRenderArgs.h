@@ -350,6 +350,9 @@ public:
 private:
 
     NodesList nodes;
+    // the effects whose render args this setter pushed, popped by the destructor: an effect lives on while the render
+    // holds it, also once Node::destroyNode() has removed it from its node
+    std::list<EffectInstancePtr> _effectsWithArgs;
 
     // The arguments of the constructor, to set up the tree later (eTreeSetupWhenUsed)
     double _time;
