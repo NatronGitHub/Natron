@@ -864,3 +864,37 @@ TEST(ReadWriteDecoderChoice, HandWrittenReadWhoseFileIsSetLaterGetsItsDecoder)
     EXPECT_EQ( 7, last->getValue() );
     EXPECT_TRUE( NatronTestPlugin::renderFrame(sequence, 6.) );
 }
+
+// The help of the Decoder and Encoder menus, of their Default entry and of the Read and Write nodes named a
+// Preferences setting that doesn't exist (#2274): Default is the plug-in that Natron prefers for the file
+// extension (AppManager::getReaderPluginIDForFileType(), getWriterPluginIDForFileType()).
+TEST(ReadWriteDecoderChoice, DefaultEntryHelp)
+{
+    // the Read and Write nodes need a reader and a writer (IO.ofx) to be created
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_READOIIO, PLUGINID_OFX_WRITEOIIO }, "openfx-io") ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    const struct
+    {
+        const char* pluginID;
+        const char* choiceName;
+    } cases[] = {
+        { PLUGINID_NATRON_READ, kNatronReadNodeParamDecodingPluginChoice },
+        { PLUGINID_NATRON_WRITE, kNatronWriteNodeParamEncodingPluginChoice },
+    };
+    for (const auto& c : cases) {
+        NodePtr node = nodes.add( createIONode(c.pluginID, std::string()) );
+        ASSERT_TRUE(node) << c.pluginID;
+        KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(c.choiceName) );
+        ASSERT_TRUE(choice) << c.pluginID;
+        const std::vector<ChoiceOption> entries = choice->getEntries_mt_safe();
+        ASSERT_FALSE( entries.empty() ) << c.pluginID;
+        EXPECT_EQ( std::string("Default"), entries.front().id ) << c.pluginID;
+        for (const std::string& help : { choice->getHintToolTip(), entries.front().tooltip,
+                                         node->getEffectInstance()->getPluginDescription() }) {
+            EXPECT_EQ( std::string::npos, help.find("Preferences") ) << c.pluginID << ": " << help;
+            EXPECT_NE( std::string::npos, help.find("that Natron prefers for th") ) << c.pluginID << ": " << help;
+        }
+    }
+}

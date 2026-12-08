@@ -978,7 +978,7 @@ WriteNodePrivate::refreshPluginSelectorKnob()
     assert(fileKnob);
     std::string filePattern = fileKnob->getValue();
     std::vector<ChoiceOption> entries;
-    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", tr("Use the default plug-in chosen from the Preferences to write this file format").toStdString()));
+    entries.push_back(ChoiceOption(kPluginSelectorParamEntryDefault, "", tr("Use the plug-in that Natron prefers for this file extension").toStdString()));
 
     QString qpattern = QString::fromUtf8( filePattern.c_str() );
     std::string ext = QtCompat::removeFileExtension(qpattern).toLower().toStdString();
@@ -1098,7 +1098,7 @@ std::string
 WriteNode::getPluginDescription() const
 {
     return "Node used to write images or videos on disk. The image/video is identified by its filename and "
-           "its extension. Given the extension, the Writer selected from the Preferences to encode that specific format will be used. ";
+           "its extension. Unless another encoder is chosen, the one that Natron prefers for that extension is used. ";
 }
 
 void
@@ -1154,7 +1154,7 @@ WriteNode::initializeKnobs()
     pluginSelector->setAnimationEnabled(false);
     pluginSelector->setName(kNatronWriteNodeParamEncodingPluginChoice);
     pluginSelector->setHintToolTip( tr("Select the internal encoder plug-in used for this file format. By default this uses "
-                                       "the plug-in selected for this file extension in the Preferences.") );
+                                       "the plug-in that Natron prefers for this file extension.") );
     pluginSelector->setEvaluateOnChange(false);
     _imp->pluginSelectorKnob = pluginSelector;
     controlpage->addKnob(pluginSelector);
