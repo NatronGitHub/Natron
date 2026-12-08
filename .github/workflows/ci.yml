@@ -190,7 +190,8 @@ jobs:
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
           unzip openfx-io-build-ubuntu_24-testing.zip
           # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them), built on
-          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle
+          # Rocky Linux 9: openfx-misc no longer updates its ubuntu_24 bundle. Shadertoy loads only with OpenGL:
+          # headless.destroy_gl_node_during_render accepts the runner's software renderer (Tests/CMakeLists.txt)
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
           unzip openfx-misc-build-rocky9-testing.zip
           cd ..
@@ -411,7 +412,9 @@ jobs:
           mkdir -p ofx-plugins && cd ofx-plugins
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-windows_ucrt64-testing.zip
           unzip -q openfx-io-build-windows_ucrt64-testing.zip
-          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them)
+          # Misc, CImg and Shadertoy (the RotoPaint, Tracker, Shuffle, Merge... tests need them). Shadertoy loads
+          # only with OpenGL, and this runner has no OpenGL renderer that Natron can use: here
+          # headless.destroy_gl_node_during_render skips (it runs on Linux, with the software renderer)
           wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
           unzip -q openfx-misc-build-windows_ucrt64-testing.zip
           cd ..
