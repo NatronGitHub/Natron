@@ -1253,6 +1253,10 @@ TEST_F(RotoRenderTest, EllipseIsACircle)
 // gets the 2.6 defaults.
 TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
 {
+    // the Blur stroke renders with CImgBlur, the Clone stroke with Transform, TimeOffset and FrameHold (#2559)
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_BLURCIMG, PLUGINID_OFX_TRANSFORM, PLUGINID_OFX_TIMEOFFSET, PLUGINID_OFX_FRAMEHOLD }, "openfx-misc") ) {
+        return;
+    }
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
