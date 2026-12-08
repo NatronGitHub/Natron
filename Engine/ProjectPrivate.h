@@ -189,6 +189,11 @@ public:
     bool findFormat(int index, Format* format) const;
     bool findFormat(const std::string& formatSpec, Format* format) const;
     /**
+     * @brief The index in the formats of the project format menu of the format of index savedIndex in that menu before
+     * Natron 2.2, which added formats to the built-in ones; -1 if there is none
+     **/
+    int formatIndexFromBefore22(int savedIndex) const;
+    /**
      * @brief Auto fills the project directory parameter given the project file path
      **/
     void autoSetProjectDirectory(const QString& path);
