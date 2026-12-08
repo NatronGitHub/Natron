@@ -65,7 +65,7 @@ TEST(SequenceParsing, TestHashCharacter) {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
         fileNames << file.fileName();
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
    }
     SequenceFromPattern sequence;
@@ -93,7 +93,7 @@ TEST(SequenceParsing, TestHashCharacter) {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
         fileNames << file.fileName();
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
 
@@ -117,7 +117,7 @@ TEST(SequenceParsing, TestHashCharacter) {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + number + QString::fromUtf8(".unittest") ) );
         fileNames << file.fileName();
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
    }
 
@@ -140,7 +140,7 @@ TEST(SequenceParsing, TestHashCharacter) {
         QFile file( dir.absoluteFilePath( QString::number(i) + QString::fromUtf8("test_") + number + QString::fromUtf8(".unittest") ) );
         fileNames << file.fileName();
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
    }
 
@@ -168,7 +168,7 @@ TEST(SequenceParsing, TestHashCharacter) {
         QFile file( dir.absoluteFilePath( QString::number(i + 1) + QString::fromUtf8("test_") + number + QString::fromUtf8(".unittest") ) );
         fileNames << file.fileName();
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     sequence.clear();
@@ -184,25 +184,25 @@ TEST(SequenceParsing, TestHashCharacter) {
     {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("12345.unittest") ) );
         fileNames << file.fileName();
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("93830.unittest") ) );
         fileNames << file.fileName();
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("03829.unittest") ) );
         fileNames << file.fileName();
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
    }
     {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("003830.unittest") ) );
         fileNames << file.fileName();
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
 
@@ -234,7 +234,7 @@ TEST(SequenceParsing, TestPrintfLikeSyntax) {
     for (int i = 0; i < sequenceItemsCount; ++i) {
         QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     SequenceFromPattern sequence;
@@ -260,7 +260,7 @@ TEST(SequenceParsing, TestPrintfLikeSyntax) {
         }
         QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + number + QString::fromUtf8(".unittest") ) );
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     sequence.clear();
@@ -296,7 +296,7 @@ TEST(SequenceParsing, TestPrintfLikeSyntax) {
 
         QFile file( dir.absoluteFilePath( shortNumber + QString::fromUtf8("test_") + number + QString::fromUtf8(".unittest") ) );
         std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
+        ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
         file.close();
     }
     sequence.clear();
@@ -349,7 +349,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".")  + viewName + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
         }
     }
@@ -373,7 +373,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("weird.") + viewName + QString::fromUtf8(".test_") + QString::number(i)  + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
         }
     }
@@ -398,7 +398,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".") + viewName + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
         }
     }
@@ -422,7 +422,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("weird") + viewName + QString::fromUtf8("test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
         }
     }
@@ -443,7 +443,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("weird.") + viewName + QString::fromUtf8(".test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
        }
     }
@@ -487,7 +487,7 @@ TEST(SequenceParsing, TestViews) {
             QFile file( dir.absoluteFilePath( QString::fromUtf8("weird.") + viewName + QString::fromUtf8(".test_") + QString::number(i) + QString::fromUtf8(".unittest") ) );
             std::cout << "Creating file: " << file.fileName().toStdString() << std::endl;
             filesCreated << file.fileName();
-            file.open(QIODevice::WriteOnly | QIODevice::Text);
+            ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
             file.close();
         }
     }
@@ -657,7 +657,7 @@ TEST(SequenceParsing, WrittenFilesAreFound) {
             for (int v = 0; v < 2; ++v) {
                 QFile file( QString::fromUtf8( generateFileNameFromPattern(pattern, views, f, v).c_str() ) );
                 filesCreated << file.fileName();
-                file.open(QIODevice::WriteOnly | QIODevice::Text);
+                ASSERT_TRUE( file.open(QIODevice::WriteOnly | QIODevice::Text) ) << file.fileName().toStdString();
                 file.close();
             }
         }

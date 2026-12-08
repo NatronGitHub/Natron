@@ -80,7 +80,9 @@ public:
             return;
         }
         _file = new QFile( fileName.c_str() );
-        _file->open(QIODevice::WriteOnly | QIODevice::Truncate);
+        if ( !_file->open(QIODevice::WriteOnly | QIODevice::Truncate) ) {
+            std::fprintf( stderr, "Log: cannot write %s: %s\n", fileName.c_str(), _file->errorString().toLocal8Bit().constData() );
+        }
         _stream = new QTextStream(_file);
     }
 
