@@ -198,17 +198,21 @@ void
 logOpenGLMessage(OFX::Host::LogLevel level,
                  const std::string& message)
 {
+    // HostSupportOpenGL's messages start with "OpenGL: ", Natron's don't: one prefix for both (#2202)
+    const std::string prefix("OpenGL: ");
+    const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
+
     switch (level) {
     case OFX::Host::LogLevel::Error:
     case OFX::Host::LogLevel::Warning:
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
         }
-        std::cerr << "OpenGL: " << message << std::endl;
+        std::cerr << prefix << text << std::endl;
         break;
     case OFX::Host::LogLevel::Info:
     case OFX::Host::LogLevel::Debug:
-        qDebug() << "OpenGL:" << message.c_str();
+        qDebug() << "OpenGL:" << text.c_str();
         break;
     }
 }
