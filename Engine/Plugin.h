@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <atomic>
 #include <vector>
 #include <set>
 #include <map>
@@ -187,6 +188,10 @@ class Plugin
     //Is not visible by the user, just for internal use
     bool _isInternalOnly;
 
+    // The last kOfxActionCreateInstance of this OFX plug-in returned kOfxStatUnlicensed: the missing-plug-ins reason
+    // says so (PlaceholderNode::getMissingPluginReason(), #2290). Atomic: a node may be created on a Python thread.
+    std::atomic<bool> _unlicensed;
+
     //When the plug-in is a PyPlug, if this is set to true, the script will not be embedded into a group
     bool _toolSetScript;
     mutable bool _activated;
@@ -224,6 +229,7 @@ public:
         , _isWriter(false)
         , _isDeprecated(false)
         , _isInternalOnly(false)
+        , _unlicensed(false)
         , _toolSetScript(false)
         , _openglRenderSupport(ePluginOpenGLRenderSupportNone)
     {
@@ -264,6 +270,7 @@ public:
         , _isWriter(isWriter)
         , _isDeprecated(isDeprecated)
         , _isInternalOnly(false)
+        , _unlicensed(false)
         , _toolSetScript(false)
         , _openglRenderSupport(ePluginOpenGLRenderSupportNone)
     {
@@ -295,6 +302,10 @@ public:
     bool getIsForInternalUseOnly() const { return _isInternalOnly; }
 
     void setForInternalUseOnly(bool b) { _isInternalOnly = b; }
+
+    bool isUnlicensed() const { return _unlicensed.load(); }
+
+    void setUnlicensed(bool unlicensed) { _unlicensed.store(unlicensed); }
 
     bool getIsDeprecated() const { return _isDeprecated; }
 

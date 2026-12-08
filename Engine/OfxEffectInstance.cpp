@@ -77,6 +77,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxParamInstance.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/ReadNode.h"
 #include "Engine/RotoLayer.h"
@@ -547,6 +548,28 @@ warnExtraSingleInstance(const OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
                                      .arg(label).arg(other) );
 }
 
+// records on the plug-in whether its kOfxActionCreateInstance said that it is not licensed, for the missing-plug-ins
+// reason (#2290)
+void
+setUnlicensed(const Node& node,
+              OfxStatus stat)
+{
+    const Plugin* plugin = node.getPlugin();
+    if (!plugin) {
+        return;
+    }
+    // (Node::getPlugin() is const: the application's plug-in list gives the same plug-in)
+    Plugin* binary = 0;
+    try {
+        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false);
+    } catch (const std::exception&) {
+        binary = 0;
+    }
+    if (binary) {
+        binary->setUnlicensed(stat == kOfxStatUnlicensed);
+    }
+}
+
 NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 void
@@ -769,6 +792,7 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
                 QReadLocker preferencesLocker(&_imp->preferencesLock);
                 stat = _imp->effect->createInstanceAction();
             }
+            setUnlicensed(*getNode(), stat);
             _imp->created = true;
             // WriteOIIO sets the visibility of its Views parameter from the format in its constructor:
             // hide it if the file name has a view pattern.
@@ -1037,6 +1061,7 @@ OfxEffectInstance::resumeSingleInstance()
         QReadLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->createInstanceAction();
     }
+    setUnlicensed(*getNode(), stat);
     if ( (stat != kOfxStatOK) && (stat != kOfxStatReplyDefault) ) {
         // The node stays, without a plug-in instance, and says so. Not quite what the spec asks: after a
         // failed kOfxActionCreateInstance "the host should destroy the instance handle and not attempt to
