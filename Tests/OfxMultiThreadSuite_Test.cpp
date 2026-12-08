@@ -41,6 +41,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -55,7 +56,10 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/OfxHost.h"
+
+#include "OfxTestPlugin.h"
 
 NATRON_NAMESPACE_USING
 
@@ -283,7 +287,7 @@ TEST(OfxMultiThreadSuite, LimitedToNumCPUs)
     appPTR->setNThreadsPerEffect(nThreadsPerEffect);
 
     if (nCPUs != 2) {
-        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool has no free thread";
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
     }
     EXPECT_EQ(2, calls.calls);
     EXPECT_EQ(1u, calls.maxIndex);
@@ -368,10 +372,89 @@ TEST(OfxMultiThreadSuite, ThreadFunctionsRunOnTheCPU)
     appPTR->setNThreadsPerEffect(nThreadsPerEffect);
 
     if (nCPUs != 2) {
-        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool has no free thread";
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
     }
     EXPECT_EQ(2, pool.calls);
     EXPECT_EQ(0, pool.openGLAllowed) << "thread pool";
     EXPECT_EQ(2, ownThreads.calls);
     EXPECT_EQ(0, ownThreads.openGLAllowed) << "threads of their own";
+}
+
+// The thread functions of multiThread() in a render action read the copy of the thread-local storage of the render
+// (threadFunctionWrapper() copies it with CopiedTLS_RAII): the Source image at the time of the render, and a parameter
+// read without a time, which is its value at the time of the render, not at the timeline's frame. On both paths of
+// multiThread(): the thread pool, and threads of their own (OfxThread) when the useThreadPool setting is off
+// (https://github.com/NatronGitHub/Natron/issues/2520).
+TEST(OfxMultiThreadSuite, ThreadFunctionsReadTheStorageOfTheRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginThreadedFetch, kNatronTestPluginParamRoD }) ) {
+        return;
+    }
+    const OfxMultiThreadSuiteV1* suite = fetchMultiThreadSuite();
+    ASSERT_TRUE(suite != 0);
+    const double kRenderTime = 5.;
+    const double kTimelineTime = 1.;
+    const int kSize = 24;
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr source = nodes.create(kNatronTestPluginParamRoD);
+    NodePtr fetch = nodes.create(kNatronTestPluginThreadedFetch);
+    ASSERT_TRUE(source && fetch);
+    ASSERT_TRUE( fetch->connectInput(source, 0) );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( source->getKnobByName("size") );
+    KnobDoublePtr value = std::dynamic_pointer_cast<KnobDouble>( fetch->getKnobByName("value") );
+    ASSERT_TRUE(size && value);
+    size->setValue(kSize);
+    value->setValueAtTime(kTimelineTime, 10., ViewSpec::all(), 0);
+    value->setValueAtTime(kRenderTime, 50., ViewSpec::all(), 0);
+    const SequenceTime savedTimelineTime = app->getTimeLine()->currentFrame();
+    app->getTimeLine()->seekFrame(kTimelineTime, false, NULL, eTimelineChangeReasonOtherSeek);
+
+    int nThreadsToRender = 0;
+    int nThreadsPerEffect = 0;
+    appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
+    appPTR->setNThreadsPerEffect(2);
+    // multiThreadNumCPUs gives 2 whatever the number of CPUs of the machine, unless the pool is busy (the render may
+    // itself run on a thread of the pool)
+    QThreadPool* pool = QThreadPool::globalInstance();
+    const int maxThreadCount = pool->maxThreadCount();
+    pool->setMaxThreadCount( std::max(maxThreadCount, 4) );
+    const bool oldUseThreadPool = appPTR->getUseThreadPool();
+    unsigned int nCPUs = 0;
+    EXPECT_EQ( kOfxStatOK, suite->multiThreadNumCPUs(&nCPUs) );
+    const std::string prefix = "ThreadedFetch.";
+    const std::string sourceImage = prefix + "image.0_0_" + std::to_string(kSize) + "_" + std::to_string(kSize);
+    for (int useThreadPool = 1; (nCPUs == 2) && (useThreadPool >= 0); --useThreadPool) {
+        SCOPED_TRACE(useThreadPool ? "thread pool" : "threads of their own");
+        appPTR->setUseThreadPool( (bool)useThreadPool );
+        appPTR->clearAllCaches(); // the render action runs at each pass
+        const int failed = NatronTestPlugin::counter(prefix + "multiThread.failed");
+        const int images = NatronTestPlugin::counter(sourceImage);
+        const int noImage = NatronTestPlugin::counter(prefix + "noImage");
+        const int renderTimeValue = NatronTestPlugin::counter(prefix + "value.50");
+        const int otherThread = NatronTestPlugin::counter(prefix + "otherThread");
+        const int pluginThread = NatronTestPlugin::counter(prefix + "pluginThread.noImage") +
+                                 NatronTestPlugin::counter(prefix + "pluginThread." + sourceImage.substr( prefix.size() ) );
+        EXPECT_TRUE( bool( NatronTestPlugin::renderFrame(fetch, kRenderTime) ) );
+        EXPECT_EQ( failed, NatronTestPlugin::counter(prefix + "multiThread.failed") );
+        EXPECT_EQ( noImage, NatronTestPlugin::counter(prefix + "noImage") ) << "a thread function got no Source image";
+        EXPECT_EQ( images + 2, NatronTestPlugin::counter(sourceImage) ) << "the Source image of the render";
+        EXPECT_EQ( renderTimeValue + 2, NatronTestPlugin::counter(prefix + "value.50") ) << "the value at the time of the render";
+        // a thread function in another thread than the render's, which reads the copy (with the thread pool, the
+        // last one runs in the calling thread)
+        EXPECT_LE( otherThread + 1, NatronTestPlugin::counter(prefix + "otherThread") );
+        // a thread of the plug-in, which the host doesn't know, may get an image or not, but it doesn't crash Natron
+        // (getImage() dereferenced its missing thread-local storage)
+        EXPECT_EQ( pluginThread + 1, NatronTestPlugin::counter(prefix + "pluginThread.noImage") +
+                   NatronTestPlugin::counter(prefix + "pluginThread." + sourceImage.substr( prefix.size() ) ) );
+    }
+    appPTR->setUseThreadPool(oldUseThreadPool);
+    appPTR->setNThreadsPerEffect(nThreadsPerEffect);
+    pool->setMaxThreadCount(maxThreadCount);
+    app->getTimeLine()->seekFrame(savedTimelineTime, false, NULL, eTimelineChangeReasonOtherSeek);
+
+    if (nCPUs != 2) {
+        GTEST_SKIP() << "multiThreadNumCPUs gives " << nCPUs << ", not 2: the global thread pool is busy";
+    }
 }

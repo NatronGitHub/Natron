@@ -1063,7 +1063,8 @@ EffectInstance::getImage(int inputNb,
             return ImagePtr();
         }
 
-        if ( inputImg && inputImagesThreadLocal.empty() ) {
+        // no thread-local storage on a thread that Natron doesn't know (see below, #2520)
+        if ( tls && inputImg && inputImagesThreadLocal.empty() ) {
             ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
             tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
         }
@@ -1179,7 +1180,9 @@ EffectInstance::getImage(int inputNb,
 
 #endif
 
-    if ( inputImagesThreadLocal.empty() ) {
+    // no thread-local storage on a thread that Natron doesn't know (one of the plug-in's own), which got made-up
+    // arguments above: dereferencing it crashed (#2520)
+    if ( tls && inputImagesThreadLocal.empty() ) {
         ///If the effect is analysis (e.g: Tracker) there's no input images in the thread-local storage, hence add it
         tls->currentRenderArgs.inputImages[inputNb].push_back(inputImg);
     }
