@@ -515,7 +515,7 @@ TEST_F(OfxViewParamsTest, LoadKeepsTheIndexOfAMissingView)
 
     // unknown names; a name in another case
     chooseCenter();
-    saveAndLoad( [this](QString& text) {
+    saveAndLoad( [](QString& text) {
         replaceIn( text, "<ChoiceLabel>Center</ChoiceLabel>", "<ChoiceLabel>NoSuchView</ChoiceLabel>" );
         replaceIn( text, "<item>Center</item>", "<item>NoSuchView</item>" );
         replaceIn( text, "<ChoiceLabel>Right</ChoiceLabel>", "<ChoiceLabel>left</ChoiceLabel>" );
