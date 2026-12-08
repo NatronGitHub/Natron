@@ -26,6 +26,7 @@
 // - #1594: the table of contents is replaced atomically, so a reader never sees a partial one.
 // - #1815: the table of contents is read back as it was written.
 // - #1812: the frame range of a DiskCache node follows the project range.
+// - #2595: an image rendered only in part is not restored as rendered.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -160,10 +161,12 @@ protected:
         return ImageKey(_holder.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
     }
 
-    // Creates an image stored on disk in the cache, and moves it to the disk portion of the cache
+    // Creates an image stored on disk in the cache, rendered (in whole, or only renderedPart of it), and moves it to
+    // the disk portion of the cache
     void createImageOnDisk(const ImageCachePtr& cache,
                            const ImageKey& key,
-                           unsigned int mipmapLevel) const
+                           unsigned int mipmapLevel,
+                           const RectI& renderedPart = RectI()) const
     {
         // The rod is 16x16 pixels at the given mipmap level
         const double s = 16. * (1 << mipmapLevel);
@@ -175,6 +178,7 @@ protected:
         ASSERT_TRUE( bool(image) );
         image->allocateMemory();
         ASSERT_TRUE( image->isStoredOnDisk() );
+        image->markForRendered( renderedPart.isNull() ? image->getBounds() : renderedPart );
         image.reset();
         // Unmaps the file and moves the entry to the disk portion
         cache->clearInMemoryPortion(false);
@@ -248,6 +252,33 @@ TEST_F(DiskCacheTest, RestoredEntriesCountInDiskSize)
     _cache->restore(toc);
     EXPECT_EQ( 2U, allEntries(_cache).size() );
     EXPECT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
+}
+
+// The bitmap of an image (which of its pixels are rendered) is not saved, and a restored image is marked
+// rendered everywhere: an image rendered only in part (an aborted render, a render of part of the RoD) is not saved,
+// so that its pixels never rendered are not shown as rendered in the next session (#2595). A complete image is
+// restored.
+TEST_F(DiskCacheTest, ImageRenderedInPartIsNotRestored)
+{
+    const ImageKey completeKey = makeKey(0x1111111111111111ULL);
+    const ImageKey partKey = makeKey(0x2222222222222222ULL);
+    createImageOnDisk(_cache, completeKey, 0);
+    createImageOnDisk( _cache, partKey, 0, RectI(0, 0, 16, 8) );
+    ASSERT_EQ( 2U, allEntries(_cache).size() );
+
+    ImageCache::CacheTOC toc;
+    _cache->save(&toc);
+    ASSERT_EQ( 1U, toc.size() );
+    EXPECT_EQ( completeKey.getTreeVersion(), toc.front().key.getTreeVersion() );
+    _cache.reset();
+
+    _cache = makeCache();
+    _cache->restore(toc);
+    const std::list<ImagePtr> entries = allEntries(_cache);
+    ASSERT_EQ( 1U, entries.size() );
+    EXPECT_TRUE( entries.front()->isComplete() );
+    std::list<ImagePtr> images;
+    EXPECT_FALSE( _cache->get(partKey, &images) );
 }
 
 // #1128: removing the backing file of an entry subtracts its size once, even if it is called again when the entry
