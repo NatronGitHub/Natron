@@ -69,6 +69,30 @@ def top_level_widgets():
     return _widgets_only(qt_modules()[2].QApplication.topLevelWidgets())
 
 
+def tree_rows(view):
+    """The (text, QModelIndex) pairs of the rows of view, a QTreeView.
+
+    Every row at any depth, not in the view's order. Read through the model, with no QTreeWidgetItem wrapper (see
+    the GUI testing guide); use an index before the rows change.
+    """
+    model = view.model()
+    rows = []
+    parents = [qt_modules()[0].QModelIndex()]  # the root
+    while parents:
+        parent = parents.pop()
+        for row in range(model.rowCount(parent)):
+            index = model.index(row, 0, parent)
+            rows.append((index.data(), index))
+            parents.append(index)
+    return rows
+
+
+def tree_children(index):
+    """The texts of the rows under the row at index (a QModelIndex from tree_rows())."""
+    model = index.model()
+    return [model.index(row, 0, index).data() for row in range(model.rowCount(index))]
+
+
 def test_plugin_counter(name):
     """A counter of the test plug-in (see Tests/OfxTestPlugin/NatronTestPlugin.cpp), e.g. "Generator.render"."""
     path = os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")
