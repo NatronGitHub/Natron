@@ -1456,6 +1456,19 @@ ofxComponentsOfMetadata(const NodeMetadata& metadata,
 
     return ImagePlaneDesc::mapPlaneToOFXComponentsTypeString(natronPlane);
 }
+
+// "In all contexts, except for the general context, mandated input clips cannot have their component types remapped,
+// nor can the output" (ofxClipPreferences.rst): in the Filter and Generator contexts, the components of Output and of
+// the mandated inputs are the host's. (The Paint, Retimer and Transition contexts fix all the pixel preferences of these
+// clips: pluginMayNotSetPixelPreferences(). The Reader, Writer and Tracker contexts are not OFX contexts: Natron treats
+// them as General.)
+bool
+pluginMayNotSetComponents(const std::string& context,
+                          const OFX::Host::ImageEffect::ClipInstance& clip)
+{
+    return (context == kOfxImageEffectContextFilter || context == kOfxImageEffectContextGenerator) &&
+           ( clip.isOutput() || !clip.isOptional() );
+}
 } // anonymous namespace
 
 void
@@ -1597,7 +1610,9 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
         try {
             // the requests ignored in the Paint, Retimer and Transition contexts, as HostSupport's getClipPreferences()
             // names them: " <property> <value>;"
-            std::string ignored;
+            std::string ignored; // the pixel preferences of the Paint, Retimer and Transition contexts
+            std::string ignoredComponents; // the components of the Filter and Generator contexts
+            std::string invalidPARs; // the PARs that are not positive and finite, on any clip
             /// OK, go pump the components/depths back into the clips themselves
             for (std::map<std::string, OFX::Host::ImageEffect::ClipInstance*>::iterator it = _clips.begin();
                  it != _clips.end();
@@ -1646,10 +1661,14 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 // plug-in gives it None, e.g. the components it read on an unconnected input (#2302)
                 bool keepDefaultComponents = (ofxComponentsType == kOfxImageComponentNone) &&
                                              ( clip->isOutput() || clip->getConnected() );
-                if ( !keepDefaultComponents && fixedPixelPreferences ) {
-                    keepDefaultComponents = true;
-                    if ( ofxComponentsType != ofxComponentsOfMetadata(defaultPrefs, inputNb) ) {
-                        ignored += " " + componentParamName + " " + ofxComponentsType + ";";
+                if (!keepDefaultComponents) {
+                    const bool fixedComponents = pluginMayNotSetComponents(getContext(), *clip);
+                    if (fixedPixelPreferences || fixedComponents) {
+                        keepDefaultComponents = true;
+                        if ( ofxComponentsType != ofxComponentsOfMetadata(defaultPrefs, inputNb) ) {
+                            std::string& list = fixedPixelPreferences ? ignored : ignoredComponents;
+                            list += " " + componentParamName + " " + ofxComponentsType + ";";
+                        }
                     }
                 }
                 if (!keepDefaultComponents) {
@@ -1669,8 +1688,15 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                 }
 
                 // (Natron applies input PARs too, so its warning may name one; HostSupport never reads them)
+                // The PAR "must be set to a positive non zero double value" (ofxImageEffect.h): otherwise the host's
+                // value stays, on any clip, as HostSupport does for the output. (NodeMetadata::setPixelAspectRatio()
+                // would replace it with 1, the PAR of an anamorphic input would be lost.)
                 const double par = outArgs.getDoubleProperty(parParamName);
-                if (!fixedPixelPreferences) {
+                if ( !(par > 0.) || OFX::IsInfinite(par) ) { // !(par > 0.) is also true for a NaN
+                    std::ostringstream value;
+                    value << par;
+                    invalidPARs += " " + parParamName + " " + value.str() + ";";
+                } else if (!fixedPixelPreferences) {
                     defaultPrefs.setPixelAspectRatio(inputNb, par);
                 } else if ( par != defaultPrefs.getPixelAspectRatio(inputNb) ) {
                     std::ostringstream value;
@@ -1678,11 +1704,19 @@ OfxImageEffectInstance::getClipPreferences_safe(NodeMetadata& defaultPrefs,
                     ignored += " " + parParamName + " " + value.str() + ";";
                 }
             }
-            if ( !ignored.empty() ) {
+            if ( !ignored.empty() || !ignoredComponents.empty() || !invalidPARs.empty() ) {
                 // once per action call, naming each clip and property, as HostSupport's getClipPreferences()
-                const std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
-                                            getContext() + ": \"a plugin cannot change any of the pixel preferences of any of the clips\" "
-                                            "(ofxImageEffectContexts.rst), ignored:" + ignored;
+                std::string message = "OFX: warning: " + getDescriptor().getPlugin()->getIdentifier() + ": " kOfxImageEffectActionGetClipPreferences " in " +
+                                      getContext() + ":";
+                if ( !ignored.empty() ) {
+                    message += " \"a plugin cannot change any of the pixel preferences of any of the clips\" (ofxImageEffectContexts.rst), ignored:" + ignored;
+                }
+                if ( !ignoredComponents.empty() ) {
+                    message += " \"mandated input clips cannot have their component types remapped, nor can the output\" (ofxClipPreferences.rst), ignored:" + ignoredComponents;
+                }
+                if ( !invalidPARs.empty() ) {
+                    message += " the pixel aspect ratio \"must be set to a positive non zero double value\" (ofxImageEffect.h), ignored:" + invalidPARs;
+                }
                 LogEntry::LogEntryColor c;
                 if ( effect && effect->getNode()->getColor(&c.r, &c.g, &c.b) ) {
                     c.colorSet = true;
