@@ -122,13 +122,26 @@ The cache settings are in **Edit > Preferences > Caching**:
 **Maximum amount of RAM memory used for caching (% of total RAM)**
    The size of the per-node RAM cache, as a percentage of the total RAM of the
    computer. The size in bytes is shown next to the field. Default: 50%.
+   Below this size, the cache gives memory back only when the system is short
+   of it. On macOS, on Windows, and on Linux with pressure stall information,
+   Natron trims its RAM cache when the system reports memory pressure (to
+   three quarters of its size, or to a quarter when the pressure is
+   critical), the least recently used images first. The systems keep
+   reporting pressure long after it started (macOS for hours), so after each
+   trim the *System RAM to keep free* setting decides when the cache may grow
+   again.
 
 **System RAM to keep free (% of total RAM)**
    The amount of RAM that Natron leaves to the system and to the other
-   applications. When the free RAM goes under this limit, Natron removes
-   images from its RAM cache instead of using more memory, even if the cache
-   has not reached its maximum size. A value that is too low can make the
-   whole computer slow. Default: 20%.
+   applications. When the free RAM goes under this limit, Natron trims its
+   RAM cache by a quarter at a time instead of using more memory, even if the
+   cache has not reached its maximum size, and the cache grows again only
+   once this much RAM plus 5% of the RAM is free. On macOS, the free RAM is
+   the memory that macOS counts as available (neither wired nor compressed).
+   The Linux distributions that turn pressure stall information off (Red Hat
+   Enterprise Linux and Rocky Linux, unless booted with ``psi=1``) rely on
+   this setting alone. A value that is too low can make the whole computer
+   slow. Default: 10%.
 
 **Maximum playback disk cache size (GiB)**
    The maximum size of the playback cache. Default: 5 GiB.
@@ -268,8 +281,9 @@ Keeping a large script fast
   Crop or a Reformat early in the tree can help. See
   :doc:`compositing-reformat`.
 - **Give Natron enough RAM, but not all of it.** If the computer becomes slow
-  when Natron renders, raise **System RAM to keep free**. If you have a lot of
-  RAM and a complex script, try **Aggressive caching**.
+  when Natron renders, lower **Maximum amount of RAM memory used for caching**
+  or raise **System RAM to keep free**. If you have a lot of RAM and a
+  complex script, try **Aggressive caching**.
 - **Find the slow nodes.** With **Render > Enable Render Statistics**
   (:kbd:`F2`) on, the **Render statistics** window shows how long each node
   took to render the frame shown in the Viewer.

@@ -1370,14 +1370,17 @@ Settings::initializeKnobsCaching()
     _unreachableRAMPercent->disableSlider();
     _unreachableRAMPercent->setMinimum(0);
     _unreachableRAMPercent->setMaximum(90);
-    _unreachableRAMPercent->setHintToolTip(tr("This determines how much RAM should be kept free for other applications "
-                                              "running on the same system. "
-                                              "When this limit is reached, the caches start recycling memory instead of growing. "
-                                              //"A reasonable value should be set for it allowing the caches to stay in physical RAM " // users don't understand what swap is
-                                              //"and avoid being swapped-out on disk. "
-                                              "This value should reflect the amount of memory "
-                                              "you want to keep available on your computer for other usage. "
-                                              "A low value may result in a massive slowdown and high disk usage.")
+    _unreachableRAMPercent->setHintToolTip(tr("How much RAM to leave to the system and the other applications. When "
+                                              "the free RAM goes below this limit, the RAM cache is trimmed by a "
+                                              "quarter at a time, the least recently used images first, and it grows "
+                                              "again only once this much RAM plus 5 % of the RAM is free. On macOS, "
+                                              "on Windows and on Linux with pressure stall information, the RAM cache "
+                                              "is also trimmed when the system reports memory pressure, and this "
+                                              "limit decides the rest of the time (on macOS, a report that the "
+                                              "pressure is back to normal also lets the RAM cache grow again). On "
+                                              "macOS, the free RAM is the "
+                                              "memory that macOS counts as available (neither wired nor compressed). "
+                                              "A value that is too low can make the whole computer slow.")
                                            );
     _unreachableRAMPercent->setAddNewLine(false);
     _cachingTab->addKnob(_unreachableRAMPercent);
@@ -1638,7 +1641,7 @@ Settings::setDefaultValues()
     // Caching
     _aggressiveCaching->setDefaultValue(false);
     _maxRAMPercent->setDefaultValue(50, 0);
-    _unreachableRAMPercent->setDefaultValue(20); // see https://github.com/NatronGitHub/Natron/issues/486
+    _unreachableRAMPercent->setDefaultValue(10); // the free-RAM rule of MemoryPressureMonitor: alone where the system reports no memory pressure, between its signals elsewhere
     _maxViewerDiskCacheGB->setDefaultValue(5, 0);
     _maxDiskCacheNodeGB->setDefaultValue(10, 0);
     //_diskCachePath
