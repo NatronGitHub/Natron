@@ -32,6 +32,10 @@
 
 #include <gtest/gtest.h>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 #include "Engine/MemoryInfo.h"
 
 NATRON_NAMESPACE_USING
@@ -83,5 +87,43 @@ TEST(MemoryInfo, FreePhysicalRAMIsMemAvailableOnLinux)
 
     EXPECT_LE( freeRAM, getSystemTotalRAM() );
     EXPECT_NEAR( double(freeRAM), double(*available), 0.25 * double(*available) );
+}
+#endif
+
+// #2595: on macOS, the free RAM is what the kernel counts as available, as memory_pressure reports it: the free and
+// inactive pages alone made the cache evict its images on a 48 GiB Mac that reported 26 % free while memory_pressure
+// reported 51 % and kern.memorystatus_level no pressure. The counts are those that vm_stat printed on that Mac (16 KiB
+// pages; its "Pages free" leaves out the speculative pages), when memory_pressure printed "System-wide memory free
+// percentage: 46%".
+TEST(MemoryInfo, MachAvailablePagesIsTheKernelsAvailableMemory)
+{
+    MachVMPageCounts pages;
+    pages.free = 4045;
+    pages.active = 711729;
+    pages.inactive = 706069;
+    pages.speculative = 3607;
+    const U64 totalPages = 3145728; // 48 GiB
+
+    const U64 available = machAvailablePages(pages);
+
+    EXPECT_EQ(4045ULL + 711729 + 706069 + 3607, available);
+    // the kernel's memorystatus_level: available * 100 / total pages, rounded down
+    EXPECT_EQ( 45ULL, available * 100 / totalPages );
+    // the free and inactive pages, the measure before: 22 %
+    EXPECT_EQ( 22ULL, (pages.free + pages.inactive) * 100 / totalPages );
+}
+
+#if defined(__APPLE__)
+// The free RAM agrees with kern.memorystatus_level (read microseconds apart, and the kernel updates the level only when
+// its page counts change: a tolerance of 10 % of the RAM)
+TEST(MemoryInfo, FreePhysicalRAMIsMemorystatusLevelOnMacOS)
+{
+    int level = -1;
+    std::size_t size = sizeof(level);
+    ASSERT_EQ( 0, sysctlbyname("kern.memorystatus_level", &level, &size, NULL, 0) );
+    const double total = double( getSystemTotalRAM() );
+    const double freePercent = 100. * double( getAmountFreePhysicalRAM() ) / total;
+
+    EXPECT_NEAR(double(level), freePercent, 10.);
 }
 #endif
