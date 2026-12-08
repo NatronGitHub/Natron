@@ -528,8 +528,9 @@ WriteNodePrivate::destroyWriteNode()
 
 
     //This will remove the GUI of non generic parameters
+    // The old encoder is still set here, so the panel keeps its ID, version and help (see
+    // DockablePanel::onKnobsRecreated()) until the next encoder replaces them, or for good if none matches the file.
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
 
     if (embeddedNode) {
         embeddedNode->destroyNode(true, false);
@@ -962,7 +963,7 @@ WriteNodePrivate::createWriteNode(bool throwErrors,
 
     //This will refresh the GUI with this Reader specific parameters
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
+    // the panel also shows the ID, version and help of the new plug-in (DockablePanel::onKnobsRecreated(), #191)
 
     KnobIPtr knob = writeNode ? writeNode->getKnobByName(kOfxImageEffectFileParamName) : _publicInterface->getKnobByName(kOfxImageEffectFileParamName);
     if (knob) {

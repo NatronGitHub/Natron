@@ -298,6 +298,15 @@ private:
 
     QString helpString() const;
 
+    // the plug-in label, ID, version and help of the panel from the plug-in of nodeForDocumentation; false if it has none
+    bool setPluginInfo(const NodePtr& nodeForDocumentation);
+
+    // "name version major.minor", with the version set by setPluginInfo()
+    QString pluginVersioned(const QString& name) const;
+
+    // the icon of the plug-in of nodeForDocumentation in the header, hidden if it has none
+    void refreshPluginIcon(const NodePtr& nodeForDocumentation);
+
     std::unique_ptr<DockablePanelPrivate> _imp;
 };
 
