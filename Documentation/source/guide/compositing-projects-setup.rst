@@ -108,9 +108,12 @@ example as the A input of a Merge, the background of a Roto, or the input of
 a Write node that writes RGB, the image gets black red, green and blue
 channels, with the matte in the alpha channel. Natron 2.5 and earlier copied
 the matte into red, green and blue instead, which made it grey, and white
-where it is opaque.
+where it is opaque. A one-channel layer that is not an alpha, such as a
+depth pass, goes to red, green, blue and alpha in every project (see
+:ref:`channels-layer-conversion`).
 
-**Natron 2.5 Alpha to Color** gives the conversion of Natron 2.5. It is
+**Natron 2.5 Alpha to Color** gives the conversion of Natron 2.5, which
+copies any one-channel image or layer into red, green, blue and alpha. It is
 checked when a project saved by Natron 2.5 or earlier opens, so that it keeps
 its look, and it is saved with it. It is unchecked in new projects. It
 applies to every node of the project, including the nodes pasted into it from

@@ -322,8 +322,10 @@ Layers and alpha
 When a file contains several layers (EXR, TIFF, PSD, XCF, SVG, PDF, ...), the
 **Output Layer** parameter of the Read node selects the layer that goes to the
 main color channels. All the layers are also available downstream, for example
-with a :ref:`Shuffle <net.sf.openfx.ShufflePlugin>` node. See
-:doc:`compositing-channels`.
+with a :ref:`Shuffle <net.sf.openfx.ShufflePlugin>` node, or with the layer
+menus of the nodes. See :doc:`compositing-channels`, and
+:ref:`channels-layer-conversion` for what a node gets from a layer with
+fewer than four channels, such as a depth pass.
 
 To write several layers in one file, check **All Planes** in WriteOIIO and
 write to OpenEXR.
