@@ -5,7 +5,7 @@
 #    scratch directory as on the source tree (recursion, suffix filter, sorted list); a CRLF line
 #    checks that line endings are kept, and the errors give status 2.
 # 2. tests/equivalence_test.py compares the two tools on a generated corpus (with a Qt 5 build) and
-#    on the directories of Natron's own code in TREE.
+#    on the directories of Natron's own code in TREE, which .git-hooks/pre-commit defines.
 
 function(run_normalize expected_status)
     execute_process(COMMAND ${TOOL} ${ARGN} RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
@@ -80,8 +80,10 @@ check_tool(${QT_MAJOR} ${WORK}/cpp)
 set(TOOL ${PYTHON} ${NORMALIZE_PY})
 check_tool(5 ${WORK}/py)
 
-# the directories of Natron's own code
-set(dirs Global Engine Gui App Renderer PythonBin Tests)
+# the directories of Natron's own code: SOURCE_DIRS="..." in the pre-commit hook
+file(STRINGS ${TREE}/.git-hooks/pre-commit dirs REGEX "^SOURCE_DIRS=")
+string(REGEX REPLACE "^SOURCE_DIRS=\"(.*)\"$" "\\1" dirs "${dirs}")
+separate_arguments(dirs UNIX_COMMAND "${dirs}")
 execute_process(COMMAND ${PYTHON} ${CMAKE_CURRENT_LIST_DIR}/equivalence_test.py
                     --cpp ${NORMALIZE} --py ${NORMALIZE_PY} --qt-major ${QT_MAJOR}
                     --work ${WORK}/equivalence --tree ${TREE} ${dirs}

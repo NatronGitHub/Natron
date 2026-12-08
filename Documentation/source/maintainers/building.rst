@@ -356,6 +356,36 @@ itself, which runs astyle and restores the warning names, then re-stage it::
     .git-hooks/pre-commit --fix path/to/File.cpp
     git add path/to/File.cpp
 
+The hook also checks that the ``SIGNAL()``/``SLOT()`` strings of these files are
+normalized, with ``tools/normalize/normalize.py`` (Python 3.8 or later; see
+``tools/normalize/README.md``). The string-based connections are the Qt 4 way,
+not the recommended one with Qt 5 and Qt 6, where the pointer-to-member
+``connect`` is checked at compile time; porting them is the long-term plan.
+Until then, writing their strings in the normalized form (what
+``QMetaObject::normalizedSignature()`` returns) avoids normalizing them again at
+run time, at each ``connect()``. If the hook complains about the strings,
+normalize and re-stage the file::
+
+    python3 tools/normalize/normalize.py --modify path/to/File.cpp
+    git add path/to/File.cpp
+
+astyle's ``-p`` adds a space after the commas inside these strings, so the hook
+normalizes astyle's output before comparing it, and ``--fix`` runs
+``normalize.py`` after astyle. The Linux CI job runs ``normalize.py`` on the
+whole of Natron's own code (the directories that ``.git-hooks/pre-commit --dirs``
+prints) and fails when a file needs changes.
+
+``normalize.py`` applies the rules of Qt 5.15's
+``QMetaObject::normalizedSignature()``: on RB-2.6, Qt 5 is the reference, and
+``normalize.py`` is what CI checks. Qt 6 spells some types differently
+(``QVector<T>`` and ``QList<T>``, ``> >`` and ``>>``, ``long int`` and ``long``,
+...), and Qt 5 would not match these spellings. The ``normalize`` program
+(``tools/normalize/main.cpp``, built with the tests as
+``build/tools/normalize/normalize``) calls Qt's own function; it is the
+reference that the ``normalize_tool`` test compares ``normalize.py`` with. A Qt 6
+build of it refuses the Qt 6 spellings that it knows of, but that list is not
+exhaustive.
+
 A ``.clang-format`` file is also provided for editor integration, but astyle is
 the authoritative formatter used by the hook.
 

@@ -61,9 +61,21 @@ A `<path>` is a file, or a directory searched recursively for C++ files (`*.cpp`
 with status 1 if there are any (0 if there are none, 2 on an error). With `--modify`, it rewrites
 them in place (each file is replaced only once it is completely written) and lists them.
 
-Run it on Natron's own code only, never on `libs/` or other bundled code:
+Run it on Natron's own code only, never on `libs/` or other bundled code. The pre-commit hook defines
+the list of these directories, and `.git-hooks/pre-commit --dirs` prints it:
 
 ```
-python3 tools/normalize/normalize.py Global Engine Gui App Renderer PythonBin Tests
-python3 tools/normalize/normalize.py --modify Global Engine Gui App Renderer PythonBin Tests
+python3 tools/normalize/normalize.py $(.git-hooks/pre-commit --dirs)
+python3 tools/normalize/normalize.py --modify $(.git-hooks/pre-commit --dirs)
 ```
+
+## CI check and pre-commit hook
+
+The Linux CI job runs `normalize.py` in check mode on these directories, and fails if a file needs
+changes, printing the files and the command that fixes them.
+
+The pre-commit hook (`.git-hooks/pre-commit`) runs `normalize.py` on the staged C++ files. When
+strings need normalizing it prints the command to run,
+`python3 tools/normalize/normalize.py --modify FILE`; when normalize.py fails, it prints its error.
+astyle's `-p` pads the commas in the strings, so the hook normalizes astyle's output before comparing
+it with the staged file, and `.git-hooks/pre-commit --fix` runs normalize.py after astyle.
