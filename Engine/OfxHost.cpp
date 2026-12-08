@@ -32,6 +32,7 @@
 #include <cstdint> // std::uint64_t
 #include <memory>
 #include <fstream>
+#include <iostream>
 #include <new> // std::bad_alloc
 #include <stdexcept> // std::exception
 #include <cctype> // tolower
@@ -94,6 +95,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 
 #include <tuttle/ofxReadWrite.h>
 #include <ofxhParametricParam.h> //our version of parametric param suite support
+#include <ofxhUtilities.h> // setLogHook()
 
 #include "Global/GlobalDefines.h"
 #include "Global/StrUtils.h"
@@ -130,6 +132,33 @@ CLANG_DIAG_ON(unknown-pragmas)
 
 NATRON_NAMESPACE_ENTER
 // to disambiguate with the global-scope ::OfxHost
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The messages of core HostSupport (OFX::Host::setLogHook(), ofxhUtilities.h: the plug-in scan and cache, Load and
+// Describe failures, a write to a read-only property): printed, as without a hook, and the errors and warnings also in
+// Natron's error log, without their "OFX: " prefix (#2202). It may run on any thread: it must not throw, log or take a
+// lock that a thread calling HostSupport may hold. The error log's mutex is only held to append to it. After
+// ~AppManager has started, appPTR is null: printed only.
+void
+logHostSupportMessage(OFX::Host::LogLevel level,
+                      const std::string& message,
+                      void* /*user*/)
+{
+    try {
+        std::cerr << message << std::endl;
+        AppManager* app = appPTR;
+        if ( app && ( (level == OFX::Host::LogLevel::Error) || (level == OFX::Host::LogLevel::Warning) ) ) {
+            const std::string prefix("OFX: ");
+            const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
+            app->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+        }
+    } catch (...) {
+        // nothing else can be done with the message
+    }
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 
 #ifdef OFX_SUPPORTS_MULTITHREAD
@@ -231,6 +260,8 @@ OfxHost::OfxHost()
     // silently accepted before openfx #91: warn instead of failing the action, so that
     // existing third-party plug-ins keep working.
     OFX::Host::Property::setPluginReadOnlyPolicy(OFX::Host::Property::ePluginReadOnlyWarn);
+    // before the plug-in scan (loadOFXPlugins()), whose messages would otherwise only be printed
+    OFX::Host::setLogHook(logHostSupportMessage, 0);
     _imp->imageEffectPluginCache = std::make_shared<OFX::Host::ImageEffect::PluginCache>((OFX::Host::ImageEffect::Host*)this);
 }
 
@@ -238,6 +269,7 @@ OfxHost::~OfxHost()
 {
     //Clean up, to be polite.
     unloadPlugins();
+    OFX::Host::setLogHook(0, 0);
 }
 
 OfxHost::OfxHostDataTLSPtr

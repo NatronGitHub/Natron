@@ -90,6 +90,7 @@ set(Tests_SOURCES
     OfxInstanceChangedGIL_Test.cpp
     OfxInstanceChangedLock_Test.cpp
     OfxInstanceEdit_Test.cpp
+    OfxLogHook_Test.cpp
     OfxMultiThreadSuite_Test.cpp
     OfxMultiplePAR_Test.cpp
     OfxParamKeys_Test.cpp
