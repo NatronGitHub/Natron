@@ -330,9 +330,15 @@ with ``QApplication.allWidgets()`` and ``QApplication.topLevelWidgets()``. Shibo
 address of its C++ object. The wrapper of an object that is not a ``QObject`` (e.g. a ``QTreeWidgetItem``)
 stays registered after C++ deletes the object, while Python still references it (seen with PySide6), and a
 widget made later at the same address comes back as that wrapper. The helpers keep only the ``QWidget``
-wrappers, so such a widget is missing from their list. Don't keep the wrappers of tree items (or of other
-objects that are not a ``QObject``) longer than needed: walk a tree with a loop, not with a recursive nested
-function (its reference cycle keeps them), and don't store them in a module-level variable.
+wrappers, so such a widget is missing from their list.
+
+A test reads the rows of a tree view (e.g. the dope sheet's ``Natron::HierarchyView``) with ``tree_rows()``
+and ``tree_children()`` of ``natrontest.py``, which go through the view's model (``QModelIndex`` values), not
+with ``topLevelItem()`` and ``child()``. PySide6 makes the wrapper that ``child()`` returns a child of the
+wrapper of its parent item: when the parent's wrapper is freed during a walk, its children's wrappers become
+invalid while their rows still exist ("Internal C++ object already deleted"). Use a ``QModelIndex`` before
+the rows change (e.g. ``visualRect(index)`` to click a row), and don't keep the wrappers of other objects that
+are not a ``QObject`` longer than needed.
 
 The helpers of ``natrontest.py`` drive the widgets that have no unique name: ``find_widgets()`` finds
 widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget can

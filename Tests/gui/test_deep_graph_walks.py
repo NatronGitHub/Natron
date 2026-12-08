@@ -41,19 +41,11 @@ def dope_sheet_rows(label):
     """The texts of the rows under the row of the node labelled label in the dope sheet (node and parameter rows)."""
     views = [w for w in all_widgets() if w.metaObject().className() == "Natron::HierarchyView"]
     check(views, "no dope sheet")
-    # iterative, not a recursive nested function: its reference cycle would keep the item wrappers after the rows
-    # are deleted (see all_widgets())
     found = []
     for view in views:
-        items = [view.topLevelItem(i) for i in range(view.topLevelItemCount())]
-        while items:
-            item = items.pop()
-            if item.text(0) == label:
-                found.append(item)
-            items += [item.child(i) for i in range(item.childCount())]
+        found += [index for text, index in tree_rows(view) if text == label]
     check(len(found) == 1, "%d rows for %s in the dope sheet" % (len(found), label))
-    item = found[0]
-    return [item.child(i).text(0) for i in range(item.childCount())]
+    return tree_children(found[0])
 
 
 def reopen_settings_panel(node):
@@ -178,16 +170,9 @@ views[0].setObjectName("natronTestDopeSheetView")
 NatronGuiTest.sendKey("natronTestDopeSheetView", "F")  # frame the clips
 wait_idle()
 hierarchy = [w for w in all_widgets() if w.metaObject().className() == "Natron::HierarchyView"][0]
-rows = []
-items = [hierarchy.topLevelItem(k) for k in range(hierarchy.topLevelItemCount())]
-while items:
-    item = items.pop()
-    if item.text(0) == "dragTimeOffset":
-        rows.append(item)
-    items += [item.child(k) for k in range(item.childCount())]
+rows = [index for text, index in tree_rows(hierarchy) if text == "dragTimeOffset"]
 check(len(rows) == 1, "%d rows for dragTimeOffset" % len(rows))
-y = hierarchy.visualItemRect(rows[0]).center().y()
-del rows, item  # no item wrapper outlives its use (see all_widgets())
+y = hierarchy.visualRect(rows[0]).center().y()
 x = views[0].width() // 2
 offset_param = drag_offset.getParam("timeOffset")
 before = offset_param.getValue()
