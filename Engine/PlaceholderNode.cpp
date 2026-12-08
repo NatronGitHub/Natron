@@ -56,15 +56,20 @@ PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
                                         int minorVersion)
 {
     const QString id = QString::fromUtf8( pluginID.c_str() );
-    bool found = false;
+    const Plugin* plugin = 0;
 
     try {
-        // any version: AppInstance::createNodeInternal() also creates another version than the saved one
-        found = appPTR->getPluginBinary(id, -1, -1, false) != 0;
+        // the version that AppInstance::createNodeInternal() created, which may be another one than the saved one
+        plugin = appPTR->getPluginBinary(id, majorVersion, minorVersion, false);
     } catch (const std::exception&) {
-        found = false;
+        plugin = 0;
     }
-    if (found) {
+    if (plugin) {
+        if ( plugin->isUnlicensed() ) {
+            // the user needs a licence, not the plug-in (#2290)
+            return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not licensed").arg(id);
+        }
+
         return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 could not be created (see the error log)").arg(id);
     }
     if ( !appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ) {
