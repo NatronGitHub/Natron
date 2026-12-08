@@ -855,6 +855,15 @@ public:
     {
     }
 
+    /**
+     * @brief Whether the data of the entry is complete, so that it can be saved to be restored in another session
+     * (Cache::save()). A restored entry is complete (see Image::onMemoryAllocated()).
+     **/
+    virtual bool isComplete() const
+    {
+        return true;
+    }
+
     const KeyType & getKey() const OVERRIDE FINAL
     {
         return _key;

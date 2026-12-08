@@ -92,7 +92,10 @@ Cache<EntryType>::save(CacheTOC* tableOfContents)
         for (ConstCacheIterator it = _diskCache.begin(); it != _diskCache.end(); ++it) {
             const std::list<EntryTypePtr> & listOfValues  = getValueFromIterator(it);
             for (typename std::list<EntryTypePtr>::const_iterator it2 = listOfValues.begin(); it2 != listOfValues.end(); ++it2) {
-                if ( (*it2)->isStoredOnDisk() ) {
+                // An entry rendered only in part is not saved: its bitmap is not saved, and a restored entry is
+                // marked rendered everywhere (Image::onMemoryAllocated()), so that the pixels never rendered would be
+                // shown in the next session. Not in the table of contents, its file is removed by restore().
+                if ( (*it2)->isStoredOnDisk() && (*it2)->isComplete() ) {
                     SerializedEntry serialization;
                     serialization.hash = (*it2)->getHashKey();
                     serialization.params = (*it2)->getParams();

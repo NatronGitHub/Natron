@@ -210,6 +210,19 @@ public:
 
     bool usesBitMap() const { return _useBitmap; }
 
+    /**
+     * @brief Whether every pixel of the image is rendered (always if it uses no bitmap)
+     **/
+    virtual bool isComplete() const OVERRIDE FINAL
+    {
+        std::list<RectI> rest;
+        // the bounds and the bitmap under one lock (it is recursive), so that the image doesn't grow between the two
+        QReadLocker k(&_entryLock);
+        getRestToRender(_bounds, rest);
+
+        return rest.empty();
+    }
+
     StorageModeEnum getStorageMode() const
     {
         return _params->getStorageInfo().mode;
