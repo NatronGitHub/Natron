@@ -191,8 +191,9 @@ public:
     /**
      * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA
      * (Image::convertToFormat()): black, or the alpha as in Natron 2.5 and earlier, in a project saved by them (the
-     * "Natron 2.5 Alpha to Color" project setting). The live value: render code reads it from its render args
-     * (EffectInstance::getAlphaToColorOfRender()).
+     * "Natron 2.5 Alpha to Color" project setting). A one-channel plane that isn't alpha-only (depth.Z) has its value
+     * in every channel with both (ImagePlaneDesc::isAlphaOnly()). The live value: render code reads it from its render
+     * args (EffectInstance::getAlphaToColorOfRender()).
      **/
     AlphaToColorEnum getAlphaToColor() const;
 

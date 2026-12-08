@@ -1989,8 +1989,10 @@ Project::initializeKnobs()
     _imp->natron25AlphaToColor->setHintToolTip( tr("When checked, an alpha-only image (a matte) that a node gets or renders "
                                                     "where it needs color (RGB or RGBA) has its alpha in red, green and "
                                                     "blue, as in Natron 2.5 and earlier. When unchecked, red, green and "
-                                                    "blue are black. Checked when a project saved by Natron 2.5 or "
-                                                    "earlier opens, and saved with it; unchecked in new projects.") );
+                                                    "blue are black. A one-channel layer that is not an alpha (a depth "
+                                                    "pass) has its value in red, green, blue and alpha either way. "
+                                                    "Checked when a project saved by Natron 2.5 or earlier opens, and "
+                                                    "saved with it; unchecked in new projects.") );
     page->addKnob(_imp->natron25AlphaToColor);
 
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );

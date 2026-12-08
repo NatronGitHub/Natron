@@ -789,6 +789,9 @@ public:
      * 4) RGB to alpha
      * 5) alpha to RGB or RGBA: an alpha-only image has no color channel, so R, G and B are 0 (RGBA gets the alpha), or
      *    the alpha with eAlphaToColorCopyAlpha, as in Natron 2.5 and earlier (see Project::getAlphaToColor())
+     * 6) a one-channel plane that isn't alpha-only (depth.Z, ImagePlaneDesc::isAlphaOnly()) to RGB or RGBA: its value
+     *    in every channel, R, G and B converted like those of an RGB image (colour spaces, dithering), as in Natron 2.5
+     *    and the reference host; with eAlphaToColorCopyAlpha, copied as in case 5)
      *
      * Also this function converts to the output bit depth.
      *
@@ -809,7 +812,7 @@ public:
      * @param requiresUnpremult If true, if a component conversion from RGBA to RGB happens
      * the RGB channels will be divided by the alpha channel when copied to the output image.
      *
-     * @param alphaToColor The R, G and B of case 5).
+     * @param alphaToColor The R, G and B of case 5), and the conversion of case 6).
      *
      * Note that this function is mainly used for the following conversion:
      * RGBA --> Alpha
