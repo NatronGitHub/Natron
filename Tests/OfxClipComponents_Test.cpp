@@ -150,7 +150,7 @@ void
 forgetSeen(const char* plugin,
            const std::string& clipName)
 {
-    for (const char* what : { "connected", "components", "unmapped" }) {
+    for (const char* what : { "connected", "components", "unmapped", "depth", "unmappedDepth" }) {
         NatronTestPlugin::setCounter(std::string(plugin) + "." + clipName + "." + what, -2);
     }
 }
@@ -294,6 +294,55 @@ TEST(OfxClipComponents, UnconnectedInputHasNoComponents)
     ASSERT_TRUE(extra);
     EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageEffectPropComponents) );
     EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageClipPropUnmappedComponents) );
+}
+
+// An unconnected input clip, also an optional one, has the depth "kOfxBitDepthNone (implying a clip is unconnected)"
+// (kOfxImageEffectPropPixelDepth and kOfxImageClipPropUnmappedPixelDepth, ofxImageEffect.h), also after it was
+// disconnected, as for the components (#2473). It had the clip preferences' depth, and the deepest depth that the
+// plug-in supports as its unmapped depth. A connected one has its input's depth.
+TEST(OfxClipComponents, UnconnectedInputHasNoDepth)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneral, kComponentsRGB, kComponentsAlpha }) ) {
+        return;
+    }
+    const char* const plugin = "ComponentsGeneral";
+    NatronTest::NodeScope nodes;
+    NodePtr rgb = nodes.create(kComponentsRGB);
+    NodePtr alpha = nodes.create(kComponentsAlpha);
+    NodePtr node = nodes.create(kComponentsGeneral);
+    ASSERT_TRUE(rgb && alpha && node);
+    forgetSeen(plugin, kOfxImageEffectSimpleSourceClipName);
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( connectClip(rgb, node, kOfxImageEffectSimpleSourceClipName) );
+
+    // what the plug-in reads in its clip preferences action
+    EXPECT_EQ( 32, seen(plugin, kOfxImageEffectSimpleSourceClipName, "depth") );
+    EXPECT_EQ( 32, seen(plugin, kOfxImageEffectSimpleSourceClipName, "unmappedDepth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmappedDepth") );
+
+    // connected, then disconnected
+    ASSERT_TRUE( connectClip(alpha, node, "Extra") );
+    EXPECT_EQ( 32, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 32, seen(plugin, "Extra", "unmappedDepth") );
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( NodeCollection::disconnectNodes(alpha, node) );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmappedDepth") );
+
+    // and outside the actions
+    OfxEffectInstance* effect = dynamic_cast<OfxEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE( effect && effect->effectInstance() );
+    OFX::Host::ImageEffect::ClipInstance* extra = effect->effectInstance()->getClip("Extra");
+    ASSERT_TRUE(extra);
+    EXPECT_EQ( std::string(kOfxBitDepthNone), extra->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
+    EXPECT_EQ( std::string(kOfxBitDepthNone), extra->getProps().getStringProperty(kOfxImageClipPropUnmappedPixelDepth) );
+    // the output and the connected input keep theirs
+    OFX::Host::ImageEffect::ClipInstance* source = effect->effectInstance()->getClip(kOfxImageEffectSimpleSourceClipName);
+    OFX::Host::ImageEffect::ClipInstance* output = effect->effectInstance()->getClip(kOfxImageEffectOutputClipName);
+    ASSERT_TRUE(source && output);
+    EXPECT_EQ( std::string(kOfxBitDepthFloat), source->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
+    EXPECT_EQ( std::string(kOfxBitDepthFloat), output->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
 }
 
 // A plug-in that gives Output the components of an input that is unconnected, i.e. kOfxImageComponentNone, which is

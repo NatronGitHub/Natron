@@ -34,7 +34,9 @@
 // they write what they read on each input clip in counters: "<plugin>.<clip>.components" and
 // "<plugin>.<clip>.unmapped" (kOfxImageEffectPropComponents, kOfxImageClipPropUnmappedComponents) and
 // "<plugin>.<clip>.connected" (kOfxImageClipPropConnected), with the components coded as their number (0 for
-// kOfxImageComponentNone, -1 for any other value).
+// kOfxImageComponentNone, -1 for any other value), and "<plugin>.<clip>.depth" and "<plugin>.<clip>.unmappedDepth"
+// (kOfxImageEffectPropPixelDepth, kOfxImageClipPropUnmappedPixelDepth), coded as their number of bits (0 for
+// kOfxBitDepthNone, -1 for any other value).
 // ComponentsFilter, ComponentsGenerator, ComponentsTransition and ComponentsPaint support 8-bit and float images,
 // multiple clip depths and multiple clip PARs. While the counter "<plugin>.request" is not 0, their clip preferences
 // request Alpha on Output and on every input but Brush, and 8 bits and a pixel aspect ratio on every clip: 2 if the
@@ -109,6 +111,28 @@ componentsCode(const char* components)
     return -1;
 }
 
+int
+depthCode(const char* depth)
+{
+    if (!depth) {
+        return -1;
+    }
+    if (std::strcmp(depth, kOfxBitDepthNone) == 0) {
+        return 0;
+    }
+    if (std::strcmp(depth, kOfxBitDepthByte) == 0) {
+        return 8;
+    }
+    if (std::strcmp(depth, kOfxBitDepthShort) == 0) {
+        return 16;
+    }
+    if (std::strcmp(depth, kOfxBitDepthFloat) == 0) {
+        return 32;
+    }
+
+    return -1;
+}
+
 OfxStatus
 defineClip(OfxImageEffectHandle effect,
            const char* name,
@@ -167,6 +191,16 @@ recordInputs(const ComponentsPlugin& plugin,
             connected = -1;
         }
         natronTestSetCounter(prefix + "connected", connected);
+        const char* depth = 0;
+        if (gPropSuite->propGetString(props, kOfxImageEffectPropPixelDepth, 0, &depth) != kOfxStatOK) {
+            depth = 0;
+        }
+        natronTestSetCounter( prefix + "depth", depthCode(depth) );
+        const char* unmappedDepth = 0;
+        if (gPropSuite->propGetString(props, kOfxImageClipPropUnmappedPixelDepth, 0, &unmappedDepth) != kOfxStatOK) {
+            unmappedDepth = 0;
+        }
+        natronTestSetCounter( prefix + "unmappedDepth", depthCode(unmappedDepth) );
     }
 }
 
