@@ -5241,6 +5241,10 @@ EffectInstancePtr
 EffectInstance::getNearestNonDisabled() const
 {
     EffectInstancePtr effect = getNode()->getEffectInstance();
+    if (!effect) {
+        // the node was destroyed during the render (Node::destroyNode() on the main thread)
+        return EffectInstancePtr();
+    }
     std::set<const EffectInstance*> visited; // against a broken graph with a cycle
 
     while ( effect->getNode()->isNodeDisabled() && visited.insert( effect.get() ).second ) {

@@ -61,6 +61,7 @@ set(Tests_SOURCES
     NaNGuards_Test.cpp
     NatronPath_Test.cpp
     NodeCreatedCallback_Test.cpp
+    NodeDestroyed_Test.cpp
     NodeGroup_Test.cpp
     NodeInfo_Test.cpp
     NodeInputs_Test.cpp

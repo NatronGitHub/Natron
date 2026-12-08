@@ -204,7 +204,7 @@ Node::getInputRelatedDataOutputs(NodesList& outputs) const
         return;
     }
     NodePtr container; // the node whose outputs are the outputs of this one
-    if ( dynamic_cast<GroupOutput*>( _imp->effect.get() ) ) {
+    if ( dynamic_cast<GroupOutput*>( getEffectInstance().get() ) ) {
         NodeCollectionPtr collection = getGroup();
         NodeGroup* group = dynamic_cast<NodeGroup*>( collection.get() );
         if (group) {
@@ -469,10 +469,10 @@ Node::isInputOnlyAlpha(int inputNb) const
 int
 Node::getNInputs() const
 {
-    ///MT-safe, never changes
-    assert(_imp->effect);
+    // a render thread may ask while the main thread destroys the node (Node::destroyNode())
+    EffectInstancePtr effect = getEffectInstance();
 
-    return _imp->effect->getNInputs();
+    return effect ? effect->getNInputs() : 0;
 }
 
 // Removes one entry of node from outputs (the outputs of a node list a node once per input it is connected to)
@@ -617,6 +617,11 @@ Node::hasInputConnected() const
 bool
 Node::hasMandatoryInputDisconnected() const
 {
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
     InputsV inputs;
     {
         QMutexLocker l(&_imp->inputsMutex);
@@ -624,7 +629,7 @@ Node::hasMandatoryInputDisconnected() const
     }
     // Call isInputOptional() without holding inputsMutex: for a group, it takes the group's nodesLock (see #814).
     for (U32 i = 0; i < inputs.size(); ++i) {
-        if ( !inputs[i].lock() && !_imp->effect->isInputOptional(i) ) {
+        if ( !inputs[i].lock() && !effect->isInputOptional(i) ) {
             return true;
         }
     }
@@ -1649,7 +1654,12 @@ Node::getInputNames(std::map<std::string, std::string> & inputNames) const
 int
 Node::getPreferredInputInternal(bool connected) const
 {
-    int nInputs = getNInputs();
+    // a render thread may ask while the main thread destroys the node (Node::destroyNode())
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return -1;
+    }
+    int nInputs = effect->getNInputs();
 
     if (nInputs == 0) {
         return -1;
@@ -1722,17 +1732,17 @@ Node::getPreferredInputInternal(bool connected) const
     std::list<int> optionalEmptyMasks;
 
     for (int i = 0; i < nInputs; ++i) {
-        if ( _imp->effect->isInputRotoBrush(i) ) {
+        if ( effect->isInputRotoBrush(i) ) {
             continue;
         }
         if ( (connected && inputs[i]) || (!connected && !inputs[i]) ) {
-            if ( !_imp->effect->isInputOptional(i) ) {
+            if ( !effect->isInputOptional(i) ) {
                 if (firstNonOptionalEmptyInput == -1) {
                     firstNonOptionalEmptyInput = i;
                     break;
                 }
             } else {
-                if ( _imp->effect->isInputMask(i) ) {
+                if ( effect->isInputMask(i) ) {
                     optionalEmptyMasks.push_back(i);
                 } else {
                     optionalEmptyInputs.push_back(i);
@@ -1749,7 +1759,7 @@ Node::getPreferredInputInternal(bool connected) const
         if ( !optionalEmptyInputs.empty() ) {
             //We return the first optional empty input
             std::list<int>::iterator first = optionalEmptyInputs.begin();
-            while ( first != optionalEmptyInputs.end() && _imp->effect->isInputRotoBrush(*first) ) {
+            while ( first != optionalEmptyInputs.end() && effect->isInputRotoBrush(*first) ) {
                 ++first;
             }
             if ( first == optionalEmptyInputs.end() ) {
@@ -1780,8 +1790,9 @@ Node::getPreferredInputForConnection() const
 NodePtr
 Node::getPreferredInputNode() const
 {
-    GroupInput* isInput = dynamic_cast<GroupInput*>( _imp->effect.get() );
-    PrecompNode* isPrecomp = dynamic_cast<PrecompNode*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    GroupInput* isInput = dynamic_cast<GroupInput*>( effect.get() );
+    PrecompNode* isPrecomp = dynamic_cast<PrecompNode*>( effect.get() );
 
     if (isInput) {
         NodeGroup* isGroup = dynamic_cast<NodeGroup*>( getGroup().get() );
