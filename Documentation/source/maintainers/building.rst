@@ -376,15 +376,21 @@ whole of Natron's own code (the directories that ``.git-hooks/pre-commit --dirs`
 prints) and fails when a file needs changes.
 
 ``normalize.py`` applies the rules of Qt 5.15's
-``QMetaObject::normalizedSignature()``: on RB-2.6, Qt 5 is the reference, and
-``normalize.py`` is what CI checks. Qt 6 spells some types differently
-(``QVector<T>`` and ``QList<T>``, ``> >`` and ``>>``, ``long int`` and ``long``,
-...), and Qt 5 would not match these spellings. The ``normalize`` program
-(``tools/normalize/main.cpp``, built with the tests as
-``build/tools/normalize/normalize``) calls Qt's own function; it is the
-reference that the ``normalize_tool`` test compares ``normalize.py`` with. A Qt 6
-build of it refuses the Qt 6 spellings that it knows of, but that list is not
-exhaustive.
+``QMetaObject::normalizedSignature()`` by default, and those of Qt 6 with
+``--qt=6``. On RB-2.6, Qt 5 is the reference, and the hook and CI check the Qt 5
+spellings. Qt 6 spells some types differently (``QVector<T>`` and ``QList<T>``,
+``> >`` and ``>>``, ``long int`` and ``long``, ...), and Qt 5 would not match
+these spellings. The ``normalize`` program (``tools/normalize/main.cpp``, built
+with the tests as ``build/tools/normalize/normalize``) calls Qt's own function,
+so it applies the rules of the Qt it is built with; it is the reference that the
+``normalize_tool`` test compares ``normalize.py`` with, using the same Qt's
+rules.
+
+On RB-2.6, fix the strings only with ``normalize.py`` without ``--qt``.
+``--modify`` with ``--qt=6``, or with a Qt 6 build of ``normalize``, writes Qt 6
+spellings (``QList<int>``, ``uchar``, ``std::pair<...>``) that a Qt 5 build does
+not match, and that the Qt 5 check does not report, since Qt 5 leaves them as
+they are.
 
 A ``.clang-format`` file is also provided for editor integration, but astyle is
 the authoritative formatter used by the hook.

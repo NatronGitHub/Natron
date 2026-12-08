@@ -24,13 +24,12 @@ normalize_tool test (../CMakeLists.txt):
     equivalence_test.py --cpp NORMALIZE --py normalize.py --qt-major N \
         --work DIR --tree SRC DIR...
 
-With a Qt 5 build of the C++ tool (the reference on RB-2.6), both tools run on
-a generated corpus of signatures (const and references, unsigned types,
-templates and "> >", pointers and const, spaces, malformed strings) and must
-print the same files, exit with the same status and write the same bytes with
---modify. With a Qt 6 build, which spells some types differently and refuses
-those rewrites, only the tree is compared. In both cases, both tools run in
-check mode on the given directories of the source tree, and on the error cases.
+normalize.py runs with --qt=N, the rules of the Qt N that the C++ tool is
+built with. Both tools run on a generated corpus of signatures (const and
+references, integer types, templates and "> >", pointers and const, spaces,
+quotes, malformed strings) and must print the same files, exit with the same
+status and write the same bytes with --modify. They also run in check mode on
+the given directories of the source tree, and on the error cases.
 """
 
 import argparse
@@ -53,10 +52,16 @@ BASE_TYPES = [
     "unsigned char",
     "unsigned  int",
     "unsignedx",
+    "unsigned long long int",
+    "signed",
+    "signed int",
     "signed char",
     "long",
     "long int",
     "long long",
+    "long long int",
+    "long double",
+    "int long",
     "short",
     "short int",
     "long unsigned int",
@@ -83,6 +88,9 @@ BASE_TYPES = [
     "QMap<QString,QVariant>",
     "QPair<int,int>",
     "QPair<int, QList<int> >",
+    "QPair<QVector<int>,unsigned char>",
+    "QVector <QPair<int, int>>",
+    "class QVector<int>",
     "QList<QList<int>>",
     "QList<QList<int> >",
     "QList<QList<QList<int>>>",
@@ -105,6 +113,13 @@ BASE_TYPES = [
     "Foo<Bar<int> const*>",
     "Foo<Bar<int>*const>",
     "QList<QList<int> const &>",
+    "Foo<'a'>",
+    "Foo<','>",
+    "Foo<' , '>",
+    'Foo<" a , b ">',
+    'Foo<"a,b">',
+    "Foo<1'000>",
+    "Foo<(1,2)>",
 ]
 
 DECORATIONS = [
@@ -177,6 +192,25 @@ MALFORMED = [
     "f(::Foo)",
     "f(Foo<::Bar>)",
     "f(Foo< ::Bar>)",
+    "f(Foo* xonst)",
+    "f(Foo* const )",
+    "f(int const)",
+    "f(const const int)",
+    "f(QVector)",
+    "f(QPair)",
+    "f(void )",
+    "f( void)",
+    "f(void,)",
+    "f(int>)",
+    "f('a')",
+    "f(\"a\")",
+    "f(Foo<'>'>)",
+    "f(int) const ",
+    "f(unsigned long, long unsigned)",
+    "f(Foo const unsigned)",
+    "f(Foo<1' 000>)",
+    "f(Foo* isconst)",
+    "f(int const[>])",
 ]
 
 
@@ -318,61 +352,62 @@ def main():
     shutil.rmtree(args.work, ignore_errors=True)
     os.makedirs(args.work)
 
-    if args.qt_major == 5:
-        lines = corpus_lines(random.Random(2602))
-        for name in ("cpp", "py"):
-            d = os.path.join(args.work, name)
-            os.makedirs(os.path.join(d, "sub"))
-            with open(os.path.join(d, "corpus.cpp"), "wb") as f:
-                f.write("\n".join(lines).encode("latin-1") + b"\n")
-            with open(os.path.join(d, "sub", "crlf.h"), "wb") as f:
-                f.write("\r\n".join(lines[::7]).encode("latin-1") + b"\r\n")
-            with open(os.path.join(d, "clean.cpp"), "wb") as f:
-                f.write(b"connect(a, SIGNAL(f(int,QString)), b, SLOT(g()));\n")
-        cpp_dir = os.path.join(args.work, "cpp")
-        py_dir = os.path.join(args.work, "py")
-        compare(
-            "check mode on the corpus",
-            run(cpp + ["."], cpp_dir),
-            run(py + ["."], py_dir),
-            failures,
-        )
-        compare(
-            "--modify on the corpus",
-            run(cpp + ["--modify", "."], cpp_dir),
-            run(py + ["--modify", "."], py_dir),
-            failures,
-        )
-        for rel in ("corpus.cpp", os.path.join("sub", "crlf.h"), "clean.cpp"):
-            a = read(os.path.join(cpp_dir, rel)).splitlines(True)
-            b = read(os.path.join(py_dir, rel)).splitlines(True)
-            if a != b:
-                diff = [(x, y) for x, y in zip(a, b) if x != y][:5]
-                failures.append(
-                    "--modify on %s: the files differ, e.g. %r" % (rel, diff)
-                )
-        compare(
-            "check mode after --modify",
-            run(cpp + ["."], cpp_dir),
-            run(py + ["."], py_dir),
-            failures,
-        )
-        print(
-            "corpus: %d lines, %d of them changed by --modify"
-            % (
-                len(lines),
-                sum(
-                    1
-                    for x, y in zip(
-                        lines,
-                        read(os.path.join(cpp_dir, "corpus.cpp"))
-                        .decode("latin-1")
-                        .split("\n"),
-                    )
-                    if x != y
-                ),
+    py += ["--qt=%d" % args.qt_major]
+    cpp += ["--qt=%d" % args.qt_major]
+    lines = corpus_lines(random.Random(2602))
+    for name in ("cpp", "py"):
+        d = os.path.join(args.work, name)
+        os.makedirs(os.path.join(d, "sub"))
+        with open(os.path.join(d, "corpus.cpp"), "wb") as f:
+            f.write("\n".join(lines).encode("latin-1") + b"\n")
+        with open(os.path.join(d, "sub", "crlf.h"), "wb") as f:
+            f.write("\r\n".join(lines[::7]).encode("latin-1") + b"\r\n")
+        with open(os.path.join(d, "clean.cpp"), "wb") as f:
+            f.write(b"connect(a, SIGNAL(f(int,QString)), b, SLOT(g()));\n")
+    cpp_dir = os.path.join(args.work, "cpp")
+    py_dir = os.path.join(args.work, "py")
+    compare(
+        "check mode on the corpus",
+        run(cpp + ["."], cpp_dir),
+        run(py + ["."], py_dir),
+        failures,
+    )
+    compare(
+        "--modify on the corpus",
+        run(cpp + ["--modify", "."], cpp_dir),
+        run(py + ["--modify", "."], py_dir),
+        failures,
+    )
+    for rel in ("corpus.cpp", os.path.join("sub", "crlf.h"), "clean.cpp"):
+        a = read(os.path.join(cpp_dir, rel)).splitlines(True)
+        b = read(os.path.join(py_dir, rel)).splitlines(True)
+        if a != b:
+            diff = [(x, y) for x, y in zip(a, b) if x != y][:5]
+            failures.append(
+                "--modify on %s: the files differ, e.g. %r" % (rel, diff)
             )
+    compare(
+        "check mode after --modify",
+        run(cpp + ["."], cpp_dir),
+        run(py + ["."], py_dir),
+        failures,
+    )
+    print(
+        "corpus: %d lines, %d of them changed by --modify"
+        % (
+            len(lines),
+            sum(
+                1
+                for x, y in zip(
+                    lines,
+                    read(os.path.join(cpp_dir, "corpus.cpp"))
+                    .decode("latin-1")
+                    .split("\n"),
+                )
+                if x != y
+            ),
         )
+    )
 
     compare(
         "check mode on the tree",
@@ -384,6 +419,7 @@ def main():
         [],
         ["--modify"],
         ["-x"],
+        ["--qt=7", "."],
         [os.path.join(args.work, "missing")],
     ):
         compare(

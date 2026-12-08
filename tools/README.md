@@ -58,7 +58,7 @@ This directory contains various tools to help building and maintaining Natron.
   
 - **normalize**
 
-  Checks, or fixes with `--modify`, that the `SIGNAL()`/`SLOT()` strings of Natron's own code are normalized (`QMetaObject::normalizedSignature()`). The Linux CI job and the pre-commit hook run `normalize.py` (the Qt 5 rules, in standard Python); the C++ program, built with the tests, is its reference. See [normalize/README.md](normalize/README.md).
+  Checks, or fixes with `--modify`, that the `SIGNAL()`/`SLOT()` strings of Natron's own code are normalized (`QMetaObject::normalizedSignature()`). The Linux CI job and the pre-commit hook run `normalize.py` (the Qt 5 rules by default, Qt 6's with `--qt=6`, in standard Python); the C++ program, built with the tests, is its reference. See [normalize/README.md](normalize/README.md).
 
 - **uncrustify**
 

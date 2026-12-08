@@ -43,9 +43,10 @@
 // normalize: list (or, with --modify, rewrite) the C++ files whose SIGNAL() and SLOT()
 // strings are not in the form QMetaObject::normalizedSignature() gives. See README.md.
 // Based on Qt 4's util/normalize, ported to Qt 5 and Qt 6. The files are processed as bytes,
-// so their encoding and line endings are kept. On RB-2.6 the reference is a Qt 5 build; the CI
-// and the pre-commit hook run normalize.py, which follows Qt 5's rules and is tested against this
-// program (the normalize_tool test).
+// so their encoding and line endings are kept. It applies the rules of the Qt it is built with.
+// The CI and the pre-commit hook run normalize.py, which follows Qt 5's rules by default (the
+// reference on RB-2.6) or Qt 6's with --qt=6, and is tested against this program (the
+// normalize_tool test) with the rules of the Qt it is built with.
 
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
@@ -69,44 +70,12 @@ isIdentifierChar(char c)
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 }
 
-// Qt 6 spells some types differently from Qt 5: QVector<T> is QList<T>, QPair is std::pair,
-// "> >" is ">>", unsigned char is uchar... A Qt 5 build compares the strings with the signatures
-// that Qt 5's moc stores, so a Qt 6 build must not introduce these spellings, nor accept ">>",
-// which Qt 5 always writes "> >". The list is not exhaustive: the Qt 5 build is the reference.
-bool
-isQt6OnlyRewrite(const QByteArray &signature,
-                 const QByteArray &normalized)
+// Normalizes every SIGNAL(...) and SLOT(...) argument in `text`, in place, and returns how many
+// changed. An argument that spans several lines is left alone.
+int
+normalizeText(QByteArray &text)
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    if ( normalized.contains(">>") ) {
-        return true;
-    }
-    for ( const char* token : { "QList<", "std::pair<", "uchar", "ushort", "qlonglong", "qulonglong" } ) {
-        if ( normalized.count(token) > signature.count(token) ) {
-            return true;
-        }
-    }
-#else
-    Q_UNUSED(signature);
-    Q_UNUSED(normalized);
-#endif
-
-    return false;
-}
-
-struct Counts
-{
-    int changed = 0; // arguments normalized
-    int refused = 0; // arguments a Qt 6 build would spell differently from Qt 5, left alone
-};
-
-// Normalizes every SIGNAL(...) and SLOT(...) argument in `text`, in place (`path` is for the messages).
-// An argument that spans several lines is left alone.
-Counts
-normalizeText(QByteArray &text,
-              const QString &path)
-{
-    Counts counts;
+    int changed = 0;
     for (const QByteArray &keyword : { QByteArray("SIGNAL"), QByteArray("SLOT") }) {
         qsizetype pos = 0;
         while ( ( pos = text.indexOf(keyword, pos) ) != -1 ) {
@@ -145,24 +114,17 @@ normalizeText(QByteArray &text,
             const qsizetype length = close - 1 - start;
             const QByteArray signature = text.mid(start, length);
             const QByteArray normalized = QMetaObject::normalizedSignature( signature.constData() );
-            if ( isQt6OnlyRewrite(signature, normalized) ) {
-                std::fprintf( stderr, "normalize: %s:%d: Qt 6 normalizes %s as %s, which Qt 5 spells differently: "
-                                      "use a Qt 5 build\n",
-                              qPrintable(path), int( text.left(start).count('\n') ) + 1, signature.constData(),
-                              normalized.constData() );
-                ++counts.refused;
-                pos = start + length;
-            } else if (normalized == signature) {
+            if (normalized == signature) {
                 pos = start + length;
             } else {
                 text.replace(start, length, normalized);
-                ++counts.changed;
+                ++changed;
                 pos = start + normalized.size();
             }
         }
     }
 
-    return counts;
+    return changed;
 }
 
 bool
@@ -182,12 +144,14 @@ isSourceFile(const QString &path)
 void
 printUsage()
 {
-    std::printf("usage: normalize [--modify] <path>...\n"
+    std::printf("usage: normalize [--modify] [--qt=5|6] <path>...\n"
                 "  Lists the files that contain SIGNAL() or SLOT() strings that are not normalized\n"
                 "  (QMetaObject::normalizedSignature()), and exits with status 1 if there are any.\n"
                 "  A <path> is a file, or a directory searched recursively for C++ files\n"
                 "  (*.cpp, *.cxx, *.cc, *.h, *.hpp, *.mm).\n"
-                "  --modify: normalize them in place and list the files changed.\n");
+                "  --modify: normalize them in place and list the files changed.\n"
+                "  --qt=5, --qt=6: the rules of Qt 5.15 or Qt 6 (normalize.py: 5 by default;\n"
+                "  the C++ normalize: the Qt it is built with, the only one it accepts).\n");
 }
 
 enum class Result { Clean, NeedsChanges, Error };
@@ -206,15 +170,14 @@ processFile(const QString &path,
     }
     QByteArray text = file.readAll();
     file.close();
-    const Counts counts = normalizeText(text, path);
-    const Result unchanged = counts.refused > 0 ? Result::Error : Result::Clean;
-    if (counts.changed == 0) {
-        return unchanged;
+    const int changed = normalizeText(text);
+    if (changed == 0) {
+        return Result::Clean;
     }
-    *totalChanged += counts.changed;
+    *totalChanged += changed;
     std::printf( "%s\n", qPrintable(path) );
     if (!modify) {
-        return counts.refused > 0 ? Result::Error : Result::NeedsChanges;
+        return Result::NeedsChanges;
     }
     // QSaveFile: the file is replaced only once it is completely written
     QSaveFile out(path);
@@ -224,7 +187,7 @@ processFile(const QString &path,
         return Result::Error;
     }
 
-    return unchanged;
+    return Result::Clean;
 }
 } // anon namespace
 
@@ -237,12 +200,26 @@ main(int argc,
 
     args.removeFirst();
     bool modify = false;
-    if ( !args.isEmpty() && ( args.first() == QLatin1String("--modify") ) ) {
-        modify = true;
+    int qtMajor = QT_VERSION_MAJOR;
+    while ( !args.isEmpty() &&
+            ( ( args.first() == QLatin1String("--modify") ) || ( args.first() == QLatin1String("--qt=5") ) ||
+              ( args.first() == QLatin1String("--qt=6") ) ) ) {
+        if ( args.first() == QLatin1String("--modify") ) {
+            modify = true;
+        } else {
+            qtMajor = ( args.first() == QLatin1String("--qt=5") ) ? 5 : 6;
+        }
         args.removeFirst();
     }
     if ( args.isEmpty() ) {
         printUsage();
+
+        return 2;
+    }
+    if (qtMajor != QT_VERSION_MAJOR) {
+        // QMetaObject::normalizedSignature() is the one of the Qt this program is linked with
+        std::fprintf(stderr, "normalize: this normalize applies the rules of Qt %d, the Qt it is built with: "
+                             "use normalize.py --qt=%d\n", QT_VERSION_MAJOR, qtMajor);
 
         return 2;
     }
