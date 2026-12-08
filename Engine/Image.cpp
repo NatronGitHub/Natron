@@ -1504,10 +1504,71 @@ averagePixels(SUM sum,
     }
 }
 
+namespace {
+// A range [lo, hi) of pixels along one axis
+struct PixelRange
+{
+    int lo;
+    int hi;
+
+    bool contains(int p) const { return lo <= p && p < hi; }
+};
+
+// The coarse pixels that halving the source range [lo, hi) computes along one axis (see Image::downscaleMipmap()):
+// the largest enclosed range, extended to the coarse pixel that straddles an end of the range only where that end
+// reaches the region of definition [rodLo, rodHi) (an empty one: never).
+PixelRange
+halvedRange(int lo,
+            int hi,
+            int rodLo,
+            int rodHi)
+{
+    const bool hasRoD = rodLo < rodHi;
+
+    // arithmetic shifts: the integer division truncates towards zero, which is not ceil/floor for negative coordinates
+    return PixelRange{ (hasRoD && lo <= rodLo) ? (lo >> 1) : ( (lo + 1) >> 1 ), // floor or ceil(lo/2.0)
+                       (hasRoD && hi >= rodHi) ? ( (hi + 1) >> 1 ) : (hi >> 1) }; // ceil or floor(hi/2.0)
+}
+
+// Which of the two source pixels of a coarse pixel along one axis it averages
+struct HalvedPixels
+{
+    bool pickThis; // the source pixel 2 dst
+    bool pickNext; // the source pixel 2 dst + 1
+
+    int count() const { return (pickThis ? 1 : 0) + (pickNext ? 1 : 0); }
+};
+
+// Which of the source pixels 2 dst and 2 dst + 1 the coarse pixel dst averages along one axis: those of [lo, hi),
+// and of them only those inside the region of definition [rodLo, rodHi) if there are any (the image is not defined
+// outside it; a coarse pixel entirely outside it averages the black pixels of the image).
+HalvedPixels
+halvedPixels(int dst,
+             int lo,
+             int hi,
+             int rodLo,
+             int rodHi)
+{
+    const int src = dst * 2;
+    bool inThis = (lo <= src) && (src < hi);
+    bool inNext = (lo <= src + 1) && (src + 1 < hi);
+    const bool rodThis = (rodLo <= src) && (src < rodHi);
+    const bool rodNext = (rodLo <= src + 1) && (src + 1 < rodHi);
+
+    if ( (inThis && rodThis) || (inNext && rodNext) ) {
+        inThis = inThis && rodThis;
+        inNext = inNext && rodNext;
+    }
+
+    return HalvedPixels{ inThis, inNext };
+}
+} // anon namespace
+
 // code proofread and fixed by @devernay on 4/12/2014
 template <typename PIX, int maxValue>
 void
 Image::halveRoIForDepth(const RectI & roi,
+                        const RectI & rodPixels,
                         bool copyBitMap,
                         Image* output) const
 {
@@ -1529,7 +1590,16 @@ Image::halveRoIForDepth(const RectI & roi,
         assert(src && dst);
         std::copy(src, src + _nbComponents, dst);
         if (copyBitMap) {
-            *output->_bitmap.getBitmapAt(dstx, dsty) = *_bitmap.getBitmapAt(roi.x1, roi.y1);
+            // rendered only if the coarse pixel needs no other source pixel, in both axes (see halvedRange())
+            const bool complete = halvedRange(roi.x1, roi.x2, rodPixels.x1, rodPixels.x2).contains(dstx) &&
+                                  halvedRange(roi.y1, roi.y2, rodPixels.y1, rodPixels.y2).contains(dsty);
+            char* const dstBm = output->_bitmap.getBitmapAt(dstx, dsty);
+            *dstBm = complete ? *_bitmap.getBitmapAt(roi.x1, roi.y1) : 0;
+#if NATRON_ENABLE_TRIMAP
+            if (*dstBm == PIXEL_UNAVAILABLE) {
+                *dstBm = 0;
+            }
+#endif
         }
 
         return;
@@ -1537,7 +1607,7 @@ Image::halveRoIForDepth(const RectI & roi,
 
     ///handle case where there is only 1 column/row
     if ( (roi.width() == 1) || (roi.height() == 1) ) {
-        halve1DImage(roi, output);
+        halve1DImage(roi, rodPixels, copyBitMap, output);
 
         return;
     }
@@ -1569,13 +1639,17 @@ Image::halveRoIForDepth(const RectI & roi,
 #ifdef DEBUG_NAN
     assert(!checkForNaNsNoLock(srcRoI));
 #endif
-    // Largest enclosed rectangle (see downscaleMipmap() in Image.h).
-    // Use arithmetic shifts, as in RectI::downscalePowerOfTwoLargestEnclosed(): the integer division
-    // truncates towards zero, which is not ceil/floor for negative coordinates.
-    dstRoI.x1 = (srcRoI.x1 + 1) >> 1; // equivalent to ceil(srcRoI.x1/2.0)
-    dstRoI.y1 = (srcRoI.y1 + 1) >> 1; // equivalent to ceil(srcRoI.y1/2.0)
-    dstRoI.x2 = srcRoI.x2 >> 1; // equivalent to floor(srcRoI.x2/2.0)
-    dstRoI.y2 = srcRoI.y2 >> 1; // equivalent to floor(srcRoI.y2/2.0)
+    // The largest enclosed rectangle, and the coarse pixels across the edges of the RoD (see downscaleMipmap() in
+    // Image.h)
+    {
+        const PixelRange xRange = halvedRange(srcRoI.x1, srcRoI.x2, rodPixels.x1, rodPixels.x2);
+        const PixelRange yRange = halvedRange(srcRoI.y1, srcRoI.y2, rodPixels.y1, rodPixels.y2);
+        dstRoI.x1 = xRange.lo;
+        dstRoI.x2 = xRange.hi;
+        dstRoI.y1 = yRange.lo;
+        dstRoI.y2 = yRange.hi;
+    }
+    assert( dstBounds.contains(dstRoI) || dstRoI.isNull() );
 
 
     const PIX* const srcPixels      = (const PIX*)pixelAt(srcBounds.x1,   srcBounds.y1);
@@ -1599,12 +1673,12 @@ Image::halveRoIForDepth(const RectI & roi,
         const char* const srcBmLineStart = srcBmData + y * 2 * srcBmRowSize;
         char* const dstBmLineStart       = dstBmData + y     * dstBmRowSize;
 
-        // The current dst row, at y, covers the src rows y*2 (thisRow) and y*2+1 (nextRow).
-        // Check that if are within srcBounds.
-        int srcy = y * 2;
-        bool pickThisRow = srcBounds.y1 <= (srcy + 0) && (srcy + 0) < srcBounds.y2;
-        bool pickNextRow = srcBounds.y1 <= (srcy + 1) && (srcy + 1) < srcBounds.y2;
-        int sumH = (int)pickNextRow + (int)pickThisRow;
+        // The current dst row, at y, covers the src rows y*2 (thisRow) and y*2+1 (nextRow): average those of
+        // srcRoI, inside the RoD
+        const HalvedPixels rows = halvedPixels(y, srcRoI.y1, srcRoI.y2, rodPixels.y1, rodPixels.y2);
+        const bool pickThisRow = rows.pickThis;
+        const bool pickNextRow = rows.pickNext;
+        const int sumH = rows.count();
         assert(sumH == 1 || sumH == 2);
 
         for (int x = dstRoI.x1; x < dstRoI.x2; ++x) {
@@ -1613,12 +1687,11 @@ Image::halveRoIForDepth(const RectI & roi,
             PIX* const dstPixStart          = dstLineStart   + x * _nbComponents;
             char* const dstBmPixStart       = dstBmLineStart + x;
 
-            // The current dst col, at y, covers the src cols x*2 (thisCol) and x*2+1 (nextCol).
-            // Check that if are within srcBounds.
-            int srcx = x * 2;
-            bool pickThisCol = srcBounds.x1 <= (srcx + 0) && (srcx + 0) < srcBounds.x2;
-            bool pickNextCol = srcBounds.x1 <= (srcx + 1) && (srcx + 1) < srcBounds.x2;
-            int sumW = (int)pickThisCol + (int)pickNextCol;
+            // The current dst col, at x, covers the src cols x*2 (thisCol) and x*2+1 (nextCol)
+            const HalvedPixels cols = halvedPixels(x, srcRoI.x1, srcRoI.x2, rodPixels.x1, rodPixels.x2);
+            const bool pickThisCol = cols.pickThis;
+            const bool pickNextCol = cols.pickNext;
+            const int sumW = cols.count();
             assert(sumW == 1 || sumW == 2);
             const int sum = sumW * sumH;
             assert(0 < sum && sum <= 4);
@@ -1692,22 +1765,23 @@ Image::halveRoIForDepth(const RectI & roi,
 // code proofread and fixed by @devernay on 8/8/2014
 void
 Image::halveRoI(const RectI & roi,
+                const RectI & rodPixels,
                 bool copyBitMap,
                 Image* output) const
 {
     assert( _bounds.contains(roi) );
     switch ( getBitDepth() ) {
     case eImageBitDepthByte:
-        halveRoIForDepth<unsigned char, 255>(roi, copyBitMap,  output);
+        halveRoIForDepth<unsigned char, 255>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthShort:
-        halveRoIForDepth<unsigned short, 65535>(roi, copyBitMap, output);
+        halveRoIForDepth<unsigned short, 65535>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthHalf:
         assert(false);
         break;
     case eImageBitDepthFloat:
-        halveRoIForDepth<float, 1>(roi, copyBitMap, output);
+        halveRoIForDepth<float, 1>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthNone:
         break;
@@ -1718,105 +1792,84 @@ Image::halveRoI(const RectI & roi,
 template <typename PIX, int maxValue>
 void
 Image::halve1DImageForDepth(const RectI & roi,
+                            const RectI & rodPixels,
+                            bool copyBitMap,
                             Image* output) const
 {
-    int width = roi.width();
-    int height = roi.height();
+    const int width = roi.width();
+    const int height = roi.height();
 
     assert(width == 1 || height == 1); /// must be 1D
+    assert(width != 1 || height != 1); /// widthxheight can't be 1x1
     assert( output->getComponents() == getComponents() );
     assert( _bounds.contains(roi) );
+    assert( !copyBitMap || usesBitMap() );
 
     /// Take the lock for both bitmaps since we're about to read/write from them!
     QWriteLocker k1(&output->_entryLock);
     QReadLocker k2(&_entryLock);
-    const RectI & srcBounds = _bounds;
-    const RectI & dstBounds = output->_bounds;
-//    assert(dstBounds.x1 * 2 == roi.x1 &&
-//           dstBounds.y1 * 2 == roi.y1 &&
-//           (
-//               dstBounds.x2 * 2 == roi.x2 || // we halve in only 1 dimension
-//               dstBounds.y2 * 2 == roi.y2)
-//           );
-    // Same as halveRoIForDepth(), along the only dimension that is longer than 1 pixel:
-    // dst pixel p is the average of the aligned src pixels 2p and 2p+1, and only the
-    // largest enclosed range is computed, so that if the roi starts at an odd
-    // coordinate, src pixel roi.x1 (or roi.y1) is not used.
-    // In the other dimension, the dst pixel is the one that contains the src pixel.
-    if (height == 1) { //1 row
-        assert(width != 1); /// widthxheight can't be 1x1
-        const int dstx1 = (roi.x1 + 1) >> 1; // ceil(roi.x1/2.0)
-        const int dstx2 = roi.x2 >> 1; // floor(roi.x2/2.0)
-        const int dsty = roi.y1 >> 1; // floor(roi.y1/2.0)
-        if (dstx2 <= dstx1) {
-            return;
+    // Same as halveRoIForDepth(), along the only dimension that is longer than 1 pixel: dst pixel p is the average
+    // of the src pixels 2p and 2p+1 of the roi, inside the RoD, over the largest enclosed range, extended to the
+    // pixel that straddles an end of the roi where that end reaches the RoD.
+    // In the other dimension, the dst pixel is the one that contains the src pixel. It is computed from that src
+    // pixel only, so it is marked rendered only if its other src pixel is outside the RoD (as in halveRoIForDepth():
+    // where the roi stops inside the RoD, the pixels across that side are left to render).
+    const bool row = (height == 1);
+    const int lo = row ? roi.x1 : roi.y1;
+    const int hi = row ? roi.x2 : roi.y2;
+    const int rodLo = row ? rodPixels.x1 : rodPixels.y1;
+    const int rodHi = row ? rodPixels.x2 : rodPixels.y2;
+    const int other = row ? (roi.y1 >> 1) : (roi.x1 >> 1); // floor(roi.y1/2.0) or floor(roi.x1/2.0)
+    const bool otherComplete = row ? halvedRange(roi.y1, roi.y2, rodPixels.y1, rodPixels.y2).contains(other)
+                               : halvedRange(roi.x1, roi.x2, rodPixels.x1, rodPixels.x2).contains(other);
+    const PixelRange range = halvedRange(lo, hi, rodLo, rodHi);
+
+    for (int p = range.lo; p < range.hi; ++p) {
+        const HalvedPixels picked = halvedPixels(p, lo, hi, rodLo, rodHi);
+        const int sum = picked.count();
+        assert(sum == 1 || sum == 2);
+        const int src0 = picked.pickThis ? (2 * p) : (2 * p + 1);
+        const int src1 = picked.pickNext ? (2 * p + 1) : src0;
+        const PIX* const a = reinterpret_cast<const PIX*>( row ? pixelAt(src0, roi.y1) : pixelAt(roi.x1, src0) );
+        const PIX* const b = reinterpret_cast<const PIX*>( row ? pixelAt(src1, roi.y1) : pixelAt(roi.x1, src1) );
+        PIX* const dst = reinterpret_cast<PIX*>( row ? output->pixelAt(p, other) : output->pixelAt(other, p) );
+        assert(a && b && dst);
+        for (int k = 0; k < _nbComponents; ++k) {
+#ifdef DEBUG_NAN
+            assert( !std::isnan(a[k]) ); // check for NaN
+            assert( !std::isnan(b[k]) ); // check for NaN
+#endif
+            dst[k] = (sum == 2) ? averagePixels<PIX>(a[k] + b[k], 2) : a[k];
         }
-        assert( dstBounds.contains(dstx1, dsty) && dstBounds.contains(dstx2 - 1, dsty) );
-        const PIX* src = (const PIX*)pixelAt(dstx1 * 2, roi.y1);
-        PIX* dst = (PIX*)output->pixelAt(dstx1, dsty);
-        assert(src && dst);
-        for (int x = dstx1; x < dstx2; ++x) {
-            for (int k = 0; k < _nbComponents; ++k) {
-#ifdef DEBUG_NAN
-                assert( !std::isnan(*src) ); // check for NaN
-                assert( !std::isnan(*(src + _nbComponents)) ); // check for NaN
-#endif
-                *dst = averagePixels<PIX>(*src + *(src + _nbComponents), 2);
-#ifdef DEBUG_NAN
-                assert( !std::isnan(*dst) ); // check for NaN
-#endif
-                ++dst;
-                ++src;
-            }
-            src += _nbComponents;
-        }
-    } else if (width == 1) {
-        const int dsty1 = (roi.y1 + 1) >> 1; // ceil(roi.y1/2.0)
-        const int dsty2 = roi.y2 >> 1; // floor(roi.y2/2.0)
-        const int dstx = roi.x1 >> 1; // floor(roi.x1/2.0)
-        if (dsty2 <= dsty1) {
-            return;
-        }
-        assert( dstBounds.contains(dstx, dsty1) && dstBounds.contains(dstx, dsty2 - 1) );
-        int rowSize = srcBounds.width() * _nbComponents;
-        int dstRowSize = dstBounds.width() * _nbComponents;
-        const PIX* src = (const PIX*)pixelAt(roi.x1, dsty1 * 2);
-        PIX* dst = (PIX*)output->pixelAt(dstx, dsty1);
-        assert(src && dst);
-        for (int y = dsty1; y < dsty2; ++y) {
-            for (int k = 0; k < _nbComponents; ++k) {
-#ifdef DEBUG_NAN
-                assert( !std::isnan(src[k]) ); // check for NaN
-                assert( !std::isnan(src[k + rowSize]) ); // check for NaN
-#endif
-                dst[k] = averagePixels<PIX>(src[k] + src[k + rowSize], 2);
-#ifdef DEBUG_NAN
-                assert( !std::isnan(dst[k]) ); // check for NaN
-#endif
-            }
-            src += 2 * rowSize;
-            dst += dstRowSize;
+        if (copyBitMap) {
+            const char bmA = row ? *_bitmap.getBitmapAt(src0, roi.y1) : *_bitmap.getBitmapAt(roi.x1, src0);
+            const char bmB = row ? *_bitmap.getBitmapAt(src1, roi.y1) : *_bitmap.getBitmapAt(roi.x1, src1);
+            char* const dstBm = row ? output->_bitmap.getBitmapAt(p, other) : output->_bitmap.getBitmapAt(other, p);
+            // rendered if all the src pixels it needs are (pixels being rendered elsewhere count as not rendered)
+            *dstBm = (otherComplete && bmA == 1 && bmB == 1) ? 1 : 0;
         }
     }
-}
+} // halve1DImageForDepth
 
 // code proofread and fixed by @devernay on 8/8/2014
 void
 Image::halve1DImage(const RectI & roi,
+                    const RectI & rodPixels,
+                    bool copyBitMap,
                     Image* output) const
 {
     switch ( getBitDepth() ) {
     case eImageBitDepthByte:
-        halve1DImageForDepth<unsigned char, 255>(roi, output);
+        halve1DImageForDepth<unsigned char, 255>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthShort:
-        halve1DImageForDepth<unsigned short, 65535>(roi, output);
+        halve1DImageForDepth<unsigned short, 65535>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthHalf:
         assert(false);
         break;
     case eImageBitDepthFloat:
-        halve1DImageForDepth<float, 1>(roi, output);
+        halve1DImageForDepth<float, 1>(roi, rodPixels, copyBitMap, output);
         break;
     case eImageBitDepthNone:
         break;
@@ -1835,6 +1888,8 @@ Image::downscaleMipmap(const RectD& dstRod,
 
     ///You should not call this function with a level equal to 0.
     assert(toLevel >  fromLevel);
+    // fromLevel decides which pixels are inside the RoD (see buildMipmapLevel()): it must be the level of the pixels
+    assert( fromLevel == getMipmapLevel() );
 
     assert(_bounds.contains(roi));
     double par = getPixelAspectRatio();
@@ -1845,7 +1900,7 @@ Image::downscaleMipmap(const RectD& dstRod,
     RectI dstRoI  = roi.downscalePowerOfTwoSmallestEnclosing(downscaleLvls);
     ImagePtr tmpImg = std::make_shared<Image>( getComponents(), dstRod, dstRoI, toLevel, par, getBitDepth(), getPremultiplication(), getFieldingOrder(), true);
 
-    buildMipmapLevel( dstRod, roi, downscaleLvls, copyBitMap, tmpImg.get() );
+    buildMipmapLevel( dstRod, roi, fromLevel, downscaleLvls, copyBitMap, tmpImg.get() );
 
     // check that the downscaled mipmap is inside the output image (it may not be equal to it)
     assert(dstRoI.x1 >= output->_bounds.x1);
@@ -2035,6 +2090,7 @@ Image::upscaleMipmap(const RectI & roi,
 void
 Image::buildMipmapLevel(const RectD& dstRoD,
                         const RectI & roi,
+                        unsigned int fromLevel,
                         unsigned int level,
                         bool copyBitMap,
                         Image* output) const
@@ -2066,12 +2122,12 @@ Image::buildMipmapLevel(const RectD& dstRoD,
         RectI halvedRoI = previousRoI.downscalePowerOfTwoSmallestEnclosing(1);
 
         ///Allocate an image with half the size of the source image
-        dstImg = new Image( getComponents(), dstRoD, halvedRoI, getMipmapLevel() + i, getPixelAspectRatio(), getBitDepth(), getPremultiplication(), getFieldingOrder(), true);
+        dstImg = new Image( getComponents(), dstRoD, halvedRoI, fromLevel + i, getPixelAspectRatio(), getBitDepth(), getPremultiplication(), getFieldingOrder(), true);
 
         ///Half the source image into dstImg.
         ///We pass the closestPo2 roi which might not be the entire size of the source image
         ///If the source image'sroi was originally a po2.
-        srcImg->halveRoI(previousRoI, copyBitMap, dstImg);
+        srcImg->halveRoI(previousRoI, dstRoD.toPixelEnclosing( fromLevel + i - 1, getPixelAspectRatio() ), copyBitMap, dstImg);
 
         ///Clean-up, we should use shared_ptrs for safety
         if (mustFreeSrc) {

@@ -170,6 +170,7 @@ set(Tests_SOURCES
     TransformDownscaleFiltering_Test.cpp
     UpdateCheck_Test.cpp
     ViewerCache_Test.cpp
+    ViewerDownscale_Test.cpp
     ViewerTexture_Test.cpp
     WriteNodeReadBack_Test.cpp
     WriteNodeViews_Test.cpp

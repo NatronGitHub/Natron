@@ -62,4 +62,8 @@ int natronTestExchangeCounter(const std::string& name, int value);
 OfxStatus natronTestFillOutput(const OfxPropertySuiteV1* propSuite, const OfxImageEffectSuiteV1* effectSuite,
                                OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, float value);
 
+// the same, with value in red, green and blue and alpha in alpha
+OfxStatus natronTestFillOutput(const OfxPropertySuiteV1* propSuite, const OfxImageEffectSuiteV1* effectSuite,
+                               OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, float value, float alpha);
+
 #endif // NATRON_TESTS_OFXTESTPLUGIN_NATRONTESTPLUGINREGISTRY_H

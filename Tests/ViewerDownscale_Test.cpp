@@ -1,0 +1,666 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// Tests of the renders at a coarser mipmap level than a render already cached (#2595): after playback has cached the
+// frames at one level, a coarser level (zooming out) uses the same frame at the finer level if it's already cached
+// (the node cache downscales it), without rendering the graph, and the downscaled image is the image rendered at that
+// level. The same holds for any node rendered at a render scale below 1, not only the Viewer's input.
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <algorithm>
+#include <cmath>
+#include <list>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "Engine/AbortableRenderInfo.h"
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/EffectInstance.h"
+#include "Engine/Image.h"
+#include "Engine/KnobTypes.h"
+#include "Engine/LibraryBinary.h"
+#include "Engine/Node.h"
+#include "Engine/Plugin.h"
+#include "Engine/OpenGLViewerI.h"
+#include "Engine/ParallelRenderArgs.h"
+#include "Engine/Project.h"
+#include "Engine/RenderStats.h"
+#include "Engine/Settings.h"
+#include "Engine/TimeLine.h"
+#include "Engine/ViewerInstance.h"
+#include "Engine/ViewerInstancePrivate.h"
+
+#include "OfxTestPlugin.h"
+#include "TestUtils.h"
+
+NATRON_NAMESPACE_USING
+
+namespace
+{
+// A Viewer UI without OpenGL that shows the whole image at its zoom factor, cut in tiles as ViewerGL cuts it
+// (ViewerGL::getImageRectangleDisplayedRoundedToTileSize()).
+class HeadlessViewerUI
+    : public OpenGLViewerI
+{
+public:
+    explicit HeadlessViewerUI(const TimeLinePtr& timeline)
+        : _timeline(timeline)
+    {
+    }
+
+    double zoom = 1.;
+
+    virtual bool isViewerUIVisible() const OVERRIDE FINAL
+    {
+        return true;
+    }
+    virtual double getZoomFactor() const OVERRIDE FINAL
+    {
+        return zoom;
+    }
+    virtual void fitImageToFormat() OVERRIDE FINAL {}
+    virtual bool isClippingImageToFormat() const OVERRIDE FINAL
+    {
+        return false;
+    }
+    virtual RectI getImageRectangleDisplayed(const RectI & pixelRod,
+                                             const double /*par*/,
+                                             unsigned int /*mipmapLevel*/) OVERRIDE FINAL {
+        return pixelRod;
+    }
+
+    virtual RectI getImageRectangleDisplayedRoundedToTileSize(int /*texIndex*/,
+                                                              const RectD & rod,
+                                                              const double par,
+                                                              unsigned int mipmapLevel,
+                                                              std::vector<RectI> *tiles,
+                                                              std::vector<RectI> *tilesRounded,
+                                                              int *viewerTileSize,
+                                                              RectI* roiNotRounded) OVERRIDE FINAL {
+        const RectI roi = rod.toPixelEnclosing(mipmapLevel, par);
+        const int tileSize = 1 << appPTR->getCurrentSettings()->getViewerTilesPowerOf2();
+        RectI texRect;
+
+        texRect.x1 = (int)std::floor((double)roi.x1 / tileSize) * tileSize;
+        texRect.y1 = (int)std::floor((double)roi.y1 / tileSize) * tileSize;
+        texRect.x2 = (int)std::ceil((double)roi.x2 / tileSize) * tileSize;
+        texRect.y2 = (int)std::ceil((double)roi.y2 / tileSize) * tileSize;
+
+        if (roiNotRounded)
+        {
+            *roiNotRounded = roi;
+        }
+
+        if (tilesRounded)
+        {
+            for (int y = texRect.y1; y < texRect.y2; y += tileSize) {
+                for (int x = texRect.x1; x < texRect.x2; x += tileSize) {
+                    const RectI tile(x, y, std::min(x + tileSize, texRect.x2), std::min(y + tileSize, texRect.y2));
+                    tilesRounded->push_back(tile);
+
+                    if (tiles) {
+                        tiles->push_back(tile.intersect(roi));
+                    }
+                }
+            }
+        }
+
+        if (viewerTileSize)
+        {
+            *viewerTileSize = tileSize;
+        }
+
+        return texRect;
+    }
+
+    virtual RectI getExactImageRectangleDisplayed(int /*texIndex*/,
+                                                  const RectD & rod,
+                                                  const double par,
+                                                  unsigned int mipmapLevel) OVERRIDE FINAL {
+        return rod.toPixelEnclosing(mipmapLevel, par);
+    }
+
+    virtual ImageBitDepthEnum getBitDepth() const OVERRIDE FINAL
+    {
+        return eImageBitDepthByte;
+    }
+    virtual bool isDisplayingByteTexture() const OVERRIDE FINAL
+    {
+        return true;
+    }
+    virtual bool isUserRegionOfInterestEnabled() const OVERRIDE FINAL
+    {
+        return false;
+    }
+    virtual RectD getUserRegionOfInterest() const OVERRIDE FINAL
+    {
+        return RectD();
+    }
+    virtual void clearPartialUpdateTextures() OVERRIDE FINAL {}
+    virtual void transferBufferFromRAMtoGPU(const unsigned char* /*ramBuffer*/,
+                                            size_t /*bytesCount*/,
+                                            ImageBitDepthEnum /*depth*/,
+                                            const RectI & /*roiRoundedToTileSize*/,
+                                            const RectI & /*roi*/,
+                                            const TextureRect & /*tileRect*/,
+                                            int /*textureIndex*/,
+                                            bool /*isPartialRect*/,
+                                            bool /*isFirstTile*/,
+                                            TexturePtr * /*texture*/) OVERRIDE FINAL {}
+    virtual void endTransferBufferFromRAMToGPU(int /*textureIndex*/,
+                                               const TexturePtr & /*texture*/,
+                                               const ImagePtr & /*image*/,
+                                               int /*time*/,
+                                               const RectD & /*rod*/,
+                                               double /*par*/,
+                                               ImageBitDepthEnum /*depth*/,
+                                               unsigned int /*mipmapLevel*/,
+                                               ImagePremultiplicationEnum /*premult*/,
+                                               double /*gain*/,
+                                               double /*gamma*/,
+                                               double /*offset*/,
+                                               int /*lut*/,
+                                               bool /*recenterViewer*/,
+                                               const Point & /*viewportCenter*/,
+                                               bool /*isPartialRect*/) OVERRIDE FINAL {}
+    virtual void disconnectInputTexture(int /*textureIndex*/, bool /*clearRoD*/) OVERRIDE FINAL {}
+    virtual void updateColorPicker(int /*textureIndex*/, int /*x*/, int /*y*/) OVERRIDE FINAL {}
+    virtual void getTextureColorAt(int /*x*/, int /*y*/, double* r, double *g, double *b, double *a) OVERRIDE FINAL {
+        *r = *g = *b = *a = 0.;
+    }
+
+    virtual void makeOpenGLcontextCurrent() OVERRIDE FINAL {}
+    virtual void removeGUI() OVERRIDE FINAL {}
+    virtual ViewIdx getCurrentView() const OVERRIDE FINAL
+    {
+        return ViewIdx(0);
+    }
+    virtual int getCurrentlyDisplayedTime() const OVERRIDE FINAL
+    {
+        return (int)_timeline->currentFrame();
+    }
+    virtual void getViewerFrameRange(int* first, int* last) const OVERRIDE FINAL
+    {
+        *first = 1;
+        *last = 1;
+    }
+
+    virtual ViewerCompositingOperatorEnum getCompositingOperator() const OVERRIDE FINAL
+    {
+        return eViewerCompositingOperatorNone;
+    }
+    virtual void setCompositingOperator(ViewerCompositingOperatorEnum /*op*/) OVERRIDE FINAL {}
+    virtual TimeLinePtr getTimeline() const OVERRIDE FINAL
+    {
+        return _timeline;
+    }
+    virtual void saveOpenGLContext() OVERRIDE FINAL {}
+    virtual void restoreOpenGLContext() OVERRIDE FINAL {}
+    virtual void clearLastRenderedImage() OVERRIDE FINAL {}
+    virtual void redrawNow() OVERRIDE FINAL {}
+    virtual void toWidgetCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual void toCanonicalCoordinates(double* /*x*/, double* /*y*/) const OVERRIDE FINAL {}
+    virtual int getWidgetFontHeight() const OVERRIDE FINAL
+    {
+        return 10;
+    }
+    virtual int getStringWidthForCurrentFont(const std::string& string) const OVERRIDE FINAL
+    {
+        return (int)string.size() * 6;
+    }
+    virtual void swapOpenGLBuffers() OVERRIDE FINAL {}
+    virtual void redraw() OVERRIDE FINAL {}
+    virtual void getViewportSize(double &width, double &height) const OVERRIDE FINAL
+    {
+        width = 1000.;
+        height = 1000.;
+    }
+
+    virtual void getPixelScale(double &xScale, double &yScale) const OVERRIDE FINAL
+    {
+        xScale = yScale = 1. / zoom;
+    }
+
+#ifdef OFX_EXTENSIONS_NATRON
+    virtual double getScreenPixelRatio() const OVERRIDE FINAL
+    {
+        return 1.;
+    }
+#endif
+    virtual void getBackgroundColour(double &r, double &g, double &b) const OVERRIDE FINAL
+    {
+        r = g = b = 0.;
+    }
+
+    virtual RectD getViewportRect() const OVERRIDE FINAL
+    {
+        return RectD(-1e6, -1e6, 1e6, 1e6);
+    }
+    virtual void getCursorPosition(double &x, double &y) const OVERRIDE FINAL
+    {
+        x = y = 0.;
+    }
+
+private:
+    TimeLinePtr _timeline;
+};
+
+// Renders frame time in the Viewer as the playback does (ViewerRenderFrameRunnable::renderFrame()): looks up the
+// texture cache, then renders what is not cached. Returns the status of the render, or of the cache lookup.
+ViewerInstance::ViewerRenderRetCode
+renderViewerFrame(ViewerInstance* viewer,
+                  SequenceTime time)
+{
+    const RenderStatsPtr stats;
+    const U64 viewerHash = viewer->getHash();
+    ViewerArgsPtr args[2];
+
+    args[0] = std::make_shared<ViewerArgs>();
+    ViewerInstance::ViewerRenderRetCode status = viewer->getRenderViewerArgsAndCheckCache_public(time, true, ViewIdx(0), 0, viewerHash, true, NodePtr(), stats, args[0].get());
+
+    if (status != ViewerInstance::eViewerRenderRetCodeRender) {
+        return status;
+    }
+
+    if ((args[0]->params->nbCachedTile > 0) && (args[0]->params->nbCachedTile == (int)args[0]->params->tiles.size())) {
+        return status;
+    }
+
+    return viewer->renderViewer(ViewIdx(0), false, true, viewerHash, true, NodePtr(), true, args, ViewerCurrentFrameRequestSchedulerStartArgsPtr(), stats);
+}
+
+// The Viewer plug-in is not registered in background mode (AppManager::loadBuiltinNodePlugins()): the test registers
+// it, for internal use only, and creates the Viewer out of the project (in the project, AppInstance::createNode() keeps
+// the Viewers of background mode without a node).
+
+NodePtr
+createHeadlessViewer(const AppInstancePtr& app)
+{
+    static Plugin* plugin = 0;
+
+    if (!plugin) {
+        try {
+            plugin = appPTR->getPluginBinary(QString::fromUtf8(PLUGINID_NATRON_VIEWER), -1, -1, false);
+        } catch (const std::exception &) {
+        }
+    }
+
+    if (!plugin) {
+        std::map<std::string, void (*)()> functions;
+        functions.insert(std::make_pair("BuildEffect", (void (*)()) & ViewerInstance::BuildEffect));
+        plugin = appPTR->registerPlugin(QString(), QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                        QString::fromUtf8(PLUGINID_NATRON_VIEWER), QString::fromUtf8("ViewerDownscaleTestViewer"),
+                                        QString(), QStringList(), false, false, new LibraryBinary(functions), false,
+                                        ViewerInstance::kMajorVersion, ViewerInstance::kMinorVersion, false);
+        plugin->setForInternalUseOnly(true);
+    }
+
+    CreateNodeArgs args(PLUGINID_NATRON_VIEWER, app->getProject());
+    args.setProperty<bool>(kCreateNodeArgsPropOutOfProject, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins, true);
+    args.setProperty<bool>(kCreateNodeArgsPropAddUndoRedoCommand, false);
+    args.setProperty<bool>(kCreateNodeArgsPropAutoConnect, false);
+    args.setProperty<bool>(kCreateNodeArgsPropSettingsOpened, false);
+
+    return app->createNode(args);
+}
+
+// The project of the tests, with an odd size (so that the coarser levels have pixels across the edges of the
+// image), restored at the end of the test
+class OddProjectFormat
+{
+public:
+    explicit OddProjectFormat(const ProjectPtr& project)
+        : _project(project)
+        , _autoSet( project->isAutoSetProjectFormatEnabled() )
+    {
+        _project->getProjectDefaultFormat(&_format);
+        _project->setOrAddProjectFormat( Format(0, 0, 201, 101, "odd", 1.) );
+    }
+
+    OddProjectFormat(const OddProjectFormat&) = delete;
+    OddProjectFormat& operator=(const OddProjectFormat&) = delete;
+
+    ~OddProjectFormat()
+    {
+        _project->setOrAddProjectFormat(_format);
+        _project->setAutoSetProjectFormatEnabled(_autoSet);
+    }
+
+private:
+    ProjectPtr _project;
+    Format _format;
+    bool _autoSet;
+};
+
+// The Viewer of the tests, connected to input, without OpenGL
+class TestViewer
+{
+public:
+    TestViewer(const AppInstancePtr& app,
+               const NodePtr& input)
+        : _node( createHeadlessViewer(app) )
+        , _ui( app->getTimeLine() )
+    {
+        if (_node) {
+            _node->isEffectViewer()->setUiContext(&_ui);
+            _node->connectInput(input, 0);
+        }
+    }
+
+    TestViewer(const TestViewer&) = delete;
+    TestViewer& operator=(const TestViewer&) = delete;
+
+    ~TestViewer()
+    {
+        if (_node) {
+            _node->disconnectInput(0);
+            _node->isEffectViewer()->invalidateUiContext();
+            _node->destroyNode(true, false);
+        }
+    }
+
+    bool isValid() const { return bool(_node); }
+
+    // Shows the frames first-last at zoom, as the playback does
+    void play(double zoom,
+              int first,
+              int last)
+    {
+        _ui.zoom = zoom;
+        for (int time = first; time <= last; ++time) {
+            EXPECT_EQ( ViewerInstance::eViewerRenderRetCodeRender, renderViewerFrame(_node->isEffectViewer(), time) ) << "zoom " << zoom << " frame " << time;
+        }
+    }
+
+private:
+    NodePtr _node;
+    HeadlessViewerUI _ui;
+};
+
+// The image of node over its RoD at time and mipmapLevel, from the cache (as the Viewer gets it), or rendered
+// anew (byPassCache): a null image if the render failed
+ImagePtr
+renderNode(const NodePtr& node,
+           unsigned int mipmapLevel,
+           double time,
+           bool byPassCache)
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    const ViewIdx view(0);
+    const RenderScale scale = RenderScale::fromMipmapLevel(mipmapLevel);
+    RectD rod;
+    bool isProjectFormat = false;
+
+    if ( (effect->getRegionOfDefinition_public(node->getHashValue(), time, scale, view, &rod, &isProjectFormat) == eStatusFailed) || rod.isNull() ) {
+        return ImagePtr();
+    }
+    RenderingFlagSetter flagIsRendering(node);
+    AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
+    ParallelRenderArgsSetter frameRenderArgs( time, view,
+                                              true, // isRenderUserInteraction
+                                              false, // isSequential
+                                              abortInfo,
+                                              node, // tree root
+                                              0, // texture index
+                                              node->getApp()->getTimeLine().get(),
+                                              NodePtr(), // rotoPaint node
+                                              false, // isAnalysis
+                                              false, // isDraft
+                                              RenderStatsPtr() );
+    FrameRequestMap request;
+
+    if (EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request) == eStatusFailed) {
+        return ImagePtr();
+    }
+    frameRenderArgs.updateNodesRequest(request);
+    std::list<ImagePlaneDesc> planes;
+    {
+        ImagePlaneDesc plane, pairedPlane;
+        effect->getMetadataComponents(-1, &plane, &pairedPlane);
+        planes.push_back(plane);
+    }
+    const EffectInstance::RenderRoIArgs renderArgs( time, scale, mipmapLevel, view, byPassCache,
+                                                    rod.toPixelEnclosing( mipmapLevel, effect->getAspectRatio(-1) ), rod, planes,
+                                                    effect->getBitDepth(-1),
+                                                    false, // calledFromGetImage
+                                                    effect.get(),
+                                                    eStorageModeRAM, // returnStorage
+                                                    time ); // callerRenderTime
+    std::map<ImagePlaneDesc, ImagePtr> outputPlanes;
+
+    if ( (effect->renderRoI(renderArgs, &outputPlanes) != EffectInstance::eRenderRoIRetCodeOk) || outputPlanes.empty() ) {
+        return ImagePtr();
+    }
+
+    return outputPlanes.begin()->second;
+} // renderNode
+
+// The largest difference between the RGBA float images a and b over rect (both must cover it), and the smallest
+// alpha of a there
+void
+compareImages(const Image& a,
+              const Image& b,
+              const RectI& rect,
+              float* maxDifference,
+              float* minAlphaA)
+{
+    *maxDifference = 0.f;
+    *minAlphaA = 1.f;
+    Image::ReadAccess accA(&a);
+    Image::ReadAccess accB(&b);
+
+    for (int y = rect.y1; y < rect.y2; ++y) {
+        const float* pa = reinterpret_cast<const float*>( accA.pixelAt(rect.x1, y) );
+        const float* pb = reinterpret_cast<const float*>( accB.pixelAt(rect.x1, y) );
+        for (int x = rect.x1; x < rect.x2; ++x, pa += 4, pb += 4) {
+            for (int c = 0; c < 4; ++c) {
+                *maxDifference = std::max( *maxDifference, std::abs(pa[c] - pb[c]) );
+            }
+            *minAlphaA = std::min(*minAlphaA, pa[3]);
+        }
+    }
+}
+} // anon namespace
+
+// Generator -> Params -> Params -> Viewer, the Params nodes animated (so frame-varying, as in a real sequence): the
+// playback renders each frame at mipmap level 0. Zooming out to 50% and 25% (mipmap levels 1 and 2) then shows the
+// same frames without any render action: the image of the Viewer's input cached at level 0 (Node::shouldCacheOutput())
+// is downscaled (EffectInstance::getImageFromCacheAndConvertIfNeeded()), including the pixels across the edges of
+// the odd-sized image, so that neither that node nor the nodes above it render.
+TEST(ViewerDownscale, ZoomOutFromNodeCacheRendersNoNode)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
+        return;
+    }
+    // the cache must not evict the images because the machine is short of free RAM
+    NatronTest::ScopedMemoryPressure keepAllRAM(eMemoryPressureLevelNormal);
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr filterA = nodes.create(kNatronTestPluginParams);
+    NodePtr filterB = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE(generator && filterA && filterB);
+    ASSERT_TRUE( filterA->connectInput(generator, 0) );
+    ASSERT_TRUE( filterB->connectInput(filterA, 0) );
+    for (const NodePtr& filter : { filterA, filterB }) {
+        KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( filter->getKnobByName("doubleFrom") );
+        ASSERT_TRUE( bool(knob) );
+        knob->setValueAtTime(1., 0., ViewSpec::all(), 0);
+        knob->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    }
+    TestViewer viewer(app, filterB);
+    ASSERT_TRUE( viewer.isValid() );
+
+    NatronTestPlugin::setCounter("Generator.render", 0);
+    NatronTestPlugin::setCounter("Params.render", 0);
+    viewer.play(1., 1, 3);
+    EXPECT_GT( NatronTestPlugin::counter("Params.render"), 0 );
+
+    for (double zoom : { 0.5, 0.25 }) {
+        NatronTestPlugin::setCounter("Generator.render", 0);
+        NatronTestPlugin::setCounter("Params.render", 0);
+        viewer.play(zoom, 1, 3);
+        EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.render") ) << "zoom " << zoom;
+        EXPECT_EQ( 0, NatronTestPlugin::counter("Params.render") ) << "zoom " << zoom;
+    }
+    // the test plug-ins write their output: a node whose output contained NaN values (uninitialised memory) would
+    // have a persistent warning
+    for (const NodePtr& node : { generator, filterA, filterB }) {
+        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+    }
+}
+
+// The image that the zoom-out shows, downscaled from the cache, is the image rendered at that mipmap level: a
+// generator of a constant color (0.5, premultiplied or opaque) gives the same color at every pixel of its RoD,
+// along the edges of its odd-sized RoD too, at mipmap levels 1 and 2. The box filter is not exactly a render at the
+// coarser level in general (Image::downscaleMipmap()), but it is for a constant color; the tolerance only allows for
+// the rounding of the floats. An opaque image stays opaque: alpha 1, and the opaque flag.
+namespace {
+void
+checkZoomOutMatchesRender(bool opaque)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    NatronTest::ScopedMemoryPressure keepAllRAM(eMemoryPressureLevelNormal);
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    KnobBoolPtr opaqueKnob = std::dynamic_pointer_cast<KnobBool>( generator->getKnobByName("opaque") );
+    ASSERT_TRUE( bool(opaqueKnob) );
+    opaqueKnob->setValue(opaque);
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    const double time = 1.;
+    const float tolerance = 1e-6f;
+
+    viewer.play(1., 1, 1);
+    for (unsigned int level = 1; level <= 2; ++level) {
+        NatronTestPlugin::setCounter("Generator.render", 0);
+        viewer.play(1. / (1 << level), 1, 1);
+        ImagePtr cached = renderNode(generator, level, time, false);
+        ASSERT_TRUE( bool(cached) );
+        EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.render") ) << "level " << level;
+        ImagePtr fresh = renderNode(generator, level, time, true);
+        ASSERT_TRUE( bool(fresh) );
+        EXPECT_GT( NatronTestPlugin::counter("Generator.render"), 0 ) << "level " << level;
+
+        const RectI rodPixels = cached->getRoD().toPixelEnclosing( level, cached->getPixelAspectRatio() );
+        ASSERT_EQ( RectI(0, 0, (201 + (1 << level) - 1) >> level, (101 + (1 << level) - 1) >> level), rodPixels );
+        ASSERT_TRUE( cached->getBounds().contains(rodPixels) );
+        ASSERT_TRUE( fresh->getBounds().contains(rodPixels) );
+        ASSERT_EQ( eImageBitDepthFloat, cached->getBitDepth() );
+        ASSERT_EQ( 4, cached->getComponentsCount() );
+        float maxDifference, minAlpha;
+        compareImages(*cached, *fresh, rodPixels, &maxDifference, &minAlpha);
+        EXPECT_LE(maxDifference, tolerance) << "level " << level;
+        if (opaque) {
+            EXPECT_EQ( eImagePremultiplicationOpaque, cached->getPremultiplication() ) << "level " << level;
+            EXPECT_GE(minAlpha, 1.f - tolerance) << "level " << level;
+        }
+    }
+} // checkZoomOutMatchesRender
+} // anon namespace
+
+TEST(ViewerDownscale, ZoomOutMatchesRenderAtThatLevel)
+{
+    checkZoomOutMatchesRender(false);
+}
+
+TEST(ViewerDownscale, ZoomOutOfOpaqueImageStaysOpaque)
+{
+    checkZoomOutMatchesRender(true);
+}
+
+// The same for any node, not only the Viewer's input: a node rendered at a render scale below 1 uses its image
+// cached at a finer scale if it's already cached (EffectInstance::getImageFromCacheAndConvertIfNeeded() downscales
+// it), and neither it nor the nodes above it render. Generator -> Params (A) -> two Params (B and C), all animated:
+// A is cached because two nodes read it (Node::shouldCacheOutput()), and no Viewer is connected. Rendering B at
+// mipmap level 0 caches A; rendering C at levels 1 and 2 then renders C only.
+TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::ScopedMemoryPressure keepAllRAM(eMemoryPressureLevelNormal);
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr filterA = nodes.create(kNatronTestPluginParams);
+    NodePtr filterB = nodes.create(kNatronTestPluginParams);
+    NodePtr filterC = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE(generator && filterA && filterB && filterC);
+    ASSERT_TRUE( filterA->connectInput(generator, 0) );
+    ASSERT_TRUE( filterB->connectInput(filterA, 0) );
+    ASSERT_TRUE( filterC->connectInput(filterA, 0) );
+    for (const NodePtr& filter : { filterA, filterB, filterC }) {
+        KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( filter->getKnobByName("doubleFrom") );
+        ASSERT_TRUE( bool(knob) );
+        knob->setValueAtTime(1., 0., ViewSpec::all(), 0);
+        knob->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    }
+    const double time = 1.;
+
+    NatronTestPlugin::setCounter("Generator.render", 0);
+    NatronTestPlugin::setCounter("Params.render", 0);
+    ASSERT_TRUE( bool( renderNode(filterB, 0, time, false) ) );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("Generator.render") );
+    EXPECT_EQ( 2, NatronTestPlugin::counter("Params.render") ); // A and B
+
+    for (unsigned int level = 1; level <= 2; ++level) {
+        NatronTestPlugin::setCounter("Generator.render", 0);
+        NatronTestPlugin::setCounter("Params.render", 0);
+        ASSERT_TRUE( bool( renderNode(filterC, level, time, false) ) ) << "level " << level;
+        EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.render") ) << "level " << level;
+        EXPECT_EQ( 1, NatronTestPlugin::counter("Params.render") ) << "level " << level; // C only
+    }
+    // no NaN values from uninitialised memory (see ZoomOutFromNodeCacheRendersNoNode)
+    for (const NodePtr& node : { generator, filterA, filterB, filterC }) {
+        EXPECT_FALSE( node->hasPersistentMessage() ) << node->getScriptName_mt_safe();
+    }
+}

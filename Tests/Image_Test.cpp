@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <list>
 #include <vector>
 #include <gtest/gtest.h>
 
@@ -226,10 +227,9 @@ TEST(ImageMipmapTest, DownscaleNegativeBounds)
                       eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, false);
             fillConstant(dst, -1.f);
             src.downscaleMipmap(rod, bounds, 0, level, false, &dst);
-            // downscaleMipmap() only computes the largest enclosed rectangle at the given level (see Image.h):
-            // the pixels on the edges of dstBounds that are only partially covered by bounds are not checked.
-            const RectI enclosed = bounds.downscalePowerOfTwoLargestEnclosed(level);
-            EXPECT_EQ( 0, countDifferent(dst, enclosed, 0.5f) )
+            // the roi is the whole RoD, so downscaleMipmap() computes every pixel of dstBounds, those across the
+            // edges of the RoD too, from their source pixels inside the RoD (see Image.h): all are 0.5.
+            EXPECT_EQ( 0, countDifferent(dst, dstBounds, 0.5f) )
                 << "bounds=(" << bounds.x1 << "," << bounds.y1 << "," << bounds.x2 << "," << bounds.y2 << ") level=" << level;
         }
     }
@@ -285,7 +285,8 @@ checkDownscale1D(bool column, int start, int other)
               eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, false);
     fillConstant(dst, -1.f);
     src.downscaleMipmap(rod, bounds, 0, 1, false, &dst);
-    // largest enclosed range along the long dimension
+    // the largest enclosed range along the long dimension (the pixels at its ends, across the edges of the RoD,
+    // are checked by ImageMipmapTest.DownscaleOneRowComputesThePixelsAcrossTheEdgesOfTheRoD)
     const RectI enclosed = bounds.downscalePowerOfTwoLargestEnclosed(1);
     const int p1 = column ? enclosed.y1 : enclosed.x1;
     const int p2 = column ? enclosed.y2 : enclosed.x2;
@@ -402,6 +403,208 @@ TEST(ImageMipmapTest, UpscaleIntoLargerOutput)
     }
 }
 
+// The pixel at (x, y) of a 4-component float image
+static const float*
+floatPixel(const Image::ReadAccess& acc,
+           int x,
+           int y)
+{
+    return reinterpret_cast<const float*>( acc.pixelAt(x, y) );
+}
+
+// Whether the pixel at (x, y) of img is marked rendered in its bitmap
+static bool
+isRendered(const Image& img,
+           int x,
+           int y)
+{
+    std::list<RectI> rest;
+    img.getRestToRender(RectI(x, y, x + 1, y + 1), rest);
+
+    return rest.empty();
+}
+
+// #2595: downscaling the whole RoD computes every pixel of the coarser RoD, including those that straddle its edges
+// when its size or its origin is odd, as the average of their source pixels inside the RoD (the image is not
+// defined outside it), and marks them rendered. Before, those pixels were neither computed nor marked rendered, and
+// an image served from a finer level of the cache was rendered again along its edges, with the graph above it.
+// An opaque image stays opaque (alpha 1 at the edges, not averaged with black).
+TEST(ImageMipmapTest, DownscaleComputesThePixelsAcrossTheEdgesOfTheRoD)
+{
+    const RectI boundsList[] = {
+        RectI(0, 0, 201, 101),
+        RectI(-3, -5, 14, 8),
+        RectI(1, 2, 18, 17),
+    };
+    unsigned int seed = 2595;
+    for (const RectI& bounds : boundsList) {
+        const RectD rod( bounds.x1, bounds.y1, bounds.x2, bounds.y2 );
+        Image src(ImagePlaneDesc::getRGBAComponents(), rod, bounds, 0, 1., eImageBitDepthFloat,
+                  eImagePremultiplicationOpaque, eImageFieldingOrderNone, true);
+        {
+            Image::WriteAccess acc( &src );
+            for (int y = bounds.y1; y < bounds.y2; ++y) {
+                float* p = reinterpret_cast<float*>( acc.pixelAt(bounds.x1, y) );
+                for (int x = bounds.x1; x < bounds.x2; ++x, p += 4) {
+                    for (int c = 0; c < 3; ++c) {
+                        seed = seed * 1103515245u + 12345u;
+                        p[c] = ( (seed >> 16) % 1001 ) / 1000.f;
+                    }
+                    p[3] = 1.f;
+                }
+            }
+        }
+        src.markForRendered(bounds);
+        for (unsigned int level = 1; level <= 3; ++level) {
+            const RectI dstBounds = rod.toPixelEnclosing(level, 1.);
+            Image dst(ImagePlaneDesc::getRGBAComponents(), rod, dstBounds, level, 1., eImageBitDepthFloat,
+                      eImagePremultiplicationOpaque, eImageFieldingOrderNone, true);
+            fillConstant(dst, -1.f);
+            src.downscaleMipmap(rod, bounds, 0, level, true, &dst);
+            Image::ReadAccess sacc( &src );
+            Image::ReadAccess dacc( &dst );
+            const int scale = 1 << level;
+            for (int y = dstBounds.y1; y < dstBounds.y2; ++y) {
+                for (int x = dstBounds.x1; x < dstBounds.x2; ++x) {
+                    const float* d = floatPixel(dacc, x, y);
+                    EXPECT_TRUE( isRendered(dst, x, y) ) << "level " << level << " (" << x << "," << y << ")";
+                    EXPECT_EQ(1.f, d[3]) << "level " << level << " (" << x << "," << y << ")";
+                    // at level 1, the exact mean of the source pixels inside the RoD (at more levels, the weights
+                    // are not equal along the edges, see Image::downscaleMipmap())
+                    const RectI covered = RectI(x * scale, y * scale, (x + 1) * scale, (y + 1) * scale).intersect(bounds);
+                    ASSERT_FALSE( covered.isNull() );
+                    for (int c = 0; c < 3; ++c) {
+                        double sum = 0.;
+                        float lo = 1.f, hi = 0.f;
+                        for (int sy = covered.y1; sy < covered.y2; ++sy) {
+                            for (int sx = covered.x1; sx < covered.x2; ++sx) {
+                                const float v = floatPixel(sacc, sx, sy)[c];
+                                sum += v;
+                                lo = std::min(lo, v);
+                                hi = std::max(hi, v);
+                            }
+                        }
+                        if (level == 1) {
+                            EXPECT_NEAR(sum / covered.area(), d[c], 1e-6) << "(" << x << "," << y << ") c=" << c;
+                        } else {
+                            // a weighted mean of these pixels
+                            EXPECT_GE(d[c], lo - 1e-6f) << "level " << level << " (" << x << "," << y << ") c=" << c;
+                            EXPECT_LE(d[c], hi + 1e-6f) << "level " << level << " (" << x << "," << y << ") c=" << c;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// #2595: where the image stops inside its RoD (it was only rendered in part of it), the pixels across that edge are
+// not marked rendered (they need source pixels that the image does not have), so that they are rendered; across the
+// edges of the RoD they are computed and marked rendered.
+TEST(ImageMipmapTest, DownscaleDoesNotComputeMissingPixelsInsideTheRoD)
+{
+    const RectD rod(0., 0., 21., 11.);
+    // stops at x = 17 (odd) inside the RoD; reaches the RoD at x = 0 and on y
+    const RectI bounds(0, 0, 17, 11);
+    Image src(ImagePlaneDesc::getRGBAComponents(), rod, bounds, 0, 1., eImageBitDepthFloat,
+              eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+    fillConstant(src, 0.5f);
+    src.markForRendered(bounds);
+    const RectI dstBounds = rod.toPixelEnclosing(1, 1.);
+    ASSERT_EQ( RectI(0, 0, 11, 6), dstBounds );
+    Image dst(ImagePlaneDesc::getRGBAComponents(), rod, dstBounds, 1, 1., eImageBitDepthFloat,
+              eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+    fillConstant(dst, -1.f);
+    src.downscaleMipmap(rod, bounds, 0, 1, true, &dst);
+    // x < 8: computed, with the top row (y = 5, from the source row 10 only, at the edge of the RoD)
+    const RectI computed(0, 0, 8, 6);
+    EXPECT_EQ( 0, countDifferent(dst, computed, 0.5f) );
+    for (int y = 0; y < 6; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            EXPECT_TRUE( isRendered(dst, x, y) ) << "(" << x << "," << y << ")";
+        }
+        // x = 8 covers the source columns 16 and 17, and the image has no column 17
+        EXPECT_FALSE( isRendered(dst, 8, y) ) << "y=" << y;
+    }
+
+    // The same across the short side of thin images inside a larger RoD (Image::halve1DImage() and the 1x1 case of
+    // Image::halveRoIForDepth(), reached directly or at an intermediate level): a row, a column, a pixel, and a strip
+    // 4 pixels high that is 1 pixel high at level 2, at an odd position. Their coarse pixels across that side need
+    // source pixels that the image does not have: they are not marked rendered.
+    struct ThinCase
+    {
+        RectI bounds;
+        unsigned int level;
+    };
+    const ThinCase thinCases[] = {
+        { RectI(2, 5, 19, 6), 1 }, // a row at an odd y: level-1 row 2 needs the rows 4 and 5
+        { RectI(5, 2, 6, 9), 1 }, // a column at an odd x
+        { RectI(5, 5, 6, 6), 1 }, // a pixel
+        { RectI(2, 4, 19, 8), 3 }, // rows 4-7: level-2 row 1 is 1 row high, level-3 row 0 needs the rows 0-7
+    };
+    const RectD bigRoD(0., 0., 21., 11.);
+    for (const ThinCase& thin : thinCases) {
+        Image thinSrc(ImagePlaneDesc::getRGBAComponents(), bigRoD, thin.bounds, 0, 1., eImageBitDepthFloat,
+                      eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+        fillConstant(thinSrc, 0.5f);
+        thinSrc.markForRendered(thin.bounds);
+        const RectI thinDstBounds = thin.bounds.downscalePowerOfTwoSmallestEnclosing(thin.level);
+        Image thinDst(ImagePlaneDesc::getRGBAComponents(), bigRoD, thinDstBounds, thin.level, 1., eImageBitDepthFloat,
+                      eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+        thinSrc.downscaleMipmap(bigRoD, thin.bounds, 0, thin.level, true, &thinDst);
+        for (int y = thinDstBounds.y1; y < thinDstBounds.y2; ++y) {
+            for (int x = thinDstBounds.x1; x < thinDstBounds.x2; ++x) {
+                EXPECT_FALSE( isRendered(thinDst, x, y) ) << "bounds=(" << thin.bounds.x1 << "," << thin.bounds.y1 << ","
+                                                          << thin.bounds.x2 << "," << thin.bounds.y2 << ") level "
+                                                          << thin.level << " (" << x << "," << y << ")";
+            }
+        }
+    }
+    // a row at the top edge of the RoD (y = 10): its partner row 11 is outside the RoD, so it is complete
+    {
+        const RectI rowBounds(0, 10, 21, 11);
+        Image rowSrc(ImagePlaneDesc::getRGBAComponents(), bigRoD, rowBounds, 0, 1., eImageBitDepthFloat,
+                     eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+        fillConstant(rowSrc, 0.5f);
+        rowSrc.markForRendered(rowBounds);
+        const RectI rowDstBounds = rowBounds.downscalePowerOfTwoSmallestEnclosing(1);
+        Image rowDst(ImagePlaneDesc::getRGBAComponents(), bigRoD, rowDstBounds, 1, 1., eImageBitDepthFloat,
+                     eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+        rowSrc.downscaleMipmap(bigRoD, rowBounds, 0, 1, true, &rowDst);
+        for (int x = rowDstBounds.x1; x < rowDstBounds.x2; ++x) {
+            EXPECT_TRUE( isRendered(rowDst, x, 5) ) << "x=" << x;
+        }
+    }
+}
+
+// The same for a row (Image::halve1DImage()): the pixels at both ends of a row that starts and ends at odd
+// coordinates, at the edges of the RoD, are the source pixels they cover inside the RoD, and are marked rendered.
+TEST(ImageMipmapTest, DownscaleOneRowComputesThePixelsAcrossTheEdgesOfTheRoD)
+{
+    const RectI bounds(3, 7, 17, 8);
+    const RectD rod( bounds.x1, bounds.y1, bounds.x2, bounds.y2 );
+    Image src(ImagePlaneDesc::getRGBAComponents(), rod, bounds, 0, 1., eImageBitDepthFloat,
+              eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+    for (int x = bounds.x1; x < bounds.x2; ++x) {
+        src.fill(RectI(x, bounds.y1, x + 1, bounds.y2), x, x, x, x);
+    }
+    src.markForRendered(bounds);
+    const RectI dstBounds = rod.toPixelEnclosing(1, 1.);
+    ASSERT_EQ( RectI(1, 3, 9, 4), dstBounds );
+    Image dst(ImagePlaneDesc::getRGBAComponents(), rod, dstBounds, 1, 1., eImageBitDepthFloat,
+              eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true);
+    fillConstant(dst, -1.f);
+    src.downscaleMipmap(rod, bounds, 0, 1, true, &dst);
+    Image::ReadAccess acc( &dst );
+    for (int x = dstBounds.x1; x < dstBounds.x2; ++x) {
+        // x = 1 covers the source pixel 3 only (2 is outside the RoD), x = 8 the pixel 16 only (17 is outside),
+        // the others the pixels 2x and 2x + 1
+        const float expected = (x == 1) ? 3.f : (x == 8) ? 16.f : (2 * x + 0.5f);
+        EXPECT_EQ(expected, floatPixel(acc, x, 3)[0]) << "x=" << x;
+        EXPECT_TRUE( isRendered(dst, x, 3) ) << "x=" << x;
+    }
+}
+
 // Fill a 4-component image with pseudo-random integer codes in [0, maxValue].
 template <typename PIX>
 static void
@@ -454,27 +657,34 @@ checkDownscaleIntegerDepth(ImageBitDepthEnum depth, int maxValue)
             Image dst(ImagePlaneDesc::getRGBAComponents(), rod, dstBounds, level, 1., depth,
                       eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, false);
             src.downscaleMipmap(rod, bounds, 0, level, false, &dst);
-            // only the largest enclosed rectangle is computed (see ImageMipmapTest.DownscaleNegativeBounds);
-            // a row or column stays in the dst row or column that contains it. Set the coordinates one
-            // by one: for a row or column, downscalePowerOfTwoLargestEnclosed() may return y2 < y1 (or
-            // x2 < x1), which the RectI copy constructor asserts against.
+            // The roi is the whole RoD, so every pixel of dstBounds is computed, those across the edges of the RoD
+            // from their source pixels inside it (see Image::downscaleMipmap()). At level 1 they are the exact mean
+            // of those pixels, and they are checked; at more levels the weights of the source pixels along the edges
+            // are not equal, so only the largest enclosed rectangle is checked there.
+            // A row or column stays in the dst row or column that contains it. Set the coordinates one by one: for
+            // a row or column, downscalePowerOfTwoLargestEnclosed() may return y2 < y1 (or x2 < x1), which the RectI
+            // copy constructor asserts against.
             const int scale = 1 << level;
             RectI enclosed;
-            enclosed.x1 = (bounds.width() == 1) ? (bounds.x1 >> level) : ( (bounds.x1 + scale - 1) >> level );
-            enclosed.x2 = (bounds.width() == 1) ? (enclosed.x1 + 1) : (bounds.x2 >> level);
-            enclosed.y1 = (bounds.height() == 1) ? (bounds.y1 >> level) : ( (bounds.y1 + scale - 1) >> level );
-            enclosed.y2 = (bounds.height() == 1) ? (enclosed.y1 + 1) : (bounds.y2 >> level);
+            if (level == 1) {
+                enclosed = dstBounds;
+            } else {
+                enclosed.x1 = (bounds.width() == 1) ? (bounds.x1 >> level) : ( (bounds.x1 + scale - 1) >> level );
+                enclosed.x2 = (bounds.width() == 1) ? (enclosed.x1 + 1) : (bounds.x2 >> level);
+                enclosed.y1 = (bounds.height() == 1) ? (bounds.y1 >> level) : ( (bounds.y1 + scale - 1) >> level );
+                enclosed.y2 = (bounds.height() == 1) ? (enclosed.y1 + 1) : (bounds.y2 >> level);
+            }
             ASSERT_FALSE( enclosed.isNull() );
             Image::ReadAccess sacc( &src );
             Image::ReadAccess dacc( &dst );
             double maxError = 0.;
             for (int y = enclosed.y1; y < enclosed.y2; ++y) {
-                // the source pixels covered by dst pixel (x, y), clipped to the source row or column
-                const int sy1 = (bounds.height() == 1) ? bounds.y1 : y * scale;
-                const int sy2 = (bounds.height() == 1) ? bounds.y2 : sy1 + scale;
+                // the source pixels covered by dst pixel (x, y), clipped to the source image (its RoD)
+                const int sy1 = std::max(bounds.y1, y * scale);
+                const int sy2 = std::min(bounds.y2, (y + 1) * scale);
                 for (int x = enclosed.x1; x < enclosed.x2; ++x) {
-                    const int sx1 = (bounds.width() == 1) ? bounds.x1 : x * scale;
-                    const int sx2 = (bounds.width() == 1) ? bounds.x2 : sx1 + scale;
+                    const int sx1 = std::max(bounds.x1, x * scale);
+                    const int sx2 = std::min(bounds.x2, (x + 1) * scale);
                     const PIX* d = (const PIX*)dacc.pixelAt(x, y);
                     for (int c = 0; c < 4; ++c) {
                         double sum = 0.;

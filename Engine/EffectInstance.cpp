@@ -2833,10 +2833,11 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     /*
                      * BitDepth/Components conversion required as well as downscaling, do conversion to a tmp buffer
                      */
+                    // full-scale pixels (renderMappedRectToRender), so mipmap level 0: downscaleMipmap() uses it
                     ImagePtr tmp = std::make_shared<Image>(it->second.fullscaleImage->getComponents(),
                                                              it->second.tmpImage->getRoD(),
                                                              renderMappedRectToRender,
-                                                             mipmapLevel,
+                                                             0,
                                                              it->second.tmpImage->getPixelAspectRatio(),
                                                              it->second.fullscaleImage->getBitDepth(),
                                                              it->second.fullscaleImage->getPremultiplication(),
