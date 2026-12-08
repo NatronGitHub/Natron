@@ -60,7 +60,6 @@ FileDownloader::FileDownloader(const QUrl& imageUrl,
 
     m_reply = m_WebCtrl->get(request);
     m_timer->start();
-    QObject::connect( m_reply, SIGNAL(error(QNetworkReply::NetworkError)), this, SIGNAL(error()) );
     QObject::connect( m_reply, SIGNAL(downloadProgress(qint64,qint64)), this, SLOT(onDownloadProgress(qint64,qint64)) );
 }
 
@@ -97,7 +96,12 @@ FileDownloader::onDownloadProgress(qint64 /*bytesReceived*/,
 void
 FileDownloader::fileDownloaded(QNetworkReply* pReply)
 {
-    *m_DownloadedData = pReply->readAll();
+    // an aborted or failed reply has nothing to read (and reading it warns "device not open")
+    if (pReply->error() == QNetworkReply::NoError) {
+        *m_DownloadedData = pReply->readAll();
+    } else {
+        m_DownloadedData->clear();
+    }
     Q_EMIT downloaded();
 }
 

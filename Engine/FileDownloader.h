@@ -77,8 +77,6 @@ public:
 Q_SIGNALS:
     void downloaded();
 
-    void error();
-
 public Q_SLOTS:
 
     void fileDownloaded(QNetworkReply* pReply);
