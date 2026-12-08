@@ -75,14 +75,16 @@ NodeGraph::getFullSceneScreenShot()
     int navHeight = std::ceil(height() * NATRON_NAVIGATOR_BASE_HEIGHT);
 
     // Make sceneR and viewRect keep the same aspect ratio as the navigator
-    double xScale = navWidth / sceneR.width();
-    double yScale =  navHeight / sceneR.height();
-    double scaleFactor = std::max( 0.001, std::min(xScale, yScale) );
-    int sceneW_navPixelCoord = std::floor(sceneR.width() * scaleFactor);
-    int sceneH_navPixelCoord = std::floor(sceneR.height() * scaleFactor);
+    double scaleFactor = 1.;
+    QSize sceneSize;
+    if ( !navigatorGeometry(sceneR, navWidth, navHeight, &scaleFactor, &sceneSize) ) {
+        _imp->isDoingPreviewRender = false;
+
+        return QImage();
+    }
 
     // Render the scene in an image with the same aspect ratio  as the scene rect
-    QImage renderImage(sceneW_navPixelCoord, sceneH_navPixelCoord, QImage::Format_ARGB32_Premultiplied);
+    QImage renderImage(sceneSize, QImage::Format_ARGB32_Premultiplied);
 
     // Fill the background
     renderImage.fill( QColor(71, 71, 71, 255) );
@@ -144,9 +146,7 @@ NodeGraph::getFullSceneScreenShot()
 
         int dstX = xOffset;
         for (int srcX = 0; srcX < renderImage.width(); ++srcX, ++dstX) {
-            if ( dstX < 0 || dstX >= img.width() ) {
-                dst_pixels[dstX] = qRgba(0, 0, 0, 0);
-            } else {
+            if ( (dstX >= 0) && ( dstX < img.width() ) ) {
                 dst_pixels[dstX] = src_pixels[srcX];
             }
         }
