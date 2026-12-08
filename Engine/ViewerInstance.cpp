@@ -684,24 +684,6 @@ checkTreeCanRender(Node* node)
     return ret;
 }
 
-static unsigned char*
-getTexPixel(int x,
-            int y,
-            const TextureRect& bounds,
-            std::size_t pixelDepth,
-            unsigned char* bufStart)
-{
-    if ( ( x < bounds.x1 ) || ( x >= bounds.x2 ) || ( y < bounds.y1 ) || ( y >= bounds.y2 ) ) {
-        return NULL;
-    } else {
-        int compDataSize = pixelDepth * 4;
-
-        return (unsigned char*)(bufStart)
-               + (qint64)( y - bounds.y1 ) * compDataSize * bounds.width()
-               + (qint64)( x - bounds.x1 ) * compDataSize;
-    }
-}
-
 unsigned char*
 copyLastPaintTexture(const TextureRect& srcRect,
                      const unsigned char* srcBuf,
