@@ -214,7 +214,7 @@ render(OfxImageEffectHandle effect)
 OfxStatus
 renderClonePluginMain(const char* action,
                       const void* handle,
-                      OfxPropertySetHandle /*inArgs*/,
+                      OfxPropertySetHandle inArgs,
                       OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -252,9 +252,9 @@ renderClonePluginMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        render(effect); // the test doesn't look at the image
+        render(effect); // the test doesn't look at the image, but the host does (#2571)
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
