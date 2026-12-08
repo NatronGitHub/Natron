@@ -640,6 +640,10 @@ set_property(TEST headless.append_natron_path APPEND PROPERTY ENVIRONMENT
     "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/init"
     "NATRON_TEST_APPENDED_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/append-natron-path/appended"
     "PYTHONDONTWRITEBYTECODE=1")
+# Shadertoy (openfx-misc) is described only to a host that renders with OpenGL: with a software renderer only (Mesa's
+# llvmpipe on the Linux CI runners), Natron renders with it only when allowed, otherwise the test skips (#2526)
+set_property(TEST headless.destroy_gl_node_during_render APPEND PROPERTY ENVIRONMENT
+    "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
 # natron-python, which does not run Natron's Python initialization: a PySide call with an argument of
 # the wrong type raises TypeError (#2127)
 add_test(NAME natron_python.wrong_argument_type
