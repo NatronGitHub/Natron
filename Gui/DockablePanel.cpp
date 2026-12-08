@@ -94,6 +94,28 @@ using std::make_pair;
 
 NATRON_NAMESPACE_ENTER
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The node whose plug-in the panel describes (ID, version, help, icon): the decoder or encoder of a Read or
+// Write node, which changes with the file extension (#191).
+NodePtr
+getNodeForDocumentation(const NodePtr& node)
+{
+    EffectInstancePtr effect = node->getEffectInstance();
+    NodePtr embedded;
+
+    if ( ReadNode* isReadNode = dynamic_cast<ReadNode*>( effect.get() ) ) {
+        embedded = isReadNode->getEmbeddedReader();
+    } else if ( WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effect.get() ) ) {
+        embedded = isWriteNode->getEmbeddedWriter();
+    }
+
+    return embedded ? embedded : node;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+
 // called by NodeSettingsPanel::NodeSettingsPanel()
 DockablePanel::DockablePanel(Gui* gui,
                              KnobHolder* holder,
@@ -129,43 +151,11 @@ DockablePanel::DockablePanel(Gui* gui,
         if ( dynamic_cast<GroupOutput*>(isEffect) ) {
             headerMode = eHeaderModeReadOnlyName;
         }
-        // if this is a Read or Write plugin, get the info from the embedded plugin
         node = isEffect->getNode();
-        nodeForDocumentation = node;
         if (node) {
-            const std::string pluginID = isEffect->getPluginID();
-            if (pluginID == PLUGINID_NATRON_READ ||
-                pluginID == PLUGINID_NATRON_WRITE) {
-                EffectInstancePtr effectInstance = node->getEffectInstance();
-                if ( effectInstance && effectInstance->isReader() ) {
-                    ReadNode* isReadNode = dynamic_cast<ReadNode*>( effectInstance.get() );
-
-                    if (isReadNode) {
-                        NodePtr subnode = isReadNode->getEmbeddedReader();
-                        if (subnode) {
-                            nodeForDocumentation = subnode;
-                        }
-                    }
-                } else if ( effectInstance && effectInstance->isWriter() ) {
-                    WriteNode* isWriteNode = dynamic_cast<WriteNode*>( effectInstance.get() );
-
-                    if (isWriteNode) {
-                        NodePtr subnode = isWriteNode->getEmbeddedWriter();
-                        if (subnode) {
-                            nodeForDocumentation = subnode;
-                        }
-                    }
-                }
-            }
-
-            const Plugin* plugin = nodeForDocumentation->getPlugin();
-            if (plugin) {
-                _imp->_helpToolTip = QString::fromUtf8( nodeForDocumentation->getPluginDescription().c_str() );
-                _imp->_pluginLabel = plugin->getPluginLabel();
-                _imp->_pluginID = plugin->getPluginID();
-                _imp->_pluginVersionMajor = plugin->getMajorVersion();
-                _imp->_pluginVersionMinor = plugin->getMinorVersion();
-                pluginLabelVersioned = tr("%1 version %2.%3").arg(_imp->_pluginLabel).arg(_imp->_pluginVersionMajor).arg(_imp->_pluginVersionMinor);
+            nodeForDocumentation = getNodeForDocumentation(node);
+            if ( setPluginInfo(nodeForDocumentation) ) {
+                pluginLabelVersioned = pluginVersioned(_imp->_pluginLabel);
             }
         }
     }
@@ -198,24 +188,7 @@ DockablePanel::DockablePanel(Gui* gui,
             _imp->_headerLayout->addWidget(_imp->_iconLabel);
 
 
-            std::string iconFilePath;
-            if (nodeForDocumentation) {
-                iconFilePath = nodeForDocumentation->getPluginIconFilePath();
-            }
-            if ( !iconFilePath.empty() ) {
-                QPixmap ic;
-                if ( ic.load( QString::fromUtf8( iconFilePath.c_str() ) ) ) {
-                    int size = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
-                    if (std::max( ic.width(), ic.height() ) != size) {
-                        ic = ic.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                    }
-                    _imp->_iconLabel->setPixmap(ic);
-                } else {
-                    _imp->_iconLabel->hide();
-                }
-            } else {
-                _imp->_iconLabel->hide();
-            }
+            refreshPluginIcon(nodeForDocumentation);
 
 
             QPixmap pixCenter;
@@ -588,6 +561,50 @@ DockablePanel::setPagesOrder(const std::list<KnobPageGuiPtr>& orderedPages,
     }
 }
 
+bool
+DockablePanel::setPluginInfo(const NodePtr& nodeForDocumentation)
+{
+    const Plugin* plugin = nodeForDocumentation->getPlugin();
+
+    if (!plugin) {
+        return false;
+    }
+    _imp->_helpToolTip = QString::fromUtf8( nodeForDocumentation->getPluginDescription().c_str() );
+    _imp->_pluginLabel = plugin->getPluginLabel();
+    _imp->_pluginID = plugin->getPluginID();
+    _imp->_pluginVersionMajor = plugin->getMajorVersion();
+    _imp->_pluginVersionMinor = plugin->getMinorVersion();
+
+    return true;
+}
+
+QString
+DockablePanel::pluginVersioned(const QString& name) const
+{
+    return tr("%1 version %2.%3").arg(name).arg(_imp->_pluginVersionMajor).arg(_imp->_pluginVersionMinor);
+}
+
+void
+DockablePanel::refreshPluginIcon(const NodePtr& nodeForDocumentation)
+{
+    assert(_imp->_iconLabel);
+    std::string iconFilePath;
+    if (nodeForDocumentation) {
+        iconFilePath = nodeForDocumentation->getPluginIconFilePath();
+    }
+    QPixmap ic;
+    if ( !iconFilePath.empty() && ic.load( QString::fromUtf8( iconFilePath.c_str() ) ) ) {
+        int size = TO_DPIX(NATRON_MEDIUM_BUTTON_ICON_SIZE);
+        if (std::max( ic.width(), ic.height() ) != size) {
+            ic = ic.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        _imp->_iconLabel->setPixmap(ic);
+        _imp->_iconLabel->show();
+    } else {
+        _imp->_iconLabel->hide();
+    }
+}
+
 void
 DockablePanel::onKnobsRecreated()
 {
@@ -611,6 +628,19 @@ DockablePanel::onKnobsRecreated()
         EffectInstancePtr effect = internalNode ? internalNode->getEffectInstance() : EffectInstancePtr();
         if ( _imp->_overlayButton && ( dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() ) ) ) {
             _imp->_overlayButton->setVisible( internalNode->hasOverlay() );
+        }
+        // and the ID, version, help and icon of its new decoder or encoder (#191)
+        if ( internalNode && ( dynamic_cast<ReadNode*>( effect.get() ) || dynamic_cast<WriteNode*>( effect.get() ) ) ) {
+            NodePtr nodeForDocumentation = getNodeForDocumentation(internalNode);
+            if ( setPluginInfo(nodeForDocumentation) ) {
+                if (_imp->_iconLabel) {
+                    _imp->_iconLabel->setToolTip( pluginVersioned(_imp->_pluginLabel) );
+                    refreshPluginIcon(nodeForDocumentation);
+                }
+                if (_imp->_helpButton) {
+                    _imp->_helpButton->setToolTip( helpString() );
+                }
+            }
         }
 #endif
     }
@@ -990,10 +1020,7 @@ DockablePanel::helpString() const
     if (iseffect) {
         //Prepend the plugin ID
         if ( !_imp->_pluginID.isEmpty() ) {
-            QString pluginLabelVersioned = tr("%1 version %2.%3")
-                                            .arg(_imp->_pluginID)
-                                            .arg(_imp->_pluginVersionMajor)
-                                            .arg(_imp->_pluginVersionMinor);
+            QString pluginLabelVersioned = pluginVersioned(_imp->_pluginID);
             if ( !pluginLabelVersioned.isEmpty() ) {
                 if (isMarkdown) {
                     tt.prepend(pluginLabelVersioned + QString::fromUtf8("\n=========\n\n"));

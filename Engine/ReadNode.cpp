@@ -554,8 +554,9 @@ ReadNodePrivate::destroyReadNode()
     genericKnobsSerialization = copyKnobSerializations(serialized);
 
     //This will remove the GUI of non generic parameters
+    // The old decoder is still set here, so the panel keeps its ID, version and help (see
+    // DockablePanel::onKnobsRecreated()) until the next decoder replaces them, or for good if none matches the file.
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
 
     QMutexLocker k(&embeddedPluginMutex);
     if (embeddedPlugin) {
@@ -900,7 +901,7 @@ ReadNodePrivate::createReadNode(bool throwErrors,
 
     //This will refresh the GUI with this Reader specific parameters
     _publicInterface->recreateKnobs(true);
-//#pragma message WARN("TODO: if Gui, refresh pluginID, version, help tooltip in DockablePanel to reflect embedded node change")
+    // the panel also shows the ID, version and help of the new plug-in (DockablePanel::onKnobsRecreated(), #191)
 
     KnobIPtr knob = node ? node->getKnobByName(kOfxImageEffectFileParamName) : _publicInterface->getKnobByName(kOfxImageEffectFileParamName);
     if (knob) {
