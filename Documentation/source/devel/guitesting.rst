@@ -325,6 +325,15 @@ the test ends: the test runs from one event of the event loop, and :func:`Natron
 does not delete it. Call ``QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)`` first
 (``process_deferred_deletes()`` in ``natronpanes.py``) to check that it was deleted.
 
+A test lists the widgets with ``all_widgets()`` and ``top_level_widgets()`` of ``natrontest.py``, not
+with ``QApplication.allWidgets()`` and ``QApplication.topLevelWidgets()``. Shiboken finds a wrapper by the
+address of its C++ object. The wrapper of an object that is not a ``QObject`` (e.g. a ``QTreeWidgetItem``)
+stays registered after C++ deletes the object, while Python still references it (seen with PySide6), and a
+widget made later at the same address comes back as that wrapper. The helpers keep only the ``QWidget``
+wrappers, so such a widget is missing from their list. Don't keep the wrappers of tree items (or of other
+objects that are not a ``QObject``) longer than needed: walk a tree with a loop, not with a recursive nested
+function (its reference cycle keeps them), and don't store them in a module-level variable.
+
 The helpers of ``natrontest.py`` drive the widgets that have no unique name: ``find_widgets()`` finds
 widgets by a predicate (and keeps their PySide wrappers: with PySide, deleting the wrapper of a widget can
 invalidate the wrappers of its children, which then raise "Internal C++ object already deleted"),

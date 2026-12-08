@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2023 The Natron developers
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by

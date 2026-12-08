@@ -1,7 +1,6 @@
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2023 The Natron developers
-# (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -80,10 +79,6 @@ target_link_libraries(NatronGui
 if(APPLE)
     # QtMac.mm and TaskBarMac.mm use AppKit
     target_link_libraries(NatronGui PRIVATE "-framework AppKit")
-endif()
-if(NATRON_USE_OPENMP)
-    # for the OpenMP version shown in the About window
-    target_link_libraries(NatronGui PRIVATE OpenMP::OpenMP_CXX)
 endif()
 target_include_directories(NatronGui
     PRIVATE

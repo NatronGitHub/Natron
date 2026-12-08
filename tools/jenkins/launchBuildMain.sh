@@ -163,14 +163,14 @@ echo "-----------------------------------------------------------------------"
 # INSTALL_MACOS.md ("macOS packaging tools").
 if [ "${PKGOS:-}" = "OSX" ]; then
     macos_missing=""
-    for macos_tool in dmgbuild oiiotool identify; do
+    for macos_tool in dmgbuild oiiotool sips; do
         command -v "$macos_tool" >/dev/null 2>&1 || macos_missing="$macos_missing $macos_tool"
     done
     if [ -n "$macos_missing" ]; then
         echo "Error: missing required macOS packaging tool(s):$macos_missing"
         echo "  dmgbuild -> sudo port install py311-dmgbuild && sudo ln -sfn dmgbuild-3.11 /opt/local/bin/dmgbuild  (or: python3 -m pip install dmgbuild; writes the DMG .DS_Store layout without Finder/TCC)"
         echo "  oiiotool -> sudo port install openimageio    (DMG background processing)"
-        echo "  identify -> sudo port install ImageMagick    (DMG background dimensions)"
+        echo "  sips     -> part of macOS                    (DMG background dimensions)"
         echo "See INSTALL_MACOS.md, section 'macOS packaging tools'."
         exit 1
     fi

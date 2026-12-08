@@ -1,7 +1,6 @@
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <https://natrongithub.github.io/>,
-# (C) 2018-2023 The Natron developers
-# (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+# (C) 2018-2027 The Natron developers
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -115,6 +114,7 @@ set(Tests_SOURCES
     OfxSuiteStatus_Test.cpp
     OfxSyncPrivateData_Test.cpp
     OfxTestPlugin_Test.cpp
+    OfxTransformEdges_Test.cpp
     OfxViewParams_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
@@ -156,6 +156,7 @@ set(Tests_SOURCES
     StrUtilsFormat_Test.cpp
     Timer_Test.cpp
     LibMVTrackRegion_Test.cpp
+    RobustSampling_Test.cpp
     Tracker_Test.cpp
     TrackerHeadless_Test.cpp
     TransformDownscaleFiltering_Test.cpp
@@ -180,10 +181,9 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         COMPILE_OPTIONS "-ffast-math"
         COMPILE_DEFINITIONS NATRON_TESTS_FAST_MATH_TU)
 endif()
-# openMVG and mv first, for the order of the SYSTEM include directories (see Engine/CMakeLists.txt)
+# mv first, for the order of the SYSTEM include directories (see Engine/CMakeLists.txt)
 target_link_libraries(Tests
     PRIVATE
-        openMVG
         mv
         NatronEngine
         qhttpserver

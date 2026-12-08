@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -44,9 +44,6 @@ GCC_DIAG_OFF(maybe-uninitialized)
 GCC_DIAG_ON(unused-function)
 GCC_DIAG_ON(unused-parameter)
 
-GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
-#include <openMVG/robust_estimation/robust_estimator_Prosac.hpp>
-GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #if ( ( __GNUC__ * 100) + __GNUC_MINOR__) >= 408
 GCC_DIAG_ON(maybe-uninitialized)
 #endif
@@ -289,7 +286,7 @@ GCC_DIAG_ON(maybe-uninitialized)
 #define kTransformParamFilter "filter"
 #define kTransformParamClamp "clamp"
 #define kTransformParamBlackOutside "black_outside"
-#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline
+#define kTransformParamDownscaleFiltering "downscaleFiltering" // a Choice: Off, Exact, Feline, Rows
 #define kTransformParamPrefilter "prefilter" // the Boolean that older versions have instead (on: Exact)
 #define kTransformParamMotionBlur "motionBlur"
 #define kTransformParamShutter "shutter"

@@ -204,5 +204,42 @@ check "unchanged: no build of the prefix, changed" 1 "$(run unchanged "${weekly[
 # 11. ids: the archives of the files to upload
 check "ids" "Natron-RB-2.6-macOS-arm64-20261206-f5b14d4" "$(printf '%s\n' dist/Natron-RB-2.6-macOS-arm64-20261206-f5b14d4.dmg Natron-RB-2.6-macOS-arm64-20261206-f5b14d4-tests.txt other.txt | run ids -u "$WEEKLY" Natron-RB-2.6-macOS-arm64-)"
 
+# 12. upload creates a missing release without --target (a tag at GITHUB_SHA can be refused,
+# #2370), and stops with the command to create it by hand when it can't; with a fake gh that logs
+# its arguments ("release view" fails until the release has been created)
+mkdir "$tmp/bin"
+cat > "$tmp/bin/gh" <<'GH'
+#!/bin/bash
+echo "gh $*" >> "$FAKE_GH_LOG"
+case "$1 $2" in
+"release view") [ -e "$FAKE_GH_LOG.created" ] ;;
+"release create")
+    # race: another job creates the release first, so this create fails
+    [ "$FAKE_GH_CREATE" = fail ] || touch "$FAKE_GH_LOG.created"
+    [ "$FAKE_GH_CREATE" = ok ] ;;
+esac
+GH
+chmod +x "$tmp/bin/gh"
+echo data > "$tmp/pkg.tar.xz"
+: > "$SDK_RELEASE_ASSETS"
+upload() {
+    PATH=$tmp/bin:$PATH FAKE_GH_LOG=$tmp/gh.log FAKE_GH_CREATE=$1 GITHUB_SHA=0123abc GH_REPO=O/R \
+        run upload natron_testing "$tmp/pkg.tar.xz"
+}
+rm -f "$tmp/gh.log"*
+upload ok > /dev/null
+check "upload: a missing release is created without --target, then the asset is uploaded" \
+    "gh release create natron_testing --prerelease --title natron_testing
+gh release upload natron_testing --clobber $tmp/pkg.tar.xz" \
+    "$(grep -E '^gh release (create|upload)' "$tmp/gh.log" | sed 's/ --notes .*//' | head -2)"
+rm -f "$tmp/gh.log"*
+check "upload: a release that can't be created stops the upload, with the command to create it" "Error: cannot create the release natron_testing of O/R: create it by hand, then run this again:
+  gh release create natron_testing --prerelease --title natron_testing --notes Kept\\ 30\\ days\\;\\ the\\ 2\\ newest\\ of\\ each\\ platform\\ and\\ architecture\\ are\\ always\\ kept. -R O/R
+1
+uploads: 0" "$(upload fail 2>&1 > /dev/null; echo $?; echo "uploads: $(grep -c '^gh release upload' "$tmp/gh.log")")"
+rm -f "$tmp/gh.log"*
+check "upload: a release that another job created meanwhile is used" "0
+uploads: 2" "$(upload race > /dev/null 2>&1; echo $?; echo "uploads: $(grep -c '^gh release upload' "$tmp/gh.log")")"
+
 [ "$failed" = 0 ] && echo "all passed"
 exit "$failed"

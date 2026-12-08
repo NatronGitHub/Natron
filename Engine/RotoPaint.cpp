@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1412,7 +1412,10 @@ RotoPaint::getPreferredMetadata(NodeMetadata& metadata)
         drawsColour |= _imp->enabledKnobs[i].lock()->getValue();
     }
     const EffectInstancePtr bg = getInput(0);
-    const bool alphaOnly = !drawsColour && ( !bg || (bg->getMetadataNComps(-1) == 1) );
+    // In a project that converts alpha-only images as Natron 2.5 did (Project::getAlphaToColor()), it stays RGBA, as
+    // in 2.5.
+    const bool alphaOnly = !drawsColour && ( !bg || (bg->getMetadataNComps(-1) == 1) ) &&
+                           (getApp()->getProject()->getAlphaToColor() == eAlphaToColorBlack);
     metadata.setNComps( -1, alphaOnly ? 1 : 4 );
     metadata.setComponentsType(-1, kNatronColorPlaneID);
     /*KnobBoolPtr premultKnob = _imp->premultKnob.lock();
@@ -1700,7 +1703,7 @@ RotoPaint::render(const RenderActionArgs& args)
                     bgImg->convertToFormat( args.roi,
                                             getApp()->getDefaultColorSpaceForBitDepth( bgImg->getBitDepth() ),
                                             getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
-                                            , false, false, plane->second.get() );
+                                            , false, false, getAlphaToColorOfRender(), plane->second.get() );
                 } else {
                     plane->second->pasteFrom(*bgImg, args.roi, false);
                 }
@@ -1829,7 +1832,7 @@ RotoPaint::render(const RenderActionArgs& args)
                             bgImg->convertToFormat( intersection,
                                                 getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
                                                 getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
-                                                , false, false, plane->second.get() );
+                                                , false, false, getAlphaToColorOfRender(), plane->second.get() );
                         }
                     } else {
                         plane->second->pasteFrom(*bgImg, args.roi, false);
@@ -1844,7 +1847,7 @@ RotoPaint::render(const RenderActionArgs& args)
                 rotoImagesIt->second->convertToFormat( args.roi,
                                                        getApp()->getDefaultColorSpaceForBitDepth( rotoImagesIt->second->getBitDepth() ),
                                                        getApp()->getDefaultColorSpaceForBitDepth( plane->second->getBitDepth() ), 3
-                                                       , false, false, plane->second.get() );
+                                                       , false, false, getAlphaToColorOfRender(), plane->second.get() );
             } else {
                 plane->second->pasteFrom(*(rotoImagesIt->second), args.roi, false);
             }

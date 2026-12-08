@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1003,6 +1003,10 @@ Node::computeHashInternal()
         ///could reproduce the same (especially simple graphs like Viewer-Reader)
         qint64 creationTime =  getApp()->getProject()->getProjectCreationTime();
         _imp->hash.append(creationTime);
+
+        // The conversion of alpha-only images to color changes the render (Project::getAlphaToColor()): the same
+        // nodes in a project of Natron 2.5 and in a 2.6 project don't share cached images
+        _imp->hash.append( static_cast<U64>( getApp()->getProject()->getAlphaToColor() ) );
 
         _imp->hash.computeHash();
 
@@ -6208,7 +6212,8 @@ Node::dequeueActions()
                 }
             }
         }
-        if (it->second) {
+        // as in connectInput(): a node that deactivate() took out of the graph is not in the outputs of its inputs
+        if (it->second && !_imp->removedFromInputsOutputs) {
             QMutexLocker k(&it->second->_imp->outputsMutex);
             it->second->_imp->outputs.push_back( shared_from_this() );
         }

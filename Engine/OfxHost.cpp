@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -402,8 +402,13 @@ OfxHost::setProperties()
 
     // keyboard modifiers in the interact actions (ofxNatron.h extension 13): HostSupport then
     // declares kNatronOfxInteractPropKeyModifiers in the inArgs of the actions of the interacts
-    // whose supportsKeyModifiers() returns true (OfxOverlayInteract).
+    // whose supportsKeyModifiers() returns true (OfxOverlayInteract and OfxParamOverlayInteract).
     _properties.setIntProperty(kNatronOfxInteractHostPropSupportsKeyModifiers, 1);
+
+    // edge handling of folded transforms (ofxNatron.h): Natron reads kNatronOfxImageEffectPropTransformEdges in
+    // the out args of the transform action, folds the values of a chain of transforms
+    // (EffectInstance::tryConcatenateTransforms()), and sets the folded value on the image next to kFnOfxPropMatrix2D
+    _properties.setIntProperty(kNatronOfxImageEffectHostPropSupportsTransformEdges, 1);
 
     // interact cursors (NatronGitHub/openfx#4): the CSS cursor names Natron can display,
     // plus custom PNG cursors from the plug-in resources

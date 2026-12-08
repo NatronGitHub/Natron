@@ -166,7 +166,7 @@ check_merge_log("the animated drag between the keys")
 
 def param_field(name):
     """The value field (spinbox) of a one-dimensional parameter in the settings panel."""
-    widgets = QtWidgets.QApplication.allWidgets()
+    widgets = all_widgets()
     rows = [w for w in widgets if w.property("paramName") == name]  # the widgets of the parameter in its panel row
     fields = [w for w in widgets if isinstance(w, QtWidgets.QLineEdit) and "SpinBox" in w.metaObject().className()
               and any(r is w or r.isAncestorOf(w) for r in rows)]

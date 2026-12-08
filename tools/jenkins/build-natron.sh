@@ -1,7 +1,8 @@
 #!/bin/bash
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <http://www.natron.fr/>,
-# Copyright (C) 2013-2018 INRIA and Alexandre Gauthier
+# Copyright (C) 2018-2027 The Natron developers
+# Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -225,13 +226,6 @@ case "$NATRON_BUILD_CONFIG" in
         CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG=CUSTOM -DNATRON_CUSTOM_BUILD_USER_NAME="$NATRON_CUSTOM_BUILD_USER_NAME")
         ;;
 esac
-
-# OpenMP (openMVG, for the tracker): off only when the compiler has none (COMPILER=clang, see compiler-common.sh)
-if [ "$COMPILER" = "clang" ]; then
-    CMAKE_FLAGS+=(-DNATRON_USE_OPENMP=OFF)
-else
-    CMAKE_FLAGS+=(-DNATRON_USE_OPENMP=ON)
-fi
 
 if [ "$COMPILE_TYPE" != "debug" ]; then
     # No assertions. No fast math (the release builds use -O3 without it):

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -296,6 +296,16 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                     _publicInterface->getApp()->setProjectWasCreatedWithLowerCaseIDs(true);
                 }
             }
+        }
+
+        // A project saved by Natron 2.5 or earlier has no "Natron 2.5 Alpha to Color": it converts alpha-only images as
+        // they did. A project saved by 2.6 without it has the default; one with it got its value above.
+        if ( std::none_of( projectSerializedValues.begin(), projectSerializedValues.end(),
+                           [this](const KnobSerializationPtr& k) { return k->getName() == natron25AlphaToColor->getName(); } ) ) {
+            natron25AlphaToColor->setValue( _publicInterface->isLoadingProjectOlderThan26() );
+            // set while the project loads, the value doesn't update whether it differs from the default, which
+            // tells whether the project saves it
+            natron25AlphaToColor->computeHasModifications();
         }
 
         /// 2) restore the timeline

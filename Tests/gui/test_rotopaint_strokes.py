@@ -34,7 +34,7 @@ def eraser_items():
 def paint_tool():
     """The tool of the paint tool button of the viewer toolbar (its current action), if that button is down."""
     QtWidgets = qt_modules()[2]
-    for w in QtWidgets.QApplication.allWidgets():
+    for w in all_widgets():
         if w.metaObject().className() == "Natron::ViewerToolButton" and w.isVisible():
             texts = [a.text() for a in w.actions()]
             if "Eraser Tool" in texts:

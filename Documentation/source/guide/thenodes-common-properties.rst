@@ -129,11 +129,15 @@ these parameters:
     rotations with a non-uniform scale. On those, with the Cubic filter, it
     is about 2 to 6 times slower than Exact, and about as fast as Exact with
     Keys; on scales alone it is a little faster than Exact.
+  - **Rows** filters along the rows of the output, then across them: a
+    rotated or skewed image stays sharper than with Exact or Feline. Unlike
+    them, it changes the image even where it is not scaled down.
 
   Reformat has only **Off** and **Exact**: it scales, translates, flips and
   rotates by quarter turns, and Exact is exact for those. Downscale
-  Filtering is Off in draft renders and does not change the Impulse and Box
-  filters. The Tracker (for the transform it applies or exports) and the
+  Filtering is Off in draft renders. Off, Exact and Feline do not change the
+  Impulse and Box filters; with Rows, Impulse takes the nearest pixel along
+  the output row. The Tracker (for the transform it applies or exports) and the
   Clone and Reveal strokes of RotoPaint have it too.
 - **Motion Blur** and **Shutter**: the motion blur quality and the shutter
   duration, when the transform is animated.

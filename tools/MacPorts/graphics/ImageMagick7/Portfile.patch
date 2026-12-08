@@ -1,5 +1,5 @@
---- Portfile.orig	2026-11-17 22:49:35
-+++ Portfile	2026-11-17 23:12:28
+--- Portfile.orig	2026-12-04 16:16:19
++++ Portfile	2026-12-04 16:23:30
 @@ -156,6 +156,63 @@
  # ImageMagick uses .la files at runtime to find its coder modules.
  destroot.delete_la_files    no
@@ -9,7 +9,7 @@
 +# without modules, with OpenMP, and only the delegates openfx-arena uses: lcms2
 +# (ICC profiles in ReadPSD), freetype and fontconfig (text), zlib, bzip2 and xz
 +# (compressed layers), libpng. Installed in ${prefix}/lib/ImageMagick7, so it
-+# doesn't conflict with ImageMagick (6) +natron, which other ports use.
++# doesn't conflict with MacPorts' ImageMagick (6), which other ports use.
 +variant natron conflicts x11 openexr requires q32 hdri description {Natron version: static, OpenMP, for openfx-arena} {
 +    # libc++-based build
 +    # compiler with proper OpenMP support (GCC >= 4.8, clang >= 4.0)

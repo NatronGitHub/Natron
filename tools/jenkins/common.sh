@@ -1,7 +1,8 @@
 #!/bin/bash
 # ***** BEGIN LICENSE BLOCK *****
 # This file is part of Natron <http://www.natron.fr/>,
-# Copyright (C) 2016 INRIA and Alexandre Gauthier
+# Copyright (C) 2018-2027 The Natron developers
+# Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
 #
 # Natron is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -532,13 +533,12 @@ if [ "$PKGOS" = "Windows" ]; then
     fi
 fi
 
-# ImageMagick 7, used by openfx-arena (build-plugins.sh). On macOS, ImageMagick 6 stays in
-# SDK_HOME (MacPorts' ImageMagick, which other ports use); the Linux SDK has no ImageMagick 6.
+# ImageMagick 7, used by openfx-arena (build-plugins.sh). No SDK has ImageMagick 6.
 # - Linux: the SDK's $SDK_HOME/magick7 (include/scripts/pkg/imagemagick7.sh);
 # - macOS: MacPorts' ImageMagick7 +natron (tools/MacPorts/graphics/ImageMagick7), installed in
 #   $SDK_HOME/lib/ImageMagick7;
 # - Windows: natron_imagemagick (tools/MINGW-packages/mingw-w64-imagemagick), which replaces
-#   ImageMagick 6 in the MSYS2 prefix.
+#   MSYS2's imagemagick (a shared Q16 build) in the MSYS2 prefix.
 if [ -z "${MAGICK7_PREFIX:-}" ]; then
     if [ "$PKGOS" = "Linux" ]; then
         MAGICK7_PREFIX="$SDK_HOME/magick7"

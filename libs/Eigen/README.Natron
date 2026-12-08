@@ -1,0 +1,46 @@
+Project: Eigen, template library for linear algebra: matrices, vectors, numerical solvers, and related algorithms
+URL: https://libeigen.gitlab.io/
+Repository: https://gitlab.com/libeigen/eigen
+License: MPL-2.0. A few files carry permissive third-party notices: BSD-3-Clause
+for the Intel MKL/BLAS/LAPACKE/PARDISO bindings (used only with EIGEN_USE_MKL,
+EIGEN_USE_BLAS or EIGEN_USE_LAPACKE, which Natron doesn't define, or with
+PardisoSupport, which nothing includes) and for AlignedBox::transform, a
+permissive BSD-style notice for the half-float conversion routines in Half.h,
+Apache-2.0 for BFloat16.h, and the permissive COLAMD and SuperLU notices of
+the sparse ordering and SparseLU code (Eigen_Colamd.h, SparseColEtree.h,
+SparseLU_*.h): only Ceres' covariance_impl.cc uses them (through
+SparseQR), for ceres::Covariance, which Natron doesn't call, so none of that
+code is linked into Natron's executables. There is no LGPL
+code: Eigen 5.0 removed the last of it (upstream merge request 1197), and with
+it Core/util/NonMPL2.h and the EIGEN_MPL2_ONLY check, which has nothing left
+to reject. IncompleteLUT.h still mentions the LGPL of the SPARSKIT code it
+derives from, which its author relicensed to MPL2.
+Upstream version: 5.0.1 (tag 5.0.1, commit bc3b39870ecb690a623a3f49149a358b95c5781d,
+2025-11-08, released 2025-11-11)
+Local modifications: none
+
+The tree under Eigen/ is upstream 5.0.1, unmodified: the whole Eigen/
+directory of the release (unsupported/ is not bundled). eigen-update.sh
+refreshes it from the 5.0.1 git tag and checks that the tag is still commit
+bc3b39870ecb690a623a3f49149a358b95c5781d. That Eigen/ directory is identical
+to the one in the release archive eigen-5.0.1.tar.bz2 from
+https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.bz2 (sha256
+e4de6b08f33fd8b8985d2f204381408c660bffa6170ac65b68ae1bd3cd575c0a on
+2026-12-07; Eigen publishes no checksum, and GitLab generates its archives, so
+a later download may differ). The script also deletes any CMakeLists.txt under
+Eigen/; 3.3.x shipped some, 3.4.x and 5.0.x have none, so that step is only
+defensive.
+Upstream stores Eigen/src/Core/arch/AVX512/PacketMathFP16.h with CRLF line
+endings; the root .gitattributes marks it -text so that git keeps it byte for
+byte.
+
+Eigen 5 needs C++14 or later (Natron builds as C++17 with Qt 5 and C++20 with
+Qt 6). Its version numbers follow semantic versioning: EIGEN_WORLD_VERSION
+stays 3, EIGEN_MAJOR_VERSION is 5, and EIGEN_VERSION_AT_LEAST(x, y, z) now
+compares MAJOR.MINOR.PATCH. The CMake package is still Eigen3.
+
+Earlier revisions were taken from Blender's extern/ folder and carried a
+patches/blender.diff plus a note about an OpenMP fix for MSVC2015. Neither was
+present in the tree: comparing the vendored 3.3.7 against upstream 3.3.7 found
+no differing file, and the patch did not apply to that version either. Both
+have been dropped rather than carried forward as something they were not.

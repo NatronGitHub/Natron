@@ -45,8 +45,13 @@ on:
 permissions:
   contents: read
 
+# One group per event type and pull request (or ref): a group has at most one pending run, and GitHub
+# cancels the older pending run when a newer one arrives, even without cancel-in-progress. With the
+# event in the group, a push to RB-2.6 can no longer replace the weekly (schedule) or a manual run
+# that waits for the push run before it (#2497). Pull requests keep one group each, whose newer run
+# cancels the older one (a draft's skipped run and the "ready" run included).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

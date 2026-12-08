@@ -28,7 +28,7 @@ try:
     gen = app.createNode(GENERATOR)
     check(gen is not None, "createNode(%s) failed" % GENERATOR)
     open_settings_panel(gen)
-    panels = [w for w in QtWidgets.QApplication.allWidgets()
+    panels = [w for w in all_widgets()
               if w.metaObject().className() == "Natron::NodeSettingsPanel" and w.objectName() == gen.getScriptName()]
     check(panels, "no settings panel for %s" % gen.getScriptName())
 

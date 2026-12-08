@@ -1,0 +1,37 @@
+Subject: [PATCH 0006] track_region: build with Eigen 3.4
+
+What: AffineWarp uses the compile-time options form of jacobiSvd() only with
+Eigen >= 3.4.90, and the run-time options form, jacobiSvd(unsigned), otherwise.
+
+Why Natron needs it: Blender 18a01ebc6b0 switched to
+jacobiSvd<Options>(), which only exists in Eigen 3.4.90 and later (Eigen 5).
+The bundled Eigen (libs/Eigen) is 5.0.1 and takes the upstream form, but with
+NATRON_SYSTEM_LIBS libmv builds with the Eigen of the installed Ceres, and
+system Eigen packages are often 3.4.0. Both forms compute the same
+decomposition.
+
+Upstream: Blender builds with Eigen 5 only. Drop this patch once
+NATRON_SYSTEM_LIBS requires Eigen >= 3.4.90.
+
+Apply from libs/libmv with: patch -p1 < patches/0006-libmv-eigen-3.4-jacobisvd.patch
+---
+ libmv/tracking/track_region.cc | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/libmv/tracking/track_region.cc b/libmv/tracking/track_region.cc
+index 66a171f..07db4ec 100644
+--- a/libmv/tracking/track_region.cc
++++ b/libmv/tracking/track_region.cc
+@@ -942,7 +942,12 @@ struct AffineWarp {
+     }
+ 
+     // TODO(keir): Check solution quality.
++#if EIGEN_VERSION_AT_LEAST(3, 4, 90)
+     Vec4 a = Q1.jacobiSvd<Eigen::ComputeThinU | Eigen::ComputeThinV>().solve(Q2);
++#else
++    // Eigen 3.4 only has the run-time options form.
++    Vec4 a = Q1.jacobiSvd(Eigen::ComputeThinU | Eigen::ComputeThinV).solve(Q2);
++#endif
+     parameters[2] = a[0];
+     parameters[3] = a[1];
+     parameters[4] = a[2];

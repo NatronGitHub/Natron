@@ -18,8 +18,9 @@
 # a package (not a .txt file or the failures zip), NAME-commit.txt is uploaded too: the Natron
 # commit (GITHUB_SHA), BUILD_NAME and the URL of this run, one per line. If no FILE is the
 # failures zip, the NAME-tests-failures.zip of an earlier run is deleted, so that all the NAME
-# assets come from the same run. A missing release is created, with its tag at GITHUB_SHA;
-# an existing one keeps its title and notes (maintained by hand).
+# assets come from the same run. A missing release is created, with its tag at the head of the
+# default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused); an existing
+# one keeps its title and notes (maintained by hand).
 set -euo pipefail
 
 usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
@@ -73,10 +74,17 @@ if [ "$package" = true ]; then
     files+=("$out/$name-commit.txt")
 fi
 ls -l "${files[@]}"
-gh release view "$tag" > /dev/null 2>&1 ||
-    gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Natron $GITHUB_REF_NAME builds for testing" \
-        --notes "Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst." ||
-    gh release view "$tag" > /dev/null
+# (without --target: see sdk_release.sh upload, #2370)
+title="Natron $GITHUB_REF_NAME builds for testing"
+notes="Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst."
+repo=${GH_REPO:-${GITHUB_REPOSITORY:-OWNER/REPO}}
+if ! gh release view "$tag" > /dev/null 2>&1 &&
+    ! gh release create "$tag" --prerelease --title "$title" --notes "$notes" &&
+    ! gh release view "$tag" > /dev/null 2>&1; then # (unless another job created it meanwhile)
+    echo "Error: cannot create the release $tag of $repo: create it by hand, then run this again:" >&2
+    printf '  gh release create %q --prerelease --title %q --notes %q -R %q\n' "$tag" "$title" "$notes" "$repo" >&2
+    exit 1
+fi
 gh release upload "$tag" --clobber "${files[@]}"
 if [ "$failures" = false ]; then
     assets=$(gh release view "$tag" --json assets --jq '.assets[].name')

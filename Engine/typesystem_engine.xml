@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- ***** BEGIN LICENSE BLOCK *****
   - This file is part of Natron <https://natrongithub.github.io/>,
-  - Copyright (C) 2018-2023 The Natron developers
+  - Copyright (C) 2018-2027 The Natron developers
   - Copyright (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
   -
   - Natron is free software: you can redistribute it and/or modify
@@ -173,6 +173,18 @@
         if (%0) {
             Shiboken::Object::getOwnership(%PYARG_0);
         }
+        return %PYARG_0;
+    </template>
+
+    <!-- A function that returns an enum: the result is converted after the check of the Python error, which a deleted
+         node or parameter sets (RuntimeError). PySide6 enums are Python enums: converting the result calls the enum
+         type, which raised SystemError while the error was set (#2589). -->
+    <template name="enumResultOrRaise">
+        %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%ARGUMENT_NAMES);
+        if (PyErr_Occurred()) {
+            return 0;
+        }
+        %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
         return %PYARG_0;
     </template>
 
@@ -1125,6 +1137,16 @@
             You cannot create Effects directly by calling their constructor, instead you must use the
             function :doc:`App.createNode` to create them.
         </inject-documentation>
+        <modify-function signature="getBitDepth()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getPremult()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         
         <modify-function signature="getInput(int)const">
             <inject-documentation format="target">
@@ -1443,6 +1465,11 @@
         </modify-function>
     </object-type>
     <object-type name="AnimatedParam">
+        <modify-function signature="getInterpolationAtTime(double,int)const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="setExpression(QString,bool,int)">
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2,%3);
@@ -1834,6 +1861,36 @@
     </object-type>
 
     <object-type name="ParametricParam">
+        <modify-function signature="addControlPoint(int,double,double,Natron::KeyframeTypeEnum)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="addControlPoint(int,double,double,double,double,Natron::KeyframeTypeEnum)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setNthControlPoint(int,int,double,double,double,double)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="setNthControlPointInterpolation(int,int,Natron::KeyframeTypeEnum)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="deleteControlPoint(int,int)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="deleteAllControlPoints(int)">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getNthControlPoint(int,int,double*,double*,double*,double*)const">
             <modify-argument index="3">
                 <remove-argument/>
@@ -1968,6 +2025,16 @@
         </modify-function>
     </object-type>
     <object-type name="BezierCurve">
+        <modify-function signature="getKeyframeInterpolation(double)const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
+        <modify-function signature="getCompositingOperator()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getActivatedParam()const">
             <modify-argument index="return">
                 <define-ownership class="target" owner="target"/>
@@ -2118,6 +2185,11 @@
 
     </object-type>
     <object-type name="StrokeItem">
+        <modify-function signature="getBrushType()const">
+            <inject-code class="target" position="beginning">
+                <insert-template name="enumResultOrRaise"/>
+            </inject-code>
+        </modify-function>
         <modify-function signature="getPoints(int,std::list&lt;std::vector&lt;double&gt; &gt;*)const">
             <modify-argument index="2">
                 <remove-argument/>

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -96,7 +96,6 @@
 #include <cairo/cairo.h>
 #include <boost/version.hpp>
 #include <ceres/version.h>
-#include <openMVG/version.hpp>
 
 #include <QDateTime>
 #include <QDebug>
@@ -4211,13 +4210,6 @@ QString
 AppManager::getCeresVersion() const
 {
     return QString::fromUtf8(CERES_VERSION_STRING);
-}
-
-
-QString
-AppManager::getOpenMVGVersion() const
-{
-    return QString::fromUtf8(OPENMVG_VERSION_STRING);
 }
 
 

@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -84,6 +84,9 @@
 #define kNatronTestPluginMaskIdentityNoTiles "net.natron.test.MaskIdentityNoTiles"
 #define kNatronTestPluginInOrder "net.natron.test.InOrder"
 #define kNatronTestPluginActionStatus "net.natron.test.ActionStatus"
+#define kNatronTestPluginTransformEdges "net.natron.test.TransformEdges"
+#define kNatronTestPluginTransformEdgesApplies "net.natron.test.TransformEdgesApplies"
+#define kNatronTestPluginEdgeCopy "net.natron.test.EdgeCopy"
 
 namespace NatronTestPlugin {
 using NatronTest::createNode;
@@ -285,14 +288,17 @@ protected:
 // (like the preview render of Node::makePreviewImage()). allowGPURendering is passed to renderRoI().
 // abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
 // can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
-// definition. Returns the rendered image, or a null image if the render failed.
+// definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
+// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. Returns the
+// rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
             bool allowGPURendering = true,
             NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr(),
             const NATRON_NAMESPACE::RectI* window = nullptr,
-            int viewIndex = 0)
+            int viewIndex = 0,
+            bool requestPass = true)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
@@ -319,15 +325,17 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               0, // texture index
                                               node->getApp()->getTimeLine().get(),
                                               NodePtr(), // rotoPaint node
-                                              false, // isAnalysis
+                                              !requestPass, // isAnalysis
                                               false, // isDraft
                                               RenderStatsPtr() );
-    FrameRequestMap request;
-    stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
-    if (stat == eStatusFailed) {
-        return ImagePtr();
+    if (requestPass) {
+        FrameRequestMap request;
+        stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
+        if (stat == eStatusFailed) {
+            return ImagePtr();
+        }
+        frameRenderArgs.updateNodesRequest(request);
     }
-    frameRenderArgs.updateNodesRequest(request);
 
     std::list<ImagePlaneDesc> planes;
     {

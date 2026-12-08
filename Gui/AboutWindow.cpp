@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -143,35 +143,6 @@ AboutWindow::AboutWindow(QWidget* parent)
         QString argStr = ( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_COMMIT "\">")
                            + QString::fromUtf8(GIT_COMMIT).mid(0, 7)
                            + QString::fromUtf8("</a>") );
-#ifdef _OPENMP
-#if _OPENMP == 200505
-// since GCC 4.2
-#define OPENMP_VERSION_STRING "2.5"
-#elif _OPENMP == 200805
-// since GCC 4.4
-#define OPENMP_VERSION_STRING "3.0"
-#elif _OPENMP == 201107
-// since GCC 4.7
-#define OPENMP_VERSION_STRING "3.1"
-#elif _OPENMP == 201307
-// since GCC 4.9
-#define OPENMP_VERSION_STRING "4.0"
-#elif _OPENMP == 201511
-// since GCC 6.1
-#define OPENMP_VERSION_STRING "4.5"
-#elif _OPENMP == 201811
-#define OPENMP_VERSION_STRING "5.0"
-#elif _OPENMP == 202011
-#define OPENMP_VERSION_STRING "5.1"
-#else
-#define OPENMP_VERSION_STRING STRINGIZE_CPP_NAME(_OPENMP)
-#endif
-
-#define OPENMP_STRING " with OpenMP " OPENMP_VERSION_STRING
-#else
-#define OPENMP_STRING ""
-#endif
-
 #if BOOST_ARCH_ALPHA
 #define BOOST_ARCH_NAME BOOST_ARCH_ALPHA_NAME
 #elif BOOST_ARCH_ARM
@@ -359,7 +330,7 @@ AboutWindow::AboutWindow(QWidget* parent)
                                                                "code branch %1 at version %2 using %3 targeting %4 for %5.")
                                                             .arg( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_BRANCH "\">" GIT_BRANCH "</a>") ) // %1
                                                             .arg(argStr) // %2
-                                                            .arg( QString::fromUtf8(BOOST_COMPILER OPENMP_STRING) ) // %3
+                                                            .arg( QString::fromUtf8(BOOST_COMPILER) ) // %3
                                                             .arg( QString::fromUtf8(BOOST_ARCH_NAME) ) // %4
                                                             .arg(osVer) );// %5
 
@@ -589,15 +560,13 @@ AboutWindow::updateLibrariesVersions()
                                          "<p>Cairo %4</p>"
                                          "<p>md4c %5</p>"
                                          "<p>Ceres %6</p>"
-                                         "<p>OpenMVG %7</p>"
                                          )
                        .arg( QString::fromUtf8(PY_VERSION) )
                        .arg( appPTR->getQtVersion() )
                        .arg( appPTR->getBoostVersion() )
                        .arg( appPTR->getCairoVersion() )
                        .arg( appPTR->getMd4cVersion() )
-                       .arg( appPTR->getCeresVersion() )
-                       .arg( appPTR->getOpenMVGVersion() );
+                       .arg( appPTR->getCeresVersion() );
     const std::vector<OpenGLRendererInfo>& openGLRenderers = appPTR->getOpenGLRenderers();
     if ( !openGLRenderers.empty() ) {
         libsText += (QLatin1String("<h3>") +

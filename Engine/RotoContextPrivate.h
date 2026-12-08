@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -249,14 +249,17 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushBlackOutsideParam "blackOutside"
 #define kRotoBrushBlackOutsideParamLabel "Black Outside"
-#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black.\n" \
+#define kRotoBrushBlackOutsideParamHint "Fill the area outside the source image with black, transparent (alpha 0) when " \
+    "the output has alpha. An RGB output has no alpha, so the black area is then opaque, with no transparency to " \
+    "composite over.\n" \
     "New Clone and Reveal strokes have it unchecked, and extend the edges of their source instead, when the Transform " \
     "plug-in has Extend Edges; Reset to Default checks it."
 
 #define kRotoBrushDownscaleFilteringParam "cloneDownscaleFiltering"
 #define kRotoBrushDownscaleFilteringParamLabel "Downscale Filtering"
 #define kRotoBrushDownscaleFilteringParamHint "How the image is filtered where the clone transform scales it down, so that the details too small " \
-    "for the output blur instead of aliasing. Impulse and Box are not affected. Off in draft renders."
+    "for the output blur instead of aliasing. Box is not affected, nor is Impulse, except with Rows, where it takes " \
+    "the nearest pixel along the row, then the nearest one in its column. Off in draft renders."
 
 // The options of Downscale Filtering, those of the Transform plug-in (kParamFilterDownscale in SupportExt's ofxsFilter.h)
 #define kDownscaleFilteringOff "Off"
@@ -269,6 +272,9 @@ CLANG_DIAG_ON(uninitialized)
     "(EWA), approximated by Gaussian samples along its long axis (Feline, McCormack et al. 1999): skews, rotations and " \
     "perspectives are filtered along the directions they stretch and shrink the image. Where the image is not scaled down, " \
     "the filter interpolates it."
+#define kDownscaleFilteringRows "Rows"
+#define kDownscaleFilteringRowsHint "Filter along the rows of the output: a rotated or skewed image stays sharper than with Exact " \
+    "or Feline. Unlike them, this option changes the image even where it is not scaled down."
 
 #define kFilterImpulse "Impulse"
 #define kFilterImpulseHint "(nearest neighbor / box) Use original values."
@@ -825,6 +831,7 @@ public:
         choices.push_back(ChoiceOption("off", kDownscaleFilteringOff, tr(kDownscaleFilteringOffHint).toStdString()));
         choices.push_back(ChoiceOption("exact", kDownscaleFilteringExact, tr(kDownscaleFilteringExactHint).toStdString()));
         choices.push_back(ChoiceOption("feline", kDownscaleFilteringFeline, tr(kDownscaleFilteringFelineHint).toStdString()));
+        choices.push_back(ChoiceOption("rows", kDownscaleFilteringRows, tr(kDownscaleFilteringRowsHint).toStdString()));
 
         return choices;
     }

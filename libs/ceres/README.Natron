@@ -9,7 +9,7 @@ Natron builds it as upstream's CMake build would with
   -DMINIGLOG=ON -DSCHUR_SPECIALIZATIONS=OFF -DLAPACK=OFF -DSUITESPARSE=OFF
   -DEIGENSPARSE=OFF -DACCELERATESPARSE=OFF -DUSE_CUDA=OFF
 that is, as the Ceres 1.11 that Natron bundled before: dense linear algebra
-only, with Eigen (libs/Eigen3). Ceres' miniglog provides glog/logging.h, so
+only, with Eigen (libs/Eigen). Ceres' miniglog provides glog/logging.h, so
 neither glog nor gflags is needed.
 
 Local modifications (patches/, apply with patch -p0 from libs/ceres):
@@ -20,6 +20,14 @@ Local modifications (patches/, apply with patch -p0 from libs/ceres):
   (-std=c++17 without GNU extensions), call _j0/_j1/_jn, since j0/j1/jn are not
   declared (adapted from MSYS2's mingw-w64-ceres-solver
   003-fix-deprecated-bessel.patch).
+- 0003-eigen5-svd.patch: with Eigen 5 (libs/Eigen is 5.0.1), the dense SVDs
+  of covariance_impl.cc and invert_psd_matrix.h take their options as a
+  template parameter, since Eigen 5 deprecates the run-time options of BDCSVD
+  and plans to deprecate those of JacobiSVD; Eigen 3.4 keeps the old form.
+  This is the source part of upstream's f9b7b6651b10 ("Support Eigen3 5.0.0",
+  2025-09-28, after 2.2.0:
+  https://github.com/ceres-solver/ceres-solver/commit/f9b7b6651b108136a16df44d91fb31735645f5a7);
+  the rest of that commit is CMake, which Natron doesn't use.
 
 Files:
 - include/ceres: the public headers, except manifold_test_utils.h (gtest).

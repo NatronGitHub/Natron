@@ -58,8 +58,8 @@ Top-level directories
 
 ``libs/``
     Bundled third-party libraries built from source: ``OpenFX`` and
-    ``OpenFX_extensions`` (the plug-in API), ``ceres``/``openMVG``/``libmv``
-    (the tracker's solver and matcher), ``Eigen3`` (linear algebra headers),
+    ``OpenFX_extensions`` (the plug-in API), ``ceres``/``libmv``
+    (the tracker's solver and matcher), ``Eigen`` (linear algebra headers),
     ``md4c`` (Markdown), ``libtess`` (tessellation),
     ``qhttpserver`` (internal docs server) and ``SequenceParsing``.
 

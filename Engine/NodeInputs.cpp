@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -1064,7 +1064,10 @@ Node::connectInput(const NodePtr & input,
         } else {
             _imp->guiInputs[inputNumber] = input;
         }
-        input->connectOutput( useGuiInputs, shared_from_this() );
+        // a node that deactivate() took out of the graph is not in the outputs of its inputs: activate() adds it
+        if (!_imp->removedFromInputsOutputs) {
+            input->connectOutput( useGuiInputs, shared_from_this() );
+        }
     }
 
     getApp()->recheckInvalidExpressions();
@@ -1167,7 +1170,10 @@ Node::replaceInputInternal(const NodePtr& input, int inputNumber, bool useGuiInp
             }
             _imp->guiInputs[inputNumber] = input;
         }
-        input->connectOutput( useGuiInputs, shared_from_this() );
+        // as in connectInput()
+        if (!_imp->removedFromInputsOutputs) {
+            input->connectOutput( useGuiInputs, shared_from_this() );
+        }
     }
 
     ///Get notified when the input name has changed

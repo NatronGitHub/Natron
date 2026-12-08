@@ -15,14 +15,14 @@ Natron binaries include components from the following libraries:
 * openfx-misc (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-misc
 * openfx-arena (GPL 2.0 or later) https://github.com/NatronGitHub/openfx-arena
 * openfx-gmic (CeCILL-C, LGPL-like) https://github.com/NatronGitHub/openfx-gmic
-* Eigen 3 (MPL 2.0) https://libeigen.gitlab.io/
+* Eigen (MPL 2.0; the bfloat16 code under the Apache License 2.0, the Intel MKL/BLAS/LAPACKE/PARDISO bindings and AlignedBox::transform under the BSD 3-Clause License, the half-float conversions under a BSD-style notice, and the COLAMD ordering and SparseLU code under the permissive COLAMD and SuperLU notices) https://libeigen.gitlab.io/
 * Ceres Solver (New BSD; two headers from Abseil under the Apache License 2.0) http://ceres-solver.org/
-* libmv (BSD) https://developer.blender.org/project/profile/59/
-* openMVG (MPL 2.0) http://imagine.enpc.fr/~moulonp/openMVG/
+* libmv (MIT) https://projects.blender.org/blender/blender/src/branch/main/intern/libmv
+* openMVG (MPL 2.0) https://github.com/openMVG/openMVG (the tracker's PROSAC robust estimator in Engine/, written for Natron on the model of openMVG's code; it keeps openMVG's MPL 2.0 notice)
 * qhttpserver (BSD) https://github.com/nikhilm/qhttpserver
 * md4c (MIT) https://github.com/mity/md4c
 * libtess (SGI Free Software License B, X11-like) ftp://ftp.freedesktop.org/pub/mesa/glu/
-* LLVM runtimes (Apache 2.0 with LLVM Exceptions) https://llvm.org (the OpenMP runtime libomp, used by Natron and the plug-ins on macOS and Windows arm64; libc++ and libunwind, Windows arm64 binaries)
+* LLVM runtimes (Apache 2.0 with LLVM Exceptions) https://llvm.org (the OpenMP runtime libomp, used by the plug-ins on macOS and Windows arm64; libc++ and libunwind, Windows arm64 binaries)
 
 # Additional dependencies
 

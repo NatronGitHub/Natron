@@ -42,10 +42,10 @@ if [ "$PKGOS" = "OSX" ]; then
     fi
 
     # The system (Xcode or Command Line Tools) clang builds Natron and the plug-ins when it
-    # supports $CXXSTD and links with MacPorts' libomp (#1134, decided 2026-11-23): the CMake
-    # builds pass it -Xpreprocessor -fopenmp and -lomp (Natron's CMakeLists.txt, OFX_LIBOMP_ROOT
-    # in build-plugins.sh). The qmake build passes -fopenmp, which Apple clang's driver rejects:
-    # it keeps a MacPorts clang-mp-N, as does NATRON_MACOS_CLANG=macports.
+    # supports $CXXSTD and links with MacPorts' libomp (#1134, decided 2026-11-23): the plug-ins'
+    # CMake builds pass it -Xpreprocessor -fopenmp and -lomp (OFX_LIBOMP_ROOT in
+    # build-plugins.sh); Natron itself uses no OpenMP. Otherwise (or with
+    # NATRON_MACOS_CLANG=macports), a MacPorts clang-mp-N builds them.
     # No Apple clang bug is known to require a MacPorts clang; add an explicit version check
     # here, with the reason, if one is found.
     use_system_clang=0

@@ -27,6 +27,8 @@ PKGBUILD eol=lf
 # the licence lists that the licence scripts parse (they also strip CRs)
 tools/license/bundled-libraries.txt eol=lf
 tools/license/components/README.md eol=lf
+# upstream Eigen stores this one with CRLF line endings: keep it byte for byte
+libs/Eigen/Eigen/src/Core/arch/AVX512/PacketMathFP16.h -text -whitespace
 
 # Declare files that will always have CRLF line endings on checkout.
 # VS 20xx files

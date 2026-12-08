@@ -68,7 +68,7 @@ try:
     check(len(NatronGuiTest.getDialogLog()) == 2, "dialogs: %r" % NatronGuiTest.getDialogLog())
 
     # the other way round (Binary default, Python chosen): "take" -> "take.ntp" -> "take.py"
-    gui = [w for w in QtWidgets.QApplication.topLevelWidgets() if w.metaObject().className().endswith("Gui")]
+    gui = [w for w in top_level_widgets() if w.metaObject().className().endswith("Gui")]
     check(len(gui) == 1, "main windows: %r" % gui)
     NatronGuiTest.setDialogAnswers([choose_format_and_type(os.path.join(root, "take")), PYTHON])
     check(QtCore.QMetaObject.invokeMethod(gui[0], "saveProjectAs"), "saveProjectAs() failed")

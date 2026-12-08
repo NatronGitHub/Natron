@@ -553,9 +553,44 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
 
 5. **Transform concatenation.** If the preference is enabled, consecutive
    transform nodes are merged (``tryConcatenateTransforms``), so the image is
-   resampled only once. Then the RoI is computed: if the effect supports
-   tiles, the requested RoI is clipped to the image bounds; otherwise the RoI
-   becomes the full image bounds.
+   resampled only once. The image also gets the edge handling of the folded
+   node closest to the source whose edge handling isn't "none"
+   (``kNatronOfxImageEffectPropTransformEdges``: Black Outside or Extend
+   Edges), which the receiving plug-in may apply instead of its own. When the
+   receiver repeats the source's edges (a folded Extend Edges, or a folded value
+   of 0 and the receiver's transform action reports an edge value that isn't
+   Black Outside, or fails for a receiver that only applies transforms), the
+   request pass (``transformInputRois``) clamps its region of interest, mapped
+   by the inverse of the folded matrix, into the source's RoD
+   (``clampRoIToSourceEdges``). On each side of each axis where the region's
+   near end is before the RoD's edge plus a strip 2 source pixels thick
+   (clipped to the RoD), the region gets that strip added, instead of being left empty or thinner there;
+   elsewhere it is unchanged, and still intersected with the RoD. A larger
+   region never gets fewer pixels. These are the rules of openfx-supportext's
+   own clamp, which this one replaces. A region that falls outside the source
+   becomes the source's edge strip, which the source and its own inputs then
+   render. The
+   same clamp applies with nothing folded, to the transform input of a node
+   whose own edge value isn't Black Outside. That is a node that can
+   transform, when its transform action succeeds in a non-draft render, or a
+   node that only applies transforms: a masked Transform or CornerPin, or a
+   Distortion plug-in such as LensDistortion, whose edge value counts as
+   repeating when its transform action fails or doesn't exist. The clamp is
+   done by ``clampOwnTransformInputRoI``, from ``getInputsRoIsFunctor``, and
+   from ``renderInputImagesForRoI`` in a render without a request pass, such
+   as the tracker's. A plug-in can then leave its region of interest where its
+   transform maps it, on a host that sets
+   ``kNatronOfxImageEffectHostPropSupportsTransformEdges``, and Natron is the
+   one that clamps it. A plug-in that clamps its own region (the released
+   openfx-supportext Transform3x3 does, against the RoD it sees) gets it
+   clamped again by Natron. With nothing folded, that changes nothing: its
+   region already holds the strip. With a fold, its tiles get source pixels
+   instead of none, but can still differ from a whole-frame render, because
+   its own clamp moved the region to the edge of the folded node's RoD; a
+   plug-in that leaves the clamp to the host doesn't have that problem.
+   Without a request pass, the receiver gets the folded source's whole RoD.
+   Then the RoI is computed: if the effect supports tiles, the requested RoI is
+   clipped to the image bounds; otherwise the RoI becomes the full image bounds.
 
 6. **Cache lookup.** ``shouldCacheOutput`` decides whether the result goes to
    the cache (see :ref:`maint-cache`). The cache key is built from the node

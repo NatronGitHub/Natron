@@ -43,14 +43,14 @@ def class_name(w):
 
 
 def main_window():
-    wins = [w for w in QtWidgets.QApplication.topLevelWidgets() if class_name(w) == "Natron::Gui"]
+    wins = [w for w in top_level_widgets() if class_name(w) == "Natron::Gui"]
     check(len(wins) == 1, "found %d main windows" % len(wins))
     return keep(wins[0])
 
 
 def floating_windows():
     """The floating windows shown (Natron::FloatingWidget), the ones of panes and of properties panels."""
-    return [w for w in QtWidgets.QApplication.topLevelWidgets()
+    return [w for w in top_level_widgets()
             if class_name(w) == "Natron::FloatingWidget" and w.isVisible()]
 
 
@@ -128,7 +128,7 @@ def header_buttons(name):
 
 def name_for_events(w, name=BUTTON_NAME):
     """Gives w the object name name (the previous widget of that name loses it), for NatronGuiTest.penEvent()."""
-    for other in QtWidgets.QApplication.allWidgets():
+    for other in all_widgets():
         try:
             if other.objectName() == name and other is not w:
                 other.setObjectName("")
@@ -175,7 +175,7 @@ def split(name, vertical=True):
 def tab_bar(label):
     """The visible tab bar that has the tab label, and the index of that tab; names it TAB_BAR_NAME."""
     found = []
-    for w in QtWidgets.QApplication.allWidgets():
+    for w in all_widgets():
         if w.inherits("QTabBar") and w.isVisible():
             labels = [w.tabText(i) for i in range(w.count())]
             if label in labels:
@@ -299,7 +299,7 @@ def layout_description():
                 [tree(k) for k in kids if class_name(k) == "Natron::TabWidget" or is_splitter(k)])
 
     # top-down: QWidget.parentWidget() may return an invalid wrapper with PySide2 (see test_gl_panel_tab_drag.py)
-    main_splitters = [w for w in QtWidgets.QApplication.allWidgets() if w.objectName() == "ToolbarSplitter"]
+    main_splitters = [w for w in all_widgets() if w.objectName() == "ToolbarSplitter"]
     check(len(main_splitters) == 1, "found %d splitters of the main window's toolbar" % len(main_splitters))
     top = main_splitters[0]
     roots = [top.widget(i) for i in range(top.count())]

@@ -1,7 +1,7 @@
 name: Windows ARM64
 
-# Native Windows on ARM64 (#1494): Natron built with CMake in MSYS2 CLANGARM64 (clang, libc++,
-# libomp) on GitHub's windows-11-arm runner, and its unit tests, with openfx-io built in the same
+# Native Windows on ARM64 (#1494): Natron built with CMake in MSYS2 CLANGARM64 (clang, libc++;
+# libomp for the plug-ins) on GitHub's windows-11-arm runner, and its unit tests, with openfx-io built in the same
 # environment (its plug-ins go in Contents/Win-arm64). Not per pull request (CI policy): run it by
 # hand (Actions -> Windows ARM64 -> Run workflow). The runner has no GPU: headless tests only.
 #
@@ -71,8 +71,8 @@ jobs:
           update: true
           install: git unzip base-devel
           # pacboy's "name:p" is ${MINGW_PACKAGE_PREFIX}-name: no hard-coded environment.
-          # Natron (as ci.yml; llvm-openmp: libomp, which clang doesn't pull in), then openfx-io
-          # (as its ci.yml)
+          # Natron (as ci.yml), then openfx-io (as its ci.yml; llvm-openmp: libomp, which clang
+          # doesn't pull in)
           pacboy: >-
             cc:p cmake:p ninja:p pkgconf:p wget:p
             boost:p cairo:p fontconfig:p expat:p python:p
@@ -161,8 +161,6 @@ jobs:
         run: |
           set -eo pipefail
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ inputs.config }}
-          # OpenMP (NATRON_USE_OPENMP, on by default with clang on Windows) must have been found
-          grep -E '^NATRON_USE_OPENMP:BOOL=ON$' build/CMakeCache.txt || echo "::warning::NATRON_USE_OPENMP is off: libomp (llvm-openmp) was not found"
           cmake --build build
           # the test plug-in is in the ARM64 folder that HostSupport searches (ofxhArchDirs.h)
           ls build/Tests/OfxPlugins/NatronTestPlugin.ofx.bundle/Contents/Win-arm64/

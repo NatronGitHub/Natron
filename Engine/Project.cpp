@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -704,6 +704,9 @@ Project::loadProjectInternal(const QString & path,
                              bool isUntitledAutosave)
 {
     FlagSetter loadingProjectRAII(true, &_imp->isLoadingProject, &_imp->isLoadingProjectMutex);
+    // the version of the project is read from the file, if it has one: otherwise it is unknown, hence older than 2.6
+    // (isLoadingProjectOlderThan26()), not the version of the project loaded before in this instance
+    getApp()->setProjectBeingLoadedInfo( ProjectBeingLoadedInfo() );
     QString filePath = path + name;
     std::cout << tr("Loading project: %1").arg(filePath).toStdString() << std::endl;
 
@@ -1978,6 +1981,18 @@ Project::initializeKnobs()
     _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
     page->addKnob(_imp->gpuSupport);
 
+    _imp->natron25AlphaToColor = AppManager::createKnob<KnobBool>( this, tr("Natron 2.5 Alpha to Color") );
+    _imp->natron25AlphaToColor->setName("natron25AlphaToColor");
+    _imp->natron25AlphaToColor->setDefaultValue(false);
+    _imp->natron25AlphaToColor->setAnimationEnabled(false);
+    _imp->natron25AlphaToColor->setEvaluateOnChange(false);
+    _imp->natron25AlphaToColor->setHintToolTip( tr("When checked, an alpha-only image (a matte) that a node gets or renders "
+                                                    "where it needs color (RGB or RGBA) has its alpha in red, green and "
+                                                    "blue, as in Natron 2.5 and earlier. When unchecked, red, green and "
+                                                    "blue are black. Checked when a project saved by Natron 2.5 or "
+                                                    "earlier opens, and saved with it; unchecked in new projects.") );
+    page->addKnob(_imp->natron25AlphaToColor);
+
     KnobPagePtr viewsPage = AppManager::createKnob<KnobPage>( this, tr("Views") );
 
     _imp->viewsList = AppManager::createKnob<KnobPath>( this, tr("Views List") );
@@ -2832,6 +2847,19 @@ Project::onKnobValueChanged(KnobI* knob,
             }
             getApp()->renderAllViewers(true);
         }
+    } else if ( knob == _imp->natron25AlphaToColor.get() ) {
+        if ( !isLoadingProject() ) {
+            // The conversion is in the hash of every node (Node::computeHashInternal()), and a Roto that draws only A
+            // outputs RGBA with it (RotoPaint::getPreferredMetadata()): new hashes, new metadata, render again.
+            NodesList nodes;
+            getNodes_recursive(nodes, true);
+            for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
+                (*it)->incrementKnobsAge();
+            }
+            forceComputeInputDependentDataOnAllTrees();
+            getApp()->renderAllViewers(true);
+        }
+        shouldAutoSave = true;
     } else if ( knob == _imp->previewMode.get() ) {
         Q_EMIT autoPreviewChanged( _imp->previewMode->getValue() );
         shouldAutoSave = true;
@@ -2905,6 +2933,12 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+AlphaToColorEnum
+Project::getAlphaToColor() const
+{
+    return _imp->natron25AlphaToColor->getValue() ? eAlphaToColorCopyAlpha : eAlphaToColorBlack;
 }
 
 bool

@@ -3,7 +3,8 @@ name: Python project round trip
 # Checks that the Python project format keeps everything the .ntp keeps (#2001), on every
 # Natron-Tests project (BayMax and Spaceship included) and the projects of Tests/data, with the
 # packaged Linux and Windows builds, which have the plug-ins but not Natron's test plug-ins (so
-# Tests/data/ViewParams-2.5.ntp is skipped): Tests/gui/run_ntp_python_roundtrip_test.py
+# Tests/data/ViewParams-2.5.ntp, which needs them, is left out; ctest's NtpPythonRoundTripTest
+# checks it with them): Tests/gui/run_ntp_python_roundtrip_test.py
 # saves each project as a text .ntp (A), and as Python, which it loads and saves as a text .ntp (B),
 # and compares A and B. A difference fails the job unless Tests/gui/ntp_python_roundtrip_allowlist.txt
 # has it, with its issue. The ctest NtpPythonRoundTripTest runs the same check on the built-in
@@ -11,8 +12,11 @@ name: Python project round trip
 # The builds are not made here: Linux uses the x86_64 archive of the natron_testing pre-release (the
 # last weekly or on-demand run of linux_packages.yml on RB-2.6 whose packages and Natron-Tests
 # passed), Windows the portable zip of the last successful build_installer.yml run on RB-2.6 (or the
-# runs given by hand). The check itself (the driver and the allowlist) comes from the branch of the
-# run. Weekly (Sunday, after the package workflows) and on demand; never skipped: the packages are
+# runs given by hand). The check itself (the driver, the built-in corpus of Tests/data and the
+# allowlist) comes from the commit that the package was built from, which its NatronRenderer -v
+# prints, not from the branch of the run: a package that is older than the branch (its weekly
+# failed, or a run given by hand) lacks the fixes and the options of the newer commits (#2537).
+# Weekly (Sunday, after the package workflows) and on demand; never skipped: the packages are
 # rebuilt every week, with the plug-ins' moving branches. No macOS job yet (#2001 asks for the Linux
 # and Windows packages): the x86_64 DMG artifact of macos_x86_64.yml could be used the same way.
 on:
@@ -35,8 +39,10 @@ permissions:
   # to download the artifacts of other runs
   actions: read
 
+# One group per event (#2497): a manual run can't replace a waiting weekly run, nor the reverse;
+# manual runs still run one at a time per ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -137,6 +143,40 @@ jobs:
         echo "RENDERER=$(cygpath -m "${GITHUB_WORKSPACE}/${RENDERER}")" >> "${GITHUB_ENV}"
         echo "OCIO=$(cygpath -m "${GITHUB_WORKSPACE}/${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" >> "${GITHUB_ENV}"
 
+    - name: Find the commit of the package
+      id: package
+      run: |
+        version=$(timeout 120 "${RENDERER}" -v < /dev/null 2>&1 || true)
+        echo "${version}"
+        # "Natron version 2.6 at commit <sha> on branch <branch>" (the first such line)
+        sha=$(echo "${version}" | sed -n '/ at commit [0-9a-f]\{40\} /{s/.* at commit \([0-9a-f]\{40\}\) .*/\1/p;q;}')
+        [ -n "${sha}" ] || { echo "::error::NatronRenderer -v gives no commit: cannot check out the driver and allowlist of the package"; exit 1; }
+        echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+
+    - name: Check out the commit of the package
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ steps.package.outputs.sha }}
+        path: Natron-package
+        persist-credentials: false
+
+    - name: Report the commit of the package
+      env:
+        SHA: ${{ steps.package.outputs.sha }}
+      run: |
+        date=$(git -C Natron-package log -1 --format=%cs)
+        echo "Package: [${SHA:0:10}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA}) of ${date}" | tee -a "${GITHUB_STEP_SUMMARY}"
+        if [ "${SHA}" != "${GITHUB_SHA}" ]; then
+          msg="the ${{ matrix.os }} package is of ${SHA:0:10} (${date}), not of the run's commit ${GITHUB_SHA:0:10}: the driver, corpus and allowlist of ${SHA:0:10} check it"
+          if [ "$(( $(date +%s) - $(git -C Natron-package log -1 --format=%ct) ))" -gt $(( 7 * 86400 )) ]; then
+            # its package workflow has published nothing for more than a week
+            echo "::warning::${msg} (more than a week old)"
+          else
+            # e.g. a merge came after the package was built
+            echo "::notice::${msg}"
+          fi
+        fi
+
     # The zips of the BayMax and Spaceship assets: SourceForge is slow (about 30 minutes for both)
     # and sometimes flaky. They never change (Natron 2.3.12 examples).
     - uses: actions/cache/restore@v6
@@ -179,12 +219,15 @@ jobs:
     - name: Python project round trip
       working-directory: Natron-Tests
       run: |
-        "${RENDERER}" -v < /dev/null | head -n 5 || true
-        # every project of Natron-Tests (not the copies in the zips), and the built-in corpus
+        # every project of Natron-Tests (not the copies in the zips), and the built-in corpus but
+        # ViewParams-2.5.ntp: it needs Natron's test plug-ins, which the packages don't have, so it
+        # could never run here (ctest's NtpPythonRoundTripTest checks it with them)
+        rm -f ../Natron-package/Tests/data/ViewParams-2.5.ntp
         git ls-files '*.ntp' > ../projects.txt
         echo "$(wc -l < ../projects.txt) Natron-Tests projects"
         status=0
-        python ../Natron/Tests/gui/run_ntp_python_roundtrip_test.py "${RENDERER}" --builtin --next-to-project \
+        # the driver is the package's (#2537): an option added here breaks the runs on older packages
+        python ../Natron-package/Tests/gui/run_ntp_python_roundtrip_test.py "${RENDERER}" --builtin --next-to-project \
           --jobs "${JOBS}" --report-unused --keep ../results/differences --projects-from ../projects.txt \
           > ../results.log 2>&1 || status=$?
         mkdir -p ../results

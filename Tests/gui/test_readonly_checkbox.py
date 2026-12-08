@@ -7,7 +7,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 def find_checkbox(param_name):
     """The checkbox of a Boolean parameter in the open settings panels, by its paramName property."""
-    boxes = [w for w in QtWidgets.QApplication.allWidgets()
+    boxes = [w for w in all_widgets()
              if w.property("paramName") == param_name
              and w.metaObject().className() == "Natron::AnimatedCheckBox"]
     check(len(boxes) == 1, "%d checkboxes for %s" % (len(boxes), param_name))

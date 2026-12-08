@@ -26,7 +26,7 @@ open_settings_panel(gen)
 
 qapp = QtWidgets.QApplication.instance()
 check(qapp is not None, "no QApplication")
-tl = list(qapp.topLevelWidgets())
+tl = top_level_widgets()
 visible = [w for w in tl if w.isVisible()]
 check(visible, "no visible top-level widget")
 mw = max(visible, key=lambda w: w.width() * w.height())

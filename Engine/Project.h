@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -187,6 +187,14 @@ public:
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/
     bool isLoadingProjectOlderThan26() const;
+
+    /**
+     * @brief The color channels of an alpha-only image that a node gets, or renders, as RGB or RGBA
+     * (Image::convertToFormat()): black, or the alpha as in Natron 2.5 and earlier, in a project saved by them (the
+     * "Natron 2.5 Alpha to Color" project setting). The live value: render code reads it from its render args
+     * (EffectInstance::getAlphaToColorOfRender()).
+     **/
+    AlphaToColorEnum getAlphaToColor() const;
 
     bool isLoadingProjectInternal() const;
 

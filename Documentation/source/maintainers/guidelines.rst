@@ -113,6 +113,16 @@ Code (Natron)
   becomes a build break at the next major version.*
 - **Style:** astyle, enforced by ``.git-hooks/pre-commit`` (see
   :doc:`building`).
+- **Licence headers:** every Natron source file with a licence header says
+  ``(C) 2018-2027 The Natron developers`` (the year of the next release),
+  except a file with nothing added since 2018, which keeps only the INRIA line;
+  ``NATRON_COPYRIGHT`` in ``Global/Macros.h``, ``LICENSE_SHORT.txt`` and the
+  banner of ``Engine/CLArgs.cpp`` follow it. The ``(C) 2013-2018 INRIA and
+  Alexandre Gauthier-Foichat`` line covers only the code written until 2018:
+  keep it in the files that existed then and in the files whose content was
+  moved or copied from them; a new file gets only the Natron developers line
+  (templates in ``tools/license/``). The documentation footers carry their
+  own notice, and third-party files keep theirs.
 - **Docs:** don't hand-edit the generated ``_*.rst`` files, ``plugins/``, or
   ``index.rst`` (except to add a guide to its table of contents), and don't
   cite issues or pull requests, here or in the user-facing files at each
@@ -407,7 +417,11 @@ publish weekly packages or SDKs.
 - **Release names:** a repository's dated weekly assets go on its
   ``natron_testing`` rolling pre-release, which a repository without one
   creates under that name. Natron is the exception: its dated assets go on
-  ``natron-weekly``, and ``natron_testing`` keeps the stable names.
+  ``natron-weekly``, and ``natron_testing`` keeps the stable names. The
+  first publication creates a missing release, its tag at the head of the
+  default branch; if that fails, the job stops and prints the
+  ``gh release create`` command that creates it by hand, with the same title
+  and notes.
 - **Dated assets** are named
   ``<Package>-<branch>-<OS>-<arch>-<YYYYMMDD>-<shortsha>.<ext>``, the date
   being the UTC date of the build, for example
@@ -834,6 +848,11 @@ same time, such as the maintainer's macOS build Mac.
   is free and the disk has at least 30 GB free (50 GB for the second slot);
   otherwise it waits. The container SDK image build may run beside the two
   slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **One heavy job without a slot per session.** Besides the slots and the
+  container SDK image build, each session may run one heavy job that takes no
+  slot at a time: a reference-host render, a virtual machine, or a single test
+  under the debugger. *Why: these jobs use several cores each, and several of
+  them at once overloaded the machine while the build slots were idle.*
 - **Installs are the owner's.** Only the machine's owner uses ``sudo`` and
   installs or upgrades the ports (see ``INSTALL_MACOS.md``); a job that needs
   a missing port stops and asks.

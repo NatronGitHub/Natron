@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -726,6 +726,10 @@ public:
 
     ParallelRenderArgsPtr getParallelRenderArgsTLS() const;
 
+    // The color channels of an alpha-only image converted to RGB or RGBA in the current render: those of its render
+    // args (ParallelRenderArgs::alphaToColor), else the project's (Project::getAlphaToColor())
+    AlphaToColorEnum getAlphaToColorOfRender() const;
+
     //Implem in ParallelRenderArgs.cpp
     static StatusEnum getInputsRoIsFunctor(bool useTransforms,
                                            double time,
@@ -1022,12 +1026,16 @@ protected:
         return eStatusOK;
     }
 
+    // transformEdges: set to the edge handling of the transform (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h:
+    // 0 none, 1 black outside, 2 extend edges) when it returns eStatusOK. It is never null (getTransform_public() passes
+    // a local), and it is 0 on entry
     virtual StatusEnum getTransform(double /*time*/,
                                     const RenderScale & /*renderScale*/,
                                     bool /*draftRender*/,
                                     ViewIdx /*view*/,
                                     EffectInstancePtr* /*inputToTransform*/,
-                                    Transform::Matrix3x3* /*transform*/) WARN_UNUSED_RETURN
+                                    Transform::Matrix3x3* /*transform*/,
+                                    int* /*transformEdges*/) WARN_UNUSED_RETURN
     {
         return eStatusReplyDefault;
     }
@@ -1036,12 +1044,14 @@ public:
 
 
     StatusEnum render_public(const RenderActionArgs & args) WARN_UNUSED_RETURN;
+    // transformEdges, if not null: the edge handling of the transform (see getTransform())
     StatusEnum getTransform_public(double time,
                                    const RenderScale & renderScale,
                                    bool draftRender,
                                    ViewIdx view,
                                    EffectInstancePtr* inputToTransform,
-                                   Transform::Matrix3x3* transform) WARN_UNUSED_RETURN;
+                                   Transform::Matrix3x3* transform,
+                                   int* transformEdges = nullptr) WARN_UNUSED_RETURN;
 
 protected:
 /**
@@ -1100,6 +1110,10 @@ public:
      * @param roiPixel If non NULL will be set to the render window used to render the image, that is, either the
      * region of interest of this effect on the input effect we want to render or the optionalBounds if set, but
      * converted to pixel coordinates
+     * @param transform If non NULL will be set to the folded transform of the input (see tryConcatenateTransforms()),
+     * or to NULL
+     * @param transformEdges If non NULL will be set to the edge handling of that folded transform
+     * (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h), or to 0
      */
     ImagePtr getImage(int inputNb,
                                       const double time,
@@ -1112,7 +1126,8 @@ public:
                                       const StorageModeEnum returnStorage,
                                       const ImageBitDepthEnum* textureDepth,
                                       RectI* roiPixel,
-                                      Transform::Matrix3x3Ptr* transform = 0) WARN_UNUSED_RETURN;
+                                      Transform::Matrix3x3Ptr* transform = 0,
+                                      int* transformEdges = nullptr) WARN_UNUSED_RETURN;
     virtual void aboutToRestoreDefaultValues() OVERRIDE FINAL;
     virtual bool shouldCacheOutput(bool isFrameVaryingOrAnimated, double time, ViewIdx view, int visitsCount) const;
 
@@ -1959,10 +1974,66 @@ public:
                                   InputMatrixMap* inputTransforms);
 
 
+    // clampRoIToRoDEdges() with the RoD of source (at time, scale, view) and a strip 2 source pixels thick (at the render
+    // scale and pixel aspect ratio): the pixels that a render repeating the edges of source reads. A null roi
+    // (canonical), or a null or failed RoD, is left alone (#2564).
+    static void clampRoIToSourceEdges(const EffectInstancePtr& source,
+                                      double time,
+                                      const RenderScale & scale,
+                                      ViewIdx view,
+                                      RectD* roi);
+
+    // The rule of openfx-supportext's ofxsTransformRoIToNearestEdge (openfx-supportext#363), which this clamp replaces
+    // on Natron. On each side of each axis of srcRoD (not null), where the near end of roi is before that edge plus the
+    // strip (stripX or stripY thick, clipped to srcRoD), roi gets that strip added: its far end reaches at least the end
+    // of the strip, and its near end at least the edge (it starts at the edge when it misses srcRoD on that side or only
+    // touches it). A larger roi never gives fewer pixels once clipped to srcRoD. Elsewhere roi is unchanged.
+    // Keep in step with openfx-supportext's ofxsTransformRoIToNearestEdge, with the documentation of
+    // kNatronOfxImageEffectHostPropSupportsTransformEdges in ofxNatron.h, and with the copy of this rule in
+    // openfx-supportext's tests (hostClampRoI(), tests/cmake/functional/transform3x3_roi.cpp).
+    static void clampRoIToRoDEdges(const RectD& srcRoD,
+                                   double stripX,
+                                   double stripY,
+                                   RectD* roi);
+
+    // The input whose edges this effect's own transform repeats, or -1:
+    // - an effect that can transform: the input of its transform action when that action succeeds in a non-draft render
+    //   and its edge value isn't Black Outside (kNatronOfxImageEffectPropTransformEdges);
+    // - an effect that only applies transforms on some inputs (getInputsHoldingTransform(), a masked Transform3x3): the
+    //   input of its transform action, unless that action succeeds with Black Outside; if it fails (a blur, no inverse),
+    //   the edge handling isn't known and counts as repeating, on its first input that holds transforms.
+    // openfx-supportext's Transform3x3 skips its own edge clamp exactly when Natron clamps
+    // (Transform3x3Plugin::hostClampsRoIToEdges(): masked, or the action succeeds in a non-draft render), so these must
+    // stay in step; with a Black Outside edge value nothing needs a clamp, unless a folded Extend Edges repeats the
+    // edges (InputMatrix::repeatsEdges). Natron tells the two kinds apart by kFnOfxImageEffectCanTransform, SupportExt
+    // by its masked variant: an unmasked effect that turns kFnOfxImageEffectCanTransform off at run time (Reformat
+    // without Preserve BBox) is one that only applies transforms here. The two still agree while its transform action
+    // succeeds, which it does unless a format is empty.
+    int getOwnTransformRepeatedEdgesInput(double time,
+                                          const RenderScale & scale,
+                                          ViewIdx view);
+
+    // Clamps, in inputsRoi, the RoI of the input ownInput (getOwnTransformRepeatedEdgesInput(), -1: none) to that input's
+    // edges (clampRoIToSourceEdges()), unless it is folded (in foldedTransforms, which may be null: transformInputRois()
+    // clamps it then). The plug-in leaves its RoI where its transform maps it, which may miss the input on an axis
+    // (openfx-supportext leaves that clamp to a host that sets kNatronOfxImageEffectHostPropSupportsTransformEdges and
+    // can transform the effect). Both the request pass and a render without one (renderInputImagesForRoI()) call it.
+    void clampOwnTransformInputRoI(int ownInput,
+                                   const InputMatrixMapPtr& foldedTransforms,
+                                   double time,
+                                   const RenderScale & scale,
+                                   ViewIdx view,
+                                   RoIMap* inputsRoi);
+
+    // Maps the RoIs of the inputs that hold a folded transform by the inverse of its matrix, onto the source of
+    // the fold. When the receiver repeats the source's edges (InputMatrix::repeatsEdges), a mapped RoI that misses
+    // the source's RoD (at time, view) on an axis is clamped to the source's edge there instead (#2564).
     static void transformInputRois(const EffectInstance* self,
                                    const InputMatrixMapPtr& inputTransforms,
                                    double par,
                                    const RenderScale & scale,
+                                   double time,
+                                   ViewIdx view,
                                    RoIMap* inputRois,
                                    std::map<int, EffectInstancePtr>* reroutesMap);
     struct RenderArgs
@@ -2317,6 +2388,7 @@ private:
                                                                  const ImagePlaneDesc& targetComponents,
                                                                  ImageBitDepthEnum targetDepth,
                                                                  bool useAlpha0ForRGBToRGBAConversion,
+                                                                 AlphaToColorEnum alphaToColor,
                                                                  ImagePremultiplicationEnum outputPremult,
                                                                  int channelForAlpha);
 

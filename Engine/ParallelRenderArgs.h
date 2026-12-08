@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -63,6 +63,19 @@ struct InputMatrix
     EffectInstancePtr newInputEffect;
     Transform::Matrix3x3Ptr cat;
     int newInputNbToFetchFrom;
+    // the edge handling of the folded transforms (kNatronOfxImageEffectPropTransformEdges, ofxNatron.h): the value
+    // of the folded node closest to the source that isn't 0 (none), or 0
+    int transformEdges = 0;
+    // whether the effect that receives the folded transform repeats the edges of the source: the folded value is
+    // Extend Edges, or it is 0 and that effect's transform action succeeds with an edge handling that isn't Black
+    // Outside, or it is 0 and that effect only applies transforms (a masked Transform) and its transform action fails
+    // (its edge handling isn't known). Its region of interest, mapped by the inverse of the folded matrix, is then
+    // clamped into the source instead of intersected with it (EffectInstance::transformInputRois(), in the request pass;
+    // EffectInstance::clampRoIToSourceEdges()), so that a region that misses the source still
+    // gets the edge pixels it repeats. A transform that doesn't report its edge handling (openfx-supportext before
+    // the edge-handling extension) reads as 0, so it counts as repeating even with Black Outside: its output is the
+    // same, at the cost of rendering that strip
+    bool repeatsEdges = false;
 };
 
 typedef std::map<int, InputMatrix> InputMatrixMap;
@@ -136,6 +149,10 @@ public:
 
     ///Current OpenGL support: it might change during instanceChanged action
     PluginOpenGLRenderSupport currentOpenglSupport;
+
+    ///The color channels of an alpha-only image converted to RGB or RGBA, from the project when the render started
+    ///(Project::getAlphaToColor())
+    AlphaToColorEnum alphaToColor;
 
     /// is this a render due to user interaction ? Generally this is true when rendering because
     /// of a user parameter tweek or timeline seek, or more generally by calling RenderEngine::renderCurrentFrame
@@ -238,6 +255,10 @@ struct FrameViewRequestGlobalData
     RectD rod;
     bool isProjectFormat;
 
+    ///The input whose edges the effect's own transform repeats, or -1 (EffectInstance::getOwnTransformRepeatedEdgesInput()),
+    ///set on first request
+    int ownTransformRepeatedEdgesInput = -1;
+
     //Identity data, set on first request
     bool isIdentity;
     int identityInputNb;
@@ -314,6 +335,9 @@ protected:
     /// the OpenGL context of the frame (declared first: released after the thread-local storage is reset)
     std::unique_ptr<OpenGLFrameLease> _openGLLease;
 
+    /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
+    AlphaToColorEnum getAlphaToColor() const { return _alphaToColor; }
+
 public:
 
     /// When the nodes of the tree other than its root get their render args
@@ -343,6 +367,7 @@ private:
     FrameOrderRenderPtr _frameOrderRender;
     bool _isFrameRender;
     bool _doNanHandling;
+    AlphaToColorEnum _alphaToColor; //< the project's, when the render started (ParallelRenderArgs::alphaToColor)
 
     // eTreeSetupWhenUsed: the render args the root got in the constructor, before the tree was known (no OpenGL
     // context, nothing upstream needing OpenGL), completed by setUpTree(); null with eTreeSetupNow

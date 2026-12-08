@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -207,6 +207,16 @@ public:
     // the undo group open in Python (beginUndoGroup()), its nesting level, and its command (only in the GUI)
     int undoGroupDepth;
     std::shared_ptr<PythonUndoGroupCommand> undoGroup;
+    // the steps of the groups that callbacks began and ended while the group was set aside, to push after its own
+    PythonUndoGroupCommands undoGroupLater;
+    // the groups set aside by the UndoGroupsSuspender objects alive, innermost last
+    struct SuspendedUndoGroup
+    {
+        int depth;
+        std::shared_ptr<PythonUndoGroupCommand> group;
+        PythonUndoGroupCommands later;
+    };
+    std::vector<SuspendedUndoGroup> suspendedUndoGroups;
 
     AppInstancePrivate(int appID,
                        AppInstance* app)
@@ -233,6 +243,8 @@ public:
         , projectBeingLoaded()
         , undoGroupDepth(0)
         , undoGroup()
+        , undoGroupLater()
+        , suspendedUndoGroups()
     {
     }
 
@@ -2987,9 +2999,26 @@ AppInstance::endUndoGroup()
     }
     std::shared_ptr<PythonUndoGroupCommand> command = _imp->undoGroup;
     _imp->undoGroup.reset();
+    PythonUndoGroupCommands steps;
+    steps.swap(_imp->undoGroupLater);
     if ( command && !command->isEmpty() ) {
-        command->finish();
-        pushUndoGroupCommand(command);
+        command->finish(steps);
+        steps.push_front(command);
+    }
+    // In a callback of a queued edit, while a group is set aside (UndoGroupsSuspender): the steps go after the step of
+    // that group, when it ends, so that undo reverts the callback's edits first and the snapshots compose (#2568)
+    for (auto it = _imp->suspendedUndoGroups.rbegin(); it != _imp->suspendedUndoGroups.rend(); ++it) {
+        if (it->depth > 0) {
+            it->later.splice(it->later.end(), steps);
+
+            return true;
+        }
+    }
+    for (const std::shared_ptr<PythonUndoGroupCommand>& step : steps) {
+        // (a later step that this one took all the records of, e.g. a callback set a parameter that the script set)
+        if ( !step->isEmpty() ) {
+            pushUndoGroupCommand(step);
+        }
     }
 
     return true;
@@ -2999,10 +3028,24 @@ void
 AppInstance::closeUndoGroups(const std::string& reason,
                              bool keepEdits)
 {
-    if ( !isMainThread() || (_imp->undoGroupDepth <= 0) ) {
+    if ( !isMainThread() ) {
         return;
     }
-    std::cerr << "Warning: " << reason << ": " << _imp->undoGroupDepth
+    int depth = _imp->undoGroupDepth;
+    if (!keepEdits) {
+        // the project is closed under a queued edit: the groups that it suspended are dropped too
+        for (AppInstancePrivate::SuspendedUndoGroup& suspended : _imp->suspendedUndoGroups) {
+            depth += suspended.depth;
+            suspended.depth = 0;
+            suspended.group.reset();
+            suspended.later.clear();
+        }
+        _imp->undoGroupLater.clear();
+    }
+    if (depth <= 0) {
+        return;
+    }
+    std::cerr << "Warning: " << reason << ": " << depth
               << " undo group(s) of the Python API were not ended (App.endUndoGroup())" << std::endl;
     if (keepEdits) {
         _imp->undoGroupDepth = 1;
@@ -3014,17 +3057,83 @@ AppInstance::closeUndoGroups(const std::string& reason,
     }
 }
 
+void
+AppInstance::suspendUndoGroup()
+{
+    AppInstancePrivate::SuspendedUndoGroup suspended;
+
+    suspended.depth = _imp->undoGroupDepth;
+    suspended.group = _imp->undoGroup;
+    suspended.later.swap(_imp->undoGroupLater);
+    _imp->suspendedUndoGroups.push_back(suspended);
+    _imp->undoGroupDepth = 0;
+    _imp->undoGroup.reset();
+}
+
+void
+AppInstance::resumeUndoGroup()
+{
+    assert( !_imp->suspendedUndoGroups.empty() );
+    if ( _imp->suspendedUndoGroups.empty() ) {
+        return;
+    }
+    // a group that a callback of the queued edit began and did not end is its own undo step
+    closeUndoGroups("end of a queued edit of the Python API", true);
+    AppInstancePrivate::SuspendedUndoGroup& suspended = _imp->suspendedUndoGroups.back();
+    _imp->undoGroupDepth = suspended.depth;
+    _imp->undoGroup = suspended.group;
+    _imp->undoGroupLater.swap(suspended.later);
+    _imp->suspendedUndoGroups.pop_back();
+}
+
+AppInstance::UndoGroupsSuspender::UndoGroupsSuspender()
+{
+    assert( isMainThread() );
+    for (const AppInstancePtr& app : appPTR->getAppInstances()) {
+        app->suspendUndoGroup();
+        _apps.push_back(app);
+    }
+}
+
+AppInstance::UndoGroupsSuspender::~UndoGroupsSuspender()
+{
+    assert( isMainThread() );
+    // (an app freed meanwhile has nothing to put back)
+    for (auto it = _apps.rbegin(); it != _apps.rend(); ++it) {
+        if ( AppInstancePtr app = it->lock() ) {
+            app->resumeUndoGroup();
+        }
+    }
+}
+
+// The undo group that records the Python edits now, if any
+static PythonUndoGroupCommand*
+recordingUndoGroup(const std::shared_ptr<PythonUndoGroupCommand>& undoGroup)
+{
+    return ( undoGroup && isMainThread() ) ? undoGroup.get() : nullptr;
+}
+
 int
 AppInstance::getUndoGroupDepth() const
 {
-    return _imp->undoGroupDepth;
+    // (the undo group state is main-thread only: a render callback that sets a parameter reads 0)
+    if ( !isMainThread() ) {
+        return 0;
+    }
+    // the suspended groups too: App.undo() and App.redo() wait until the script's group ends
+    int depth = _imp->undoGroupDepth;
+    for (const AppInstancePrivate::SuspendedUndoGroup& suspended : _imp->suspendedUndoGroups) {
+        depth += suspended.depth;
+    }
+
+    return depth;
 }
 
 void
 AppInstance::recordKnobForUndoGroup(const KnobIPtr& knob)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordKnob(knob);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordKnob(knob, _imp->undoGroupLater);
     }
 }
 
@@ -3041,16 +3150,16 @@ AppInstance::recordKnobSetByProjectScript(const KnobIPtr& knob,
 void
 AppInstance::recordInputsForUndoGroup(const NodePtr& node)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordInputs(node);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordInputs(node, _imp->undoGroupLater);
     }
 }
 
 void
 AppInstance::recordNodeCreatedForUndoGroup(const NodePtr& node)
 {
-    if ( _imp->undoGroup && isMainThread() ) {
-        _imp->undoGroup->recordNodeCreated(node);
+    if ( PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup) ) {
+        group->recordNodeCreated(node);
     }
 }
 
@@ -3058,10 +3167,11 @@ bool
 AppInstance::deleteNodeInUndoGroup(const NodePtr& node,
                                    bool autoReconnect)
 {
-    if ( !_imp->undoGroup || !isMainThread() ) {
+    PythonUndoGroupCommand* group = recordingUndoGroup(_imp->undoGroup);
+    if (!group) {
         return false;
     }
-    _imp->undoGroup->deleteNode(node, autoReconnect);
+    group->deleteNode(node, autoReconnect, _imp->undoGroupLater);
 
     return true;
 }

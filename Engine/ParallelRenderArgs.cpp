@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -37,12 +37,14 @@
 #include <QtCore/QDebug>
 
 #include "Engine/AbortableRenderInfo.h"
+#include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Settings.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/Project.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/RotoContext.h"
@@ -429,6 +431,8 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
             effect->tryConcatenateTransforms( time, /*draftRender=*/false, view, nodeRequest->mappedScale, fvRequest->globalData.transforms.get() );
         }
 
+        fvRequest->globalData.ownTransformRepeatedEdgesInput = effect->getOwnTransformRepeatedEdgesInput(time, nodeRequest->mappedScale, view);
+
         ///Get the frame/views needed for this frame/view
         fvRequest->globalData.frameViewsNeeded = effect->getFramesNeeded_public(nodeRequest->nodeHash, time, view, mappedLevel);
     } // if (foundFrameView != nodeRequest->frames.end()) {
@@ -509,12 +513,18 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
     FrameViewPerRequestData fvPerRequestData;
     effect->getRegionsOfInterest_public(time, nodeRequest->mappedScale, fvRequest->globalData.rod, canonicalRenderWindow, view, &fvPerRequestData.inputsRoi);
 
+    // The effect's own transform repeats the edges of an input that isn't folded (a folded one is clamped by
+    // transformInputRois() below): the host clamps its RoI to the input's edge where it misses it (#2564)
+    effect->clampOwnTransformInputRoI(fvRequest->globalData.ownTransformRepeatedEdgesInput,
+                                      useTransforms ? fvRequest->globalData.transforms : InputMatrixMapPtr(),
+                                      time, nodeRequest->mappedScale, view, &fvPerRequestData.inputsRoi);
+
 
     ///Transform Rois and get the reroutes map
     if (useTransforms) {
         if (fvRequest->globalData.transforms) {
             fvRequest->globalData.reroutesMap.reset( new std::map<int, EffectInstancePtr>() );
-            transformInputRois( effect.get(), fvRequest->globalData.transforms, par, nodeRequest->mappedScale, &fvPerRequestData.inputsRoi, fvRequest->globalData.reroutesMap.get() );
+            transformInputRois( effect.get(), fvRequest->globalData.transforms, par, nodeRequest->mappedScale, time, view, &fvPerRequestData.inputsRoi, fvRequest->globalData.reroutesMap.get() );
         }
     }
 
@@ -821,6 +831,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
     , _frameOrderRender(frameOrderRender)
     , _isFrameRender(isFrameRender)
     , _doNanHandling( appPTR->getCurrentSettings()->isNaNHandlingEnabled() )
+    , _alphaToColor( treeRoot->getApp()->getProject()->getAlphaToColor() )
     , _rootArgs()
     , _ownerThread( std::this_thread::get_id() )
     , _outerPendingTree(nullptr)
@@ -891,6 +902,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         if (_frameOrderRender) {
             liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
+        liveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
         liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(node, openGLNeededUpstream);
     }
     for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
@@ -905,6 +917,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         if (_frameOrderRender) {
             (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
+        (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
         // its inputs are internal nodes and the inputs of the RotoPaint node (#2130)
         (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
     }
@@ -923,6 +936,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
             PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
             childLiveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, 1, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, false, NodesList(), childSafety, childGlSupport, _doNanHandling, _draftMode, _stats);
+            childLiveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
             // its inputs are those of node (#2130)
             childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
         }
@@ -1183,6 +1197,7 @@ ParallelRenderArgs::ParallelRenderArgs()
     , textureIndex(0)
     , currentThreadSafety(eRenderSafetyInstanceSafe)
     , currentOpenglSupport(ePluginOpenGLRenderSupportNone)
+    , alphaToColor(eAlphaToColorBlack)
     , isRenderResponseToUserInteraction(false)
     , isSequentialRender(false)
     , isAnalysis(false)

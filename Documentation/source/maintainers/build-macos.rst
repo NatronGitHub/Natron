@@ -38,7 +38,7 @@ Prerequisites
 
 - **MacPorts**, up to date (``sudo port selfupdate``).
 - The **Natron custom-ports overlay** registered in MacPorts (see below).
-- The Xcode or Command Line Tools **clang** with MacPorts' ``libomp``, and a MacPorts
+- The Xcode or Command Line Tools **clang** with MacPorts' ``libomp`` (for the plug-ins), and a MacPorts
   clang matching the OS default for ``NATRON_MACOS_CLANG=macports`` (see *Compiler selection*).
 - **No Homebrew tool on the** ``PATH``: ``which pkg-config qmake cmake python3``
   must not print anything under ``/opt/homebrew`` (or ``/usr/local`` on an
@@ -52,7 +52,7 @@ Prerequisites
     ``python3 -m pip install dmgbuild``); writes the DMG ``.DS_Store`` layout
     without Finder/TCC.
   - ``oiiotool`` — from the ``openimageio`` port (DMG background processing).
-  - ``identify`` — from the ``ImageMagick`` port (DMG background dimensions).
+  - ``sips`` — part of macOS (DMG background dimensions).
 
 .. note::
 
@@ -70,12 +70,13 @@ The release scripts build Natron and the plug-ins with the system (Xcode or
 Command Line Tools) clang, ``/usr/bin/clang++``, which must support the C++17
 that Natron and the plug-ins use at the macOS 14.0 deployment target (Apple
 clang 15 or later, see `C++17 in Apple clang`_), with OpenMP from MacPorts'
-``libomp``. ``tools/jenkins/compiler-common.sh`` checks that it
+``libomp`` for the plug-ins (Natron itself uses no OpenMP).
+``tools/jenkins/compiler-common.sh`` checks that it
 compiles the C++ standard of the build (C++17 with Qt5, C++20 with Qt6) and
 links and runs an OpenMP program with ``libomp`` (``tools/jenkins/omp-probe.cpp``);
 otherwise it warns and falls back to a MacPorts clang if one is installed, else
-to Apple clang without OpenMP for Natron (the plug-ins still get OpenMP if
-``libomp`` is installed, and their build stops if it is not).
+to Apple clang (the plug-ins still get OpenMP if ``libomp`` is installed, and
+their build stops if it is not).
 
 A MacPorts clang (``clang-mp-*``) is used with ``NATRON_MACOS_CLANG=macports``,
 for Natron and all the plug-ins, and when Apple clang fails the probe above. Both are fallbacks: the release
@@ -111,9 +112,8 @@ and ``build-plugins.sh`` drop the ``-std=`` flag from ``$CXX``. Natron's ``CMake
 ``-std=gnu++17``/``gnu++20``), and the plug-ins get ``-DOFX_CXX_STANDARD=17``
 or ``20`` (without GNU extensions).
 
-With Apple clang, the CMake builds get OpenMP from MacPorts' ``libomp``:
-Natron's ``CMakeLists.txt`` finds it, and ``build-plugins.sh`` passes
-``OFX_LIBOMP_ROOT`` to the plug-ins. With a MacPorts clang, Apple clang still
+With Apple clang, the plug-ins' CMake builds get OpenMP from MacPorts'
+``libomp``: ``build-plugins.sh`` passes ``OFX_LIBOMP_ROOT`` to them. With a MacPorts clang, Apple clang still
 compiles the Objective-C++ files on macOS 12 to 14 (``compiler-common.sh``).
 
 openfx-arena compiles its poppler-based reader as C++20 with GNU extensions in

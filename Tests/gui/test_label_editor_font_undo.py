@@ -19,7 +19,7 @@ bd.refreshUserParamsGUI()
 wait_idle()
 open_settings_panel(bd)
 
-widgets = QtWidgets.QApplication.allWidgets()
+widgets = all_widgets()
 editors = [w for w in widgets if w.objectName() == note.getScriptName()
            and any(isinstance(c, QtWidgets.QFontComboBox) and w.isAncestorOf(c) for c in widgets)]
 check(len(editors) == 1, "%d label editors" % len(editors))

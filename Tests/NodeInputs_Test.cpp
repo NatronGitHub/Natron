@@ -1,7 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
- * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,6 +24,7 @@
 
 #include "Global/Macros.h"
 
+#include <algorithm>
 #include <list>
 #include <vector>
 
@@ -160,6 +160,38 @@ TEST(NodeInputs, CycleThroughARenderInputNotYetCopiedIsRefused)
     EXPECT_FALSE( b->getInput(0) );
     // B is no longer an output of X in either graph: B -> A is a valid connection
     EXPECT_TRUE( a->checkIfConnectingInputIsOk( b.get() ) );
+}
+
+// A deleted node (kept for undo) whose inputs change while it renders, as when a Python undo group is undone or
+// redone while the deletion's abort has not stopped the render yet, goes to its GUI inputs; when the render ends,
+// the copy to its render inputs does not add it to its new input's render outputs either: activate() does, once
+// (#2552).
+TEST(NodeInputs, DeletedNodeRenderInputChangeAddsNoOutput)
+{
+    NatronTest::NodeScope nodes;
+    NodePtr a = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr b = nodes.create(PLUGINID_NATRON_DOT);
+    NodePtr x = nodes.create(PLUGINID_NATRON_DOT);
+    ASSERT_TRUE( a && b && x );
+    ASSERT_TRUE( x->connectInput(a, 0) );
+    const auto count = [&x](const NodesWList& outputs) {
+        return std::count_if( outputs.begin(), outputs.end(), [&x](const NodeWPtr& o) { return o.lock() == x; } );
+    };
+    x->deactivate(std::list<NodePtr>(), true, false, true, true); // deleted, as the node graph and undo groups do
+    {
+        const Node::DeletedNodeChangesAllowed_RAII restoring;
+        const RenderingFlagSetter render(x);
+        ASSERT_TRUE( x->replaceInput(b, 0) );
+    }
+    x->dequeueActions(); // the end of the render: the GUI inputs go to the render inputs
+    EXPECT_EQ( 0, count( b->getOutputs() ) ) << "the deleted X is not a render output of B";
+    EXPECT_EQ( 0, count( b->getGuiOutputs() ) );
+    x->activate();
+    EXPECT_EQ( b, x->getInput(0) );
+    EXPECT_EQ( 1, count( b->getOutputs() ) ) << "X is a render output of B once";
+    EXPECT_EQ( 1, count( b->getGuiOutputs() ) );
+    EXPECT_EQ( 0, count( a->getOutputs() ) );
+    EXPECT_EQ( 0, count( a->getGuiOutputs() ) );
 }
 
 namespace {

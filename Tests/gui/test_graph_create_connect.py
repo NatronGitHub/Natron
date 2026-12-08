@@ -8,7 +8,7 @@ QtCore, QtGui, QtWidgets = qt_modules()
 
 
 def visible_widget(name):
-    for w in QtWidgets.QApplication.allWidgets():
+    for w in all_widgets():
         if w.objectName() == name and w.isVisible():
             return w
     return None

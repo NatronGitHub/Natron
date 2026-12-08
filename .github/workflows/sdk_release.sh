@@ -9,8 +9,9 @@
 #
 #   sdk_release.sh upload [-t TITLE] [-N NOTES] [-b BUILD_NAME -a NAME [-s OLD=NEW]...] TAG FILE...
 #       Upload each FILE and its FILE.sha256 (sha256sum format) to the release TAG, replacing the
-#       assets of the same name. A missing TAG is created as a pre-release (at GITHUB_SHA), with
-#       TITLE and NOTES. A FILE larger than GitHub's 2 GiB asset limit is uploaded in parts,
+#       assets of the same name. A missing TAG is created as a pre-release, with TITLE and NOTES,
+#       its tag at the head of the default branch; if that fails, the script stops with the command
+#       that creates it by hand. A FILE larger than GitHub's 2 GiB asset limit is uploaded in parts,
 #       FILE.partaa, FILE.partab, ... (split), which download joins. With -b and -a, every FILE
 #       is BUILD_NAME<suffix> and is uploaded as NAME<suffix>, where -s replaces the suffix OLD
 #       with NEW (e.g. -s -unit_tests_failures.zip=-tests-failures.zip).
@@ -140,10 +141,18 @@ upload)
     tag=$1; shift
     out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk_release.XXXXXX")
     trap 'rm -rf "$out"' EXIT
-    if ! gh release view "$tag" > /dev/null 2>&1; then
-        gh release create "$tag" --prerelease ${GITHUB_SHA:+--target "$GITHUB_SHA"} --title "${title:-$tag}" \
-            --notes "${notes:-Kept $RETENTION_DAYS days; the $KEEP_NEWEST newest of each platform and architecture are always kept.}" ||
-            gh release view "$tag" > /dev/null
+    # Without --target: the tag goes to the head of the default branch. A tag at GITHUB_SHA is
+    # refused (HTTP 403 "Resource not accessible by integration") once the default branch has
+    # changed a workflow file since that commit, as GITHUB_TOKEN never has the workflows
+    # permission (#2370). These releases only hold assets: where their tag points doesn't matter.
+    title=${title:-$tag}
+    notes=${notes:-Kept $RETENTION_DAYS days; the $KEEP_NEWEST newest of each platform and architecture are always kept.}
+    if ! gh release view "$tag" > /dev/null 2>&1 &&
+        ! gh release create "$tag" --prerelease --title "$title" --notes "$notes" &&
+        ! gh release view "$tag" > /dev/null 2>&1; then # (unless another job created it meanwhile)
+        echo "Error: cannot create the release $tag${GH_REPO:+ of $GH_REPO}: create it by hand, then run this again:" >&2
+        printf '  gh release create %q --prerelease --title %q --notes %q -R %q\n' "$tag" "$title" "$notes" "${GH_REPO:-OWNER/REPO}" >&2
+        exit 1
     fi
     for f in "$@"; do
         asset=$(basename "$f")

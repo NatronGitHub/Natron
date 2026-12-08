@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2023 The Natron developers
+ * (C) 2018-2027 The Natron developers
  * (C) 2013-2018 INRIA and Alexandre Gauthier-Foichat
  *
  * Natron is free software: you can redistribute it and/or modify
@@ -429,6 +429,9 @@ runQueuedEdits()
         }
         bool done = true;
         try {
+            // not in an undo group (App.beginUndoGroup()) open meanwhile: the edit is not the script's (#2527); a
+            // callback that it runs can make its own undo step (#2550)
+            const AppInstance::UndoGroupsSuspender noUndoGroup;
             done = next.edit(true);
         } catch (const std::exception& e) {
             // nobody gets it: print it, and go on with the next edits

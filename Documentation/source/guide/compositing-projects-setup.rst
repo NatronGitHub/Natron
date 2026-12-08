@@ -98,6 +98,25 @@ with OpenGL:
 If **OpenGL Rendering** is disabled in **Preferences > GPU Rendering**, GPU
 rendering is never used, whatever this setting.
 
+.. _project-natron25-alpha-to-color:
+
+Natron 2.5 Alpha to Color
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a node gets an alpha-only image (a matte) where it needs color, for
+example as the A input of a Merge, the background of a Roto, or the input of
+a Write node that writes RGB, the image gets black red, green and blue
+channels, with the matte in the alpha channel. Natron 2.5 and earlier copied
+the matte into red, green and blue instead, which made it grey, and white
+where it is opaque.
+
+**Natron 2.5 Alpha to Color** gives the conversion of Natron 2.5. It is
+checked when a project saved by Natron 2.5 or earlier opens, so that it keeps
+its look, and it is saved with it. It is unchecked in new projects. It
+applies to every node of the project, including the nodes pasted into it from
+another project. With it checked, a Roto that draws only the alpha, without a
+color input, outputs RGBA, as in Natron 2.5, instead of an alpha-only image.
+
 LUT
 ~~~
 

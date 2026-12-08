@@ -1,6 +1,6 @@
 /* ***** BEGIN LICENSE BLOCK *****
  * This file is part of Natron <https://natrongithub.github.io/>,
- * (C) 2018-2026 The Natron developers
+ * (C) 2018-2027 The Natron developers
  *
  * Natron is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -1051,7 +1051,8 @@ TEST(ProjectFileFormat, Natron25Project)
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("roundtrip.ntp"), eProjectFileFormatText) );
     EXPECT_TRUE( text == readFile( dir + QString::fromUtf8("roundtrip.ntp") ) ) << "text -> binary -> text changed the 2.5 project";
 
-    // NATRON_TEST_WRITE_DATA=1 regenerates Tests/data/ProjectFileFormat-2.6.binary.ntp from the 2.5 project
+    // NATRON_TEST_WRITE_DATA=1 regenerates Tests/data/ProjectFileFormat-2.6.binary.ntp from the 2.5 project (a
+    // regenerated twin saves natron25AlphaToColor on: then drop the binary-side checks of CommittedBinaryProject)
     if ( std::getenv("NATRON_TEST_WRITE_DATA") ) {
         const QString path = dataDir() + QString::fromUtf8("ProjectFileFormat-2.6.binary.ntp");
         QFile::remove(path);
@@ -1115,16 +1116,33 @@ TEST(ProjectFileFormat, CommittedBinaryProject)
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ProjectFileFormat-2.6.binary.ntp") ) );
     EXPECT_EQ( eProjectFileFormatBinary, project->getFileFormat() );
     EXPECT_TRUE( bool( project->getNodeByName("Group1") ) );
+    // The binary twin has a 2.6 header and was written before the "Natron 2.5 Alpha to Color" project setting
+    // existed: it loads with the setting off, where the 2.5 project turns it on and saves it (#2499). The twin is not
+    // regenerated, as it stays a file of an older 2.6 (older class versions, which the PyPlug test below loads too),
+    // and the setting is not set after the load, as that gives every node a new hash (KnobsAge): the comparison leaves
+    // the setting out.
+    EXPECT_EQ( eAlphaToColorBlack, project->getAlphaToColor() );
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("from-binary.ntp"), eProjectFileFormatText) );
+    const QRegularExpression alphaToColorKnob( QString::fromUtf8("\\r?\\n\\t<item>\\r?\\n\\t\\t<Name>natron25AlphaToColor</Name>.*?\\r?\\n\\t</item>"),
+                                               QRegularExpression::DotMatchesEverythingOption );
+    const QString fromText = QString::fromUtf8( readFile( dir + QString::fromUtf8("from-text.ntp") ) );
+    const QString fromBinary = QString::fromUtf8( readFile( dir + QString::fromUtf8("from-binary.ntp") ) );
+    const QRegularExpressionMatch alphaToColorSaved = alphaToColorKnob.match(fromText);
+    ASSERT_TRUE( alphaToColorSaved.hasMatch() ) << "the 2.5 project doesn't save natron25AlphaToColor";
+    EXPECT_TRUE( alphaToColorSaved.captured().contains( QString::fromUtf8("<Value>1</Value>") ) );
+    EXPECT_FALSE( fromBinary.contains( QString::fromUtf8("natron25AlphaToColor") ) );
     // The [OCIO] entry of the project paths is the folder of the OCIO config of the session (Project::
     // onOCIOConfigPathChanged()), or, without a config (OCIO unset or not found), the one that each file has: the two
     // files were saved on different computers (#2388)
-    auto withoutOCIOPath = [](const QByteArray& contents) {
-        return QString::fromUtf8(contents).replace( QRegularExpression( QString::fromUtf8("(&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;).*?(&lt;/Value&gt;)") ),
-                                                    QString::fromUtf8("\\1\\2") );
+    auto comparable = [&alphaToColorKnob](QString contents) {
+        contents.replace( QRegularExpression( QString::fromUtf8("(&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;).*?(&lt;/Value&gt;)") ),
+                          QString::fromUtf8("\\1\\2") );
+        contents.replace( alphaToColorKnob, QString() );
+        contents.replace( QRegularExpression( QString::fromUtf8("<ProjectKnobsCount>[0-9]+</ProjectKnobsCount>") ), QString() );
+
+        return contents;
     };
-    EXPECT_TRUE( withoutOCIOPath( readFile( dir + QString::fromUtf8("from-text.ntp") ) ) == withoutOCIOPath( readFile( dir + QString::fromUtf8("from-binary.ntp") ) ) )
-        << "the committed binary project differs from its text twin";
+    EXPECT_TRUE( comparable(fromText) == comparable(fromBinary) ) << "the committed binary project differs from its text twin";
     project->resetProject();
 }
 
