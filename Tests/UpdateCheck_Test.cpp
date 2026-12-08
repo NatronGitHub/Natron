@@ -20,6 +20,9 @@
 // server does (before, only 5 s without any data ended the wait). Here a local server accepts the connection and
 // never answers; a server that answers at once ends the wait at once, with an error (404, as the update URL gives
 // today) or with a version file, which the check reads (an older version: no dialog).
+// Functional test: the update feeds, LATEST_VERSION.txt (stable releases) and LATEST_WEEKLY.txt (weekly builds, read
+// by snapshots), served by a local server (127.0.0.1 only): the newer of the two is offered, none if both are older,
+// and a redirect (as GitHub's releases/latest/download/) is followed. VersionFeed.* compares builds.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -34,8 +37,12 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+
+#include <QtCore/QByteArray>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtNetwork/QHostAddress>
 #include <QtNetwork/QTcpServer>
 #include <QtNetwork/QTcpSocket>
@@ -50,6 +57,94 @@ QString
 localUrl(quint16 port)
 {
     return QString::fromUtf8("http://127.0.0.1:%1/LATEST_VERSION.txt").arg(port);
+}
+
+// a local HTTP server: GET <path> answers the body of files[path], a "302 Found" to redirects[path], else
+// "404 Not Found"
+class FeedServer
+{
+public:
+    std::map<std::string, QByteArray> files;
+    std::map<std::string, std::string> redirects;
+    int requests = 0;
+
+    FeedServer()
+    {
+        // never reachable from another machine
+        listening = server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, [this]() {
+            while ( server.hasPendingConnections() ) {
+                QTcpSocket* socket = server.nextPendingConnection();
+                QObject::connect(socket, &QTcpSocket::readyRead, [this, socket]() {
+                    if ( !socket->canReadLine() ) {
+                        return; // the request line is not all there yet
+                    }
+                    // "GET /path HTTP/1.1"
+                    const QList<QByteArray> request = socket->readLine().trimmed().split(' ');
+                    socket->readAll();
+                    ++requests;
+                    const std::string path = request.size() >= 2 ? request[1].toStdString() : std::string();
+                    QByteArray answer;
+                    if ( files.count(path) ) {
+                        answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                                 QByteArray::number( files[path].size() ) + "\r\nConnection: close\r\n\r\n" +
+                                 files[path];
+                    } else if ( redirects.count(path) ) {
+                        answer = "HTTP/1.1 302 Found\r\nLocation: " + QByteArray::fromStdString(redirects[path]) +
+                                 "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else {
+                        answer = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    }
+                    socket->write(answer);
+                    socket->disconnectFromHost();
+                });
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+
+    bool isListening() const { return listening; }
+
+    QString url(const std::string& path) const
+    {
+        return QString::fromUtf8("http://127.0.0.1:%1%2").arg( server.serverPort() )
+               .arg( QString::fromStdString(path) );
+    }
+
+private:
+    QTcpServer server;
+    bool listening = false;
+};
+
+// a feed file, as the release and weekly workflows write it (.github/workflows/version_feed.sh)
+QByteArray
+feed(const char* version,
+     const char* status,
+     int date,
+     const char* commit)
+{
+    return QByteArray("# Natron update feed\nFile version: 1\nSoftware version: ") + version +
+           "\nDevelopment status: " + status + "\nBuild number: 0\nBuild date: " + QByteArray::number(date) +
+           "\nGit commit: " + commit + "\n";
+}
+
+// a snapshot build of 2.6.0, made on date
+VersionFeed
+snapshot(int date)
+{
+    return VersionFeed::parse( feed("2.6.0", "Snapshot", date, "1111111111111111111111111111111111111111") );
+}
+
+const char* const stablePath = "/releases/latest/download/LATEST_VERSION.txt";
+const char* const weeklyPath = "/releases/download/natron-weekly/LATEST_WEEKLY.txt";
+
+VersionFeed
+checkFeeds(const FeedServer& server,
+           const VersionFeed& running)
+{
+    const QStringList urls = { server.url(stablePath), server.url(weeklyPath) };
+
+    return appPTR->getTopLevelInstance()->checkForNewVersion(urls, 20000, running);
 }
 } // anonymous namespace
 
@@ -151,4 +246,98 @@ TEST(UpdateCheck, VersionFileIsRead)
     EXPECT_NE(std::string::npos, newer.find("New version") ) << newer;
     EXPECT_NE(std::string::npos, newer.find("99.0.0") ) << newer;
     EXPECT_EQ( std::string(), checkOutputForVersion("0.0.1") );
+}
+
+TEST(VersionFeed, Compare)
+{
+    const VersionFeed release250 = VersionFeed::parse( feed("2.5.0", "Release", 20230101, "a") );
+    const VersionFeed release260 = VersionFeed::parse( feed("2.6.0", "Release", 20261215, "b") );
+    ASSERT_TRUE( release250.isValid() );
+    ASSERT_TRUE( release260.isValid() );
+    EXPECT_EQ(20261215, release260.buildDate);
+    EXPECT_EQ( QString::fromUtf8("b"), release260.commit );
+    EXPECT_TRUE( release260.isNewerThan(release250) );
+    EXPECT_FALSE( release250.isNewerThan(release260) );
+    // the feed of a release is the release itself (build number 0, as the release builds)
+    EXPECT_EQ(0, release260.buildNumber);
+    EXPECT_FALSE( release260.isNewerThan(release260) );
+    // RC 2 after RC 1, the release after its RCs
+    const VersionFeed rc1 = VersionFeed::parse("File version: 1\nSoftware version: 2.6.0\n"
+                                               "Development status: RC\nBuild number: 1\n");
+    const VersionFeed rc2 = VersionFeed::parse("File version: 1\nSoftware version: 2.6.0\n"
+                                               "Development status: RC\nBuild number: 2\n");
+    EXPECT_TRUE( rc2.isNewerThan(rc1) );
+    EXPECT_FALSE( rc1.isNewerThan(rc2) );
+    EXPECT_TRUE( release260.isNewerThan(rc2) );
+    // the release of a snapshot's version, made after it; not one made before it
+    EXPECT_TRUE( release260.isNewerThan( snapshot(20261206) ) );
+    EXPECT_FALSE( release260.isNewerThan( snapshot(20261220) ) );
+    // a snapshot without a date: a release of its version is newer, another snapshot is not
+    EXPECT_TRUE( release260.isNewerThan( snapshot(0) ) );
+    EXPECT_FALSE( snapshot(20261206).isNewerThan( snapshot(0) ) );
+    // the weekly build of the running snapshot (same commit) is not an update
+    VersionFeed sameCommit = snapshot(20261213);
+    EXPECT_FALSE( sameCommit.isNewerThan( snapshot(20261206) ) );
+    sameCommit.commit = QString::fromUtf8("2222222222222222222222222222222222222222");
+    EXPECT_TRUE( sameCommit.isNewerThan( snapshot(20261206) ) );
+    // not understood
+    EXPECT_FALSE( VersionFeed::parse("File version: 1\nSoftware version: 2.6\n").isValid() );
+    EXPECT_FALSE( VersionFeed::parse("File version: 0\nSoftware version: 2.6.0\n").isValid() );
+    EXPECT_FALSE( VersionFeed::parse("").isValid() );
+    EXPECT_FALSE( VersionFeed::parse("File version: 1\nSoftware version: 2.x.0\n"
+                                     "Development status: Release\n").isValid() );
+    EXPECT_FALSE( VersionFeed::parse("File version: 1\nSoftware version: 2.6.0\nDevelopment status: <b>\n").isValid() );
+}
+
+// the stable release is newer than the running snapshot and than the latest weekly build
+TEST(UpdateCheck, StableNewer)
+{
+    FeedServer server;
+    ASSERT_TRUE( server.isListening() );
+    server.files[stablePath] = feed("2.6.1", "Release", 20270110, "3333333333333333333333333333333333333333");
+    server.files[weeklyPath] = feed("2.6.0", "Snapshot", 20261213, "2222222222222222222222222222222222222222");
+    const VersionFeed update = checkFeeds( server, snapshot(20261206) );
+    ASSERT_TRUE( update.isValid() );
+    EXPECT_EQ( QString::fromUtf8("2.6.1"), update.softwareVersion );
+    EXPECT_EQ( QString::fromUtf8("Release"), update.devStatus );
+    EXPECT_EQ(2, server.requests);
+}
+
+// the weekly build is newer than the running snapshot, the stable release is older
+TEST(UpdateCheck, WeeklyNewer)
+{
+    FeedServer server;
+    ASSERT_TRUE( server.isListening() );
+    server.files[stablePath] = feed("2.5.0", "Release", 20230101, "4444444444444444444444444444444444444444");
+    server.files[weeklyPath] = feed("2.6.0", "Snapshot", 20261213, "2222222222222222222222222222222222222222");
+    const VersionFeed update = checkFeeds( server, snapshot(20261206) );
+    ASSERT_TRUE( update.isValid() );
+    EXPECT_EQ( QString::fromUtf8("Snapshot"), update.devStatus );
+    EXPECT_EQ(20261213, update.buildDate);
+}
+
+// both are older than the running snapshot (or missing): nothing is offered
+TEST(UpdateCheck, BothOlder)
+{
+    FeedServer server;
+    ASSERT_TRUE( server.isListening() );
+    server.files[stablePath] = feed("2.5.0", "Release", 20230101, "4444444444444444444444444444444444444444");
+    server.files[weeklyPath] = feed("2.6.0", "Snapshot", 20261213, "2222222222222222222222222222222222222222");
+    EXPECT_FALSE( checkFeeds( server, snapshot(20261220) ).isValid() );
+    server.files.clear(); // 404, as LATEST_VERSION.txt before its first release
+    EXPECT_FALSE( checkFeeds( server, snapshot(20261220) ).isValid() );
+}
+
+// releases/latest/download/ redirects to the asset of the latest release: the check follows it
+TEST(UpdateCheck, Redirect)
+{
+    FeedServer server;
+    ASSERT_TRUE( server.isListening() );
+    server.redirects[stablePath] = server.url("/releases/download/v2.6.1/LATEST_VERSION.txt").toStdString();
+    server.files["/releases/download/v2.6.1/LATEST_VERSION.txt"] =
+        feed("2.6.1", "Release", 20270110, "3333333333333333333333333333333333333333");
+    const VersionFeed update = checkFeeds( server, snapshot(20261206) );
+    ASSERT_TRUE( update.isValid() );
+    EXPECT_EQ( QString::fromUtf8("2.6.1"), update.softwareVersion );
+    EXPECT_EQ(3, server.requests); // the redirect, the file, the weekly (404)
 }

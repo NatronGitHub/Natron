@@ -215,8 +215,16 @@ case "$NATRON_BUILD_CONFIG" in
         fi
         CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG="$NATRON_BUILD_CONFIG" -DNATRON_BUILD_NUMBER="$NATRON_BUILD_NUMBER")
         ;;
-    SNAPSHOT|STABLE)
-        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG="$NATRON_BUILD_CONFIG")
+    SNAPSHOT)
+        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG=SNAPSHOT)
+        # its date (CURRENT_DATE is YYYYMMDDHHMM, common.sh), that the update check compares with the latest
+        # weekly build's (LATEST_WEEKLY.txt: the date of the weekly run, never later than this one)
+        if [[ ${CURRENT_DATE:-} =~ ^[0-9]{8} ]]; then
+            CMAKE_FLAGS+=(-DNATRON_BUILD_DATE="${CURRENT_DATE:0:8}")
+        fi
+        ;;
+    STABLE)
+        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG=STABLE)
         ;;
     CUSTOM)
         if [ -z "${NATRON_CUSTOM_BUILD_USER_NAME:-}" ]; then

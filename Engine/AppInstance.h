@@ -40,6 +40,9 @@
 #include <QtGlobal>      // for Q_UNUSED
 #include <QObject>  // for Q_OBJECT, Q_SIGNALS, Q_SLOTS
 #include <QMutex>
+#include <QByteArray>
+#include <QString>
+#include <QStringList>
 
 #include "Global/GlobalDefines.h"
 #include "Engine/RectD.h"
@@ -49,6 +52,34 @@
 NATRON_NAMESPACE_ENTER
 
 struct AppInstancePrivate;
+
+/**
+ * @brief A Natron build as an update feed describes it (LATEST_VERSION.txt, LATEST_WEEKLY.txt), or the running build.
+ * The file has "Tag: value" lines; '#' starts a comment and unknown tags are skipped, so that older Natrons read the
+ * files with the Build date and Git commit lines too.
+ **/
+struct VersionFeed
+{
+    QString softwareVersion; // "2.6.0"
+    int versionEncoded = 0; // NATRON_VERSION_ENCODE() of softwareVersion; 0 if not understood
+    QString devStatus; // NATRON_DEVELOPMENT_STATUS: "Release", "RC", "Snapshot"...
+    int buildNumber = 0; // the N of RC N, Beta N, Alpha N
+    int buildDate = 0; // YYYYMMDD (UTC) of a snapshot or a release; 0 if unknown
+    QString commit; // the Natron commit; empty if unknown
+
+    bool isValid() const { return versionEncoded > 0; }
+
+    // invalid if the file is not understood (another file version, a version that is not MAJOR.MINOR.REVISION, an
+    // unknown status)
+    static VersionFeed parse(const QByteArray& data);
+
+    static VersionFeed runningBuild();
+
+    // whether this build is an update of other: a later version, a later release status of the same version (Alpha,
+    // Beta, RC, Release; a higher build number for the same status: 0 for a release), or a later snapshot; a release is newer than a
+    // snapshot of its version made before it (or without a date)
+    bool isNewerThan(const VersionFeed& other) const;
+};
 
 
 class FlagSetter
@@ -387,10 +418,16 @@ public:
     void checkForNewVersion() const;
 
     /**
-     * @brief Checks for a new version of Natron with the file at url: false if it got no answer (the file, or an
-     * error) within timeoutMs, after which it stops waiting
+     * @brief Checks for a new version of Natron with the update feed at url, and offers it if it is newer than the
+     * running build: false if it got no answer (the file, or an error) within timeoutMs, after which it stops waiting
      **/
     bool checkForNewVersion(const QString& url, int timeoutMs) const;
+
+    /**
+     * @brief Reads the update feeds at urls, waiting timeoutMs at most in all: the newest of them that is newer than
+     * running, invalid if none is (or none answered). Shows no dialog.
+     **/
+    VersionFeed checkForNewVersion(const QStringList& urls, int timeoutMs, const VersionFeed& running) const;
 
     virtual void onMaxPanelsOpenedChanged(int /*maxPanels*/)
     {
@@ -636,8 +673,6 @@ public Q_SLOTS:
 
     void clearAllLastRenderedImages();
 
-    void newVersionCheckDownloaded();
-
     void onBackgroundRenderProcessFinished();
 
     void onQueuedRenderFinished(int retCode);
@@ -656,6 +691,12 @@ protected:
     }
 
 private:
+
+    // the update check: reads the feed at url into *feed (invalid if not understood), waiting timeoutMs at most;
+    // false without an answer
+    bool downloadVersionFeed(const QString& url, int timeoutMs, VersionFeed* feed) const;
+    // the "New version" dialog about update, if it is valid
+    void showNewVersionDialog(const VersionFeed& update) const;
 
     // UndoGroupsSuspender: sets aside the open undo group (no group is open then), and puts it back
     void suspendUndoGroup();

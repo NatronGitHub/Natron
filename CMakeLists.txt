@@ -172,6 +172,8 @@ set(NATRON_BUILD_CONFIG "" CACHE STRING
 set_property(CACHE NATRON_BUILD_CONFIG PROPERTY STRINGS "" SNAPSHOT ALPHA BETA RC STABLE CUSTOM)
 set(NATRON_BUILD_NUMBER "0" CACHE STRING
     "build number of an ALPHA, BETA or RC release (e.g. 2 for RC2)")
+set(NATRON_BUILD_DATE "" CACHE STRING
+    "UTC date of a SNAPSHOT build, YYYYMMDD, that the update check compares with the weekly builds' (empty: unknown)")
 set(NATRON_CUSTOM_BUILD_USER_NAME "" CACHE STRING
     "for a CUSTOM build, the name shown instead of the version (\"Natron for <name>\")")
 
@@ -537,6 +539,10 @@ if(NOT _natron_build_config STREQUAL "")
     message(STATUS "Natron release flavour: ${_natron_build_config}, build number ${NATRON_BUILD_NUMBER}")
 endif()
 add_compile_definitions(NATRON_BUILD_NUMBER=${NATRON_BUILD_NUMBER})
+# only Engine/AppInstance.cpp reads it (Engine/CMakeLists.txt): a new date rebuilds that file only
+if(NOT NATRON_BUILD_DATE STREQUAL "" AND NOT NATRON_BUILD_DATE MATCHES "^[1-9][0-9][0-9][0-9][01][0-9][0-3][0-9]$")
+    message(FATAL_ERROR "NATRON_BUILD_DATE must be empty or a date, YYYYMMDD, not '${NATRON_BUILD_DATE}'")
+endif()
 if(_natron_build_config STREQUAL "CUSTOM")
     # Only for a CUSTOM build: Global/Macros.h stringizes the
     # token, so it must be the bare name. Quotes, or an empty token, would end up in the
