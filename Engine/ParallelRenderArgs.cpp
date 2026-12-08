@@ -74,6 +74,11 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
     ///For all frames/views needed, call recursively on inputs with the appropriate RoI
 
     EffectInstancePtr effect = node->getEffectInstance();
+    if (!effect) {
+        // destroyed since the caller read it (Node::destroyNode() on the main thread, during the render): its render
+        // is aborted
+        return eRenderRoIRetCodeAborted;
+    }
     bool isRoto = node->isRotoPaintingNode();
 
     //Same as FramesNeededMap but we also get a pointer to EffectInstance* as key
@@ -113,7 +118,7 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
         }
 
         if (!inputEffect) {
-            inputEffect = node->getEffectInstance()->getInput(inputNb);
+            inputEffect = effect->getInput(inputNb);
         }
 
         //Never pre-render the mask if we are rendering a node of the rotopaint tree
@@ -128,22 +133,28 @@ EffectInstance::treeRecurseFunctor(bool isRenderFunctor,
 
     if (isRoto && !isRenderFunctor) {
         //Also add internal rotopaint tree RoIs
-        NodePtr btmMerge = effect->getNode()->getRotoContext()->getRotoPaintBottomMergeNode();
-        if (btmMerge) {
+        NodePtr btmMerge = node->getRotoContext()->getRotoPaintBottomMergeNode();
+        // (no effect: destroyed during the render, see Node::destroyNode())
+        EffectInstancePtr btmMergeEffect = btmMerge ? btmMerge->getEffectInstance() : EffectInstancePtr();
+        if (btmMergeEffect) {
             FrameRangesMap frames;
             std::vector<OfxRangeD> vec;
             OfxRangeD r;
             r.min = r.max = time;
             vec.push_back(r);
             frames[view] = vec;
-            framesToRender[btmMerge->getEffectInstance()] = std::make_pair(-1, frames);
+            framesToRender[btmMergeEffect] = std::make_pair(-1, frames);
         }
     }
 
     for (PreRenderFrames::const_iterator it = framesToRender.begin(); it != framesToRender.end(); ++it) {
         const EffectInstancePtr& inputEffect = it->first;
         NodePtr inputNode = inputEffect->getNode();
-        assert(inputNode);
+        if (!inputNode) {
+            // the input node was destroyed during the render (Node::destroyNode() on the main thread), and its render
+            // is aborted: nothing to request from it
+            continue;
+        }
 
         int inputNb = it->second.first;
         if ( (inputNb == -1) && isRenderFunctor ) {
@@ -331,7 +342,11 @@ EffectInstance::getInputsRoIsFunctor(bool useTransforms,
     NodeFrameRequestPtr nodeRequest;
     EffectInstancePtr effect = node->getEffectInstance();
 
-    assert(effect);
+    if (!effect) {
+        // destroyed during the render (Node::destroyNode() on the main thread): nothing to request from it, and its
+        // render is aborted, as in treeRecurseFunctor()
+        return eStatusOK;
+    }
 
     // This recurses upstream (through treeRecurseFunctor), once per node: stop before the stack
     // overflows (#1440)
@@ -677,7 +692,12 @@ addUpstreamNodeWithDependencies(const NodePtr& node,
     // only followed the parameters that the expressions read, not all the parameters of the node.
     {
         std::set<NodePtr> expressionsDeps;
-        node->getEffectInstance()->getAllExpressionDependenciesRecursive(expressionsDeps);
+        EffectInstancePtr effect = node->getEffectInstance();
+        if (!effect) {
+            // destroyed since the tree was read (Node::destroyNode() on the main thread): no parameters to follow
+            return;
+        }
+        effect->getAllExpressionDependenciesRecursive(expressionsDeps);
 
         const AppInstancePtr app = node->getApp();
         for (std::set<NodePtr>::iterator it = expressionsDeps.begin(); it != expressionsDeps.end(); ++it) {
@@ -855,8 +875,10 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
         // the pending setter of the same tree stays pending until this one takes it over, after setUpNode(), which may
         // throw (useTLSOf() of the root doesn't set up its tree)
         setUpNode(treeRoot, 1, nullptr);
-        _rootArgs = treeRoot->getEffectInstance()->getParallelRenderArgsTLS();
-        assert(_rootArgs);
+        // (no effect: the root was destroyed during the render, see Node::destroyNode(); setUpNode() did nothing)
+        EffectInstancePtr rootEffect = treeRoot->getEffectInstance();
+        _rootArgs = rootEffect ? rootEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
+        assert(_rootArgs || !rootEffect);
         if (samePendingTree) {
             // the same tree, still not used: set up both later, the pending one first (setUpTree())
             assert(tPendingTree == pending); // setUpNode() did not set it up
@@ -899,6 +921,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         // only once its render args are pushed: the destructor pops them (if setting them failed, it would pop those
         // of an outer setter)
         nodes.push_back(node);
+        _effectsWithArgs.push_back(liveInstance);
         if (_frameOrderRender) {
             liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
@@ -913,13 +936,18 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         (*it2)->getOutputs_mt_safe(outputs);
         int visitsCounter = (int)outputs.size();
 
-        (*it2)->getEffectInstance()->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, visitsCounter, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, _activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(), _doNanHandling, _draftMode, _stats);
-        if (_frameOrderRender) {
-            (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
+        EffectInstancePtr rotoPaintEffect = (*it2)->getEffectInstance();
+        if (!rotoPaintEffect) {
+            // destroyed since the tree was read, as liveInstance above
+            continue;
         }
-        (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
+        rotoPaintEffect->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, visitsCounter, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, _activeRotoPaintNode && (*it2)->isDuringPaintStrokeCreation(), NodesList(), (*it2)->getCurrentRenderThreadSafety(),  (*it2)->getCurrentOpenGLRenderSupport(), _doNanHandling, _draftMode, _stats);
+        if (_frameOrderRender) {
+            rotoPaintEffect->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
+        }
+        rotoPaintEffect->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
         // its inputs are internal nodes and the inputs of the RotoPaint node (#2130)
-        (*it2)->getEffectInstance()->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
+        rotoPaintEffect->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
     }
 
     if ( node->isMultiInstance() ) {
@@ -932,10 +960,14 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
 
             assert(*it2);
             EffectInstancePtr childLiveInstance = (*it2)->getEffectInstance();
-            assert(childLiveInstance);
+            if (!childLiveInstance) {
+                // destroyed since the tree was read, as liveInstance above
+                continue;
+            }
             RenderSafetyEnum childSafety = (*it2)->getCurrentRenderThreadSafety();
             PluginOpenGLRenderSupport childGlSupport = (*it2)->getCurrentOpenGLRenderSupport();
             childLiveInstance->setParallelRenderArgsTLS(_time, _view, _isRenderUserInteraction, _isSequential, nodeHash, _abortInfo, _treeRoot, 1, NodeFrameRequestPtr(), glLease, _textureIndex, _timeline, _isAnalysis, false, NodesList(), childSafety, childGlSupport, _doNanHandling, _draftMode, _stats);
+            _effectsWithArgs.push_back(childLiveInstance);
             childLiveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
             // its inputs are those of node (#2130)
             childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
@@ -1060,7 +1092,10 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
         {
             FrameRequestMap::const_iterator foundRequest = request.find(*it);
             if ( foundRequest != request.end() ) {
-                (*it)->getEffectInstance()->setNodeRequestThreadLocal(foundRequest->second);
+                // (no effect: destroyed during the render, see Node::destroyNode())
+                if (EffectInstancePtr requestEffect = (*it)->getEffectInstance()) {
+                    requestEffect->setNodeRequestThreadLocal(foundRequest->second);
+                }
             }
         }
 
@@ -1073,7 +1108,10 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
         for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
             FrameRequestMap::const_iterator foundRequest = request.find(*it2);
             if ( foundRequest != request.end() ) {
-                (*it2)->getEffectInstance()->setNodeRequestThreadLocal(foundRequest->second);
+                // (no effect: destroyed during the render, see Node::destroyNode())
+                if (EffectInstancePtr requestEffect = (*it2)->getEffectInstance()) {
+                    requestEffect->setNodeRequestThreadLocal(foundRequest->second);
+                }
             }
         }
 
@@ -1085,7 +1123,10 @@ ParallelRenderArgsSetter::updateNodesRequest(const FrameRequestMap& request)
             for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
                 FrameRequestMap::const_iterator foundRequest = request.find(*it2);
                 if ( foundRequest != request.end() ) {
-                    (*it2)->getEffectInstance()->setNodeRequestThreadLocal(foundRequest->second);
+                    // (no effect: destroyed during the render, see Node::destroyNode())
+                    if (EffectInstancePtr requestEffect = (*it2)->getEffectInstance()) {
+                        requestEffect->setNodeRequestThreadLocal(foundRequest->second);
+                    }
                 }
             }
         }
@@ -1099,26 +1140,10 @@ ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
         // the outer setter of the same tree, if its tree is still not set up, is pending again
         tPendingTree = _outerPendingTree;
     }
-    for (NodesList::iterator it = nodes.begin(); it != nodes.end(); ++it) {
-        if ( !(*it) || !(*it)->getEffectInstance() ) {
-            continue;
-        }
-        (*it)->getEffectInstance()->invalidateParallelRenderArgsTLS();
-
-        if ( (*it)->isMultiInstance() ) {
-            ///If the node has children, set the thread-local storage on them too, even if they do not render, it can be useful for expressions
-            ///on parameters.
-            NodesList children;
-            (*it)->getChildrenMultiInstance(&children);
-            for (NodesList::iterator it2 = children.begin(); it2 != children.end(); ++it2) {
-                (*it2)->getEffectInstance()->invalidateParallelRenderArgsTLS();
-            }
-        }
-
-        /* NodeGroup* isGrp = (*it)->isEffectGroup();
-           if (isGrp) {
-             isGrp->invalidateParallelRenderArgs();
-           }*/
+    // the effects themselves, not through their nodes: a node destroyed during the render no longer has its effect,
+    // which still holds the render args of this thread
+    for (std::list<EffectInstancePtr>::iterator it = _effectsWithArgs.begin(); it != _effectsWithArgs.end(); ++it) {
+        (*it)->invalidateParallelRenderArgsTLS();
     }
 
     // the OpenGL context of the frame is released by _openGLLease, after the thread-local storage

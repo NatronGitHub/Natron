@@ -369,7 +369,10 @@ EffectInstance::invalidateParallelRenderArgsTLS()
     assert( !tls->frameArgs.empty() );
     const ParallelRenderArgsPtr& back = tls->frameArgs.back();
     for (NodesList::iterator it = back->rotoPaintNodes.begin(); it != back->rotoPaintNodes.end(); ++it) {
-        (*it)->getEffectInstance()->invalidateParallelRenderArgsTLS();
+        // a RotoPaint tree node destroyed during the render keeps these arguments on its effect, which is going away
+        if (EffectInstancePtr rotoPaintEffect = (*it)->getEffectInstance()) {
+            rotoPaintEffect->invalidateParallelRenderArgsTLS();
+        }
     }
     tls->frameArgs.pop_back();
 }
@@ -4001,7 +4004,9 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
 
         if ( getNode()->isNodeDisabled() ) {
             NodePtr preferredInput = getNode()->getPreferredInputNode();
-            if (!preferredInput) {
+            // no input, or one destroyed during the render (Node::destroyNode() on the main thread)
+            EffectInstancePtr preferredEffect = preferredInput ? preferredInput->getEffectInstance() : EffectInstancePtr();
+            if (!preferredEffect) {
                 // the output is black (see isIdentity_public()): an empty RoD, not a failure (#1602)
                 rod->clear();
                 if (isProjectFormat) {
@@ -4011,7 +4016,7 @@ EffectInstance::getRegionOfDefinition_public(U64 hash,
                 return eStatusOK;
             }
 
-            return preferredInput->getEffectInstance()->getRegionOfDefinition_public(preferredInput->getEffectInstance()->getRenderHash(), time, scale, view, rod, isProjectFormat);
+            return preferredEffect->getRegionOfDefinition_public(preferredEffect->getRenderHash(), time, scale, view, rod, isProjectFormat);
         }
 
         StatusEnum ret;
