@@ -182,6 +182,19 @@ public:
                            const std::map<std::string, std::string>& oldNewScriptNamesMapping,
                            bool throwOnFailure);
 
+private:
+
+    // The choice whose value saved is, if saved is the helper string of a multi-plane choice of Natron 2.0-2.2 (the
+    // name of the choice in the saved project, which may have been renamed since, plus "Choice"), or null.
+    // savedChoiceName receives the name of the choice in the saved project.
+    KnobChoicePtr getChoiceOfPre23PlaneHelper(const KnobSerialization& saved, std::string* savedChoiceName) const;
+
+    // Whether saved is the saved output layer of a writer of Natron 2.0-2.2 ("outputChannelsChoice"), set to the Color
+    // plane, the plane that writers write today
+    bool isWriterColorLayerHelper(const KnobSerialization& saved) const;
+
+public:
+
     void restoreUserKnobs(const NodeSerialization& serialization);
 
     void setPagesOrder(const std::list<std::string>& pages);

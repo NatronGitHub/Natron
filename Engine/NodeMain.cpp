@@ -41,6 +41,7 @@
 #include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/ProjectSerialization.h" // ProjectBeingLoadedInfo
 #include "Engine/GenericSchedulerThreadWatcher.h"
 #include "Engine/GPUContextPool.h"
 
@@ -735,9 +736,17 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
     assert( QThread::currentThread() == qApp->thread() );
 
     const NodeSerialization::KnobValues & knobsValues = serialization.getKnobsValues();
+    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
     ///try to find a serialized value for this knob
     for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
         KnobIPtr knob = getKnobByName( (*it)->getName() );
+        if (!knob) {
+            // a parameter renamed since the project was saved, which loadKnob() loaded under its new name
+            std::string name = (*it)->getName();
+            if ( filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &name) ) {
+                knob = getKnobByName(name);
+            }
+        }
         if ( !knob && (*it)->getKnob() && ( (*it)->getKnob()->typeName() == KnobBool::typeNameStatic() ) ) {
             // a Boolean that a Choice replaced (loadChoiceFromReplacedBoolean() loaded its values): its expressions
             // and links go to the Choice
@@ -745,6 +754,21 @@ Node::storeKnobsLinks(const NodeSerialization & serialization,
             KnobIPtr choice = choiceName ? getKnobByName(choiceName) : KnobIPtr();
             if ( std::dynamic_pointer_cast<KnobChoice>(choice) ) {
                 knob = choice;
+            }
+        }
+        if (!knob) {
+            std::string savedChoiceName;
+            if ( getChoiceOfPre23PlaneHelper(**it, &savedChoiceName) && !(*it)->hasLinksOrExpressions() ) {
+                // the helper string of a multi-plane choice before Natron 2.3, whose value loadKnob() gave to the choice
+                continue;
+            }
+            if ( isWriterColorLayerHelper(**it) ) {
+                // the output layer of a writer before Natron 2.3, the Color plane, which writers write
+                continue;
+            }
+            if ( filterKnobObsoleteCompat(getPluginID(), getMajorVersion(), **it) ) {
+                // a parameter that the plug-in no longer has, saved with the value that made no difference
+                continue;
             }
         }
         if (!knob) {

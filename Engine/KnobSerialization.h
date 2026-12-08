@@ -192,9 +192,10 @@ public:
 
     virtual ~ChoiceExtraData() {}
 
-    std::string _choiceString; // the option ID of the value (of the first dimension)
+    std::string _choiceString; // the option ID of the value (of the first dimension), or its pending option
     // The option ID of the value of every dimension (the first one is _choiceString), "" for an index that is not an
-    // option. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
+    // option. The first one is the pending option of a menu that doesn't have it yet (KnobChoice::getPendingOptionID():
+    // a layer of an input that is not there), whatever the index. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
     // is then restored by its indices only.
     std::vector<std::string> _dimensionChoiceStrings;
     std::vector<std::string> _entries;
@@ -280,6 +281,16 @@ bool filterKnobChoiceOptionCompat(const std::string& pluginID,
                             int natronVersionMajor, int natronVersionMinor, int natronVersionRevision,
                             const std::string& paramName,
                             std::string* optionID);
+
+/*
+ * @brief Whether saved is a parameter that the plug-in pluginID (of major version pluginVersionMajor, the version of the
+ * node) no longer has, saved with the value that made no difference, without animation, link or expression: the
+ * load drops it without an error. E.g. LensDistortion 2's secret "k3", "p1" and "p2" saved as 0. Any other value is
+ * reported as lost.
+ */
+bool filterKnobObsoleteCompat(const std::string& pluginID,
+                              int pluginVersionMajor,
+                              const KnobSerialization& saved);
 
 /*
  * @brief The name of the Boolean parameter that the Choice parameter choiceName replaced, or NULL. A saved value of the
@@ -1025,6 +1036,12 @@ public:
                     extraData->_dimensionChoiceStrings[i] = extraData->_entries[idx];
                 }
             }
+            // a saved option that the menu doesn't have yet (a layer of an input that is not there): the index is
+            // not an option, or another one
+            const std::string pending = isChoice->getPendingOptionID();
+            if ( !pending.empty() && !extraData->_dimensionChoiceStrings.empty() ) {
+                extraData->_dimensionChoiceStrings[0] = pending;
+            }
             extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
             _extraData = extraData;
         }
@@ -1125,6 +1142,17 @@ public:
             _values[i].setLinkAndExpressionFrom(knob, i);
         }
         _masterIsAlias = knob->getAliasMaster().get() != 0;
+    }
+
+    /// Whether a dimension was saved with a link (or as an alias) or an expression (storeKnobLinks(), restoreExpressions())
+    bool hasLinksOrExpressions() const
+    {
+        if ( _masterIsAlias && !_masters.empty() ) {
+            return true;
+        }
+
+        return std::any_of( _masters.begin(), _masters.end(), [](const MasterSerialization& m) { return m.masterDimension != -1; } ) ||
+               std::any_of( _expressions.begin(), _expressions.end(), [](const std::pair<std::string, bool>& e) { return !e.first.empty(); } );
     }
 
     virtual KnobIPtr getKnob() const OVERRIDE FINAL

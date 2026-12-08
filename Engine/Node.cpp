@@ -1284,24 +1284,22 @@ Node::loadKnob(const KnobIPtr & knob,
     if (isChoice) {
 
         if (projectInfos.vMajor == 2 && projectInfos.vMinor < 3) {
-            // Before Natron 2.2.3, all dynamic choice parameters for multiplane had a string parameter.
+            // Before Natron 2.3, all dynamic choice parameters for multiplane had a string parameter.
             // The string parameter had the same name as the choice parameter plus "Choice" appended.
             // If we found such a parameter, retrieve the string from it.
-            std::string stringParamName = isChoice->getName() + "Choice";
             for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
-                if ( (*it)->getName() == stringParamName ) {
-                    KnobStringPtr stringKnob = std::dynamic_pointer_cast<KnobString>((*it)->getKnob());
-                    if (stringKnob) {
-                        std::string serializedString = stringKnob->getValue();
-                        if ((*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
-                            filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, isChoice->getName(), &serializedString);
-                        }
-                        isChoice->setActiveEntry(ChoiceOption(serializedString));
-                    }
-                    break;
+                std::string savedChoiceName;
+                if (getChoiceOfPre23PlaneHelper(**it, &savedChoiceName).get() != isChoice) {
+                    continue;
                 }
+                KnobStringPtr stringKnob = std::dynamic_pointer_cast<KnobString>( (*it)->getKnob() );
+                std::string serializedString = stringKnob->getValue();
+                if ((*it)->_version < KNOB_SERIALIZATION_CHANGE_PLANES_SERIALIZATION) {
+                    filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, savedChoiceName, &serializedString);
+                }
+                isChoice->setActiveEntry( ChoiceOption(serializedString) );
+                break;
             }
-
         }
     }
 
@@ -1365,8 +1363,9 @@ Node::loadKnob(const KnobIPtr & knob,
                     // first, try to get the id the easy way ( see choiceMatch() )
                     int id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     if (id < 0) {
-                        // no luck, try the filters
-                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
+                        // no luck, try the filters, which know the saved name (e.g. "Source_channels" of a
+                        // channel selector, which filterKnobNameCompat() may have renamed)
+                        filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
                     isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
@@ -1425,8 +1424,72 @@ Node::loadKnob(const KnobIPtr & knob,
         }
     }
 
+    // The output components of a writer of Natron 2.0.0 or 2.0.1, before the writers of openfx-io had this choice
+    // (openfx-io b84d15f0, in Natron 2.0.2): they wrote the components of the output layer ("Color.RGB"...)
+    if ( isChoice && !loaded && _imp->effect->isWriter() && (knob->getName() == "outputComponents") &&
+         (projectInfos.vMajor == 2) && (projectInfos.vMinor == 0) && (projectInfos.vRev <= 1) ) {
+        for (NodeSerialization::KnobValues::const_iterator it = knobsValues.begin(); it != knobsValues.end(); ++it) {
+            if ( !isWriterColorLayerHelper(**it) ) {
+                continue;
+            }
+            std::string layer = std::dynamic_pointer_cast<KnobString>( (*it)->getKnob() )->getValue();
+            const std::string::size_type dot = layer.find('.');
+            const std::string components = (dot == std::string::npos) ? layer : layer.substr(dot + 1);
+            const std::vector<ChoiceOption> options = isChoice->getEntries_mt_safe();
+            for (std::size_t i = 0; i < options.size(); ++i) {
+                if ( (options[i].id == components) || (options[i].label == components) ) {
+                    isChoice->setValue( static_cast<int>(i) );
+                    isChoice->setActiveEntry(options[i]);
+                    loaded = true;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+
     return loaded;
 } // Node::loadKnob
+
+KnobChoicePtr
+Node::getChoiceOfPre23PlaneHelper(const KnobSerialization& saved,
+                                  std::string* savedChoiceName) const
+{
+    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    const std::string& name = saved.getName();
+    const std::string suffix("Choice");
+
+    if ( (projectInfos.vMajor != 2) || (projectInfos.vMinor >= 3) || (name.size() <= suffix.size()) ||
+         (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) ||
+         !std::dynamic_pointer_cast<KnobString>( saved.getKnob() ) ) {
+        return KnobChoicePtr();
+    }
+    *savedChoiceName = name.substr(0, name.size() - suffix.size());
+    KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( getKnobByName(*savedChoiceName) );
+    std::string newName = *savedChoiceName;
+    if ( !choice && filterKnobNameCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, &newName) ) {
+        // renamed since, e.g. Shuffle's "outputChannels", now "outputLayer"
+        choice = std::dynamic_pointer_cast<KnobChoice>( getKnobByName(newName) );
+    }
+
+    return choice;
+}
+
+bool
+Node::isWriterColorLayerHelper(const KnobSerialization& saved) const
+{
+    const ProjectBeingLoadedInfo projectInfos = getApp()->getProjectBeingLoadedInfo();
+    KnobStringPtr layer = std::dynamic_pointer_cast<KnobString>( saved.getKnob() );
+
+    if ( !_imp->effect->isWriter() || !layer || (saved.getName() != kNatronOfxParamOutputChannels "Choice") || saved.hasLinksOrExpressions() ) {
+        return false;
+    }
+    std::string plane = layer->getValue();
+
+    // "Color.RGB"... maps to the Color plane
+    return filterKnobChoiceOptionCompat(getPluginID(), getMajorVersion(), getMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, kNatronOfxParamOutputChannels, &plane) &&
+           (plane == kNatronColorPlaneID);
+}
 
 
 void
