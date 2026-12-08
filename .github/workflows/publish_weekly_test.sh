@@ -9,7 +9,8 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 # gh release view TAG [--json assets ...]: the assets in $tmp/assets-TAG ("<date> <name>" lines;
 # none if missing), its isPrerelease in $tmp/prerelease-TAG (true if missing); gh release upload/delete-asset/edit:
-# logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp)
+# logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp; the upload
+# of a file named GH_FAKE_FAIL fails)
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
 [ "$1" = release ] || exit 1
@@ -25,6 +26,7 @@ view)
 create) ;;
 upload) for f in "$@"; do
         [ "$f" != --clobber ] || continue
+        [ "$(basename "$f")" != "${GH_FAKE_FAIL:-}" ] || exit 1
         echo "$tag upload $(basename "$f")" >> "$GH_FAKE/log"
         case $(basename "$f") in LATEST_WEEKLY*) cp "$f" "$GH_FAKE/" ;; esac
     done ;;
@@ -88,6 +90,12 @@ echo false > "$tmp/prerelease-natron-weekly"
 : > "$tmp/log"
 "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
 check "natron-weekly made a pre-release again" "natron-weekly edit --prerelease"
+if GH_FAKE_FAIL=LATEST_WEEKLY-Linux-x86_64.txt "$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" \
+    > /dev/null 2>&1; then
+    echo "FAIL a failed feed upload: the job passed"; fails=$((fails + 1))
+else
+    echo "PASS a failed feed upload fails the job"
+fi
 rm "$tmp/prerelease-natron-weekly"
 
 # a dated build older than 30 days, two newer ones: only the old one is pruned

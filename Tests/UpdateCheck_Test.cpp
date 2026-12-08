@@ -145,7 +145,7 @@ checkFeeds(const FeedServer& server,
 {
     const QStringList urls = { server.url(stablePath), server.url(weeklyPath) };
 
-    return appPTR->getTopLevelInstance()->checkForNewVersion(urls, 20000, running);
+    return appPTR->getTopLevelInstance()->findNewVersion(urls, 20000, running);
 }
 } // anonymous namespace
 

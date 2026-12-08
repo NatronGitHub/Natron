@@ -625,7 +625,7 @@ AppInstance::checkForNewVersion() const
          !weeklyUrl.isEmpty() ) {
         urls.push_back(weeklyUrl);
     }
-    showNewVersionDialog( checkForNewVersion(urls, updateCheckTimeoutMs, VersionFeed::runningBuild()) );
+    showNewVersionDialog( findNewVersion(urls, updateCheckTimeoutMs, VersionFeed::runningBuild()) );
 }
 
 void
@@ -672,9 +672,9 @@ AppInstance::showNewVersionDialog(const VersionFeed& update) const
 }
 
 VersionFeed
-AppInstance::checkForNewVersion(const QStringList& urls,
-                                int timeoutMs,
-                                const VersionFeed& running) const
+AppInstance::findNewVersion(const QStringList& urls,
+                            int timeoutMs,
+                            const VersionFeed& running) const
 {
     VersionFeed newest;
     QElapsedTimer elapsed;

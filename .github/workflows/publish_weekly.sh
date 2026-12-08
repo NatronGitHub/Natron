@@ -93,13 +93,13 @@ fi
 # only the dated ids, <YYYYMMDD>-<sha>: the stable names never match
 "$dir/sdk_release.sh" prune -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "$stable-"
 
-# the update feed of the weekly builds of PLATFORM (a failed upload only delays it to the next week)
+# the update feed of the weekly builds of PLATFORM: as the pre-release fix, a failed upload fails the job (a weekly
+# without its feed would not be offered to the snapshots of PLATFORM)
 if [ "$(gh release view natron-weekly --json isPrerelease --jq .isPrerelease)" = false ]; then
     echo "natron-weekly is not a pre-release: marking it as one (releases/latest must be the latest stable release)"
     gh release edit natron-weekly --prerelease
 fi
 feed=$(mktemp -d "${TMPDIR:-/tmp}/publish_weekly.XXXXXX")
+trap 'rm -rf "$feed"' EXIT
 "$dir/version_feed.sh" "$dir/../.." Snapshot 0 "$BUILD_DATE" "$GITHUB_SHA" > "$feed/LATEST_WEEKLY-$platform.txt"
-gh release upload natron-weekly "$feed/LATEST_WEEKLY-$platform.txt" --clobber ||
-    echo "::warning::LATEST_WEEKLY-$platform.txt was not uploaded to natron-weekly"
-rm -rf "$feed"
+gh release upload natron-weekly "$feed/LATEST_WEEKLY-$platform.txt" --clobber

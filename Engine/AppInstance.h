@@ -87,8 +87,8 @@ struct VersionFeed
     static QString weeklyFeedUrl(const QString& platform);
 
     // whether this build is an update of other: a later version, a later release status of the same version (Alpha,
-    // Beta, RC, Release; a higher build number for the same status: 0 for a release), or a later snapshot; a release is newer than a
-    // snapshot of its version made before it (or without a date)
+    // Beta, RC, Release; a higher build number for the same status: 0 for a release), or a later snapshot; a release
+    // is newer than a snapshot of its version made before it (or without a date)
     bool isNewerThan(const VersionFeed& other) const;
 };
 
@@ -438,7 +438,7 @@ public:
      * @brief Reads the update feeds at urls, waiting timeoutMs at most in all: the newest of them that is newer than
      * running, invalid if none is (or none answered). Shows no dialog.
      **/
-    VersionFeed checkForNewVersion(const QStringList& urls, int timeoutMs, const VersionFeed& running) const;
+    VersionFeed findNewVersion(const QStringList& urls, int timeoutMs, const VersionFeed& running) const;
 
     virtual void onMaxPanelsOpenedChanged(int /*maxPanels*/)
     {
