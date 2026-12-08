@@ -27,6 +27,7 @@
 // - #1815: the table of contents is read back as it was written.
 // - #1812: the frame range of a DiskCache node follows the project range.
 // - #2595: an image rendered only in part is not restored as rendered.
+// - #2595: a lookup returns every mipmap level of the key, from the memory and disk portions.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -344,6 +345,60 @@ TEST_F(DiskCacheTest, DiskHitKeepsEntriesWithTheSameHash)
     for (std::list<std::string>::iterator it = files.begin(); it != files.end(); ++it) {
         EXPECT_FALSE( QFile::exists( QString::fromUtf8( it->c_str() ) ) ) << *it;
     }
+}
+
+// ImageKey has no mipmap level, so the images of a frame at several mipmap levels have the same key. A lookup returns
+// all of them, those of the memory portion and those of the disk portion (where a restored session has them all), so
+// that a DiskCache node finds the level it needs, or a finer one to downscale, and does not create a level that the
+// cache has (#2595).
+TEST_F(DiskCacheTest, LookupReturnsEveryLevelOfTheKey)
+{
+    const ImageKey key = makeKey(0x5555555555555555ULL);
+    createImageOnDisk(_cache, key, 0);
+    createImageOnDisk(_cache, key, 1);
+    ASSERT_EQ(0U, _cache->getMemoryCacheSize());
+    {
+        // both in the disk portion
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(key, &found) );
+        std::set<unsigned int> levels;
+        for (const ImagePtr& image : found) {
+            levels.insert( image->getMipmapLevel() );
+        }
+        EXPECT_EQ( (std::set<unsigned int> { 0, 1 }), levels );
+        EXPECT_EQ(0U, _cache->getDiskCacheSize());
+        EXPECT_EQ(2 * kImageBytes, _cache->getMemoryCacheSize());
+    }
+    _cache->clearInMemoryPortion(false);
+    ASSERT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
+
+    // level 2 in the memory portion, levels 0 and 1 in the disk portion: the former lookup returned the match in
+    // memory only, so it missed level 1 on disk and created it again
+    const ImageParamsPtr level1Params = Image::makeParams(RectD(0., 0., 32., 32.), 1., 1, false,
+                                                          ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                          eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                          eStorageModeDisk);
+    const ImageParamsPtr level2Params = Image::makeParams(RectD(0., 0., 64., 64.), 1., 2, false,
+                                                          ImagePlaneDesc::getRGBAComponents(), eImageBitDepthByte,
+                                                          eImagePremultiplicationPremultiplied, eImageFieldingOrderNone,
+                                                          eStorageModeDisk);
+    ImagePtr level2;
+    ASSERT_FALSE( _cache->getOrCreate(key, level2Params, NULL, &level2) );
+    ASSERT_TRUE( bool(level2) );
+    level2->allocateMemory();
+    // the lookup for level 2 (not cached) moved levels 0 and 1 into the memory portion: back to disk, level 2 (held
+    // here) stays in memory
+    _cache->clearInMemoryPortion(false);
+    ASSERT_EQ(2 * kImageBytes, _cache->getDiskCacheSize());
+    ASSERT_EQ(kImageBytes, _cache->getMemoryCacheSize());
+    // the level-1 image is the one of the disk portion, not a new one
+    ImagePtr level1;
+    EXPECT_TRUE( _cache->getOrCreate(key, level1Params, NULL, &level1) );
+    ASSERT_TRUE( bool(level1) );
+    EXPECT_EQ( 1U, level1->getMipmapLevel() );
+    level1.reset();
+    level2.reset();
+    EXPECT_EQ( 3U, allEntries(_cache).size() );
 }
 
 // #1265, #2276: the --cache-dir option takes precedence over NATRON_DISK_CACHE_PATH, which takes precedence over the

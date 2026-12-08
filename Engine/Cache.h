@@ -1888,6 +1888,11 @@ private:
         ///Private should be locked
         assert( !_lock.tryLock() );
 
+        // There may be several entries with the key, e.g. the mipmap levels of an image (the key has no level), some
+        // of them in the memory portion and others in the disk portion: return them all, so that the caller can pick
+        // the one it needs.
+        bool found = false;
+
         ///find a matching value in the internal memory container
         CacheIterator memoryCached = _memoryCache( key.getHash() );
 
@@ -1898,6 +1903,7 @@ private:
             for (typename std::list<EntryTypePtr>::const_iterator it = ret.begin(); it != ret.end(); ++it) {
                 if ( (*it)->getKey() == key ) {
                     returnValue->push_back(*it);
+                    found = true;
 
                     ///Q_EMIT the added signal otherwise when first reading something that's already cached
                     ///the timeline wouldn't update
@@ -1906,100 +1912,89 @@ private:
                     }
                 }
             }
+        }
 
-            return returnValue->size() > 0;
-        } else {
-            ///fallback on the disk cache internal container
-            CacheIterator diskCached = _diskCache( key.getHash() );
+        ///then in the disk cache internal container
+        CacheIterator diskCached = _diskCache( key.getHash() );
+        if ( diskCached == _diskCache.end() ) {
+            return found;
+        }
 
-            if ( diskCached == _diskCache.end() ) {
-                /*the entry was neither in memory or disk, just allocate a new one*/
-                return false;
-            } else {
-                /*we found something with a matching hash key. There may be several entries linked to
-                   this key, we need to find one with matching values(operator ==)*/
-                std::list<EntryTypePtr> & ret = getValueFromIterator(diskCached);
-
-                for (typename std::list<EntryTypePtr>::iterator it = ret.begin();
-                     it != ret.end(); ++it) {
-                    if ( (*it)->getKey() == key ) {
-
-
-                        /*If we found 1 entry in the list that has exactly the same key params,
-                         we re-open the mapping to the RAM put the entry
-                         back into the memoryCache.*/
-                        if (!_isTiled) {
-                            try {
-                                (*it)->reOpenFileMapping();
-                            } catch (const std::exception & e) {
-                                qDebug() << "Error while reopening cache file: " << e.what();
-                                ret.erase(it);
-                                if ( ret.empty() ) {
-                                    _diskCache.erase(diskCached);
-                                }
-
-                                return false;
-                            } catch (...) {
-                                qDebug() << "Error while reopening cache file";
-                                ret.erase(it);
-                                if ( ret.empty() ) {
-                                    _diskCache.erase(diskCached);
-                                }
-
-                                return false;
-                            }
-
-                            //put it back into the RAM
-                            _memoryCache.insert( (*it)->getHashKey(), *it );
-
-
-                            U64 memoryCacheSize, maximumInMemorySize;
-                            {
-                                QMutexLocker k(&_sizeLock);
-                                memoryCacheSize = _memoryCacheSize;
-                                maximumInMemorySize = _maximumInMemorySize;
-                            }
-                            std::list<EntryTypePtr> entriesToBeDeleted;
-
-                            //now clear extra entries from the disk cache so it doesn't exceed the RAM limit.
-                            while (memoryCacheSize > maximumInMemorySize) {
-                                if ( !tryEvictInMemoryEntry(entriesToBeDeleted) ) {
-                                    break;
-                                }
-
-                                {
-                                    QMutexLocker k(&_sizeLock);
-                                    memoryCacheSize = _memoryCacheSize;
-                                    maximumInMemorySize = _maximumInMemorySize;
-                                }
-                            }
-                        }
-                        
-                        returnValue->push_back(*it);
-                        ///Q_EMIT the added signal otherwise when first reading something that's already cached
-                        ///the timeline wouldn't update
-                        if (_signalEmitter) {
-                            _signalEmitter->emitAddedEntry( key.getTime() );
-                        }
-
-                        if (!_isTiled) {
-                            // Remove it from the disk cache. Only remove the list of the hash if it is empty:
-                            // it may contain other entries with the same hash (e.g. other mipmap levels, #1128).
-                            ret.erase(it);
-                            if ( ret.empty() ) {
-                                _diskCache.erase(diskCached);
-                            }
-                        }
-
-                        return true;
+        // The entries of the disk portion with the key. Unless the cache is tiled, they leave the disk portion first,
+        // and are put back into the memory portion after: the eviction below changes the disk portion.
+        std::list<EntryTypePtr> onDisk;
+        {
+            std::list<EntryTypePtr> & ret = getValueFromIterator(diskCached);
+            for (typename std::list<EntryTypePtr>::iterator it = ret.begin(); it != ret.end(); ) {
+                if ( (*it)->getKey() == key ) {
+                    onDisk.push_back(*it);
+                    if (!_isTiled) {
+                        // Only remove the list of the hash if it is empty: it may contain other entries with the same
+                        // hash (#1128).
+                        it = ret.erase(it);
+                        continue;
                     }
                 }
-
-                /*if we reache here it means no entries linked to the hash key matches the params,then
-                   we allocate a new one*/
-                return false;
+                ++it;
+            }
+            if ( !_isTiled && ret.empty() ) {
+                _diskCache.erase(diskCached);
             }
         }
+
+        bool reOpened = false;
+        for (typename std::list<EntryTypePtr>::iterator it = onDisk.begin(); it != onDisk.end(); ++it) {
+            /*re-open the mapping to the RAM and put the entry back into the memoryCache.*/
+            if (!_isTiled) {
+                try {
+                    (*it)->reOpenFileMapping();
+                } catch (const std::exception & e) {
+                    qDebug() << "Error while reopening cache file: " << e.what();
+                    continue; // it has left the cache
+                } catch (...) {
+                    qDebug() << "Error while reopening cache file";
+                    continue; // it has left the cache
+                }
+
+                //put it back into the RAM
+                _memoryCache.insert( (*it)->getHashKey(), *it );
+                reOpened = true;
+            }
+
+            returnValue->push_back(*it);
+            found = true;
+            ///Q_EMIT the added signal otherwise when first reading something that's already cached
+            ///the timeline wouldn't update
+            if (_signalEmitter) {
+                _signalEmitter->emitAddedEntry( key.getTime() );
+            }
+        }
+
+        if (reOpened) {
+            U64 memoryCacheSize, maximumInMemorySize;
+            {
+                QMutexLocker k(&_sizeLock);
+                memoryCacheSize = _memoryCacheSize;
+                maximumInMemorySize = _maximumInMemorySize;
+            }
+            std::list<EntryTypePtr> entriesToBeDeleted;
+
+            // now move extra entries of the memory portion back to disk, so that it doesn't exceed the RAM limit.
+            // The entries returned are not evicted: returnValue holds them.
+            while (memoryCacheSize > maximumInMemorySize) {
+                if ( !tryEvictInMemoryEntry(entriesToBeDeleted) ) {
+                    break;
+                }
+
+                {
+                    QMutexLocker k(&_sizeLock);
+                    memoryCacheSize = _memoryCacheSize;
+                    maximumInMemorySize = _maximumInMemorySize;
+                }
+            }
+        }
+
+        return found;
     } // getInternal
 
     /** @brief Inserts into the cache an entry that was previously allocated by the createInternal()
