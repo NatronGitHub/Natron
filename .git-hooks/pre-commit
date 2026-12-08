@@ -4,9 +4,20 @@
 #     ln -s ../../.git-hooks/pre-commit .git/hooks/pre-commit
 # Run it by hand as `.git-hooks/pre-commit --fix FILE...` to format files in
 # place the way the hook checks them.
+# It also checks that the SIGNAL()/SLOT() strings are normalized, with
+# tools/normalize/normalize.py (Python 3.8+; see tools/normalize/README.md).
+# `.git-hooks/pre-commit --dirs` prints the directories of Natron's own code
+# (the Linux CI job runs normalize.py on them).
 
 export LANG=C
 set -o pipefail
+
+# Natron's own C++ (libs/ is bundled code)
+SOURCE_DIRS="Global Engine Gui App Renderer PythonBin Tests"
+if [ "$1" = "--dirs" ]; then
+	echo "$SOURCE_DIRS"
+	exit 0
+fi
 
 indent() {
 	sed 's/^/       /'
@@ -22,8 +33,8 @@ fi
 # --options=none --project=none: ignore the user's and the environment's
 # astyle option files.
 ASTYLE_PARAMETERS="--options=none --project=none -p -H -j -z2 -c -m0 -M120 -o -O"
-# Natron's own C++ (libs/ is bundled code); the glad OpenGL loaders in Global/ are generated.
-FILE_PATTERN="^(Global|Engine|Gui|App|Renderer|PythonBin|Tests)/.*\.(c|cpp|h)$"
+# The C++ files of SOURCE_DIRS; the glad OpenGL loaders in Global/ are generated.
+FILE_PATTERN="^(${SOURCE_DIRS// /|})/.*\.(c|cc|cpp|cxx|h|hpp|mm)$"
 EXCLUDE_PATTERN="^Global/glad(Deb|Rel)/"
 
 # Format stdin to stdout. -p pads the hyphens of the warning names in the
@@ -33,6 +44,30 @@ natron_astyle() {
 	# shellcheck disable=SC2086 # ASTYLE_PARAMETERS is a list of flags
 	astyle ${ASTYLE_PARAMETERS} |
 		sed -E -e ':a' -e 's/(_DIAG_(ON|OFF)\([a-z0-9+-]*[a-z0-9]) - ([a-z])/\1-\3/' -e 'ta'
+}
+
+if [ ! -x "$(command -v python3)" ]; then
+	echo "git pre-commit hook:"
+	echo "Did not find python3 (tools/normalize/normalize.py needs Python 3.8 or later)."
+	exit 1
+fi
+NORMALIZE="$(git rev-parse --show-toplevel)/tools/normalize/normalize.py"
+natron_normalize() {
+	python3 "$NORMALIZE" "$@"
+}
+
+# Format the file $1 in place. -p pads the commas in the SIGNAL()/SLOT()
+# strings: normalize them again.
+natron_format() {
+	local out
+	out=$(mktemp "${TMPDIR:-/tmp}/astyle-formatted.XXXXXX") || return 1
+	if ! natron_astyle < "$1" > "$out"; then
+		rm -f "$out"
+		return 1
+	fi
+	cat "$out" > "$1"
+	rm -f "$out"
+	natron_normalize --modify "$1" > /dev/null
 }
 
 temp_checkout=
@@ -50,13 +85,10 @@ trap cleanup EXIT
 if [ "$1" = "--fix" ]; then
 	shift
 	for file in "$@"; do
-		formatted=$(mktemp "${TMPDIR:-/tmp}/astyle-formatted.XXXXXX") || exit 1
-		if ! natron_astyle < "$file" > "$formatted"; then
-			echo "astyle failed on: $file"
+		if ! natron_format "$file"; then
+			echo "astyle or normalize failed on: $file"
 			exit 1
 		fi
-		cat "$formatted" > "$file"
-		cleanup
 	done
 	exit 0
 fi
@@ -70,31 +102,50 @@ else
 fi
 
 echo "-----> Checking code with astyle"
-for file in $(git diff-index --cached --name-only $against --diff-filter=ACMR | grep -E "$FILE_PATTERN" | grep -Ev "$EXCLUDE_PATTERN"); do
+# -z: file names may contain spaces
+while IFS= read -r -d '' file; do
 	# temp_checkout is the temporary checkout. This makes sure we check against the
 	# revision in the index (and not the checked out version).
 	temp_checkout=$(git checkout-index --temp "${file}" | cut -f 1)
+	errors=$(mktemp "${TMPDIR:-/tmp}/astyle-errors.XXXXXX") || exit 1
+	natron_normalize "${temp_checkout}" > /dev/null 2> "${errors}"
+	status=$?
+	if [ $status = 1 ]; then
+		printf '       SIGNAL()/SLOT() strings to normalize in: %s\n' "$file"
+		echo "       If the whole file is to be committed, you can normalize and re-stage it with:"
+		echo
+		printf '       python3 tools/normalize/normalize.py --modify %q; git add %q\n' "$file" "$file"
+		exit 1
+	elif [ $status != 0 ]; then
+		printf '       normalize.py failed on %s (status %d):\n' "$file" $status
+		message=$(cat "${errors}")
+		echo "${message//"${temp_checkout}"/$file}" | indent
+		exit 1
+	fi
 	formatted=$(mktemp "${TMPDIR:-/tmp}/astyle-formatted.XXXXXX") || exit 1
 	diff=$(mktemp "${TMPDIR:-/tmp}/astyle-diff.XXXXXX") || exit 1
-	errors=$(mktemp "${TMPDIR:-/tmp}/astyle-errors.XXXXXX") || exit 1
 	natron_astyle < "${temp_checkout}" > "${formatted}" 2> "${errors}"
 	failed=$?
+	# -p pads the commas in the SIGNAL()/SLOT() strings: normalize them again
+	if [ $failed = 0 ]; then
+		natron_normalize --modify "${formatted}" > /dev/null 2>&1
+	fi
 	diff -u -p "${temp_checkout}" "${formatted}" > "${diff}"
 	different=$?
 	if [ $failed != 0 ]; then
-		echo "       astyle failed on: $file"
+		printf '       astyle failed on: %s\n' "$file"
 		indent < "${errors}"
 		echo "       Please investigate this situation."
 		exit 1
 	elif [ $different != 0 ]; then
-		echo "       Code style error in: $file"
+		printf '       Code style error in: %s\n' "$file"
 		indent < "${diff}" | indent
 		echo
 		echo "       If the whole file is to be committed, you can format and re-stage it with:"
 		echo
-		echo "       .git-hooks/pre-commit --fix $file; git add $file"
+		printf '       .git-hooks/pre-commit --fix %q; git add %q\n' "$file" "$file"
 		exit 1
 	fi
 	cleanup
-done
+done < <(git diff-index -z --cached --name-only $against --diff-filter=ACMR | grep -zE "$FILE_PATTERN" | grep -zEv "$EXCLUDE_PATTERN")
 echo "       astyle passed"

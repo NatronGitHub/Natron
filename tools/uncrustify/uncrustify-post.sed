@@ -22,6 +22,8 @@
 #  uncrustify -c tools/uncrustify/uncrustify.cfg --replace */*.cpp */*.h
 # - fix the output of uncrustify using this script
 #  sed -f tools/uncrustify/uncrustify-post.sed -i .bak */*.cpp */*.h
+# - normalize the signals and slots (tools/normalize)
+#  python3 tools/normalize/normalize.py --modify $(.git-hooks/pre-commit --dirs)
 
 # arguments to CLANG_DIAG_ON, CLANG_DIAG_OFF, GCC_DIAG_ON, GCC_DIAG_OFF should have no spaces around "-"
 /CLANG_DIAG_ON/ s/ - /-/g

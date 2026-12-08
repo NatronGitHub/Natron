@@ -108,6 +108,26 @@ jobs:
       - name: Unit tests of the Python tools (tools/utils)
         shell: bash
         run: python3 -m unittest discover -s tools/utils -p 'test_*.py' -v
+      - name: Check that the SIGNAL()/SLOT() strings are normalized
+        # tools/normalize/README.md: normalize.py, the Qt 5 rules (the normalize_tool test checks
+        # it against Qt's own); it needs no build, so it runs first (a few seconds), and it
+        # still reports when the step before it failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          read -r -a dirs <<< "$(.git-hooks/pre-commit --dirs)"
+          status=0
+          files=$(python3 tools/normalize/normalize.py "${dirs[@]}") || status=$?
+          if [ "$status" = 1 ]; then
+            echo "::error::SIGNAL()/SLOT() strings to normalize in:"
+            echo "$files"
+            echo "Fix them with:"
+            echo "  python3 tools/normalize/normalize.py --modify ${files//$'\n'/ }"
+            exit 1
+          elif [ "$status" != 0 ]; then
+            echo "::error::tools/normalize/normalize.py failed (status $status)"
+            exit 1
+          fi
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
       # package-check and release scripts' own tests (a few seconds)

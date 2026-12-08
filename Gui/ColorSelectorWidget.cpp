@@ -163,8 +163,8 @@ ColorSelectorPaletteButton::initButton()
                        COLOR_SELECTOR_PALETTE_ICON_SIZE) );
     setStyleSheet( QString::fromUtf8("QPushButton { border: 0; background-color: transparent; }") );
 
-    QObject::connect( this, SIGNAL( clicked() ),
-                      this, SLOT( buttonClicked() ) );
+    QObject::connect( this, SIGNAL(clicked()),
+                      this, SLOT(buttonClicked()) );
 
     updateColor(false);
 }
@@ -623,57 +623,57 @@ ColorSelectorWidget::ColorSelectorWidget(bool withAlpha, QWidget *parent)
     rightLayout->addWidget(bottomWidget);
 
     // connect the widgets
-    QObject::connect( _triangle, SIGNAL( colorChanged(QColor) ),
-                      this, SLOT( handleTriangleColorChanged(QColor) ) );
+    QObject::connect( _triangle, SIGNAL(colorChanged(QColor)),
+                      this, SLOT(handleTriangleColorChanged(QColor)) );
 
-    QObject::connect( _spinR, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinRChanged(double) ) );
-    QObject::connect( _spinG, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinGChanged(double) ) );
-    QObject::connect( _spinB, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinBChanged(double) ) );
-    QObject::connect( _spinH, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinHChanged(double) ) );
-    QObject::connect( _spinS, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinSChanged(double) ) );
-    QObject::connect( _spinV, SIGNAL( valueChanged(double) ),
-                      this, SLOT( handleSpinVChanged(double) ) );
+    QObject::connect( _spinR, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinRChanged(double)) );
+    QObject::connect( _spinG, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinGChanged(double)) );
+    QObject::connect( _spinB, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinBChanged(double)) );
+    QObject::connect( _spinH, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinHChanged(double)) );
+    QObject::connect( _spinS, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinSChanged(double)) );
+    QObject::connect( _spinV, SIGNAL(valueChanged(double)),
+                      this, SLOT(handleSpinVChanged(double)) );
     if (_slideA) {
-        QObject::connect( _spinA, SIGNAL( valueChanged(double) ),
-                         this, SLOT( handleSpinAChanged(double) ) );
+        QObject::connect( _spinA, SIGNAL(valueChanged(double)),
+                         this, SLOT(handleSpinAChanged(double)) );
     }
 
-    QObject::connect( _hex, SIGNAL( returnPressed() ),
-                      this, SLOT( handleHexChanged() ) );
+    QObject::connect( _hex, SIGNAL(returnPressed()),
+                      this, SLOT(handleHexChanged()) );
 
-    QObject::connect( _slideR, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderRMoved(double) ) );
-    QObject::connect( _slideG, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderGMoved(double) ) );
-    QObject::connect( _slideB, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderBMoved(double) ) );
-    QObject::connect( _slideH, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderHMoved(double) ) );
-    QObject::connect( _slideS, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderSMoved(double) ) );
-    QObject::connect( _slideV, SIGNAL( positionChanged(double) ),
-                      this, SLOT( handleSliderVMoved(double) ) );
+    QObject::connect( _slideR, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderRMoved(double)) );
+    QObject::connect( _slideG, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderGMoved(double)) );
+    QObject::connect( _slideB, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderBMoved(double)) );
+    QObject::connect( _slideH, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderHMoved(double)) );
+    QObject::connect( _slideS, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderSMoved(double)) );
+    QObject::connect( _slideV, SIGNAL(positionChanged(double)),
+                      this, SLOT(handleSliderVMoved(double)) );
     if (_slideA) {
-        QObject::connect( _slideA, SIGNAL( positionChanged(double) ),
-                         this, SLOT( handleSliderAMoved(double) ) );
+        QObject::connect( _slideA, SIGNAL(positionChanged(double)),
+                         this, SLOT(handleSliderAMoved(double)) );
     }
 
-    QObject::connect( _buttonColorGroup, SIGNAL( buttonClicked(int) ),
-                      this, SLOT( handleButtonColorClicked(int) ) );
+    QObject::connect( _buttonColorGroup, SIGNAL(buttonClicked(int)),
+                      this, SLOT(handleButtonColorClicked(int)) );
 
-    QObject::connect( paletteAddColorButton, SIGNAL( clicked(bool) ),
-                      this, SLOT( setPaletteButtonColor(bool) ) );
-    QObject::connect( paletteClearButton, SIGNAL( clicked(bool) ),
-                      this, SLOT( clearPaletteButtons(bool) ) );
-    QObject::connect( addPaletteColorShortcut, SIGNAL( activated() ),
-                      this, SLOT( setPaletteButtonColor() ) );
-    QObject::connect( clearPaletteColorsShortcut, SIGNAL( activated() ),
-                      this, SLOT( clearPaletteButtons() ) );
+    QObject::connect( paletteAddColorButton, SIGNAL(clicked(bool)),
+                      this, SLOT(setPaletteButtonColor(bool)) );
+    QObject::connect( paletteClearButton, SIGNAL(clicked(bool)),
+                      this, SLOT(clearPaletteButtons(bool)) );
+    QObject::connect( addPaletteColorShortcut, SIGNAL(activated()),
+                      this, SLOT(setPaletteButtonColor()) );
+    QObject::connect( clearPaletteColorsShortcut, SIGNAL(activated()),
+                      this, SLOT(clearPaletteButtons()) );
 
     // setup palette
     initPaletteButtons(paletteButtonsWidget);
@@ -911,10 +911,10 @@ ColorSelectorWidget::initPaletteButtons(QWidget *widget,
         widgetLayout->addWidget(colWidget);
         for (int y = 0; y < cols; ++y) {
             ColorSelectorPaletteButton *button = new ColorSelectorPaletteButton(colWidget);
-            QObject::connect( button, SIGNAL( colorPicked(float,float,float,float) ),
-                              this, SLOT( setColorFromPalette(float,float,float,float) ) );
-            QObject::connect( button, SIGNAL( colorCleared() ),
-                              this, SLOT( onPaletteButtonCleared() ) );
+            QObject::connect( button, SIGNAL(colorPicked(float,float,float,float)),
+                              this, SLOT(setColorFromPalette(float,float,float,float)) );
+            QObject::connect( button, SIGNAL(colorCleared()),
+                              this, SLOT(onPaletteButtonCleared()) );
             colLayout->addWidget(button);
             _paletteButtons << button;
         }
