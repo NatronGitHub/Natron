@@ -1554,6 +1554,13 @@ public:
                                       ImagePlaneDesc* planeBeingRendered,
                                       RectI* renderWindow) const;
 
+    /**
+     * @brief If the caller thread is currently rendering an image, returns the plane being rendered (set only
+     * for an effect that is not multi-planar, else empty), without copying the planes.
+     * To be called exclusively on a render thread.
+     **/
+    bool getThreadLocalPlaneBeingRendered(ImagePlaneDesc* planeBeingRendered) const;
+
     bool getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededComps) const;
 
     /**
