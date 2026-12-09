@@ -127,15 +127,38 @@ isLoadingProjectOlderThan26(const RotoContext& context)
     return app && app->getProject()->isLoadingProjectOlderThan26();
 }
 
-// Whether item is a shape or a solid stroke whose operator is from, in a project of Natron 2.5 or earlier that is
-// loading: it becomes minus (B - a colour, 2.5's from). The other strokes merge as they did in 2.5: their from stays.
+// Whether item is a shape or a solid stroke of a project of Natron 2.5 or earlier that is loading: its operator from
+// becomes minus (B - a colour, 2.5's from, convertFromToMinus()). The other strokes merge as they did in 2.5: their
+// from stays.
 static bool
-isFromOfProjectOlderThan26(const RotoDrawableItem& item)
+convertsFromOfProjectOlderThan26(const RotoDrawableItem& item)
 {
     const RotoStrokeItem* isStroke = dynamic_cast<const RotoStrokeItem*>(&item);
 
-    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) &&
-           ( item.getCompositingOperator() == (int)eMergeFrom ) && isLoadingProjectOlderThan26( *item.getContext() );
+    return ( !isStroke || (isStroke->getBrushType() == eRotoStrokeTypeSolid) ) && isLoadingProjectOlderThan26( *item.getContext() );
+}
+
+// Makes the from of an operator minus: its value, or each of its keyframes that is from, whatever the current frame
+// (#2476: an animated operator renders each frame with its keyframe, #2406). False if it has no from.
+static bool
+convertFromToMinus(KnobChoice& compOperator)
+{
+    const CurvePtr curve = compOperator.getCurve(ViewSpec::current(), 0);
+    const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+    bool converted = false;
+
+    for (const KeyFrame& k : keys) {
+        if ( (int)k.getValue() == (int)eMergeFrom ) {
+            compOperator.setValueAtTime(k.getTime(), (int)eMergeMinus, ViewSpec::all(), 0);
+            converted = true;
+        }
+    }
+    if ( keys.empty() && (compOperator.getValue() == (int)eMergeFrom) ) {
+        compOperator.setValue( (int)eMergeMinus );
+        converted = true;
+    }
+
+    return converted;
 }
 
 RotoDrawableItem::RotoDrawableItem(const RotoContextPtr& context,
@@ -919,10 +942,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         getContext()->s_breakMultiStroke();
     }
 
-    if ( (knob == compKnob) && isFromOfProjectOlderThan26(*this) ) {
-        // set by a PyPlug of a Natron 2.5 project while it loads: as 2.5 rendered it (see load())
-        compKnob->setValue( (int)eMergeMinus );
-
+    if ( (knob == compKnob) && convertsFromOfProjectOlderThan26(*this) && convertFromToMinus(*compKnob) ) {
+        // set by a PyPlug of a Natron 2.5 project while it loads: as 2.5 rendered it (see load()); the change of the
+        // conversion comes here again
         return;
     }
     if (knob == compKnob) {
@@ -1457,10 +1479,10 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
     // A project saved before the fall-off curve existed has none: by Natron 2.5 or earlier, the item got the Natron 2.5
     // curve when it was made (see isLoadingProjectOlderThan26()); by a development version of 2.6, the default
     // (Linear). A saved curve, default or not, is kept. And from becomes minus in a 2.5 project.
-    if ( isFromOfProjectOlderThan26(*this) ) {
+    if ( convertsFromOfProjectOlderThan26(*this) ) {
         KnobSignalSlotHandlerPtr handler = _imp->compOperator->getSignalSlotHandler();
         handler->blockSignals(true);
-        _imp->compOperator->setValue( (int)eMergeMinus );
+        convertFromToMinus(*_imp->compOperator);
         handler->blockSignals(false);
     }
 
