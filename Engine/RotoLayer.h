@@ -68,8 +68,6 @@ public:
               const std::string & name,
               const RotoLayerPtr& parent);
 
-    explicit RotoLayer(const RotoLayer & other);
-
     virtual ~RotoLayer();
 
     virtual void clone(const RotoItem* other) OVERRIDE;

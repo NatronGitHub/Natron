@@ -1468,3 +1468,107 @@ TEST_F(RotoPaintStrokeRenderTest, CopiesPastedTogetherGetNamesOfTheirOwn)
     }
 }
 
+// #2493: a layer copied in the session (the Roto panel's paste or duplicate of a layer: RotoContext::makeItemCopy(),
+// a new layer that clones the copied one) gave its strokes the default parameters and its shapes the over operator:
+// their nodes were made, but they didn't get the values of the items they copy; a layer in it threw
+// (std::bad_weak_ptr). A layer with a Brush stroke at y = 50 across the dark region (opacity 0.5, size 10), and a
+// layer in it with a grey square on the bright region, multiplied, and its copy, the originals deactivated: the copies
+// have the values of the originals and render as they did. The copies have the names of copies ("<name>_copy", as the
+// panel names them), the originals and the copies their Python attributes, and no Python error is printed.
+TEST_F(RotoPaintStrokeRenderTest, CopiedLayerKeepsTheValuesOfItsItems)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 10., line(10., 50., 40., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBuildupKnob()->setValue(false); // the dabs of opacity 0.5 don't build up to 1
+    stroke->getOpacityKnob()->setValue(0.5);
+    const RotoContextPtr context = stroke->getContext();
+    const RotoLayerPtr layer = stroke->getParentLayer();
+    ASSERT_TRUE( bool(layer) );
+    // the layer in it, with the square
+    const RotoLayerPtr nested( new RotoLayer( context, "Nested", RotoLayerPtr() ) );
+    context->addItem(layer, 0, nested, RotoItem::eSelectionReasonOther);
+    const BezierPtr square = context->makeBezier(60., 20., kRotoBezierBaseName, 1., false);
+    ASSERT_TRUE( bool(square) );
+    for (const auto& p : { std::make_pair(90., 20.), std::make_pair(90., 40.), std::make_pair(60., 40.) }) {
+        square->addControlPoint(p.first, p.second, 1.);
+    }
+    square->setCurveFinished(true);
+    nested->insertItem(square, 0);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 0);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 1);
+    square->getColorKnob()->setValue(0.5, ViewSpec::all(), 2);
+    square->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    const double expected = kDark * 0.5 + 1. * 0.5; // the colour of the stroke is white
+    const double multiplied = kBright * 0.5;
+    {
+        const ImagePtr image = renderAt(_rotoPaint, 1.);
+        ASSERT_NEAR(expected, redAt(image, 25, 50), 1e-5) << "the original stroke";
+        ASSERT_NEAR(kDark, redAt(image, 25, 57), 1e-5) << "outside the original stroke";
+        ASSERT_NEAR(multiplied, redAt(image, 75, 30), 1e-5) << "the original square";
+    }
+
+    // the paste of a layer in the Roto panel (Gui/RotoPanel.cpp: the copy, renamed with its items, then its redo())
+    testing::internal::CaptureStdout(); // the Python errors (AppInstance::appendToScriptEditor())
+    const RotoLayerPtr copy = std::dynamic_pointer_cast<RotoLayer>( RotoContext::makeItemCopy( layer, layer->getScriptName(), RotoLayerPtr() ) );
+    if (copy) {
+        context->setItemCopyNames(copy);
+        context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    }
+    std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE( bool(copy) );
+    EXPECT_EQ( layer->getScriptName() + "_copy", copy->getScriptName() );
+    const std::list<RotoItemPtr> items = copy->getItems_mt_safe();
+    ASSERT_EQ( 2u, items.size() );
+    RotoLayerPtr copiedNested;
+    RotoStrokeItemPtr copiedStroke;
+    for (const RotoItemPtr& item : items) {
+        copiedNested = copiedNested ? copiedNested : std::dynamic_pointer_cast<RotoLayer>(item);
+        copiedStroke = copiedStroke ? copiedStroke : std::dynamic_pointer_cast<RotoStrokeItem>(item);
+    }
+    ASSERT_TRUE(copiedStroke && copiedNested);
+    EXPECT_NE(nested, copiedNested);
+    EXPECT_EQ(copy, copiedNested->getParentLayer());
+    EXPECT_EQ( 0.5, copiedStroke->getOpacityKnob()->getValue() );
+    EXPECT_EQ( 10., copiedStroke->getBrushSizeKnob()->getValue() );
+    EXPECT_EQ( 1., copiedStroke->getBrushHardnessKnob()->getValue() );
+    EXPECT_FALSE( copiedStroke->getBuildupKnob()->getValue() );
+    const std::list<RotoItemPtr> nestedItems = copiedNested->getItems_mt_safe();
+    ASSERT_EQ( 1u, nestedItems.size() );
+    const BezierPtr copiedSquare = std::dynamic_pointer_cast<Bezier>( nestedItems.front() );
+    ASSERT_TRUE( bool(copiedSquare) );
+    EXPECT_NE(square, copiedSquare);
+    EXPECT_EQ( (int)eMergeMultiply, copiedSquare->getCompositingOperator() );
+    EXPECT_EQ( nested->getScriptName() + "_copy", copiedNested->getScriptName() );
+    EXPECT_EQ( square->getScriptName() + "_copy", copiedSquare->getScriptName() );
+    // the undo and the redo of the paste: the layers of the copy are the context's again
+    testing::internal::CaptureStdout();
+    context->removeItem(copy, RotoItem::eSelectionReasonOther);
+    context->addItem(layer, 0, copy, RotoItem::eSelectionReasonOther);
+    output += testing::internal::GetCapturedStdout();
+    const std::list<RotoLayerPtr>& layers = context->getLayers();
+    EXPECT_NE( layers.end(), std::find(layers.begin(), layers.end(), copiedNested) ) << "the layer in the copy, after the redo";
+    // the Python attributes of the originals and of the copies (RotoItem::setScriptName() renamed the original's for
+    // each copy renamed), and no Python error
+    EXPECT_EQ( std::string::npos, output.find("Traceback") ) << output;
+    const std::vector<RotoItemPtr> declared = { layer, nested, square, copy, copiedNested, copiedSquare };
+    for (const RotoItemPtr& item : declared) {
+        EXPECT_TRUE( hasPythonAttribute( item->getFullyQualifiedName() ) ) << item->getFullyQualifiedName();
+    }
+    // the originals only on frame 100
+    for (const RotoDrawableItemPtr& item : { RotoDrawableItemPtr(stroke), RotoDrawableItemPtr(square) }) {
+        KnobChoicePtr lifeTime = std::dynamic_pointer_cast<KnobChoice>( item->getKnobByName("lifeTime") );
+        ASSERT_TRUE( bool(lifeTime) );
+        lifeTime->setValue(1); // Single
+        item->getLifeTimeFrameKnob()->setValue(100);
+    }
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    EXPECT_NEAR(expected, redAt(image, 25, 50), 1e-5) << "the copied stroke";
+    EXPECT_NEAR(kDark, redAt(image, 25, 57), 1e-5) << "outside the copied stroke";
+    EXPECT_NEAR(multiplied, redAt(image, 75, 30), 1e-5) << "the copied square, multiplied";
+}
+
