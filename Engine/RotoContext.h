@@ -31,6 +31,7 @@
 #include <list>
 #include <set>
 #include <string>
+#include <vector>
 
 // clang-format off
 CLANG_DIAG_OFF(deprecated-declarations)
@@ -442,7 +443,14 @@ public:
                      double time,
                      bool originatedFromMainThread);
 
+    // Draws the dot of the Natron 2.5 strokes, (brush size + 1) pixels wide, centred at half the brush size, into a new
+    // A8 cairo image: the Smear strokes of a Natron 2.5 project keep it (#2469).
     static bool allocateAndRenderSingleDotStroke(int brushSizePixel, double brushHardness, double alpha, CairoImageWrapper& wrapper);
+
+    // Draws one dab of the brush that the strokes use (#2398), of that radius and hardness, at center into alpha
+    // (bounds.width() x bounds.height() values, by rows from the bottom one): the largest of opacity times the dab and
+    // alpha is kept.
+    static void renderBrushDab(double radius, double hardness, double opacity, const Point& center, const RectI& bounds, std::vector<float>* alpha);
 
 Q_SIGNALS:
 
