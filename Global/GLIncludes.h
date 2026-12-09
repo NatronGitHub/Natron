@@ -249,6 +249,15 @@ glErrorString(GLenum errorCode)
 
 #ifdef __cplusplus
 
+// Whether the bound framebuffer can be drawn into. The framebuffer of a QOpenGLWidget is incomplete when the
+// widget is larger than the largest framebuffer OpenGL allows (GL_MAX_TEXTURE_SIZE, GL_MAX_RENDERBUFFER_SIZE, in
+// device pixels): its paintGL() then draws nothing, instead of failing on every OpenGL call (#2591).
+inline bool
+glFramebufferIsComplete()
+{
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
 
 // an RAII helper class to push/pop attribs
 class GLProtectAttrib

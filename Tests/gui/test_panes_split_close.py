@@ -35,8 +35,34 @@ pane_menu(right, "Curve Editor here")
 check(pane_of(CURVE_EDITOR_LABEL)[0] == right, "Curve Editor here did not move the %s into %s" % (CURVE_EDITOR_LABEL, right))
 check(tab_labels(right) == [CURVE_EDITOR_LABEL], "the pane %s has the tabs %r" % (right, tab_labels(right)))
 
-# "Split vertical": one above the other (a vertical splitter)
+
+class ResizeRecorder(QtCore.QObject):
+    """Records the sizes given to the widgets it filters (their resize events)."""
+
+    def __init__(self):
+        QtCore.QObject.__init__(self)
+        self.sizes = []
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Resize:
+            self.sizes.append((event.size().width(), event.size().height()))
+        return False
+
+
+# "Split vertical": one above the other (a vertical splitter). The two panes share the size of the split pane: its
+# OpenGL view (the Curve Editor's) is never larger than the window, even while the new splitter is laid out. It got
+# the size hint of the Curve Editor, 10000x10000, and on a Retina display a framebuffer larger than OpenGL allows:
+# its drawing printed OpenGL errors (#2591).
+curve_views = [w for w in all_widgets()
+               if class_name(w) == "Natron::CurveWidget" and pane_widget(right).isAncestorOf(w)]
+check(len(curve_views) == 1, "found %d Curve Editor views in the pane %s" % (len(curve_views), right))
+resizes = keep(ResizeRecorder())
+curve_views[0].installEventFilter(resizes)
 below = split(right, vertical=True)
+curve_views[0].removeEventFilter(resizes)
+too_large = [s for s in resizes.sizes if s[0] > main.width() or s[1] > main.height()]
+check(not too_large, "after Split vertical, the Curve Editor view got the sizes %r, larger than the %dx%d window"
+      % (too_large, main.width(), main.height()))
 check_split(right, below, QtCore.Qt.Vertical, "Split vertical")
 pane_menu(below, "Dope Sheet Editor here")
 check(pane_of(DOPE_SHEET_LABEL)[0] == below, "the %s is not in %s" % (DOPE_SHEET_LABEL, below))

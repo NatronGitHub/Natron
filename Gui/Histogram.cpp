@@ -1184,6 +1184,9 @@ Histogram::paintGL()
 
 
     glCheckError();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
     double w = (double)width();
     double h = (double)height();
 

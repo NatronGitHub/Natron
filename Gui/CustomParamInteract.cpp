@@ -131,6 +131,9 @@ CustomParamInteract::paintGL()
 
 
     glCheckError();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
 
     /*
        http://openfx.sourceforge.net/Documentation/1.3/ofxProgrammingReference.html#ParametersInteracts

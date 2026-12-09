@@ -702,6 +702,9 @@ CurveWidget::paintGL()
 
 
     glCheckError();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
     if (_imp->zoomCtx.factor() <= 0) {
         return;
     }

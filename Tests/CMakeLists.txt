@@ -596,6 +596,12 @@ if(TEST gui.pyplug_export_version)
     set_property(TEST gui.pyplug_export_version APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
+# splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
+# and in a Debug build glCheckError() and the glad debug callback (#2591)
+if(TEST gui.panes_split_close)
+    set_property(TEST gui.panes_split_close PROPERTY FAIL_REGULAR_EXPRESSION
+        "Framebuffer incomplete" "GL_ERROR" "ERROR [0-9]+(\\([^)]*\\))? in gl")
+endif()
 
 # Headless tests (Tests/gui/headless_*.py, see gui/natronheadless.py): "NatronRenderer -t script.py" runs each
 # script, which exits with 0 (pass), 77 (skipped, e.g. without a plug-in that the test needs) or 1 (fail). The
