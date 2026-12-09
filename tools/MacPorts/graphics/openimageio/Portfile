@@ -40,6 +40,11 @@ github.tarball_from     archive
 if {${port_latest}} {
     # Natron: do not clear subimages in invalidate_spec() (thread safety; also applies to 3.2)
     patchfiles-append   oiio-3.1-invalidatespec.patch
+    # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
+    # asks for them with the open hint oiio:ReducedResolutions (OpenJPEG and OpenJPH; ReadOIIO
+    # proxy reads of them follow in openfx-io); for HTJ2K files, open() returns their spec,
+    # and an ImageInput that is closed and opened again decodes them correctly
+    patchfiles-append   oiio-3.2.3-jpeg2000-miplevels.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,

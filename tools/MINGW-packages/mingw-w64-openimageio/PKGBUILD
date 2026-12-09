@@ -50,11 +50,13 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         0000-workaround-ansidecl-h-PTR-define-conflict.patch
         0002-mingw-putenv.patch
         oiio-3.1-invalidatespec.patch
+        oiio-3.2.3-jpeg2000-miplevels.patch
        )
 sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
             'a03bcafded0808f9894d26b55a2bf26e69ce0676bf73d8a512ec1546de16ca34'
             '91085ca7ff87e6427751d5b5ee48bc92a8c555925fc7077935d32f530c9472c8'
+            '11175a254bfbc6a8c28424dccf1052abfb47f388dafe49e08c258a5ae05d6c1c'
            )
 
 # Helper macros to help make tasks easier #
@@ -74,6 +76,9 @@ prepare() {
     0002-mingw-putenv.patch
   # Natron: do not clear subimages in invalidate_spec() (thread safety), as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.1-invalidatespec.patch"
+  # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
+  # asks for them (open hint oiio:ReducedResolutions), as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-miplevels.patch"
 }
 
 build() {
