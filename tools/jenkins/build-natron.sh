@@ -337,8 +337,9 @@ if [ "$PKGOS" = "Linux" ]; then
         # the time limit (the x86_64 build runs it under valgrind)
         run_with_backtrace 1800 env LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" "${TEST_BINARY_TO_RUN}"
     else
-        # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh)
-        run_with_backtrace 1800 env GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TEST_BINARY_TO_RUN}"
+        # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
+        # the suite took 21 min under valgrind on a GitHub x86_64 runner on 2026-12-06, 30 min on 2026-12-09
+        run_with_backtrace 3600 env GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TEST_BINARY_TO_RUN}"
     fi
     rm -f lib || true
     # ITS NOT POSSIBLE TO RUN THE WIN TESTS HERE, DO IT IN THE INSTALLER SCRIPT
