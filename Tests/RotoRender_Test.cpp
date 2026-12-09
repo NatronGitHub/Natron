@@ -1438,6 +1438,71 @@ TEST_F(RotoRenderTest, FromBecomesMinusInA25Project)
     project->resetProject();
 }
 
+// #2476: the conversion of FromBecomesMinusInA25Project, for an animated operator: in a project saved by Natron 2.5, a
+// "from" keyframe at another frame than the current one stayed "from" (only the value at the current frame was
+// converted), and rendered as 2.6's "from" there. A shape keyed multiply at frame 1 (the current frame) and from at
+// frame 2: once loaded as saved by 2.5, its keyframe at frame 2 is minus, and frame 2 renders B - a colour.
+TEST_F(RotoRenderTest, AnimatedFromBecomesMinusInA25Project)
+{
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    const double opacity = 0.8;
+    {
+        // not in _nodes: loading the project below destroys them
+        NodePtr bg = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE( bool(bg) );
+        KnobColorPtr bgColor = std::dynamic_pointer_cast<KnobColor>( bg->getKnobByName("color") );
+        ASSERT_TRUE( bool(bgColor) );
+        bgColor->setValues(background[0], background[1], background[2], background[3], ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE( bool(roto) );
+        roto->setScriptName("Roto1");
+        for (const char* process : { "NatronOfxParamProcessR", "NatronOfxParamProcessG", "NatronOfxParamProcessB" }) {
+            KnobBoolPtr knob = std::dynamic_pointer_cast<KnobBool>( roto->getKnobByName(process) );
+            ASSERT_TRUE( bool(knob) ) << process;
+            knob->setValue(true);
+        }
+        ASSERT_TRUE( roto->connectInput(bg, 0) );
+        BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+        ASSERT_TRUE( bool(shape) );
+        shape->setScriptName("Bezier1");
+        shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+        shape->setOpacity(opacity, kTime);
+        KnobChoicePtr op = shape->getOperatorKnob();
+        op->setValueAtTime(1., (int)eMergeMultiply, ViewSpec::all(), 0);
+        op->setValueAtTime(2., (int)eMergeFrom, ViewSpec::all(), 0);
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("from.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+    }
+    QFile file( dir + QString::fromUtf8("from.ntp") );
+    ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
+    QByteArray text = file.readAll();
+    file.close();
+    const QByteArray minor = QString::fromUtf8("<VersionMinor>%1</VersionMinor>").arg(NATRON_VERSION_MINOR).toUtf8();
+    ASSERT_TRUE( text.contains(minor) );
+    text.replace( minor, QByteArray("<VersionMinor>5</VersionMinor>") );
+    QFile file25( dir + QString::fromUtf8("from-2.5.ntp") );
+    ASSERT_TRUE( file25.open(QIODevice::WriteOnly) );
+    ASSERT_EQ( text.size(), file25.write(text) );
+    file25.close();
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("from-2.5.ntp") ) );
+    BezierPtr shape = loadedShape(project);
+    ASSERT_TRUE( bool(shape) );
+    KnobChoicePtr op = shape->getOperatorKnob();
+    EXPECT_EQ( (int)eMergeMultiply, op->getValueAtTime(1.) );
+    EXPECT_EQ( (int)eMergeMinus, op->getValueAtTime(2.) );
+    const Alpha image( renderFrame( project->getNodeByName("Roto1"), 0, RectI(0, 0, 500, 500), 2. ) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] - opacity * shapeColor[c], image.channelAt(250, 250, c), 1e-5) << "channel " << c << " inside, frame 2";
+        EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << "channel " << c << " outside, frame 2";
+    }
+    project->resetProject();
+}
+
 // #2499: an alpha-only image that a node gets as RGB or RGBA has black R, G and B (#2351), but the alpha in R, G and B
 // in a project saved by Natron 2.5 or earlier, as 2.5 rendered it (the "Natron 2.5 Alpha to Color" project setting):
 // - a Merge of an alpha-only A (a Constant) over a plate: the A input of an OpenFX effect;
