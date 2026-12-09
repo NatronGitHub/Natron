@@ -40,6 +40,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Curve.h"
+#include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
@@ -138,9 +139,13 @@ protected:
 
     void addOrRemoveKeyframe(bool isSetKeyCommand, bool add);
 
+    // records the parameters of the keys for the selected Roto items that keep their own value (#2533)
+    void recordItemStates();
 
     virtual void undo() OVERRIDE;
     virtual void redo() OVERRIDE;
+
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the keys
 
 private:
     KeysToAddList _keys;
@@ -201,6 +206,7 @@ private:
 private:
     std::map<CurveGuiPtr, std::vector<KeyFrame> > _keys;
     CurveWidget* _curveWidget;
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the removal
 };
 
 //////////////////////////////MOVE KEY COMMAND//////////////////////////////////////////////

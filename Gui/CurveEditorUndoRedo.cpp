@@ -203,14 +203,30 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
 } // addOrRemoveKeyframe
 
 void
+AddKeysCommand::recordItemStates()
+{
+    for (KeysToAddList::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        const KnobGuiPtr guiKnob = it->knobUI.lock();
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->curveUI.get() );
+        const KnobIPtr knob = guiKnob ? guiKnob->getKnob() : ( isKnobCurve ? isKnobCurve->getInternalKnob() : KnobIPtr() );
+        if (knob) {
+            _itemStates.record(knob);
+        }
+    }
+}
+
+void
 AddKeysCommand::undo()
 {
     addOrRemoveKeyframe(false, false);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 }
 
 void
 AddKeysCommand::redo()
 {
+    recordItemStates();
     addOrRemoveKeyframe(false, true);
 }
 
@@ -252,11 +268,14 @@ SetKeysCommand::undo()
     } else if (isBezierCurve) {
         // not implemented
     }
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 }
 
 void
 SetKeysCommand::redo()
 {
+    recordItemStates();
     addOrRemoveKeyframe(true, true);
 }
 
@@ -369,11 +388,20 @@ void
 RemoveKeysCommand::undo()
 {
     addOrRemoveKeyframe(true);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 }
 
 void
 RemoveKeysCommand::redo()
 {
+    // the selected Roto items that keep their own value, which the removal replaces (#2533)
+    for (std::map<CurveGuiPtr, std::vector<KeyFrame> >::const_iterator it = _keys.begin(); it != _keys.end(); ++it) {
+        const KnobCurveGui* isKnobCurve = dynamic_cast<const KnobCurveGui*>( it->first.get() );
+        if (isKnobCurve) {
+            _itemStates.record( isKnobCurve->getInternalKnob() );
+        }
+    }
     addOrRemoveKeyframe(false);
 }
 

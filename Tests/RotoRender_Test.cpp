@@ -2181,6 +2181,60 @@ TEST_F(RotoSelectionTest, ShapesKeepTheirValuesWhenSelectedTogether)
     EXPECT_DOUBLE_EQ( 0.4, b->getOpacity(kTime) ) << "after another edit, deselected";
 }
 
+// #2533: the undo of a panel edit of shapes selected together gives each its own value back. The undo commands of the
+// GUI that edit a parameter of a node (Gui/KnobUndoCommand.h and .cpp: an edit in the panel, an overlay drag, a paste,
+// Reset to default; Gui/CurveEditorUndoRedo.cpp: Set Key, Remove Key) record the shapes that keep their own value with
+// RotoItemKnobStates::record() before the edit, and after they set the panel back on undo, give them their value back
+// (RotoItemKnobStates::restore()). A and B have opacities 0.3 and 0.7, the panel sets 0.6, Undo: 0.3 and 0.7, not the
+// panel's former 0.3 for both; Redo: 0.6 for both again. C's opacity is linked to a parameter of another node: the
+// edit doesn't change it, and the undo leaves the link.
+TEST_F(RotoSelectionTest, PanelEditUndoGivesTheShapesTheirOwnValues)
+{
+    ASSERT_TRUE( makeShapes(false) );
+    a->getOpacityKnob()->setValue(0.3);
+    b->getOpacityKnob()->setValue(0.7);
+    const BezierPtr c = makePolygon(context, kSquare, 0.);
+    const NodePtr other = makeRoto();
+    ASSERT_TRUE(c && other);
+    const KnobDoublePtr otherOpacity = panelKnob(other, "opacity");
+    ASSERT_TRUE(otherOpacity);
+    otherOpacity->setValue(0.2);
+    context->clearSelection(RotoItem::eSelectionReasonOther); // a new shape is selected
+    ASSERT_TRUE( c->getOpacityKnob()->slaveTo(0, otherOpacity, 0) );
+    const KnobDoublePtr panelOpacity = panelKnob(roto, "opacity");
+    ASSERT_TRUE(panelOpacity);
+    selectBoth();
+    context->select(c, RotoItem::eSelectionReasonOther);
+    ASSERT_DOUBLE_EQ( 0.3, panelOpacity->getValue() ) << "the panel";
+
+    // the panel's edit (redo() of the undo command)
+    RotoItemKnobStates states;
+    states.record(panelOpacity);
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(kTime) ) << "after an edit of the panel";
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << "after an edit of the panel";
+    EXPECT_DOUBLE_EQ( 0.2, c->getOpacity(kTime) ) << "linked to the other node";
+    // its undo
+    panelOpacity->setValue(0.3, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    states.restore();
+    EXPECT_DOUBLE_EQ( 0.3, a->getOpacity(kTime) ) << "after the undo";
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(kTime) ) << "after the undo";
+    EXPECT_EQ( KnobIPtr(otherOpacity), c->getOpacityKnob()->getMaster(0).second ) << "after the undo, the user's link";
+    // its redo
+    states.record(panelOpacity); // nothing: already recorded
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(kTime) ) << "after the redo";
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << "after the redo";
+    // a second undo
+    panelOpacity->setValue(0.3, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    states.restore();
+    EXPECT_DOUBLE_EQ( 0.7, b->getOpacity(kTime) ) << "after the second undo";
+    panelOpacity->setValue(0.6, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(kTime) ) << "after the redo, deselected";
+    EXPECT_EQ( KnobIPtr(otherOpacity), c->getOpacityKnob()->getMaster(0).second ) << "deselected, the user's link";
+}
+
 // #2509: a part of a parameter (the red of a color) set from a script on one selected shape, then the whole color on
 // the other one: each shape keeps what was set on it. The whole color is set as the Python ColorParam.set() does (one
 // dimension at a time), or with setValues() (the shape list's color swatch, RotoPanel); either way it is set on the
