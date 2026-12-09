@@ -1,27 +1,34 @@
---- Portfile.orig	2026-11-16 10:49:36
-+++ Portfile	2026-11-16 15:08:07
-@@ -16,10 +16,12 @@
+--- Portfile.orig	2026-12-08 18:58:28
++++ Portfile	2026-12-09 11:56:17
+@@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
  set port_latest [expr {${os.platform} ne "darwin" || ${os.major} >= 20}]
 +set port_latest 1
  
  if {${port_latest}} {
-     github.setup        AcademySoftwareFoundation OpenImageIO 3.1.17.0 v
+-    github.setup        AcademySoftwareFoundation OpenImageIO 3.1.17.0 v
 -    revision            3
-+    # Natron: revision bumped to rebuild against OpenColorIO 2.6 (4) and libraw 0.22.3 +gpl2 (5)
-+    revision            5
-     checksums           rmd160  9bbafd99f5825d38a22293d4eeeaf88011721792 \
-                         sha256  92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013 \
-                         size    56133013
+-    checksums           rmd160  9bbafd99f5825d38a22293d4eeeaf88011721792 \
+-                        sha256  92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013 \
+-                        size    56133013
++    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
++    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
++    revision            0
++    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
++                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
++                        size    58605807
+ } else {
+     github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
+     revision            21
 @@ -36,10 +38,19 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
-+    # Natron: do not clear subimages in invalidate_spec() (thread safety)
++    # Natron: do not clear subimages in invalidate_spec() (thread safety; also applies to 3.2)
 +    patchfiles-append   oiio-3.1-invalidatespec.patch
 +    # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
-+    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.1:
++    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
 +    # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
 +    # and STOP_ON_WARNING already defaults to OFF on OIIO release branches.
 +}
@@ -121,7 +128,16 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -181,16 +251,38 @@
+@@ -166,6 +236,8 @@
+         configure.args-append   -DPYTHON_VERSION=${v} \
+                                 -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
+                                 -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
++        # Natron: OIIO 3.2 defaults to nanobind bindings; keep the pybind11 ones of 3.1
++        configure.args-append   -DOIIO_PYTHON_BINDINGS_BACKEND=pybind11
+     "
+ }
+ 
+@@ -181,16 +253,38 @@
      default_variants        +python314
  }
  
@@ -160,7 +176,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +292,16 @@
+@@ -200,9 +294,16 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -177,7 +193,7 @@
  
  configure.args-append       -DUSE_GIF=OFF
  # depends_lib-append          port:giflib
-@@ -211,16 +310,49 @@
+@@ -211,16 +312,49 @@
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF
