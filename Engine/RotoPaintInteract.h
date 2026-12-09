@@ -746,7 +746,9 @@ public:
 
     bool isBboxClickAnywhereEnabled() const;
 
-    void makeStroke(bool prepareForLater, const RotoPoint& p);
+    // Makes the stroke of the selected tool (strokeBeingPaint): false if its nodes can't be made, with an error dialog
+    // when painting (not prepareForLater)
+    bool makeStroke(bool prepareForLater, const RotoPoint& p);
 
     void checkViewersAreDirectlyConnected();
 
