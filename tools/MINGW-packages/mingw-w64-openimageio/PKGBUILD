@@ -54,6 +54,7 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         oiio-3.2.3-jpeg2000-small-write.patch
         oiio-3.2.3-oiiotool-croptofull-miplevels.patch
         oiio-3.2.3-jpeg-ioproxy-reopen.patch
+        oiio-3.2.3-jpeg-reducedresolutions.patch
        )
 sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
@@ -63,6 +64,7 @@ sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '2db5246cb30cdc1d32807342cfada4180391a5f518516054fd2c85b673dcf993'
             '0d62e57ce791196b853779615fa9dcaf4582f596218691facd249e8d655e40c9'
             '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
+            '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
            )
 
 # Helper macros to help make tasks easier #
@@ -91,6 +93,8 @@ prepare() {
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-oiiotool-croptofull-miplevels.patch"
   # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-ioproxy-reopen.patch"
+  # Natron: the JPEG reader exposes its 1/2, 1/4 and 1/8 scales as MIP levels on request, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-reducedresolutions.patch"
 }
 
 build() {

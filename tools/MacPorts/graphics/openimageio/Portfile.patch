@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-08 18:58:28
-+++ Portfile	2026-12-09 23:23:59
++++ Portfile	2026-12-09 23:24:58
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,7 +21,7 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,10 +38,33 @@
+@@ -36,10 +38,36 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -41,6 +41,9 @@
 +    # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file to read
 +    # earlier scanlines again (it lost it: memory proxies failed, file proxies read the disk)
 +    patchfiles-append   oiio-3.2.3-jpeg-ioproxy-reopen.patch
++    # Natron: with the open hint oiio:ReducedResolutions, the JPEG reader exposes the 1/2, 1/4
++    # and 1/8 scales that libjpeg decodes directly as MIP levels (needs the IOProxy patch above)
++    patchfiles-append   oiio-3.2.3-jpeg-reducedresolutions.patch
 +    # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
 +    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
 +    # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
@@ -56,7 +59,7 @@
                          port:onetbb \
                          port:OpenJPH \
                          port:tcp_wrappers \
-@@ -125,24 +150,83 @@
+@@ -125,15 +153,54 @@
                          port:libpng \
                          port:tiff
  
@@ -114,18 +117,17 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-     && ${configure.build_arch} in [list i386 ppc]} {
-     configure.ldflags-append \
+@@ -142,7 +209,27 @@
                          -latomic
-+}
-+
+ }
+ 
 +default_variants    +opencolorio +openjpeg +freetype
 +
 +variant natron conflicts ffmpeg qt5 dicom openvdb ptex dicom requires opencolorio openjpeg freetype jxl description {Natron version} {
 +    if {${configure.cxx_stdlib} eq "libstdc++"} {
 +    }
- }
- 
++}
++
  configure.args-append   -DUSE_PYTHON=OFF
 +# Natron: OpenVDB off unless the openvdb variant is selected (don't pick it up just because it is installed)
 +configure.args-append   -DUSE_OPENVDB:BOOL=FALSE
@@ -143,7 +145,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +250,8 @@
+@@ -166,6 +253,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -152,7 +154,7 @@
      "
  }
  
-@@ -181,16 +267,38 @@
+@@ -181,16 +270,38 @@
      default_variants        +python314
  }
  
@@ -191,7 +193,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +308,16 @@
+@@ -200,9 +311,16 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -208,7 +210,7 @@
  
  configure.args-append       -DUSE_GIF=OFF
  # depends_lib-append          port:giflib
-@@ -211,16 +326,49 @@
+@@ -211,16 +329,49 @@
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF
