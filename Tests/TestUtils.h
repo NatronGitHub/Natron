@@ -298,6 +298,42 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
+#ifdef KNOB_SERIALIZATION_VERSION
+// (for the tests that include Engine/KnobSerialization.h first)
+// xml (a saved node or project) as a version without the option IDs of the keyframes saved it (RB-2.6 before them,
+// KnobSerialization 15; Natron 2.5 is 14): the keyframe strings ("KeyframeStrings") of the Choice params are empty,
+// which loads them as those versions do (KnobChoice::restoreKeyframeOptions()). The files of those versions have no
+// such element, and save the strings of the String params in another one ("StringsAnimation", with class information):
+// the tests of the older readers load files that these versions saved (Tests/data/StringAnimation-*.ntp).
+inline std::string
+withoutKeyframeIDs(std::string xml)
+{
+    const std::string start("<KeyframeStrings>"), end("</KeyframeStrings>"), choiceType("<Type>Choice</Type>");
+    const std::string empty("<count>0</count><item_version>0</item_version>");
+    int choices = 0;
+    for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos + 1)) {
+        // the type of the param, before its values
+        const std::size_t type = xml.rfind("<Type>", pos);
+        if ( (type == std::string::npos) || (xml.compare(type, choiceType.size(), choiceType) != 0) ) {
+            continue;
+        }
+        const std::size_t e = xml.find(end, pos);
+        if (e == std::string::npos) {
+            ADD_FAILURE() << "unterminated " << start;
+
+            return xml;
+        }
+        xml.replace( pos + start.size(), e - pos - start.size(), empty );
+        ++choices;
+    }
+    if (choices == 0) {
+        ADD_FAILURE() << "no Choice param";
+    }
+
+    return xml;
+}
+#endif // KNOB_SERIALIZATION_VERSION
+
 // false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
 // software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
 // (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and

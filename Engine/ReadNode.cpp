@@ -452,7 +452,7 @@ ReadNodePrivate::cloneGenericKnobs()
                         //    filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                         //    id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                         //}
-                        isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
+                        isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
                     }
                 } else {
                     (*it2)->clone( serializedKnob.get() );

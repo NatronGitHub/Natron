@@ -64,6 +64,7 @@ struct PasteUndoCommandPrivate
     KnobSerializationPtr originalSerialization;
     KnobIPtr fromKnob;
     RotoItemKnobStates itemStates; // the selected Roto items that kept their own value before the paste
+    ChoiceKeyframeOptionStates options; // the missing options that the keyframes kept before the paste
 
     PasteUndoCommandPrivate()
         : knob()
@@ -72,6 +73,7 @@ struct PasteUndoCommandPrivate
         , targetDimension(-1)
         , originalSerialization()
         , itemStates()
+        , options()
     {
         originalSerialization = std::make_shared<KnobSerialization>();
     }
@@ -144,6 +146,8 @@ PasteUndoCommand::undo()
     copyFrom(_imp->originalSerialization->getKnob(), false);
     // the selected Roto items that kept their own value get it back (#2533)
     _imp->itemStates.restore();
+    // the keyframes get back the missing options that they kept
+    _imp->options.restore();
 } // undo
 
 void
@@ -151,6 +155,7 @@ PasteUndoCommand::redo()
 {
     // the selected Roto items that keep their own value, which the paste replaces (#2533)
     _imp->itemStates.record( _imp->knob.lock()->getKnob() );
+    _imp->options.record( _imp->knob.lock()->getKnob() );
     copyFrom(_imp->fromKnob, true);
 } // undo
 
@@ -162,20 +167,31 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
 
     switch (_imp->type) {
     case eKnobClipBoardTypeCopyAnim: {
+        // The keyframes of a choice param get the options of the copied keyframes, by ID, if the param has them, and
+        // the options that the copied param keeps while they are missing (KnobChoice::getKeyframeOptionIDsFor()); the
+        // others keep their indices. The undo gives back the target's (undo()). Read before the copy, which may be to
+        // the same param.
+        KnobChoice* toChoice = dynamic_cast<KnobChoice*>( internalKnob.get() );
+        KnobChoice* fromChoice = (isRedo && toChoice) ? dynamic_cast<KnobChoice*>( serializedKnob.get() ) : NULL;
+        const KnobChoice::KeyframeOptionIDs fromIDs = fromChoice ? fromChoice->getKeyframeOptionIDsFor(*toChoice) : KnobChoice::KeyframeOptionIDs();
+        KnobChoice::KeyframeOptionIDs toIDs;
         internalKnob->beginChanges();
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
-                CurvePtr fromCurve;
-                if ( ( i == _imp->targetDimension) && ( _imp->fromDimension != -1) ) {
-                    fromCurve = serializedKnob->getCurve(ViewIdx(0), _imp->fromDimension);
-                } else {
-                    fromCurve = serializedKnob->getCurve(ViewIdx(0), i);
-                }
+                const int fromDimension = ( ( i == _imp->targetDimension) && ( _imp->fromDimension != -1) ) ? _imp->fromDimension : i;
+                CurvePtr fromCurve = serializedKnob->getCurve(ViewIdx(0), fromDimension);
                 if (!fromCurve) {
                     continue;
                 }
                 internalKnob->cloneCurve(ViewIdx(0), i, *fromCurve);
+                if ( fromDimension < (int)fromIDs.size() ) {
+                    toIDs.resize( internalKnob->getDimension() );
+                    toIDs[i] = fromIDs[fromDimension];
+                }
             }
+        }
+        if ( !toIDs.empty() ) {
+            toChoice->setKeyframeOptionIDs(toIDs);
         }
         internalKnob->endChanges();
         break;

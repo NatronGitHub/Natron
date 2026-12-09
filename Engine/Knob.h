@@ -1810,6 +1810,35 @@ protected:
     {
     }
 
+    /**
+     * @brief Called when a keyframe is set at time (setValueAtTime(), setKeyFrame()), whatever its value, also when
+     * the set is queued (isSetValueCurrentlyPossible()).
+     * Derived knobs can use it to refresh any data structure related to keyframes it may have.
+     **/
+    virtual void keyframeSet_virtual(int /*dimension*/,
+                                     double /*time*/)
+    {
+    }
+
+    /**
+     * @brief Called when the keyframe at time oldTime is moved or transformed: it is now newKey.
+     * Derived knobs can use it to refresh any data structure related to keyframes it may have.
+     **/
+    virtual void keyframeMoved_virtual(int /*dimension*/,
+                                       double /*oldTime*/,
+                                       const KeyFrame& /*newKey*/)
+    {
+    }
+
+    /**
+     * @brief Called when the keyframes of dimension were replaced by those of curve (cloneCurve(), e.g. an undo).
+     * Derived knobs can use it to refresh any data structure related to keyframes it may have.
+     **/
+    virtual void keyframesCloned_virtual(int /*dimension*/,
+                                         const Curve& /*curve*/)
+    {
+    }
+
     void cloneGuiCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
 
     void cloneInternalCurvesIfNeeded(std::map<int, Natron::ValueChangedReasonEnum>& modifiedDimensions);
@@ -2223,6 +2252,9 @@ protected:
 
     virtual void resetExtraToDefaultValue(int /*dimension*/) {}
 
+    // the GUI curve that gets the keys of the sets queued during a render (KnobImpl.h)
+    CurvePtr guiCurveForQueuedKeys(ViewSpec view, int dimension) const;
+
 private:
 
     virtual void copyValuesFromCurve(int dim) OVERRIDE FINAL;
@@ -2239,7 +2271,6 @@ private:
     // Adds the key of a set queued during a render (see isSetValueCurrentlyPossible()) to the GUI curve, on the main
     // thread; returns true if it did, and *added tells whether the GUI curve had no key at that time
     bool addQueuedKeyFrameToGuiCurve(const KeyFrame& key, ViewSpec view, int dimension, Natron::ValueChangedReasonEnum reason, bool* added);
-    CurvePtr guiCurveForQueuedKeys(ViewSpec view, int dimension) const;
 
     T clampToMinMax(const T& value, int dimension) const;
 

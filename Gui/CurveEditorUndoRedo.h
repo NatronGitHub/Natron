@@ -40,6 +40,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Curve.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/RotoContext.h"
 #include "Engine/Transform.h"
 
@@ -179,6 +180,7 @@ private:
 private:
     CurveGuiPtr _guiCurve;
     CurvePtr _oldCurve;
+    ChoiceKeyframeOptionStates _oldOptions; // the missing options that the keyframes of _oldCurve keep
 };
 
 //////////////////////////////REMOVE  MULTIPLE KEYS COMMAND//////////////////////////////////////////////
@@ -207,6 +209,7 @@ private:
     std::map<CurveGuiPtr, std::vector<KeyFrame> > _keys;
     CurveWidget* _curveWidget;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the removal
+    ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
 };
 
 //////////////////////////////MOVE KEY COMMAND//////////////////////////////////////////////
@@ -388,9 +391,11 @@ private:
     Transform::Matrix3x3 _matrix, _invMatrix;
     std::map<CurveGuiPtr, CurvePtr> _oldCurves; // the curves of the parameters before the transform
     std::list<std::pair<KeyPtr, KeyFrame> > _oldKeys; // the selected keyframes before the transform
+    ChoiceKeyframeOptionStates _oldOptions; // the missing options that the keyframes of _oldCurves keep
     // after the transform (saved at the first undo), so that a redo gives them back exactly too
     std::map<CurveGuiPtr, CurvePtr> _newCurves;
     std::list<std::pair<KeyPtr, KeyFrame> > _newKeys;
+    ChoiceKeyframeOptionStates _newOptions;
 };
 
 NATRON_NAMESPACE_EXIT

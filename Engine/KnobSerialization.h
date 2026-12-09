@@ -34,6 +34,8 @@
 #include <stdexcept>
 #include <vector>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #if !defined(SBK_RUN) && !defined(Q_MOC_RUN)
 // clang-format off
@@ -43,6 +45,7 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
 // /opt/local/include/boost/serialization/smart_cast.hpp:254:25: warning: unused parameter 'u' [-Wunused-parameter]
 #include <boost/archive/xml_iarchive.hpp>
 #include <boost/archive/xml_oarchive.hpp>
+#include <boost/serialization/level.hpp>
 #include <boost/serialization/list.hpp>
 #include <boost/serialization/map.hpp>
 #include <boost/serialization/vector.hpp>
@@ -84,7 +87,11 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 // the option ID of every dimension of a choice ("ChoiceLabel", then "DimensionChoiceLabels" for a choice of more than
 // one dimension, the view pair of an OpenFX plug-in), which a view param is restored by (KnobChoice::restoreIndices())
 #define KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS 15
-#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS
+// the string of every keyframe, by keyframe time, one map per dimension ("KeyframeStrings", after the values): the option
+// ID of each keyframe of a choice, next to the index curve, which stays as before (a loaded keyframe gets the option of
+// its ID: KnobChoice::restoreKeyframeOptions())
+#define KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS 16
+#define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS
 
 #define VALUE_SERIALIZATION_INTRODUCES_CHOICE_LABEL 2
 #define VALUE_SERIALIZATION_INTRODUCES_EXPRESSIONS 3
@@ -97,6 +104,24 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define MASTER_SERIALIZATION_INTRODUCE_MASTER_TRACK_NAME 2
 #define MASTER_SERIALIZATION_INTRODUCE_MASTER_NODE_NAME_FULL 3
 #define MASTER_SERIALIZATION_VERSION MASTER_SERIALIZATION_INTRODUCE_MASTER_NODE_NAME_FULL
+
+#if !defined(SBK_RUN) && !defined(Q_MOC_RUN)
+// The strings of the keyframes ("KeyframeStrings": the option IDs of the keyframes of a Choice,
+// ChoiceExtraData::_keyframeChoiceStrings) are saved without the class information (class_id, tracking level and
+// version attributes) that an archive writes on the first object of each class only. Natron reads every knob element of
+// a file, in the order it wrote them, but a project edited by hand or by a script (as the tests make the projects of
+// older versions) may have lost the element that carries it: the next ones would then be read with the version of
+// another class, which Boost 1.84 and later refuse ("class version"). No other saved data has these types.
+typedef std::pair<const double, std::string> KnobSerializationKeyframeString;
+typedef std::map<double, std::string> KnobSerializationKeyframeStrings;
+typedef std::vector<KnobSerializationKeyframeStrings> KnobSerializationDimensionKeyframeStrings;
+static_assert(std::is_same<KnobSerializationDimensionKeyframeStrings,
+              NATRON_NAMESPACE::KnobChoice::KeyframeOptionIDs>::value,
+              "the option IDs of the keyframes are saved with the type of KnobChoice::getKeyframeOptionIDs()");
+BOOST_CLASS_IMPLEMENTATION(KnobSerializationKeyframeString, boost::serialization::object_serializable)
+BOOST_CLASS_IMPLEMENTATION(KnobSerializationKeyframeStrings, boost::serialization::object_serializable)
+BOOST_CLASS_IMPLEMENTATION(KnobSerializationDimensionKeyframeStrings, boost::serialization::object_serializable)
+#endif
 
 NATRON_NAMESPACE_ENTER
 
@@ -188,7 +213,7 @@ public:
 
 
     ChoiceExtraData()
-        : TypeExtraData(), _choiceString(), _dimensionChoiceStrings(), _entries(), _helpStrings() {}
+        : TypeExtraData(), _choiceString(), _dimensionChoiceStrings(), _keyframeChoiceStrings(), _entries(), _helpStrings() {}
 
     virtual ~ChoiceExtraData() {}
 
@@ -198,6 +223,11 @@ public:
     // a layer of an input that is not there), whatever the index. Empty when the file is older than KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS: a view param
     // is then restored by its indices only.
     std::vector<std::string> _dimensionChoiceStrings;
+    // The option ID of every keyframe of every dimension, by keyframe time ("" for an index that is not an option). Empty
+    // when no dimension is animated, for a view param (whose keyframes are view indices), and when the file is older than
+    // KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS: the keyframes then keep their saved indices
+    // (KnobChoice::restoreKeyframeOptions()).
+    KnobSerializationDimensionKeyframeStrings _keyframeChoiceStrings;
     std::vector<std::string> _entries;
     std::vector<std::string> _helpStrings;
 };
@@ -680,6 +710,7 @@ private:
             ar & ::boost::serialization::make_nvp("item", _values[i]);
         }
 
+        ChoiceExtraData* cdata = dynamic_cast<ChoiceExtraData*>(_extraData);
         ////restore extra datas
         if (isParametric) {
             std::list<Curve > curves;
@@ -691,8 +722,11 @@ private:
                 isString->saveAnimation(&extraDatas);
             }
             ar & ::boost::serialization::make_nvp("StringsAnimation", extraDatas);
+        } else if (cdata) {
+            // The keyframes keep their indices in the curves above, and get their option IDs here. (Natron 2.5 doesn't
+            // read this layout: it refuses a knob of a later version, and a project of Natron 2.6, NodeSerialization 16.)
+            ar & ::boost::serialization::make_nvp("KeyframeStrings", cdata->_keyframeChoiceStrings);
         }
-        ChoiceExtraData* cdata = dynamic_cast<ChoiceExtraData*>(_extraData);
         if (cdata) {
             ar & ::boost::serialization::make_nvp("ChoiceLabel", cdata->_choiceString);
             if (_dimension > 1) {
@@ -753,6 +787,11 @@ private:
     void load(Archive & ar,
               const unsigned int version)
     {
+        // the next elements of the archive are unknown: nothing after them can be read (as NodeSerialization::load())
+        if (version > KNOB_SERIALIZATION_VERSION) {
+            throw std::invalid_argument("The project you're trying to load contains data produced by a more recent "
+                                        "version of Natron, which makes it unreadable");
+        }
         _version = version;
         assert(!_knob);
         std::string name;
@@ -821,6 +860,17 @@ private:
             // in the Reader context, the script name must be kOfxImageEffectFileParamName, @see kOfxImageEffectContextReader
             if ( !isFile || ( isFile && (isFile->getName() != kOfxImageEffectFileParamName) ) ) {
                 isStringAnimated->loadAnimation(extraDatas);
+            }
+        } else if ( isChoice && (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) ) {
+            ChoiceExtraData* cData = dynamic_cast<ChoiceExtraData*>(_extraData);
+            assert(cData);
+            KnobSerializationDimensionKeyframeStrings ids;
+            ar & ::boost::serialization::make_nvp("KeyframeStrings", ids);
+            if ( (int)ids.size() > _dimension ) {
+                ids.resize(_dimension);
+            }
+            if (cData) {
+                cData->_keyframeChoiceStrings.swap(ids);
             }
         }
         if ( ( (version >= KNOB_SERIALIZATION_INTRODUCES_SLAVED_TRACKS) && (version < KNOB_SERIALIZATION_REMOVE_SLAVED_TRACKS) ) &&
@@ -1043,6 +1093,7 @@ public:
                 extraData->_dimensionChoiceStrings[0] = pending;
             }
             extraData->_choiceString = extraData->_dimensionChoiceStrings.empty() ? std::string() : extraData->_dimensionChoiceStrings[0];
+            extraData->_keyframeChoiceStrings = isChoice->getKeyframeOptionIDs();
             _extraData = extraData;
         }
         if (_isUserKnob) {

@@ -36,6 +36,7 @@
 
 #include "Global/Macros.h"
 
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,11 +65,13 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/Curve.h"
 #include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/Project.h"
+#include "Engine/Transform.h"
 
 #include "OfxTestPlugin.h"
 
@@ -550,9 +553,9 @@ TEST_F(OfxChoiceOrderTest, TooltipAndExplicitOrder)
 }
 
 // Regression test: the options of an animated Choice param change (a plug-in rebuilds its menu, Natron refreshes a
-// layer menu). Its keyframes stay as they were, none is added, and the menu shows the option at the current frame,
-// which the render gets. Before the fix, the value was set again (KnobChoice::findAndSetOldChoice()), which, on an
-// animated knob, sets a keyframe at the current frame.
+// layer menu). None of its keyframes is added or removed, each keeps its option, and the menu shows the option at the
+// current frame, which the render gets. Before the fix, the value was set again (KnobChoice::findAndSetOldChoice()),
+// which, on an animated knob, sets a keyframe at the current frame.
 TEST_F(OfxChoiceOrderTest, AnimatedOptionsChangeAddsNoKeyframe)
 {
     SKIP_IF_NO_PLUGIN();
@@ -572,8 +575,177 @@ TEST_F(OfxChoiceOrderTest, AnimatedOptionsChangeAddsNoKeyframe)
     entries.push_back( ChoiceOption("d") );
     knob->populateChoices(entries);
     EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
-    EXPECT_EQ( 2, knob->getValueAtTime(now + 10.) );
-    EXPECT_EQ( 1, knob->getValueAtTime(now + 20.) );
-    EXPECT_EQ( 2, knob->getValueAtTime(now) );
-    EXPECT_EQ( std::string("d"), knob->getActiveEntry().id );
+    EXPECT_EQ( 1, knob->getValueAtTime(now + 10.) ); // c
+    EXPECT_EQ( 0, knob->getValueAtTime(now + 20.) ); // b
+    EXPECT_EQ( 1, knob->getValueAtTime(now) );
+    EXPECT_EQ( std::string("c"), knob->getActiveEntry().id );
+}
+
+// A Choice param whose options have IDs (as an OFX Choice with kOfxParamPropChoiceEnum, or a menu of layers): its
+// keyframes follow their options when the options change. A keyframe whose option is not there keeps its index, and
+// its option (a project saves it), which it gets when the option comes back.
+TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionIDs)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("keyframeIDsTest"), 1);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    knob->populateChoices(entries);
+    knob->setValueAtTime(10., 2, ViewSpec::all(), 0); // c
+    knob->setValueAtTime(20., 0, ViewSpec::all(), 0); // a
+    // a, b: c is missing
+    knob->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 2 ) );
+    EXPECT_EQ( 2, knob->getValueAtTime(10.) );
+    EXPECT_EQ( 0, knob->getValueAtTime(20.) );
+    const std::map<double, std::string> saved = { { 10., "c" }, { 20., "a" } };
+    ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+    EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    // c, a, b
+    std::vector<ChoiceOption> reordered;
+    reordered.push_back( ChoiceOption("c") );
+    reordered.push_back( ChoiceOption("a") );
+    reordered.push_back( ChoiceOption("b") );
+    knob->populateChoices(reordered);
+    EXPECT_EQ( 0, knob->getValueAtTime(10.) );
+    EXPECT_EQ( 1, knob->getValueAtTime(20.) );
+    EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+}
+
+// The undo commands of the curve editor, the dope sheet and Paste Animation put the keyframes back: by setting them
+// again (the undo of a deletion), or by cloning the old curve (the undo of a transform or of a keyframe edit). The
+// keyframes then get back the options that they kept while they were missing (ChoiceKeyframeOptionStates,
+// KnobChoice::setKeyframeOptionIDs()), and a clone keeps those of the keyframes that it doesn't change. A transform moves
+// the option with its keyframe; removeAnimation() drops them all.
+TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("undoOptionsTest"), 1);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    knob->populateChoices(entries);
+    knob->setValueAtTime(10., 2, ViewSpec::all(), 0); // c
+    knob->setValueAtTime(20., 0, ViewSpec::all(), 0); // a
+    knob->setValueAtTime(30., 1, ViewSpec::all(), 0); // b
+    // a, b: c is missing, the keyframe at the frame 10 keeps it
+    knob->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 2 ) );
+    const std::map<double, std::string> saved = { { 10., "c" }, { 20., "a" }, { 30., "b" } };
+    ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+    ASSERT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    const CurvePtr curve = knob->getCurve(ViewIdx(0), 0, true);
+    ASSERT_TRUE( bool(curve) );
+
+    // a deletion and its undo, which sets the keyframe again (KnobGui::setKeyframes())
+    {
+        ChoiceKeyframeOptionStates states;
+        states.record(knob);
+        KeyFrame deleted;
+        ASSERT_TRUE( curve->getKeyFrameWithTime(10., &deleted) );
+        static_cast<KnobI*>( knob.get() )->deleteValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, true);
+        ASSERT_TRUE( knob->setKeyFrame(deleted, ViewSpec::all(), 0, eValueChangedReasonUserEdited) );
+        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // set: index 2 is no option
+        states.restore();
+        EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    }
+    // a transform of the keyframe at the frame 10 to the frame 15, and its undo, which clones the old curve
+    {
+        ChoiceKeyframeOptionStates states;
+        states.record(knob);
+        const Curve old(*curve);
+        KeyFrame moved;
+        const Transform::Matrix3x3 matrix = Transform::matTransformCanonical(5., 0., 1., 1., 0., 0., true, 0., 0., 0.);
+        ASSERT_TRUE( knob->transformValueAtTime(eCurveChangeReasonInternal, 10., ViewSpec::all(), 0, matrix, &moved) );
+        ASSERT_EQ( 15., moved.getTime() );
+        const std::map<double, std::string> transformed = { { 15., "c" }, { 20., "a" }, { 30., "b" } };
+        EXPECT_EQ( transformed, knob->getKeyframeOptionIDs()[0] );
+        knob->cloneCurve(ViewSpec::all(), 0, old);
+        EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] ); // no keyframe at the frame 15 now
+        states.restore();
+        EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    }
+    // a clone that doesn't change the keyframe keeps its option
+    {
+        const Curve same(*curve);
+        knob->cloneCurve(ViewSpec::all(), 0, same);
+        EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    }
+    // the option comes back: the keyframe gets it
+    knob->populateChoices(entries);
+    EXPECT_EQ( 2, knob->getValueAtTime(10.) );
+    EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+
+    // removeAnimation() drops the options with the keyframes: a new keyframe on the index that c had gets the option there
+    knob->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 2 ) );
+    knob->removeAnimation(ViewSpec::all(), 0);
+    EXPECT_TRUE( knob->getKeyframeOptionIDs().empty() );
+    knob->setValueAtTime(10., 2, ViewSpec::all(), 0);
+    EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] );
+}
+
+namespace {
+// A holder that can be set to render, as an effect whose node renders in the GUI: the values set then are queued
+// (KnobHolder::isSetValueCurrentlyPossible())
+class RenderingHolder
+    : public KnobHolder
+{
+public:
+    RenderingHolder()
+        : KnobHolder( appPTR->getTopLevelInstance() )
+    {
+    }
+
+    virtual void initializeKnobs() OVERRIDE FINAL {}
+
+    void setRendering(bool rendering) { _rendering = rendering; }
+
+protected:
+    virtual bool canSetValue() const OVERRIDE FINAL { return !_rendering; }
+
+private:
+    bool _rendering = false;
+};
+} // anonymous namespace
+
+// Regression test: a plug-in rebuilds the options of a StrChoice param one at a time while its node renders, when the
+// values set are queued: each change of the options reads the keyframes as the previous one left them. Before the fix,
+// the remap queued its sets, and the next change of the options read the old indices. This covers the internal curve
+// only (the holder has no GUI, so it has no GUI curve); a knob without a KnobGui keeps the residual limitation that the
+// values queued with the old indices are set again when the render ends (dequeueValuesSet()), as static values are.
+TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionsDuringRender)
+{
+    SKIP_IF_NO_PLUGIN();
+    RenderingHolder holder;
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(&holder, std::string("renderingTest"), 1);
+    knob->setOptionRestoration(KnobChoice::eOptionRestorationExactIDOrDefault);
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    knob->populateChoices(entries);
+    knob->setValueAtTime(5., 2, ViewSpec::all(), 0); // c
+    holder.setRendering(true);
+    ASSERT_FALSE( holder.isSetValueCurrentlyPossible() );
+    const CurvePtr curve = knob->getCurve(ViewIdx(0), 0, true);
+    ASSERT_TRUE( bool(curve) );
+    KeyFrame key;
+    // reset, then b, then b and c
+    knob->resetChoices();
+    knob->populateChoices( std::vector<ChoiceOption>( entries.begin() + 1, entries.begin() + 2 ) );
+    ASSERT_TRUE( curve->getKeyFrameWithTime(5., &key) );
+    EXPECT_EQ( 0., key.getValue() ); // the default, while c is missing
+    knob->populateChoices( std::vector<ChoiceOption>( entries.begin() + 1, entries.end() ) );
+    ASSERT_TRUE( curve->getKeyFrameWithTime(5., &key) );
+    EXPECT_EQ( 1., key.getValue() ); // c
+    holder.setRendering(false);
+    knob->dequeueValuesSet(true);
+    EXPECT_EQ( 1, knob->getValueAtTime(5.) );
+    const std::map<double, std::string> saved = { { 5., "c" } };
+    EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
+    knob.reset();
 }

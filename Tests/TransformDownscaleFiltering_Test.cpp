@@ -137,9 +137,9 @@ asShownBy(const KnobIPtr& knob,
 }
 
 // xml as saved by a version where the Choice named choiceName was the Boolean booleanName: a Boolean has no
-// ChoiceLabel. value is the value the Boolean gets (0 or 1), or -1 to keep the Choice's (an animated or linked
-// Choice keyed or computed as Off and Exact). The Choice must be saved (not at its default). With several Choices of
-// that name (a project), the first one.
+// KeyframeStrings and no ChoiceLabel. value is the value the Boolean gets (0 or 1), or -1 to keep the Choice's
+// (an animated or linked Choice keyed or computed as Off and Exact). The Choice must be saved (not at its default).
+// With several Choices of that name (a project), the first one.
 bool
 asSavedWithTheBoolean(std::string* xml,
                       const std::string& choiceName,
@@ -154,17 +154,21 @@ asSavedWithTheBoolean(std::string* xml,
         return false;
     }
     std::string knob = xml->substr(begin, end - begin);
-    const std::string::size_type labelBegin = knob.find("<ChoiceLabel>");
-    const std::string::size_type labelEnd = knob.find("</ChoiceLabel>");
+    // the keyframe option IDs follow the values, the ChoiceLabel follows them (a Choice of one dimension has no
+    // DimensionChoiceLabels)
+    const std::string stringsBegin = "<KeyframeStrings>";
+    const std::string labelEnd = "</ChoiceLabel>";
+    const std::string::size_type labelsBegin = knob.find(stringsBegin);
+    const std::string::size_type labelsEnd = knob.find(labelEnd);
     const std::string::size_type typePos = knob.find("<Type>Choice</Type>");
     const std::string::size_type valueBegin = knob.find("<Value>");
     const std::string::size_type valueEnd = knob.find("</Value>");
-    if ( (labelBegin == std::string::npos) || (labelEnd == std::string::npos) || (typePos == std::string::npos) ||
+    if ( (labelsBegin == std::string::npos) || (labelsEnd == std::string::npos) || (typePos == std::string::npos) ||
          (valueBegin == std::string::npos) || (valueEnd == std::string::npos) ) {
         return false;
     }
     // from the end, so that the positions stay valid
-    knob.erase( labelBegin, labelEnd + std::string("</ChoiceLabel>").size() - labelBegin );
+    knob.erase( labelsBegin, labelsEnd + labelEnd.size() - labelsBegin );
     if (value >= 0) {
         knob.replace( valueBegin, valueEnd - valueBegin, std::string("<Value>") + (value ? "1" : "0") );
     }

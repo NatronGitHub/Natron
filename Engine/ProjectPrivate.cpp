@@ -281,7 +281,7 @@ ProjectPrivate::restoreFromSerialization(const ProjectSerialization & obj,
                                 //    filterKnobChoiceOptionCompat(getPluginID(), serialization.getPluginMajorVersion(), serialization.getPluginMinorVersion(), projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, serializedName, &optionID);
                                 //    id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                                 //}
-                                isChoice->choiceRestoration(choiceSerialized, optionID, id);
+                                isChoice->choiceRestoration(choiceSerialized, optionID, id, std::vector<std::string>(), choiceData->_keyframeChoiceStrings);
                             }
                         }
                     } else {

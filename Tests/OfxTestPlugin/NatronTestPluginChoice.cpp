@@ -32,13 +32,17 @@
 // net.natron.test.ChoiceRestore (Tests/OfxChoiceRestore_Test.cpp): how a project restores a Choice param (#1876).
 // Params:
 // - noIDs: options B, C, D, without option IDs (no kOfxParamPropChoiceEnum), as a plug-in that doesn't use Natron's
-//   extension: restored by the saved index;
-// - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID;
+//   extension: restored by the saved index; it animates (kOfxParamPropAnimates = 1);
+// - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID; it animates;
 // - dynamic: options A, B when described, which the instance replaces by X, Y, Z when it is created, as a menu built
 //   from the inputs: its options are not fixed;
 // - fromInput: options A, B when described, which the instance replaces by X, Y, Z when its Source clip changes and has
 //   an image (a non-empty region of definition), as a menu built from the inputs, which a project only connects after
-//   it has loaded the values.
+//   it has loaded the values;
+// - fromInputReordered: as fromInput, with the options Y, X when described, and it animates: the options that it had
+//   when the project was saved are not those of the describe, which has some of them at other indices.
+// Counters ("ChoiceRestore.*"): instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which
+// instanceChanged read).
 //
 // net.natron.test.StrChoice (Tests/OfxStrChoiceParam_Test.cpp): OFX 1.5 StrChoice params
 // (kOfxParamTypeStrChoice). Params:
@@ -320,13 +324,14 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
         return stat;
     }
     const char* const noIDs[] = { "B", "C", "D" };
-    if ( !defineChoice(paramSet, "noIDs", noIDs, 3, 0, 0) ) {
+    OfxPropertySetHandle props = defineChoice(paramSet, "noIDs", noIDs, 3, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     const char* const withIDs[] = { "A", "B", "C" };
     const char* const ids[] = { "a", "b", "c" };
-    OfxPropertySetHandle props = defineChoice(paramSet, "withIDs", withIDs, 3, 0, 0);
-    if (!props) {
+    props = defineChoice(paramSet, "withIDs", withIDs, 3, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     for (int i = 0; i < 3; ++i) {
@@ -336,6 +341,11 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
     }
     const char* const dynamic[] = { "A", "B" };
     if ( !defineChoice(paramSet, "dynamic", dynamic, 2, 0, 0) || !defineChoice(paramSet, "fromInput", dynamic, 2, 0, 0) ) {
+        return kOfxStatFailed;
+    }
+    const char* const reordered[] = { "Y", "X" };
+    props = defineChoice(paramSet, "fromInputReordered", reordered, 2, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
 
@@ -368,7 +378,26 @@ setInstanceOptions(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// a change of the Source clip, which has an image: the options of "fromInput" follow it
+// a change of "withIDs": count its value at the time of the change
+OfxStatus
+instanceChangedWithIDs(OfxImageEffectHandle effect,
+                       double time)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    int value = -1;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "withIDs", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    natronTestIncrementCounter( "ChoiceRestore.instanceChanged.withIDs." + std::to_string(value) );
+
+    return kOfxStatOK;
+}
+
+// a change of the Source clip, which has an image: the options of "fromInput" and "fromInputReordered" follow it; a
+// change of "withIDs" is counted
 OfxStatus
 instanceChangedChoiceRestore(OfxImageEffectHandle effect,
                              OfxPropertySetHandle inArgs)
@@ -376,6 +405,15 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
     const char* type = 0;
     const char* name = 0;
     double time = 0.;
+    if ( inArgs &&
+         (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
+         (std::strcmp(type, kOfxTypeParameter) == 0) &&
+         (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name &&
+         (std::strcmp(name, "withIDs") == 0) ) {
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+
+        return instanceChangedWithIDs(effect, time);
+    }
     if ( !inArgs ||
          (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) != kOfxStatOK) || !type ||
          (std::strcmp(type, kOfxTypeClip) != 0) ||
@@ -391,7 +429,9 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
         return kOfxStatOK;
     }
 
-    return setInstanceOptions(effect, "fromInput");
+    const OfxStatus stat = setInstanceOptions(effect, "fromInput");
+
+    return (stat == kOfxStatOK) ? setInstanceOptions(effect, "fromInputReordered") : stat;
 }
 
 OfxStatus

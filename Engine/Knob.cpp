@@ -1178,6 +1178,7 @@ KnobHelper::moveValueAtTimeInternal(bool useGuiCurve,
         assert(guiCurve);
         guiCurve->moveKeyFrameValueAndTime(time, dt, dv, 0);
     }
+    keyframeMoved_virtual(dimension, time, *newKey);
 
 
     if (_signalSlotHandler) {
@@ -1325,6 +1326,7 @@ KnobHelper::transformValueAtTimeInternal(bool useGuiCurve,
         }
     }
 
+    keyframeMoved_virtual(dimension, time, *newKey);
 
     if (_signalSlotHandler) {
         _signalSlotHandler->s_keyFrameMoved(view, dimension, time, p.x);
@@ -1390,8 +1392,9 @@ KnobHelper::cloneCurve(ViewSpec view,
         _signalSlotHandler->s_animationAboutToBeRemoved(view, dimension);
         _signalSlotHandler->s_animationRemoved(view, dimension);
     }
-    animationRemoved_virtual(dimension);
     thisCurve->clone(curve);
+    // (not animationRemoved_virtual(): the keyframes are replaced, and those that are the same keep their data)
+    keyframesCloned_virtual(dimension, curve);
     if (!useGuiCurve) {
         evaluateValueChange(dimension, getCurrentTime(), view,  eValueChangedReasonNatronInternalEdited);
         guiCurveCloneInternalCurve(eCurveChangeReasonInternal, view, dimension, eValueChangedReasonNatronInternalEdited);
