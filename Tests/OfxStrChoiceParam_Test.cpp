@@ -45,6 +45,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QTemporaryDir>
+
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
 // clang-format off
 GCC_DIAG_OFF(unused-parameter)
@@ -77,6 +79,7 @@ GCC_DIAG_ON(unused-parameter)
 #include "Engine/Transform.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 // Tests/OfxTestPlugin/NatronTestPluginChoice.cpp
 #define kNatronTestPluginStrChoice "net.natron.test.StrChoice"
@@ -971,6 +974,55 @@ TEST_F(OfxStrChoiceParamTest, KeyframesOfMissingOptionFollowEdits)
     EXPECT_EQ( std::string("b"), enumAt(param, 4.) );
 }
 
+// A project saved as Python sets the keyframes of a StrChoice param by enum, also the enum that a keyframe keeps while
+// the plug-in removed it: the plug-in that loads it may have its options in another order. An enum that it doesn't
+// have gives a keyframe on the default, with a warning, as in an .ntp project.
+TEST_F(OfxStrChoiceParamTest, PythonProjectKeepsKeyframeEnums)
+{
+    SKIP_IF_NO_PLUGIN();
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const OfxParamHandle param = paramHandle(_node, "strAnimates");
+    const OfxParameterSuiteV1* suite = NatronTestPlugin::parameterSuite();
+    ASSERT_TRUE( setKeyframes(param) );
+    ASSERT_EQ( kOfxStatOK, suite->paramSetValueAtTime(param, 9., "b") );
+    // c, b: the keyframe at the frame 1 has the default and keeps a
+    ASSERT_TRUE( rebuildOptions(param, "cb") );
+    const std::string nodeName = _node->getScriptName();
+    _knob.reset();
+
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const QString name = QString::fromUtf8("StrChoiceKeyframes.py");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatPython ) );
+    destroy(_node);
+    QByteArray script = NatronTest::readFile(dir + name);
+    const QByteArray b("param.setValueAtTime(\"b\", ");
+    ASSERT_EQ( 1, script.count( QByteArray("param.setValueAtTime(\"a\", ") ) ) << script.constData();
+    ASSERT_EQ( 1, script.count( QByteArray("param.setValueAtTime(\"c\", ") ) ) << script.constData();
+    ASSERT_EQ( 1, script.count(b) ) << script.constData();
+    // an enum that the plug-in doesn't have
+    script.replace( b, QByteArray("param.setValueAtTime(\"z\", ") );
+    ASSERT_TRUE( NatronTest::writeFile(dir + name, script) );
+
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    NodePtr loaded = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(loaded) );
+    const OfxParamHandle loadedParam = paramHandle(loaded, "strAnimates");
+    ASSERT_TRUE(loadedParam != 0);
+    // the options of the plug-in: a, b, c
+    EXPECT_EQ( std::string("a a a c b"), enumsAtFrames(loadedParam) );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( loaded->getKnobByName("strAnimates") );
+    ASSERT_TRUE( bool(knob) );
+    const std::map<double, std::string> ids = { { 1., "a" }, { 5., "c" }, { 9., "z" } };
+    ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+    EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
+    EXPECT_EQ( 1, logCount( std::string(), "\"z\" of the keyframe at frame 9 does not exist" ) );
+}
+
 // paramCopy copies the keyframes by enum, offset by dstOffset, and the value by its enum: the params of two instances,
 // of which one has its options in another order. The plug-in gets one change. A keyframe that keeps an enum that is
 // missing in the other param gets it. A param that doesn't have one of the enums is not changed. ofxParameter.rst,
@@ -1079,4 +1131,67 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
         EXPECT_EQ( c.warning ? 1 : 0, logCount(std::string(), "keyframe at frame") );
         destroy(restored);
     }
+}
+
+// ChoiceParam.setValue() and setValueAtTime() take an option ID, a label or an index (the option at that index now);
+// getValueID() and getValueIDAtTime() return the option ID. get(), getValue() and getValueAtTime(), which return the
+// index, issue a FutureWarning for a StrChoice param (shown outside __main__ too, #2635); an expression that reads one
+// gets the index, without a
+// warning. An option that the param doesn't have changes nothing, with a warning in the log.
+TEST_F(OfxStrChoiceParamTest, PythonOptionForms)
+{
+    SKIP_IF_NO_PLUGIN();
+    const std::string node = appPTR->getTopLevelInstance()->getAppIDString() + "." + _node->getFullyQualifiedName();
+    const std::string script =
+        "import warnings\n"
+        "n = " + node + "\n"
+        "p = n.getParam(\"strAnimates\")\n"
+        "with warnings.catch_warnings(record=True) as w:\n"
+        "    warnings.simplefilter(\"always\")\n"
+        "    p.setValueAtTime(\"a\", 1)\n"
+        "    p.setValueAtTime(\"Option C\", 5)\n"
+        "    p.setValueAtTime(1, 9)\n"
+        "    ids = [p.getValueIDAtTime(t) for t in (0, 1, 3, 5, 9)]\n"
+        "    assert ids == [\"a\", \"a\", \"a\", \"c\", \"b\"], ids\n"
+        "    p.setValueAtTime(\"nope\", 9)\n"
+        "    assert p.getValueIDAtTime(9) == \"b\", p.getValueIDAtTime(9)\n"
+        "    q = n.getParam(\"str\")\n"
+        "    q.setValue(\"Alpha\")\n"
+        "    assert q.getValueID() == \"alpha\", q.getValueID()\n"
+        "    q.setValue(\"green\")\n"
+        "    assert q.getValueID() == \"green\", q.getValueID()\n"
+        "    q.setValue(0)\n"
+        "    assert q.getValueID() == \"red\", q.getValueID()\n"
+        "    # an expression gets the index\n"
+        "    i = n.createIntParam(\"strIndex\", \"Index\")\n"
+        "    i.setExpression(\"thisNode.strAnimates.getValueAtTime(frame)\", False)\n"
+        "    assert i.getValueAtTime(5) == 2, i.getValueAtTime(5)\n"
+        "    assert not w, [str(x.message) for x in w]\n"
+        "    assert p.getValueAtTime(5) == 2\n"
+        "    assert p.getValue() in (0, 1, 2)\n"
+        "    assert q.get() == 0\n"
+        "    assert len(w) == 3, [str(x.message) for x in w]\n"
+        "    assert all(x.category is FutureWarning for x in w), [x.category for x in w]\n"
+        "    assert \"getValueID()\" in str(w[0].message), str(w[0].message)\n"
+        "# Python's default filters (warnings: Default Warning Filter) show it outside __main__ (a PyPlug, a callback):\n"
+        "# they ignore a DeprecationWarning there\n"
+        "import types\n"
+        "m = types.ModuleType(\"natronTestStrChoiceModule\")\n"
+        "m.p = p\n"
+        "exec(\"def read():\\n    return p.getValue()\\n\", m.__dict__)\n"
+        "with warnings.catch_warnings(record=True) as w:\n"
+        "    warnings.resetwarnings()\n"
+        "    warnings.filterwarnings(\"default\", category=DeprecationWarning, module=\"__main__\")\n"
+        "    warnings.filterwarnings(\"ignore\", category=DeprecationWarning)\n"
+        "    m.read()\n"
+        "    assert [x.category for x in w] == [FutureWarning], [x.category for x in w]\n"
+        "n.removeParam(i)\n";
+    appPTR->clearErrorLog_mt_safe();
+    std::string error, output;
+    EXPECT_TRUE( ::Natron::Python::interpretPythonScript(script, &error, &output) ) << error << output;
+    EXPECT_EQ( std::string(), error );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strAnimates") );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( 3, knob->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( 1, logCount( std::string(), "the option \"nope\" does not exist, the value stays" ) );
 }

@@ -1903,6 +1903,36 @@ ChoiceKeyframeOptionStates::restore() const
 }
 
 void
+KnobChoice::setKeyframeOfMissingOption(double time,
+                                       int dimension,
+                                       const std::string& optionID)
+{
+    // read the default before locking _entriesMutex (it locks the values)
+    const int defaultIndex = getDefaultValue(0);
+    int index = (defaultIndex >= 0) ? defaultIndex : 0;
+    MissingOptionEnum what = eMissingOptionUsingDefault;
+    ChoiceOption used;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if ( !_entries.empty() ) {
+            // as restoreKeyframeOptions(): the default, or the first option if the default is not one of the options
+            if ( defaultIndex >= (int)_entries.size() ) {
+                index = 0;
+                what = eMissingOptionUsingFirst;
+            }
+            used = _entries[index];
+        }
+        setMissingKeyframeOption_locked(dimension, time, optionID, index);
+    }
+    {
+        // a restoration: the keyframe keeps its option (keyframeSet_virtual())
+        RestoringValueScope restoring(this);
+        setValueAtTime(time, index, ViewSpec::all(), dimension);
+    }
+    warnMissingKeyframeOption(time, optionID, -1, what, used);
+}
+
+void
 KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
 {
     // the options are there when the project loads: a saved option that is not one of them was removed

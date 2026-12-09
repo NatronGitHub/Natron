@@ -682,6 +682,11 @@ KnobHelper::setHolder(KnobHolder* holder)
     _imp->holder = holder;
 }
 
+namespace {
+// the expressions that this thread is evaluating, of any knob (KnobHelper::isEvaluatingExpression())
+thread_local int tlsExpressionDepth = 0;
+} // anonymous namespace
+
 void
 KnobHelper::incrementExpressionRecursionLevel() const
 {
@@ -689,6 +694,7 @@ KnobHelper::incrementExpressionRecursionLevel() const
 
     assert(tls);
     ++tls->expressionRecursionLevel;
+    ++tlsExpressionDepth;
 }
 
 void
@@ -699,6 +705,14 @@ KnobHelper::decrementExpressionRecursionLevel() const
     assert(tls);
     assert(tls->expressionRecursionLevel > 0);
     --tls->expressionRecursionLevel;
+    assert(tlsExpressionDepth > 0);
+    --tlsExpressionDepth;
+}
+
+bool
+KnobHelper::isEvaluatingExpression()
+{
+    return tlsExpressionDepth > 0;
 }
 
 int

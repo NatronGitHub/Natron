@@ -636,6 +636,13 @@ public:
      **/
     KeyframeOptionIDs getKeyframeOptionIDsFor(const KnobChoice& to) const;
 
+    /**
+     * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
+     * project, ChoiceParam.setValueAtTime()): the keyframe gets the default, or the first option, keeps optionID
+     * (it gets the option if the plug-in adds it), and a warning goes to the load log. For a StrChoice param.
+     **/
+    void setKeyframeOfMissingOption(double time, int dimension, const std::string& optionID);
+
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
     // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices());
     // keyframeOptionIDs: the saved option IDs of the keyframes (restoreKeyframeOptions())

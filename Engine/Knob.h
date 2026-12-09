@@ -1719,6 +1719,9 @@ public:
 
     int getExpressionRecursionLevel() const;
 
+    /// Whether this thread is evaluating the expression of a knob (any knob: an expression reads other knobs)
+    static bool isEvaluatingExpression();
+
     class ExprRecursionLevel_RAII
     {
         const KnobHelper* _k;

@@ -2281,6 +2281,17 @@ exportKnobValues(int indentLevel,
                 }
                 KeyFrameSet::const_iterator computedKey = computedKeys.begin();
                 std::list<KeyFrame> derivatives;
+                // the option ID of each keyframe of a StrChoice param, its value, also one that the plug-in removed, which
+                // the keyframe keeps (KnobChoice::getKeyframeOptionIDs()); a newer version of the plug-in may have it at
+                // another index (ChoiceParam.setValueAtTime() takes it)
+                std::map<double, std::string> keyOptionIDs;
+                if ( isChoice && !exportedByIndex(isChoice) &&
+                     (isChoice->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) ) {
+                    const KnobChoice::KeyframeOptionIDs ids = isChoice->getKeyframeOptionIDs();
+                    if ( i < (int)ids.size() ) {
+                        keyOptionIDs = ids[i];
+                    }
+                }
 
                 for (KeyFrameSet::iterator it3 = keys.begin(); it3 != keys.end(); ++it3) {
                     if (isAnimatedStr) {
@@ -2297,7 +2308,10 @@ exportKnobValues(int indentLevel,
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_INT( (int)it3->getValue() ) + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() ) + QString::fromUtf8(", ") + NUM_INT(i) + QLatin1Char(')') );
                     } else if (isChoice) {
-                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_INT( (int)it3->getValue() ) + QString::fromUtf8(", ")
+                        const std::map<double, std::string>::const_iterator keyOptionID = keyOptionIDs.find( it3->getTime() );
+                        const std::string optionID = ( keyOptionID != keyOptionIDs.end() ) ? keyOptionID->second : std::string();
+                        const QString value = optionID.empty() ? NUM_INT( (int)it3->getValue() ) : ESC(optionID);
+                        WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + value + QString::fromUtf8(", ")
                                                                 + NUM_TIME( it3->getTime() ) + QLatin1Char(')') );
                     } else {
                         WRITE_INDENT(innerIdent); WRITE_STRING( QString::fromUtf8("param.setValueAtTime(") + NUM_VALUE( it3->getValue() ) + QString::fromUtf8(", ")
