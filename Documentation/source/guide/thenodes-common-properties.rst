@@ -110,40 +110,53 @@ Nodes that move or resize pixels (Transform, CornerPin, Reformat, ...) share
 these parameters:
 
 - **Filter**: the interpolation filter used to compute the new pixels.
-- **Clamp**: clamps the result of filters that can overshoot (such as Cubic or
-  Lanczos) to the range of the input values.
+- **Clamp**: clamps the result of the filters that can overshoot (such as
+  Keys or Lanczos) to the range of the nearby input values.
 - **Black outside**: fades the edges of the image to transparent black,
-  instead of repeating the edge pixels. It is on by default in Transform and
-  CornerPin, and off in Reformat.
+  instead of repeating the edge pixels. It is on by default in Transform,
+  CornerPin and Card3D, and off in Reformat.
 - **Downscale Filtering**: how the image is filtered where the transform
   scales it down, so that the details too small for the output blur instead
   of aliasing:
 
-  - **Off** supersamples with the bilinear filter, as Natron 2.5 and earlier
-    did: choose it to get the look of an older project back.
-  - **Exact** (the default) widens the filter by the inverse of the scale in
-    each direction of the source image. It is exact for scales and for
-    rotations with a uniform scale.
+  .. TODO(openfx-misc bump): the Supersampling label, None, and the version 2
+     of Transform, TransformMasked and Card3D and the version 3 of Reformat
+     come with the openfx-misc bump.
+
+  - **Supersampling** averages a grid of bilinear samples, as Natron 2.5 and
+    earlier did: choose it to get the look of an older project back.
+  - **Exact** widens the filter by the inverse of the scale in each
+    direction of the source image. It is exact for scales and for rotations
+    with a uniform scale. It is the default of the newest version of each
+    node, which new nodes use.
   - **Feline** filters the footprint of each output pixel with an elliptical
     Gaussian. It is closer to the ideal filter for skews, perspectives and
     rotations with a non-uniform scale. On those, with the Cubic filter, it
-    is about 2 to 6 times slower than Exact, and about as fast as Exact with
-    Keys; on scales alone it is a little faster than Exact.
+    is about 2 to 6 times slower than Exact, and within a factor of 2 of
+    Exact with Keys; on scales alone it is a little faster than Exact.
   - **Rows** filters along the rows of the output, then across them: a
     rotated or skewed image stays sharper than with Exact or Feline. Unlike
     them, it changes the image even where it is not scaled down.
+  - **None** takes one sample of the filter per output pixel, whatever the
+    scale: the fastest option, but the image aliases where it is scaled
+    down.
 
-  Reformat has only **Off** and **Exact**: it scales, translates, flips and
-  rotates by quarter turns, and Exact is exact for those. Downscale
-  Filtering is Off in draft renders. Off, Exact and Feline do not change the
-  Impulse and Box filters; with Rows, Impulse takes the nearest pixel along
-  the output row. The Tracker (for the transform it applies or exports) and the
-  Clone and Reveal strokes of RotoPaint have it too.
+  Reformat has only **Supersampling** and **Exact**: it scales, translates,
+  flips and rotates by quarter turns, and Exact is exact for those. The
+  obsolete versions of the nodes, which Natron 2.5 projects use, default to
+  Supersampling.
+  Draft renders use Supersampling with the Impulse filter. Impulse takes the
+  nearest pixel with every option (with Rows, the nearest pixel along the
+  output row, then in its column); Box averages the source under each output
+  pixel, except with None, where it takes the nearest pixel. The Tracker (for
+  the transform it applies or exports) and the Clone and Reveal strokes of
+  RotoPaint have it too.
 - **Motion Blur** and **Shutter**: the motion blur quality and the shutter
   duration, when the transform is animated.
 
 See :doc:`compositing-reformat` for an explanation of the filters and
-**Black outside**.
+**Black outside**, and :doc:`compositing-transform-filtering` for every
+option of the filters and of Downscale Filtering, with their formulas.
 
 The Node tab
 ------------
