@@ -2886,7 +2886,9 @@ RotoPaint::onOverlayPenDown(double time,
                     multiStrokeEnabled) {
                     _imp->ui->strokeBeingPaint.reset();
                 }
-                _imp->ui->makeStroke( false, RotoPoint(pos.x(), pos.y(), pressure, timestamp) );
+                if ( !_imp->ui->makeStroke( false, RotoPoint(pos.x(), pos.y(), pressure, timestamp) ) ) {
+                    break; // no stroke: a plug-in is missing (#2457)
+                }
             }
             context->evaluateChange();
             _imp->ui->state = eEventStateBuildingStroke;
