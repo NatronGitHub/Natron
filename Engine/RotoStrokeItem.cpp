@@ -330,7 +330,14 @@ RotoStrokeItem::setStrokeFinished()
     }
 
     resetTransformCenter();
+    endPaintStrokeCreation();
+}
 
+// The nodes of the stroke, and the Roto node's, render as for a finished stroke (createNodes() and appendPoint() set
+// them as for a stroke being painted)
+void
+RotoStrokeItem::endPaintStrokeCreation()
+{
     NodePtr effectNode = getEffectNode();
     NodePtr colorNode = getColorNode();
     NodePtr mergeNode = getMergeNode();
@@ -718,6 +725,11 @@ RotoStrokeItem::clone(const RotoItem* other)
     RotoDrawableItem::clone(other);
     incrementNodesAge();
     resetNodesThreadSafety();
+    // a copy (paste, duplicate) is a finished stroke: its nodes, made as for a stroke being painted, render it as such
+    // (#2494)
+    if ( getMergeNode() ) {
+        endPaintStrokeCreation();
+    }
 }
 
 void

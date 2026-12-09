@@ -26,6 +26,7 @@
 #include "RotoPanel.h"
 
 #include <stdexcept>
+#include <set>
 #include <sstream> // stringstream
 
 CLANG_DIAG_OFF(deprecated)
@@ -2810,44 +2811,16 @@ PasteItemUndoCommand::PasteItemUndoCommand(RotoPanel* roto,
         assert( dynamic_cast<RotoDrawableItem*>( _pastedItems.front().rotoItem.get() ) );
     } else {
         _mode = ePasteModeCopyToLayer;
+        const RotoContextPtr context = roto->getContext();
+        std::set<std::string> given; // the names of the copies, inserted only by redo()
         for (std::list<PastedItem>::iterator it = _pastedItems.begin(); it != _pastedItems.end(); ++it) {
-            BezierPtr srcBezier = std::dynamic_pointer_cast<Bezier>(it->rotoItem);
-            RotoLayerPtr srcLayer = std::dynamic_pointer_cast<RotoLayer>(it->rotoItem);
-            RotoStrokeItemPtr srcStroke = std::dynamic_pointer_cast<RotoStrokeItem>(it->rotoItem);
-            if (srcBezier) {
-                std::string name = getItemCopyName(roto, it->rotoItem);
-                BezierPtr copy( new Bezier(srcBezier->getContext(), name,
-                                                           srcBezier->getParentLayer(), false) );
-                copy->clone( srcBezier.get() );
-                copy->createNodes();
-                //clone overwrites the script name, don't forget to set it back
-                copy->setScriptName(name);
-                copy->setLabel(name);
-                it->itemCopy = copy;
-            } else if (srcStroke) {
-                std::string name = getItemCopyName(roto, it->rotoItem);
-                RotoStrokeItemPtr copy( new RotoStrokeItem( srcStroke->getBrushType(),
-                                                                            srcStroke->getContext(),
-                                                                            name,
-                                                                            RotoLayerPtr() ) );
-                copy->createNodes();
-                if ( srcStroke->getParentLayer() ) {
-                    srcStroke->getParentLayer()->insertItem(copy, 0);
-                }
-                copy->clone( srcStroke.get() );
-                copy->createNodes();
-                //clone overwrites the script name, don't forget to set it back
-                copy->setScriptName(name);
-                copy->setLabel(name);
-                it->itemCopy = copy;
-            } else {
-                assert(srcLayer);
-                RotoLayerPtr copy( new RotoLayer( srcLayer->getContext(),
-                                                                  "",
-                                                                  RotoLayerPtr() ) );
-                copy->clone( srcLayer.get() );
-                setItemCopyNameRecursive( roto, copy );
-                it->itemCopy = copy;
+            // the copy makes its nodes before it gets the values (RotoContext::makeItemCopy(), #2494); a layer and
+            // its items are renamed after
+            const bool isLayer = bool( std::dynamic_pointer_cast<RotoLayer>(it->rotoItem) );
+            it->itemCopy = RotoContext::makeItemCopy( it->rotoItem, isLayer ? it->rotoItem->getScriptName() : context->getItemCopyName(it->rotoItem, &given),
+                                                      RotoLayerPtr() );
+            if (isLayer) {
+                context->setItemCopyNames(it->itemCopy, &given);
             }
         }
     }
@@ -2863,7 +2836,7 @@ PasteItemUndoCommand::undo()
     if (_mode == ePasteModeCopyToItem) {
         assert(_oldTargetItem);
         _roto->getContext()->deselect(_targetItem, RotoItem::eSelectionReasonOther);
-        _targetItem->clone( _oldTargetItem.get() );
+        _targetItem->cloneKeepingPlace( _oldTargetItem.get() );
         _roto->updateItemGui(_targetTreeItem);
         _roto->getContext()->select(_targetItem, RotoItem::eSelectionReasonOther);
     } else {
@@ -2884,7 +2857,9 @@ PasteItemUndoCommand::redo()
         Bezier* isBezier = dynamic_cast<Bezier*>( _targetItem.get() );
         RotoStrokeItem* isStroke = dynamic_cast<RotoStrokeItem*>( _targetItem.get() );
         if (isBezier) {
-            BezierPtr oldBezier( new Bezier(isBezier->getContext(), isBezier->getScriptName(), isBezier->getParentLayer(), false) );
+            // made without a parent, as RotoContext::makeItemCopy() makes a copy: its nodes would connect to the items
+            // below it in that layer, which it is not in (an assertion in a Debug build)
+            BezierPtr oldBezier( new Bezier(isBezier->getContext(), isBezier->getScriptName(), RotoLayerPtr(), false) );
             oldBezier->createNodes();
             _oldTargetItem = oldBezier;
         } else if (isStroke) {
@@ -2901,8 +2876,8 @@ PasteItemUndoCommand::redo()
         ///If we don't deselct the updateItemGUI call will not function correctly because the knobs GUI
         ///have not been refreshed and the selected item is linked to those dirty knobs
         _roto->getContext()->deselect(_targetItem, RotoItem::eSelectionReasonOther);
-        _targetItem->clone( front.rotoItem.get() );
-        _targetItem->setScriptName( _oldTargetItem->getScriptName() );
+        // the values of the copied item: the target stays in its layer, with its name and label
+        _targetItem->cloneKeepingPlace( front.rotoItem.get() );
         _roto->updateItemGui(_targetTreeItem);
         _roto->getContext()->select(_targetItem, RotoItem::eSelectionReasonOther);
     } else {
