@@ -391,10 +391,13 @@ OfxHost::setProperties()
     // OFX 1.5 Bytes params (OfxBytesInstance). The standard has no host property for them (plug-ins learn
     // that a host doesn't support them from paramDefine): this HostSupport property lets paramDefine accept them.
     _properties.setIntProperty(kOfxHostSupportHostPropSupportsBytes, 1);
-    // OFX 1.5 StrChoice params (OfxStrChoiceInstance, a KnobChoice whose value is the enum of the option). They
-    // don't animate: their keyframes would hold option indices, which change when the plug-in reorders them.
+    // OFX 1.5 StrChoice params (OfxStrChoiceInstance, a KnobChoice whose value is the enum of the option). "The following
+    // may animate, depending on the host. [...] If the host does support animation on them, then they do **not**
+    // animate by default" (ofxParameter.rst, which lists kOfxParamTypeStrChoice): they animate with step interpolation,
+    // as Choice params, and a project saves the enum of each keyframe next to its option index (KnobChoice::
+    // getKeyframeOptionIDs()), so that the keyframes keep their enums when the plug-in reorders its options.
     _properties.setIntProperty(kOfxParamHostPropSupportsStrChoice, 1);
-    _properties.setIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation, 0);
+    _properties.setIntProperty( kOfxParamHostPropSupportsStrChoiceAnimation, KnobChoice::canAnimateStatic() );
     _properties.setPointerProperty(kOfxPropHostOSHandle, NULL);
     _properties.setIntProperty(kOfxParamHostPropSupportsParametricAnimation, 0);
 
