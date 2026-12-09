@@ -665,6 +665,171 @@ TEST(ViewerDownscale, NodeCachedAtFinerScaleIsNotRenderedAgain)
     }
 }
 
+// The same when the cache already has an image of the node at the coarser level that lacks pixels: another render of
+// the same frame created it and is still downscaling it (on a zoom-out, the render of the zoom and a refresh of the
+// Viewer run together), its render was aborted, or it was rendered over another region. The pixels it lacks are
+// downscaled from the finer image, the pixels it has are kept (values and bitmap), and the node does not render.
+// Generator -> A -> B and C, as in NodeCachedAtFinerScaleIsNotRenderedAgain: A is cached. B is rendered at level 0,
+// then A's image at level 1 is created in the cache with no pixel rendered, or with its left half rendered with a
+// sentinel value (coarseLeftRendered); A's level-0 image may lack its left half (finerLeftCleared). C is then rendered
+// at level 1. A renders only if neither image has the pixels.
+namespace {
+void
+checkCoarserImageCompletedFromFinerImage(bool coarseLeftRendered,
+                                         bool finerLeftCleared)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator, kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::ScopedMemoryPressure keepAllRAM(eMemoryPressureLevelNormal);
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    OddProjectFormat format( app->getProject() );
+
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    NodePtr filterA = nodes.create(kNatronTestPluginParams);
+    NodePtr filterB = nodes.create(kNatronTestPluginParams);
+    NodePtr filterC = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE(generator && filterA && filterB && filterC);
+    ASSERT_TRUE( filterA->connectInput(generator, 0) );
+    ASSERT_TRUE( filterB->connectInput(filterA, 0) );
+    ASSERT_TRUE( filterC->connectInput(filterA, 0) );
+    for (const NodePtr& filter : { filterA, filterB, filterC }) {
+        KnobDoublePtr knob = std::dynamic_pointer_cast<KnobDouble>( filter->getKnobByName("doubleFrom") );
+        ASSERT_TRUE( bool(knob) );
+        knob->setValueAtTime(1., 0., ViewSpec::all(), 0);
+        knob->setValueAtTime(10., 1., ViewSpec::all(), 0);
+    }
+    const double time = 1.;
+    ASSERT_TRUE( bool( renderNode(filterB, 0, time, false) ) );
+
+    // A's image at level 0, from the cache
+    NatronTestPlugin::setCounter("Params.render", 0);
+    ImagePtr fine = renderNode(filterA, 0, time, false);
+    ASSERT_TRUE( bool(fine) );
+    ASSERT_EQ( 0, NatronTestPlugin::counter("Params.render") ); // a cache hit
+    ASSERT_TRUE( fine->isComplete() );
+    // the image of A at level 1, and its left half (a whole number of level-0 pixels, so that the level-1 pixels of
+    // the right half have all their source pixels in the right half)
+    const unsigned int level = 1;
+    const RectI coarseBounds = fine->getRoD().toPixelEnclosing( level, fine->getPixelAspectRatio() );
+    const int xMid = (coarseBounds.x1 + coarseBounds.x2) / 2;
+    const RectI coarseLeft(coarseBounds.x1, coarseBounds.y1, xMid, coarseBounds.y2);
+    if (finerLeftCleared) {
+        const RectI fineBounds = fine->getBounds();
+        fine->clearBitmap( RectI(fineBounds.x1, fineBounds.y1, 2 * xMid, fineBounds.y2) );
+        ASSERT_FALSE( fine->isComplete() );
+    }
+    ImagePtr coarse;
+    appPTR->getImageOrCreate(fine->getKey(),
+                             Image::makeParams(fine->getRoD(), coarseBounds, fine->getPixelAspectRatio(), level,
+                                               fine->getParams()->isRodProjectFormat(), fine->getComponents(),
+                                               fine->getBitDepth(), fine->getPremultiplication(), fine->getFieldingOrder(),
+                                               eStorageModeRAM),
+                             &coarse);
+    ASSERT_TRUE( bool(coarse) );
+    coarse->allocateMemory();
+    const float sentinel = 0.25f; // the Params plug-in writes 0
+    if (coarseLeftRendered) {
+        coarse->fill(coarseLeft, sentinel, sentinel, sentinel, sentinel);
+        coarse->markForRendered(coarseLeft);
+    }
+    ASSERT_FALSE( coarse->isComplete() );
+
+    NatronTestPlugin::setCounter("Generator.render", 0);
+    NatronTestPlugin::setCounter("Params.render", 0);
+    ASSERT_TRUE( bool( renderNode(filterC, level, time, false) ) );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("Generator.render") );
+    EXPECT_EQ( 1, NatronTestPlugin::counter("Params.render") ); // C only
+    EXPECT_TRUE( coarse->isComplete() );
+    Image::ReadAccess acc( coarse.get() );
+    const float* left = reinterpret_cast<const float*>( acc.pixelAt(coarseBounds.x1, coarseBounds.y1) );
+    const float* right = reinterpret_cast<const float*>( acc.pixelAt(coarseBounds.x2 - 1, coarseBounds.y1) );
+    ASSERT_TRUE(left && right);
+    EXPECT_EQ(coarseLeftRendered ? sentinel : 0.f, left[0]); // kept, or downscaled
+    EXPECT_EQ(coarseLeftRendered ? sentinel : 0.f, left[3]);
+    EXPECT_EQ(0.f, right[0]); // downscaled from the finer image
+}
+} // anon namespace
+
+TEST(ViewerDownscale, IncompleteImageAtCoarserScaleIsCompletedFromFinerScale)
+{
+    checkCoarserImageCompletedFromFinerImage(false, false);
+}
+
+TEST(ViewerDownscale, CoarserImageCompletedFromFinerScaleKeepsItsPixels)
+{
+    checkCoarserImageCompletedFromFinerImage(true, false);
+}
+
+TEST(ViewerDownscale, CoarserImageCompletedFromFinerScalePartialElsewhere)
+{
+    checkCoarserImageCompletedFromFinerImage(true, true);
+}
+
+// A cached image at the requested level that lacks pixels that a finer cached image doesn't cover (the finer image was
+// rendered over a corner only) is returned as it is: nothing is downscaled, and the node renders the missing pixels.
+TEST(ViewerDownscale, CoarserImageLacksPixelsTheFinerImageDoesNotCover)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginParams }) ) {
+        return;
+    }
+    NatronTest::ScopedMemoryPressure keepAllRAM(eMemoryPressureLevelNormal);
+    appPTR->clearAllCaches();
+    appPTR->waitForCacheThreads();
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginParams);
+    ASSERT_TRUE( bool(node) );
+    EffectInstancePtr effect = node->getEffectInstance();
+    const ImageKey key( node.get(), 0x2595259525952596ULL, false, 1., ViewIdx(0), 1., false, false );
+    const RectD rod(0., 0., 201., 101.);
+    const ImagePlaneDesc rgba = ImagePlaneDesc::getRGBAComponents();
+    // the finer image, rendered over its bottom-left corner only
+    const RectI fineBounds(0, 0, 40, 40);
+    ImagePtr fine;
+    appPTR->getImageOrCreate(key, Image::makeParams(rod, fineBounds, 1., 0, false, rgba, eImageBitDepthFloat,
+                                                    eImagePremultiplicationOpaque, eImageFieldingOrderNone,
+                                                    eStorageModeRAM), &fine);
+    ASSERT_TRUE( bool(fine) );
+    fine->allocateMemory();
+    fine->fill(fineBounds, 0.5, 0.5, 0.5, 1.);
+    fine->markForRendered(fineBounds);
+    // the image at level 1, rendered on its left half: the right half is away from the finer image
+    const unsigned int level = 1;
+    const RectI bounds = rod.toPixelEnclosing(level, 1.);
+    const int xMid = (bounds.x1 + bounds.x2) / 2;
+    const RectI left(bounds.x1, bounds.y1, xMid, bounds.y2);
+    ImagePtr coarse;
+    appPTR->getImageOrCreate(key, Image::makeParams(rod, bounds, 1., level, false, rgba, eImageBitDepthFloat,
+                                                    eImagePremultiplicationOpaque, eImageFieldingOrderNone,
+                                                    eStorageModeRAM), &coarse);
+    ASSERT_TRUE( bool(coarse) );
+    coarse->allocateMemory();
+    const float sentinel = 0.25f;
+    coarse->fill(left, sentinel, sentinel, sentinel, sentinel);
+    coarse->markForRendered(left);
+
+    ImagePtr image;
+    effect->getImageFromCacheAndConvertIfNeeded(true, eStorageModeRAM, key, level, &bounds, &rod, eImageBitDepthFloat,
+                                                rgba, EffectInstance::InputImagesMap(), RenderStatsPtr(), &image);
+    ASSERT_EQ(coarse, image);
+    std::list<RectI> rest;
+    image->getRestToRender(bounds, rest);
+    RectI missing;
+    for (const RectI& r : rest) {
+        missing.merge(r);
+    }
+    EXPECT_EQ( RectI(xMid, bounds.y1, bounds.x2, bounds.y2), missing ); // left for the node to render
+    Image::ReadAccess acc( image.get() );
+    const float* p = reinterpret_cast<const float*>( acc.pixelAt(bounds.x1, bounds.y1) );
+    ASSERT_TRUE(p);
+    EXPECT_EQ(sentinel, p[0]); // kept
+    appPTR->clearAllCaches();
+}
+
 // A DiskCache node rendered at a render scale below 1 uses its image cached on disk at a finer scale if it's already
 // cached: EffectInstance::getImageFromCacheAndConvertIfNeeded() downscales it into the DiskCache node's cache (on
 // disk), where the next lookup finds it. The lookup is called directly: in background mode the DiskCache node is an

@@ -773,6 +773,13 @@ public:
     void pasteFrom( const Image & src, const RectI & srcRoi, bool copyBitmap = true );
 
     /**
+     * @brief Copies into this image, over roi, the pixels of src that src has rendered and this image has not:
+     * the pixels of this image that are rendered, or being rendered by another render (PIXEL_UNAVAILABLE), are
+     * left as they are. The pixels copied are marked rendered. Both images have the same components and depth.
+     **/
+    void fillUnrenderedFrom(const Image & src, const RectI & roi);
+
+    /**
      * @brief Downscales a portion of this image into output, by halving it level by level (a box filter).
      * Only the largest enclosed rectangle of roi at the given mipmap level is computed, and marked rendered if
      * copyBitMap is true, except on the sides where roi reaches the RoD (rod, in canonical coordinates): there the
@@ -1063,6 +1070,9 @@ private:
 
     template<typename PIX>
     void pasteFromForDepth(const Image & src, const RectI & srcRoi, bool copyBitmap = true, bool takeSrcLock = true);
+
+    template<typename PIX>
+    void fillUnrenderedFromForDepth(const Image & src, const RectI & roi);
 
     template <typename PIX, int maxValue>
     void fillForDepth(const RectI & roi, float r, float g, float b, float a);

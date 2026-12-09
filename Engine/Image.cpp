@@ -1162,6 +1162,64 @@ Image::pasteFrom(const Image & src,
     }
 } // pasteFrom
 
+template<typename PIX>
+void
+Image::fillUnrenderedFromForDepth(const Image & src,
+                                  const RectI & roi_)
+{
+    assert( getBitDepth() == src.getBitDepth() );
+    assert( getComponents() == src.getComponents() );
+
+    QWriteLocker k(&_entryLock);
+    QReadLocker k2(&src._entryLock);
+    const RectI roi = roi_.intersect(_bounds).intersect(src._bounds);
+    if ( roi.isNull() || !_useBitmap ) {
+        // nothing to copy, or every pixel of this image is rendered
+        return;
+    }
+    const int nComps = _nbComponents;
+    for (int y = roi.y1; y < roi.y2; ++y) {
+        char* dstBm = _bitmap.getBitmapAt(roi.x1, y);
+        const char* srcBm = src._useBitmap ? src._bitmap.getBitmapAt(roi.x1, y) : NULL;
+        PIX* dst = (PIX*)pixelAt(roi.x1, y);
+        const PIX* srcPix = (const PIX*)src.pixelAt(roi.x1, y);
+        assert(dstBm && dst && srcPix);
+        for (int x = roi.x1; x < roi.x2; ++x, ++dstBm, dst += nComps, srcPix += nComps) {
+            if ( (*dstBm == 0) && ( !srcBm || (srcBm[x - roi.x1] == 1) ) ) {
+                for (int c = 0; c < nComps; ++c) {
+                    dst[c] = srcPix[c];
+                }
+                *dstBm = 1;
+            }
+        }
+    }
+} // Image::fillUnrenderedFromForDepth
+
+void
+Image::fillUnrenderedFrom(const Image & src,
+                          const RectI & roi)
+{
+    if (this == &src) {
+        return;
+    }
+    switch ( getBitDepth() ) {
+    case eImageBitDepthByte:
+        fillUnrenderedFromForDepth<unsigned char>(src, roi);
+        break;
+    case eImageBitDepthShort:
+        fillUnrenderedFromForDepth<unsigned short>(src, roi);
+        break;
+    case eImageBitDepthHalf:
+        assert(false);
+        break;
+    case eImageBitDepthFloat:
+        fillUnrenderedFromForDepth<float>(src, roi);
+        break;
+    case eImageBitDepthNone:
+        break;
+    }
+} // Image::fillUnrenderedFrom
+
 template <typename PIX, int maxValue, int nComps>
 void
 Image::fillForDepthForComponents(const RectI & roi_,
