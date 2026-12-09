@@ -6,8 +6,8 @@ OIIO_VERSION=3.2.3.0 # OIIO 3 requires C++17 (see -DCMAKE_CXX_STANDARD=17 below)
 OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
 # recorded in $SDK_HOME/share/natron-sdk/openimageio.version: a change rebuilds OIIO in an existing
 # SDK ("+j2kmip": patches/OpenImageIO/3.2/oiio-3.2.3-jpeg2000-miplevels.patch,
-# "+j2kwrite": oiio-3.2.3-jpeg2000-small-write.patch)
-OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite"
+# "+j2kwrite": oiio-3.2.3-jpeg2000-small-write.patch, "+cropmip": oiio-3.2.3-oiiotool-croptofull-miplevels.patch)
+OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip"
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
 OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
 # The header-only dependencies that the SDK doesn't have, from checked tarballs, in a private

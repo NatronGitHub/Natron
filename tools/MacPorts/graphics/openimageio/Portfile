@@ -48,6 +48,9 @@ if {${port_latest}} {
     # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
     # reports encoder failures, which it ignored, leaving a broken file
     patchfiles-append   oiio-3.2.3-jpeg2000-small-write.patch
+    # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
+    # as it does on output to TIFF and other formats without one (it kept only level 0)
+    patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
