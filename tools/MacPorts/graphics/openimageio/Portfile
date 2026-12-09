@@ -19,12 +19,12 @@ set port_latest [expr {${os.platform} ne "darwin" || ${os.major} >= 20}]
 set port_latest 1
 
 if {${port_latest}} {
-    github.setup        AcademySoftwareFoundation OpenImageIO 3.1.17.0 v
-    # Natron: revision bumped to rebuild against OpenColorIO 2.6 (4) and libraw 0.22.3 +gpl2 (5)
-    revision            5
-    checksums           rmd160  9bbafd99f5825d38a22293d4eeeaf88011721792 \
-                        sha256  92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013 \
-                        size    56133013
+    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
+    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
+    revision            0
+    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
+                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
+                        size    58605807
 } else {
     github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
     revision            21
@@ -38,10 +38,10 @@ if {${port_latest}} {
 github.tarball_from     archive
 
 if {${port_latest}} {
-    # Natron: do not clear subimages in invalidate_spec() (thread safety)
+    # Natron: do not clear subimages in invalidate_spec() (thread safety; also applies to 3.2)
     patchfiles-append   oiio-3.1-invalidatespec.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
-    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.1:
+    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
     # and STOP_ON_WARNING already defaults to OFF on OIIO release branches.
 }
@@ -236,6 +236,8 @@ foreach s ${pythons_suffixes} {
         configure.args-append   -DPYTHON_VERSION=${v} \
                                 -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                 -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
+        # Natron: OIIO 3.2 defaults to nanobind bindings; keep the pybind11 ones of 3.1
+        configure.args-append   -DOIIO_PYTHON_BINDINGS_BACKEND=pybind11
     "
 }
 

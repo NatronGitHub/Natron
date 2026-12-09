@@ -2,10 +2,10 @@
 
 # Install oiio
 # see https://github.com/AcademySoftwareFoundation/OpenImageIO/releases
-OIIO_VERSION=3.1.17.0 # OIIO 3 requires C++17 (see -DCMAKE_CXX_STANDARD=17 below)
-OIIO_VERSION_SHORT=3.1 # ${OIIO_VERSION%.*}
+OIIO_VERSION=3.2.3.0 # OIIO 3 requires C++17 (see -DCMAKE_CXX_STANDARD=17 below)
+OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
-OIIO_SHA256=92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013
+OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
 # The header-only dependencies that the SDK doesn't have, from checked tarballs, in a private
 # prefix (fmt is copied into OIIO's headers, robin-map is only used internally), instead of
 # OIIO's OpenImageIO_BUILD_MISSING_DEPS, which clones them at configure time. The versions are
@@ -13,9 +13,9 @@ OIIO_SHA256=92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013
 OIIO_FMT_VERSION=12.1.0
 OIIO_FMT_TAR="fmt-${OIIO_FMT_VERSION}.tar.gz"
 OIIO_FMT_SHA256=ea7de4299689e12b6dddd392f9896f08fb0777ac7168897a244a6d6085043fea
-OIIO_ROBINMAP_VERSION=1.4.0
+OIIO_ROBINMAP_VERSION=1.4.1
 OIIO_ROBINMAP_TAR="robin-map-${OIIO_ROBINMAP_VERSION}.tar.gz"
-OIIO_ROBINMAP_SHA256=7930dbf9634acfc02686d87f615c0f4f33135948130b8922331c16d90a03250c
+OIIO_ROBINMAP_SHA256=0e3f53a377fdcdc5f9fed7a4c0d4f99e82bbb64175233bd13427fef9a771f4a1
 if download_step; then
     download_github AcademySoftwareFoundation OpenImageIO "$OIIO_VERSION" v "$OIIO_TAR" "$OIIO_SHA256"
     download_github fmtlib fmt "$OIIO_FMT_VERSION" "" "$OIIO_FMT_TAR" "$OIIO_FMT_SHA256"
