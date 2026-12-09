@@ -67,6 +67,10 @@
 #define kMergeOFXParamOperation "operation"
 #define kMergeOFXParamInvertMask "maskInvert"
 #define kConstantOFXParamColor "color"
+#define kGeneratorParamExtent "extent"
+#define kGeneratorParamExtentOptionDefault "default" // the RoD of the Source, if it is connected
+#define kMergeOFXParamBBox "bbox"
+#define kMergeOFXParamBBoxOptionB "b"
 #define kBlurCImgParamSize "size"
 #define kBlurCImgParamBoundary "boundary"
 #define kBlurCImgParamBoundaryOptionDirichlet "black"
@@ -490,6 +494,18 @@ RotoDrawableItem::createBlendNodes()
         }
     }
     copyColorToConstant(*_imp->color, *_imp->colorNode);
+    // The colour has the RoD of its Source (refreshNodesConnections() connects it), and so has the blend of the image
+    // with the colour: the item's bounding box, or the image below it, also where it is outside the project format
+    // (#2449). The colour had the RoD of the project format: the blend of the whole frame was computed for every such
+    // item (#2442), and the colour was 0 outside the format.
+    KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( _imp->colorNode->getKnobByName(kGeneratorParamExtent) );
+    if (extent) {
+        extent->setValueFromID(kGeneratorParamExtentOptionDefault, 0);
+    }
+    KnobChoicePtr bbox = std::dynamic_pointer_cast<KnobChoice>( _imp->blendNode->getKnobByName(kMergeOFXParamBBox) );
+    if (bbox) {
+        bbox->setValueFromID(kMergeOFXParamBBoxOptionB, 0);
+    }
 } // RotoDrawableItem::createBlendNodes
 
 void
@@ -714,6 +730,7 @@ RotoDrawableItem::disconnectNodes()
         _imp->frameHoldNode->disconnectInput(0);
     }
     if (_imp->blendNode) {
+        _imp->colorNode->disconnectInput(0);
         _imp->blendNode->disconnectInput(0);
         _imp->blendNode->disconnectInput(1);
     }
@@ -1161,6 +1178,22 @@ RotoDrawableItem::refreshNodesConnections()
             createBlendNodes();
         }
         if (blendColor) {
+            // The Source of the colour gives it its RoD (see createBlendNodes()). The effect node, which draws the
+            // item, has the item's bounding box: the colour and the blend work there only (#2442). For an item that
+            // covers the project format (at the current frame, when the nodes are connected), that saves nothing and
+            // costs one more render of the item: the image below, which the blend renders anyway, and whose RoD has
+            // the overscan (#2449).
+            Format format;
+            getContext()->getNode()->getApp()->getProject()->getProjectDefaultFormat(&format);
+            const RectD box = getBoundingBox( getContext()->getNode()->getApp()->getTimeLine()->currentFrame() );
+            const bool coversTheFormat = (box.x1 <= format.x1) && (box.y1 <= format.y1) && (box.x2 >= format.x2) && (box.y2 >= format.y2);
+            const NodePtr colorSource = coversTheFormat ? upstreamNode : _imp->effectNode;
+            if (_imp->colorNode->getInput(0) != colorSource) {
+                _imp->colorNode->disconnectInput(0);
+                if (colorSource) {
+                    _imp->colorNode->connectInputBase(colorSource, 0);
+                }
+            }
             if (_imp->blendNode->getInput(0) != _imp->colorNode) {
                 _imp->blendNode->disconnectInput(0);
                 _imp->blendNode->connectInputBase(_imp->colorNode, 0); // B
@@ -1174,6 +1207,7 @@ RotoDrawableItem::refreshNodesConnections()
             copyOperatorToMerge(*_imp->compOperator, isOperatorAnimatedPerFrame(), *_imp->blendNode);
         } else if (_imp->blendNode) {
             // no longer used: not an output of the tree upstream
+            _imp->colorNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(0);
             _imp->blendNode->disconnectInput(1);
         }
