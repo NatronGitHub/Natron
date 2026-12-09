@@ -56,6 +56,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
+#include "Engine/Curve.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/Format.h"
 #include "Engine/Image.h"
@@ -461,7 +462,8 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffset)
 // #2416: Natron 2.5 and earlier cloned frame t - offset for a Relative offset. A project they saved keeps its render:
 // its offset is negated when it is loaded. Here a Relative offset of -1, saved as a text project, then loaded as saved by
 // Natron 2.6 (frame 2 clones frame 1, dark), and as saved by 2.5 (+1: frame 2 clones frame 3, the Rectangle of frame
-// 2, bright).
+// 2, bright). Another stroke (away from the first) has an animated Relative offset, -1 at frame 1 and 2 at frame 3:
+// a 2.5 project keeps its keyframes, negated (#2438).
 TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
 {
     if (!_hasPlugins) {
@@ -477,6 +479,20 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
     RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
     ASSERT_TRUE( bool(stroke) );
     stroke->getTimeOffsetKnob()->setValue(-1);
+    RotoStrokeItemPtr animated = stroke->getContext()->makeStroke(eRotoStrokeTypeClone, "Stroke", false);
+    ASSERT_TRUE( bool(animated) );
+    {
+        std::vector<RotoPoint> points;
+        for (const Point& p : line(90., 20., 90., 80.)) {
+            points.push_back( RotoPoint(p, 1., 0.01 * points.size()) );
+        }
+        animated->addStroke(points);
+        animated->setStrokeFinished();
+    }
+    animated->getTimeOffsetKnob()->setValueAtTime(1., -1, ViewSpec::all(), 0);
+    animated->getTimeOffsetKnob()->setValueAtTime(3., 2, ViewSpec::all(), 0);
+    const std::string animatedName = animated->getScriptName();
+    animated.reset();
     KnobBoolPtr strokeBlackOutside = std::dynamic_pointer_cast<KnobBool>( stroke->getKnobByName("blackOutside") );
     ASSERT_TRUE( bool(strokeBlackOutside) );
     const bool savedBlackOutside = strokeBlackOutside->getValue();
@@ -514,6 +530,12 @@ TEST_F(RotoPaintStrokeRenderTest, CloneTimeOffsetOfNatron25Project)
         RotoStrokeItemPtr loaded = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(strokeName) );
         ASSERT_TRUE( bool(loaded) );
         EXPECT_EQ( (minor == 5) ? 1 : -1, loaded->getTimeOffsetKnob()->getValue() );
+        RotoStrokeItemPtr loadedAnimated = std::dynamic_pointer_cast<RotoStrokeItem>( rotoPaint->getRotoContext()->getItemByName(animatedName) );
+        ASSERT_TRUE( bool(loadedAnimated) );
+        const KnobIntPtr animatedOffset = loadedAnimated->getTimeOffsetKnob();
+        EXPECT_EQ( 2, animatedOffset->getKeyFramesCount(ViewSpec::current(), 0) ) << "the keyframes are kept";
+        EXPECT_EQ( (minor == 5) ? 1 : -1, animatedOffset->getValueAtTime(1., 0) );
+        EXPECT_EQ( (minor == 5) ? -2 : 2, animatedOffset->getValueAtTime(3., 0) );
         // the clone of a 2.5 project keeps the transparent outside of its source, its Black Outside is the saved one
         // (#2417)
         KnobBoolPtr extendEdges = std::dynamic_pointer_cast<KnobBool>( loaded->getEffectNode()->getKnobByName("extendEdges") );
@@ -1570,5 +1592,63 @@ TEST_F(RotoPaintStrokeRenderTest, CopiedLayerKeepsTheValuesOfItsItems)
     EXPECT_NEAR(expected, redAt(image, 25, 50), 1e-5) << "the copied stroke";
     EXPECT_NEAR(kDark, redAt(image, 25, 57), 1e-5) << "outside the copied stroke";
     EXPECT_NEAR(multiplied, redAt(image, 75, 30), 1e-5) << "the copied square, multiplied";
+}
+
+// #2438: an animated Clone time offset in the Relative mode: each frame clones the frame at its own offset. The stroke's
+// TimeOffset node had one offset, the value at the current frame when the offset last changed. The scene of
+// CloneTimeOffset, the offset keyed +1 at frame 1 and -1 at frame 2: frame 1 shows frame 2 under the stroke (bright),
+// frame 2 shows frame 1 (dark).
+TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffset)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 0., 50., 40., 80., 70. }, { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIntPtr timeOffset = stroke->getTimeOffsetKnob();
+    ASSERT_TRUE( bool(timeOffset) );
+    ASSERT_EQ( 0, stroke->getTimeOffsetModeKnob()->getValue() ); // Relative
+    timeOffset->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    timeOffset->setValueAtTime(2., -1, ViewSpec::all(), 0);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 1.), 54, 55), 1e-6) << "frame 1 clones frame 2";
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "frame 2 clones frame 1";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 2.), 65, 55), 1e-6) << "outside the stroke, 16 px wide";
+}
+
+// #2438: the frames that an animated Relative offset clones between and past its keyframes, and after a keyframe is
+// deleted (the FrameHold node follows the edits of the keyframes). The background is bright under the stroke on the
+// even frames, dark on the odd ones (frames 1 to 5).
+TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastItsKeys)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 10., 40., 40., 70. }, { 2., 50., 40., 80., 70. }, { 3., 10., 40., 40., 70. },
+        { 4., 50., 40., 80., 70. }, { 5., 10., 40., 40., 70. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeClone, 16., line(50., 20., 50., 80.));
+    ASSERT_TRUE( bool(stroke) );
+    KnobIntPtr timeOffset = stroke->getTimeOffsetKnob();
+    ASSERT_TRUE( bool(timeOffset) );
+    ASSERT_EQ( 0, stroke->getTimeOffsetModeKnob()->getValue() ); // Relative
+    timeOffset->setValueAtTime(1., 1, ViewSpec::all(), 0);
+    timeOffset->setValueAtTime(2., -1, ViewSpec::all(), 0);
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 3.), 54, 55), 1e-6) << "frame 3, past the last keyframe, clones frame 2";
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 3";
+
+    // a Constant keyframe at frame 1, then one at frame 4: frames 2 and 3 have the offset of frame 1
+    static_cast<KnobI&>(*timeOffset).deleteValueAtTime(eCurveChangeReasonInternal, 2., ViewSpec::all(), 0, true);
+    timeOffset->setValueAtTime(4., 0, ViewSpec::all(), 0);
+    KeyFrame key;
+    ASSERT_TRUE( timeOffset->setInterpolationAtTime(eCurveChangeReasonInternal, ViewSpec::all(), 0, 1., eKeyframeTypeConstant, &key) );
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 2.), 54, 55), 1e-6) << "frame 2 clones frame 3";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 3.), 54, 55), 1e-6) << "frame 3 clones frame 4";
+    EXPECT_NEAR(kBright, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4, offset 0";
+
+    // the keyframe of frame 4 deleted: the offset is that of frame 1 everywhere
+    static_cast<KnobI&>(*timeOffset).deleteValueAtTime(eCurveChangeReasonInternal, 4., ViewSpec::all(), 0, true);
+    EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 5";
 }
 

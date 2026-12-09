@@ -382,7 +382,8 @@ setBlurBoundary(Node& blurNode,
     }
 }
 
-static void copyCloneTimeOffset(KnobInt& timeOffset, Node& timeOffsetNode, Node& frameHoldNode);
+static bool isRelativeAnimatedTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode);
+static void copyCloneTimeOffset(KnobInt& timeOffset, KnobChoice& timeOffsetMode, Node& timeOffsetNode, Node& frameHoldNode);
 
 // The Extend Edges of the Transform node of a Clone or Reveal stroke (#2417), if the Transform plug-in has it
 // (openfx-misc, with SupportExt's extendEdges): with Black Outside off, the transformed source is extended beyond its
@@ -721,7 +722,7 @@ RotoDrawableItem::createNodes(bool connectNodes)
     if ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) {
         // the values of the stroke: a pasted copy has them already
         copyCloneKnobsToTransform();
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     }
 
     if (connectNodes) {
@@ -880,12 +881,46 @@ RotoDrawableItem::findPreviousInHierarchy()
     return findPreviousOfItemInLayer(layer.get(), this);
 }
 
+// Whether a Clone or Reveal stroke clones through its FrameHold node in the Relative mode: its offset is animated, which
+// TimeOffset's offset can't be (copyCloneTimeOffset())
+static bool
+isRelativeAnimatedTimeOffset(KnobInt& timeOffset,
+                             KnobChoice& timeOffsetMode)
+{
+    return (timeOffsetMode.getValue() == 0) && timeOffset.isAnimated(0);
+}
+
+// The frames that an animated Relative time offset clones, t + offset(t) at each frame t, as the curve of the frame of
+// a FrameHold node (#2438). Each keyframe of the offset gives one at the same frame, its value and its slopes plus
+// those of t (1), so that a cubic or linear segment between two keyframes is the offset's plus t, and so is the
+// extrapolation. After a Constant keyframe, the offset is the same up to the next keyframe: the frames go up by 1 a
+// frame, to one frame before the next keyframe (one more keyframe), then to the next offset.
+static void
+makeRelativeCloneFrames(const KeyFrameSet& offsetKeys,
+                        Curve* frames)
+{
+    for (KeyFrameSet::const_iterator it = offsetKeys.begin(); it != offsetKeys.end(); ++it) {
+        const bool constant = (it->getInterpolation() == eKeyframeTypeConstant);
+        frames->addKeyFrame( KeyFrame(it->getTime(), it->getTime() + it->getValue(), it->getLeftDerivative() + 1.,
+                                      constant ? 1. : it->getRightDerivative() + 1., eKeyframeTypeBroken) );
+        KeyFrameSet::const_iterator next = it;
+        ++next;
+        if ( constant && ( next != offsetKeys.end() ) && (next->getTime() - 1. > it->getTime()) ) {
+            const double t = next->getTime() - 1.;
+            frames->addKeyFrame( KeyFrame(t, t + it->getValue(), 1., 1., eKeyframeTypeBroken) );
+        }
+    }
+}
+
 // Copies the Clone time offset of a Clone or Reveal stroke to its TimeOffset node (the Relative mode: the stroke clones
-// the frame at that offset from the current one) and to its FrameHold node (Absolute: the frame number). TimeOffset
+// the frame at that offset from the current one) and to its FrameHold node (Absolute: the frame number; Relative,
+// when the offset is animated: the current frame plus the offset at that frame, which TimeOffset can't do). TimeOffset
 // shows frame t - offset of its input ("frame f from the input will be at f + offset"), hence the minus sign; its
-// offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416).
+// offset is an integer in TimeOffset 1, a double since TimeOffset 2, and does not animate (#2416): it has the offset
+// at the current frame.
 static void
 copyCloneTimeOffset(KnobInt& timeOffset,
+                    KnobChoice& timeOffsetMode,
                     Node& timeOffsetNode,
                     Node& frameHoldNode)
 {
@@ -898,7 +933,16 @@ copyCloneTimeOffset(KnobInt& timeOffset,
         isInt->setValue(-value);
     }
     KnobInt* firstFrame = dynamic_cast<KnobInt*>( frameHoldNode.getKnobByName(kFrameHoldParamFirstFrame).get() );
-    if (firstFrame) {
+    if (!firstFrame) {
+        return;
+    }
+    // the curve of the offset, or of the panel's if the stroke is selected (its master)
+    const CurvePtr curve = timeOffset.getCurve(ViewSpec::current(), 0);
+    if ( curve && isRelativeAnimatedTimeOffset(timeOffset, timeOffsetMode) ) {
+        Curve frames;
+        makeRelativeCloneFrames(curve->getKeyFrames_mt_safe(), &frames);
+        firstFrame->cloneCurve(ViewSpec::all(), 0, frames);
+    } else {
         firstFrame->clone(&timeOffset);
     }
 }
@@ -999,9 +1043,9 @@ RotoDrawableItem::rotoKnobChanged(const KnobIPtr& knob,
         setBlurBoundary( *_imp->effectNode, _imp->natron25Brush->getValue() );
     } else if ( (knob == _imp->natron25Brush) && ( (type == eRotoStrokeTypeClone) || (type == eRotoStrokeTypeReveal) ) && _imp->effectNode ) {
         setCloneExtendEdges( *_imp->effectNode, _imp->natron25Brush->getValue() );
-    } else if ( (knob == _imp->timeOffset) && _imp->timeOffsetNode ) {
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
-    } else if ( (knob == _imp->timeOffsetMode) && _imp->timeOffsetNode ) {
+    } else if ( ( (knob == _imp->timeOffset) || (knob == _imp->timeOffsetMode) ) && _imp->timeOffsetNode ) {
+        // the mode and the animation of the offset choose the node that clones (refreshNodesConnections())
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
         refreshNodesConnections();
     }
 
@@ -1174,10 +1218,11 @@ RotoDrawableItem::refreshNodesConnections()
             effectInput = _imp->effectNode;
         } else {
             double timeOffsetMode_i = _imp->timeOffsetMode->getValue();
-            if (timeOffsetMode_i == 0) {
+            if ( (timeOffsetMode_i == 0) && !isRelativeAnimatedTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode) ) {
                 //relative
                 effectInput = _imp->timeOffsetNode;
             } else {
+                // absolute, or relative and animated (see copyCloneTimeOffset())
                 effectInput = _imp->frameHoldNode;
             }
             if (_imp->effectNode->getInput(0) != effectInput) {
@@ -1500,14 +1545,23 @@ RotoDrawableItem::load(const RotoItemSerialization &obj)
         copyCloneKnobsToTransform();
 
         // Natron 2.5 and earlier cloned frame t - offset for a Relative offset (#2416): a project saved by them keeps
-        // its render (its offset is negated, a value: TimeOffset's offset does not animate)
+        // its render, its offset negated. An animated offset has each keyframe negated: Natron 2.5 rendered it with
+        // one offset (its TimeOffset node had the value at the current frame when the offset last changed, #2438),
+        // the keyframes are followed at each frame.
         if ( (_imp->timeOffsetMode->getValue() == 0) && isLoadingProjectOlderThan26( *getContext() ) ) {
             KnobSignalSlotHandlerPtr handler = _imp->timeOffset->getSignalSlotHandler();
             handler->blockSignals(true);
-            _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
+            const CurvePtr curve = _imp->timeOffset->getCurve(ViewSpec::current(), 0);
+            const KeyFrameSet keys = curve ? curve->getKeyFrames_mt_safe() : KeyFrameSet();
+            for (const KeyFrame& k : keys) {
+                _imp->timeOffset->setValueAtTime(k.getTime(), -(int)k.getValue(), ViewSpec::all(), 0);
+            }
+            if ( keys.empty() ) {
+                _imp->timeOffset->setValue( -_imp->timeOffset->getValue() );
+            }
             handler->blockSignals(false);
         }
-        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetNode, *_imp->frameHoldNode);
+        copyCloneTimeOffset(*_imp->timeOffset, *_imp->timeOffsetMode, *_imp->timeOffsetNode, *_imp->frameHoldNode);
     } else if (type == eRotoStrokeTypeBlur) {
         KnobIPtr knob = _imp->effectNode->getKnobByName(kBlurCImgParamSize);
         KnobDouble* isDbl = dynamic_cast<KnobDouble*>( knob.get() );
