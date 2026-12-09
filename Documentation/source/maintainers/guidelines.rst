@@ -848,6 +848,13 @@ same time, such as the maintainer's macOS build Mac.
   is free and the disk has at least 30 GB free (50 GB for the second slot);
   otherwise it waits. The container SDK image build may run beside the two
   slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **Every slot job shows its session.** ``build-slot.sh status`` shows each
+  job that holds or waits for a slot with its label and the session it
+  belongs to, recorded when the job asks for a slot. A detached job started
+  with a cleared environment (``env -i``) sets
+  ``BUILD_SLOT_SESSION=<session name>``; otherwise status shows ``?`` for it.
+  *Why: when the slots are busy for hours, everyone must be able to see whose
+  jobs hold them.*
 - **One heavy job without a slot per session.** Besides the slots and the
   container SDK image build, each session may run one heavy job that takes no
   slot at a time: a reference-host render, a virtual machine, or a single test
