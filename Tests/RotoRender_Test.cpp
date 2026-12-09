@@ -2313,3 +2313,31 @@ TEST_F(RotoSelectionTest, ValueSetOnOneOfTwoSelectedStrokes)
     EXPECT_DOUBLE_EQ( 0.25, s1->getOpacity(kTime) ) << "deselected";
     EXPECT_DOUBLE_EQ( 1., s2->getOpacity(kTime) ) << "deselected";
 }
+
+// #2445: the colour of the selected shapes set twice from the panel, (1, 0.5, 0.25) then (0.5, 0.5, 0.5): once they are
+// deselected, they keep the colour that the panel gave them last. A shape had (1, 1, 0.5), neither colour of the
+// panel nor its own (RotoContext::deselectInternal() copied the panel's state into some dimensions only). A alone,
+// then A and B.
+TEST_F(RotoSelectionTest, DeselectedShapesKeepThePanelColor)
+{
+    for (bool both : { false, true }) {
+        SCOPED_TRACE(both ? "A and B selected" : "A selected");
+        ASSERT_TRUE( makeShapes(false) );
+        context->select(a, RotoItem::eSelectionReasonOther);
+        if (both) {
+            context->select(b, RotoItem::eSelectionReasonOther);
+        }
+        const KnobColorPtr panelColor = panelColorKnob(roto);
+        ASSERT_TRUE(panelColor);
+        panelColor->setValues(1., 0.5, 0.25, ViewSpec::all(), eValueChangedReasonUserEdited);
+        panelColor->setValues(0.5, 0.5, 0.5, ViewSpec::all(), eValueChangedReasonUserEdited);
+        expectColor(a, kTime, 0.5, 0.5, 0.5, "A, selected");
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        expectColor(a, kTime, 0.5, 0.5, 0.5, "A, deselected");
+        if (both) {
+            expectColor(b, kTime, 0.5, 0.5, 0.5, "B, deselected");
+        } else {
+            expectColor(b, kTime, 1., 1., 1., "B, never selected");
+        }
+    }
+}
