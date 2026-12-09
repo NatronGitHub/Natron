@@ -672,6 +672,9 @@ KnobChoice::findAndSetOldChoice()
     int found = -1;
     // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = (_optionRestoration == eOptionRestorationExactIDOrDefault) ? getDefaultValue(0) : -1;
+    // an animated value is its keyframes, which stay as they are: setValue() would set one at the current frame; only
+    // the active entry follows the new options
+    const bool animated = isAnimated(0);
     // the missing option that stays the active entry, if the value becomes the default
     ChoiceOption missing;
 
@@ -693,7 +696,7 @@ KnobChoice::findAndSetOldChoice()
             }
         }
     }
-    if (found != -1) {
+    if ( (found != -1) && !animated ) {
         // Make sure we don't call knobChanged if we found the value
         RestoringValueScope restoring(this);
         blockValueChanges();
@@ -702,7 +705,14 @@ KnobChoice::findAndSetOldChoice()
         unblockValueChanges();
         endChanges();
     }
-    if ( !missing.id.empty() ) {
+    if (animated) {
+        // the menu shows the option at the current frame, which the render gets
+        const int index = getValue();
+        QMutexLocker k(&_entriesMutex);
+        if ( (index >= 0) && ( index < (int)_entries.size() ) ) {
+            _currentEntry = _entries[index];
+        }
+    } else if ( !missing.id.empty() ) {
         // setValue() made the default the active entry (onInternalValueChanged())
         QMutexLocker k(&_entriesMutex);
         _currentEntry = missing;
