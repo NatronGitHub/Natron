@@ -63,6 +63,7 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 GCC_DIAG_ON(unused-parameter)
 // clang-format on
 
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxhImageEffect.h>
 #include <ofxhParam.h>
@@ -1131,6 +1132,35 @@ TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
         EXPECT_EQ( c.warning ? 1 : 0, logCount(std::string(), "keyframe at frame") );
         destroy(restored);
     }
+}
+
+// Cascading menus (kNatronOfxParamPropChoiceCascading, a Natron extension) and the tooltips of the options
+// (kOfxParamPropChoiceLabelOption) of StrChoice params, as Choice params have them: HostSupport declares both on
+// StrChoice params, and the plug-in sets them on strCascading.
+TEST_F(OfxStrChoiceParamTest, CascadingAndTooltips)
+{
+    SKIP_IF_NO_PLUGIN();
+    EXPECT_GE( NatronTestPlugin::counter("StrChoice.cascadingSet"), 1 );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("StrChoice.cascadingFailed") );
+    const char* const tooltips[] = { "A dark red", "A light red", "" };
+    NodePtr node = createStrChoiceNode();
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("strCascading") );
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_TRUE( knob->isCascading() );
+    EXPECT_FALSE( _knob->isCascading() );
+    const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe();
+    ASSERT_EQ( 3u, entries.size() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ( std::string(tooltips[i]), entries[i].tooltip ) << i;
+    }
+    EXPECT_EQ( std::string("Red/Light"), entries[1].label );
+    EXPECT_EQ( std::string("red.light"), entries[1].id );
+    // the tooltip of the menu lists the options that have one
+    const std::string hint = knob->getHintToolTipFull();
+    EXPECT_NE( std::string::npos, hint.find("A dark red") ) << hint;
+    EXPECT_NE( std::string::npos, hint.find("A light red") ) << hint;
+    destroy(node);
 }
 
 // ChoiceParam.setValue() and setValueAtTime() take an option ID, a label or an index (the option at that index now);

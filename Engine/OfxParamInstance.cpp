@@ -2029,6 +2029,10 @@ OfxStrChoiceInstance::OfxStrChoiceInstance(const OfxEffectInstancePtr& node,
     choice->blockValueChanges();
     choice->setDefaultValue(defaultOptionIndex(), 0);
     choice->unblockValueChanges();
+    // as a Choice param: a menu whose options are slash-separated paths (a Natron extension), and the tooltips of the
+    // options (kOfxParamPropChoiceLabelOption, choiceOptionFromProperties()), which HostSupport declares on StrChoice
+    // params
+    choice->setCascading( properties.getIntProperty(kNatronOfxParamPropChoiceCascading) != 0 );
     // Unlike OfxChoiceInstance, the slots that copy the entries of the knob back to the options
     // (onChoiceMenuPopulated()...) are not connected: they are for the options that Natron adds to Choice
     // params (kNatronOfxParamPropChoiceHostCanAddOptions), and StrChoice params have none.
