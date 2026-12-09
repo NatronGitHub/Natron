@@ -730,7 +730,7 @@ OfxEffectInstance::createOfxImageEffectInstance(OFX::Host::ImageEffect::ImageEff
                     if ( selKnob->getEvaluateOnChange() || selKnob->getIsPersistent() || !selKnob->getIsSecret() ) {
                         qDebug() << "Warning:" << getNode()->getScriptName_mt_safe().c_str()
                                  << ": the selection rectangle state parameter should have"
-                                 << "kOfxParamPropEvaluateOnChange=0, kOfxParamPropPersistent=0 and kOfxParamPropSecret=1";
+                                 << "kOfxParamPropEvaluateOnChange=0, kOfxParamPropPersistant=0 and kOfxParamPropSecret=1";
                     }
                     selKnob->setEvaluateOnChange(false);
                     selKnob->setIsPersistent(false);
