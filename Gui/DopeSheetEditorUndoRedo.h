@@ -40,6 +40,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Global/Enums.h"
 
+#include "Engine/KnobTypes.h"
 #include "Engine/Transform.h"
 
 #include "Gui/GuiFwd.h"
@@ -189,6 +190,8 @@ private:
     Transform::Matrix3x3 _transform;
     TransformKeys _keys;
     DopeSheetEditor *_model;
+    // the missing options that the keyframes kept before and after the transform (saved at the first redo)
+    ChoiceKeyframeOptionStates _oldOptions, _newOptions;
 };
 
 
@@ -319,6 +322,7 @@ private:
 private:
     std::vector<DopeSheetKey> _keys;
     DopeSheetEditor *_model;
+    ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
 };
 
 

@@ -611,10 +611,37 @@ public:
      **/
     int optionIndexOrFirst(int index) const;
 
+    /// The option ID of each keyframe of each dimension, by keyframe time (ChoiceExtraData::_keyframeChoiceStrings)
+    typedef std::vector<std::map<double, std::string> > KeyframeOptionIDs;
+
+    /**
+     * @brief The option ID of every keyframe, which a project saves next to the index curves: empty if no dimension is
+     * animated, and for a view param (eOptionRestorationIndex), whose keyframes are view indices; "" for a keyframe
+     * whose index is not an option.
+     **/
+    KeyframeOptionIDs getKeyframeOptionIDs() const;
+
+    /**
+     * @brief The inverse of getKeyframeOptionIDs(), for the keyframes whose time is in ids, as an undo puts them back:
+     * a keyframe whose ID is not the option of its index keeps that ID (the option is missing), and gets its option if
+     * the menu has it now. Nothing for a menu whose keyframes keep their indices (keyframesFollowOptionIDs()).
+     * This is an edit (an undo, a paste): if a keyframe gets another index, the param changes, as for any set.
+     **/
+    void setKeyframeOptionIDs(const KeyframeOptionIDs& ids);
+
+    /**
+     * @brief The option IDs of the keyframes of this param that another param, to, gets with a copy of their indices
+     * (Paste Animation, then to.setKeyframeOptionIDs()): the IDs that to has, and the options that this param keeps
+     * while they are missing. A keyframe whose option to doesn't have gets "": it keeps its index there.
+     **/
+    KeyframeOptionIDs getKeyframeOptionIDsFor(const KnobChoice& to) const;
+
     int choiceRestorationId(KnobChoice* knob, const std::string& optionID);
-    // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices())
+    // dimensionOptionIDs: the saved option ID of every dimension, for eOptionRestorationIndex (restoreIndices());
+    // keyframeOptionIDs: the saved option IDs of the keyframes (restoreKeyframeOptions())
     void choiceRestoration( KnobChoice* knob, const std::string& optionID, int id,
-                            const std::vector<std::string>& dimensionOptionIDs = std::vector<std::string>() );
+                            const std::vector<std::string>& dimensionOptionIDs = std::vector<std::string>(),
+                            const KeyframeOptionIDs& keyframeOptionIDs = KeyframeOptionIDs() );
 
     /**
      * @brief eOptionRestorationIndex: the values (indices) of every dimension, the animation, the visibility and the
@@ -644,6 +671,13 @@ public:
      * the log, naming the node, the parameter, optionID and the option used instead (what).
      **/
     void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
+
+    /**
+     * @brief As warnMissingOption(), for the keyframe at time of a loaded project, whose option optionID does not
+     * exist. what is eMissingOptionUsingDefault or eMissingOptionUsingFirst.
+     **/
+    void warnMissingKeyframeOption(double time, const std::string& optionID, MissingOptionEnum what,
+                                   const ChoiceOption& used) const;
 
     /**
      * @brief When set the menu will have a "New" entry which the user can select to create a new entry on its own.
@@ -688,7 +722,10 @@ public:
 
     /**
      * @brief The load (of a project, a PyPlug, a pasted node...) has finished, its inputs connected: the saved option
-     * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()).
+     * of eOptionRestorationSavedIndex is not needed any more (Node::forgetSavedChoiceOptions()), nor are the saved
+     * options of the keyframes that the load kept for the options that the plug-in sets (restoreKeyframeOptions()).
+     * A keyframe whose saved option is still missing then gets the default, with a warning in the load log
+     * (MissingKeyframeOption::defaultAtLoadEnd).
      **/
     void forgetSavedOption();
 
@@ -730,6 +767,54 @@ private:
     // (restorationIndex_locked()), and keeps its index otherwise
     void restoreOptions(const std::vector<std::string>& optionIDs);
 
+    // choiceRestoration(): each keyframe gets the option of its saved ID (keyframeOptionIDs), as the static value does
+    // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
+    // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
+    // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
+    // until they come (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index. The
+    // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
+    // (forgetSavedOption()), a keyframe without a saved ID keeps its index, and the keyframe of a menu restored by its
+    // saved index (eOptionRestorationSavedIndex) finds its saved option, as the static value does.
+    void restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs);
+
+    // Whether the keyframes follow their option IDs when the options change (remapKeyframeOptions()): a menu whose
+    // options have IDs (eOptionRestorationExactIDOrDefault, eOptionRestorationMatch). The keyframes of a menu restored
+    // by its saved index (eOptionRestorationSavedIndex, "the host should only store the index") keep their indices,
+    // while its static value follows its option when the plug-in sets the options again.
+    bool keyframesFollowOptionIDs() const;
+
+    // populateChoices() and resetChoices() of a menu whose keyframes follow their option IDs, whose options were
+    // oldEntries: each keyframe gets the option of its ID (keyframeOptionID_locked()). If the new options don't have
+    // it, the keyframe keeps its ID (_missingKeyframeOptions), so that it gets the option again when the plug-in adds
+    // it back; meanwhile it has the default (eOptionRestorationExactIDOrDefault, as the value: findAndSetOldChoice()),
+    // or keeps its index. A keyframe whose index was not an option keeps it. The curves get the new indices at once,
+    // also during a render, where a set would be queued (the next change of the options must read them).
+    // A restoration (the options changed, a load) changes the param silently; an edit (setKeyframeOptionIDs())
+    // changes it as a set does: the plug-in, the callbacks and the expressions that read it get the new options.
+    void remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries, bool isEdit = false);
+
+    // The option ID of the keyframe of the dimension dim at time, whose value is index: the option that it keeps if it
+    // has one, else the ID of entries[index] ("" if index is not an option); the caller holds _entriesMutex
+    std::string keyframeOptionID_locked(int dim, double time, int index, const std::vector<ChoiceOption>& entries) const;
+    // provisional, defaultAtLoadEnd: MissingKeyframeOption
+    void setMissingKeyframeOption_locked(int dim, double time, const std::string& optionID, int index,
+                                         bool provisional = false, bool defaultAtLoadEnd = false);
+    void eraseMissingKeyframeOption_locked(int dim, double time);
+    // MissingKeyframeOption::defaultAtLoadEnd of the keyframe of dim at time
+    bool defaultAtLoadEnd_locked(int dim, double time) const;
+
+    // the curve of the keyframes of dim: the GUI curve on the main thread while the sets are queued (it has their
+    // keyframes, addQueuedKeyFrameToGuiCurve()), else the internal curve
+    CurvePtr keyframeCurve(int dim) const;
+
+    // _missingKeyframeOptions of other (dimension otherDimension, or each one if -1) in dimension (each one if -1), its
+    // keyframe times shifted by offset, only those in range if not NULL: a copy of the keyframes of other. Whether it
+    // changed.
+    bool cloneMissingKeyframeOptions(KnobI* other, double offset, const RangeD* range, int dimension, int otherDimension);
+
+    // warnMissingOption(), warnMissingKeyframeOption(): printed, and written in the log
+    void reportWarning(const QString& message) const;
+
     // How a loaded choice finds its option: savedIndex if its option is optionID, else the option that matches
     // optionID (matchOption_locked()), -1 if none; the caller holds _entriesMutex
     int restorationIndex_locked(int savedIndex, const std::string& optionID, ChoiceOption* matchedEntry) const;
@@ -745,6 +830,11 @@ private:
     virtual void cloneExtraData(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual bool cloneExtraDataAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual void cloneExtraData(KnobI* other, double offset, const RangeD* range, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
+    virtual void keyframeSet_virtual(int dimension, double time) OVERRIDE FINAL;
+    virtual void keyframeRemoved_virtual(int dimension, double time) OVERRIDE FINAL;
+    virtual void animationRemoved_virtual(int dimension) OVERRIDE FINAL;
+    virtual void keyframeMoved_virtual(int dimension, double oldTime, const KeyFrame& newKey) OVERRIDE FINAL;
+    virtual void keyframesCloned_virtual(int dimension, const Curve& curve) OVERRIDE FINAL;
 
 private:
 
@@ -758,6 +848,34 @@ private:
     bool _fixedOptions; // setFixedOptions()
     std::string _savedOptionID; // restoreSavedOption(), protected by _entriesMutex
     bool _restoringValue; // the value is set by a restoration (RestoringValueScope), main thread only
+
+    // A keyframe whose option is missing (the plug-in removed it, or a loaded project has an option that the menu
+    // doesn't have, yet) keeps the ID of its option, as the value keeps _currentEntry: by dimension and keyframe time,
+    // that ID and the index that the keyframe has meanwhile. The entry follows its keyframe when it moves or is copied
+    // (keyframeMoved_virtual(), cloneMissingKeyframeOptions()), and goes when the keyframe is removed or set, whatever
+    // the value, except by a restoration (keyframeSet_virtual(), keyframeRemoved_virtual()); when the curve is replaced
+    // (keyframesCloned_virtual()), it stays if the new curve has the same keyframe. It is only used while the keyframe
+    // has that index.
+    struct MissingKeyframeOption
+    {
+        std::string id;
+        int index = -1;
+        // The load keeps the saved option of a keyframe, or its index if id is empty (an older file), for the options
+        // that the plug-in may set while the node loads (restoreKeyframeOptions()): the option may not be missing.
+        // Not copied to another knob; forgetSavedOption() removes it.
+        bool provisional = false;
+        // The saved index of a menu restored by its saved index is not an option of the describe: the keyframe keeps
+        // it while the node loads, and gets the default, with a warning, if the option is still missing when the load
+        // has finished (forgetSavedOption()), as a removed option does.
+        bool defaultAtLoadEnd = false;
+
+        bool operator==(const MissingKeyframeOption& other) const
+        {
+            return (id == other.id) && (index == other.index) && (provisional == other.provisional) &&
+                   (defaultAtLoadEnd == other.defaultAtLoadEnd);
+        }
+    };
+    std::vector<std::map<double, MissingKeyframeOption> > _missingKeyframeOptions; // protected by _entriesMutex
 
     // the value changes in the scope are a restoration's: they keep _savedOptionID
     class RestoringValueScope
@@ -783,6 +901,29 @@ private:
         bool _previous;
     };
     OptionRestorationEnum _optionRestoration; // set when the knob is created
+};
+
+/**
+ * @brief The option IDs of the keyframes of choice params (KnobChoice::getKeyframeOptionIDs()), which an undo command
+ * records before it changes their keyframes, and gives back after it has put the keyframes back: a keyframe keeps the
+ * option that is missing, as it does when it is moved.
+ **/
+class ChoiceKeyframeOptionStates
+{
+public:
+    /// Records the option IDs of the keyframes of knob, if it is a choice param that it has not recorded yet
+    void record(const KnobIPtr& knob);
+
+    /// KnobChoice::setKeyframeOptionIDs() of each recorded knob that still exists
+    void restore() const;
+
+private:
+    struct Record
+    {
+        KnobIWPtr knob;
+        KnobChoice::KeyframeOptionIDs ids;
+    };
+    std::vector<Record> _records;
 };
 
 /******************************KnobSeparator**************************************/

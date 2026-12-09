@@ -1652,6 +1652,7 @@ Knob<T>::setValueAtTime(double time,
     CurvePtr curve = getCurve(view, dimension, true);
     assert(curve);
     makeKeyFrame(curve.get(), time, view, v, newKey);
+    keyframeSet_virtual(dimension, time);
 
 
     if ( holder && !holder->isSetValueCurrentlyPossible() ) {
@@ -2392,6 +2393,7 @@ Knob<T>::setKeyFrame(const KeyFrame& key,
     }
 
     bool ret = curve->addKeyFrame(key);
+    keyframeSet_virtual( dimension, key.getTime() );
 
     if (!useGuiCurve) {
         guiCurveCloneInternalCurve(eCurveChangeReasonInternal, view, dimension, reason);

@@ -444,6 +444,33 @@ replaceIn(QString& text,
     text.replace( b, QString::fromUtf8( after.c_str() ) );
 }
 
+// The keyframes of a view param are view indices, which the project restores as indices (KnobChoice::restoreIndices()):
+// it saves no option ID for them (an empty KeyframeStrings), and they load back. (Before, it saved the view names of
+// the keyframes, which nothing read.)
+TEST_F(OfxViewParamsTest, KeyframesSaveNoViewNames)
+{
+    SKIP_IF_NO_PLUGIN();
+    knob("view1")->setValueAtTime(5., 1, ViewSpec::all(), 0);
+    knob("view1")->setValueAtTime(15., 0, ViewSpec::all(), 0);
+    knob("views")->setValueAtTime(5., 1, ViewSpec::all(), 1);
+    EXPECT_TRUE( knob("view1")->getKeyframeOptionIDs().empty() );
+    EXPECT_TRUE( knob("views")->getKeyframeOptionIDs().empty() );
+    saveAndLoad( [](QString& text) {
+        const char* const names[] = { "view1", "views" };
+        for (const auto& name : names) {
+            const QString saved = savedKnob(text, name);
+            EXPECT_TRUE( saved.contains( QRegularExpression( QString::fromUtf8("<KeyframeStrings>\\s*<count>0</count>") ) ) ) << saved.toStdString();
+            EXPECT_FALSE( saved.contains( QString::fromUtf8("<second>Right</second>") ) ) << saved.toStdString();
+        }
+    } );
+    int v = -1;
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view1"), 5., &v) );
+    EXPECT_EQ( 1, v );
+    EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramGetValueAtTime(param("view1"), 15., &v) );
+    EXPECT_EQ( 0, v );
+    EXPECT_EQ( 1, knob("views")->getValueAtTime(5., 1) );
+}
+
 // The project saves the name and the index of the view of each dimension, as a choice saves its option: the view
 // chooser as ChoiceLabel, the second menu of the view pair as DimensionChoiceLabels.
 TEST_F(OfxViewParamsTest, ProjectSavesViewNames)
