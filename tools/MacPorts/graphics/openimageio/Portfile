@@ -57,6 +57,9 @@ if {${port_latest}} {
     # Natron: with the open hint oiio:ReducedResolutions, the JPEG reader exposes the 1/2, 1/4
     # and 1/8 scales that libjpeg decodes directly as MIP levels (needs the IOProxy patch above)
     patchfiles-append   oiio-3.2.3-jpeg-reducedresolutions.patch
+    # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
+    # half-size processing as MIP level 1
+    patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
