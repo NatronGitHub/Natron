@@ -1564,6 +1564,100 @@ RotoContext::routeSelectedItemKnobChange(const KnobIPtr& itemKnob,
     }
 }
 
+bool
+RotoContext::isSelectionLink(const KnobIPtr& knob,
+                             const KnobIPtr& master)
+{
+    if ( !knob || !master || knob->getHolder() ) {
+        return false; // the parameters of the items have no holder
+    }
+    const EffectInstance* effect = dynamic_cast<const EffectInstance*>( master->getHolder() );
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    const RotoContextPtr context = node ? node->getRotoContext() : RotoContextPtr();
+
+    return context && (context->getNodeKnobFollowedBy(knob) == master);
+}
+
+void
+RotoItemKnobStates::record(const KnobIPtr& nodeKnob)
+{
+    const EffectInstance* effect = nodeKnob ? dynamic_cast<const EffectInstance*>( nodeKnob->getHolder() ) : NULL;
+    const NodePtr node = effect ? effect->getNode() : NodePtr();
+    const RotoContextPtr context = node ? node->getRotoContext() : RotoContextPtr();
+
+    if (!context) {
+        return;
+    }
+    for (const auto& r : _records) {
+        if (r.first.lock() == nodeKnob) {
+            return;
+        }
+    }
+    std::list<Record> records;
+    for (std::list<RotoDrawableItemWPtr>::const_iterator it = context->_imp->panelItems.begin(); it != context->_imp->panelItems.end(); ++it) {
+        const RotoDrawableItemPtr item = it->lock();
+        const KnobIPtr k = item ? itemKnobNamed(*item, *nodeKnob) : KnobIPtr();
+        if (!k) {
+            continue;
+        }
+        // a parameter that follows the node's (the selection's link), or that the user or a script linked to
+        // another one, is not given the node's value by an edit (see linkItemKnob())
+        bool linked = false;
+        for (int i = 0; i < k->getDimension() && !linked; ++i) {
+            linked = bool( k->getMaster(i).second );
+        }
+        if (linked) {
+            continue;
+        }
+        Record r;
+        r.itemKnob = k;
+        r.copy = createKnobCopy(k);
+        if (r.copy) {
+            records.push_back(r);
+        }
+    }
+    _records.push_back( std::make_pair(KnobIWPtr(nodeKnob), records) );
+}
+
+void
+RotoItemKnobStates::append(const RotoItemKnobStates& other)
+{
+    for (const auto& o : other._records) {
+        const KnobIPtr nodeKnob = o.first.lock();
+        bool recorded = false;
+        for (const auto& r : _records) {
+            recorded = recorded || (r.first.lock() == nodeKnob);
+        }
+        if (nodeKnob && !recorded) {
+            _records.push_back(o);
+        }
+    }
+}
+
+void
+RotoItemKnobStates::restore() const
+{
+    for (const auto& r : _records) {
+        const KnobIPtr nodeKnob = r.first.lock();
+        if (!nodeKnob) {
+            continue;
+        }
+        for (const Record& record : r.second) {
+            const KnobIPtr k = record.itemKnob.lock();
+            if (!k) {
+                continue;
+            }
+            // only the selection's link to nodeKnob: the edit made it (linkPanelItemsTo())
+            for (int i = 0; i < k->getDimension(); ++i) {
+                if (k->getMaster(i).second == nodeKnob) {
+                    k->unSlave(i, false);
+                }
+            }
+            k->cloneAndUpdateGui( record.copy.get() );
+        }
+    }
+}
+
 // The node's parameter was edited (properties panel, viewer handles, shape list, script on the node): every selected
 // item gets the edit, also those that kept their own value (see selectInternal() and routeSelectedItemKnobChange()).
 void
@@ -1914,12 +2008,15 @@ RotoContext::deselectInternal(RotoItemPtr b)
         const ChangingLinks changingLinks(&_imp->changingLinks);
         const std::list<KnobIPtr>& drawableKnobs = isDrawable->getKnobs();
         for (std::list<KnobIPtr>::const_iterator it = drawableKnobs.begin(); it != drawableKnobs.end(); ++it) {
-            if ( !getNodeKnobFollowedBy(*it) ) {
+            const KnobIPtr nodeKnob = getNodeKnobFollowedBy(*it);
+            if (!nodeKnob) {
                 continue;
             }
-            //Slave internal knobs of the bezier
+            // only the selection's link: a link to another parameter, made by the user or a script, stays
             for (int i = 0; i < (*it)->getDimension(); ++i) {
-                (*it)->unSlave(i, isBezier ? !bezierDirty : !strokeDirty);
+                if ( (*it)->getMaster(i).second == nodeKnob ) {
+                    (*it)->unSlave(i, isBezier ? !bezierDirty : !strokeDirty);
+                }
             }
 
             QObject::disconnect( (*it)->getSignalSlotHandler().get(), SIGNAL(valueChanged(ViewSpec,int,int)),

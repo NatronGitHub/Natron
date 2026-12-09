@@ -96,6 +96,8 @@ class RotoContext
     : public QObject
     , public std::enable_shared_from_this<RotoContext>
 {
+    friend class RotoItemKnobStates;
+
     Q_OBJECT
 
     struct MakeSharedEnabler;
@@ -443,6 +445,11 @@ public:
                      double time,
                      bool originatedFromMainThread);
 
+    // Whether the link of knob to master is one that the selection makes: a parameter of a selected item follows the
+    // parameter of its Roto node of the same name (selectInternal()). Those links are the selection's to make and to
+    // remove: an undo group neither records nor restores them (#2533).
+    static bool isSelectionLink(const KnobIPtr& knob, const KnobIPtr& master);
+
     // Draws the dot of the Natron 2.5 strokes, (brush size + 1) pixels wide, centred at half the brush size, into a new
     // A8 cairo image: the Smear strokes of a Natron 2.5 project keep it (#2469).
     static bool allocateAndRenderSingleDotStroke(int brushSizePixel, double brushHardness, double alpha, CairoImageWrapper& wrapper);
@@ -534,6 +541,37 @@ private:
 
     std::unique_ptr<RotoContextPrivate> _imp;
 };
+
+/**
+ * @brief The own values of the selected items of a Roto node that the undoable edits of its parameters replace (#2533).
+ * An edit of a parameter of a Roto node gives its value to every selected item, also to those that kept their own
+ * value, and links them to it (see RotoContext::selectInternal() and linkPanelItemsTo()). An undo command records each
+ * parameter that it edits with record(), before its first edit, and calls restore() after it sets them back: the
+ * selected items that kept their own value get it back. The links that the user or a script made stay as they are.
+ **/
+class RotoItemKnobStates
+{
+public:
+    /// Records the parameters of the selected items that keep their own value of nodeKnob, a parameter of a Roto node,
+    /// unless nodeKnob is already recorded. Nothing for another parameter.
+    void record(const KnobIPtr& nodeKnob);
+
+    /// Adds the records of other for the parameters that this one has not recorded (an undo command merged into this one)
+    void append(const RotoItemKnobStates& other);
+
+    /// Gives each recorded parameter its own value back, and removes its link to the node's parameter
+    void restore() const;
+
+private:
+    struct Record
+    {
+        KnobIWPtr itemKnob;
+        KnobIPtr copy; // the value and the animation of itemKnob before the edit
+    };
+
+    std::list<std::pair<KnobIWPtr, std::list<Record> > > _records; // by parameter of the node
+};
+
 
 NATRON_NAMESPACE_EXIT
 

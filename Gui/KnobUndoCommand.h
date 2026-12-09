@@ -48,6 +48,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/Knob.h"
 #include "Engine/Node.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/RotoContext.h"
 #include "Engine/ViewIdx.h"
 
 #include "Gui/KnobGui.h"
@@ -87,6 +88,7 @@ public:
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
         , _time(0.)
+        , _itemStates()
     {
         _oldValue.push_back(oldValue);
         _newValue.push_back(newValue);
@@ -111,6 +113,7 @@ public:
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
         , _time(0.)
+        , _itemStates()
     {
     }
 
@@ -186,6 +189,8 @@ private:
         knobUI->onInternalValueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronGuiEdited);
 
         knob->endChanges();
+        // the selected Roto items that kept their own value get it back (#2533)
+        _itemStates.restore();
         if (modifiedKeyFrame) {
             knobUI->getGui()->getCurveEditor()->getCurveWidget()->refreshSelectedKeysAndUpdate();
         }
@@ -222,6 +227,8 @@ private:
             time = _time;
         } else {
             _time = time;
+            // the selected Roto items that keep their own value, which the edit replaces (#2533)
+            _itemStates.record(knob);
         }
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
@@ -347,6 +354,7 @@ private:
     bool _refreshGuiFirstTime;
     bool _firstRedoCalled;
     double _time; // the time of the change: the current time at the first redo
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the change
 };
 
 
@@ -376,6 +384,7 @@ private:
     bool firstRedoCalled;
     ValueChangedReasonEnum _reason;
     unsigned int _overlayGesture; // the overlay drag that made this edit, 0 if none (see beginOverlayGesture())
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the edit
 
 public:
 
@@ -456,6 +465,7 @@ private:
     int _targetDim;
     std::list<KnobIWPtr> _knobs;
     std::list<KnobIPtr> _clones;  // owned by this
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
 };
 
 class SetExpressionCommand

@@ -63,6 +63,7 @@ struct PasteUndoCommandPrivate
     int targetDimension;
     KnobSerializationPtr originalSerialization;
     KnobIPtr fromKnob;
+    RotoItemKnobStates itemStates; // the selected Roto items that kept their own value before the paste
 
     PasteUndoCommandPrivate()
         : knob()
@@ -70,6 +71,7 @@ struct PasteUndoCommandPrivate
         , fromDimension(-1)
         , targetDimension(-1)
         , originalSerialization()
+        , itemStates()
     {
         originalSerialization = std::make_shared<KnobSerialization>();
     }
@@ -140,11 +142,15 @@ void
 PasteUndoCommand::undo()
 {
     copyFrom(_imp->originalSerialization->getKnob(), false);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _imp->itemStates.restore();
 } // undo
 
 void
 PasteUndoCommand::redo()
 {
+    // the selected Roto items that keep their own value, which the paste replaces (#2533)
+    _imp->itemStates.record( _imp->knob.lock()->getKnob() );
     copyFrom(_imp->fromKnob, true);
 } // undo
 
@@ -443,12 +449,21 @@ MultipleKnobEditsUndoCommand::undo()
     if (holder) {
         holder->endChanges();
     }
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 } // MultipleKnobEditsUndoCommand::undo
 
 void
 MultipleKnobEditsUndoCommand::redo()
 {
     assert( !knobs.empty() );
+    // the selected Roto items that keep their own value, which the edit replaces (#2533)
+    for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobGuiPtr knobUI = it->first.lock();
+        if (knobUI) {
+            _itemStates.record( knobUI->getKnob() );
+        }
+    }
     KnobHolder* holder = knobs.begin()->first.lock()->getKnob()->getHolder();
     if (holder) {
         holder->beginChanges();
@@ -657,6 +672,8 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
     }
 
     //qDebug() << "mergeWith succeeded";
+    _itemStates.append(knobCommand->_itemStates);
+
     return true;
 }
 
@@ -735,6 +752,8 @@ RestoreDefaultsCommand::undo()
         }
     }
     app->addMultipleKeyframeIndicatorsAdded(times, true);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 
     holder->incrHashAndEvaluate(true, true);
     if ( app ) {
@@ -763,6 +782,8 @@ RestoreDefaultsCommand::redo()
             continue;
         }
         knobs.push_back(itKnob);
+        // the selected Roto items that keep their own value, which the reset replaces (#2533)
+        _itemStates.record(itKnob);
         if ( itKnob->getHolder() && itKnob->getHolder()->getApp() ) {
             int dim = itKnob->getDimension();
             for (int i = 0; i < dim; ++i) {
