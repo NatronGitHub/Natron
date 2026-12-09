@@ -61,6 +61,9 @@ Natron binaries include components from the following libraries:
 * libvpx (3-clause BSD, with a patent grant) https://chromium.googlesource.com/webm/libvpx (used by openfx-io via FFmpeg)
 * Xvid (GPL 2.0 or later) https://www.xvid.com (used by openfx-io via FFmpeg)
 * libsoxr (LGPL 2.1 or later) https://sourceforge.net/projects/soxr/ (used by openfx-io via FFmpeg)
+* libvpl (MIT) https://github.com/intel/libvpl (used by openfx-io via FFmpeg, for the Intel Quick Sync Video encoders; Linux and Windows binaries)
+* nv-codec-headers (MIT) https://github.com/FFmpeg/nv-codec-headers (compiled into FFmpeg, for the NVIDIA NVENC encoders; Linux and Windows binaries)
+* AMF (MIT) https://github.com/GPUOpen-LibrariesAndSDKs/AMF (its headers, compiled into FFmpeg, for the AMD AMF encoders; Linux and Windows binaries)
 
 ### Image formats
 
