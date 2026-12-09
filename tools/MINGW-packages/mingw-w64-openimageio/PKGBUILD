@@ -6,7 +6,7 @@ pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
 # The same version as Natron's macOS build (tools/MacPorts/graphics/openimageio).
 # Built against natron_libraw-gpl3 (in its private prefix), with JPEG XL (#980) and without FFmpeg.
 pkgver=3.2.3.0
-pkgrel=1
+pkgrel=2
 pkgdesc="A library for reading and writing images, including classes, utilities, and applications (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -51,12 +51,14 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         0002-mingw-putenv.patch
         oiio-3.1-invalidatespec.patch
         oiio-3.2.3-jpeg2000-miplevels.patch
+        oiio-3.2.3-jpeg2000-small-write.patch
        )
 sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
             'a03bcafded0808f9894d26b55a2bf26e69ce0676bf73d8a512ec1546de16ca34'
             '91085ca7ff87e6427751d5b5ee48bc92a8c555925fc7077935d32f530c9472c8'
             '11175a254bfbc6a8c28424dccf1052abfb47f388dafe49e08c258a5ae05d6c1c'
+            '2db5246cb30cdc1d32807342cfada4180391a5f518516054fd2c85b673dcf993'
            )
 
 # Helper macros to help make tasks easier #
@@ -79,6 +81,8 @@ prepare() {
   # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
   # asks for them (open hint oiio:ReducedResolutions), as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-miplevels.patch"
+  # Natron: the JPEG 2000 writer writes images under 32 pixels and reports encoder failures, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-small-write.patch"
 }
 
 build() {
