@@ -613,7 +613,7 @@ OfxImageEffectInstance::getOfxParamOverlayInteractDescProps()
 static bool
 neverAnimates(const std::string& paramType)
 {
-    return (paramType == kOfxParamTypeBytes) || (paramType == kOfxParamTypeStrChoice);
+    return paramType == kOfxParamTypeBytes;
 }
 
 void
@@ -633,9 +633,8 @@ OfxImageEffectInstance::warnIfAnimates(const std::string& paramName,
         warn = warned.insert(key).second;
     }
     if (warn) {
-        const char* typeName = (descriptor.getType() == kOfxParamTypeBytes) ? "Bytes" : "StrChoice";
-        std::cerr << getOfxEffectInstance()->getPluginID() << ": Warning: the " << typeName << " parameter " << paramName
-                  << " sets kOfxParamPropAnimates to 1, but Natron doesn't animate " << typeName << " parameters" << std::endl;
+        std::cerr << getOfxEffectInstance()->getPluginID() << ": Warning: the Bytes parameter " << paramName
+                  << " sets kOfxParamPropAnimates to 1, but Natron doesn't animate Bytes parameters" << std::endl;
     }
 }
 
@@ -712,8 +711,7 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
         instance = ret;
     } else if (paramType == kOfxParamTypeStrChoice) {
         // OFX 1.5 (kOfxParamHostPropSupportsStrChoice): a menu whose value is the enum of the option. It
-        // doesn't animate (kOfxParamHostPropSupportsStrChoiceAnimation is 0, forced below).
-        warnIfAnimates(paramName, descriptor);
+        // animates if the plug-in asks for it (kOfxParamHostPropSupportsStrChoiceAnimation).
         OfxStrChoiceInstance *ret = new OfxStrChoiceInstance(getOfxEffectInstance(), descriptor);
         knob = ret->getKnob();
         instance = ret;
@@ -900,9 +898,8 @@ OfxImageEffectInstance::newParam(const std::string &paramName,
 
     knob->setIsMetadataSlave( isClipPreferencesSlaveParam(paramName) );
     knob->setIsPersistent(persistent);
-    // Bytes params are opaque data, which can't be interpolated, and the keyframes of StrChoice params would
-    // hold option indices: they never animate in Natron, even if the plug-in sets kOfxParamPropAnimates
-    // (HostSupport's default is 0 for them)
+    // Bytes params are opaque data, which can't be interpolated: they never animate in Natron, even if the plug-in sets
+    // kOfxParamPropAnimates (HostSupport's default is 0 for them)
     knob->setAnimationEnabled( descriptor.getCanAnimate() && !neverAnimates(paramType) );
     knob->setSecretByDefault(secretByDefault);
     knob->setDefaultAllDimensionsEnabled(enabledByDefault);

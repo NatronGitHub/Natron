@@ -49,11 +49,11 @@
 // - str: enums red, green, blue, alpha, options Red, Green, Blue, Alpha, default blue, order 0, 20, 10, 30
 //   (displayed as Red, Blue, Green, Alpha);
 // - strNoDefault: enums first, second, options First, Second, no default (the first option);
-// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1;
+// - strAnimates: enums a, b, c, options Option A, Option B, Option C, default b, with kOfxParamPropAnimates = 1;
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
 //   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
-// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed.
+// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates.
 
 #include <cstring>
 #include <string>
@@ -251,10 +251,12 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
                                       "an.enum.longer.than.the.short.string.buffer.two" };
     const char* const longOptions[] = { "Long one", "Long two" };
     defineStrChoice(paramSet, "strLong", longEnums, longOptions, 2);
-    const char* const animatesEnums[] = { "a", "b" };
-    props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesEnums, 2);
+    const char* const animatesEnums[] = { "a", "b", "c" };
+    const char* const animatesOptions[] = { "Option A", "Option B", "Option C" };
+    props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesOptions, 3);
     if (props) {
         gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1);
+        gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "b");
     }
 
     return kOfxStatOK;
@@ -267,8 +269,15 @@ instanceChangedStrChoice(OfxImageEffectHandle effect,
 {
     const char* name = 0;
 
-    if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) ||
-         (std::strcmp(name, "str") != 0) ) {
+    if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ) {
+        return kOfxStatReplyDefault;
+    }
+    if (std::strcmp(name, "strAnimates") == 0) {
+        natronTestIncrementCounter("StrChoice.instanceChanged.strAnimates");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(name, "str") != 0) {
         return kOfxStatReplyDefault;
     }
     natronTestIncrementCounter("StrChoice.instanceChanged");
