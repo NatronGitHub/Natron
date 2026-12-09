@@ -21,7 +21,7 @@ set port_latest 1
 if {${port_latest}} {
     # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
     github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-    revision            1
+    revision            2
     checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
                         sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
                         size    58605807
@@ -51,6 +51,9 @@ if {${port_latest}} {
     # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
     # as it does on output to TIFF and other formats without one (it kept only level 0)
     patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
+    # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file to read
+    # earlier scanlines again (it lost it: memory proxies failed, file proxies read the disk)
+    patchfiles-append   oiio-3.2.3-jpeg-ioproxy-reopen.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
