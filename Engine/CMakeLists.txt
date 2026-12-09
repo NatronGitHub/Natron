@@ -63,6 +63,10 @@ list(APPEND NatronEngine_SOURCES
     ../libs/SequenceParsing/SequenceParsing.cpp
 )
 add_library(NatronEngine STATIC ${NatronEngine_HEADERS} ${NatronEngine_SOURCES})
+# the date of a snapshot build, for the update check (see the top-level CMakeLists.txt)
+if(NOT NATRON_BUILD_DATE STREQUAL "")
+    set_property(SOURCE AppInstance.cpp APPEND PROPERTY COMPILE_DEFINITIONS NATRON_BUILD_DATE=${NATRON_BUILD_DATE})
+endif()
 # The bundled libraries come first: their include directories are SYSTEM, and
 # SYSTEM include directories are searched in this order, so their headers stay
 # ahead of an installed copy (e.g. ceres or glog in /opt/local/include).

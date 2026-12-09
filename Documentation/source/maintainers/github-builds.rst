@@ -54,6 +54,9 @@ Overview
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
+   * - *Release version feed* (``release_feed.yml``)
+     - a stable pre-release is turned into a release; by hand
+     - ``LATEST_VERSION.txt``, an asset of that release (`The update feeds`_)
    * - *Build pacman repo* (``build_pacman_repo.yml``)
      - by hand; ``v*`` tags
      - the Windows package repository (``tools/MINGW-packages``)
@@ -503,6 +506,43 @@ natron-weekly, where it marks the build as complete (on natron_testing it goes
 up with the package). ``publish_weekly_test.sh`` tests it with a fake ``gh``,
 in ``ci.yml``.
 
+The update feeds
+~~~~~~~~~~~~~~~~
+
+Natron's update check at launch reads two files, written by
+``.github/workflows/version_feed.sh`` (the version of ``Global/Macros.h``,
+the development status, the build number, the date and the commit). When a
+file is missing (a 404), the check offers nothing.
+
+- ``LATEST_VERSION.txt``, the latest stable release. ``release_feed.yml``
+  uploads it to a stable release when its pre-release is turned into a
+  release (see `Releases`_), with the build number 0 of the release builds.
+  GitHub runs that workflow from the tag, so only the releases tagged after
+  it was added get the file. Natron reads
+  ``releases/latest/download/LATEST_VERSION.txt``, which redirects to the
+  asset of the release that GitHub marks as the latest, so the pre-releases
+  never change it. Natron 2.5 and older read
+  ``https://natrongithub.github.io/LATEST_VERSION.txt``: the deployment
+  workflow of the site,
+  `jekyll.yml <https://github.com/NatronGitHub/natrongithub.github.io/blob/main/.github/workflows/jekyll.yml>`_,
+  downloads the file from that URL before it builds the site, and deploys
+  the site without it while the URL is a 404.
+- ``LATEST_WEEKLY-<os>-<arch>.txt``, the latest weekly build of one
+  platform, with the platform names of the dated packages
+  (``Linux-x86_64``, ``Linux-aarch64``, ``macOS-arm64``, ``macOS-x86_64``,
+  ``Windows-x86_64``, ``Windows-arm64``). Only snapshot builds read it, the
+  file of their own platform. Each package job's ``publish_weekly.sh``
+  replaces the file of its platform on natron-weekly after the package,
+  under that stable name, which the 30-day pruning never deletes (it only
+  deletes the dated names). A platform whose package failed keeps the feed
+  of its last published package. natron-weekly must stay a pre-release
+  (``publish_weekly.sh`` marks it as one again otherwise), so that
+  ``releases/latest`` is the latest stable release.
+
+A snapshot build compares its build date (``NATRON_BUILD_DATE``, which
+``build-natron.sh`` sets from the date of the build) and its commit with
+those of the weekly build, and is offered the newer of the two files.
+
 Windows
 -------
 
@@ -920,6 +960,17 @@ Natron's GitHub releases are made from tags:
   with the plug-in branch heads of that moment). If a test fails, withdraw
   the DMGs from the release until it is fixed (see "Test a DMG on a bare
   macOS 14" in ``tools/tart/README.md``).
+- **To publish a stable release**, once its packages are attached and
+  tested, turn its pre-release into the latest release::
+
+      gh release edit v2.6.0 -R NatronGitHub/Natron --prerelease=false --latest
+
+  That runs ``release_feed.yml``, which uploads ``LATEST_VERSION.txt`` to
+  it (`The update feeds`_); check that the asset is there. Then deploy the
+  site once by hand, so that it serves the new file to Natron 2.5 and
+  older::
+
+      gh workflow run jekyll.yml -R NatronGitHub/natrongithub.github.io
 
 How to
 ------

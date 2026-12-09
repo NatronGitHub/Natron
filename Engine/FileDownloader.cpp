@@ -54,6 +54,8 @@ FileDownloader::FileDownloader(const QUrl& imageUrl,
              SLOT(fileDownloaded(QNetworkReply*)) );
 
     QNetworkRequest request(imageUrl);
+    // follow redirects (e.g. GitHub's releases/latest/download/), never from https to http; Qt 6's default, not Qt 5's
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     if (!useNetworkCache) {
         request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     }
