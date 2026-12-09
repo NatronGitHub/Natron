@@ -260,13 +260,25 @@ protected:
     }
 
 // "To check for availability of this param type, a plugin may check the host property
-// kOfxParamHostPropSupportsStrChoice". They animate (kOfxParamHostPropSupportsStrChoiceAnimation).
+// kOfxParamHostPropSupportsStrChoice". They animate (kOfxParamHostPropSupportsStrChoiceAnimation), and a Choice
+// param of a project loads into a StrChoice param of the same name (kNatronOfxParamHostPropRestoresChoiceAsStrChoice).
 TEST(OfxStrChoiceParamHost, Supported)
 {
     ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
     const OFX::Host::Property::Set& props = OFX::Host::ImageEffect::gImageEffectHost->getProperties();
     EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsStrChoice) );
     EXPECT_EQ( 1, props.getIntProperty(kOfxParamHostPropSupportsStrChoiceAnimation) );
+    EXPECT_EQ( 1, props.getIntProperty(kNatronOfxParamHostPropRestoresChoiceAsStrChoice) );
+}
+
+// The plug-in reads kNatronOfxParamHostPropRestoresChoiceAsStrChoice on the host descriptor when it is described: 1
+// (HostSupport declares it, 0 by default, and Natron sets it).
+TEST_F(OfxStrChoiceParamTest, PluginSeesRestoresChoiceAsStrChoice)
+{
+    SKIP_IF_NO_PLUGIN();
+    EXPECT_GE( NatronTestPlugin::counter("StrChoice.restoresChoiceAsStrChoice.1"), 1 );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("StrChoice.restoresChoiceAsStrChoice.0") );
+    EXPECT_EQ( 0, NatronTestPlugin::counter("StrChoice.restoresChoiceAsStrChoice.missing") );
 }
 
 // paramDefine accepts StrChoice params (it returned kOfxStatErrUnsupported before): menus whose entry IDs are the
@@ -1009,4 +1021,62 @@ TEST_F(OfxStrChoiceParamTest, CopyKeyframes)
     EXPECT_EQ( kOfxStatErrValue, suite->paramCopy(noDefault, from, 0., NULL) );
     EXPECT_EQ( std::string("first"), enumOf(noDefault) );
     destroy(other);
+}
+
+// A project of Natron 2.5, or of a version of the plug-in whose param was a Choice: a Choice param loads into the
+// StrChoice param of the same name. Its value gets the option of its saved ID (ChoiceLabel, the enum or the option
+// text of the Choice), exactly; its keyframes, saved as option indices only, get the option at their index (the
+// options of a Choice are only appended to: kNatronOfxParamHostPropRestoresChoiceAsStrChoice). An index that is not
+// an option gives the default, with a warning in the load log, as an ID that is not an option does (ofxParameter.rst,
+// String-Valued Choice Parameters: "it is recommended that the host use the default value in that case").
+TEST_F(OfxStrChoiceParamTest, ChoiceRestoresAsStrChoice)
+{
+    SKIP_IF_NO_PLUGIN();
+    ASSERT_TRUE( setKeyframes( paramHandle(_node, "strAnimates") ) );
+    ASSERT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramSetValue(_str, "green") );
+    const std::string label = std::dynamic_pointer_cast<KnobChoice>( _node->getKnobByName("strAnimates") )->getLabel();
+    const std::string xml = saveNode(_node);
+    const std::string old = NatronTest::withoutKeyframeIDs(xml);
+
+    struct Case
+    {
+        const char* name;
+        std::string xml;
+        int atFrame5; // the saved index of the keyframe at the frame 5
+        const char* enums;
+        const char* warning;
+    };
+    const Case cases[] = {
+        { "2.5 project", old, -1, "a a a c c", nullptr },
+        {   "2.5 project, index out of range", old, 7, "a a a b b",
+            "the keyframe at frame 5 has the option index 7, which is not an option, using the default \"Option B\"."
+        },
+        {   "unknown ID", replaceAll(xml, "<second>c</second>", "<second>removedInV2</second>"), -1, "a a a b b",
+            "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"Option B\"."
+        },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NodeSerializationPtr loaded = loadNode(c.xml);
+        if (c.atFrame5 >= 0) {
+            KnobSerializationPtr saved = serializedKnob(loaded, "strAnimates");
+            KnobChoicePtr savedKnob = saved ? std::dynamic_pointer_cast<KnobChoice>( saved->getKnob() ) : KnobChoicePtr();
+            ASSERT_TRUE( bool(savedKnob) );
+            savedKnob->setValueAtTime(5., c.atFrame5, ViewSpec::all(), 0);
+        }
+        appPTR->clearErrorLog_mt_safe();
+        NodePtr restored = createStrChoiceNode(loaded);
+        ASSERT_TRUE( bool(restored) );
+        EXPECT_EQ( std::string("green"), enumOf( paramHandle(restored, "str") ) );
+        EXPECT_EQ( std::string(c.enums), enumsAtFrames( paramHandle(restored, "strAnimates") ) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("strAnimates") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+        if (c.warning) {
+            EXPECT_EQ( 1, logCount( restored->getFullyQualifiedName(),
+                                    "Warning: parameter \"" + label + "\" (strAnimates): " + c.warning ) );
+        }
+        EXPECT_EQ( c.warning ? 1 : 0, logCount(std::string(), "keyframe at frame") );
+        destroy(restored);
+    }
 }

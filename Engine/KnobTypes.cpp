@@ -1642,6 +1642,7 @@ KnobChoice::forgetSavedOption()
         int dim = 0;
         double time = 0.;
         std::string optionID;
+        int saved = -1;
         int index = 0;
         MissingOptionEnum what = eMissingOptionUsingDefault;
         ChoiceOption used;
@@ -1666,6 +1667,7 @@ KnobChoice::forgetSavedOption()
                         r.dim = (int)dim;
                         r.time = it->first;
                         r.optionID = option.id;
+                        r.saved = option.index;
                         r.index = isDefault ? defaultIndex : 0;
                         r.what = isDefault ? eMissingOptionUsingDefault : eMissingOptionUsingFirst;
                         r.used = _entries[r.index];
@@ -1688,7 +1690,7 @@ KnobChoice::forgetSavedOption()
             setValueAtTime(replaced[i].time, replaced[i].index, ViewSpec::all(), replaced[i].dim);
             unblockValueChanges();
         }
-        warnMissingKeyframeOption(replaced[i].time, replaced[i].optionID, replaced[i].what, replaced[i].used);
+        warnMissingKeyframeOption(replaced[i].time, replaced[i].optionID, replaced[i].saved, replaced[i].what, replaced[i].used);
     }
 }
 
@@ -1749,19 +1751,25 @@ KnobChoice::warnMissingOption(const std::string& optionID,
 void
 KnobChoice::warnMissingKeyframeOption(double time,
                                       const std::string& optionID,
+                                      int savedIndex,
                                       MissingOptionEnum what,
                                       const ChoiceOption& used) const
 {
     assert(what == eMissingOptionUsingDefault || what == eMissingOptionUsingFirst);
-    const QString format = (what == eMissingOptionUsingFirst) ?
-                           tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, and neither does the default: using the first option \"%5\".")
-                           : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, using the default \"%5\".");
-
+    const bool first = (what == eMissingOptionUsingFirst);
+    QString format;
+    if ( optionID.empty() ) {
+        format = first ? tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, and the default is not one either: using the first option \"%5\".")
+                 : tr("Warning: parameter \"%1\" (%2): the keyframe at frame %3 has the option index %4, which is not an option, using the default \"%5\".");
+    } else {
+        format = first ? tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, and neither does the default: using the first option \"%5\".")
+                 : tr("Warning: parameter \"%1\" (%2): the option \"%4\" of the keyframe at frame %3 does not exist, using the default \"%5\".");
+    }
     // one pass: a label or an option that contains "%4" is not substituted again
     reportWarning( format.arg( QString::fromUtf8( getLabel().c_str() ),
                                QString::fromUtf8( getName().c_str() ),
                                QString::number(time),
-                               QString::fromUtf8( optionID.c_str() ),
+                               optionID.empty() ? QString::number(savedIndex) : QString::fromUtf8( optionID.c_str() ),
                                optionLabel(used) ) );
 }
 
@@ -1960,6 +1968,9 @@ KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
                     // plug-in may set again while the node loads (e.g. from the inputs, or a menu that it rebuilds
                     // from a file): the keyframe keeps it, not the option at that index now.
                     setMissingKeyframeOption_locked(dim, it->getTime(), std::string(), saved, true);
+                } else {
+                    // an older file: an index into the options of the plug-in, the option IDs of a StrChoice param
+                    replaced = !savedIsOption;
                 }
                 if ( replaced && !_entries.empty() ) {
                     // "it is recommended that the host use the default value" (OFX StrChoice params), or the first
@@ -1984,7 +1995,7 @@ KnobChoice::restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs)
                 changed = true;
             }
             if (replaced) {
-                warnMissingKeyframeOption(it->getTime(), optionID, what, used);
+                warnMissingKeyframeOption(it->getTime(), optionID, saved, what, used);
             }
         }
     }
