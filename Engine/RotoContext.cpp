@@ -3992,6 +3992,20 @@ RotoContext::allocateAndRenderSingleDotStroke(int brushSizePixel,
     return true;
 }
 
+void
+RotoContext::renderBrushDab(double radius,
+                            double hardness,
+                            double opacity,
+                            const Point& center,
+                            const RectI& bounds,
+                            std::vector<float>* alpha)
+{
+    BrushDab dab;
+
+    dab.setShape(radius, hardness);
+    dab.draw(center, opacity, false, bounds, alpha);
+}
+
 namespace {
 // The feather of a closed Bezier at a given time, sampled: the points of the shape, and the matching points of the
 // feather, with the feather distance applied. The feather is inward at a point if it is inside the shape (#157):

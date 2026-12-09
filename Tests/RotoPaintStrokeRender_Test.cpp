@@ -1652,3 +1652,51 @@ TEST_F(RotoPaintStrokeRenderTest, AnimatedRelativeCloneTimeOffsetBetweenAndPastI
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 4.), 54, 55), 1e-6) << "frame 4 clones frame 5";
 }
 
+// #2469: a soft Smear brush (hardness 0, size 20) across the edge at x = 50, from x = 30 to x = 70, near the reference
+// host's render of that scene (row y = 50, and column x = 52 across the stroke). The Smear had the Natron 2.5 dab,
+// wider at hardness 0: it dragged the dark side further (0.34 at x = 52, the reference host 0.21); it has the dab of
+// the other strokes. The rest of the difference is the bilinear move of the image at each dot, which blurs a bit. The
+// column checks at 0.02 are those that the Natron 2.5 dab fails (0.80 at y = 46, 0.68 at y = 52).
+TEST_F(RotoPaintStrokeRenderTest, SoftSmearMatchesReferenceHost)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    // the reference host's render, x = 48 to 62
+    const double row[] = { 0.100, 0.104, 0.210, 0.561, 0.841, 0.897, 0.900, 0.900 };
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_NEAR(row[i], redAt(image, 48 + 2 * i, 50), 0.12) << "x = " << 48 + 2 * i;
+    }
+    // across the stroke, at x = 52, y = 44 to 56: the dab is as wide as the reference host's
+    const double column[] = { 0.899, 0.828, 0.371, 0.210, 0.637, 0.890, 0.900 };
+    for (int i = 0; i < 7; ++i) {
+        EXPECT_NEAR(column[i], redAt(image, 52, 44 + 2 * i), (i == 2 || i == 3) ? 0.12 : 0.02) << "y = " << 44 + 2 * i;
+    }
+}
+
+// #2469: the Smear strokes of a Natron 2.5 project (natron25Brush on) keep the Natron 2.5 dot, as the other strokes keep
+// its dab: the scene of SoftSmearMatchesReferenceHost renders as in Natron 2.5.
+TEST_F(RotoPaintStrokeRenderTest, SmearOfNatron25ProjectKeepsItsDot)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground({ { 1., 50., 0., 100., 100. } });
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSmear, 20., line(30., 50., 70., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushHardnessKnob()->setValue(0.);
+    stroke->getNatron25BrushKnob()->setValue(true);
+    const ImagePtr image = renderAt(_rotoPaint, 1.);
+    ASSERT_TRUE( bool(image) );
+    EXPECT_NEAR(0.344, redAt(image, 52, 50), 0.01);
+    EXPECT_NEAR(0.802, redAt(image, 52, 46), 0.01);
+    EXPECT_NEAR(0.681, redAt(image, 52, 52), 0.01);
+}
