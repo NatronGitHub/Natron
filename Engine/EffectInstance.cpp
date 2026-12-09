@@ -1618,10 +1618,11 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             bool convertible = (imgComps.isColorPlane() && components.isColorPlane()) || (imgComps == components);
             if ( (imgMMlevel == mipmapLevel) && convertible &&
                  ( getSizeOfForBitDepth(imgDepth) >= getSizeOfForBitDepth(bitdepth) ) /* && imgComps == components && imgDepth == bitdepth*/ ) {
-                ///We found  a matching image
-
-                *image = *it;
-                break;
+                ///We found  a matching image (the first one): the finer images are still looked at, for the pixels
+                ///that it lacks
+                if (!*image) {
+                    *image = *it;
+                }
             } else {
                 // A finer image in RAM (the node cache) or on disk (the cache of the DiskCache node) is downscaled.
                 // (OpenGL renders are not cached: they are read back into RAM images that are not cached.)
@@ -1645,6 +1646,57 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
             }
         } //end for
 
+        // Downscales into dst (at mipmapLevel) the part of the finer image src that covers dst
+        auto downscaleFiner = [&](const ImagePtr & src, const ImagePtr & dst, const RectD & rod) {
+            /*
+               Since the RoDs of the 2 mipmaplevels are different, their bounds do not match exactly as po2
+               To determine which portion we downscale, we downscale the initial image bounds to the mipmap level
+               of the downscale image, clip it against the bounds of the downscale image, re-upscale it to the
+               original mipmap level and ensure that it lies into the original image bounds
+             */
+            const RectI srcBounds = src->getBounds();
+            const int downscaleLevels = dst->getMipmapLevel() - src->getMipmapLevel();
+            RectI dstRoi = srcBounds.downscalePowerOfTwoSmallestEnclosing(downscaleLevels);
+            dstRoi.clipIfOverlaps( dst->getBounds() );
+            dstRoi = dstRoi.upscalePowerOfTwo(downscaleLevels);
+            dstRoi.clipIfOverlaps(srcBounds);
+
+            if (srcBounds.area() > 1) {
+                src->downscaleMipmap( rod, dstRoi, src->getMipmapLevel(), dst->getMipmapLevel(), src->usesBitMap(), dst.get() );
+            } else {
+                dst->pasteFrom(*src, srcBounds);
+            }
+        };
+
+        if ( *image && imageToConvert && ( imageToConvert->getComponents() == (*image)->getComponents() ) &&
+             ( imageToConvert->getBitDepth() == (*image)->getBitDepth() ) && !(*image)->isComplete() ) {
+            // The image at the requested level lacks pixels that a finer image may have: when another render of the
+            // same frame is still downscaling it (e.g. after a zoom, the render of the zoom and a refresh), when its
+            // render was aborted, or when it was rendered over another region. The part of the finer image above the
+            // pixels it lacks is downscaled into a temporary image, and only the pixels that the temporary image has
+            // and that this image lacks (neither rendered nor being rendered) are copied into it and marked rendered.
+            std::list<RectI> rest;
+            (*image)->getRestToRender( (*image)->getBounds(), rest );
+            RectI missing;
+            for (std::list<RectI>::const_iterator r = rest.begin(); r != rest.end(); ++r) {
+                missing.merge(*r);
+            }
+            // only the part that the finer image covers (none: the node renders the missing pixels)
+            missing = missing.intersect( imageToConvert->getBounds().downscalePowerOfTwoSmallestEnclosing(
+                                             mipmapLevel - imageToConvert->getMipmapLevel() ) );
+            if ( !missing.isNull() ) {
+                imageToConvert->allocateMemory();
+                (*image)->allocateMemory();
+                const RectD rod = rodParam ? *rodParam : imageToConvert->getRoD();
+                ImagePtr tmp = std::make_shared<Image>( (*image)->getComponents(), rod, missing, mipmapLevel,
+                                                        (*image)->getPixelAspectRatio(), (*image)->getBitDepth(),
+                                                        (*image)->getPremultiplication(), (*image)->getFieldingOrder(),
+                                                        true ); // useBitmap
+                downscaleFiner(imageToConvert, tmp, rod);
+                (*image)->fillUnrenderedFrom(*tmp, missing);
+            }
+        }
+
         if (imageToConvert && !*image) {
             ///Ensure the image is allocated
             (imageToConvert)->allocateMemory();
@@ -1654,9 +1706,6 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 ImageParamsPtr oldParams = imageToConvert->getParams();
 
                 assert(imageToConvert->getMipmapLevel() < mipmapLevel);
-
-                //This is the bounds of the upscaled image
-                RectI imgToConvertBounds = imageToConvert->getBounds();
 
                 //The rodParam might be different of oldParams->getRoD() simply because the RoD is dependent on the mipmap level
                 const RectD & rod = rodParam ? *rodParam : oldParams->getRoD();
@@ -1689,27 +1738,7 @@ EffectInstance::getImageFromCacheAndConvertIfNeeded(bool /*useCache*/,
                 }
 
 
-                /*
-                   Since the RoDs of the 2 mipmaplevels are different, their bounds do not match exactly as po2
-                   To determine which portion we downscale, we downscale the initial image bounds to the mipmap level
-                   of the downscale image, clip it against the bounds of the downscale image, re-upscale it to the
-                   original mipmap level and ensure that it lies into the original image bounds
-                 */
-                int downscaleLevels = img->getMipmapLevel() - imageToConvert->getMipmapLevel();
-                RectI dstRoi = imgToConvertBounds.downscalePowerOfTwoSmallestEnclosing(downscaleLevels);
-                dstRoi.clipIfOverlaps(downscaledBounds);
-                dstRoi = dstRoi.upscalePowerOfTwo(downscaleLevels);
-                dstRoi.clipIfOverlaps(imgToConvertBounds);
-
-                if (imgToConvertBounds.area() > 1) {
-                    imageToConvert->downscaleMipmap( rod,
-                                                     dstRoi,
-                                                     imageToConvert->getMipmapLevel(), img->getMipmapLevel(),
-                                                     imageToConvert->usesBitMap(),
-                                                     img.get() );
-                } else {
-                    img->pasteFrom(*imageToConvert, imgToConvertBounds);
-                }
+                downscaleFiner(imageToConvert, img, rod);
 
                 imageToConvert = img;
             }
