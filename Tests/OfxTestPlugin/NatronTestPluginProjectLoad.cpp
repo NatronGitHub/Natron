@@ -29,7 +29,7 @@
 // plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
 // output that frame rate: a value changed in the action after the project load must update the metadata. Like
 // WriteFFmpeg with its info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved
-// (kOfxParamPropPersistent = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
+// (kOfxParamPropPersistant = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
 // clip change of Source. A change of "readSource" reads the RoD of Source in kOfxActionInstanceChanged, as an analysis
 // button does (Tests/DeepGraphRender_Test.cpp). A change of "chainRead" to 1 sets "readSource" in the action; to 2, it
 // sets "frameRate", then reads the RoD of Source.
@@ -170,7 +170,7 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
-    gPropSuite->propSetInt(props, kOfxParamPropPersistent, 0, 0);
+    gPropSuite->propSetInt(props, kOfxParamPropPersistant, 0, 0);
     gPropSuite->propSetInt(props, kOfxParamPropEvaluateOnChange, 0, 0);
     gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 0);
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "readSource", &props) != kOfxStatOK) {

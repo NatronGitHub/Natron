@@ -260,7 +260,7 @@ Table 3: ofxParam.h, parameter properties
    * - P7
      - `ofxParam.h:323-332 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L323-L332>`__ Persistant default 1: "should be saved"
      - MUST
-     - hP.cpp:551 (the fork names it kOfxParamPropPersistent, same string); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
+     - hP.cpp:551 (``OfxParamPropPersistant``, the string of kOfxParamPropPersistant); OIEI.cpp:716-733 ``setIsPersistent`` (forced 0 for Group/Page); NodeSerialization.cpp:105-112 skips non-persistent knobs (unless they have an expression or link)
      - OK
    * - P8
      - `ofxParam.h:334-343 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L334-L343>`__ EvaluateOnChange default 1, inst rw
