@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-08 18:58:28
-+++ Portfile	2026-12-09 11:56:17
++++ Portfile	2026-12-09 21:48:04
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,12 +21,17 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,10 +38,19 @@
+@@ -36,10 +38,24 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
 +    # Natron: do not clear subimages in invalidate_spec() (thread safety; also applies to 3.2)
 +    patchfiles-append   oiio-3.1-invalidatespec.patch
++    # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
++    # asks for them with the open hint oiio:ReducedResolutions (OpenJPEG and OpenJPH; ReadOIIO
++    # proxy reads of them follow in openfx-io); for HTJ2K files, open() returns their spec,
++    # and an ImageInput that is closed and opened again decodes them correctly
++    patchfiles-append   oiio-3.2.3-jpeg2000-miplevels.patch
 +    # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
 +    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
 +    # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
@@ -42,7 +47,7 @@
                          port:onetbb \
                          port:OpenJPH \
                          port:tcp_wrappers \
-@@ -125,15 +136,54 @@
+@@ -125,15 +141,54 @@
                          port:libpng \
                          port:tiff
  
@@ -100,7 +105,7 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +192,27 @@
+@@ -142,7 +197,27 @@
                          -latomic
  }
  
@@ -128,7 +133,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +236,8 @@
+@@ -166,6 +241,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -137,7 +142,7 @@
      "
  }
  
-@@ -181,16 +253,38 @@
+@@ -181,16 +258,38 @@
      default_variants        +python314
  }
  
@@ -176,7 +181,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +294,16 @@
+@@ -200,9 +299,16 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -193,7 +198,7 @@
  
  configure.args-append       -DUSE_GIF=OFF
  # depends_lib-append          port:giflib
-@@ -211,16 +312,49 @@
+@@ -211,16 +317,49 @@
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF

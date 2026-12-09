@@ -4,6 +4,9 @@
 # see https://github.com/AcademySoftwareFoundation/OpenImageIO/releases
 OIIO_VERSION=3.2.3.0 # OIIO 3 requires C++17 (see -DCMAKE_CXX_STANDARD=17 below)
 OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
+# recorded in $SDK_HOME/share/natron-sdk/openimageio.version: a change rebuilds OIIO in an existing
+# SDK ("+j2kmip": patches/OpenImageIO/3.2/oiio-3.2.3-jpeg2000-miplevels.patch)
+OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip"
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
 OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
 # The header-only dependencies that the SDK doesn't have, from checked tarballs, in a private
@@ -26,7 +29,7 @@ if build_step && { force_build || { [ "${REBUILD_OIIO:-}" = "1" ]; }; }; then
 fi
 # (the version check rebuilds OIIO on incremental SDK updates, e.g. against a new OpenEXR or OCIO;
 # the libjxl check rebuilds an OIIO built before libjxl was added to the SDK)
-if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] || [ "$(pkg-config --modversion OpenImageIO)" != "$OIIO_VERSION" ] || ! ldd "$SDK_HOME/lib/libOpenImageIO.so" | grep -q libjxl; }; }; then
+if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] || [ "$(pkg-config --modversion OpenImageIO)" != "$OIIO_VERSION" ] || [ "$(cat "$SDK_HOME/share/natron-sdk/openimageio.version" 2>/dev/null)" != "$OIIO_SDK_VERSION" ] || ! ldd "$SDK_HOME/lib/libOpenImageIO.so" | grep -q libjxl; }; }; then
     start_build
     untar "$SRC_PATH/$OIIO_TAR"
     pushd "OpenImageIO-${OIIO_VERSION}"
@@ -92,5 +95,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
     popd
     popd
     rm -rf "OpenImageIO-${OIIO_VERSION}"
+    mkdir -p "$SDK_HOME/share/natron-sdk"
+    echo "$OIIO_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/openimageio.version"
     end_build
 fi

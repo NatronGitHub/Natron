@@ -1,0 +1,585 @@
+diff --git src/doc/builtinplugins.md src/doc/builtinplugins.md
+index 50f7d8e..6b96e86 100644
+--- src/doc/builtinplugins.md
++++ src/doc/builtinplugins.md
+@@ -1261,6 +1261,14 @@ attributes are supported:
+      - If nonzero, will leave alpha unassociated (versus the default of
+        premultiplying color channels by alpha if the alpha channel is
+        unassociated).
++   * - ``oiio:ReducedResolutions``
++     - int
++     - If nonzero, the reduced resolutions of the codestream are read as MIP
++       levels (see below), and when there is more than one, the spec of MIP
++       level 0 has ``oiio:miplevels`` (their number) and
++       ``oiio:ReducedResolutions`` set to 1 (the levels are decoded, not
++       stored). The default, 0, reads only the full resolution, and sets
++       neither attribute.
+    * - ``oiio:ioproxy``
+      - ptr
+      - Pointer to a ``Filesystem::IOProxy`` that will handle the I/O, for
+@@ -1270,6 +1278,15 @@ attributes are supported:
+ If OpenJPH is installed, the reader will attempt to read the file first with
+ the OpenJPH library, and if that fails, it will fall back to the OpenJPEG library.
+ 
++With the ``oiio:ReducedResolutions`` configuration hint, each resolution
++of a JPEG-2000 codestream is read as a MIP level: a file with N wavelet
++decomposition levels has N+1 MIP levels (OpenJPEG writes 6 resolutions by
++default). MIP level *m* is the image at 1/2^m of the full
++resolution, with its size and offsets divided by 2^m and rounded up, as the
++codecs do, and it is decoded directly at that resolution, from the part of
++the codestream it needs. Seeking to a MIP level does not decode it: the
++pixels are decoded when they are first read.
++
+ **Configuration settings for JPEG-2000 output**
+ 
+ When opening a JPEG-2000 ImageOutput, the following special metadata tokens
+diff --git src/doc/stdmetadata.md src/doc/stdmetadata.md
+index d790336..4ebc663 100644
+--- src/doc/stdmetadata.md
++++ src/doc/stdmetadata.md
+@@ -180,6 +180,15 @@ OpenImageIO understands.
+     The number of MIP levels of the subimage, only present for images
+     stored in a MIP-mapped layout with more than one MIP level, and absent
+     for non-MIP-mapped images.
++
++.. option:: "oiio:ReducedResolutions" : int
++
++    As an input configuration hint, if nonzero, asks a reader that can
++    decode an image at reduced resolutions (JPEG-2000) to expose them as
++    MIP levels. On the spec of MIP level 0 of such an image, 1 means that
++    its MIP levels (counted by ``"oiio:miplevels"``) are decoded when they
++    are read, rather than stored in the file, so a copy of the image needs
++    only MIP level 0. Absent otherwise.
+ ```
+ 
+ ```{eval-rst}
+diff --git src/jpeg2000.imageio/jpeg2000input.cpp src/jpeg2000.imageio/jpeg2000input.cpp
+index 1a664b4..e7027dc 100644
+--- src/jpeg2000.imageio/jpeg2000input.cpp
++++ src/jpeg2000.imageio/jpeg2000input.cpp
+@@ -80,6 +80,17 @@ j2k_associateAlpha(T* data, int size, int channels, int alpha_channel,
+     }
+ }
+ 
++
++
++// Size of the range [0, a) of the reference grid at a resolution reduced
++// by 2^factor, rounded up as both OpenJPEG (opj_int_ceildivpow2) and
++// OpenJPH (ojph_div_ceil) do.
++inline int64_t
++ceil_div_pow2(int64_t a, int factor)
++{
++    return (a + (int64_t(1) << factor) - 1) >> factor;
++}
++
+ }  // namespace
+ 
+ 
+@@ -130,7 +141,7 @@ public:
+     const char* format_name(void) const override { return "jpeg2000"; }
+     int supports(string_view feature) const override
+     {
+-        return feature == "ioproxy";
++        return feature == "ioproxy" || feature == "mipmap";
+         // FIXME: we should support Exif/IPTC, but currently don't.
+     }
+     bool valid_file(Filesystem::IOProxy* ioproxy) const override;
+@@ -138,6 +149,8 @@ public:
+     bool open(const std::string& name, ImageSpec& newspec,
+               const ImageSpec& config) override;
+     bool close(void) override;
++    int current_miplevel(void) const override { return m_miplevel; }
++    bool seek_subimage(int subimage, int miplevel) override;
+     bool read_native_scanline(int subimage, int miplevel, int y, int z,
+                               void* data) override;
+ 
+@@ -148,9 +161,24 @@ private:
+     opj_codec_t* m_codec;
+     opj_stream_t* m_stream;
+     bool m_keep_unassociated_alpha;  // Do not convert unassociated alpha
++    // With the "oiio:ReducedResolutions" open hint, each resolution level
++    // of the codestream is a MIP level; without it, there is one level, the
++    // full resolution. Seeking only changes m_spec; the pixels of the level
++    // are decoded when first read.
++    bool m_reduced_resolutions;  // Expose the reduced resolutions
++    int m_miplevel;              // Current MIP level (resolutions discarded)
++    int m_nmiplevels;            // Number of MIP levels (resolutions, or 1)
++    int m_decoded_miplevel;      // MIP level of the decoded pixels, or -1
++    ImageSpec m_topspec;         // The spec of MIP level 0
+ 
+     void init(void);
+ 
++    // OpenJPEG: read the header and decode the image at MIP level
++    // `miplevel` into m_image.
++    bool opj_decode_level(int miplevel);
++    // Set the geometry of m_spec for MIP level `miplevel`.
++    void set_level_geometry(int miplevel);
++
+     static bool is_jp2_header(const uint8_t header[12]);
+     static bool is_j2k_header(const uint8_t header[5]);
+ 
+@@ -238,6 +266,7 @@ private:                               // OJPH code
+     bool ojph_read_image();            // We need to read the image once.
+     bool ojph_image_read = false;      // Have we read the image yet?
+     bool ojph_reader     = false;      // Are we using the ojph reader?
++    bool ojph_created    = false;      // Has codestream.create() been called?
+     std::vector<unsigned char> m_buf;  // Buffer the image pixels
+     int buffer_bpp;                    // Bytes per pixel in the buffer
+     ojph::codestream codestream;       // The HTJ2K codestream
+@@ -276,8 +305,14 @@ Jpeg2000Input::init(void)
+     m_codec                   = NULL;
+     m_stream                  = NULL;
+     m_keep_unassociated_alpha = false;
++    m_miplevel                = 0;
++    m_reduced_resolutions     = false;
++    m_nmiplevels              = 1;
++    m_decoded_miplevel        = -1;
+ #ifdef USE_OPENJPH
+     m_jphinfile.reset();
++    ojph_image_read = false;
++    ojph_created    = false;
+ #endif
+     ioproxy_clear();
+ }
+@@ -542,6 +577,23 @@ Jpeg2000Input::ojph_read_header()
+     m_spec.default_channel_names();
+     m_spec.attribute("oiio:BitsPerSample", siz.get_bit_depth(0));
+     m_spec.set_colorspace("srgb_rec709_scene");
++    // Each decomposition level halves the resolution: there are that many
++    // MIP levels below the full resolution, as restrict_input_resolution()
++    // allows. Components may have their own number of decompositions.
++    ojph::param_cod cod = codestream.access_cod();
++    int ndecomp         = int(cod.get_num_decompositions());
++#    if OPENJPH_VERSION_MAJOR > 0 || OPENJPH_VERSION_MINOR >= 31
++    for (int c = 0, n = siz.get_num_components(); c < n; ++c)
++        ndecomp = std::min(ndecomp, int(cod.get_num_decompositions(c)));
++#    endif
++    m_nmiplevels = m_reduced_resolutions ? ndecomp + 1 : 1;
++    if (m_nmiplevels > 1) {
++        // The levels are decoded from the codestream, not stored: a copy
++        // of the image needs only level 0.
++        m_spec.attribute("oiio:miplevels", m_nmiplevels);
++        m_spec.attribute("oiio:ReducedResolutions", 1);
++    }
++    m_topspec = m_spec;
+ 
+     return true;
+ }
+@@ -562,8 +614,20 @@ Jpeg2000Input::ojph_read_image()
+                          clamped_mult64(uint64_t(ch), uint64_t(buffer_bpp)));
+     std::vector<int> colmap;
+     try {
++        if (ojph_created) {
++            // The codestream was decoded before, at another MIP level, so
++            // read it again from the start.
++            codestream.restart();
++            if (!ioseek(0))
++                return false;
++            codestream.read_headers(m_jphinfile.get());
++        }
++        // Discard the finer resolutions, for both decoding and
++        // reconstruction, to decode MIP level m_miplevel.
++        codestream.restrict_input_resolution(m_miplevel, m_miplevel);
+         m_buf.resize(bufsize);
+         colmap.resize(size_t(w) * ch);
++        ojph_created = true;
+         codestream.create();
+     } catch (const std::exception& e) {
+         errorfmt("openjph exception {}", e.what());
+@@ -571,11 +635,16 @@ Jpeg2000Input::ojph_read_image()
+     }
+ 
+     int file_bit_depth = siz.get_bit_depth(0);  // Assuming RGBA are the same.
++    // Lossy decoding, and the low-pass bands of reduced resolutions, can
++    // overshoot the range of the samples: clamp them, as ojph_expand does.
++    const ojph::si32 maxval = ojph::si32(
++        std::min<int64_t>((int64_t(1) << file_bit_depth) - 1, INT32_MAX));
+ 
+     // Each component is pulled at its own (possibly subsampled) size, and
+-    // each sample is replicated over the full-resolution pixels it covers.
+-    const int64_t x0 = siz.get_image_offset().x;
+-    const int64_t y0 = siz.get_image_offset().y;
++    // each sample is replicated over the pixels it covers, at the reduced
++    // resolution of the MIP level.
++    const int64_t x0 = ceil_div_pow2(siz.get_image_offset().x, m_miplevel);
++    const int64_t y0 = ceil_div_pow2(siz.get_image_offset().y, m_miplevel);
+     for (int c = 0; c < ch; ++c) {
+         const int64_t dx  = std::max(siz.get_downsampling(c).x, 1u);
+         const int64_t cx0 = (x0 + dx - 1) / dx;
+@@ -618,12 +687,12 @@ Jpeg2000Input::ojph_read_image()
+             if (m_spec.format == TypeDesc::UINT8) {
+                 unsigned char* dout = &m_buf[pix];
+                 for (int j = 0; j < w; ++j, dout += ch)
+-                    *dout = sp[cmap[j]];
++                    *dout = std::clamp(sp[cmap[j]], 0, maxval);
+             } else if (m_spec.format == TypeDesc::UINT16) {
+                 unsigned short* dout = (unsigned short*)&m_buf[0] + pix;
+                 for (int j = 0; j < w; ++j, dout += ch)
+-                    *dout = bit_range_convert(sp[cmap[j]], file_bit_depth,
+-                                              buffer_bpp * 8);
++                    *dout = bit_range_convert(std::clamp(sp[cmap[j]], 0, maxval),
++                                              file_bit_depth, buffer_bpp * 8);
+             }
+         }
+     };
+@@ -711,102 +780,25 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
+     ojph_install_error_handler();
+ 
+     try {
++        // Start over from a codestream left by an earlier open() of this
++        // ImageInput.
++        codestream.restart();
+         codestream.read_headers(m_jphinfile.get());
+-        return ojph_read_header();
++        if (!ojph_read_header())
++            return false;
++        p_spec = m_spec;
++        return true;
+     } catch (const std::runtime_error& e) {
+         ojph_reader = false;
+         m_jphinfile.reset();
+     }
+ #endif  // USE_OPENJPH
+ 
+-    ioseek(0);
+-
+-    m_codec = create_decompressor();
+-    if (!m_codec) {
+-        errorfmt("Could not create Jpeg2000 stream decompressor");
+-        close();
+-        return false;
+-    }
+-
+-    setup_event_mgr(m_codec);
+-
+-    opj_dparameters_t parameters;
+-    opj_set_default_decoder_parameters(&parameters);
+-    opj_setup_decoder(m_codec, &parameters);
+-
+-#if OIIO_OPJ_VERSION >= 20200
+-    // Set up multithread in OpenJPEG library -- added in OpenJPEG 2.2,
+-    // but it doesn't seem reliably safe until 2.4.
+-    int nthreads = threads();
+-    if (!nthreads)
+-        nthreads = OIIO::get_int_attribute("threads");
+-    opj_codec_set_threads(m_codec, nthreads);
+-#endif
+-
+-    m_stream = opj_stream_default_create(true /* is_input */);
+-    if (!m_stream) {
+-        errorfmt("Could not create Jpeg2000 stream");
++    if (!opj_decode_level(0)) {
+         close();
+         return false;
+     }
+ 
+-    opj_stream_set_user_data(m_stream, this, StreamFree);
+-    opj_stream_set_read_function(m_stream, StreamRead);
+-    opj_stream_set_seek_function(m_stream, StreamSeek);
+-    opj_stream_set_skip_function(m_stream, StreamSkip);
+-    opj_stream_set_user_data_length(m_stream, ioproxy()->size());
+-    // opj_stream_set_write_function(m_stream, StreamWrite);
+-
+-    OIIO_ASSERT(m_image == nullptr);
+-    if (!opj_read_header(m_stream, m_codec, &m_image) || !m_image
+-        || has_error()) {
+-        if (!has_error())
+-            errorfmt("Could not read Jpeg2000 header");
+-        close();
+-        return false;
+-    }
+-
+-    // Check the header-claimed size before the expensive opj_decode. Channel
+-    // count can still grow during decode (palette expansion), but that only
+-    // makes the image larger, so this is a safe lower-bound estimate.
+-    {
+-        int w = (m_image->x1 > m_image->x0) ? int(m_image->x1 - m_image->x0)
+-                                            : 0;
+-        int h = (m_image->y1 > m_image->y0) ? int(m_image->y1 - m_image->y0)
+-                                            : 0;
+-        uint32_t prov_prec = 0;
+-        for (uint32_t c = 0; c < m_image->numcomps; ++c)
+-            prov_prec = std::max(prov_prec, m_image->comps[c].prec);
+-        ImageSpec provspec(w, h, int(m_image->numcomps),
+-                           prov_prec <= 8 ? TypeDesc::UINT8 : TypeDesc::UINT16);
+-        provspec.full_width  = m_image->x1;
+-        provspec.full_height = m_image->y1;
+-        if (!check_open(provspec,
+-                        { 0, std::numeric_limits<int>::max(), 0,
+-                          std::numeric_limits<int>::max(), 0, 1, 0, 16384 })) {
+-            close();
+-            return false;
+-        }
+-
+-        // Guard against decompression bombs / corrupt headers: a tiny
+-        // codestream claiming a multi-gigabyte image, which opj_decode
+-        // would then hang and allocate gigabytes trying to produce.
+-        imagesize_t filesize = ioproxy() ? ioproxy()->size() : 0;
+-        if (!check_compression_ratio(provspec, filesize)) {
+-            close();
+-            return false;
+-        }
+-    }
+-
+-    if (!opj_decode(m_codec, m_stream, m_image) || has_error()) {
+-        if (!has_error())
+-            errorfmt("Could not decode Jpeg2000 data");
+-        close();
+-        return false;
+-    }
+-    destroy_decompressor();
+-    destroy_stream();
+-
+     // we support only one, three or four components in image (final only
+     // after decode, since palette expansion can change it)
+     const int channelCount = m_image->numcomps;
+@@ -899,7 +891,130 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& p_spec)
+         }
+     }
+ 
+-    p_spec = m_spec;
++    if (m_nmiplevels > 1) {
++        // The levels are decoded from the codestream, not stored: a copy
++        // of the image needs only level 0.
++        m_spec.attribute("oiio:miplevels", m_nmiplevels);
++        m_spec.attribute("oiio:ReducedResolutions", 1);
++    }
++    m_topspec          = m_spec;
++    m_decoded_miplevel = 0;
++    p_spec             = m_spec;
++    return true;
++}
++
++
++
++bool
++Jpeg2000Input::opj_decode_level(int miplevel)
++{
++    // A failure leaves m_image, the last level decoded, untouched.
++    opj_image_t* image = nullptr;
++    auto fail          = [&]() {
++        if (image)
++            opj_image_destroy(image);
++        destroy_decompressor();
++        destroy_stream();
++        return false;
++    };
++
++    ioseek(0);
++
++    m_codec = create_decompressor();
++    if (!m_codec) {
++        errorfmt("Could not create Jpeg2000 stream decompressor");
++        return fail();
++    }
++
++    setup_event_mgr(m_codec);
++
++    opj_dparameters_t parameters;
++    opj_set_default_decoder_parameters(&parameters);
++    parameters.cp_reduce = miplevel;  // Number of resolutions to discard
++    opj_setup_decoder(m_codec, &parameters);
++
++#if OIIO_OPJ_VERSION >= 20200
++    // Set up multithread in OpenJPEG library -- added in OpenJPEG 2.2,
++    // but it doesn't seem reliably safe until 2.4.
++    int nthreads = threads();
++    if (!nthreads)
++        nthreads = OIIO::get_int_attribute("threads");
++    opj_codec_set_threads(m_codec, nthreads);
++#endif
++
++    m_stream = opj_stream_default_create(true /* is_input */);
++    if (!m_stream) {
++        errorfmt("Could not create Jpeg2000 stream");
++        return fail();
++    }
++
++    opj_stream_set_user_data(m_stream, this, StreamFree);
++    opj_stream_set_read_function(m_stream, StreamRead);
++    opj_stream_set_seek_function(m_stream, StreamSeek);
++    opj_stream_set_skip_function(m_stream, StreamSkip);
++    opj_stream_set_user_data_length(m_stream, ioproxy()->size());
++    // opj_stream_set_write_function(m_stream, StreamWrite);
++
++    if (!opj_read_header(m_stream, m_codec, &image) || !image || has_error()) {
++        if (!has_error())
++            errorfmt("Could not read Jpeg2000 header");
++        return fail();
++    }
++
++    // Check the header-claimed size before the expensive opj_decode. Channel
++    // count can still grow during decode (palette expansion), but that only
++    // makes the image larger, so this is a safe lower-bound estimate.
++    {
++        int w = (image->x1 > image->x0) ? int(image->x1 - image->x0) : 0;
++        int h = (image->y1 > image->y0) ? int(image->y1 - image->y0) : 0;
++        uint32_t prov_prec = 0;
++        for (uint32_t c = 0; c < image->numcomps; ++c)
++            prov_prec = std::max(prov_prec, image->comps[c].prec);
++        ImageSpec provspec(w, h, int(image->numcomps),
++                           prov_prec <= 8 ? TypeDesc::UINT8 : TypeDesc::UINT16);
++        provspec.full_width  = image->x1;
++        provspec.full_height = image->y1;
++        if (!check_open(provspec,
++                        { 0, std::numeric_limits<int>::max(), 0,
++                          std::numeric_limits<int>::max(), 0, 1, 0, 16384 })) {
++            return fail();
++        }
++
++        // Guard against decompression bombs / corrupt headers: a tiny
++        // codestream claiming a multi-gigabyte image, which opj_decode
++        // would then hang and allocate gigabytes trying to produce.
++        imagesize_t filesize = ioproxy() ? ioproxy()->size() : 0;
++        if (!check_compression_ratio(provspec, filesize)) {
++            return fail();
++        }
++    }
++
++    // Each resolution is a MIP level; components may have their own number
++    // of resolutions. The count comes from the main header (COD/COC): a tile
++    // whose own COD has fewer resolutions fails to decode the levels it lacks.
++    opj_codestream_info_v2_t* cinfo = m_reduced_resolutions
++                                          ? opj_get_cstr_info(m_codec)
++                                          : nullptr;
++    if (cinfo) {
++        m_nmiplevels = std::numeric_limits<int>::max();
++        for (uint32_t c = 0; c < cinfo->nbcomps; ++c)
++            m_nmiplevels = std::min(
++                m_nmiplevels,
++                int(cinfo->m_default_tile_info.tccp_info[c].numresolutions));
++        m_nmiplevels = std::max(m_nmiplevels, 1);
++        opj_destroy_cstr_info(&cinfo);
++    }
++
++    if (!opj_decode(m_codec, m_stream, image) || has_error()) {
++        if (!has_error())
++            errorfmt("Could not decode Jpeg2000 data");
++        return fail();
++    }
++    destroy_decompressor();
++    destroy_stream();
++    if (m_image)
++        opj_image_destroy(m_image);
++    m_image = image;
+     return true;
+ }
+ 
+@@ -912,12 +1027,87 @@ Jpeg2000Input::open(const std::string& name, ImageSpec& newspec,
+     // Check 'config' for any special requests
+     if (config.get_int_attribute("oiio:UnassociatedAlpha", 0) == 1)
+         m_keep_unassociated_alpha = true;
++    // Read the reduced resolutions of the codestream as MIP levels
++    m_reduced_resolutions
++        = config.get_int_attribute("oiio:ReducedResolutions", 0) != 0;
+     ioproxy_retrieve_from_config(config);
+     return open(name, newspec);
+ }
+ 
+ 
+ 
++void
++Jpeg2000Input::set_level_geometry(int miplevel)
++{
++    // Each codec computes the size of a reduced resolution by dividing the
++    // reference grid coordinates by 2^miplevel, rounding up.
++#ifdef USE_OPENJPH
++    if (ojph_reader) {
++        // As ojph_read_header() computes it at full resolution
++        ojph::param_siz siz = codestream.access_siz();
++        m_spec.width = int(ceil_div_pow2(siz.get_image_extent().x, miplevel)
++                           - ceil_div_pow2(siz.get_image_offset().x, miplevel));
++        m_spec.height = int(
++            ceil_div_pow2(siz.get_image_extent().y, miplevel)
++            - ceil_div_pow2(siz.get_image_offset().y, miplevel));
++        m_spec.full_width  = m_spec.width;
++        m_spec.full_height = m_spec.height;
++        return;
++    }
++#endif
++    // As open() computes the data window at full resolution, with the
++    // component sizes that opj_j2k_update_image_dimensions() computes
++    ROI datawindow;
++    for (int i = 0; i < m_spec.nchannels; i++) {
++        const opj_image_comp_t& comp(m_image->comps[i]);
++        int64_t x0 = ceil_div_pow2(comp.x0, miplevel);
++        int64_t y0 = ceil_div_pow2(comp.y0, miplevel);
++        int64_t x1 = ceil_div_pow2((int64_t(m_image->x1) + comp.dx - 1)
++                                       / comp.dx,
++                                   miplevel);
++        int64_t y1 = ceil_div_pow2((int64_t(m_image->y1) + comp.dy - 1)
++                                       / comp.dy,
++                                   miplevel);
++        ROI roichan(int(x0), int(x0 + (x1 - x0) * comp.dx), int(y0),
++                    int(y0 + (y1 - y0) * comp.dy));
++        datawindow = roi_union(datawindow, roichan);
++    }
++    m_spec.x           = datawindow.xbegin;
++    m_spec.y           = datawindow.ybegin;
++    m_spec.width       = datawindow.width();
++    m_spec.height      = datawindow.height();
++    m_spec.full_x      = int(ceil_div_pow2(m_image->x0, miplevel));
++    m_spec.full_y      = int(ceil_div_pow2(m_image->y0, miplevel));
++    m_spec.full_width  = int(ceil_div_pow2(m_image->x1, miplevel));
++    m_spec.full_height = int(ceil_div_pow2(m_image->y1, miplevel));
++}
++
++
++
++bool
++Jpeg2000Input::seek_subimage(int subimage, int miplevel)
++{
++    if (subimage != 0 || miplevel < 0 || miplevel >= m_nmiplevels)
++        return false;
++    if (miplevel == m_miplevel)
++        return true;
++    m_spec = m_topspec;
++    if (miplevel > 0) {
++        // "oiio:miplevels" and "oiio:ReducedResolutions" are only in the
++        // spec of MIP level 0
++        m_spec.erase_attribute("oiio:miplevels");
++        m_spec.erase_attribute("oiio:ReducedResolutions");
++        set_level_geometry(miplevel);
++    }
++    m_miplevel = miplevel;
++#ifdef USE_OPENJPH
++    ojph_image_read = false;
++#endif
++    return true;
++}
++
++
++
+ bool
+ Jpeg2000Input::read_native_scanline(int subimage, int miplevel, int y, int z,
+                                     void* data)
+@@ -944,6 +1134,17 @@ Jpeg2000Input::read_native_scanline(int subimage, int miplevel, int y, int z,
+     } else {
+ #endif  // USE_OPENJPH
+ 
++        if (m_decoded_miplevel != m_miplevel) {
++            m_decoded_miplevel = -1;
++            if (!opj_decode_level(m_miplevel))
++                return false;
++            if (int(m_image->numcomps) != m_spec.nchannels) {
++                errorfmt("Jpeg2000 MIP level {} has {} components, not {}",
++                         m_miplevel, m_image->numcomps, m_spec.nchannels);
++                return false;
++            }
++            m_decoded_miplevel = m_miplevel;
++        }
+         if (m_spec.format == TypeDesc::UINT8)
+             copy_scanline<uint8_t>(y, z, data);
+         else
+@@ -1050,7 +1251,10 @@ Jpeg2000Input::copy_scanline(int y, int /*z*/, void* data)
+                 scanline[x * nc + c] = T(0);
+             continue;
+         }
+-        int comp_row = (y - int(comp.y0)) / int(comp.dy);
++        // At a reduced resolution, comp.x0 and comp.y0 are still those of
++        // the full resolution.
++        int comp_row = (y - int(ceil_div_pow2(comp.y0, comp.factor)))
++                       / int(comp.dy);
+         for (int x = 0; x < m_spec.width; ++x) {
+             int comp_col = x / int(comp.dx);
+             if (comp_row < 0 || comp_row >= int(comp.h) || comp_col < 0
