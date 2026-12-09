@@ -121,6 +121,7 @@ set(Tests_SOURCES
     OpenGLRenderers_Test.cpp
     OperationCost_Test.cpp
     ParamRandom_Test.cpp
+    PlaneToColor_Test.cpp
     PluginGrouping_Test.cpp
     PrecompLoad_Test.cpp
     ProcessHandler_Test.cpp

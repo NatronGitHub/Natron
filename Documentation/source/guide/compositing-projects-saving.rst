@@ -61,6 +61,8 @@ changed in 2.6, they keep the look they had:
 - **Alpha-only images in color inputs** keep the alpha in red, green and
   blue (see :ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>`
   in the project settings), also when Natron 2.6 saves the project again.
+  One-channel layers that are not an alpha, such as a depth pass, have their
+  value in red, green, blue and alpha, as in Natron 2.5, in every project.
 - **Roto feathers** keep the Natron 2.5 fall-off curve, and **RotoPaint
   strokes** the Natron 2.5 brush (see :doc:`compositing-rotopaint`), also when
   Natron 2.6 saves the project again, except for the shapes that a PyPlug

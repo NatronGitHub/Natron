@@ -133,6 +133,12 @@ ImagePlaneDesc::isColorPlane() const
 
 
 bool
+ImagePlaneDesc::isAlphaOnly() const
+{
+    return _channels.size() == 1 && _channels[0] == alphaComps[0];
+}
+
+bool
 ImagePlaneDesc::operator==(const ImagePlaneDesc& other) const
 {
     if ( _channels.size() != other._channels.size() ) {
