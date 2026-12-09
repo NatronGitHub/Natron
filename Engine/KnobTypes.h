@@ -673,10 +673,11 @@ public:
     void warnMissingOption(const std::string& optionID, MissingOptionEnum what, const ChoiceOption& used) const;
 
     /**
-     * @brief As warnMissingOption(), for the keyframe at time of a loaded project, whose option optionID does not
-     * exist. what is eMissingOptionUsingDefault or eMissingOptionUsingFirst.
+     * @brief As warnMissingOption(), for the keyframe at time of a loaded project: its option optionID does not exist,
+     * or, if optionID is empty (a file that saved no option IDs), its index savedIndex is not an option. what is
+     * eMissingOptionUsingDefault or eMissingOptionUsingFirst.
      **/
-    void warnMissingKeyframeOption(double time, const std::string& optionID, MissingOptionEnum what,
+    void warnMissingKeyframeOption(double time, const std::string& optionID, int savedIndex, MissingOptionEnum what,
                                    const ChoiceOption& used) const;
 
     /**
@@ -771,10 +772,11 @@ private:
     // (choiceRestorationId()). A saved ID that is not an option is kept by the keyframe (_missingKeyframeOptions):
     // if the options are known when the project loads (a StrChoice param, or hasFixedOptions()), the keyframe gets the
     // default, with a warning; otherwise (the options may come later, e.g. from the inputs) it keeps the saved index
-    // until they come (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index. The
+    // until they come (remapKeyframeOptions()). A keyframe without a saved ID (an older file) keeps its index,
+    // except in a StrChoice param, where an index that is not an option gives the default, with a warning. The
     // plug-in may set other options while the node loads (restoreSavedOption()): until the load has finished
-    // (forgetSavedOption()), a keyframe without a saved ID keeps its index, and the keyframe of a menu restored by its
-    // saved index (eOptionRestorationSavedIndex) finds its saved option, as the static value does.
+    // (forgetSavedOption()), those indices are kept, and the keyframe of a menu restored by its saved index
+    // (eOptionRestorationSavedIndex) finds its saved option, as the static value does.
     void restoreKeyframeOptions(const KeyframeOptionIDs& keyframeOptionIDs);
 
     // Whether the keyframes follow their option IDs when the options change (remapKeyframeOptions()): a menu whose

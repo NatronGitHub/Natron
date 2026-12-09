@@ -53,13 +53,15 @@
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
 //   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
-// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates.
+// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates,
+// restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe).
 
 #include <cstring>
 #include <string>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
 
@@ -308,6 +310,14 @@ strChoicePluginMain(const char* action,
         return loadSuites();
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        // whether the host loads a Choice param of a project into this plug-in's StrChoice params
+        int restores = -1;
+        if (gPropSuite->propGetInt(gHost->host, kNatronOfxParamHostPropRestoresChoiceAsStrChoice, 0, &restores) != kOfxStatOK) {
+            natronTestIncrementCounter("StrChoice.restoresChoiceAsStrChoice.missing");
+        } else {
+            natronTestIncrementCounter( std::string("StrChoice.restoresChoiceAsStrChoice.") + std::to_string(restores) );
+        }
+
         return describe(effect, "StrChoiceTest");
     }
     if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {

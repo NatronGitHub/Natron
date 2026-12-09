@@ -429,6 +429,12 @@ OfxHost::setProperties()
     _properties.setIntProperty(kNatronOfxHostIsNatron, 1);
     _properties.setIntProperty(kNatronOfxParamHostPropSupportsDynamicChoices, 1);
     _properties.setIntProperty(kNatronOfxParamPropChoiceCascading, 1);
+    // A Choice param saved in a project loads into a StrChoice param of the same name: the value by its saved option
+    // ID, the keyframes by their saved option IDs, or by their saved indices through the options of the StrChoice param
+    // (KnobChoice::restoreKeyframeOptions()). A plug-in may then replace a Choice param by a StrChoice param whose enums
+    // are the option IDs of the Choice param (or its options, where it had no IDs). HostSupport declares the property
+    // on the host descriptor, 0 by default.
+    _properties.setIntProperty(kNatronOfxParamHostPropRestoresChoiceAsStrChoice, 1);
     _properties.setStringProperty(kNatronOfxImageEffectPropChannelSelector, kOfxImageComponentRGBA);
     _properties.setIntProperty(kNatronOfxImageEffectPropHostMasking, 1);
     _properties.setIntProperty(kNatronOfxImageEffectPropHostMixing, 1);
