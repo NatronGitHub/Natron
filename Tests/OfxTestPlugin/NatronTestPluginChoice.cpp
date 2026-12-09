@@ -50,11 +50,15 @@
 //   (displayed as Red, Blue, Green, Alpha);
 // - strNoDefault: enums first, second, options First, Second, no default (the first option);
 // - strAnimates: enums a, b, c, options Option A, Option B, Option C, default b, with kOfxParamPropAnimates = 1;
+// - strCascading: enums red.dark, red.light, blue, options Red/Dark, Red/Light, Blue, cascading
+//   (kNatronOfxParamPropChoiceCascading), with the tooltips (kOfxParamPropChoiceLabelOption) A dark red, A light red
+//   and none;
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
 //   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
 // (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates,
-// restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe).
+// restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe),
+// cascadingSet / cascadingFailed (the status of propSet for the cascading and tooltip properties of strCascading).
 
 #include <cstring>
 #include <string>
@@ -253,6 +257,14 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
                                       "an.enum.longer.than.the.short.string.buffer.two" };
     const char* const longOptions[] = { "Long one", "Long two" };
     defineStrChoice(paramSet, "strLong", longEnums, longOptions, 2);
+    // (HostSupport declares these properties on StrChoice params)
+    const char* const cascadingEnums[] = { "red.dark", "red.light", "blue" };
+    const char* const cascadingOptions[] = { "Red/Dark", "Red/Light", "Blue" };
+    props = defineStrChoice(paramSet, "strCascading", cascadingEnums, cascadingOptions, 3);
+    const char* const tooltips[] = { "A dark red", "A light red", "" };
+    const bool cascadingSet = props && (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceCascading, 0, 1) == kOfxStatOK) &&
+                              (gPropSuite->propSetStringN(props, kOfxParamPropChoiceLabelOption, 3, tooltips) == kOfxStatOK);
+    natronTestIncrementCounter(cascadingSet ? "StrChoice.cascadingSet" : "StrChoice.cascadingFailed");
     const char* const animatesEnums[] = { "a", "b", "c" };
     const char* const animatesOptions[] = { "Option A", "Option B", "Option C" };
     props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesOptions, 3);
