@@ -163,6 +163,25 @@ public:
      **/
     void addLayer(const RotoLayerPtr & layer);
 
+    /**
+     * @brief A copy of item (a shape, a stroke, or a layer and its items), named name, its parent layer parent (if not
+     * null, else that of item), not inserted in it. The nodes of a shape or a stroke are made first, then it gets the
+     * values of item, which its nodes get: made after, they had the defaults (#2490, #2493, #2494). The paste and the
+     * duplicate of the panel, and RotoLayer::clone(), make their copies with it.
+     **/
+    static RotoItemPtr makeItemCopy(const RotoItemPtr& item, const std::string& name, const RotoLayerPtr& parent);
+
+    // Whether item is in the context and no other item there is named name
+    bool isOnlyItemNamed(const RotoItem* item, const std::string& name) const;
+
+    // The name of a copy of item: "<name>_copy", or "<name>_copy_<i>" if that one is taken, in the context or in given
+    // (the names given to the copies made together, not inserted yet), which gets it
+    std::string getItemCopyName(const RotoItemPtr& item, std::set<std::string>* given = nullptr) const;
+
+    // Gives copy (made by makeItemCopy() with the names of the originals, not inserted yet) and the items in it the
+    // names of copies (getItemCopyName()), as the panel's paste and duplicate of a layer do
+    void setItemCopyNames(const RotoItemPtr& copy, std::set<std::string>* given = nullptr) const;
+
 
     /**
      * @brief Make a new bezier curve and append it into the currently selected layer.

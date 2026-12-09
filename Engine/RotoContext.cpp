@@ -325,6 +325,104 @@ RotoContext::addLayer(const RotoLayerPtr & layer)
 }
 
 RotoItemPtr
+RotoContext::makeItemCopy(const RotoItemPtr& item,
+                          const std::string& name,
+                          const RotoLayerPtr& parent)
+{
+    const RotoContextPtr context = item ? item->getContext() : RotoContextPtr();
+
+    if (!context) {
+        return RotoItemPtr();
+    }
+    // made without a parent: the nodes connect to the items below the copy in its layer (findPreviousInHierarchy()),
+    // which it is not in yet
+    RotoItemPtr copy;
+    if ( const BezierPtr bezier = std::dynamic_pointer_cast<Bezier>(item) ) {
+        const BezierPtr b( new Bezier( context, name, RotoLayerPtr(), bezier->isOpenBezier() ) );
+        b->createNodes();
+        copy = b;
+    } else if ( const RotoStrokeItemPtr stroke = std::dynamic_pointer_cast<RotoStrokeItem>(item) ) {
+        const RotoStrokeItemPtr s( new RotoStrokeItem( stroke->getBrushType(), context, name, RotoLayerPtr() ) );
+        s->createNodes();
+        copy = s;
+    } else if ( std::dynamic_pointer_cast<RotoLayer>(item) ) {
+        copy.reset( new RotoLayer( context, name, RotoLayerPtr() ) );
+    } else {
+        return RotoItemPtr();
+    }
+    copy->clone( item.get() );
+    // clone() gives the copy the name, the label and the parent of item
+    if ( name != item->getScriptName() ) {
+        copy->setScriptName(name);
+        copy->setLabel(name);
+    }
+    if (parent) {
+        copy->setParentLayer(parent);
+    }
+
+    return copy;
+}
+
+bool
+RotoContext::isOnlyItemNamed(const RotoItem* item,
+                             const std::string& name) const
+{
+    bool found = false;
+    QMutexLocker l(&_imp->rotoContextMutex);
+
+    // _imp->layers has every layer, those in other layers too
+    for (const RotoLayerPtr& layer : _imp->layers) {
+        if (layer->getScriptName() == name) {
+            if (layer.get() != item) {
+                return false;
+            }
+            found = true;
+        }
+        for (const RotoItemPtr& child : layer->getItems()) {
+            if ( !std::dynamic_pointer_cast<RotoLayer>(child) && (child->getScriptName() == name) ) {
+                if (child.get() != item) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+    }
+
+    return found;
+}
+
+std::string
+RotoContext::getItemCopyName(const RotoItemPtr& item,
+                             std::set<std::string>* given) const
+{
+    // the name as RotoItem::setScriptName() makes it (a space would become '_')
+    std::string name = item->getScriptName() + "_copy";
+
+    for (int i = 1; getItemByName(name) || ( given && given->count(name) ); ++i) {
+        std::stringstream ss;
+        ss << item->getScriptName() << "_copy_" << i;
+        name = ss.str();
+    }
+    if (given) {
+        given->insert(name);
+    }
+
+    return name;
+}
+
+void
+RotoContext::setItemCopyNames(const RotoItemPtr& copy,
+                              std::set<std::string>* given) const
+{
+    copy->setScriptName( getItemCopyName(copy, given) );
+    if ( const RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(copy) ) {
+        for (const RotoItemPtr& item : isLayer->getItems_mt_safe()) {
+            setItemCopyNames(item, given);
+        }
+    }
+}
+
+RotoItemPtr
 RotoContext::getLastInsertedItem() const
 {
     ///MT-safe: only called on the main-thread

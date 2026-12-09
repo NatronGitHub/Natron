@@ -97,6 +97,9 @@ public:
 
     virtual void clone(const RotoItem*  other);
 
+    // clone(), but the item keeps its parent layer, its name and its label (the panel's paste onto an item)
+    void cloneKeepingPlace(const RotoItem* other);
+
     ///only callable on the main-thread
     bool setScriptName(const std::string & name);
 
