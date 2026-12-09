@@ -317,6 +317,8 @@ RotoContext::addLayer()
 void
 RotoContext::addLayer(const RotoLayerPtr & layer)
 {
+    // the render threads read the layers (getMaskRegionOfDefinition())
+    QMutexLocker l(&_imp->rotoContextMutex);
     std::list<RotoLayerPtr>::iterator it = std::find(_imp->layers.begin(), _imp->layers.end(), layer);
 
     if ( it == _imp->layers.end() ) {
@@ -801,12 +803,23 @@ RotoContext::addItem(const RotoLayerPtr& layer,
             layer->insertItem(item, indexInLayer);
         }
 
+        // the layer and the layers in it (removeItemRecursively() removes them all, e.g. on the undo of a paste)
+        std::list<RotoLayerPtr> addedLayers;
+        if ( RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(item) ) {
+            addedLayers.push_back(isLayer);
+        }
+        for (std::list<RotoLayerPtr>::iterator it = addedLayers.begin(); it != addedLayers.end(); ++it) {
+            const RotoItems children = (*it)->getItems_mt_safe();
+            for (RotoItems::const_iterator c = children.begin(); c != children.end(); ++c) {
+                if ( RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*c) ) {
+                    addedLayers.push_back(isLayer);
+                }
+            }
+        }
         QMutexLocker l(&_imp->rotoContextMutex);
-        RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(item);
-        if (isLayer) {
-            std::list<RotoLayerPtr>::iterator foundLayer = std::find(_imp->layers.begin(), _imp->layers.end(), isLayer);
-            if ( foundLayer == _imp->layers.end() ) {
-                _imp->layers.push_back(isLayer);
+        for (const RotoLayerPtr& added : addedLayers) {
+            if ( std::find(_imp->layers.begin(), _imp->layers.end(), added) == _imp->layers.end() ) {
+                _imp->layers.push_back(added);
             }
         }
         _imp->lastInsertedItem = item;

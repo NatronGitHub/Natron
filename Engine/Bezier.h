@@ -85,9 +85,6 @@ public:
            const RotoLayerPtr& parent,
            bool isOpenBezier);
 
-    Bezier(const Bezier & other,
-           const RotoLayerPtr& parent);
-
     virtual ~Bezier();
 
     static

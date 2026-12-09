@@ -2748,40 +2748,6 @@ DragItemsUndoCommand::redo()
 
 //////////////////////
 
-static std::string
-getItemCopyName(RotoPanel* roto,
-                const RotoItemPtr& originalItem)
-{
-    int i = 1;
-    std::string name = originalItem->getScriptName() + "_copy";
-    RotoItemPtr foundItemWithName = roto->getContext()->getItemByName(name);
-
-    while (foundItemWithName && foundItemWithName != originalItem) {
-        std::stringstream ss;
-        ss << originalItem->getScriptName()  << "_copy " << i;
-        name = ss.str();
-        foundItemWithName = roto->getContext()->getItemByName(name);
-        ++i;
-    }
-
-    return name;
-}
-
-static
-void
-setItemCopyNameRecursive(RotoPanel* panel,
-                         const RotoItemPtr& item)
-{
-    item->setScriptName( getItemCopyName(panel, item) );
-    RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(item);
-
-    if (isLayer) {
-        for (std::list<RotoItemPtr>::const_iterator it = isLayer->getItems().begin(); it != isLayer->getItems().end(); ++it) {
-            setItemCopyNameRecursive( panel, *it );
-        }
-    }
-}
-
 PasteItemUndoCommand::PasteItemUndoCommand(RotoPanel* roto,
                                            QTreeWidgetItem* target,
                                            QList<QTreeWidgetItem*> source)
@@ -2906,34 +2872,14 @@ DuplicateItemUndoCommand::DuplicateItemUndoCommand(RotoPanel* roto,
     _item.treeItem = items;
     _item.item = _roto->getRotoItemForTreeItem(_item.treeItem);
     assert( _item.item->getParentLayer() );
-    BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>( _item.item );
-    RotoStrokeItemPtr isStroke = std::dynamic_pointer_cast<RotoStrokeItem>( _item.item);
-    RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>( _item.item);
-    if (isBezier) {
-        std::string name = getItemCopyName(roto, isBezier);
-        BezierPtr bezierCopy( new Bezier(isBezier->getContext(), name, isBezier->getParentLayer(), false) );
-        bezierCopy->createNodes();
-        _item.duplicatedItem = bezierCopy;
-        _item.duplicatedItem->clone( isBezier.get() );
-        //clone has overwritten the name
-        _item.duplicatedItem->setScriptName(name);
-        _item.duplicatedItem->setLabel(name);
-    } else if (isStroke) {
-        std::string name = getItemCopyName(roto, isStroke);
-        RotoStrokeItemPtr strokeCopy( new RotoStrokeItem( isStroke->getBrushType(), isStroke->getContext(), name, RotoLayerPtr() ) );
-        strokeCopy->createNodes();
-        _item.duplicatedItem = strokeCopy;
-        if ( isStroke->getParentLayer() ) {
-            isStroke->getParentLayer()->insertItem(_item.duplicatedItem, 0);
-        }
-        _item.duplicatedItem->clone( isStroke.get() );
-        //clone has overwritten the name
-        _item.duplicatedItem->setScriptName(name);
-        _item.duplicatedItem->setLabel(name);
-    } else {
-        assert(isLayer);
-        _item.duplicatedItem.reset( new RotoLayer(*isLayer) );
-        setItemCopyNameRecursive( roto, _item.duplicatedItem );
+    // the copy makes its nodes before it gets the values (RotoContext::makeItemCopy(), #2493); a layer and its items
+    // are renamed after
+    const bool isLayer = bool( std::dynamic_pointer_cast<RotoLayer>(_item.item) );
+    const RotoContextPtr context = roto->getContext();
+    _item.duplicatedItem = RotoContext::makeItemCopy( _item.item, isLayer ? _item.item->getScriptName() : context->getItemCopyName(_item.item),
+                                                      RotoLayerPtr() );
+    if (isLayer) {
+        context->setItemCopyNames(_item.duplicatedItem);
     }
 }
 
