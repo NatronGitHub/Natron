@@ -21,7 +21,7 @@ set port_latest 1
 if {${port_latest}} {
     # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
     github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-    revision            0
+    revision            1
     checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
                         sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
                         size    58605807
@@ -45,6 +45,9 @@ if {${port_latest}} {
     # proxy reads of them follow in openfx-io); for HTJ2K files, open() returns their spec,
     # and an ImageInput that is closed and opened again decodes them correctly
     patchfiles-append   oiio-3.2.3-jpeg2000-miplevels.patch
+    # Natron: the JPEG 2000 writer writes images under 32 pixels (fewer resolutions) and
+    # reports encoder failures, which it ignored, leaving a broken file
+    patchfiles-append   oiio-3.2.3-jpeg2000-small-write.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,

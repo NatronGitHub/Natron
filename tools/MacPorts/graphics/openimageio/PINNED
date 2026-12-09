@@ -1,2 +1,2 @@
 ahead
-OpenImageIO 3.2.3.0 (upstream 3.1.17.0) with the Natron JPEG 2000 MIP-level patch; unpin when upstream reaches 3.2.3.0, keeping the Natron patches
+OpenImageIO 3.2.3.0 (upstream 3.1.17.0) with the Natron JPEG 2000 patches (MIP levels, small-image writes); unpin when upstream reaches 3.2.3.0, keeping the Natron patches
