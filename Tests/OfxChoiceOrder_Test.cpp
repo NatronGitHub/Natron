@@ -548,3 +548,32 @@ TEST_F(OfxChoiceOrderTest, TooltipAndExplicitOrder)
     EXPECT_EQ( Order(expected, expected + 4), _ordered->getExplicitDisplayOrder_mt_safe() );
     EXPECT_TRUE( choiceKnob(_node, "natural")->getExplicitDisplayOrder_mt_safe().empty() );
 }
+
+// Regression test: the options of an animated Choice param change (a plug-in rebuilds its menu, Natron refreshes a
+// layer menu). Its keyframes stay as they were, none is added, and the menu shows the option at the current frame,
+// which the render gets. Before the fix, the value was set again (KnobChoice::findAndSetOldChoice()), which, on an
+// animated knob, sets a keyframe at the current frame.
+TEST_F(OfxChoiceOrderTest, AnimatedOptionsChangeAddsNoKeyframe)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("animatedOptionsTest"), 1);
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    knob->populateChoices(entries);
+    ASSERT_TRUE( knob->isAnimationEnabled() );
+    const double now = knob->getCurrentTime();
+    knob->setValueAtTime(now + 10., 2, ViewSpec::all(), 0);
+    knob->setValueAtTime(now + 20., 1, ViewSpec::all(), 0);
+    ASSERT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+    // b, c, d
+    entries.erase( entries.begin() );
+    entries.push_back( ChoiceOption("d") );
+    knob->populateChoices(entries);
+    EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( 2, knob->getValueAtTime(now + 10.) );
+    EXPECT_EQ( 1, knob->getValueAtTime(now + 20.) );
+    EXPECT_EQ( 2, knob->getValueAtTime(now) );
+    EXPECT_EQ( std::string("d"), knob->getActiveEntry().id );
+}
