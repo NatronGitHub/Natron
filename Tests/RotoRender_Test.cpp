@@ -68,6 +68,7 @@
 #include "Engine/BezierCP.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/Format.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/MergingEnum.h"
@@ -951,6 +952,98 @@ TEST_F(RotoRenderTest, BlendingModeInsideShapeOnly)
             EXPECT_NEAR(mode.rgba[c], image.channelAt(250, 250, c), 1e-5) << name << ", channel " << c << " inside";
             EXPECT_NEAR(background[c], image.channelAt(50, 50, c), 1e-6) << name << ", channel " << c << " outside";
         }
+    }
+}
+
+// #2449: a blending-mode shape that reaches past the project format, over a background that is larger (overscan),
+// blends the image there with its colour too. The colour of the shape (a Constant node, RotoDrawableItem::createBlendNodes())
+// had the project format as its region of definition: outside it, the colour was 0, and a multiply shape turned that
+// part of the image black. A 200x200 project, a 500x500 background and a multiply square from 100 to 400.
+TEST_F(RotoRenderTest, BlendingModeOutsideTheProjectFormat)
+{
+    // the format and its auto-set are given back when the test ends: the next tests render in the default format
+    struct ProjectFormatScope
+    {
+        const ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        Format format;
+        const bool autoSet = project->isAutoSetProjectFormatEnabled();
+        ProjectFormatScope()
+        {
+            project->getProjectDefaultFormat(&format);
+        }
+
+        ~ProjectFormatScope()
+        {
+            // setOrAddProjectFormat() changes the format only if it may be auto-set, and disables the auto-set
+            project->setAutoSetProjectFormatEnabled(true);
+            project->setOrAddProjectFormat(format);
+            project->setAutoSetProjectFormatEnabled(autoSet);
+        }
+    } projectFormat;
+    projectFormat.project->setAutoSetProjectFormatEnabled(true);
+    projectFormat.project->setOrAddProjectFormat( Format(0, 0, 200, 200, "A1Overscan", 1.) );
+    {
+        Format f;
+        projectFormat.project->getProjectDefaultFormat(&f);
+        ASSERT_EQ( 200, f.width() );
+        ASSERT_EQ( 200, f.height() );
+    }
+    const double background[4] = { 0.1, 0.2, 0.3, 1. };
+    NodePtr roto = makeRotoOverBackground(_nodes, PLUGINID_NATRON_ROTO, background);
+    ASSERT_TRUE( bool(roto) );
+    NodePtr bg = roto->getInput(0);
+    ASSERT_TRUE( bool(bg) );
+    KnobChoicePtr extent = std::dynamic_pointer_cast<KnobChoice>( bg->getKnobByName("extent") );
+    KnobDoublePtr bottomLeft = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("bottomLeft") );
+    KnobDoublePtr size = std::dynamic_pointer_cast<KnobDouble>( bg->getKnobByName("size") );
+    ASSERT_TRUE(extent && bottomLeft && size);
+    extent->setValueFromID("size", 0);
+    bottomLeft->setValues(0., 0., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    size->setValues(500., 500., ViewSpec::all(), eValueChangedReasonNatronInternalEdited);
+    BezierPtr shape = makePolygon(roto->getRotoContext(), kSquare, 0.);
+    ASSERT_TRUE( bool(shape) );
+    const double shapeColor[3] = { 1., 0.5, 0.25 };
+    shape->setColor(kTime, shapeColor[0], shapeColor[1], shapeColor[2]);
+    shape->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_TRUE( bool( shape->getBlendNode() ) );
+
+    const Alpha image( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * shapeColor[c], image.channelAt(150, 150, c), 1e-5) << "channel " << c << " inside the format";
+        EXPECT_NEAR(background[c] * shapeColor[c], image.channelAt(300, 300, c), 1e-5) << "channel " << c << " outside the format";
+        EXPECT_NEAR(background[c], image.channelAt(450, 450, c), 1e-6) << "channel " << c << " outside the shape";
+    }
+    // #2442: the colour and its blend are computed in the bounding box of the shape only, not in the whole image
+    const RectD bbox = shape->getBoundingBox(kTime);
+    for ( const NodePtr& node : { shape->getColorNode(), shape->getBlendNode() } ) {
+        RectD rod;
+        ASSERT_EQ( eStatusOK, node->getEffectInstance()->getRegionOfDefinition_public(node->getHashValue(), kTime, RenderScale::identity,
+                                                                                      ViewIdx(0), &rod, nullptr) );
+        EXPECT_NEAR(bbox.x1, rod.x1, 1.) << node->getScriptName();
+        EXPECT_NEAR(bbox.y1, rod.y1, 1.) << node->getScriptName();
+        EXPECT_NEAR(bbox.x2, rod.x2, 1.) << node->getScriptName();
+        EXPECT_NEAR(bbox.y2, rod.y2, 1.) << node->getScriptName();
+    }
+
+    // a multiply shape that covers the project format: its colour has the RoD of the image below it (the background),
+    // not its bounding box (computing the box would cost one more render of the shape and save nothing)
+    BezierPtr large = makePolygon(roto->getRotoContext(), { {-50., -50.}, {550., -50.}, {550., 550.}, {-50., 550.} }, 0.);
+    ASSERT_TRUE( bool(large) );
+    large->setColor(kTime, 0.5, 0.5, 0.5);
+    large->getOperatorKnob()->setValue( (int)eMergeMultiply, ViewSpec::all(), 0, eValueChangedReasonUserEdited, NULL );
+    ASSERT_TRUE( bool( large->getColorNode() ) );
+    {
+        const NodePtr color = large->getColorNode();
+        RectD rod;
+        ASSERT_EQ( eStatusOK, color->getEffectInstance()->getRegionOfDefinition_public(color->getHashValue(), kTime, RenderScale::identity,
+                                                                                       ViewIdx(0), &rod, nullptr) );
+        EXPECT_TRUE( (rod.x1 == 0.) && (rod.y1 == 0.) && (rod.x2 == 500.) && (rod.y2 == 500.) )
+                << "the RoD of the background: " << rod.x1 << " " << rod.y1 << " " << rod.x2 << " " << rod.y2;
+    }
+    const Alpha both( renderFrame(roto, 0, RectI(0, 0, 500, 500)) );
+    for (int c = 0; c < 3; ++c) {
+        EXPECT_NEAR(background[c] * shapeColor[c] * 0.5, both.channelAt(300, 300, c), 1e-5) << "channel " << c << " both shapes, outside the format";
+        EXPECT_NEAR(background[c] * 0.5, both.channelAt(450, 450, c), 1e-5) << "channel " << c << " the large shape only";
     }
 }
 
