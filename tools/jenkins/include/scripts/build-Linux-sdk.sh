@@ -792,6 +792,9 @@ build xvid
 build soxr
 build openh264 # (for ffmpeg)
 build snappy # (for ffmpeg)
+build nv-codec-headers # (for ffmpeg's NVENC encoders)
+build amf-headers # (for ffmpeg's AMF encoders)
+build libvpl # (for ffmpeg's QSV encoders)
 checkpoint
 build ffmpeg
 

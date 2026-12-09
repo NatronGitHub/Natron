@@ -69,7 +69,9 @@ export LD_LIBRARY_PATH
 #   vendor ICDs (libamdocl*, libigdrcl, libintelocl, libMesaOpenCL, libRusticlOpenCL, libpocl):
 #   the OpenCL ICD loader only opens the ICDs named in /etc/OpenCL/vendors/*.icd. The ICD loader
 #   itself, libOpenCL.so.1, is not a system library (a default EL9 or Ubuntu install doesn't
-#   have it): it is bundled if a bundled file needs it;
+#   have it): it is bundled if a bundled file needs it. Also the runtimes that FFmpeg's hardware
+#   encoders load (dlopen) from the GPU drivers: libcuda and libnvidia-encode (NVENC),
+#   libamfrt64 (AMF), and Intel's libmfx-gen and libmfxhw64, which the bundled libvpl loads (QSV);
 # - the desktop libraries, which every Linux desktop has and which must match the system's
 #   display server and sound system: the X11 client libraries (libX11, libX11-xcb, libXext,
 #   libXrender, libXau, libXdmcp, libXi, libXfixes, ... i.e. libX*), the core libxcb, libSM,
@@ -83,11 +85,12 @@ export LD_LIBRARY_PATH
 #   sound server. The other libX* libraries stay system libraries too (every X11 desktop has
 #   them), and the other xcb libraries are bundled instead (see BUNDLED_DESKTOP_LIBS_RE).
 # INSTALL_LINUX.md lists them ("Runtime requirements of the Linux binaries"). The OpenGL, DRM, udev,
-# SELinux and GPU driver libraries are the same as in openfx's Support/include/linuxCheckBundle.sh.
+# SELinux and GPU driver libraries are the same as in openfx's Support/include/linuxCheckBundle.sh,
+# apart from the hardware encoders' libamfrt64, libmfx-gen and libmfxhw64, which only FFmpeg loads.
 # Unlike there, libcrypt is not a system library: Debian and Ubuntu don't have libcrypt.so.2, so a
 # bundled file must not need it (Python's crypt module is left out, see INSTALL_LINUX.md).
 # A library in this list that would be bundled is an error.
-SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-dri2|xcb-dri3|SM|ICE|asound)\.so(\..*)?)$'
+SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amfrt64|mfx-gen|mfxhw64|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-dri2|xcb-dri3|SM|ICE|asound)\.so(\..*)?)$'
 
 # Highest symbol versions defined by the system libraries of Rocky Linux 9.0 (glibc 2.34;
 # libstdc++, libgcc_s and libgomp from GCC 11), on x86_64 and aarch64. A bundled binary
