@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-08 18:58:28
-+++ Portfile	2026-12-09 21:48:38
++++ Portfile	2026-12-09 23:23:59
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -14,14 +14,14 @@
 -                        size    56133013
 +    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
 +    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-+    revision            1
++    revision            2
 +    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
 +                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
 +                        size    58605807
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,10 +38,30 @@
+@@ -36,10 +38,33 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -38,6 +38,9 @@
 +    # Natron: oiiotool keeps the MIP levels when it crops an image to its display window,
 +    # as it does on output to TIFF and other formats without one (it kept only level 0)
 +    patchfiles-append   oiio-3.2.3-oiiotool-croptofull-miplevels.patch
++    # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file to read
++    # earlier scanlines again (it lost it: memory proxies failed, file proxies read the disk)
++    patchfiles-append   oiio-3.2.3-jpeg-ioproxy-reopen.patch
 +    # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
 +    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
 +    # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
@@ -53,7 +56,7 @@
                          port:onetbb \
                          port:OpenJPH \
                          port:tcp_wrappers \
-@@ -125,15 +147,54 @@
+@@ -125,24 +150,83 @@
                          port:libpng \
                          port:tiff
  
@@ -111,17 +114,18 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +203,27 @@
+     && ${configure.build_arch} in [list i386 ppc]} {
+     configure.ldflags-append \
                          -latomic
- }
- 
++}
++
 +default_variants    +opencolorio +openjpeg +freetype
 +
 +variant natron conflicts ffmpeg qt5 dicom openvdb ptex dicom requires opencolorio openjpeg freetype jxl description {Natron version} {
 +    if {${configure.cxx_stdlib} eq "libstdc++"} {
 +    }
-+}
-+
+ }
+ 
  configure.args-append   -DUSE_PYTHON=OFF
 +# Natron: OpenVDB off unless the openvdb variant is selected (don't pick it up just because it is installed)
 +configure.args-append   -DUSE_OPENVDB:BOOL=FALSE
@@ -139,7 +143,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +247,8 @@
+@@ -166,6 +250,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -148,7 +152,7 @@
      "
  }
  
-@@ -181,16 +264,38 @@
+@@ -181,16 +267,38 @@
      default_variants        +python314
  }
  
@@ -187,7 +191,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +305,16 @@
+@@ -200,9 +308,16 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -204,7 +208,7 @@
  
  configure.args-append       -DUSE_GIF=OFF
  # depends_lib-append          port:giflib
-@@ -211,16 +323,49 @@
+@@ -211,16 +326,49 @@
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF
