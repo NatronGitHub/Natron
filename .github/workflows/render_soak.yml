@@ -95,7 +95,7 @@ jobs:
           sudo apt-get update
           pkgs=(gdb unzip curl xz-utils)
           if [ "$NATRON_BUILD" = source ]; then
-            pkgs+=(build-essential libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev
+            pkgs+=(build-essential ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev
                    qt5-qmake qtbase5-dev qtdeclarative5-dev
                    python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
                    libgtest-dev)
@@ -151,7 +151,7 @@ jobs:
             unzip -q openfx-io-build-ubuntu_24-testing.zip
             wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
             unzip -q openfx-misc-build-rocky9-testing.zip)
-          cmake -S natron -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build -j$(nproc) --target NatronRenderer
           # the test plug-ins (net.natron.test.Sequential); an old commit may not have them
           cmake --build build -j$(nproc) --target NatronTestPlugin || echo "::warning::no NatronTestPlugin target"
@@ -305,8 +305,8 @@ jobs:
             wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
             unzip -q openfx-misc-build-windows_ucrt64-testing.zip)
           cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          ninja -C build NatronRenderer
-          ninja -C build NatronTestPlugin || echo "::warning::no NatronTestPlugin target"
+          cmake --build build -j$(nproc) --target NatronRenderer
+          cmake --build build -j$(nproc) --target NatronTestPlugin || echo "::warning::no NatronTestPlugin target"
           {
             echo "RENDERER=$(cygpath -m "$PWD/build/Renderer/NatronRenderer.exe")"
             echo "IDIFF="

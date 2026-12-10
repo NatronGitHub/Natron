@@ -173,7 +173,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
+          sudo apt-get install -y build-essential ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
             qt5-qmake qtbase5-dev qtdeclarative5-dev \
             python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
             clang ccache libgtest-dev gdb \
@@ -238,8 +238,8 @@ jobs:
           esac
           ccache -z
           mkdir build && cd build
-          cmake "${cfg[@]}" ../
-          make -j$(nproc)
+          cmake -G Ninja "${cfg[@]}" ../
+          cmake --build . -j$(nproc)
 
       - name: ccache statistics
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
@@ -404,7 +404,7 @@ jobs:
           ccache -z
           mkdir build && cd build
           cmake -G Ninja "${cfg[@]}" ../
-          ninja
+          cmake --build . -j$(nproc)
 
       - name: ccache statistics
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
@@ -492,7 +492,7 @@ jobs:
       MACPORTS_PKG_SHA256: 87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63
       MACPORTS_CACHE_VERSION: 2
       MACPORTS_PORTS: >-
-        cmake pkgconfig zstd python311 py311-pyside2 py311-qtpy boost expat cairo gtest
+        cmake ninja pkgconfig zstd python311 py311-pyside2 py311-qtpy boost expat cairo gtest
       PYVER: '3.11'
       # not CONFIG: MSYS2's pacman scripts read $CONFIG as their configuration file
       CI_CONFIG: ${{ matrix.config }}
@@ -615,7 +615,7 @@ jobs:
           rm -rf ~/macports-cache
           port installed $MACPORTS_PORTS
           python3 --version
-          command -v python3 pkg-config cmake
+          command -v python3 pkg-config cmake ninja
           cmake --version
           test -x /opt/local/Library/Frameworks/Python.framework/Versions/$PYVER/lib/python$PYVER/site-packages/shiboken2_generator/shiboken2
           if command -v brew; then echo "::error::Homebrew is still in PATH"; exit 1; fi
@@ -640,7 +640,7 @@ jobs:
             Fast) cfg=(-DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-O1 -DCMAKE_CXX_FLAGS_DEBUG=-O1) ;;
             *) cfg=(-DCMAKE_BUILD_TYPE=$CI_CONFIG) ;;
           esac
-          cmake -S . -B build "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
+          cmake -S . -B build -G Ninja "${cfg[@]}" -DNATRON_BUILD_TESTS=ON \
             -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
             -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
             -DPython3_EXECUTABLE=/opt/local/bin/python${PYVER}
