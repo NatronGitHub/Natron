@@ -99,7 +99,7 @@ The zip is looked up in this order:
 
 A manual run of `build_installer.yml` can instead use the `natron_package_repo-<version>` artifact of a "Build pacman repo" run (input `pacman_repo_run_id`): the script then uses the repository that is already there. The repository of another MSYS2 environment than UCRT64 would be `natron_package_repo-<msystem>-<version>.zip` (e.g. `clangarm64`).
 
-A download that fails, or that isn't a valid zip, is removed before trying the next location. If no zip is found, `build_installer.yml` fails at once (it sets `NATRON_REPO_NO_LOCAL_BUILD=1`), with an error that names the missing zip. Elsewhere (a local run of the script), the script builds the whole repository locally with `build_natron_package_repo.sh`, which takes hours.
+Each zip is checked against the `<zip>.sha256` next to it on the release (the checksum that `sdk_release.sh` uploads with it). A download that fails, that has no `.sha256`, whose sha256 differs from it, or that isn't a valid zip, is removed before trying the next location. The `.sha256` guards against a corrupt or truncated download and a zip replaced without its checksum, not against a zip republished with a new `.sha256`. If no zip is found, `build_installer.yml` fails at once (it sets `NATRON_REPO_NO_LOCAL_BUILD=1`), with an error that names the zip (missing, or without a matching `.sha256`). Elsewhere (a local run of the script), the script builds the whole repository locally with `build_natron_package_repo.sh`, which takes hours.
 
 `build_natron_package_repo.sh` downloads and verifies each package's sources (`makepkg --verifysource`) before building it, and retries that step once: the ffmpeg.org download times out from time to time. A build failure is not retried.
 
