@@ -12,7 +12,7 @@
 ^libpyside2                                                        ; PySide ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libshiboken2                                                      ; libshiboken ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libboost_                                                         ; Boost ; LICENSE-Boost.txt
-^libcairo                                                          ; Cairo ; LICENSE-LGPL-2.1.txt
+^libcairo                                                          ; Cairo ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
 ^libomp|^libc\+\+|^libunwind                                       ; LLVM runtimes ; LICENSE-LLVM.txt
 ^libmd4c                                                           ; md4c ; LICENSE-md4c.txt
 
@@ -94,7 +94,7 @@
 ^libsox                                                            ; SoX ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
 ^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
 ^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
-^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt
+^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
 ^libmad                                                            ; libmad ; LICENSE-GPL-2.0.txt
 ^libid3tag                                                         ; libid3tag ; LICENSE-GPL-2.0.txt
 ^libtwolame                                                        ; TwoLAME ; LICENSE-LGPL-2.1.txt

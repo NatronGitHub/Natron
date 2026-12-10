@@ -970,6 +970,11 @@ Natron's GitHub releases are made from tags:
   with the plug-in branch heads of that moment). If a test fails, withdraw
   the DMGs from the release until it is fixed (see "Test a DMG on a bare
   macOS 14" in ``tools/tart/README.md``).
+- **For each release, before it is announced**, stage and upload the source
+  code of its packages to SourceForge, and keep the "Source code:" line in the
+  release notes (see "The corresponding source of the packages" in
+  :doc:`sdk-source-mirror`); the sources of the packages of the weekly and
+  on-demand runs are uploaded on the day of each run.
 - **To publish a stable release**, once its packages are attached and
   tested, turn its pre-release into the latest release::
 
