@@ -55,9 +55,6 @@ esac
 #############################
 # Package-specific switches #
 #############################
-# WITH_MARIADB=true|false build MariaDB/MySQL as well as the corresponding Qt SQL plug-in
-WITH_MARIADB="${WITH_MARIADB:-true}"
-
 # GCC_TOOLSET=N gcc-toolset version used on Rocky Linux 9 (default: 14, i.e. GCC 14.2,
 # as in the VFX Reference Platform CY2026/CY2027)
 GCC_TOOLSET="${GCC_TOOLSET:-14}"
@@ -669,18 +666,11 @@ build cmake
 build libzip # (requires cmake)
 #build berkeleydb # (optional for python3)
 build sqlite # (required for the QtSql SQLite module, optional for python3)
-build pcre2 # (required by glib and mariadb)
+build pcre2 # (required by glib)
 
 checkpoint
 
 build git # (requires curl)
-
-checkpoint
-
-if $WITH_MARIADB; then
-    build mariadb # (for the Qt mariadb plugin)
-fi
-build postgresql # (for the Qt postgresql plugin)
 
 checkpoint
 

@@ -17,7 +17,7 @@
 # Every stage is a valid build of the same Dockerfile lines, in the same order, so the result is
 # the image that "docker build" of DOCKERFILE makes.
 set -eu
-STAGE_ENDS="postgresql libheif ffmpeg"
+STAGE_ENDS="git libheif ffmpeg"
 [ $# -ge 1 ] || { sed -n 2,19p "$0"; exit 1; }
 in="$1"
 shift
