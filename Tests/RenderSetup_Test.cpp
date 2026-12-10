@@ -247,9 +247,9 @@ TEST(RenderSetup, TreeSetUpWhenUsedGivesTheSameRenderArgs)
             EXPECT_EQ( bool(atOnce[i]->isSequentialRender), bool(args->isSequentialRender) );
             EXPECT_EQ(atOnce[i]->currentThreadSafety, args->currentThreadSafety);
             EXPECT_EQ( bool(atOnce[i]->tilesSupported), bool(args->tilesSupported) );
-            // a lease of the frame's OpenGL context (each setter has its own), and the OpenGL state upstream
+            // the frame's OpenGL slot (each setter has its own), and the OpenGL state upstream
             EXPECT_EQ( bool(atOnce[i]->openGLLease), bool(args->openGLLease) );
-            EXPECT_EQ(atOnce[i]->upstreamNeedsOpenGL, args->upstreamNeedsOpenGL);
+            EXPECT_EQ(atOnce[i]->upstreamNeedsGPU, args->upstreamNeedsGPU);
         }
     }
     for (const NodePtr& node : tree) {

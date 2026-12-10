@@ -1854,16 +1854,19 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     // return.
     nThreads = std::min(nThreads, maxConcurrentThread);
 
-    // A plug-in that needs OpenGL upstream of the effect in the frame: only the frame's thread may render it, so the
-    // thread functions run on this thread, and what they render may use OpenGL (#1927). The thread functions also run
-    // on this thread when only one CPU is available or multi-threading is off (#2148). One thread function then, with
-    // nThreads 1 (#2131, #2148): "Each thread will call 'func' passing in the index of the thread and the number of
-    // threads actually launched", and "the threads will be limited to the number of CPUs returned by
-    // multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1), which gives 1 then. Thread functions that wait for each
-    // other (a barrier) would never return if they ran one after the other.
-    const bool upstreamNeedsOpenGL = callerUpstreamNeedsOpenGL();
+    // A plug-in that can't render on the CPU upstream of the effect in the frame (it needs OpenGL, or another GPU API):
+    // only the frame's thread may render it, so the thread functions run on this thread, and what they render may use
+    // the GPU (#1927). The thread functions also run on this thread when only one CPU is available or multi-threading
+    // is off (#2148). One thread function then, with nThreads 1 (#2131, #2148): "Each thread will call 'func' passing
+    // in the index of the thread and the number of threads actually launched", and "the threads will be limited to
+    // the number of CPUs returned by multiThreadNumCPUs" (ofxMultiThread.h, OFX 1.5.1), which gives 1 then. Thread
+    // functions that wait for each other (a barrier) would never return if they ran one after the other.
+    const bool upstreamNeedsGPU = callerUpstreamNeedsGPU();
     // (nThreads 0: no thread function runs, kOfxStatOK)
-    if ( upstreamNeedsOpenGL || (nThreads <= 1) || (maxConcurrentThread <= 1) || (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
+    // In the calling thread also while it holds an OpenGL context: it waits for nothing that may wait for a context,
+    // and the spawned threads could (render locks, pixels being rendered; see RenderLock in EffectInstanceRenderRoI.cpp)
+    if ( upstreamNeedsGPU || OpenGLFrameLease::contextOfThisThread() || (nThreads <= 1) || (maxConcurrentThread <= 1) ||
+         (appPTR->getCurrentSettings()->getNumberOfThreads() == -1) ) {
         nThreads = std::min(nThreads, 1u);
         // Run the thread function in the calling thread. Inside func(0, ...), multiThreadIndex() must give 0 ("the
         // same as the threadIndex argument passed to the OfxThreadFunctionV1", ofxMultiThread.h) and
@@ -1873,9 +1876,9 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             tls->threadIndexes.push_back( (int)i );
             OfxStatus stat = kOfxStatOK;
             try {
-                // as in the spawned threads, the CPU, unless OpenGL is needed upstream (see above)
+                // as in the spawned threads, the CPU, unless the GPU is needed upstream (see above)
                 std::optional<OpenGLParallelWork> parallelWork;
-                if (!upstreamNeedsOpenGL) {
+                if (!upstreamNeedsGPU) {
                     parallelWork.emplace();
                 }
                 func(i, nThreads, customArg);
@@ -2000,7 +2003,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
 } // multiThread
 
 bool
-OfxHost::callerUpstreamNeedsOpenGL() const
+OfxHost::callerUpstreamNeedsGPU() const
 {
     // known once the render args of the tree are set up, also when the caller is the root
     ParallelRenderArgsSetter::setUpPendingTree();
@@ -2009,7 +2012,7 @@ OfxHost::callerUpstreamNeedsOpenGL() const
     OfxEffectInstancePtr callerEffect = caller ? caller->getOfxEffectInstance() : OfxEffectInstancePtr();
     ParallelRenderArgsPtr frameArgs = callerEffect ? callerEffect->getParallelRenderArgsTLS() : ParallelRenderArgsPtr();
 
-    return frameArgs && frameArgs->upstreamNeedsOpenGL;
+    return frameArgs && frameArgs->upstreamNeedsGPU;
 }
 
 // Function which indicates the number of CPUs available for SMP processing
@@ -2025,8 +2028,9 @@ OfxHost::multiThreadNumCPUS(unsigned int *nCPUs) const
     int nThreadsToRender, nThreadsPerEffect;
     appPTR->getNThreadsSettings(&nThreadsToRender, &nThreadsPerEffect);
 
-    if ( (nThreadsToRender == -1) || callerUpstreamNeedsOpenGL() ) {
-        // (multiThread() runs one thread function, on the calling thread, when a plug-in upstream needs OpenGL, #2131)
+    if ( (nThreadsToRender == -1) || callerUpstreamNeedsGPU() ) {
+        // (multiThread() runs one thread function, on the calling thread, when a plug-in upstream can't render on the
+        // CPU, #2131)
         *nCPUs = 1;
     } else {
         // activeThreadCount may be negative (for example if releaseThread() is called)

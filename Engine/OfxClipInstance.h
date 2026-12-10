@@ -387,6 +387,11 @@ public:
     const std::string& getComponentsString() const;
     NATRON_NAMESPACE::ImagePtr getInternalImage() const;
 
+    /// The OfxImage and OfxTexture objects alive, in the whole process. Each one holds a lock of its image (its
+    /// access), so one that outlives its render (a reference that HostSupport or a GPU session didn't release) leaves
+    /// the image locked: the tests check that the count is back to its value after their renders.
+    static int liveCount();
+
 private:
 
     std::unique_ptr<OfxImageCommonPrivate> _imp;

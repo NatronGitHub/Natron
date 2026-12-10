@@ -56,8 +56,8 @@ NATRON_NAMESPACE_ENTER
  *   queue (or stream) leased only while a GPU render action of the frame runs (GPUFrameResources), and the render
  *   session of an action (GPURenderSession), which the plug-in's threads of the multi-thread suite reach through the
  *   render args of the frame (ParallelRenderArgs::gpuSession).
- * OpenGL keeps its frame lease (OpenGLFrameLease, GPUContextPool.h): its contexts are the only GPU resource a render
- * can wait for.
+ * OpenGL's contexts (GPUContextPool.h) are taken last, in the OpenGL render actions (OpenGLActionContext): they are
+ * the only GPU resource a render can wait for, and a thread that holds one waits for nothing.
  * See Documentation/source/maintainers/rendering.rst, "GPU renders".
  */
 

@@ -31,12 +31,15 @@
 //   in clipGetImage (or clipLoadTexture in the OpenGL render), or waits for the thread that renders it, and counts
 //   the fetched images in "RenderLock.<label>.fetched". The OpenGL render counts the fetches that returned
 //   kOfxStatErrMemory in "RenderLock.<label>.textureErrMemory" (Natron then renders the frame again on the CPU).
-// The other renders fetch nothing. The OpenGL renders are counted in "RenderLock.<label>.glRenders", and every render
+// The other renders fetch nothing. The OpenGL renders are counted in "RenderLock.<label>.glRenders"; each one calls
+// multiThread() with 2 thread functions, which count "RenderLock.<label>.glThreadFunctions" (each one that runs), and
+// "RenderLock.<label>.glSpawnedThreads" when they run on another thread than the action's (Natron runs them on the
+// action's thread while it holds an OpenGL context: it waits for nothing that may wait for a context). Every render
 // action in "RenderLock.<label>.renders.<time>" (the time rounded to an integer), which tells the images that were
 // rendered from those taken from the cache.
 // RenderLockUnsafeGL asks for an empty region of Source in getRegionsOfInterest, so that Natron never renders its
 // input before the action (an OpenGL output is not cached, so a test can't render it before), and fetches the
-// region (0, 0, 8, 8) of Source.
+// region (0, 0, fetchSize, fetchSize) of Source ("fetchSize" parameter, 8 by default).
 // The renders of frames from 100 on (the fetched frames) are counted in "RenderLock.<label>.renderedByFetcher" if
 // the thread of a fetching action renders them, in "RenderLock.<label>.renderedElsewhere" otherwise. A render action
 // that starts on an instance while another one runs on it counts "RenderLock.<label>.overlap"
@@ -57,6 +60,7 @@
 #include <ofxImageEffect.h>
 #include <ofxGPURender.h>
 #include <ofxParam.h>
+#include <ofxMultiThread.h>
 #include <ofxProperty.h>
 
 #include "NatronTestPluginRegistry.h"
@@ -67,12 +71,13 @@ const OfxPropertySuiteV1* gPropSuite = 0;
 const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxImageEffectOpenGLRenderSuiteV1* gGLSuite = 0;
+const OfxMultiThreadSuiteV1* gThreadSuite = 0;
 
 const char* const kParamFetchTime = "fetchTime";
 const char* const kParamWaitFor = "waitFor";
+const char* const kParamFetchSize = "fetchSize";
 const double kFetchOffset = 100.;
 const std::chrono::seconds kWaitTime(10);
-const OfxRectD kGLFetchRegion = { 0., 0., 8., 8. };
 
 // one of the plug-ins
 struct PluginKind
@@ -150,6 +155,10 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "");
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeInteger, kParamFetchSize, &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 8);
 
     return kOfxStatOK;
 }
@@ -272,14 +281,16 @@ void
 fetch(OfxImageEffectHandle effect,
       const PluginKind& kind,
       OfxTime time,
-      bool openGLRender)
+      bool openGLRender,
+      int fetchSize)
 {
     OfxImageClipHandle source = 0;
     if (gEffectSuite->clipGetHandle(effect, kOfxImageEffectSimpleSourceClipName, &source, 0) != kOfxStatOK) {
         return;
     }
     const std::string label = kind.label;
-    const OfxRectD* region = kind.openGL ? &kGLFetchRegion : 0;
+    const OfxRectD glRegion = { 0., 0., double(fetchSize), double(fetchSize) };
+    const OfxRectD* region = kind.openGL ? &glRegion : 0;
     FetchingThread fetching;
     OfxPropertySetHandle image = 0;
     if (openGLRender) {
@@ -293,6 +304,26 @@ fetch(OfxImageEffectHandle effect,
     } else if (gEffectSuite->clipGetImage(source, time, region, &image) == kOfxStatOK) {
         natronTestIncrementCounter("RenderLock." + label + ".fetched");
         gEffectSuite->clipReleaseImage(image);
+    }
+}
+
+// the multiThread() call of an OpenGL render
+struct GLThreadCall
+{
+    std::string label;
+    std::thread::id actionThread;
+};
+
+void
+glThreadFunction(unsigned int /*threadIndex*/,
+                 unsigned int /*threadMax*/,
+                 void* customArg)
+{
+    const GLThreadCall* call = static_cast<const GLThreadCall*>(customArg);
+
+    natronTestIncrementCounter("RenderLock." + call->label + ".glThreadFunctions");
+    if (std::this_thread::get_id() != call->actionThread) {
+        natronTestIncrementCounter("RenderLock." + call->label + ".glSpawnedThreads");
     }
 }
 
@@ -312,6 +343,10 @@ render(OfxImageEffectHandle effect,
                               openGLEnabled;
     if (openGLRender) {
         natronTestIncrementCounter("RenderLock." + label + ".glRenders");
+        GLThreadCall call{ label, std::this_thread::get_id() };
+        if (gThreadSuite->multiThread(glThreadFunction, 2, &call) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
     }
     natronTestIncrementCounter( "RenderLock." + label + ".renders." + std::to_string( std::lround(time) ) );
     if (time >= kFetchOffset) {
@@ -342,7 +377,13 @@ render(OfxImageEffectHandle effect,
         }
     }
     running.pause(); // Natron may run other renders of the plug-in while this one waits in the fetch
-    fetch(effect, kind, time + kFetchOffset, openGLRender);
+    int fetchSize = 8;
+    OfxParamHandle fetchSizeParam = 0;
+    if ( kind.openGL && ( (gParamSuite->paramGetHandle(paramSet, kParamFetchSize, &fetchSizeParam, 0) != kOfxStatOK) ||
+                          (gParamSuite->paramGetValueAtTime(fetchSizeParam, time, &fetchSize) != kOfxStatOK) ) ) {
+        return kOfxStatFailed;
+    }
+    fetch(effect, kind, time + kFetchOffset, openGLRender, fetchSize);
     running.resume();
 
     return written;
@@ -363,8 +404,10 @@ pluginMain(const char* action,
         gEffectSuite = (const OfxImageEffectSuiteV1*)gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
         gGLSuite = (const OfxImageEffectOpenGLRenderSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenGLRenderSuite, 1);
+        gThreadSuite = (const OfxMultiThreadSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMultiThreadSuite, 1);
 
-        return (gPropSuite && gEffectSuite && gParamSuite && (gGLSuite || !kind.openGL) ) ? kOfxStatOK : kOfxStatErrMissingHostFeature;
+        return (gPropSuite && gEffectSuite && gParamSuite && gThreadSuite && (gGLSuite || !kind.openGL) ) ? kOfxStatOK :
+               kOfxStatErrMissingHostFeature;
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
         return describe(effect, kind);

@@ -926,7 +926,7 @@ public:
 
     bool getThreadLocalRegionsOfInterests(RoIMap & roiMap) const;
 
-    /// the OpenGL context of the frame render on this thread (ParallelRenderArgs::openGLLease), nullptr if none
+    /// the OpenGL slot of the frame render on this thread (ParallelRenderArgs::openGLLease), nullptr if none
     const OpenGLFrameLease* getThreadLocalOpenGLFrameLease() const;
 
     /**
@@ -944,7 +944,7 @@ public:
     static bool isUpstreamOfRefusedGPUWait();
 
     /// The calling thread holds a render lock (the lock of a node or of an Unsafe plug-in, see RenderLock in
-    /// EffectInstanceRenderRoI.cpp): it must not wait for a GPU context (OpenGLFrameLease)
+    /// EffectInstanceRenderRoI.cpp)
     static bool isRenderLockHeldByThisThread();
 
     void getThreadLocalInputImages(InputImagesMap* images) const;

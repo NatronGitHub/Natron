@@ -173,9 +173,15 @@ value(const ImagePtr& image,
 const double kTolerance = 1e-4;
 } // anon namespace
 
+// the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
+class OpenGLRender
+    : public NatronTestPlugin::NoImageLeftTest
+{
+};
+
 // Generator -> gradient (GLDraw mode 2) -> 0.5 * input (GLDraw mode 0), both with OpenGL: the OpenGL render of a
 // render window off the origin, from an OpenGL node, gives the pixels of the CPU render
-TEST(OpenGLRender, ChainMatchesTheCPURender)
+TEST_F(OpenGLRender, ChainMatchesTheCPURender)
 {
     if ( !canRunTest() ) {
         return;
@@ -223,7 +229,7 @@ TEST(OpenGLRender, ChainMatchesTheCPURender)
 // (the gradient of mode 2), whose Mask input is another gradient, R = (x + 0.5) / 4096 and A = 1. The masking blends
 // Source and the OpenGL render with the R channel, as on the CPU (#2037: the OpenGL mask shader always read A, which
 // gave the unmasked gradient; since #2153, the masking runs on the RAM images, through the mask channel extraction)
-TEST(OpenGLRender, HostMaskingWithTheRChannel)
+TEST_F(OpenGLRender, HostMaskingWithTheRChannel)
 {
     if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kGLDrawMasked }) ) {
         return;
@@ -284,7 +290,7 @@ TEST(OpenGLRender, HostMaskingWithTheRChannel)
 // of a parameter, whose render args are set up at once. On the main thread, they take a free context. GLDrawNeeded
 // renders again for the parameter change: an OpenGL render is not kept in the RAM cache. Source is connected for the
 // first time: its clip preferences are known in the action (#2286).
-TEST(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
+TEST_F(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
 {
     if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginInputFetcher }) ) {
         return;
@@ -320,7 +326,7 @@ TEST(OpenGLRender, InputChangedActionRendersUpstreamWithOpenGL)
 // Generator -> gradient (GLDraw mode 2) -> GLDraw mode 1, with OpenGL: the OpenGL action fetches a CPU image of its
 // input (not rendered before the action), which renders the gradient with OpenGL on the same context; the action then
 // clears the framebuffer of its own output, which the host bound again after the fetch
-TEST(OpenGLRender, CPUFetchInAnOpenGLAction)
+TEST_F(OpenGLRender, CPUFetchInAnOpenGLAction)
 {
     if ( !canRunTest() ) {
         return;
@@ -350,7 +356,7 @@ TEST(OpenGLRender, CPUFetchInAnOpenGLAction)
 
 // An output with two components (XY), which HostSupport can't give as an OpenGL texture: the render is done again on
 // the CPU, instead of failing
-TEST(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
+TEST_F(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
 {
     if ( !canRunTest() ) {
         return;
@@ -370,7 +376,7 @@ TEST(OpenGLRender, OutputWithoutTextureFormatRendersOnTheCPU)
 
 // A node rendered with OpenGL, then destroyed: kOfxActionOpenGLContextDetached is sent for each
 // kOfxActionOpenGLContextAttached (#1983: Detached was skipped while a render held the context data)
-TEST(OpenGLRender, DestroyedNodeIsDetached)
+TEST_F(OpenGLRender, DestroyedNodeIsDetached)
 {
     if ( !canRunTest() ) {
         return;
@@ -395,7 +401,7 @@ TEST(OpenGLRender, DestroyedNodeIsDetached)
 // Generator -> gradient (GLDraw, OpenGL "true") -> TileFetcher, whose tiles, rendered in parallel, fetch the gradient in
 // their render actions: the gradient is rendered on the CPU by the tiles, never with the frame's OpenGL context on
 // another thread (#1927: the context was made current on two threads at once), whatever thread runs a tile
-TEST(OpenGLRender, TilesRenderUpstreamOnTheCPU)
+TEST_F(OpenGLRender, TilesRenderUpstreamOnTheCPU)
 {
     if ( !canRunTest() ) {
         return;
@@ -440,7 +446,7 @@ TEST(OpenGLRender, TilesRenderUpstreamOnTheCPU)
 
 // The same with a plug-in that needs OpenGL upstream (GLDrawNeeded): only the frame's thread may render it, so the tiles
 // of TileFetcher are rendered on that thread, one after the other, and nothing fails
-TEST(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
+TEST_F(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
 {
     if ( !canRunTest() ) {
         return;
@@ -481,7 +487,7 @@ TEST(OpenGLRender, TilesWithNeededUpstreamRenderOnTheFrameThread)
 // A frame whose OpenGL-capable node renders on the CPU (here with "Force caching") takes no OpenGL context when it
 // starts: a frame render of a render thread, while another frame holds the only context, starts at once instead of
 // waiting for it, so that CPU frames are never capped by the number of contexts
-TEST(OpenGLRender, CPUFrameTakesNoContext)
+TEST_F(OpenGLRender, CPUFrameTakesNoContext)
 {
     if ( !canRunTest() ) {
         return;
@@ -523,7 +529,7 @@ TEST(OpenGLRender, CPUFrameTakesNoContext)
                                             FrameOrderRenderPtr(), true /*isFrameRender*/ );
         ParallelRenderArgsPtr args = gradient->getEffectInstance()->getParallelRenderArgsTLS();
 
-        return args && !args->openGLLease->context();
+        return args && !args->openGLLease->wanted() && !OpenGLFrameLease::contextOfThisThread();
     });
     if ( f.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
         ADD_FAILURE() << "a frame without an OpenGL render waits for an OpenGL context";
@@ -571,7 +577,7 @@ private:
 // A plug-in that needs OpenGL, in a render that gets no context (all are used by other frames, and a render on the
 // main thread, like a preview or an analysis, never waits for one): the render fails, but the node gets no persistent
 // error, as when its render is aborted while it waits; the next render may get a context
-TEST(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
+TEST_F(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
 {
     if ( !canRunTest() ) {
         return;
@@ -600,7 +606,7 @@ TEST(OpenGLRender, NeededWithoutContextIsNotAPersistentError)
 
 // The same with a CPU node downstream (TileFetcher, which fails when it can't fetch its input): its render fails too,
 // for this render only, without a persistent error either ("Unknown failure reason." was posted on it)
-TEST(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
+TEST_F(OpenGLRender, NeededWithoutContextFailsQuietlyDownstream)
 {
     if ( !canRunTest() ) {
         return;
@@ -672,7 +678,7 @@ private:
 // is destroyed with its node, on the main thread, before its main instance: the clone left in the deferred map, and
 // the clone that a frame render on that context then detached and posted for destruction on the main thread (the
 // detached map). Their destruction locked the pool's detach mutex again (a deadlock, or std::terminate).
-TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
+TEST_F(OpenGLRender, DeferredCloneDestroyedWithItsNode)
 {
     if ( !canRunTest() ) {
         return;
@@ -720,8 +726,8 @@ TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
             ASSERT_TRUE( setMode(gradient, 2) );
             EXPECT_EQ( 0, counter("GLDraw.detach") - detach );
             if (detachedByAFrame) {
-                // a frame render of a render thread takes the second context (the first is held), and detaches the
-                // clone there; its destruction is posted to the main thread, which processes no event before the
+                // a frame render of a render thread takes the second context in an OpenGL action (the first is held),
+                // and detaches the clone when it ends; its destruction is posted to the main thread, which processes no event before the
                 // node is destroyed
                 std::future<bool> f = std::async(std::launch::async, [gradient, secondContext]() {
                     AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
@@ -730,7 +736,13 @@ TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
                                                         RenderStatsPtr(), FrameOrderRenderPtr(), true /*isFrameRender*/ );
                     ParallelRenderArgsPtr args = gradient->getEffectInstance()->getParallelRenderArgsTLS();
 
-                    return args && (args->openGLLease->context() == secondContext);
+                    if (!args || !args->openGLLease) {
+                        return false;
+                    }
+                    // its OpenGL action takes the context; the frame detaches the clone when it ends
+                    OpenGLActionContext action(*args->openGLLease);
+
+                    return action.context() == secondContext;
                 });
                 if ( f.wait_for( std::chrono::seconds(30) ) != std::future_status::ready ) {
                     ADD_FAILURE() << "the frame render waits for the free context";
@@ -755,7 +767,7 @@ TEST(OpenGLRender, DeferredCloneDestroyedWithItsNode)
 // frame's thread (#1927): one thread function then, told that one thread was launched, and multiThreadNumCPUs() gives
 // 1 (#2131: thread functions that wait for each other would never return if they ran one after the other). With an
 // upstream plug-in that can use OpenGL (but doesn't need it), the 2 thread functions asked for.
-TEST(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
+TEST_F(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
 {
     if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kThreadFetcher }) ) {
         return;
@@ -794,7 +806,7 @@ TEST(OpenGLRender, ThreadFunctionsWithNeededUpstreamRunOnOneThread)
 // RotoPaint node's input), which are not in the frame's tree: with a plug-in that needs OpenGL on the RotoPaint node's
 // input, the Merge, whose input it is, renders its tiles and thread functions on the frame's thread as the nodes of the
 // tree do (#2130)
-TEST(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
+TEST_F(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
 {
     if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_MERGE, PLUGINID_OFX_ROTO, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
         return;
@@ -824,11 +836,11 @@ TEST(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
                                             rotoPaint->getApp()->getTimeLine().get(), NodePtr(), false, false, RenderStatsPtr() );
         ParallelRenderArgsPtr args = rotoPaint->getEffectInstance()->getParallelRenderArgsTLS();
         ASSERT_TRUE(args && args->openGLLease);
-        ASSERT_TRUE( args->openGLLease->context() ) << "the frame got no OpenGL context";
-        EXPECT_TRUE(args->upstreamNeedsOpenGL);
+        ASSERT_TRUE( args->openGLLease->wanted() ) << "the frame can't render with OpenGL";
+        EXPECT_TRUE(args->upstreamNeedsGPU);
         ParallelRenderArgsPtr mergeArgs = merge->getEffectInstance()->getParallelRenderArgsTLS();
         ASSERT_TRUE(mergeArgs);
-        EXPECT_TRUE(mergeArgs->upstreamNeedsOpenGL) << "the internal Merge ignores the plug-in that needs OpenGL upstream";
+        EXPECT_TRUE(mergeArgs->upstreamNeedsGPU) << "the internal Merge ignores the plug-in that needs OpenGL upstream";
     }
     // the RotoPaint node renders, its input with OpenGL
     const int glRenders = counter("GLDrawNeeded.glRenders");
@@ -841,7 +853,7 @@ TEST(OpenGLRender, RotoPaintInternalNodesWithNeededUpstream)
 // The children of a multi-instance node (the tracks of a tracker of a Natron 1 project, TrackerPM instances) read the
 // inputs of their parent: with a plug-in that needs OpenGL there, they render their tiles and thread functions on the
 // frame's thread too (#2130)
-TEST(OpenGLRender, MultiInstanceChildrenWithNeededUpstream)
+TEST_F(OpenGLRender, MultiInstanceChildrenWithNeededUpstream)
 {
     if ( !canRunTest() || !NatronTest::requirePlugins({ PLUGINID_OFX_TRACKERPM }, "openfx-misc") ) {
         return;
@@ -879,11 +891,11 @@ TEST(OpenGLRender, MultiInstanceChildrenWithNeededUpstream)
                                         app->getTimeLine().get(), NodePtr(), true /*isAnalysis*/, false, RenderStatsPtr() );
     ParallelRenderArgsPtr args = tracker->getEffectInstance()->getParallelRenderArgsTLS();
     ASSERT_TRUE(args && args->openGLLease);
-    ASSERT_TRUE( args->openGLLease->context() ) << "the frame got no OpenGL context";
-    EXPECT_TRUE(args->upstreamNeedsOpenGL);
+    ASSERT_TRUE( args->openGLLease->wanted() ) << "the frame can't render with OpenGL";
+    EXPECT_TRUE(args->upstreamNeedsGPU);
     ParallelRenderArgsPtr childFrameArgs = child->getEffectInstance()->getParallelRenderArgsTLS();
     ASSERT_TRUE(childFrameArgs);
-    EXPECT_TRUE(childFrameArgs->upstreamNeedsOpenGL) << "the child ignores the plug-in that needs OpenGL upstream";
+    EXPECT_TRUE(childFrameArgs->upstreamNeedsGPU) << "the child ignores the plug-in that needs OpenGL upstream";
 }
 
 namespace {
@@ -980,7 +992,7 @@ runWithWatchdog(F f,
 // its render clones, after its node was deleted. A thread that holds a context waits for no other one, so the clone
 // could not be detached there (and its OpenGL resources leaked until quit): the effect is destroyed later, on the
 // main thread, which detaches the clone (#2133). The calls queued to it before are dropped, as its destructor does.
-TEST(OpenGLRender, LastReferenceDroppedOnAnotherContextsThread)
+TEST_F(OpenGLRender, LastReferenceDroppedOnAnotherContextsThread)
 {
     if ( !canRunTest() ) {
         return;
@@ -1054,7 +1066,7 @@ destroyDetachedAgainAndDropTheMainInstance()
 // kOfxActionDestroyInstance opens a dialog, the event loop may run destroyDetached() again, and the user may delete
 // the node: its main instance waited for its clone, which this very thread destroys (a deadlock), or was destroyed
 // before it, though they share its parameters (#1801). It is kept until its clones are destroyed (#2133).
-TEST(OpenGLRender, NestedDestroyKeepsTheMainInstance)
+TEST_F(OpenGLRender, NestedDestroyKeepsTheMainInstance)
 {
     if ( !canRunTest() ) {
         return;
@@ -1079,12 +1091,14 @@ TEST(OpenGLRender, NestedDestroyKeepsTheMainInstance)
         gNestedMainWeak = gNestedMain;
         gradient->destroyNode(true, false);
         gradient.reset();
-        // a frame render takes the second context and detaches the clone, for destroyDetached()
+        // a frame render takes the second context in its OpenGL action, and detaches the clone when it ends, for
+        // destroyDetached()
         second.give();
         runOnAnotherThread([]() {
             AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(true, 0);
             OpenGLFrameLease lease(true, true /*isFrameRender*/, abortInfo);
-            EXPECT_NE( nullptr, lease.context() );
+            OpenGLActionContext action(lease);
+            EXPECT_NE( nullptr, action.context() );
         }, "the frame render");
         EXPECT_EQ( 2, counter("GLDraw.detach") - detach ) << "the frame render did not detach the clone";
         first.give();
