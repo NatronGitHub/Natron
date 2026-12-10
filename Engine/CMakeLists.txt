@@ -101,6 +101,11 @@ target_link_libraries(NatronEngine
         ${CMAKE_DL_LIBS}
 )
 
+if(APPLE)
+    # Engine/GPURenderMetal.h (openfx::HostSupportMetal, macOS only)
+    target_link_libraries(NatronEngine PUBLIC HostSupportMetal)
+    target_compile_definitions(NatronEngine PUBLIC NATRON_HAVE_METAL)
+endif()
 if(WIN32)
     #System library is required on windows to map network share names from drive letters
     target_link_libraries(NatronEngine PRIVATE mpr)

@@ -108,7 +108,11 @@ TEST(OfxHostProperties, NotYetSupported15Features)
     OFX::Host::Property::Set& props = hostProps();
     EXPECT_EQ( std::string("true"), props.getStringProperty(kOfxImageEffectPropCPURenderSupported) );
     EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropMetalRenderSupported) );
+    // Metal (macOS): both ways of passing images when a Metal device can render, whatever the Preferences
+    const GPUApiBackend* metal = appPTR->getGPUBackend(GPUApi::Metal);
+    const std::string metalSupported = ( metal && metal->hasUsableDevice() ) ? "true" : "false";
+    EXPECT_EQ( metalSupported, props.getStringProperty(kOfxImageEffectPropMetalRenderSupported) );
+    EXPECT_EQ( metalSupported, props.getStringProperty(kOfxImageEffectPropMetalTextureSupported) );
     // OpenCL (GPURenderOpenCL.cpp): "true" when an OpenCL device can render (not a CPU device, unless
     // NATRON_OPENCL_ALLOW_CPU_DEVICE=1); OpenCL Images only if OpenCL renders
     {

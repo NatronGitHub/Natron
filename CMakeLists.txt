@@ -506,6 +506,12 @@ set(OFX_HOSTSUPPORT_OPENGL ON)
 # openfx::HostSupportOpenCL (target OfxHostOpenCL): OpenCL devices, queues and renders. The OpenCL ICD loader (the
 # OpenCL framework on macOS) is loaded at run time: no build dependency.
 set(OFX_HOSTSUPPORT_OPENCL ON)
+# openfx::HostSupportMetal (target OfxHostMetal): Metal devices, command queues and renders (Metal buffers and
+# textures), macOS only. Objective-C++ with ARC inside the library; its headers are plain C++, so Natron's own sources
+# stay C++. The Metal and Foundation frameworks are in every macOS SDK.
+if(APPLE)
+    set(OFX_HOSTSUPPORT_METAL ON)
+endif()
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
 add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)
@@ -514,6 +520,9 @@ target_include_directories(OfxHost PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOUR
 add_library(HostSupport ALIAS OfxHost)
 add_library(HostSupportOpenGL ALIAS OfxHostOpenGL)
 add_library(HostSupportOpenCL ALIAS OfxHostOpenCL)
+if(APPLE)
+    add_library(HostSupportMetal ALIAS OfxHostMetal)
+endif()
 
 # Release flavour, read by Global/Macros.h. Set after the bundled libs and
 # HostSupport so that changing the build number does not rebuild them.

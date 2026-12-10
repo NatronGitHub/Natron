@@ -424,6 +424,9 @@ public:
 
     bool isOpenGLRenderingEnabled() const;
 
+    /// preferMetalTextures: a plug-in that has both Metal buffers and Metal textures gets textures (default: buffers)
+    bool isMetalTexturesPreferred() const;
+
     int getMaxOpenGLContexts() const;
 
     bool isDriveLetterToUNCPathConversionEnabled() const;
@@ -500,6 +503,8 @@ private:
     // OpenGL's own: Natron 2.5's choice of renderer (read once), and the number of contexts per device
     KnobChoicePtr _availableOpenGLRenderers;
     KnobIntPtr _nOpenGLContexts;
+    // Metal's own: textures rather than buffers for the plug-ins that have both
+    KnobBoolPtr _preferMetalTextures;
 
     /// The Preferences of a GPU API (GPURender.h), the same for each one
     struct GPUApiKnobs

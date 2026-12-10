@@ -123,6 +123,7 @@ set(Tests_SOURCES
     OfxTestPlugin_Test.cpp
     OfxTransformEdges_Test.cpp
     OfxViewParams_Test.cpp
+    MetalRender_Test.cpp
     OpenCLRender_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
@@ -380,7 +381,15 @@ else()
 endif()
 # every source file of OfxTestPlugin/ is part of the bundle (see OfxTestPlugin/NatronTestPluginRegistry.h)
 file(GLOB NatronTestPlugin_SOURCES CONFIGURE_DEPENDS OfxTestPlugin/*.cpp OfxTestPlugin/*.h)
+if(APPLE)
+    # the Metal render of the GPU APIs plug-ins (Objective-C++ with ARC, compiled by the C++ compiler)
+    list(APPEND NatronTestPlugin_SOURCES OfxTestPlugin/NatronTestPluginGPUApisMetal.mm)
+    set_source_files_properties(OfxTestPlugin/NatronTestPluginGPUApisMetal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
 add_library(NatronTestPlugin MODULE ${NatronTestPlugin_SOURCES})
+if(APPLE)
+    target_link_libraries(NatronTestPlugin PRIVATE "-framework Metal" "-framework Foundation")
+endif()
 # openfx::Api: the OpenFX headers and the OFX_EXTENSIONS_*/OFX_SUPPORTS_* definitions that Natron is
 # built with (e.g. the reader and writer contexts of OfxTestPlugin/NatronTestPluginVersions.cpp, only
 # defined with OFX_EXTENSIONS_TUTTLE)
