@@ -43,8 +43,12 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/python3.pc" 
         chmod -v 755 "$SDK_HOME/lib/libpython${PY3_VERSION_SHORT}m.so"
         chmod -v 755 "$SDK_HOME/lib/libpython3.so"
     fi
-    # fixed versions (not the latest): pip, setuptools, wheel and packaging as in the bundles (common.sh)
-    ${SDK_HOME}/bin/pip${PY3_VERSION_SHORT} install --upgrade "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}"
+    # fixed versions (not the latest), with their sha256: pip, setuptools, wheel and packaging, as
+    # in the bundles (sdk-common.sh)
+    printf '%s\n' "pip==${PYTHON_PIP_VERSION} --hash=sha256:${PYTHON_PIP_WHEEL_SHA256}" "${PYTHON_SETUPTOOLS_REQUIREMENTS[@]}" \
+        "$PYTHON_PACKAGING_REQUIREMENT" > python3-requirements.txt
+    ${SDK_HOME}/bin/pip${PY3_VERSION_SHORT} install --require-hashes --only-binary :all: -r python3-requirements.txt
+    rm python3-requirements.txt
     popd
     rm -rf "Python-${PY3_VERSION}"
     end_build

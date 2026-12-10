@@ -143,12 +143,20 @@ fi
 THIRD_PARTY_SRC_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
 THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
 
-# pip, and the setuptools and wheel (which needs packaging) of the SDK's Python (pkg/python3.sh)
-# and of the Python bundled with Natron on Linux and macOS (build-{Linux,OSX}-installer.sh, Python
-# 3.11), at fixed versions, so that a build doesn't depend on the day it was made. Windows (Python
-# 3.12 or later) only gets pip. Update them to versions that support Python 3.11 to 3.14.
-GET_PIP_PIP=pip==26.3
-GET_PIP_SETUPTOOLS=(setuptools==84.2.1 wheel==0.48.0 packaging==26.4)
+# pip, and the setuptools, wheel and packaging (which wheel needs) of the SDK's Python
+# (pkg/python3.sh) and of the Python bundled with Natron (build-{Linux,OSX,Windows}-installer.sh,
+# bundle_python_packages in common.sh; Windows, with Python 3.12 or later, gets no setuptools and
+# wheel), at fixed versions, so that a build doesn't depend on the day it was made, and checked
+# against the sha256 of their PyPI wheels (pip --require-hashes: the requirement lines below). To
+# update: versions that support Python 3.11 to 3.14, and the sha256 of their wheels on PyPI
+# (https://pypi.org/pypi/<name>/<version>/json, "digests").
+PYTHON_PIP_VERSION=26.3
+PYTHON_PIP_WHEEL_SHA256=f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+PYTHON_SETUPTOOLS_REQUIREMENTS=(
+    "setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+    "wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab"
+)
+PYTHON_PACKAGING_REQUIREMENT="packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
 
 # Threads
 #

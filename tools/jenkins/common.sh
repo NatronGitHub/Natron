@@ -278,32 +278,50 @@ if [ -z "${CURRENT_DATE:-}" ]; then
     CURRENT_DATE=$(date -u "+%Y%m%d%H%M")
 fi
 
-# get-pip.py and the Python packages that the installers (build-{Linux,OSX,Windows}-installer.sh)
-# put into the bundled Python, at fixed versions (with GET_PIP_PIP and GET_PIP_SETUPTOOLS, see
-# sdk-common.sh), so that a release doesn't depend on the day it was built. get-pip.py comes from
-# a fixed pypa/get-pip commit (Python 3.10 or later) and is checked against its sha256 before it
-# runs. To update: take the commit of a newer pypa/get-pip tag and its sha256.
-GET_PIP_COMMIT=8c427468071b5d15717839ffd76c53a96df8b703
-GET_PIP_SHA256=356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98
-# pure Python (packaging: needed by qtpy, and pinned as in GET_PIP_SETUPTOOLS)
-BUNDLED_PYTHON_PACKAGES=(qtpy==2.4.3 packaging==26.4 six==1.17.0)
-# compiled (abi3 wheels for Linux and macOS, x86_64 and arm64; not installed on Windows)
-BUNDLED_PYTHON_PSUTIL=psutil==7.2.2
+# The Python packages that the installers (build-{Linux,OSX,Windows}-installer.sh) put into the
+# bundled Python, besides pip, setuptools, wheel and packaging (sdk-common.sh), at fixed versions
+# and checked against the sha256 of their PyPI wheels (pip --require-hashes), as there. Pure Python:
+BUNDLED_PYTHON_REQUIREMENTS=(
+    "qtpy==2.4.3 --hash=sha256:72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1"
+    "six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+)
+# compiled: the abi3 wheels for Linux (x86_64, aarch64) and macOS (x86_64, arm64); not installed on
+# Windows
+BUNDLED_PYTHON_PSUTIL="psutil==7.2.2 \
+--hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9 \
+--hash=sha256:b0726cecd84f9474419d67252add4ac0cd9811b04d61123054b9fb6f57df6e9e \
+--hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
+--hash=sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979"
 
-# Downloads get-pip.py (see GET_PIP_COMMIT) into the current directory and checks its sha256.
-fetch_get_pip() {
-    local sum
-    rm -f get-pip.py
-    $CURL --fail --output get-pip.py "https://raw.githubusercontent.com/pypa/get-pip/${GET_PIP_COMMIT}/public/get-pip.py"
+# bundle_python_packages PYTHON [OPTION...] -- REQUIREMENT...: installs pip (PYTHON_PIP_VERSION)
+# with PYTHON, from its PyPI wheel, checked against PYTHON_PIP_WHEEL_SHA256 (the wheel runs
+# itself: python pip.whl/pip install pip.whl), then the REQUIREMENTs (pip requirement lines with
+# their sha256, e.g. BUNDLED_PYTHON_REQUIREMENTS) with pip --require-hashes, from wheels only.
+# Each OPTION is passed to both pip install commands (e.g. --upgrade --target DIR).
+bundle_python_packages() {
+    local python="$1" pip_opts=() d whl sum
+    shift
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+        pip_opts+=("$1")
+        shift
+    done
+    [ $# -eq 0 ] || shift
+    d=$(mktemp -d "${TMPDIR:-/tmp}/bundle-python.XXXXXX")
+    whl="$d/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
+    $CURL --fail --output "$whl" "https://files.pythonhosted.org/packages/py3/p/pip/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
     if command -v sha256sum >/dev/null 2>&1; then
-        sum=$(sha256sum get-pip.py | cut -d' ' -f1)
+        sum=$(sha256sum "$whl" | cut -d' ' -f1)
     else
-        sum=$(shasum -a 256 get-pip.py | cut -d' ' -f1)
+        sum=$(shasum -a 256 "$whl" | cut -d' ' -f1)
     fi
-    if [ "$sum" != "$GET_PIP_SHA256" ]; then
-        (>&2 echo "Error: get-pip.py has sha256 $sum, expected $GET_PIP_SHA256")
+    if [ "$sum" != "$PYTHON_PIP_WHEEL_SHA256" ]; then
+        (>&2 echo "Error: $whl has sha256 $sum, expected $PYTHON_PIP_WHEEL_SHA256")
         exit 1
     fi
+    "$python" "$whl/pip" install --no-index --no-deps ${pip_opts[@]+"${pip_opts[@]}"} "$whl"
+    printf '%s\n' "$@" > "$d/requirements.txt"
+    "$python" -m pip install --require-hashes --only-binary :all: ${pip_opts[@]+"${pip_opts[@]}"} -r "$d/requirements.txt"
+    rm -rf "$d"
 }
 
 
