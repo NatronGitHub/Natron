@@ -13,7 +13,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/bin/perl" ]; }; }; then
     start_build
     untar "$SRC_PATH/$PERL_TAR"
     pushd "perl-${PERL_VERSION}"
-    env CFLAGS="$BF" CXXFLAGS="$BF" ./Configure -des -Dprefix="$SDK_HOME" -Dusethreads -Duseshrplib -Dcc="$CC"
+    env CFLAGS="$BF" CXXFLAGS="$BF" ./Configure -des -Dprefix="$SDK_HOME" -Dusethreads -Duseshrplib -Dcc=gcc
     make -j${MKJOBS}
     make install
     PERL_MM_USE_DEFAULT=1 ${SDK_HOME}/bin/cpan -Ti XML::Parser

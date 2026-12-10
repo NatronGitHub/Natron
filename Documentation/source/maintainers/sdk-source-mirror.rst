@@ -18,7 +18,7 @@ version bump.
 How the SDK uses the mirror
 ---------------------------
 
-``THIRD_PARTY_SRC_URL`` in ``tools/jenkins/common.sh`` points to the mirror:
+``THIRD_PARTY_SRC_URL`` in ``tools/jenkins/sdk-common.sh`` points to the mirror:
 https://sourceforge.net/projects/natron/files/Third_Party/Sources.
 
 Each package script calls ``download`` (with the project's own download URL,
@@ -96,7 +96,7 @@ change the mirror.
 
 #. **Download the sources.** On Linux, with ``wget`` and ``sha256sum``
    installed, from ``tools/jenkins`` in a Natron checkout (the script sources
-   ``common.sh`` from the current directory and reads ``pkg/`` next to
+   ``sdk-common.sh`` from the current directory and reads ``pkg/`` next to
    itself)::
 
       mkdir -p /tmp/sdk-src/src

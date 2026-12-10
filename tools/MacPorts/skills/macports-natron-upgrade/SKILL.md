@@ -55,7 +55,7 @@ MacPorts never downgrades: if a pinned port was installed in a newer version, `s
 
 ## Compiler pin (clang)
 
-Natron's release builds use Apple clang with MacPorts' `libomp` (`tools/jenkins/compiler-common.sh`, #1134); for the qmake and Makefile fallbacks (or `NATRON_MACOS_CLANG=macports`) it auto-selects a MacPorts `clang-mp-*`. The right version depends on the macOS version — **verify, don't assume older notes**:
+Natron's release builds use Apple clang with MacPorts' `libomp` (`tools/jenkins/compiler-common.sh`, #1134); when Apple clang can't build the C++ standard with `libomp` (or with `NATRON_MACOS_CLANG=macports`) it auto-selects a MacPorts `clang-mp-*`. The right version depends on the macOS version — **verify, don't assume older notes**:
 
 - **Legacy:** older macOS pinned `clang_version=16` (`11` on 10.6) for two reasons — clang-17/18 once mis-linked `-fopenmp` against `@rpath/libc++.1.dylib`, and clang-19+ emits `__kmpc_dispatch_deinit`, which was absent from the then-pinned libomp 11.1.0.
 - **Current (macOS 26 / Darwin 25 — verified):** both reasons are resolved. `clang++-mp-17 -stdlib=libc++ -fopenmp` links against `/usr/lib/libc++.1.dylib` correctly (no `@rpath`), and libomp is no longer pinned (upstream libomp has `__kmpc_dispatch_deinit`). `compiler-common.sh` therefore picks the **newest installed** `clang-mp-*` capped at the MacPorts default for the OS (≤22 on Darwin ≥25, ≤18 on Darwin 24, ≤17 otherwise, so macOS 10.15 behaves as before); clang-16 need not be forced.

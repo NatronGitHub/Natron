@@ -2,7 +2,7 @@ name: Linux packages
 
 # Linux portable archives, x86_64 and aarch64 (#1498, #1654, #1655):
 # 1. the Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux), only when its definition
-#    changed (the hash of the files below) or on demand ("rebuild_sdk"), built in stages
+#    changed (the hash of the files that build it, linux_sdk_hash.sh) or on demand ("rebuild_sdk"), built in stages
 #    (linux_sdk_stage.yml) and pushed to ghcr.io/<owner>/natron-sdk-rockylinux9 as :<hash> and,
 #    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch); on
 #    RB-2.6, its SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
@@ -90,12 +90,8 @@ jobs:
         EVENT: ${{ github.event_name }}
         NATRON_TESTS_REF: ${{ inputs.natron_tests_ref || 'master' }}
       run: |
-        # the SDK definition: the files that the SDK build uses (the package job runs the
-        # tools/jenkins scripts of its own checkout, not the copies in the image)
-        sdk_hash=$(git ls-tree -r HEAD -- tools/jenkins/include/scripts/build-Linux-sdk.sh \
-            tools/jenkins/include/scripts/pkg tools/jenkins/include/patches \
-            tools/jenkins/common.sh tools/jenkins/compiler-common.sh tools/docker/natron-sdk-rockylinux |
-            sha256sum | cut -c1-16)
+        # the SDK definition: the files that the SDK build uses (linux_sdk_hash.sh)
+        sdk_hash=$(.github/workflows/linux_sdk_hash.sh)
         tool=.github/workflows/sdk_release.sh
         mkdir -p build-key
         # the inputs (natron_key_inputs.sh), then the key

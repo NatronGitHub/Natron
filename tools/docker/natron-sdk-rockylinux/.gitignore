@@ -7,6 +7,7 @@ build-natron.sh
 build-plugins.sh
 checkout-repository.sh
 common.sh
+sdk-common.sh
 compiler-common.sh
 createBuildOptionsFile.sh
 ensure-ssh-identity.sh
