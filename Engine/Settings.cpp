@@ -609,7 +609,7 @@ Settings::restoreGPUDevices(GPUApi api)
     for (const std::string& m : missing) {
         const QString message = tr("The %1 device \"%2\" chosen in the Preferences is not available: rendering on the default device.")
                                 .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( m.c_str() ) );
-        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), message );
+        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
         std::cerr << message.toStdString() << std::endl;
     }
     applyGPUDevices(api, enabled);

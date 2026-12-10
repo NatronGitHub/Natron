@@ -1310,9 +1310,10 @@ void
 GuiApplicationManager::showErrorLog()
 {
     if ( isDialogsDisabled() ) {
-        // --no-dialogs: print the log to stderr instead of showing the log window
+        // --no-dialogs: print the log to stderr instead of showing the log window, each entry once (not the ones
+        // printed already, e.g. by a previous call or by the code that wrote them)
         std::list<LogEntry> log;
-        getErrorLog_mt_safe(&log);
+        takeUnprintedErrorLog_mt_safe(&log);
         for (std::list<LogEntry>::const_iterator it = log.begin(); it != log.end(); ++it) {
             Dialogs::printDismissedDialog( tr("Error log").toStdString(),
                                            ( it->context + QString::fromUtf8(": ") + it->message ).toStdString() );
