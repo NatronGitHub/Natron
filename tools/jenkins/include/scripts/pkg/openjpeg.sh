@@ -19,8 +19,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libopenjp2.p
     mkdir build
     pushd build
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE"
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     # ffmpeg < 3.4 looks for openjpeg 2.1
     #if [ ! -e "${SDK_HOME}/include/openjpeg-2.1" ]; then
     #    ln -sfv openjpeg-2.3 "${SDK_HOME}/include/openjpeg-2.1"

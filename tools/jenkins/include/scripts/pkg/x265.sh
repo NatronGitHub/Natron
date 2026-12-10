@@ -44,7 +44,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/x265.pc" ] |
               -DEXPORT_C_API='FALSE' \
               -DENABLE_CLI='FALSE' \
               -DENABLE_SHARED='FALSE'
-        make -j${MKJOBS}
+        cmake --build . -j"${MKJOBS}"
         popd
         
         pushd build-10
@@ -54,7 +54,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/x265.pc" ] |
               -DEXPORT_C_API='FALSE' \
               -DENABLE_CLI='FALSE' \
               -DENABLE_SHARED='FALSE'
-        make -j${MKJOBS}
+        cmake --build . -j"${MKJOBS}"
         popd
         
         pushd build-8
@@ -70,7 +70,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/x265.pc" ] |
               -DEXTRA_LINK_FLAGS='-L.' \
               -DLINKED_10BIT='TRUE' \
               -DLINKED_12BIT='TRUE'
-        make -j${MKJOBS}
+        cmake --build . -j"${MKJOBS}"
         # rename the 8bit library, then combine all three into libx265.a
         mv libx265.a libx265_main.a
         # On Linux, we use GNU ar to combine the static libraries together
@@ -90,11 +90,11 @@ EOF
         cmake ../source \
               -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" \
               -DENABLE_SHARED='TRUE'
-        make -j${MKJOBS}
+        cmake --build . -j"${MKJOBS}"
         popd
     fi
     pushd build-8
-    make install
+    cmake --install .
     popd
     mkdir -p "$SDK_HOME/share/natron-sdk"
     echo "$X265_SDK_VERSION" > "$SDK_HOME/share/natron-sdk/x265.version"

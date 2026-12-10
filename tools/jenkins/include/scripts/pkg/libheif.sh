@@ -20,8 +20,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libheif.pc" 
      -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DWITH_GDK_PIXBUF=OFF -DWITH_EXAMPLES=OFF -DBUILD_SHARED_LIBS=on \
      -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF -DENABLE_PLUGIN_LOADING=OFF -DWITH_FUZZERS=OFF
     #env CFLAGS="$BF" CXXFLAGS="$BF" ./configure --prefix="$SDK_HOME" --disable-static --enable-shared
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     rm -rf "libheif-${LIBHEIF_VERSION}"

@@ -687,6 +687,11 @@ checkpoint
 build readline
 build libffi
 build curl
+build ninja # (with the system python3; for the CMake builds below, and meson)
+# The CMake builds use Ninja: the pkg scripts build and install with "cmake --build" and
+# "cmake --install", which work with any generator (cmake.sh's bootstrap and osmesa-install's LLVM
+# build choose Unix Makefiles themselves).
+export CMAKE_GENERATOR=Ninja
 build libarchive # (for cmake)
 #build libuv # (for cmake but we use the one bundled with cmake)
 build cmake
@@ -705,7 +710,6 @@ build python3
 
 checkpoint
 
-build ninja # (requires python3, required for building glib > 2.59.0)
 build meson # (requires python3, required for building glib > 2.59.0)
 
 checkpoint
