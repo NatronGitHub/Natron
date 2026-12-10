@@ -139,6 +139,23 @@ Code (plug-ins)
   constants: they aren't standard C++, and MSVC needs ``_USE_MATH_DEFINES``
   for them.
 
+.. _maint-reference-host-parity:
+
+Reference host: its features, not its bugs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Where a plug-in matches a reference-host node, it reproduces its features,
+never its bugs.
+
+- **No option or code path that reproduces a defect** of the reference host.
+- **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
+  variables or split statements to stop fused multiply-adds, no float-only
+  arithmetic to land on the reference's ties.
+- **Production builds keep all their optimizations, but never**
+  ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
+- **Reference-host parity tests allow for rounding:** they compare with a
+  tolerance for rounding differences, never pixel for pixel.
+
 OpenFX specification and ABI
 ----------------------------
 
@@ -1141,3 +1158,6 @@ and the rule each one replaced, so that the rules themselves need no dates:
        of openfx-misc, openfx-io and openfx-arena is regenerated after each
        release. openfx-gmic's plug-in version is G'MIC's major.minor, with
        no baseline.
+       The plug-ins reproduce the reference host's features, never its bugs:
+       no bit-exact parity code, no ``-ffast-math``, parity tests with
+       tolerances.
