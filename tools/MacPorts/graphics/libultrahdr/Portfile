@@ -1,0 +1,46 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+
+PortSystem          1.0
+PortGroup           cmake 1.1
+PortGroup           github 1.0
+
+# Natron overlay-only port (MacPorts has no libultrahdr): Ultra HDR JPEG support for OpenImageIO.
+# The same version as MSYS2's mingw-w64-libultrahdr and Natron's Linux SDK.
+github.setup        google libultrahdr 1.5.1 v
+github.tarball_from archive
+revision            0
+
+categories          graphics
+license             MIT Apache-2
+maintainers         nomaintainer
+description         Ultra HDR image format library
+long_description    libultrahdr encodes and decodes Ultra HDR images: JPEG files with a gain map \
+                    that lets HDR displays show the HDR rendition while other viewers show the SDR one.
+
+checksums           rmd160  9a84161a0b11aed7bb7f944a649d28c174db1144 \
+                    sha256  54d3f36c1d2b56ef9b8e63fd3f5fcac56c2c4540f8a56e0cc952f5010d790191 \
+                    size    1483236
+
+depends_lib-append  path:lib/libjpeg.dylib:libjpeg-turbo
+
+compiler.cxx_standard 2017
+
+# use the installed libjpeg instead of cloning libjpeg-turbo; no OpenGL ES (no EGL on macOS);
+# no sample app (ultrahdr_app); no tests, benchmarks or fuzzers (they clone googletest and google benchmark)
+configure.args-append \
+                    -DUHDR_BUILD_DEPS=OFF \
+                    -DUHDR_ENABLE_GLES=OFF \
+                    -DUHDR_BUILD_EXAMPLES=OFF \
+                    -DUHDR_BUILD_TESTS=OFF \
+                    -DUHDR_BUILD_BENCHMARK=OFF \
+                    -DUHDR_BUILD_FUZZERS=OFF \
+                    -DUHDR_BUILD_JAVA=OFF \
+                    -DUHDR_ENABLE_WERROR=OFF
+
+post-destroot {
+    # the static library is only a by-product of the shared build
+    delete ${destroot}${prefix}/lib/libuhdr.a
+    set docdir ${prefix}/share/doc/${name}
+    xinstall -d ${destroot}${docdir}
+    xinstall -m 0644 -W ${worksrcpath} LICENSE LICENSE-APACHE LICENSE-MIT README.md ${destroot}${docdir}
+}
