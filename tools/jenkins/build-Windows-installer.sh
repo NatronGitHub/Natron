@@ -119,6 +119,9 @@ fi
 
 strip_binaries() { # strip_binaries <dir>...
     local dir
+    # no LGPL library linked statically (#2366): checked before stripping, while the binaries
+    # still have their symbol tables
+    "$CWD"/../license/check-static-lgpl.sh "$@"
     if [ "$COMPILE_TYPE" = "debug" ]; then
         return 0
     fi
@@ -281,6 +284,8 @@ find "${PYDIR}" -type f -name '*.pyo' -exec rm {} \;
     find . -type d -name __pycache__ -prune -exec rm -rf {} +
 )
 
+# (check-static-lgpl.sh: see strip_binaries)
+"$CWD"/../license/check-static-lgpl.sh "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"
 if [ "$COMPILE_TYPE" != "debug" ]; then
 for dir in "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"; do
     echo "*** stripping binaries in $dir"
@@ -369,6 +374,20 @@ echo "Done"
 
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
+# The corresponding source of the package (#2366): no LGPL library linked statically (each tree
+# was checked before stripping, in strip_binaries; this covers the files copied after), then
+# SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
+# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's
+# opengl32.dll, Mesa and LLVM from natron-windows-mesa.tar.xz, is under the MIT and Apache 2.0
+# licences: no source needed)
+"$CWD"/../license/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
+source_archive_git=()
+for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
+    if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
+done
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$CWD"/../license/source-archive.sh collect -p windows -a "$MSYSTEM_CARCH" -n "$TMP_PATH/Natron" \
+    -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
+    -x '^opengl32\.dll$' "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then

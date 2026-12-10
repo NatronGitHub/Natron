@@ -85,6 +85,21 @@ Rules
   released versions. Space on SourceForge is limited, so remove files that no
   maintained branch and no released tag uses, but only from a list that the
   maintainer has approved.
+- **Never delete a source before its binaries.** The source of a package
+  stays on the mirror as long as the package (or an SDK built from the same
+  sources) is distributed: no file that the manifest of a kept
+  ``Natron-<commit>`` folder lists may be on a deletion list (see "The
+  corresponding source of the packages" below).
+- **No GPL-2.0-only or LGPL-2.1-only library without its source next to the
+  binaries.** The source on SourceForge is enough because the packages are
+  conveyed under GPL-3.0 (see below). A library under GPL-2.0 only, or under
+  LGPL-2.1 only and not conveyed under the GPL, would need its source on the
+  server of the binaries (GitHub) instead: don't add one without it. The
+  LGPL-2.1-only libraries of the packages, mpg123 and Cairo, are conveyed
+  under GPL-3.0 (LGPL-2.1 section 3), as the rest of the package, and their
+  lines in ``tools/license/components/README.md`` say so: give a new one the
+  same line, with ``LICENSE-GPL-3.0.txt`` among its licence files in
+  ``tools/license/bundled-libraries.txt``.
 
 Updating the mirror after an SDK change
 ---------------------------------------
@@ -160,3 +175,147 @@ change the mirror.
    minutes to reach the SourceForge download mirrors, and a failed download
    also shows as ``BAD``: run the loop again a few minutes later before acting
    on a ``BAD`` file.
+
+The corresponding source of the packages
+----------------------------------------
+
+Natron's packages bundle code under the GNU GPL and LGPL, the MPL 2.0 and the
+CeCILL-C, whose licences require its source to be available to whoever gets
+the binaries: Natron and the plug-ins, x264, x265, Xvid, FFmpeg, LibRaw with
+its demosaic packs, Qt, PySide, Cairo, libheif, the GCC runtime on Windows,
+and the other libraries of ``tools/license/components/README.md``. The
+binaries are downloaded from GitHub; their source is on SourceForge, next to
+the SDK's tarballs, and every package has a ``SOURCES.txt`` that says where.
+
+GPL-3.0 section 6(d) allows that: the source may be on "a different server
+(operated by you or a third party) that supports equivalent copying
+facilities, provided you maintain clear directions next to the object code
+saying where to find the Corresponding Source". GPL-2.0 section 3 and
+LGPL-2.1 section 4 only count source offered "from the same place", but the
+packages are conveyed under GPL-3.0 (they include OpenSSL 3, so they already
+were: see ``tools/license/components/README.md``). Every GPL-2.0 component
+may be conveyed under GPL-3.0: it is "version 2 or later", "version 2 or 3"
+(poppler's code from Xpdf, Qt, PySide), or has another licence (Zstandard,
+D-Bus). So may LGPL-2.1 code, "or later" or not (LGPL-2.1 section 3): the
+option is taken by changing the notices of that copy to the GPL, which the
+lines of mpg123 and Cairo, the two LGPL-2.1-only libraries (Cairo is also
+under the MPL 1.1), do in ``tools/license/components/README.md``; LibRaw's
+LGPL-2.1 code is GPL-3.0 in the GPL builds already. The LGPL-3.0 libraries
+are conveyed under GPL-3.0 section 6 too. The rule above keeps it so.
+
+The LGPL libraries are shipped as shared libraries, so their source is
+all they need; ``tools/license/check-static-lgpl.sh`` fails a package build
+that has one linked statically (the installers run it on each tree before
+stripping it, while the binaries have their symbol tables).
+
+The directions next to the binaries: the ``SOURCES.txt`` of each package
+(inside it), and the notes of the releases that hold the packages. A new
+pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
+(``attach_to_prerelease.sh``); the notes of ``natron_testing`` and
+``natron-weekly`` point to the ``Natron-<commit>`` folders. When writing the
+notes of a stable release by hand, keep that line. The SDK archives and the
+Windows package repository zip don't have a ``SOURCES.txt`` next to them
+yet.
+
+Layout, under ``Third_Party/Sources``:
+
+- ``<file>``: the upstream tarballs of the Linux SDK (see above);
+- ``MacPorts/<port>/<file>``: the distfiles of the ports bundled on macOS
+  (a distfile that MacPorts replaced upstream under the same name, with new
+  checksums, goes to ``MacPorts/<port>/sha256-<sha256>/<file>``: the mirror
+  never replaces a file);
+- ``MSYS2/<file>``: the MSYS2 source packages of the packages bundled on
+  Windows (the GCC runtime included);
+- ``MSYS2-natron/<pkgbase>/<file>``: the upstream sources of Natron's own
+  MSYS2 packages (``tools/MINGW-packages``);
+- ``git/<name>-<commit>.tar.xz``: the sources that are git commits
+  (osmesa-install, aom, the plug-ins);
+- ``Natron-<commit>/``: one folder per Natron commit that has packages, with
+  ``Natron-<commit>-src.tar.xz`` (Natron with its submodules and build
+  scripts), and for each platform ``Natron-<commit>-sources-<platform>.tar.xz``
+  (the packages' ``SOURCES.txt``, the manifest of every source, and on macOS
+  the Portfile and ``files/`` of every bundled port, with the PortGroups they
+  use and the revision of their ports tree) and
+  ``SOURCES-MANIFEST-<platform>.txt``.
+
+``tools/license/source-archive.sh`` does the work, in three steps:
+
+#. **Every package build** (CI and local, weekly, release) runs ``collect``
+   (from ``build-*-installer.sh``): it writes the package's ``SOURCES.txt``
+   and its manifest, ``docs/sources/SOURCES-MANIFEST.txt`` (macOS:
+   ``Contents/Resources/sources``). macOS and Windows list the MacPorts ports
+   and MSYS2 packages that own the bundled binaries; a bundled library or
+   framework binary that nothing owns (outside the prefix, or under it
+   without an owner, such as a module installed with pip) is an ``unmapped``
+   line, which the next step refuses. Linux lists every source of the SDK,
+   but doesn't check where each bundled library comes from: a library bundled
+   from outside the SDK (a system package of the SDK image) is not detected.
+   Today those are all under permissive licences.
+#. **The maintainer stages and uploads the sources** after each weekly or
+   on-demand (``workflow_dispatch``) package run that publishes packages to
+   ``natron_testing`` and ``natron-weekly`` (every Sunday for the weekly
+   runs), and for a release before it is announced; after each SDK archive
+   is published too. These packages are published by CI as before, so their
+   source follows them by a few hours, on the same day. On the extracted
+   packages (their ``docs/sources``)::
+
+      tools/license/source-archive.sh stage -n <Natron clone> -o /tmp/src-stage \
+          -u <user> <dir of each package's sources>...
+
+   It reads the mirror's listing (read-only, ``rsync --list-only``), downloads
+   only what the mirror doesn't have, checks each sha256, makes the archives,
+   checks that every file is below SourceForge's 10 GB per-file limit (larger
+   files are not mirrored and can't be downloaded), and prints the two
+   ``rsync --ignore-existing`` commands that upload them. Run them, then the
+   ``check`` command it prints. Nothing is uploaded by CI: the account is the
+   maintainer's. Stage on the day: MacPorts and MSYS2 move on, and an MSYS2
+   source package that is gone from ``repo.msys2.org`` can't be staged any
+   more.
+
+   For an SDK archive, run ``collect -S`` first: the Linux SDK and the Windows
+   package repository zip can be collected on any machine, at the commit that
+   built them (``collect -S -p linux`` or ``-p windows``); the macOS SDK on the
+   machine that provisioned it (``collect -S -p macos``, every active port).
+   Keep the SDK manifests as long as their archives are published: step 3
+   needs their commits.
+#. **Clean-up.** A ``Natron-<commit>`` folder stays as long as any package
+   or SDK of that commit is published, on GitHub or on SourceForge: ``prune``
+   takes the published commits and prints the ``sftp`` commands that delete
+   the other folders. It never prints an upstream file: those are deleted
+   only from an approved list (see "Rules"), which keeps every file that a
+   kept manifest lists. These read-only commands list the published commits
+   (a 7-character prefix keeps every folder that it starts). They stop at the
+   first error (an expired ``gh`` token, a network failure) and at a source
+   that gives no commit, rather than give a short list to ``prune``::
+
+      rm -f /tmp/published.txt
+      (
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          # count FILE SOURCE: FILE has the commits of SOURCE; none is an error
+          count() { n=$(wc -l < "$1" | tr -d ' '); echo "$2: $n lines" >&2; [ "$n" -gt 0 ] || { echo "Error: no commit from $2" >&2; exit 1; }; }
+          # natron-weekly: the commit in the name of each dated package
+          gh release view natron-weekly -R NatronGitHub/Natron --json assets --jq '.assets[].name' > "$d/assets"
+          sed -E -n 's/.*-[0-9]{8}-([0-9a-f]{7})([.-].*)?$/\1/p' "$d/assets" > "$d/weekly"
+          count "$d/weekly" natron-weekly
+          # natron_testing: the first line of each -commit.txt and -commits.txt
+          gh release download natron_testing -R NatronGitHub/Natron -p '*-commit.txt' -p '*-commits.txt' -D "$d/testing"
+          awk 'FNR == 1 { print $NF }' "$d"/testing/* > "$d/testing.txt"
+          count "$d/testing.txt" natron_testing
+          # every tag: the releases, on GitHub and on SourceForge, are kept
+          git -C <Natron clone> tag -l 'v*' > "$d/tag-names"
+          while read -r t; do git -C <Natron clone> rev-parse "$t^{commit}"; done < "$d/tag-names" > "$d/tags"
+          count "$d/tags" "the tags"
+          # the SDK archives still published: the commit of their manifests
+          awk -F'\t' '$1 == "commit" { print $2 }' <SDK sources>/*/SOURCES-MANIFEST.txt > "$d/sdk"
+          count "$d/sdk" "the SDK manifests"
+          sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" > "$d/published.txt"
+          mv "$d/published.txt" /tmp/published.txt
+      )
+      tools/license/source-archive.sh prune -u <user> $(cat /tmp/published.txt)
+
+   On an error, ``/tmp/published.txt`` is not written, and ``prune`` without
+   a commit refuses to run. The SDK archives published so far have no
+   manifest yet: run ``collect -S`` at the commit of each one first (step 2),
+   or the block stops with an error about the SDK manifests.

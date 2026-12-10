@@ -10,20 +10,30 @@ mkdir -p "$tmp/bin"
 # gh release view TAG [--json assets ...]: the assets in $tmp/assets-TAG ("<date> <name>" lines;
 # none if missing), its isPrerelease in $tmp/prerelease-TAG (true if missing); gh release upload/delete-asset/edit:
 # logged as "TAG upload|delete NAME", "TAG edit ARGS" (an uploaded LATEST_WEEKLY-*.txt is kept in $tmp; the upload
-# of a file named GH_FAKE_FAIL fails)
+# of a file named GH_FAKE_FAIL fails); a release with a $tmp/missing-TAG file doesn't exist (view fails) until
+# "gh release create TAG", logged as "TAG create ARGS"; gh api repos/{owner}/{repo}/commits/TAG: the
+# commit in $tmp/commit-TAG (fails if missing)
 cat > "$tmp/bin/gh" << 'EOF'
 #!/bin/bash
+if [ "$1" = api ]; then
+    case $2 in
+    "repos/{owner}/{repo}/commits/"*) cat "$GH_FAKE/commit-${2##*/}" 2> /dev/null || exit 1 ;;
+    *) exit 1 ;;
+    esac
+    exit 0
+fi
 [ "$1" = release ] || exit 1
 cmd=$2 tag=$3
 shift 3
 case $cmd in
 view)
+    [ ! -e "$GH_FAKE/missing-$tag" ] || exit 1
     case "$*" in
     *createdAt*) cat "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     *isPrerelease*) cat "$GH_FAKE/prerelease-$tag" 2> /dev/null || echo true ;;
     *--json*) awk '{print $2}' "$GH_FAKE/assets-$tag" 2> /dev/null || true ;;
     esac ;;
-create) ;;
+create) rm -f "$GH_FAKE/missing-$tag"; echo "$tag create $*" >> "$GH_FAKE/log" ;;
 upload) for f in "$@"; do
         [ "$f" != --clobber ] || continue
         [ "$(basename "$f")" != "${GH_FAKE_FAIL:-}" ] || exit 1
@@ -154,5 +164,42 @@ if "$here/publish_weekly.sh" -m "$f/$b-macos15-tests.txt" "$b" Linux-x86_64 "$f/
 else
     echo "PASS -m on Linux: refused"
 fi
+
+# new releases: their notes say where the source code is
+src=https://sourceforge.net/projects/natron/files/Third_Party/Sources
+b=Natron-RB-2.6-202612060317-0123456-Linux-x86_64
+touch "$tmp/missing-natron_testing" "$tmp/missing-natron-weekly"
+: > "$tmp/log"
+"$here/publish_weekly.sh" "$b" Linux-x86_64 "$f/$b.tar.xz" > /dev/null
+if grep -q -F "natron_testing create --prerelease --title Natron RB-2.6 builds for testing --notes " "$tmp/log" &&
+    grep "^natron_testing create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit of its -commit.txt) of $src/, uploaded on the day of each weekly or on-demand run." &&
+    grep "^natron-weekly create" "$tmp/log" | grep -q -F "Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit in its name) of $src/, uploaded on the day of each weekly or on-demand run."; then
+    echo "PASS new natron_testing and natron-weekly: the source code in their notes"
+else
+    echo "FAIL new releases' notes:"; cat "$tmp/log"; fails=$((fails + 1))
+fi
+touch "$tmp/missing-v2.6.0-rc1"
+: > "$tmp/log"
+"$here/attach_to_prerelease.sh" v2.6.0-rc1 "$f/$b.tar.xz" > "$tmp/out"
+if grep -q -F "::warning::cannot resolve the commit of v2.6.0-rc1" "$tmp/out"; then
+    echo "PASS a tag whose commit is unknown: a warning"
+else
+    echo "FAIL no warning for a tag whose commit is unknown:"; cat "$tmp/out"; fails=$((fails + 1))
+fi
+check "a new pre-release of a tag, its commit unknown: GITHUB_SHA's source code in its notes" \
+    "v2.6.0-rc1 create --verify-tag --prerelease --title v2.6.0-rc1 --notes Natron v2.6.0-rc1 (pre-release). Source code: SOURCES.txt in each package, and $src/Natron-$GITHUB_SHA/" \
+    "v2.6.0-rc1 upload $b.tar.xz"
+# (a dispatched run on a branch: GITHUB_SHA is the branch's head, not the tag's commit)
+touch "$tmp/missing-v2.6.0-rc2"
+echo fedcba9876543210fedcba9876543210fedcba98 > "$tmp/commit-v2.6.0-rc2"
+: > "$tmp/log"
+"$here/attach_to_prerelease.sh" v2.6.0-rc2 "$f/$b.tar.xz" > "$tmp/out"
+if grep -q -F "::warning::" "$tmp/out"; then
+    echo "FAIL a warning for a tag whose commit is known:"; cat "$tmp/out"; fails=$((fails + 1))
+else
+    echo "PASS a tag whose commit is known: no warning"
+fi
+check "a new pre-release of a tag: the source code of the tag's commit in its notes" \
+    "v2.6.0-rc2 create --verify-tag --prerelease --title v2.6.0-rc2 --notes Natron v2.6.0-rc2 (pre-release). Source code: SOURCES.txt in each package, and $src/Natron-fedcba9876543210fedcba9876543210fedcba98/"
 
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

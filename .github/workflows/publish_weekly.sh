@@ -86,7 +86,7 @@ fi
 "$dir/attach_to_prerelease.sh" -r "$build" "$stable" natron_testing "${files[@]}" ${key[@]+"${key[@]}"}
 
 "$dir/sdk_release.sh" upload -t "Natron weekly builds" \
-    -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst." \
+    -N "Dated weekly packages of Natron RB-2.6 with their Natron-Tests results, kept 30 days (the two newest of each platform and architecture are always kept). The latest ones are also on natron_testing, under stable names. Not releases. See \"The natron-weekly pre-release\" in Documentation/source/maintainers/github-builds.rst. Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit in its name) of https://sourceforge.net/projects/natron/files/Third_Party/Sources/, uploaded on the day of each weekly or on-demand run." \
     -s -unit_tests_failures.zip=-tests-failures.zip -s -macos15-unit_tests_failures.zip=-macos15-tests-failures.zip \
     -b "$build" -a "$stable-$BUILD_DATE-${GITHUB_SHA:0:7}" natron-weekly \
     "${files[@]}" ${m15[@]+"${m15[@]}"} ${key[@]+"${key[@]}"}

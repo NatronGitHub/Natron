@@ -457,6 +457,10 @@ bundleDesktopLibs "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
 #cp "${SDK_HOME}/share/fontconfig/conf.avail"/* "${TMP_PORTABLE_DIR}/Resources/etc/fonts/conf.d/"
 #$GSED -i "s#${SDK_HOME}/#/#;/conf.d/d" "${TMP_PORTABLE_DIR}/Resources/etc/fonts/fonts.conf"
 
+# No LGPL library linked statically (#2366): check each tree before stripping it, while the
+# binaries still have their symbol tables
+"$CWD"/../license/check-static-lgpl.sh "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
+
 # strip binaries
 if [ "$COMPILE_TYPE" != "debug" ]; then
     strip -s "${TMP_PORTABLE_DIR}/bin"/* &>/dev/null || true
@@ -540,7 +544,11 @@ done
 # a "No such file or directory" error for each of them), and a real rm failure must stop the build
 (cd "${TMP_PORTABLE_DIR}" ; find . -type d -name __pycache__ -prune -exec rm -rf {} +)
 
-# Strip pyside and python depends
+# Strip pyside and python depends (check-static-lgpl.sh: see above)
+for p in "${pyside_packages[@]}"; do
+    "$CWD"/../license/check-static-lgpl.sh "${TMP_PORTABLE_DIR}/Plugins/$p"
+done
+"$CWD"/../license/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"/lib/python*
 if [ "${COMPILE_TYPE}" != "debug" ]; then
     for p in "${pyside_packages[@]}"; do
         strip -s "${TMP_PORTABLE_DIR}/Plugins/$p"/* &>/dev/null || true
@@ -665,7 +673,8 @@ function installPlugin() {
         popd
     fi
 
-    # Strip binary
+    # Strip binary (check-static-lgpl.sh: see above)
+    "$CWD"/../license/check-static-lgpl.sh "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle"
     if [ "$COMPILE_TYPE" != "debug" ]; then
         find "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle" -type f \( -iname '*.so' -o -iname '*.ofx' \) -exec strip -s {} \; &>/dev/null
     fi
@@ -697,6 +706,17 @@ checkBundle "${TMP_PORTABLE_DIR}"
 natron_qt_check_libs "${TMP_PORTABLE_DIR}/lib"
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
+# The corresponding source of the package (#2366): no LGPL library linked statically (each tree
+# was checked before stripping; this covers the files copied after), then SOURCES.txt (where the
+# source is, on SourceForge) and the manifest of every source, which the maintainer's
+# "tools/license/source-archive.sh stage" reads to upload the sources
+"$CWD"/../license/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
+source_archive_git=()
+for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
+    if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
+done
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$CWD"/../license/source-archive.sh collect -p linux -a "$ARCH" -n "$TMP_PATH/Natron" \
+    -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"}
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then

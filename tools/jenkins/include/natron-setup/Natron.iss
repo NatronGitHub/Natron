@@ -175,6 +175,8 @@ Type: filesandordirs; Name: "{app}\Plugins\shiboken6"
 [Files]
 Source: "{#Src}\bin\*"; DestDir: "{app}\bin\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\docs\*"; DestDir: "{app}\docs\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
+; where the corresponding source is (on SourceForge), as in the portable zip
+Source: "{#Src}\SOURCES.txt"; DestDir: "{app}"; Components: natron; Flags: ignoreversion
 Source: "{#Src}\lib\*"; DestDir: "{app}\lib\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs
 
 Source: "{#Src}\Plugins\PySide\*"; DestDir: "{app}\Plugins\PySide\"; Components: natron; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist

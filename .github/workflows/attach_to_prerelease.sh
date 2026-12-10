@@ -20,10 +20,15 @@
 # failures zip, the NAME-tests-failures.zip of an earlier run is deleted, so that all the NAME
 # assets come from the same run. A missing release is created, with its tag at the head of the
 # default branch (as in sdk_release.sh upload: a tag at GITHUB_SHA can be refused); an existing
-# one keeps its title and notes (maintained by hand).
+# one keeps its title and notes (maintained by hand). The notes of a new release say where the
+# source code of its packages is (GPL-3.0 section 6(d): "clear directions next to the object
+# code"): the SourceForge folder of the tag's commit (tools/license/source-archive.sh), which gh
+# api gives (GITHUB_SHA if it can't: a dispatched run, such as macos_arm64.yml's release tests,
+# runs on a branch, whose head GITHUB_SHA is).
 set -euo pipefail
 
 usage() { sed -n '2,/^set -e/{/^#/p;}' "$0"; exit 2; }
+SOURCES_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
 build_name=
 if [ "${1:-}" = -r ]; then
     [ $# -ge 5 ] || usage
@@ -36,9 +41,17 @@ tag=$1
 shift
 
 if [ -z "$build_name" ]; then
-    gh release view "$tag" > /dev/null 2>&1 ||
-        gh release create "$tag" --verify-tag --prerelease --title "$tag" --notes "Natron $tag (pre-release)" ||
-        gh release view "$tag" > /dev/null
+    if ! gh release view "$tag" > /dev/null 2>&1; then
+        commit=$(gh api "repos/{owner}/{repo}/commits/$tag" --jq .sha 2> /dev/null || true)
+        case $commit in
+        *[!0-9a-f]*|"")
+            commit=${GITHUB_SHA:?}
+            echo "::warning::cannot resolve the commit of $tag: the release notes point to the source folder of GITHUB_SHA ($commit)" ;;
+        esac
+        gh release create "$tag" --verify-tag --prerelease --title "$tag" \
+            --notes "Natron $tag (pre-release). Source code: SOURCES.txt in each package, and $SOURCES_URL/Natron-$commit/" ||
+            gh release view "$tag" > /dev/null
+    fi
     gh release upload "$tag" --clobber "$@"
     exit 0
 fi
@@ -76,7 +89,7 @@ fi
 ls -l "${files[@]}"
 # (without --target: see sdk_release.sh upload, #2370)
 title="Natron $GITHUB_REF_NAME builds for testing"
-notes="Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst."
+notes="Rolling builds of Natron $GITHUB_REF_NAME and their Natron-Tests results, not releases, replaced by the weekly and on-demand package runs. See \"The natron_testing pre-release\" in Documentation/source/maintainers/github-builds.rst. Source code: SOURCES.txt in each package, and the folder Natron-<commit> (the commit of its -commit.txt) of $SOURCES_URL/, uploaded on the day of each weekly or on-demand run."
 repo=${GH_REPO:-${GITHUB_REPOSITORY:-OWNER/REPO}}
 if ! gh release view "$tag" > /dev/null 2>&1 &&
     ! gh release create "$tag" --prerelease --title "$title" --notes "$notes" &&

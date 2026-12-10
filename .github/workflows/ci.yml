@@ -135,6 +135,8 @@ jobs:
         shell: bash
         run: |
           tools/license/check-bundled-licenses_test.sh
+          tools/license/check-static-lgpl_test.sh
+          tools/license/source-archive_test.sh
           .github/workflows/collect_bundled_licenses_test.sh
           .github/workflows/sdk_release_test.sh
           .github/workflows/install_natron_pacman_repo_test.sh

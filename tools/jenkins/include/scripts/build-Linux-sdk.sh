@@ -31,6 +31,9 @@
 # LAST_STEP=step_name : Only build until this step (be careful, as dependent packages are not rebuilt).
 # FORCE_BUILD=1 : Force build, even if up-to-date. If LAST_STEP is specified, only force-build this step.
 # DOWNLOAD=1 : build nothing, just download the sources
+# SOURCES_LIST=file (with DOWNLOAD=1): download nothing, append to file the list of the sources
+#   instead, for tools/license/source-archive.sh: one line per source, tab-separated,
+#   "file <name> <sha256 or -> <URLs>" (a tarball) or "git <name> <URL> <commit>"
 #
 # Only available when GEN_DOCKERFILE, LIST_STEPS and LAST_STEPS are not set:
 #
@@ -413,6 +416,10 @@ function fetch_checked() {
 # same file. The Natron mirror ($THIRD_PARTY_SRC_URL, on SourceForge) is tried last: a
 # SourceForge outage, or a file removed from SourceForge, must not break the SDK build.
 function download_urls() {
+    if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
+        printf 'file\t%s\t%s\t%s\n' "$1" "${2:--}" "${*:3}" >> "$SOURCES_LIST"
+        return 0
+    fi
     if dobuild || [ "${DOWNLOAD:-}" = "1" ]; then
         local package=$1
         local sha256=${2:-}
@@ -468,6 +475,15 @@ function download_github() {
 # see https://stackoverflow.com/a/43136160/2607517
 # $1: git repo
 # $2: commit SHA1
+# sources_list_git URL COMMIT: the SOURCES_LIST line of a git source (see SOURCES_LIST above), from
+# the download_step of the packages that clone one (their sources are a commit, not a tarball)
+function sources_list_git() {
+    if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
+        local repo=${1##*/}
+        printf 'git\t%s\t%s\t%s\n' "${repo%.git}" "$1" "$2" >> "$SOURCES_LIST"
+    fi
+}
+
 function git_clone_commit() {
     if dobuild; then
         local repo=${1##*/}

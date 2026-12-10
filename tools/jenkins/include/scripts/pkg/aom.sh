@@ -13,6 +13,9 @@ AOM_COMMIT=b141d9c45db236335351c8a4b2a14b3ade27c937
 # if download_step; then
 #     download "$AOM_SITE" "$AOM_TAR"
 # fi
+if download_step; then
+    sources_list_git "$AOM_GIT" "$AOM_COMMIT"
+fi
 if build_step && { force_build  || { [ ! -s "$SDK_HOME/lib/pkgconfig/aom.pc" ] || [ "$(pkg-config --modversion aom)" != "$AOM_VERSION" ]; }; }; then
     start_build
     # untar "$SRC_PATH/$AOM_TAR"
