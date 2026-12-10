@@ -46,6 +46,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
+#include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputEffectInstance.h"
@@ -290,8 +291,9 @@ protected:
 // abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
 // can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
 // definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
-// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. Returns the
-// rendered image, or a null image if the render failed.
+// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
+// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context. Returns
+// the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
@@ -299,7 +301,8 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr(),
             const NATRON_NAMESPACE::RectI* window = nullptr,
             int viewIndex = 0,
-            bool requestPass = true)
+            bool requestPass = true,
+            bool isFrameRender = false)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
@@ -328,7 +331,9 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               NodePtr(), // rotoPaint node
                                               !requestPass, // isAnalysis
                                               false, // isDraft
-                                              RenderStatsPtr() );
+                                              RenderStatsPtr(),
+                                              FrameOrderRenderPtr(),
+                                              isFrameRender );
     if (requestPass) {
         FrameRequestMap request;
         stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
@@ -382,6 +387,31 @@ renderSequence(const NATRON_NAMESPACE::NodePtr& output,
         output->getApp()->startWritersRendering(false, works);
     }
 }
+
+/**
+ * @brief The fixture of the GPU render tests, failures included: when a test ends, no OfxImage nor OfxTexture of its
+ * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left holds a lock
+ * of its image, and the next write to that image (a render of that cache entry) would wait for it forever, far from
+ * the cause: a reference to a host image that HostSupport, a GPU session or Natron didn't release.
+ **/
+class NoImageLeftTest
+    : public ::testing::Test
+{
+protected:
+    void SetUp() OVERRIDE
+    {
+        _liveImages = NATRON_NAMESPACE::OfxImageCommon::liveCount();
+    }
+
+    void TearDown() OVERRIDE
+    {
+        EXPECT_EQ( _liveImages, NATRON_NAMESPACE::OfxImageCommon::liveCount() )
+                << "an OfxImage or OfxTexture of the test's renders is still alive: its image stays locked";
+    }
+
+private:
+    int _liveImages = 0;
+};
 } // namespace NatronTestPlugin
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_H

@@ -772,7 +772,7 @@ thread_local ParallelRenderArgsSetter* ParallelRenderArgsSetter::tPendingTree = 
  * way, through their inputs (#2130).
  **/
 static bool
-isOpenGLNeededUpstreamOf(const NodePtr& node,
+isGPUNeededUpstreamOf(const NodePtr& node,
                          std::map<const Node*, bool>* visited)
 {
     {
@@ -791,7 +791,7 @@ isOpenGLNeededUpstreamOf(const NodePtr& node,
         Frame& frame = stack.back();
         bool& needs = (*visited)[frame.node.get()]; // (std::map: stays valid)
         if ( needs || ( frame.nextInput >= frame.node->getNInputs() ) ) {
-            // done: the node downstream needs OpenGL if this one does
+            // done: the node downstream needs the GPU if this one does
             stack.pop_back();
             if ( needs && !stack.empty() ) {
                 (*visited)[stack.back().node.get()] = true;
@@ -802,7 +802,9 @@ isOpenGLNeededUpstreamOf(const NodePtr& node,
         if (!input) {
             continue;
         }
-        if (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) {
+        const EffectInstancePtr inputEffect = input->getEffectInstance();
+        if ( (input->getCurrentOpenGLRenderSupport() == ePluginOpenGLRenderSupportNeeded) ||
+             ( inputEffect && !inputEffect->canRenderOnCPU() ) ) {
             needs = true;
             continue;
         }
@@ -895,7 +897,7 @@ ParallelRenderArgsSetter::ParallelRenderArgsSetter(double time,
 void
 ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
                                     int visitsCount,
-                                    std::map<const Node*, bool>* openGLNeededUpstream)
+                                    std::map<const Node*, bool>* gpuNeededUpstream)
 {
     gNodesSetUpCount.fetch_add(1, std::memory_order_relaxed);
 
@@ -928,7 +930,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             liveInstance->getParallelRenderArgsTLS()->frameOrderRender = _frameOrderRender;
         }
         liveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
-        liveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(node, openGLNeededUpstream);
+        liveInstance->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(node, gpuNeededUpstream);
     }
     for (NodesList::iterator it2 = rotoPaintNodes.begin(); it2 != rotoPaintNodes.end(); ++it2) {
         U64 nodeHash = (*it2)->getHashValue();
@@ -949,7 +951,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
         }
         rotoPaintEffect->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
         // its inputs are internal nodes and the inputs of the RotoPaint node (#2130)
-        rotoPaintEffect->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
+        rotoPaintEffect->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(*it2, gpuNeededUpstream);
     }
 
     if ( node->isMultiInstance() ) {
@@ -972,7 +974,7 @@ ParallelRenderArgsSetter::setUpNode(const NodePtr& node,
             _effectsWithArgs.push_back(childLiveInstance);
             childLiveInstance->getParallelRenderArgsTLS()->alphaToColor = _alphaToColor;
             // its inputs are those of node (#2130)
-            childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsOpenGL = openGLNeededUpstream && isOpenGLNeededUpstreamOf(*it2, openGLNeededUpstream);
+            childLiveInstance->getParallelRenderArgsTLS()->upstreamNeedsGPU = gpuNeededUpstream && isGPUNeededUpstreamOf(*it2, gpuNeededUpstream);
         }
     }
 } // ParallelRenderArgsSetter::setUpNode
@@ -996,11 +998,10 @@ ParallelRenderArgsSetter::setUpTree()
     FindDependenciesMap dependenciesMap;
     getAllUpstreamNodesWithDependencies(_treeRoot, dependenciesMap);
 
-    // The OpenGL context of the frame, for its whole render, taken now, before any render lock (#1984), only if a node
-    // of the tree will render with OpenGL, so that the frames that render on the CPU are never capped by the number
-    // of contexts. The rule of renderRoI() is applied as far as it is known now, to the nodes whose images the
-    // tree renders (not the expression dependencies): a plug-in that needs OpenGL; or one
-    // that can use it (OpenGL enabled for it in the Preferences, the project and the node), visited once in the tree
+    // The OpenGL slot of the frame: its OpenGL actions take a context, after their render locks, only if a node of the
+    // tree will render with OpenGL (and the nodes that need OpenGL upstream are only looked for then). The rule of
+    // renderRoI() is applied as far as it is known now, to the nodes whose images the tree renders (not the expression
+    // dependencies): a plug-in that needs OpenGL; or one that can use it (OpenGL enabled for it in the Preferences, the project and the node), visited once in the tree
     // and without "Force caching". The rest is only known during the render, and assumed to allow OpenGL: the render
     // window (not over the maximum texture size), the render time (that of the node downstream), and whether its image
     // is cached already.
@@ -1019,22 +1020,22 @@ ParallelRenderArgsSetter::setUpTree()
     _openGLLease = std::make_unique<OpenGLFrameLease>(openGLNeeded, _isFrameRender, _abortInfo);
     const OpenGLFrameLease* glLease = _openGLLease.get();
 
-    // The nodes with a plug-in that needs OpenGL upstream of them (isOpenGLNeededUpstreamOf()), known only with a
-    // context
-    std::map<const Node*, bool> openGLNeededUpstream;
-    std::map<const Node*, bool>* const visited = glLease->context() ? &openGLNeededUpstream : nullptr;
+    // The nodes with a plug-in that can't render on the CPU upstream of them (isGPUNeededUpstreamOf()), whether or not
+    // the frame wants OpenGL: such a plug-in may render with another GPU API, or fail with its message, on the frame's
+    // thread only
+    std::map<const Node*, bool> gpuNeededUpstream;
 
     // the root of a setter created with eTreeSetupWhenUsed has its render args already: complete them
     if (_rootArgs) {
         _rootArgs->openGLLease = glLease;
-        _rootArgs->upstreamNeedsOpenGL = visited && isOpenGLNeededUpstreamOf(_treeRoot, visited);
+        _rootArgs->upstreamNeedsGPU = isGPUNeededUpstreamOf(_treeRoot, &gpuNeededUpstream);
     }
 
     for (FindDependenciesMap::iterator it = dependenciesMap.begin(); it != dependenciesMap.end(); ++it) {
         if ( _rootArgs && (it->first == _treeRoot) ) {
             continue;
         }
-        setUpNode(it->first, it->second.visitCounter, visited);
+        setUpNode(it->first, it->second.visitCounter, &gpuNeededUpstream);
     }
 } // ParallelRenderArgsSetter::setUpTree
 
@@ -1148,7 +1149,7 @@ ParallelRenderArgsSetter::~ParallelRenderArgsSetter()
         (*it)->invalidateParallelRenderArgsTLS();
     }
 
-    // the OpenGL context of the frame is released by _openGLLease, after the thread-local storage
+    // the OpenGL slot of the frame (_openGLLease) goes after the thread-local storage
 }
 
 FrameOrderRender::FrameOrderRender(const std::set<const Node*>& affectedNodes)
@@ -1220,7 +1221,7 @@ ParallelRenderArgs::ParallelRenderArgs()
     , rotoPaintNodes()
     , stats()
     , openGLLease(nullptr)
-    , upstreamNeedsOpenGL(false)
+    , upstreamNeedsGPU(false)
     , textureIndex(0)
     , currentThreadSafety(eRenderSafetyInstanceSafe)
     , currentOpenglSupport(ePluginOpenGLRenderSupportNone)

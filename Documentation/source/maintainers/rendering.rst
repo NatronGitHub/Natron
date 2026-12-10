@@ -268,7 +268,7 @@ The table lists the graph traversals, with what bounds their depth. "Iterative" 
    * - the effects told that their inputs are connected, after a project load or the creation of a node tree (``AppInstance::notifyInputsRestored``)
      - upstream
      - iterative, each node once, with the render args set up once per tree
-   * - the nodes upstream that need OpenGL (in ``ParallelRenderArgsSetter::setUpTree``, only when the frame has an OpenGL context)
+   * - the nodes upstream that need OpenGL (in ``ParallelRenderArgsSetter::setUpTree``, only when a node of the tree may render with OpenGL)
      - upstream
      - iterative, each node once
    * - the nearest node that is not an :term:`identity` (``EffectInstance::getNearestNonIdentity``)
@@ -326,19 +326,44 @@ Each device enabled in Preferences > GPU Rendering (several may be, stored as
 ``backend:id:renderer`` in ``openGLDevices``) has its own HostSupport
 ``ContextPool`` of at most "No. of OpenGL Contexts" contexts.
 
-**The frame lease.** A frame render takes one context, on one device, for its
-whole tree (``OpenGLFrameLease``). ``ParallelRenderArgsSetter`` takes it when it
-sets up the render args of the tree, before any render lock, and only if a node
-of the tree will render with OpenGL: a plug-in that needs it, or one that can
-use it, visited once in the tree and without "Force caching" (what is only known
-later, the render window and the render time, is assumed to allow it). So the
-frames that render on the CPU are never capped by the number of contexts.
-``GPUContextPool::acquire`` tries the devices in round-robin order, starting
-from the next one, and takes a free context from the first device that has
-one. A lease that may wait and finds none waits on the first device it tried,
-until a context of that device is released or the render is aborted.
+**The frame's OpenGL slot.** A frame render renders with OpenGL on one device
+(``OpenGLFrameLease``), but holds no context for the frame.
+``ParallelRenderArgsSetter`` creates the lease when it sets up the render args
+of the tree. It is wanted only if a node of the tree will render with OpenGL: a
+plug-in that needs it, or one that can use it, visited once in the tree and
+without "Force caching" (what is only known later, the render window and the
+render time, is assumed to allow it). So the frames that render on the CPU are
+never capped by the number of contexts.
 
-.. list-table:: Who gets a GPU context
+**The context of an OpenGL action.** Each OpenGL render action takes its
+context when it starts, after the action's render locks (and the queues of
+the actions it is nested in), last in the lock order
+(``OpenGLActionContext``). An action nested in another one on the thread, or in
+a frame nested in one, reuses the context the thread holds already; the
+outermost action gives it back. The first context of a frame comes from
+``GPUContextPool::acquire``, which tries the devices in round-robin order,
+starting from the next one, and takes a free context from the first device
+that has one; the frame's later actions take one of that device only. An
+action that may wait and finds none waits on the first device it tried, until
+a context of that device is released or the render is aborted.
+
+**A thread that holds a context waits for nothing that may wait for a
+context**: no render lock, no pixels that another thread renders, no work of
+another thread. A thread that waits for a context may hold render locks. The
+renders upstream of an OpenGL action only try their locks (see the render steps
+below), and while a thread holds a context, the tiles it renders and the OFX
+thread functions it starts run on that thread, one after the other. openfx
+HostSupport relies on the same rule for its contexts and attachments. A queue
+of OpenCL, Metal or CUDA is different: nobody waits for one, and HostSupport's
+sessions never wait for another thread, only for GPU work (their own, or, in
+CUDA's ``cuMemFree``, that of the device's other streams), so a thread that holds one follows
+the rules of a CPU render. The renders upstream of such an action may wait, and
+the plug-in lock of an Unsafe plug-in is released for them. Natron can't see a
+plug-in's own locks: one that holds its own mutex across ``clipGetImage``,
+while another of its renders holds a context and wants that mutex, deadlocks,
+as it would with any host that follows HostSupport's rule.
+
+.. list-table:: Who gets an OpenGL context in its OpenGL action
    :header-rows: 1
    :widths: 46 30 24
 
@@ -349,17 +374,18 @@ until a context of that device is released or the render is aborted.
        writers' ``DefaultRenderFrameRunnable`` and
        ``DefaultScheduler::processFrame``, the Viewer's
        ``ViewerParallelRenderArgsSetter``), whose tree may render with OpenGL
-     - one context for the whole frame
-     - yes, without the GIL (``AbortableRenderInfo`` wakes it on abort)
+     - one context of the frame's device, for the action
+     - yes, with its render locks held, without the GIL
+       (``AbortableRenderInfo`` wakes it on abort)
    * - The render args of actions, previews and analysis, and any render on
        the main thread
      - a free context, or none (the CPU)
      - never
-   * - A frame render nested on the same thread, in a frame that has a
-       context
-     - the outer frame's context
+   * - An OpenGL action nested in another one on the same thread, directly
+       or in a nested frame render
+     - the context the thread holds
      - never
-   * - A frame render nested in a frame that took none (the outer frame may
+   * - Another frame render nested on the same thread (the outer frame may
        hold render locks)
      - a free context, or none
      - never
@@ -376,70 +402,80 @@ until a context of that device is released or the render is aborted.
 .. mermaid::
    :alt: A render thread constructs the ParallelRenderArgsSetter of a frame.
          Its setUpTree lists the nodes of the tree and decides whether one
-         will render with OpenGL, then creates the OpenGLFrameLease. If a
-         context is needed and OpenGL rendering is enabled, and no outer lease
-         of this thread has a context, the lease asks GPUContextPool::acquire
-         for one: it tries each device, from the next one in round-robin
-         order. If none is free and the lease is a top-level frame render
-         that may wait, it waits on the first device it tried, without the
-         GIL, until a context of that device is released or the render is
-         aborted. A waiting lease then detaches the render clones whose detach
-         was deferred to this context. The render args, with the lease, go
-         into the TLS of each node, and renderRoI takes its render locks after
-         that. An OpenGL render of an instance is an OpenGLRenderScope on the
-         frame's context. When the setter is destroyed, the lease releases the
-         context, which wakes a frame waiting on that device.
-   :caption: The OpenGL context of a frame render (ParallelRenderArgs.cpp,
-             GPUContextPool.cpp).
+         will render with OpenGL, then creates the OpenGLFrameLease, which
+         holds no context. renderRoI takes the render locks of a node, then,
+         for an OpenGL render action, constructs an OpenGLActionContext. If
+         the thread holds a context already, the action reuses it. Otherwise
+         it asks GPUContextPool::acquire for one, of the frame's device if the
+         frame had one, else of the next device in round-robin order. If none
+         is free and the frame is a top-level frame render that may wait, it
+         waits on the first device it tried, without the GIL, until a context
+         is released or the render is aborted. The OpenGL render of the
+         instance is an OpenGLRenderScope on that context. The outermost
+         OpenGLActionContext gives the context back, which wakes an action
+         waiting on that device. When the setter is destroyed, the lease
+         of a render thread detaches the render clones whose detach was deferred
+         to a context of the frame's device, if one is free.
+   :caption: The OpenGL context of an OpenGL render action (ParallelRenderArgs.cpp,
+             EffectInstanceRenderRoI.cpp, GPUContextPool.cpp).
 
    sequenceDiagram
        participant RT as Render thread
        participant S as ParallelRenderArgsSetter
        participant L as OpenGLFrameLease
+       participant A as OpenGLActionContext
        participant GP as GPUContextPool
        participant CP as HostSupport ContextPool (one per device)
        RT->>S: construct (isFrameRender = true)
        S->>S: setUpTree(): getAllUpstreamNodesWithDependencies(), openGLNeeded
-       S->>L: OpenGLFrameLease(openGLNeeded, isFrameRender, abortInfo)
-       opt OpenGL needed and enabled, and no outer lease with a context
-           L->>GP: acquire(key, &device, wait)
-           GP->>CP: tryAcquire(key), each device from the next one (round-robin)
-           opt none free, and wait (top-level frame render, no render lock, not the main thread)
+       S->>L: OpenGLFrameLease(openGLNeeded, isFrameRender, abortInfo): no context
+       S->>S: setParallelRenderArgsTLS() on each node, with the lease
+       RT->>RT: renderRoI(): render locks
+       RT->>A: OpenGLActionContext(lease), for an OpenGL render action
+       alt the thread holds a context
+           A-->>RT: that context
+       else
+           A->>GP: acquire(key, &device, wait): the frame's device, or each from the next one
+           opt none free, and wait (top-level frame render, not the main thread)
                GP->>CP: acquire(key, abort) on the first device tried, without the GIL
            end
-           CP-->>L: context, or nullptr
-           L->>GP: detachDeferred(context) (a waiting lease only)
+           CP-->>A: context, or nullptr
        end
-       S->>S: setParallelRenderArgsTLS() on each node, with the lease
-       RT->>RT: renderRoI(): render locks, then the render actions
-       RT->>RT: OpenGL render: OpenGLRenderScope on contextForThisThread()
+       RT->>RT: OpenGL render: OpenGLRenderScope on that context
+       RT->>A: destructor (the outermost one)
+       A->>GP: release(key, device): wakes an action waiting on this device
        RT->>S: destructor
        S->>L: ~OpenGLFrameLease()
-       L->>GP: release(key, device)
-       GP->>CP: release(key): wakes a frame waiting on this device
+       L->>GP: a render thread's frame: tryAcquire on its device, detachDeferred(context), release
 
-**Without a context.** A plug-in that needs OpenGL and gets no context for this
-render (all are used by other frames, and the render can't wait) fails for that
+**Without a context.** A plug-in that needs OpenGL and gets no context in its
+action (all are used by other frames, and the render can't wait) fails for that
 render only, and so do the nodes downstream, without a persistent message
-(``OpenGLFrameLease::neededRenderGotNoContext()``). The persistent error is for
+(``OpenGLFrameLease::neededRenderGotNoContext()``). A plug-in that can also
+render on the CPU renders that frame on the CPU. The persistent error is for
 OpenGL disabled or unavailable.
 
 **Only the frame's thread renders with OpenGL**, so the result
 doesn't depend on the threads, and a context is never current on two threads.
 The tiles and the OFX thread functions render on the CPU what they fetch (the
-last row of the table). An effect with a plug-in that needs OpenGL upstream of
-it renders its tiles on the frame's thread, one after the other, and runs one
-thread function there, with ``multiThreadNumCPUs`` giving 1. Thread functions
+last row of the table). An effect with a plug-in upstream of it that can't
+render on the CPU (it needs OpenGL, or sets
+``kOfxImageEffectPropCPURenderSupported`` to "false", whatever GPU API it
+supports: ``ParallelRenderArgs::upstreamNeedsGPU``, looked for whether or not
+the frame wants OpenGL) renders its tiles on the frame's thread, one after the
+other, and runs one thread function there, with ``multiThreadNumCPUs`` giving
+1, as does any effect while its thread holds a context. Thread functions
 that wait for each other would never return one after the other. So a tile never
-waits for the frame's context.
+waits for a context.
 
 **Attaching and detaching instances.** The instances are attached to a context
-by frame threads only. They are detached on the main thread when a node is
-destroyed. A :term:`render clone` cleared on a parameter change is not detached
-there, which would wait for the render thread that holds the context:
-``GPUContextPool::deferDetach()`` keeps it until the next frame render that
-waits for that context detaches it (``detachDeferred()``), and it is then
-destroyed on the main thread.
+by frame threads only, and an action renders a :term:`render clone` attached to
+its context, so that an instance is not switched between contexts. They are
+detached on the main thread when a node is destroyed. A render clone cleared on
+a parameter change is not detached there, which would wait for the render
+thread that holds the context: ``GPUContextPool::deferDetach()`` keeps it until
+a frame render of a render thread on that device ends with a free context and detaches it
+(``detachDeferred()``), and it is then destroyed on the main thread.
 
 **An OpenGL render.** The OpenGL render of an instance is a ``RenderSession``
 (``OpenGLRenderScope``): it attaches the instance
@@ -757,43 +793,45 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     renders on another context before it attaches it to this one). Where the
     context goes in the lock order depends on how it is shared:
 
-    - **A context shared by the renders of several frames, taken during the
-      frame** (Natron's contexts before 2.6). Such a context is a lock taken after render locks, so the
-      rule is: **a thread that holds it never waits for a render lock or for
-      the pixels of another thread**, and a thread that waits for it may hold
-      render locks. An effect takes its render locks for its own GPU render
-      without holding the context (it releases it, takes the locks, then takes
-      it again), and releases it before it waits for pixels that another
-      thread is rendering. Inside a GPU render action the context can't be
-      released (the plug-in's GPU state is in it): the images rendered upstream
-      for that action never wait. Their render locks are only tried and never
-      released, and pixels being rendered by another thread are not waited
-      for. When an upstream render would have to wait, the input fetch fails
-      (``kOfxStatErrMemory``). The renders on the way are then neither cached
-      nor reported as failures, and the effect renders the frame again without
-      the GPU, by the same rule as an input texture that can't be allocated. A plug-in
-      that can only render on the GPU fails then. The plug-in lock of a GPU
-      render is never released: taking it back would wait with the context
-      held.
-    - **A context (or queue) leased exclusively for a whole frame** (a pool
-      that gives each frame render its own: openfx HostSupport's
-      ``ContextPool::Lease``, or a CUDA stream, OpenCL queue or Metal command
-      queue pool). The lease is taken before the frame takes any render lock,
-      and never by a thread that holds one: it is first in the lock order. Its
-      holder may then wait for render locks and pixels. A pool that makes
-      frames wait for a lease must not be entered with render locks held.
-      Natron's OpenGL contexts are leased this way (``OpenGLFrameLease``,
-      asserted in debug builds). Inside a GPU render action the context is
-      current or reserved, and an instance attached to it elsewhere waits for
-      it, so Natron keeps the rules above as a backstop: the renders upstream
-      of the action never wait, and the plug-in lock of a GPU render is never
-      released.
+    - **A context taken in the action, after the render locks** (Natron's
+      OpenGL contexts, ``OpenGLActionContext``). The context is the last
+      lock in the order, so the rule is: **a thread that holds a context
+      waits for nothing that may wait for a context**: no render lock, no
+      pixels of another thread, no work of another thread. A thread that
+      waits for a context may hold render locks. Inside an OpenGL render
+      action the context can't be released (the plug-in's GPU state is in
+      it): the images rendered upstream for that action never wait. Their
+      render locks are only tried and never released, and pixels being
+      rendered by another thread are not waited for. When an upstream render
+      would have to wait, the input fetch fails (``kOfxStatErrMemory``). The
+      renders on the way are then neither cached nor reported as failures,
+      and the effect renders the frame again without the GPU, by the same
+      rule as an input texture that can't be allocated. A plug-in that can
+      only render on the GPU fails then. The plug-in lock of an OpenGL render
+      is never released: taking it back would wait with the context held.
+      While a thread holds a context, its tiles and its OFX thread functions
+      run on it, one after the other, under the same rules.
+    - **A queue taken in the action, after the render locks** (the queues of
+      OpenCL, Metal and CUDA, ``GPUFrameResources``). Taking one never waits,
+      and nobody waits for one, so it needs no place in the order: the
+      renders upstream of such an action take their locks and wait for
+      pixels as on the CPU, and the plug-in lock of an Unsafe plug-in is
+      released for them. An action of a buffer API nested in an OpenGL action
+      follows the OpenGL rule, since its thread holds the context.
+    - **A context leased exclusively for a whole frame, before any render
+      lock** (a pool that gives each frame render its own; Natron's OpenGL
+      contexts before this design). The lease is first in the lock order, and
+      its holder may wait for render locks and pixels, but a pool that makes
+      frames wait for a lease must not be entered with render locks held, and
+      every frame that may render on the GPU holds a context for its whole
+      render, which caps the frames by the number of contexts.
 
     Known exceptions: the threads of the OFX multi-thread suite and the tile
     threads of an ``eRenderSafetyFullySafeFrame`` effect have neither the render
     locks nor the GPU-action state of the thread that started them, while that
     thread holds them: an upstream render on such a thread waits as usual. They
-    never use OpenGL (``OpenGLParallelWork``), so they hold no context.
+    never use OpenGL (``OpenGLParallelWork``), so they hold no context, and
+    they don't run while the thread that starts them holds one.
 
     When ``renderRoI`` is called from ``getImage`` and the cached image is too
     small, the image is copied into a larger one (``copyAndResizeIfNeeded``)

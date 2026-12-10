@@ -25,6 +25,7 @@
 
 #include "OfxClipInstance.h"
 
+#include <atomic>
 #include <cfloat>
 #include <limits>
 #include <bitset>
@@ -1355,6 +1356,10 @@ OfxClipInstance::natronsFieldingToOfxFielding(ImageFieldingOrderEnum fielding)
     return noFielding;
 }
 
+namespace {
+std::atomic<int> gLiveOfxImages(0);
+}
+
 struct OfxImageCommonPrivate
 {
     OFX::Host::ImageEffect::ImageBase* ofxImageBase;
@@ -1374,8 +1379,24 @@ struct OfxImageCommonPrivate
         , components()
         , localBuffer()
     {
+        ++gLiveOfxImages;
     }
+
+    ~OfxImageCommonPrivate()
+    {
+        --gLiveOfxImages;
+    }
+
+    OfxImageCommonPrivate(const OfxImageCommonPrivate&) = delete;
+    OfxImageCommonPrivate& operator=(const OfxImageCommonPrivate&) = delete;
 };
+
+// static
+int
+OfxImageCommon::liveCount()
+{
+    return gLiveOfxImages;
+}
 
 ImagePtr
 OfxImageCommon::getInternalImage() const

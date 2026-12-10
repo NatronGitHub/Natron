@@ -349,23 +349,35 @@ namespace {
  *   graph: holding one while waiting upstream could deadlock.
  * Another render of an Unsafe plug-in, on another node, may then run while an action waits in clipGetImage.
  *
- * GPU renders (#1998, #1984). A frame render takes its OpenGL context (OpenGLFrameLease, openfx HostSupport's
- * ContextPool) when it starts, before any render lock, and holds it for the whole frame: no other frame uses it, so
- * the context comes first in the lock order, and its thread may wait for render locks and pixels with it. Only that
- * thread renders with OpenGL: the tiles and the threads of the multi-thread suite render on the CPU (OpenGLParallelWork,
- * #1927), so they never wait for the context, and the instances are attached on the frame's thread only. Inside a GPU render action (GPURenderAction), the context is current or reserved (HostSupport's
- * RenderSession suspends it during a fetch), and HostSupport's Attachment may make an instance attached to a context
- * wait for it before attaching it to another one. So the renders upstream of a GPU render action still never wait,
- * as a backstop:
+ * GPU renders (#1998, #1984). The GPU resources come after the render locks in the lock order. A render action of a
+ * buffer API (OpenCL, Metal, CUDA) takes a queue of the frame's device after its render locks: taking one never waits
+ * (GPUFrameResources), and nobody waits for a queue (HostSupport's sessions never wait for another thread, only for GPU
+ * work: their own, or, in CUDA's cuMemFree, that of the device's other streams), so a thread that holds one follows the
+ * rules above: the renders upstream of its action may wait, and its plug-in lock is released for them. An OpenGL
+ * render action takes its context last, after its render locks (and the queues of the actions it is nested in), and
+ * the outermost OpenGL action of the thread gives it back (OpenGLActionContext,
+ * openfx HostSupport's ContextPool): the thread may wait for a context with its render locks held, but a thread that
+ * holds a context waits for nothing that may wait for a context: no render lock, no pixels that another thread renders,
+ * no other thread's work, so contexts and render locks can't deadlock (openfx HostSupport's rule for its contexts and
+ * attachments). Only the frame's thread renders with a GPU: the tiles and the threads of the multi-thread suite render
+ * on the CPU (OpenGLParallelWork, #1927), so they never take a context, and the instances are attached on the frame's
+ * thread only; with a plug-in upstream that can't render on the CPU (ParallelRenderArgs::upstreamNeedsGPU), they run
+ * on the frame's thread, one after the other. While the thread holds a context, the tiles and the multi-thread suite
+ * run on that thread, under the rules below. Inside an OpenGL render action (GPURenderAction), the renders upstream
+ * never wait:
  * - their render locks are only tried (RenderLock::Mode::eTryLock), they are not released, and pixels being rendered
  *   by another thread are not waited for. When an upstream render would have to wait, GPURenderAction::refuseWait()
  *   makes the effect of the action render the frame again without the GPU, as when an input texture can't be
  *   allocated (#1945), or fail if it can only render on the GPU;
- * - the plug-in lock of a GPU render is never released.
+ * - the plug-in lock of an OpenGL render is never released;
+ * - an OpenGL action nested in an OpenGL action reuses its context; in a buffer API's action, it takes one (and may
+ *   wait for it: the thread holds no context, and a queue makes no one wait). A buffer API's action nested in an
+ *   OpenGL action is inside that GPURenderAction: its renders upstream don't wait either.
  *
- * Known exceptions, where a render can still wait upstream with render locks (and a GPU context) held by the thread
+ * Known exceptions, where a render can still wait upstream with render locks held by the thread
  * that started it: the threads of the OFX multi-thread suite and the tile threads of an eRenderSafetyFullySafeFrame
- * effect, which have no RenderLock nor GPURenderAction of their own.
+ * effect, which have no RenderLock nor GPURenderAction of their own. They don't run while the starting thread holds an
+ * OpenGL context (above).
  **/
 class RenderLock
 {
@@ -676,7 +688,7 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     EffectTLSDataPtr tls = _imp->getOrCreateTLSData();
     assert(tls);
     const ScopedTransformRedirections transformsGuard(tls);
-    // the OpenGL context of this render, if it renders with OpenGL (OpenGLFrameLease::contextForThisThread())
+    // the OpenGL context of this render, if it renders with OpenGL (taken in its OpenGL action: OpenGLActionContext)
     OFX::Host::OpenGL::Context* glContext = nullptr;
     const OpenGLFrameLease* glLease = nullptr;
     AbortableRenderInfoPtr abortInfo;
@@ -1202,11 +1214,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         for (GPUApi api : gpuApis()) {
             GPUApiLevels& l = levels[static_cast<int>(api)];
             if (api == GPUApi::OpenGL) {
-                // decided below, with the frame's context: here only what makes it come before the CPU
+                // decided below, with the frame's OpenGL slot: here only what makes it come before the CPU
                 l.plugin = (openGLSupport == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed :
                            (openGLSupport == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
                 l.preferences = l.pluginSetting = l.project = l.node = true;
-                l.device = glAllowed && glLease && glLease->contextForThisThread();
+                // (its context is taken in the action, after the render locks: OpenGLActionContext)
+                l.device = glAllowed && glLease && glLease->mayUseOpenGLOnThisThread();
                 continue;
             }
             if (getNode()->getPlugin()->getGPUSupport(api) == GPUSupport::None) {
@@ -1247,18 +1260,19 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     }
     StorageModeEnum storage = eStorageModeRAM;
     bool useOpenGL = false;
+    // an OpenGL render that got no context in its action (OpenGLActionContext)
+    bool glNoContext = false;
 
-    if ( !bufferApi && (glLease && glLease->context()) && ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
-                                                            ( ( openGLSupport == ePluginOpenGLRenderSupportYes) && glAllowed) ) ) {
-        // the context of the frame, on its thread only (a tile renders on the CPU)
-        glContext = glLease->contextForThisThread();
-    }
+    // OpenGL may render this, on the frame's thread only (a tile renders on the CPU): its context is taken in the
+    // action, after the render locks (OpenGLActionContext)
+    const bool glPossible = !bufferApi && glLease && glLease->mayUseOpenGLOnThisThread() &&
+                            ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
+                              ( ( openGLSupport == ePluginOpenGLRenderSupportYes) && glAllowed) );
     if (bufferApi) {
         // a render with OpenCL, Metal or CUDA (its session is opened below, after the render locks)
     } else if ( dynamic_cast<DiskCacheNode*>(this) ) {
         storage = eStorageModeDisk;
-    } else if ( glContext && ( (openGLSupport == ePluginOpenGLRenderSupportNeeded) ||
-                             ( ( openGLSupport == ePluginOpenGLRenderSupportYes) && glAllowed) ) ) {
+    } else if (glPossible) {
         // Enable GPU render if the plug-in cannot render another way or if all conditions are met
 
         if (openGLSupport == ePluginOpenGLRenderSupportNeeded && !getNode()->getPlugin()->isOpenGLEnabled()) {
@@ -1287,12 +1301,11 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
             // with this render being executed multiple times. Also, if the render time is different from the caller
             // render time, don't render using OpenGL otherwise we could computed this render multiple times.
             // Ensure that the texture will be at least smaller than the maximum OpenGL texture size.
-            const int maxTextureSize = glContext->info().maxTextureSize;
+            const int maxTextureSize = glLease->maxTextureSize();
             if ( getNode()->isForceCachingEnabled() ||
                  (frameArgs->visitsCount > 1) || (args.time != args.callerRenderTime) ||
                  (roi.width() >= maxTextureSize) || (roi.height() >= maxTextureSize) ) {
                 useOpenGL = false;
-                glContext = nullptr;
             }
         }
         if (useOpenGL) {
@@ -2116,16 +2129,17 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
          **/
         bool useRenderClone = safety == eRenderSafetyInstanceSafe || (safety != eRenderSafetyUnsafe && useOpenGL && !supportsConcurrentOpenGLRenders());
         if (useRenderClone) {
-            // preferably an instance attached to this render's context: attaching it to another one would first wait
-            // for the renders on its context (HostSupport's Attachment)
-            renderInstance = getOrCreateRenderInstance(useOpenGL ? glContext : nullptr);
+            // (an OpenGL render takes its context after the render locks: then, preferably an instance attached to
+            // it, below)
+            renderInstance = getOrCreateRenderInstance(nullptr);
         } else {
             renderInstance = shared_from_this();
         }
         assert(renderInstance);
 
-        // Upstream of a GPU render action, don't wait for the locks (see RenderLock). The frame's OpenGL context is
-        // held for the whole frame, taken before any render lock: this render may wait for them with it.
+        // Upstream of an OpenGL render action, don't wait for the locks (see RenderLock). No OpenGL context is held by
+        // this thread outside one: this render may wait for them (with a queue of a buffer API held, if it is upstream
+        // of an OpenCL, Metal or CUDA action: nobody waits for a queue).
         const bool upstreamOfGPUAction = GPURenderAction::isRunning();
         const RenderLock::Mode lockMode = upstreamOfGPUAction ? RenderLock::Mode::eTryLock : RenderLock::Mode::eLock;
         const bool takesNodeLock = (safety == eRenderSafetyInstanceSafe) || (safety == eRenderSafetyUnsafe) ||
@@ -2153,6 +2167,43 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                 releaseRenderInstance(renderInstance);
             }
             GPURenderAction::refuseWait();
+        }
+
+        // The OpenGL context of the action, last in the lock order (see RenderLock): the thread's (a nested action),
+        // else one of the frame's device, for which a frame render may wait with the render locks held.
+        std::optional<OpenGLActionContext> glActionContext;
+        if (useOpenGL) {
+            glActionContext.emplace(*glLease);
+            glContext = glActionContext->context();
+            if (!glContext) {
+                // all used by other frames (and this render can't wait), or aborted: the CPU, or fail for a plug-in
+                // that needs OpenGL (below)
+                glActionContext.reset();
+                glNoContext = true;
+            } else if (useRenderClone) {
+                // preferably an instance attached to this context (or to none): attaching one that is attached to
+                // another context first detaches it there (HostSupport's Attachment), which waits for that context
+                const OFX::Host::OpenGL::Context* attached = renderInstance->getAttachedOpenGLContext();
+                if ( attached && (attached != glContext) ) {
+                    EffectInstancePtr fitting = getOrCreateRenderInstance(glContext);
+                    if ( ( fitting.get() == this ) && (fitting != renderInstance) && !nodeLock ) {
+                        // the main instance, idle and fitting: its node lock is only tried (this thread holds a
+                        // context, so it waits for nothing)
+                        nodeLock.emplace(&getNode()->getRenderInstancesSharedMutex(), false /*releasable*/,
+                                         RenderLock::Mode::eTryLock);
+                        if ( !nodeLock->owns() ) {
+                            nodeLock.reset();
+                            releaseRenderInstance(fitting);
+                            fitting.reset();
+                        }
+                    }
+                    if ( fitting && (fitting != renderInstance) ) {
+                        // (the node lock taken for the main instance, if it was renderInstance, stays held: no wait)
+                        releaseRenderInstance(renderInstance);
+                        renderInstance = fitting;
+                    }
+                }
+            }
         }
 
 
@@ -2185,7 +2236,11 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         std::optional<OpenGLRenderScope> glRenderScope;
         OFX::Host::OpenGL::Attachment* glAttachment = useOpenGL ? renderInstance->getOpenGLAttachment() : nullptr;
         bool attachGLOK = true;
-        if (useOpenGL) {
+        if (glNoContext) {
+            attachGLOK = false;
+            // a plug-in that can render on the CPU renders again without OpenGL, the others fail for this render
+            renderRetCode = (openGLSupport == ePluginOpenGLRenderSupportNeeded) ? eRenderRoIStatusRenderFailed : eRenderRoIStatusRenderOutOfGPUMemory;
+        } else if (useOpenGL) {
             assert(glContext && glAttachment);
             if (glAttachment) {
                 glRenderScope.emplace(*glAttachment, *glContext);
@@ -2322,10 +2377,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
                                               neededComps,
                                               processChannels);
         }
-        // the textures freed and the context released before the render locks (and the instance); the session of a
+        // the textures freed and the context given back (by the outermost OpenGL action) before the render locks (and
+        // the instance); the session of a
         // buffer API, its thread scope and the frame's queue likewise (the queue goes back to its pool when no other
         // GPU render action of the frame uses it)
         glRenderScope.reset();
+        glActionContext.reset();
         gpuSessionThread.reset();
         gpuSession.reset();
         gpuThreadScope.reset();
@@ -2405,6 +2462,16 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
         return eRenderRoIRetCodeAborted;
     } else if (renderRetCode == eRenderRoIStatusRenderFailed) {
+        if (glNoContext) {
+            // A plug-in that needs OpenGL got no context for this render only: all the contexts are used by other
+            // frames, and this render can't wait for one (a preview, an analysis, an action, the main thread, a
+            // nested frame). Not the node's error: no persistent message, the next render may get one, nor the error
+            // of the nodes downstream, whose input is missing.
+            qDebug() << getScriptName_mt_safe().c_str() << "needs OpenGL rendering, but no OpenGL context is available for this render";
+            OpenGLFrameLease::setNeededRenderGotNoContext();
+
+            return eRenderRoIRetCodeFailed;
+        }
         if ( GraphDepthGuard::hasFailed() ) {
             // the outermost GraphDepthGuard reports the error
             return eRenderRoIRetCodeFailed;
@@ -2677,10 +2744,13 @@ EffectInstance::renderRoIInternal(EffectInstance* self,
 
 
     if (renderStatus != eRenderingFunctorRetFailed) {
-        // The tiles in parallel, without OpenGL for what they render (OpenGLParallelWork, #1927); with a plug-in that
-        // needs OpenGL upstream, which only the frame's thread may render, one after the other on this thread
+        // The tiles in parallel, without a GPU for what they render (OpenGLParallelWork, #1927); one after the other on
+        // this thread with a plug-in upstream that can't render on the CPU, which only the frame's thread may render with
+        // a GPU (upstreamNeedsGPU), and while this thread holds an OpenGL context (an upstream render fetched in an
+        // OpenGL action): the tile threads could wait for render locks or pixels of a thread that waits for that
+        // context (see RenderLock)
         if ( (safety == eRenderSafetyFullySafeFrame) && (planesToRender->rectsToRender.size() > 1) && !planesToRender->useGPU &&
-             !frameArgs->upstreamNeedsOpenGL ) {
+             !frameArgs->upstreamNeedsGPU && !OpenGLFrameLease::contextOfThisThread() ) {
             QThread* currentThread = QThread::currentThread();
             std::unique_ptr<Implementation::TiledRenderingFunctorArgs> tiledArgs(new Implementation::TiledRenderingFunctorArgs);
             tiledArgs->renderFullScaleThenDownscale = renderFullScaleThenDownscale;

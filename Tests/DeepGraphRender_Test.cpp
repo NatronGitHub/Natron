@@ -1764,19 +1764,12 @@ TEST(DeepGraphRender, VeryDeepChainOfDisabledNodes)
     }
     ASSERT_EQ( ePluginOpenGLRenderSupportNeeded, top->getCurrentOpenGLRenderSupport() );
     bool needsOpenGL = false;
-    bool hasLease = false;
-    callWithLittleStackLeft( [&output, &needsOpenGL, &hasLease]() {
+    callWithLittleStackLeft( [&output, &needsOpenGL]() {
         AbortableRenderInfoPtr abortInfo = AbortableRenderInfo::create(false, 0);
         std::unique_ptr<ParallelRenderArgsSetter> setter( makeRenderArgs(output, abortInfo) );
         ParallelRenderArgsPtr args = output->getEffectInstance()->getParallelRenderArgsTLS();
-        hasLease = args && args->openGLLease && args->openGLLease->context();
-        needsOpenGL = args && args->upstreamNeedsOpenGL;
+        needsOpenGL = args && args->upstreamNeedsGPU;
     } );
-    if (!hasLease) {
-        NatronTest::skipPart("the nodes upstream that need OpenGL: the frame got no OpenGL context");
-
-        return;
-    }
     EXPECT_TRUE(needsOpenGL) << "the plug-in that needs OpenGL at the top of the chain was not found";
     printStep("nodes upstream that need OpenGL");
 }
