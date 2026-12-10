@@ -41,6 +41,8 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QString>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -60,6 +62,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/KnobSerialization.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/LogEntry.h"
 #include "Engine/Node.h"
@@ -298,6 +301,105 @@ TEST_F(OfxSuiteStatusTest, MessageStatus)
     // a host-level message (NULL handle) goes to the log
     EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "host log") );
     EXPECT_EQ( kOfxStatFailed, suite->message(0, "NotAMessageType", 0, "OfxSuiteStatus: %s", "host unknown") );
+}
+
+namespace {
+// the number of occurrences of what in text
+int
+countOf(const std::string& text,
+        const std::string& what)
+{
+    int n = 0;
+    for (std::string::size_type pos = text.find(what); pos != std::string::npos; pos = text.find(what, pos + what.size())) {
+        ++n;
+    }
+
+    return n;
+}
+} // anonymous namespace
+
+// In background mode (NatronRenderer, and the tests), where nothing shows the error log, a kOfxMessageLog message of
+// an effect, and a host-level (NULL handle) log, warning or error message, which only go to the log, are also printed
+// on stderr, once, under their context (the node's label, "Plug-in"), as every entry of the log is when it is written;
+// and AppManager::showErrorLog(), which prints the log on stdout, doesn't print them again (#2639).
+TEST_F(OfxSuiteStatusTest, LogMessagesPrintedOnceInBackground)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const OfxMessageSuiteV1* suite = (const OfxMessageSuiteV1*)fetchSuite(kOfxMessageSuite, 1);
+    ASSERT_TRUE(suite != 0);
+    appPTR->clearErrorLog_mt_safe();
+    testing::internal::CaptureStderr();
+    EXPECT_EQ( kOfxStatOK, suite->message(_effect, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "effect log") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageLog, 0, "OfxSuiteStatus: %s", "host log") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageWarning, 0, "OfxSuiteStatus: %s", "host warning") );
+    EXPECT_EQ( kOfxStatOK, suite->message(0, kOfxMessageError, 0, "OfxSuiteStatus: %s", "host error") );
+    const std::string printed = testing::internal::GetCapturedStderr();
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: effect log") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host log") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host warning") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "Plug-in: OfxSuiteStatus: host error") ) << printed;
+    // they stay in the log
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    EXPECT_EQ( 4u, entries.size() );
+
+    // so is any other entry of the log, when it is written (e.g. the OpenGL or auto-save messages), unless the code
+    // that wrote it printed it; and the log, printed later, doesn't print them again
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OfxSuiteStatus"), QDateTime::currentDateTime(), QString::fromUtf8("written to the log") );
+    appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OfxSuiteStatus"), QDateTime::currentDateTime(), QString::fromUtf8("printed by its writer"),
+                                     false, LogEntry::LogEntryColor(), true /*printed*/ );
+    appPTR->showErrorLog();
+    const std::string printedLater = testing::internal::GetCapturedStderr();
+    const std::string shown = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( 1, countOf(printedLater, "OfxSuiteStatus: written to the log") ) << printedLater;
+    EXPECT_EQ( 0, countOf(printedLater, "printed by its writer") ) << printedLater;
+    EXPECT_EQ( 0, countOf(shown, "OfxSuiteStatus") ) << shown;
+    appPTR->getErrorLog_mt_safe(&entries);
+    EXPECT_EQ( 6u, entries.size() );
+    appPTR->clearErrorLog_mt_safe();
+}
+
+// The same for the other messages that go to the log in background mode: an error that a plug-in posts during a render,
+// on a thread other than the main thread (Node::message()), is printed once, and the log is not printed with it (it
+// printed every entry again for each error); a load warning, printed when it is written
+// (reportKnobSerializationWarning()), is not printed again with the log (#2639).
+TEST_F(OfxSuiteStatusTest, ThreadErrorsAndLoadWarningsPrintedOnceInBackground)
+{
+    if ( skipped() ) {
+        return;
+    }
+    ASSERT_TRUE( appPTR->isBackground() );
+    const OfxMessageSuiteV1* suite = (const OfxMessageSuiteV1*)fetchSuite(kOfxMessageSuite, 1);
+    ASSERT_TRUE(suite != 0);
+    appPTR->clearErrorLog_mt_safe();
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    OfxStatus first = kOfxStatFailed, second = kOfxStatFailed;
+    const OfxImageEffectHandle effect = _effect;
+    std::thread thread([suite, effect, &first, &second]() {
+        first = suite->message(effect, kOfxMessageError, 0, "OfxSuiteStatus: %s", "thread error 1");
+        second = suite->message(effect, kOfxMessageError, 0, "OfxSuiteStatus: %s", "thread error 2");
+    });
+    thread.join();
+    reportKnobSerializationWarning("OfxSuiteStatusKnob", "OfxSuiteStatus: load warning");
+    const std::string printed = testing::internal::GetCapturedStderr();
+    const std::string shownWithMessages = testing::internal::GetCapturedStdout();
+    EXPECT_EQ(kOfxStatOK, first);
+    EXPECT_EQ(kOfxStatOK, second);
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: thread error 1") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, _node->getLabel() + ": OfxSuiteStatus: thread error 2") ) << printed;
+    EXPECT_EQ( 1, countOf(printed, "OfxSuiteStatus: load warning") ) << printed;
+    EXPECT_EQ( 0, countOf(shownWithMessages, "OfxSuiteStatus:") ) << shownWithMessages;
+    testing::internal::CaptureStdout();
+    appPTR->showErrorLog();
+    const std::string shown = testing::internal::GetCapturedStdout();
+    EXPECT_EQ( 0, countOf(shown, "OfxSuiteStatus:") ) << shown;
+    appPTR->clearErrorLog_mt_safe();
 }
 
 // progressUpdate: "kOfxStatErrBadHandle - the progress handle was invalid": there is no progress task to

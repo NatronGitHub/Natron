@@ -354,7 +354,7 @@ Node::setNameInternal(const std::string& name,
             if (getColor(&c.r, &c.g, &c.b)) {
                 c.colorSet = true;
             }
-            appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getFullyQualifiedName().c_str()), QDateTime::currentDateTime(), err, false, c);
+            appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getFullyQualifiedName().c_str()), QDateTime::currentDateTime(), err, false, c, true /*printed*/);
             std::cerr << err.toStdString() << std::endl;
 
             return;
@@ -371,7 +371,7 @@ Node::setNameInternal(const std::string& name,
                 if (getColor(&c.r, &c.g, &c.b)) {
                     c.colorSet = true;
                 }
-                appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getFullyQualifiedName().c_str()), QDateTime::currentDateTime(), QString::fromUtf8( e.what() ), false, c );
+                appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(getFullyQualifiedName().c_str()), QDateTime::currentDateTime(), QString::fromUtf8( e.what() ), false, c, true /*printed*/ );
                 std::cerr << e.what() << std::endl;
 
                 return;
@@ -406,7 +406,7 @@ Node::setNameInternal(const std::string& name,
                 if (getColor(&c.r, &c.g, &c.b)) {
                     c.colorSet = true;
                 }
-                appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(oldName.c_str()), QDateTime::currentDateTime(), QString::fromUtf8( err.c_str() ), false, c );
+                appPTR->writeToErrorLog_mt_safe(QString::fromUtf8(oldName.c_str()), QDateTime::currentDateTime(), QString::fromUtf8( err.c_str() ), false, c, true /*printed*/ );
                 std::cerr << err << std::endl;
 
                 return;
