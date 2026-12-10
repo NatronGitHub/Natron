@@ -9,7 +9,7 @@ OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
 # "+j2kwrite": oiio-3.2.3-jpeg2000-small-write.patch, "+cropmip": oiio-3.2.3-oiiotool-croptofull-miplevels.patch,
 # "+jpegioproxy": oiio-3.2.3-jpeg-ioproxy-reopen.patch, "+jpegredres": oiio-3.2.3-jpeg-reducedresolutions.patch,
 # "+rawredres": oiio-3.2.3-raw-reducedresolutions.patch, "+findwebp": oiio-3.2.3-findwebp.patch,
-# "+htj2k+uhdr": built against openjph.sh and libultrahdr.sh)
+# "+htj2k+uhdr": built against openjph.sh and libultrahdr.sh, with oiio-3.2.3-jpeg-uhdr-colorspace.patch)
 OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip+jpegioproxy+jpegredres+rawredres+findwebp+htj2k+uhdr"
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
 OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
