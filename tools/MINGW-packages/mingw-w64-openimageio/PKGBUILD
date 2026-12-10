@@ -5,8 +5,10 @@ pkgbase=mingw-w64-natron_${_realname}
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
 # The same version as Natron's macOS build (tools/MacPorts/graphics/openimageio).
 # Built against natron_libraw-gpl3 (in its private prefix), with JPEG XL (#980) and without FFmpeg.
+# The same optional formats as macOS and Linux: GIF, WebP, HTJ2K (OpenJPH), Ultra HDR JPEG
+# (libultrahdr), and no TBB.
 pkgver=3.2.3.0
-pkgrel=2
+pkgrel=3
 pkgdesc="A library for reading and writing images, including classes, utilities, and applications (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -28,6 +30,9 @@ depends=("${MINGW_PACKAGE_PREFIX}-boost"
          "${MINGW_PACKAGE_PREFIX}-libpng"
          "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl3>=0.22.3"
          "${MINGW_PACKAGE_PREFIX}-libtiff"
+         # Ultra HDR JPEG (a JPEG with an HDR gain map); Natron's libultrahdr, without OpenGL ES
+         # (mingw-w64-libultrahdr, which replaces MSYS2's)
+         "${MINGW_PACKAGE_PREFIX}-libultrahdr"
          "${MINGW_PACKAGE_PREFIX}-libwebp"
          "${MINGW_PACKAGE_PREFIX}-opencolorio"
          "${MINGW_PACKAGE_PREFIX}-openexr"
@@ -132,8 +137,11 @@ build() {
     -DBUILD_TESTING=OFF \
     -DSTOP_ON_WARNING=OFF \
     -DUSE_GIF=ON \
+    -DUSE_WEBP=ON \
+    -DUSE_LIBUHDR=ON \
     -DUSE_HEIF=ON \
     -DUSE_OPENJPEG=ON \
+    -DUSE_OPENJPH=ON \
     -DUSE_LIBRAW=ON \
     -DUSE_NUKE=OFF \
     -DLibRaw_ROOT="${MINGW_PREFIX}/libraw-gpl3" \
@@ -144,7 +152,7 @@ build() {
     -DUSE_PTEX=OFF \
     -DUSE_DICOM=OFF \
     -DUSE_JXL=ON \
-    -DOpenImageIO_REQUIRED_DEPS=JXL \
+    -DOpenImageIO_REQUIRED_DEPS="JXL;openjph;libuhdr;WebP;GIF" \
     -DUSE_OPENVDB=OFF \
     -DUSE_TBB=OFF \
     -DCMAKE_SHARED_LINKER_FLAGS=" -Wl,--export-all-symbols -Wl,--enable-auto-import " \

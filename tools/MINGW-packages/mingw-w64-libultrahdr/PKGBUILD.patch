@@ -1,0 +1,47 @@
+--- PKGBUILD.orig	2026-12-11 07:55:00
++++ PKGBUILD	2026-12-11 07:55:00
+@@ -1,18 +1,30 @@
+ # Maintainer: Alexey Pavlov <alexpux@gmail.com>
+ 
++# Natron: MSYS2's mingw-w64-libultrahdr (PKGBUILD.orig, msys2/MINGW-packages
++# 819d47a3e1) built without OpenGL ES (UHDR_ENABLE_GLES=OFF), as on macOS and
++# Linux, so that it doesn't import ANGLE's libEGL.dll and libGLESv2.dll.
++# natron_openimageio links it, so the installer would bundle them in bin/, and
++# Qt 5 (built with -opengl dynamic) would then give an OpenGL ES context
++# through ANGLE on machines without desktop OpenGL 2.0 instead of failing
++# clearly. OIIO never uses libultrahdr's GPU path. Same pkgname as MSYS2's, so
++# it replaces the system package; pkgrel is 1.1, above MSYS2's 1.5.1-1. MSYS2
++# keeps GLES on, so a newer MSYS2 package must be rebased on, not taken
++# (NATRON_REPO_OVERRIDES_REQUIRED; see "Packages that replace MSYS2's" in
++# ../README.md).
++
+ _realname=libultrahdr
+ pkgbase=mingw-w64-${_realname}
+ pkgname="${MINGW_PACKAGE_PREFIX}-${_realname}"
+ pkgver=1.5.1
+-pkgrel=1
+-pkgdesc="Library for encoding and decoding ultrahdr images (mingw-w64)"
++pkgrel=1.1
++pkgdesc="Library for encoding and decoding ultrahdr images (mingw-w64, Natron: without OpenGL ES)"
+ arch=('any')
+-mingw_arch=('mingw64' 'ucrt64' 'clang64' 'clangarm64')
++mingw_arch=('ucrt64' 'clangarm64')
+ url="https://github.com/google/libultrahdr"
+ msys2_repository_url='https://github.com/google/libultrahdr'
+ license=('spdx:Apache-2.0 AND MIT')
+-depends=("${MINGW_PACKAGE_PREFIX}-angleproject"
+-         "${MINGW_PACKAGE_PREFIX}-cc-libs"
++# Natron: no angleproject (no OpenGL ES)
++depends=("${MINGW_PACKAGE_PREFIX}-cc-libs"
+          "${MINGW_PACKAGE_PREFIX}-libjpeg-turbo"
+          "${MINGW_PACKAGE_PREFIX}-libwinpthread")
+ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
+@@ -47,7 +59,7 @@
+     -DCMAKE_INSTALL_PREFIX=${MINGW_PREFIX} \
+     -DCMAKE_DLL_NAME_WITH_SOVERSION=ON \
+     "${extra_config[@]}" \
+-    -DUHDR_ENABLE_GLES=ON \
++    -DUHDR_ENABLE_GLES=OFF \
+     -S "${_realname}-${pkgver}" \
+     -B "build-${MSYSTEM}"
+ 
