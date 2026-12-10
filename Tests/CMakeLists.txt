@@ -26,6 +26,7 @@ set(Tests_SOURCES
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
     DocumentationServer_Test.cpp
+    ExpressionCallArguments_Test.cpp
     ExpressionDepsRenderArgs_Test.cpp
     ExpressionSetError_Test.cpp
     ExpressionThisApp_Test.cpp
