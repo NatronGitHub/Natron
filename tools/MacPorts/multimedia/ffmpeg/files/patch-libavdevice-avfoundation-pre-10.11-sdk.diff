@@ -1,0 +1,11 @@
+--- libavdevice/avfoundation.m
++++ libavdevice/avfoundation.m
+@@ -1064,7 +1064,7 @@ static NSString *avf_audio_serial_for_uid(NSString *uid)
+ {
+     if (![uid hasPrefix:@"AppleUSBAudioEngine:"])
+         return nil;
+-    NSArray<NSString *> *fields = [uid componentsSeparatedByString:@":"];
++    NSArray *fields = [uid componentsSeparatedByString:@":"];
+     if (fields.count < 5)
+         return nil;
+     NSString *serial = fields[fields.count - 2];
