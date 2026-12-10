@@ -612,7 +612,7 @@ public:
     int optionIndexOrFirst(int index) const;
 
     /// The option ID of each keyframe of each dimension, by keyframe time (ChoiceExtraData::_keyframeChoiceStrings)
-    typedef std::vector<std::map<double, std::string> > KeyframeOptionIDs;
+    typedef KeyframeStrings KeyframeOptionIDs;
 
     /**
      * @brief The option ID of every keyframe, which a project saves next to the index curves: empty if no dimension is

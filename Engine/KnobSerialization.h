@@ -89,7 +89,8 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define KNOB_SERIALIZATION_INTRODUCES_DIMENSION_CHOICE_LABELS 15
 // the string of every keyframe, by keyframe time, one map per dimension ("KeyframeStrings", after the values): the option
 // ID of each keyframe of a choice, next to the index curve, which stays as before (a loaded keyframe gets the option of
-// its ID: KnobChoice::restoreKeyframeOptions())
+// its ID: KnobChoice::restoreKeyframeOptions()); the string of each keyframe of a String knob at its exact time, which
+// older versions saved by integer time, of the first dimension only ("StringsAnimation")
 #define KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS 16
 #define KNOB_SERIALIZATION_VERSION KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS
 
@@ -106,8 +107,8 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 #define MASTER_SERIALIZATION_VERSION MASTER_SERIALIZATION_INTRODUCE_MASTER_NODE_NAME_FULL
 
 #if !defined(SBK_RUN) && !defined(Q_MOC_RUN)
-// The strings of the keyframes ("KeyframeStrings": the option IDs of the keyframes of a Choice,
-// ChoiceExtraData::_keyframeChoiceStrings) are saved without the class information (class_id, tracking level and
+// The strings of the keyframes ("KeyframeStrings": the strings of a String knob, the option IDs of the keyframes of a
+// Choice, ChoiceExtraData::_keyframeChoiceStrings) are saved without the class information (class_id, tracking level and
 // version attributes) that an archive writes on the first object of each class only. Natron reads every knob element of
 // a file, in the order it wrote them, but a project edited by hand or by a script (as the tests make the projects of
 // older versions) may have lost the element that carries it: the next ones would then be read with the version of
@@ -115,9 +116,10 @@ GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
 typedef std::pair<const double, std::string> KnobSerializationKeyframeString;
 typedef std::map<double, std::string> KnobSerializationKeyframeStrings;
 typedef std::vector<KnobSerializationKeyframeStrings> KnobSerializationDimensionKeyframeStrings;
-static_assert(std::is_same<KnobSerializationDimensionKeyframeStrings,
-              NATRON_NAMESPACE::KnobChoice::KeyframeOptionIDs>::value,
-              "the option IDs of the keyframes are saved with the type of KnobChoice::getKeyframeOptionIDs()");
+static_assert(std::is_same<KnobSerializationDimensionKeyframeStrings, NATRON_NAMESPACE::KeyframeStrings>::value &&
+              std::is_same<KnobSerializationDimensionKeyframeStrings, NATRON_NAMESPACE::KnobChoice::KeyframeOptionIDs>::value,
+              "the strings of the keyframes are saved with the type of AnimatingKnobStringHelper::saveAnimation() and "
+              "KnobChoice::getKeyframeOptionIDs()");
 BOOST_CLASS_IMPLEMENTATION(KnobSerializationKeyframeString, boost::serialization::object_serializable)
 BOOST_CLASS_IMPLEMENTATION(KnobSerializationKeyframeStrings, boost::serialization::object_serializable)
 BOOST_CLASS_IMPLEMENTATION(KnobSerializationDimensionKeyframeStrings, boost::serialization::object_serializable)
@@ -410,7 +412,7 @@ public:
         if (hasAnimation) {
             AnimatingKnobStringHelper* isAnimatedString = dynamic_cast<AnimatingKnobStringHelper*>( _knob.get() );
             if (isAnimatedString) {
-                // the strings are saved by time in KnobSerialization ("StringsAnimation")
+                // the strings are saved by time in KnobSerialization ("KeyframeStrings")
                 Curve c;
                 isAnimatedString->getCurveForSerialization(_dimension, &c);
                 ar & ::boost::serialization::make_nvp("Curve", c);
@@ -717,11 +719,11 @@ private:
             isParametric->saveParametricCurves(&curves);
             ar & ::boost::serialization::make_nvp("ParametricCurves", curves);
         } else if (isString || isBytes) {
-            std::map<int, std::string> extraDatas; // (none for a KnobBytes, which doesn't animate)
+            KnobSerializationDimensionKeyframeStrings strings; // (none for a KnobBytes, which doesn't animate)
             if (isString) {
-                isString->saveAnimation(&extraDatas);
+                isString->saveAnimation(&strings);
             }
-            ar & ::boost::serialization::make_nvp("StringsAnimation", extraDatas);
+            ar & ::boost::serialization::make_nvp("KeyframeStrings", strings);
         } else if (cdata) {
             // The keyframes keep their indices in the curves above, and get their option IDs here. (Natron 2.5 doesn't
             // read this layout: it refuses a knob of a later version, and a project of Natron 2.6, NodeSerialization 16.)
@@ -854,12 +856,22 @@ private:
                 }
             }
         } else if (isStringAnimated) {
-            std::map<int, std::string> extraDatas;
-            ar & ::boost::serialization::make_nvp("StringsAnimation", extraDatas);
             ///Don't load animation for input image files: they no longer hold keyframes
             // in the Reader context, the script name must be kOfxImageEffectFileParamName, @see kOfxImageEffectContextReader
-            if ( !isFile || ( isFile && (isFile->getName() != kOfxImageEffectFileParamName) ) ) {
-                isStringAnimated->loadAnimation(extraDatas);
+            const bool loadsAnimation = !isFile || ( isFile && (isFile->getName() != kOfxImageEffectFileParamName) );
+            if (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) {
+                KnobSerializationDimensionKeyframeStrings strings;
+                ar & ::boost::serialization::make_nvp("KeyframeStrings", strings);
+                if (loadsAnimation) {
+                    isStringAnimated->loadAnimation(strings);
+                }
+            } else {
+                // the strings of the first dimension, by integer time
+                std::map<int, std::string> strings;
+                ar & ::boost::serialization::make_nvp("StringsAnimation", strings);
+                if (loadsAnimation) {
+                    isStringAnimated->loadLegacyAnimation(strings);
+                }
             }
         } else if ( isChoice && (version >= KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS) ) {
             ChoiceExtraData* cData = dynamic_cast<ChoiceExtraData*>(_extraData);
