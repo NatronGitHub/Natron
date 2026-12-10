@@ -3,7 +3,8 @@
 _realname=seexpr
 pkgbase=mingw-w64-natron_${_realname}-git
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-git"
-gitcommit=a5f02bb #v1-2.11
+# the full commit (what the git source is checked against: a git source has no checksum, SKIP)
+gitcommit=a5f02bb03199630759b0b94a64f37ce56c08675a #v1-2.11
 pkgver=86.a5f02bb
 pkgrel=7
 pkgdesc="Arithmetic expression language"

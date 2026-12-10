@@ -474,9 +474,8 @@ if [ -d "${TMP_PORTABLE_DIR}/lib/python${PYVER}" ]; then
     rm -rf "${TMP_PORTABLE_DIR}/lib/python${PYVER}"
 fi
 
-# The whitelist of python site-packages:
-#python_site_packages=(easy_install.py easy_install.pyc pip pkg_resources PySide README setuptools wheel shiboken.so)
-# Note that pip and dependencies were already installed by get-pip.py
+# The allowlist of python site-packages:
+# (pip and the other Python packages are installed later, by bundle_python_packages)
 # The PySide packages go to Plugins/ (which Natron adds to sys.path, see
 # Global/PythonUtils.cpp), with a symbolic link in site-packages.
 python_site_packages=(PySide2 shiboken2)
@@ -567,12 +566,10 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT)
-    fetch_get_pip
-    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}"
-    rm get-pip.py
-    # qtpy, and other useful Python packages
-    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}" "$BUNDLED_PYTHON_PSUTIL"
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones), at the versions
+    # and with the sha256 of sdk-common.sh and common.sh
+    bundle_python_packages "${NATRON_PYTHON}" -- "${PYTHON_SETUPTOOLS_REQUIREMENTS[@]}" "$PYTHON_PACKAGING_REQUIREMENT" \
+        "${BUNDLED_PYTHON_REQUIREMENTS[@]}" "$BUNDLED_PYTHON_PSUTIL"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true

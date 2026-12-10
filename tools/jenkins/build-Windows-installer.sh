@@ -300,13 +300,10 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT).
-    # The bundle's Python runs get-pip.py (ensurepip is not shipped, see python-exclude.txt).
-    fetch_get_pip
-    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP"
-    rm get-pip.py
-    # qtpy, and other useful Python packages (no psutil)
-    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}"
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones; no setuptools,
+    # wheel and psutil), at the versions and with the sha256 of sdk-common.sh and common.sh.
+    # The bundle's Python installs pip from its wheel (ensurepip is not shipped, see python-exclude.txt).
+    bundle_python_packages "${NATRON_PYTHON}" -- "$PYTHON_PACKAGING_REQUIREMENT" "${BUNDLED_PYTHON_REQUIREMENTS[@]}"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true

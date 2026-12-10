@@ -1090,14 +1090,13 @@ if [ -x "${NATRON_PYTHON}" ]; then
     #"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" "${package}/Contents/Frameworks/Python.framework" "${DYNLOAD}/"*.so
     echo "*** Installing pip"
     pushd "${PYDIR}/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT)
-    fetch_get_pip
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones), at the versions
+    # and with the sha256 of sdk-common.sh and common.sh, installed by the SDK's Python into the
+    # bundle's site-packages
     PYTHON_PATH="$SDK_HOME/lib/python${PYVER}"
-    #"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" get-pip.py
-    "${PY_EXE}" get-pip.py "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}" --target "${PYDIR}/site-packages"
-    rm get-pip.py
-    # qtpy, and other useful Python packages
-    "${PY_EXE}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}" "$BUNDLED_PYTHON_PSUTIL" --upgrade --target "${PYDIR}/site-packages"
+    bundle_python_packages "${PY_EXE}" --upgrade --target "${PYDIR}/site-packages" -- \
+        "${PYTHON_SETUPTOOLS_REQUIREMENTS[@]}" "$PYTHON_PACKAGING_REQUIREMENT" \
+        "${BUNDLED_PYTHON_REQUIREMENTS[@]}" "$BUNDLED_PYTHON_PSUTIL"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${PY_EXE}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true
