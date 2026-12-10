@@ -250,11 +250,12 @@ if [ "$PKGOS" = "OSX" ]; then
     )
 fi
 
-if command -v ninja >/dev/null 2>&1; then
-    CMAKE_FLAGS+=(-G Ninja)
-elif [ "$PKGOS" = "Windows" ]; then
-    CMAKE_FLAGS+=(-G "MSYS Makefiles")
+# every CMake build uses Ninja (the SDKs, MacPorts and MSYS2 provide it)
+if ! command -v ninja >/dev/null 2>&1; then
+    echo "Error: ninja not found in PATH"
+    exit 1
 fi
+CMAKE_FLAGS+=(-G Ninja)
 
 # Extra cmake flags passed from the command line (split on spaces, no globbing)
 read -r -a CMAKE_FLAGS_EXTRA <<< "${NATRON_EXTRA_CMAKE_FLAGS:-}"
