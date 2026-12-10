@@ -196,7 +196,7 @@ if(WIN32)
     # Debug builds need minimal optimizations to avoid excessive link times and link errors related to Eigen.
     add_compile_options($<$<CONFIG:Debug>:-O>)
 endif()
-# Only for the Windows settings below, which need it at configure time: Natron is built on Windows
+# Only for the Windows setting below, which needs it at configure time: Natron is built on Windows
 # with MSYS2 and Ninja, a single-configuration generator that sets CMAKE_BUILD_TYPE.
 set(IS_DEBUG_BUILD OFF)
 if(CMAKE_BUILD_TYPE MATCHES "^(debug|Debug|DEBUG)$")
@@ -327,9 +327,12 @@ if(SHIBOKEN_QT_FRAMEWORK_ARGS)
     list(REMOVE_DUPLICATES SHIBOKEN_QT_FRAMEWORK_ARGS)
 endif()
 
-if(IS_DEBUG_BUILD AND WIN32)
-    # Remove NDEBUG from Shiboken INTERFACE_COMPILE_DEFINITIONS so it is not inherited in debug builds.
-    get_property(SHIBOKEN_DEFS TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS)
+# A Release Shiboken (the Natron SDKs, MSYS2) puts NDEBUG in the INTERFACE_COMPILE_DEFINITIONS of its library
+# target, so everything that links it would inherit it, and a Debug build would have no assertions. Remove it on
+# every platform and in every configuration: the build type (CMAKE_CXX_FLAGS_<CONFIG>) and NATRON_NO_ASSERTIONS
+# decide whether NDEBUG is defined. The PySide targets define no NDEBUG.
+get_property(SHIBOKEN_DEFS TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS)
+if(SHIBOKEN_DEFS)
     list(REMOVE_ITEM SHIBOKEN_DEFS NDEBUG)
     set_property(TARGET ${SHIBOKEN_LIB} PROPERTY INTERFACE_COMPILE_DEFINITIONS ${SHIBOKEN_DEFS})
 endif()
