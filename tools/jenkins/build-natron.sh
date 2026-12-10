@@ -329,9 +329,6 @@ fi
 if [ "$PKGOS" = "Linux" ]; then
     rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
     ln -sf "$SDK_HOME"/lib .
-    # Note: Several suppression files can be passed to valgrind.
-    # There is an automatic tool to generate libc/libstdc++/Qt
-    # suppressions at https://github.com/AlekSi/valgrind-suppressions
     # run_with_backtrace (common.sh): a hung test prints the backtraces of all threads (#2137)
     if [ "${ARCH:-$(uname -m)}" = aarch64 ]; then
         # valgrind is about 10 times slower on aarch64 than on x86_64: the suite doesn't fit in
@@ -340,7 +337,10 @@ if [ "$PKGOS" = "Linux" ]; then
     else
         # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
         # the suite took 21 min under valgrind on a GitHub x86_64 runner on 2026-12-06, 30 min on 2026-12-09
-        run_with_backtrace 3600 env GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TEST_BINARY_TO_RUN}"
+        # NATRON_VALGRIND (common.sh): fails on any error outside the suppressions
+        status=0
+        run_with_backtrace 3600 env "${NATRON_VALGRIND_ENV[@]}" GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" "${NATRON_VALGRIND[@]}" "${TEST_BINARY_TO_RUN}" || status=$?
+        valgrind_status "$status"
     fi
     rm -f lib || true
     # ITS NOT POSSIBLE TO RUN THE WIN TESTS HERE, DO IT IN THE INSTALLER SCRIPT
