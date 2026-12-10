@@ -107,6 +107,7 @@ def createInstance(app, group):
 KNOBS_COUNT_TAG = b"<ProjectKnobsCount>4</ProjectKnobsCount>"
 FORMATS_TAG = b"\t<AdditionalFormats"
 CALLBACK = "loadInfoCallback"
+# a project knob in the format of the knobs of ProjectFileFormat-2.5.ntp (KnobSerialization 14)
 CALLBACK_KNOB = (b"""\t<item>
 \t\t<Name>afterProjectLoad</Name>
 \t\t<Type>String</Type>

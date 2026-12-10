@@ -69,8 +69,12 @@ Knobs are Natron's animated, expression-driven parameters. The hierarchy is:
 - ``StringAnimationManager`` animates string values (``AnimatingKnobStringHelper``).
   The curve value of a string keyframe is the id of its string in a table of
   interned strings, which is only valid inside one Natron process. Projects store
-  the strings by time (``StringsAnimation``) and the keyframe indices as curve values,
-  which is the format older versions such as 2.5 read.
+  the string of each keyframe at its exact time, one map per dimension
+  (``KeyframeStrings``, the element in which a Choice saves the option ID of each
+  keyframe), and the keyframe indices as curve values. Projects of older versions,
+  such as 2.5, have the strings of the first dimension by integer time
+  (``StringsAnimation``): a keyframe at a fractional time gets the string saved at
+  the integer part of its time.
   Never expose or persist the ids: ``Curve::getValueAt()`` and
   ``Curve::getKeyFramesForDisplay_mt_safe()`` return keyframe indices for string curves.
 

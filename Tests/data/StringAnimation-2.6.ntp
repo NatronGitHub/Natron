@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!DOCTYPE boost_serialization>
+<boost_serialization signature="serialization::archive" version="19">
+<Background_project>1</Background_project>
+<Project class_id="0" tracking_level="0" version="6">
+	<VersionMajor>2</VersionMajor>
+	<VersionMinor>6</VersionMinor>
+	<VersionRev>0</VersionRev>
+	<GitBranch>master</GitBranch>
+	<GitCommit>d9dcaf1cf836b8f4cd15b2ed13e01b82c834dbe2</GitCommit>
+	<OS>MacOSX</OS>
+	<Bits>64</Bits>
+	<NodesCollection class_id="1" tracking_level="0" version="1">
+		<NodesCount>1</NodesCount>
+		<item class_id="2" tracking_level="0" version="16">
+			<Plugin_label>Dot1</Plugin_label>
+			<Plugin_script_name>Dot1</Plugin_script_name>
+			<Plugin_id>fr.inria.built-in.Dot</Plugin_id>
+			<PythonModule></PythonModule>
+			<PythonModuleVersion>0</PythonModuleVersion>
+			<Plugin_major_version>1</Plugin_major_version>
+			<Plugin_minor_version>0</Plugin_minor_version>
+			<KnobsCount>0</KnobsCount>
+			<Inputs_map class_id="3" tracking_level="0" version="0">
+				<count>0</count>
+				<item_version>0</item_version>
+			</Inputs_map>
+			<KnobsAge>11509332383719667104</KnobsAge>
+			<MasterNode></MasterNode>
+			<HasRotoContext>0</HasRotoContext>
+			<HasTrackerContext>0</HasTrackerContext>
+			<MultiInstanceParent></MultiInstanceParent>
+			<UserPagesCount>1</UserPagesCount>
+			<item class_id="4" tracking_level="0" version="0">
+				<Name>userNatron</Name>
+				<Label>User</Label>
+				<Secret>0</Secret>
+				<IsTab>0</IsTab>
+				<IsOpened>0</IsOpened>
+				<NbChildren>1</NbChildren>
+				<Type>Regular</Type>
+				<item class_id="5" tracking_level="0" version="15">
+					<Name>myString</Name>
+					<Type>String</Type>
+					<Dimension>1</Dimension>
+					<Secret>0</Secret>
+					<MasterIsAlias>0</MasterIsAlias>
+					<item class_id="6" tracking_level="0" version="7">
+						<Enabled>1</Enabled>
+						<HasAnimation>1</HasAnimation>
+						<Curve class_id="7" tracking_level="0" version="0">
+							<KeyFrameSet class_id="8" tracking_level="0" version="0">
+								<count>4</count>
+								<item_version>0</item_version>
+								<item class_id="9" tracking_level="0" version="0">
+									<Time>1.00000000000000000e+00</Time>
+									<Value>0.00000000000000000e+00</Value>
+									<InterpolationMethod>0</InterpolationMethod>
+									<LeftDerivative>0.00000000000000000e+00</LeftDerivative>
+									<RightDerivative>2.25000000000000000e+00</RightDerivative>
+								</item>
+								<item>
+									<Time>3.00000000000000000e+00</Time>
+									<Value>1.00000000000000000e+00</Value>
+									<InterpolationMethod>0</InterpolationMethod>
+									<LeftDerivative>0.00000000000000000e+00</LeftDerivative>
+									<RightDerivative>0.00000000000000000e+00</RightDerivative>
+								</item>
+								<item>
+									<Time>5.00000000000000000e+00</Time>
+									<Value>2.00000000000000000e+00</Value>
+									<InterpolationMethod>0</InterpolationMethod>
+									<LeftDerivative>0.00000000000000000e+00</LeftDerivative>
+									<RightDerivative>0.00000000000000000e+00</RightDerivative>
+								</item>
+								<item>
+									<Time>1.25000000000000000e+01</Time>
+									<Value>3.00000000000000000e+00</Value>
+									<InterpolationMethod>0</InterpolationMethod>
+									<LeftDerivative>2.00000000000000011e-01</LeftDerivative>
+									<RightDerivative>0.00000000000000000e+00</RightDerivative>
+								</item>
+							</KeyFrameSet>
+						</Curve>
+						<Value>a</Value>
+						<Default></Default>
+						<HasMaster>0</HasMaster>
+						<Expression></Expression>
+						<ExprHasRet>0</ExprHasRet>
+					</item>
+					<StringsAnimation class_id="10" tracking_level="0" version="0">
+						<count>4</count>
+						<item_version>0</item_version>
+						<item class_id="11" tracking_level="0" version="0">
+							<first>1</first>
+							<second>a</second>
+						</item>
+						<item>
+							<first>3</first>
+							<second>d</second>
+						</item>
+						<item>
+							<first>5</first>
+							<second>b</second>
+						</item>
+						<item>
+							<first>12</first>
+							<second>c &lt;&amp;&gt;</second>
+						</item>
+					</StringsAnimation>
+					<UserKnob>1</UserKnob>
+					<Label>My string</Label>
+					<Help></Help>
+					<NewLine>1</NewLine>
+					<Evaluate>1</Evaluate>
+					<Animates>1</Animates>
+					<Persistent>1</Persistent>
+					<IsLabel>0</IsLabel>
+					<IsMultiLine>0</IsMultiLine>
+					<UseRichText>0</UseRichText>
+				</item>
+			</item>
+			<PagesCount>1</PagesCount>
+			<name>userNatron</name>
+			<Children>0</Children>
+			<UserComponents class_id="12" tracking_level="0" version="0">
+				<count>0</count>
+				<item_version>2</item_version>
+			</UserComponents>
+			<CacheID>Dot1</CacheID>
+			<ConvertedPyPlugID></ConvertedPyPlugID>
+			<ConvertedPyPlugVersion>0</ConvertedPyPlugVersion>
+			<ConvertedPyPlugLabel></ConvertedPyPlugLabel>
+			<ConvertedPyPlugGrouping></ConvertedPyPlugGrouping>
+			<ConvertedPyPlugDescription></ConvertedPyPlugDescription>
+			<ConvertedPyPlugIconFilePath></ConvertedPyPlugIconFilePath>
+		</item>
+	</NodesCollection>
+	<ProjectKnobsCount>2</ProjectKnobsCount>
+	<item>
+		<Name>projectPaths</Name>
+		<Type>Path</Type>
+		<Dimension>1</Dimension>
+		<Secret>0</Secret>
+		<MasterIsAlias>0</MasterIsAlias>
+		<item>
+			<Enabled>1</Enabled>
+			<HasAnimation>0</HasAnimation>
+			<Value>&lt;Name&gt;OCIO&lt;/Name&gt;&lt;Value&gt;&lt;/Value&gt;&lt;Name&gt;Project&lt;/Name&gt;&lt;Value&gt;/private/tmp/ff9/strshare-fixture&lt;/Value&gt;</Value>
+			<Default></Default>
+			<HasMaster>0</HasMaster>
+			<Expression></Expression>
+			<ExprHasRet>0</ExprHasRet>
+		</item>
+		<UserKnob>0</UserKnob>
+	</item>
+	<item>
+		<Name>lastSaveDate</Name>
+		<Type>String</Type>
+		<Dimension>1</Dimension>
+		<Secret>0</Secret>
+		<MasterIsAlias>0</MasterIsAlias>
+		<item>
+			<Enabled>0</Enabled>
+			<HasAnimation>0</HasAnimation>
+			<Value>Thu Dec 10 09:55:12 2026</Value>
+			<Default></Default>
+			<HasMaster>0</HasMaster>
+			<Expression></Expression>
+			<ExprHasRet>0</ExprHasRet>
+		</item>
+		<StringsAnimation>
+			<count>0</count>
+			<item_version>0</item_version>
+		</StringsAnimation>
+		<UserKnob>0</UserKnob>
+	</item>
+	<AdditionalFormats class_id="13" tracking_level="0" version="0">
+		<count>0</count>
+		<item_version>3</item_version>
+	</AdditionalFormats>
+	<Timeline_current_time>1</Timeline_current_time>
+	<CreationDate>1796892912550</CreationDate>
+</Project>
+</boost_serialization>
+

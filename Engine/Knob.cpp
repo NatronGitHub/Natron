@@ -6893,24 +6893,27 @@ AnimatingKnobStringHelper::setCustomInterpolation(customParamInterpolationV1Entr
 }
 
 void
-AnimatingKnobStringHelper::loadAnimation(const std::map<int, std::string> & keyframes)
+AnimatingKnobStringHelper::loadAnimation(const KeyframeStrings& keyframes)
 {
-    // Projects store the string of each keyframe by time (see saveAnimation()). The values of the keyframes in
-    // the curve are indices in this list, which were wrong in projects saved by older versions if a keyframe was
-    // added before or removed between existing keyframes (issue #1290): ignore them.
+    // Projects store the string of each keyframe by time (see saveAnimation()). The values of the keyframes in the
+    // curve are indices, which were wrong in projects saved by older versions if a keyframe was added before or removed
+    // between existing keyframes (issue #1290): ignore them.
     for (int dim = 0; dim < getDimension(); ++dim) {
         CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
         if ( !curve || (curve->getKeyFramesCount() == 0) ) {
             continue;
         }
+        const std::map<double, std::string> empty;
+        const std::map<double, std::string>& strings = ( dim < (int)keyframes.size() ) ? keyframes[dim] : empty;
         KeyFrameSet keys = curve->getKeyFrames_mt_safe();
         KeyFrameSet newKeys;
         for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
             std::string v;
-            if ( !keyframes.empty() ) {
-                // The times are saved as integers: use the last saved time at or before the keyframe time.
-                std::map<int, std::string>::const_iterator found = keyframes.upper_bound( (int)it->getTime() );
-                if ( found != keyframes.begin() ) {
+            if ( !strings.empty() ) {
+                // the string saved at the time of the keyframe; a file edited by hand may not have it: the last saved
+                // time before, as older projects have it (loadLegacyAnimation())
+                std::map<double, std::string>::const_iterator found = strings.upper_bound( it->getTime() );
+                if ( found != strings.begin() ) {
                     --found;
                 }
                 v = found->second;
@@ -6924,21 +6927,46 @@ AnimatingKnobStringHelper::loadAnimation(const std::map<int, std::string> & keyf
 }
 
 void
-AnimatingKnobStringHelper::saveAnimation(std::map<int, std::string>* keyframes) const
+AnimatingKnobStringHelper::loadLegacyAnimation(const std::map<int, std::string> & keyframes)
 {
-    CurvePtr curve = getCurve(ViewIdx(0), 0, true /*byPassMaster*/);
-
-    if (!curve) {
-        return;
+    // The times were saved as integers, of the first dimension only: each keyframe of each dimension gets the string of
+    // the last saved time at or before its time (if several keyframes had the same integer part, only the first one
+    // was saved).
+    KeyframeStrings strings( getDimension() );
+    for (int dim = 0; dim < getDimension() && !keyframes.empty(); ++dim) {
+        CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
+        if (!curve) {
+            continue;
+        }
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            std::map<int, std::string>::const_iterator found = keyframes.upper_bound( (int)it->getTime() );
+            if ( found != keyframes.begin() ) {
+                --found;
+            }
+            strings[dim][it->getTime()] = found->second;
+        }
     }
-    KeyFrameSet keys = curve->getKeyFrames_mt_safe();
-    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
-        std::string v;
-        stringFromKeyFrameValue(it->getValue(), &v);
-        // The project format stores integer times, as before: keyframes at fractional times are truncated, and
-        // if several keyframes have the same integer part, only the first one is saved. loadAnimation() gives
-        // the others the string of the last saved time at or before their time.
-        keyframes->insert( std::make_pair( (int)it->getTime(), v ) );
+    loadAnimation(strings);
+}
+
+void
+AnimatingKnobStringHelper::saveAnimation(KeyframeStrings* keyframes) const
+{
+    keyframes->clear();
+    for (int dim = 0; dim < getDimension(); ++dim) {
+        CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
+        if ( !curve || (curve->getKeyFramesCount() == 0) ) {
+            continue;
+        }
+        keyframes->resize( getDimension() );
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            std::string v;
+            stringFromKeyFrameValue(it->getValue(), &v);
+            // the exact time: older projects saved it as an integer (loadLegacyAnimation())
+            (*keyframes)[dim][it->getTime()] = v;
+        }
     }
 }
 

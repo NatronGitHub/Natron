@@ -2467,6 +2467,11 @@ typedef std::weak_ptr<KnobDoubleBase> KnobDoubleBaseWPtr;
 typedef std::weak_ptr<KnobIntBase> KnobIntBaseWPtr;
 typedef std::weak_ptr<KnobStringBase> KnobStringBaseWPtr;
 
+/// The string of each keyframe of each dimension of a knob, by keyframe time, as projects save them ("KeyframeStrings"):
+/// the strings of a String knob (AnimatingKnobStringHelper::saveAnimation()), the option IDs of a choice
+/// (KnobChoice::getKeyframeOptionIDs())
+typedef std::vector<std::map<double, std::string> > KeyframeStrings;
+
 class AnimatingKnobStringHelper
     : public KnobStringBase
 {
@@ -2495,12 +2500,18 @@ public:
      * The curves must already be loaded: their keyframe values are replaced by the values of the strings saved at
      * the same times.
      **/
-    void loadAnimation(const std::map<int, std::string> & keyframes);
+    void loadAnimation(const KeyframeStrings& keyframes);
 
     /**
-     * @brief Returns the string of each keyframe of the curve of the first dimension, by time.
+     * @brief loadAnimation() from the strings of the first dimension that projects older than
+     * KNOB_SERIALIZATION_INTRODUCES_KEYFRAME_STRINGS saved, by time truncated to an integer ("StringsAnimation").
      **/
-    void saveAnimation(std::map<int, std::string>* keyframes) const;
+    void loadLegacyAnimation(const std::map<int, std::string> & keyframes);
+
+    /**
+     * @brief Returns the string of each keyframe of each dimension, by time; empty if no dimension is animated.
+     **/
+    void saveAnimation(KeyframeStrings* keyframes) const;
 
     /**
      * @brief Returns in curve a copy of the curve of the given dimension in which the value of each keyframe is

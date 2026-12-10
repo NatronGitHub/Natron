@@ -420,13 +420,9 @@ TEST_F(KnobStringAnimationTest, SerializationRoundTrip)
         for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it, ++i) {
             EXPECT_EQ( (double)i, it->getValue() );
         }
-        std::map<int, std::string> strings;
+        KeyframeStrings strings;
         _knob->saveAnimation(&strings);
-        std::map<int, std::string> expected;
-        expected[0] = "a";
-        expected[5] = "b";
-        expected[10] = "c";
-        expected[20] = "a";
+        const KeyframeStrings expected = { { { 0., "a" }, { 5., "b" }, { 10., "c" }, { 20., "a" } } };
         EXPECT_EQ(expected, strings);
     }
 
@@ -453,7 +449,7 @@ TEST_F(KnobStringAnimationTest, LoadOldProjectWithStaleIndices)
     strings[0] = "a";
     strings[5] = "b";
     strings[10] = "c";
-    _knob->loadAnimation(strings);
+    _knob->loadLegacyAnimation(strings);
     EXPECT_EQ( "a", at(_knob, 0.) );
     EXPECT_EQ( "b", at(_knob, 5.) );
     EXPECT_EQ( "c", at(_knob, 10.) );
@@ -467,10 +463,48 @@ TEST_F(KnobStringAnimationTest, LoadOldProjectWithStaleIndices)
     strings.clear();
     strings[0] = "a";
     strings[2] = "b";
-    fractional->loadAnimation(strings);
+    fractional->loadLegacyAnimation(strings);
     EXPECT_EQ( "a", at(fractional, 2.) );
     EXPECT_EQ( "b", at(fractional, 2.5) );
     EXPECT_EQ( "b", at(fractional, 3.) );
+}
+
+// A project saves the string of each keyframe at its exact time ("KeyframeStrings"): keyframes at fractional times, and
+// several keyframes within one frame, keep their strings. Before, the times were saved as integers: the keyframe at
+// 2.75 got the string of 2.5, and the one at 7.5 the string of 7.
+TEST_F(KnobStringAnimationTest, ExactTimesRoundTrip)
+{
+    setKey(_knob, 0., "a");
+    setKey(_knob, 2.5, "b");
+    setKey(_knob, 2.75, "c");
+    setKey(_knob, 7., "d");
+    setKey(_knob, 7.5, "e");
+    setKey(_knob, -1.25, "f");
+
+    // one map per dimension, without the class information of Boost (KnobSerialization.h)
+    std::stringstream ss;
+    {
+        KnobSerialization s(_knob);
+        boost::archive::xml_oarchive oArchive(ss);
+        oArchive << boost::serialization::make_nvp("Knob", s);
+    }
+    const std::string xml = ss.str();
+    EXPECT_EQ( std::string::npos, xml.find("StringsAnimation") ) << xml;
+    const std::size_t begin = xml.find("<KeyframeStrings>");
+    const std::size_t end = xml.find("</KeyframeStrings>");
+    ASSERT_TRUE( (begin != std::string::npos) && (end != std::string::npos) ) << xml;
+    EXPECT_EQ( std::string::npos, xml.substr(begin, end - begin).find("class_id") ) << xml;
+    EXPECT_NE( std::string::npos, xml.find("<second>c</second>", begin) ) << xml;
+
+    KnobStringPtr loaded = std::dynamic_pointer_cast<KnobString>( roundTrip(_knob) );
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 6, keyCount(loaded) );
+    const std::pair<double, const char*> values[] = {
+        { -1.25, "f" }, { 0., "a" }, { 2.5, "b" }, { 2.6, "b" }, { 2.75, "c" }, { 7., "d" }, { 7.5, "e" }, { 9., "e" }
+    };
+    for (const auto& v : values) {
+        EXPECT_EQ( std::string(v.second), at(loaded, v.first) ) << "frame " << v.first;
+    }
 }
 
 // The curve editor keeps the real keyframes in its selection (CurveGui::getKeyFrames()) and only shows their
