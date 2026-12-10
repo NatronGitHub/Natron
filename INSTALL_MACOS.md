@@ -368,8 +368,6 @@ sudo port select --set sphinx py311-sphinx
 sudo pip-3.11 install qtpy==1.11.2
 
 # links expected by the build scripts
-PY=/opt/local/Library/Frameworks/Python.framework/Versions/3.11
-sudo ln -sfn shiboken2 $PY/lib/python3.11/site-packages/shiboken2_generator/shiboken2-3.11
 sudo ln -sfn shiboken2-3.11 /opt/local/bin/shiboken2
 sudo ln -sfn Frameworks /opt/local/Library/lib
 ```
@@ -527,8 +525,6 @@ sudo port select --set python3 python311
 sudo port select --set sphinx py311-sphinx
 sudo pip-3.11 install qtpy==1.11.2
 
-PY=/opt/local/Library/Frameworks/Python.framework/Versions/3.11
-sudo ln -sfn shiboken2 $PY/lib/python3.11/site-packages/shiboken2_generator/shiboken2-3.11
 sudo ln -sfn shiboken2-3.11 /opt/local/bin/shiboken2
 sudo ln -sfn dmgbuild-3.11 /opt/local/bin/dmgbuild   # if py311-dmgbuild is installed
 ```

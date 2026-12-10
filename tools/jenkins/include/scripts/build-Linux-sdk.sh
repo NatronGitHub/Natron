@@ -76,7 +76,36 @@ if [ "${DOWNLOAD:-}" = "1" ] && [ -z "${GEN_DOCKERFILE+x}" ]; then
         exit 1
     fi
 fi
-source common.sh
+# the settings shared with the Natron build scripts (not common.sh, which only they use: the SDK
+# image is rebuilt when sdk-common.sh changes, see .github/workflows/linux_sdk_hash.sh)
+source sdk-common.sh
+
+# The search paths of the build: only the SDK's prefixes, whatever the calling environment had
+# (also what common.sh sets for the Natron build). The SDK installs some packages apart: Qt
+# (qt5), OSMesa (osmesa), and FFmpeg and LibRaw in two variants each, of which the LGPL one is
+# found (ffmpeg-lgpl, libraw-lgpl; the steps that need the GPL one put it first, as in
+# pkg/openimageio.sh). PYTHON_HOME is the prefix of the python3 on the calling PATH (the
+# system one, until pkg/python3.sh sets it to the SDK).
+unset LD_LIBRARY_PATH LD_RUN_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PKG_CONFIG_PATH
+QTDIR="$SDK_HOME/qt5"
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-gpl2"
+    LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
+else
+    FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
+    LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
+fi
+OSMESA_PATH="$SDK_HOME/osmesa"
+PYTHON_HOME=
+if type -P python3 > /dev/null; then
+    PYTHON_HOME="$(python3 -c "import sys; print(sys.prefix)")"
+fi
+PATH="$SDK_HOME/bin:$QTDIR/bin:$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:$PATH"
+LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
+LD_LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
+PKG_CONFIG_PATH="$SDK_HOME/lib/pkgconfig:$SDK_HOME/share/pkgconfig:$SDK_HOME/libdata/pkgconfig:$FFMPEG_PATH/lib/pkgconfig:$LIBRAW_PATH/lib/pkgconfig:$OSMESA_PATH/lib/pkgconfig:${PYTHON_HOME:+$PYTHON_HOME/lib/pkgconfig:}$QTDIR/lib/pkgconfig"
+BOOST_ROOT="$SDK_HOME"
+export QTDIR PATH LIBRARY_PATH LD_LIBRARY_PATH PKG_CONFIG_PATH BOOST_ROOT
 
 mirrordists=()
 mirrordistsurls=()
@@ -111,9 +140,7 @@ EOF
     COMPILE_TYPE=release \\
     NATRON_DEV_STATUS=RC \\
     NATRON_CUSTOM_BUILD_USER_NAME= \\
-    NATRON_BUILD_SYSTEM=cmake \\
     NATRON_EXTRA_CMAKE_FLAGS= \\
-    NATRON_EXTRA_QMAKE_FLAGS= \\
     BUILD_NAME=natron_github_RB2 \\
     DISABLE_PORTABLE_ARCHIVE= \\
     BITS= \\
@@ -162,7 +189,7 @@ RUN ${DTSYUM}\\
     yum -y install gcc gcc-c++ ${YUM_PKGS} && \\
     yum clean all
 COPY include/patches/ include/patches/
-COPY include/scripts/build-Linux-sdk.sh common.sh compiler-common.sh ./
+COPY include/scripts/build-Linux-sdk.sh sdk-common.sh ./
 ENV WORKSPACE=/home
 EOF
 
@@ -853,6 +880,7 @@ $DOCKER_ENV
 ${DOCKER_ENV_TOOLSET:-}
 
 COPY \\
+    sdk-common.sh \\
     common.sh \\
     compiler-common.sh \\
     launchBuildMain.sh \\

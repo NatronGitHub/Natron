@@ -363,11 +363,15 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
 ``ghcr.io/natrongithub/natron-sdk-rockylinux9``.
 
 - **The SDK hash.** The ``build_key`` job hashes the git tree entries of
-  everything the SDK build uses: ``tools/jenkins/include/scripts/build-Linux-sdk.sh``,
+  everything the SDK build uses (``.github/workflows/linux_sdk_hash.sh``):
+  ``tools/jenkins/include/scripts/build-Linux-sdk.sh``,
   ``tools/jenkins/include/scripts/pkg``, ``tools/jenkins/include/patches``,
-  ``tools/jenkins/common.sh``, ``tools/jenkins/compiler-common.sh`` and
+  ``tools/jenkins/sdk-common.sh`` (the settings that the SDK build shares
+  with the Natron build scripts, which source it through ``common.sh``) and
   ``tools/docker/natron-sdk-rockylinux`` (first 16 hex digits of the
-  sha256). The image is tagged ``:<hash>`` (multi-arch), ``:<hash>-amd64`` and
+  sha256). ``common.sh``, ``compiler-common.sh`` and the other Natron build
+  scripts are not part of it: the package job runs them from its own
+  checkout, not from their copies in the image. The image is tagged ``:<hash>`` (multi-arch), ``:<hash>-amd64`` and
   ``:<hash>-arm64``; on the default branch, ``:latest`` moves to it.
 - **What triggers a rebuild:** only a change of one of those files (a new
   hash with no image yet), or a manual run with ``rebuild_sdk`` checked,
@@ -669,9 +673,11 @@ and runners:
 
    - *Key, reuse and update.* The SDK artifact,
      ``natron-sdk-macos-<arch>-<key>`` (kept 90 days), is keyed by a hash of
-     what defines it (``tools/MacPorts``, ``provision.sh``,
-     ``check-minos.sh``, ``tools/jenkins/macos-release.sh``,
-     ``macos_sdk.sh``). On RB-2.6, the SDK that built a DMG is also
+     what defines it, and only that (``tools/MacPorts`` without its
+     ``skills``, ``provision.sh``, ``check-minos.sh``,
+     ``tools/jenkins/macos-release.sh``, ``tools/jenkins/omp-probe.cpp``,
+     ``macos_sdk.sh``): the Natron build (``provision.sh``'s ``build`` step
+     runs ``tools/tart/build-dmg.sh``) is not part of it. On RB-2.6, the SDK that built a DMG is also
      published on the ``macos-sdk`` release (`The SDK releases`_). The
      ``find`` job (``macos_sdk.sh find``, on a Linux runner) looks at that
      release, then among the earlier runs of the same workflow: it reuses an

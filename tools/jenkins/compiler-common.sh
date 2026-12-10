@@ -5,11 +5,10 @@ set -u # Treat unset variables as an error when substituting.
 #set -x # Print commands and their arguments as they are executed.
 
 # C++ standard: C++17 with Qt5, C++20 with Qt6 (RB-2.6 policy; RB-2.7: C++20 everywhere).
-# CXXSTD only reaches the qmake build of Natron (NATRON_BUILD_SYSTEM=qmake), which
-# compiles with this CXX. The CMake builds (Natron's default, and always for the
-# plug-ins) drop the -std flag from CXX and set the standard themselves: Natron's
-# CMakeLists.txt from NATRON_QT6 (CMAKE_CXX_STANDARD, with GNU extensions: -std=gnu++17/20),
-# the plug-ins from OFX_CXX_STANDARD (build-plugins.sh, without GNU extensions).
+# The CMake builds of Natron and the plug-ins drop the -std flag from CXX and set the standard
+# themselves: Natron's CMakeLists.txt from NATRON_QT6 (CMAKE_CXX_STANDARD, with GNU extensions:
+# -std=gnu++17/20), the plug-ins from OFX_CXX_STANDARD (build-plugins.sh, without GNU
+# extensions). On macOS, CXXSTD is also the standard of the OpenMP probe below.
 if [ "${QT_VERSION_MAJOR:-5}" -ge 6 ]; then
     CXXSTD="c++20"
 else
@@ -51,32 +50,30 @@ if [ "$PKGOS" = "OSX" ]; then
     use_system_clang=0
     case "${NATRON_MACOS_CLANG:-system}" in
         system)
-            if [ "${NATRON_BUILD_SYSTEM:-cmake}" = cmake ]; then
-                # probed once per C++ standard: common.sh, which sources this file, is sourced by
-                # every build script
-                if [ "${NATRON_OMP_PROBE_STD:-}" != "$CXXSTD" ]; then
-                    case "$CXXSTD" in
-                        c++20) cplusplus=202002L;;
-                        *) cplusplus=201703L;;
-                    esac
-                    system_clang_test=$(mktemp -d)
-                    NATRON_OMP_PROBE_OK=0
-                    if /usr/bin/clang++ -std="$CXXSTD" -DREQUIRED_CPLUSPLUS="$cplusplus" -Xpreprocessor -fopenmp \
-                           -I/opt/local/include/libomp "$(dirname "${BASH_SOURCE[0]}")/omp-probe.cpp" \
-                           -o "$system_clang_test/t" -L/opt/local/lib/libomp -lomp >/dev/null 2>&1 &&
-                           "$system_clang_test/t"; then
-                        NATRON_OMP_PROBE_OK=1
-                    else
-                        echo "Warning: /usr/bin/clang++ can't build $CXXSTD with OpenMP (MacPorts libomp):" \
-                             "using a MacPorts clang-mp-N if there is one" >&2
-                    fi
-                    rm -rf "$system_clang_test"
-                    export NATRON_OMP_PROBE_STD=$CXXSTD NATRON_OMP_PROBE_OK
+            # probed once per C++ standard: common.sh, which sources this file, is sourced by
+            # every build script
+            if [ "${NATRON_OMP_PROBE_STD:-}" != "$CXXSTD" ]; then
+                case "$CXXSTD" in
+                    c++20) cplusplus=202002L;;
+                    *) cplusplus=201703L;;
+                esac
+                system_clang_test=$(mktemp -d)
+                NATRON_OMP_PROBE_OK=0
+                if /usr/bin/clang++ -std="$CXXSTD" -DREQUIRED_CPLUSPLUS="$cplusplus" -Xpreprocessor -fopenmp \
+                       -I/opt/local/include/libomp "$(dirname "${BASH_SOURCE[0]}")/omp-probe.cpp" \
+                       -o "$system_clang_test/t" -L/opt/local/lib/libomp -lomp >/dev/null 2>&1 &&
+                       "$system_clang_test/t"; then
+                    NATRON_OMP_PROBE_OK=1
+                else
+                    echo "Warning: /usr/bin/clang++ can't build $CXXSTD with OpenMP (MacPorts libomp):" \
+                         "using a MacPorts clang-mp-N if there is one" >&2
                 fi
-                # (the result is kept for the whole build: rerun from a new shell after
-                # changing Xcode or libomp)
-                use_system_clang=${NATRON_OMP_PROBE_OK:-0}
+                rm -rf "$system_clang_test"
+                export NATRON_OMP_PROBE_STD=$CXXSTD NATRON_OMP_PROBE_OK
             fi
+            # (the result is kept for the whole build: rerun from a new shell after
+            # changing Xcode or libomp)
+            use_system_clang=${NATRON_OMP_PROBE_OK:-0}
             ;;
         macports) ;;
         *)
@@ -204,20 +201,8 @@ if [ "$PKGOS" = "OSX" ]; then
    esac
     export MACOSX_DEPLOYMENT_TARGET
 
-
-elif [ "$PKGOS" = "Linux" ]; then
-    if [ "${COMPILE_TYPE:-}" = "debug" ]; then
-        BF="-g"
-    else
-        BF="-O2"
-    fi
-
-    if [ "$BITS" = "32" ]; then
-        BF="$BF -march=i686 -mtune=i686"
-    elif [ "$BITS" = "64" ]; then
-        BF="$BF -fPIC"
-    fi
 fi
+# (Linux: the compiler flags BF are in sdk-common.sh)
 
 
 

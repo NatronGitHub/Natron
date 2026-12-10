@@ -104,91 +104,13 @@ run_with_backtrace() {
     return "$status"
 }
 
-# common.sh is sourced multiple times across scripts so it may already have set CWD
-if [ -z "${CWD:-}" ]; then
-    CWD="$(pwd)"
-fi
+# The paths, the platform (PKGOS), the Linux SDK prefix and architecture, the pinned pip versions,
+# MKJOBS: the settings that the Linux SDK build shares with these scripts
+# shellcheck source=sdk-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 
-# Set common paths used across scripts
-if [ -z "${WORKSPACE+x}" ] && [ -z "${GEN_DOCKERFILE+x}" ]; then
-    (>&2 echo "Error: 'WORKSPACE' env is not defined -- required for build")
-    exit 1
-fi
-TMP_PATH="${WORKSPACE:-}/tmp"
-SRC_PATH="${WORKSPACE:-}/src"
-INC_PATH="$CWD/include"
-# posix name for temporary directory
-TMPDIR=${TMPDIR:-/tmp}
-export TMPDIR
-
-LANG="C"
-export LANG
-GSED="sed -b"
-GSORT="sort"
-TIMEOUT="timeout"
-#WGET="wget --referer https://natron.fr/"
-
-# tell curl to continue downloads, follow redirects and retry transient network errors (a DNS
-# failure, a reset connection, an HTTP 5xx; --retry-all-errors needs curl 7.71: macOS 12, Rocky
-# Linux 9 and MSYS2 have it)
-curlopts="--location --continue-at - --retry 5 --retry-delay 10 --retry-all-errors"
-CURL="curl $curlopts"
-
-# Get OS
-#
-system="$(uname -s)"
-case "$system" in
-Linux)
-    PKGOS=${PKGOS:-Linux}
-    ;;
-Msys|MSYS_NT-*|MINGW64_NT-*|MINGW32_NT-*|UCRT64_NT-*|CLANG64_NT-*|CLANGARM64_NT-*)
-    # MSYS2: uname -s is "<MSYSTEM>_NT-<Windows version>"
-    PKGOS=${PKGOS:-Windows}
-    ;;
-Darwin)
-    PKGOS=${PKGOS:-OSX}
-    ;;
-*)
-    (>&2 echo "$system not supported!")
-    exit 1
-    ;;
-esac
-
-# Figure out architecture: 32bit, 64bit or Universal
-#
-# Default build flags
-# backward compat with BIT for older build systems
-BITS=${BITS:-${BIT:-}}
-#SDK_VERSION=CY2015 # obsolete
-SDK_VERSION=sdk
-
-
-if [ "$PKGOS" = "Linux" ]; then
-    if [ -z "${ARCH:-}" ]; then
-        case $(uname -m) in
-            i?86) ARCH=i686 ;;
-            arm64) ARCH=aarch64 ;; # e.g. when generating a Dockerfile on macOS
-            *) ARCH=$(uname -m) ;;
-        esac
-        export ARCH
-    fi
-    
-    if [ "$ARCH" = "i686" ]; then
-        BITS=32
-    elif [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ]; then
-        BITS=64
-    else
-        (>&2 echo "Error: unsupported Linux architecture: $ARCH")
-        exit 1
-    fi
-    SDK_HOME="/opt/Natron-$SDK_VERSION"
-    # Path where GPL builds are stored
-    CUSTOM_BUILDS_PATH="$SDK_HOME"
-
-    if [ "${COMPILE_TYPE:-}" = "debug" ] && [ "$PKGOS" = "Linux" ]; then
-        SDK_VERSION="${SDK_VERSION}-debug"
-    fi
-elif [ "$PKGOS" = "OSX" ]; then
+# macOS and Windows: the SDK prefix and the architecture (Linux: sdk-common.sh)
+if [ "$PKGOS" = "OSX" ]; then
     macosx=$(uname -r | sed 's|\([0-9][0-9]*\)\.[0-9][0-9]*\.[0-9][0-9]*|\1|')
     case "$macosx" in
         [1-8])
@@ -306,9 +228,6 @@ elif [ "$PKGOS" = "Windows" ]; then
     TMP_PATH="$TMP_PATH${BITS}"
     # Path where GPL builds are stored
     CUSTOM_BUILDS_PATH="$SDK_HOME"
-else
-    (>&2 echo "Error: Unsupported build platform PKGOS=$PKGOS")
-    exit 1
 fi
 
 GIT=git
@@ -359,34 +278,13 @@ if [ -z "${CURRENT_DATE:-}" ]; then
     CURRENT_DATE=$(date -u "+%Y%m%d%H%M")
 fi
 
-# Repo settings
-#
-if [ -f repo.sh ]; then
-    source repo.sh
-elif [ -f local.sh ]; then
-    source local.sh
-else
-    REPO_DEST=buildmaster@downloads.natron.fr:../www/downloads.natron.fr
-    REPO_URL=http://downloads.natron.fr
-fi
-
-# Natron mirror of the SDK source tarballs (on SourceForge): build-Linux-sdk.sh only uses it when
-# every other source of a package fails (see download_urls() there)
-THIRD_PARTY_SRC_URL=https://sourceforge.net/projects/natron/files/Third_Party/Sources
-THIRD_PARTY_BIN_URL=https://natrongithub.github.io/files/bin
-
 # get-pip.py and the Python packages that the installers (build-{Linux,OSX,Windows}-installer.sh)
-# put into the bundled Python, at fixed versions, so that a release doesn't depend on the day it
-# was built. get-pip.py comes from a fixed pypa/get-pip commit (pip 26.3, Python 3.10 or later)
-# and is checked against its sha256 before it runs. To update: take the commit of a newer
-# pypa/get-pip tag and its sha256, and versions that support the bundled Pythons (3.11 to 3.14).
+# put into the bundled Python, at fixed versions (with GET_PIP_PIP and GET_PIP_SETUPTOOLS, see
+# sdk-common.sh), so that a release doesn't depend on the day it was built. get-pip.py comes from
+# a fixed pypa/get-pip commit (Python 3.10 or later) and is checked against its sha256 before it
+# runs. To update: take the commit of a newer pypa/get-pip tag and its sha256.
 GET_PIP_COMMIT=8c427468071b5d15717839ffd76c53a96df8b703
 GET_PIP_SHA256=356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98
-GET_PIP_PIP=pip==26.3
-# get-pip.py also installs the latest setuptools and wheel (which needs packaging) when the Python
-# is older than 3.12 and doesn't have them, as in the Linux and macOS bundles (Python 3.11): the
-# Linux and macOS installers pass these pins to it. Windows (Python 3.12 or later) doesn't get them.
-GET_PIP_SETUPTOOLS=(setuptools==84.2.1 wheel==0.48.0 packaging==26.4)
 # pure Python (packaging: needed by qtpy, and pinned as in GET_PIP_SETUPTOOLS)
 BUNDLED_PYTHON_PACKAGES=(qtpy==2.4.3 packaging==26.4 six==1.17.0)
 # compiled (abi3 wheels for Linux and macOS, x86_64 and arm64; not installed on Windows)
@@ -408,24 +306,6 @@ fetch_get_pip() {
     fi
 }
 
-
-# Threads
-#
-# Set build threads to 2 if not exists
-if [ -z "${MKJOBS:-}" ]; then
-    case "$system" in
-    Linux)
-        DEFAULT_MKJOBS=$(nproc)
-        ;;
-    Darwin)
-        DEFAULT_MKJOBS=$(sysctl -n hw.ncpu)
-        ;;
-    *)
-        DEFAULT_MKJOBS=2
-        ;;
-    esac
-    MKJOBS=$DEFAULT_MKJOBS
-fi
 
 rsync_remote () {
     local from="$1"
@@ -588,63 +468,23 @@ else
 fi
 
 
-# Print the qmake binary of a Qt prefix, if there is one.
-# MSYS2 renamed Qt5's qmake to qmake-qt5 when it made Qt6 the default Qt
-# (msys2/MINGW-packages 389f888c), so an unsuffixed qmake is now either absent
-# or belongs to a different Qt major version. Probe the suffixed names first.
-find_qmake() {
-    local prefix="$1"
-    local name exe
-    for name in "qmake-qt${QT_VERSION_MAJOR}" "qmake${QT_VERSION_MAJOR}" qmake; do
-        for exe in "$prefix/bin/$name" "$prefix/bin/$name.exe"; do
-            if [ -x "$exe" ]; then
-                echo "$exe"
-                return 0
-            fi
-        done
-    done
-    return 1
-}
-
-QMAKE_IN_SDK_HOME=
-if [ -d "$SDK_HOME/qt${QT_VERSION_MAJOR}" ]; then
-    QTDIR="$SDK_HOME/qt${QT_VERSION_MAJOR}"
-elif [ -d "$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}" ]; then
-    QTDIR="$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}"
-elif QMAKE_IN_SDK_HOME=$(find_qmake "$SDK_HOME"); then
-    QTDIR="$SDK_HOME"
-else
-    (>&2 echo "Warning: Qt cannot be found in $SDK_HOME or $SDK_HOME/qt${QT_VERSION_MAJOR}")
+# The Qt prefix (QTDIR): the first of $SDK_HOME/qt<N> (Linux SDK), $SDK_HOME/libexec/qt<N>
+# (MacPorts) and $SDK_HOME (MSYS2) that has Qt's CMake package, lib/cmake/Qt<N>/Qt<N>Config.cmake
+# (launchBuildMain.sh then reads its version, and stops if there is none).
+QTDIR=
+for _qt_prefix in "$SDK_HOME/qt${QT_VERSION_MAJOR}" "$SDK_HOME/libexec/qt${QT_VERSION_MAJOR}" "$SDK_HOME"; do
+    if [ -f "$_qt_prefix/lib/cmake/Qt${QT_VERSION_MAJOR}/Qt${QT_VERSION_MAJOR}Config.cmake" ]; then
+        QTDIR="$_qt_prefix"
+        break
+    fi
+done
+unset _qt_prefix
+if [ -z "$QTDIR" ]; then
+    (>&2 echo "Warning: Qt ${QT_VERSION_MAJOR} cannot be found in $SDK_HOME/qt${QT_VERSION_MAJOR}, $SDK_HOME/libexec/qt${QT_VERSION_MAJOR} or $SDK_HOME")
     (>&2 echo "Info: setting QTDIR=$SDK_HOME/qt${QT_VERSION_MAJOR}")
     QTDIR="$SDK_HOME/qt${QT_VERSION_MAJOR}"
 fi
-
-# The qmake binary can be overridden explicitly with NATRON_QMAKE, e.g. to build
-# against a Qt that does not follow any of the layouts probed above (QTDIR is
-# still the probed one). A QMAKE inherited from the environment is not trusted:
-# it may come from an unrelated tool or shell profile, and would silently take
-# precedence over the probe. It is replaced by the probe result, with a warning
-# when it differs (common.sh is sourced again by child scripts, which inherit
-# the QMAKE exported below, so an identical value is expected and silent).
-if [ -n "$QMAKE_IN_SDK_HOME" ]; then
-    QMAKE_PROBED="$QMAKE_IN_SDK_HOME"
-else
-    QMAKE_PROBED=$(find_qmake "$QTDIR") || QMAKE_PROBED="$QTDIR/bin/qmake"
-fi
-if [ -n "${NATRON_QMAKE:-}" ]; then
-    if [ "${NATRON_QMAKE}" != "${QMAKE:-}" ]; then
-        (>&2 echo "Info: using NATRON_QMAKE=${NATRON_QMAKE} instead of the probed ${QMAKE_PROBED}")
-    fi
-    QMAKE="${NATRON_QMAKE}"
-else
-    if [ -n "${QMAKE:-}" ] && [ "${QMAKE}" != "${QMAKE_PROBED}" ]; then
-        (>&2 echo "Warning: ignoring QMAKE=${QMAKE} from the environment, using ${QMAKE_PROBED}")
-        (>&2 echo "Info: set NATRON_QMAKE to override the qmake binary")
-    fi
-    QMAKE="${QMAKE_PROBED}"
-fi
-unset QMAKE_PROBED
-export QTDIR QMAKE
+export QTDIR
 
 BOOST_ROOT="$SDK_HOME"
 
