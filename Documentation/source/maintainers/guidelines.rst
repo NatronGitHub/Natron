@@ -465,6 +465,57 @@ merge rewrites the commit ids), and bump the pin when the script changes, as
 they bump a submodule. They never copy it (see `Build
 system: CMake replaces qmake`_).
 
+.. _maint-guidelines-releases:
+
+Releases
+--------
+
+Tagging and publishing are described in :doc:`github-builds` (:ref:`its
+Releases section <maint-github-releases>`). A stable release also needs
+these steps, in several repositories, in this order:
+
+1. **Tag the plug-in repositories** ``Natron-X.Y.Z``, as for a pre-release.
+2. **Regenerate Natron's plug-in documentation pages** with
+   ``tools/genStaticDocs.sh`` (see :doc:`contributing`), from a build with the
+   plug-ins at their ``Natron-X.Y.Z`` tags (the last rc build, if the
+   plug-ins haven't changed since), and commit them, so that the Natron tag
+   documents the plug-ins it releases.
+3. **Tag Natron** ``vX.Y.Z``.
+4. **Commit the new baseline** of openfx-misc, openfx-io and openfx-arena, in
+   one small pull request per repository, with the release tag fetched::
+
+       .github/tools/released-versions.py > tests/released-versions.txt
+
+   The generator reads the majors from the sources at the ``Natron-X.Y.Z``
+   tag, without building them.
+
+**The plug-in major check.** A saved project records each node's major, and
+a major that no release has shipped can still change in place, so a plug-in
+gets at most one new major per release cycle (when it needs one: see "Saved
+projects" in `Differences between the repositories`_).
+
+- No plug-in's major may be more than 1 above its highest major in the
+  previous release.
+- A plug-in that the previous release didn't ship must be at major 1.
+- Only the bundles that the release shipped count: a plug-in of a bundle that
+  it didn't ship (a test bundle, an optional one) is a new plug-in.
+
+The tests of openfx-misc, openfx-io and openfx-arena check the plug-ins that
+their built bundles register against their baseline: openfx-misc in
+``.github/tools/smoketest.sh``, openfx-io in the ctest test ``io-majors``,
+openfx-arena in ``regression_plugin_majors``. Each violation is printed with
+the identifier, the major found and the allowed major, and the check fails.
+When the history has a ``Natron-X.Y.Z`` tag newer than the baseline's
+``# release`` line, the check also prints a warning, not a failure, that the
+baseline must be regenerated; a clone without tags prints nothing.
+
+- openfx-gmic: every plug-in's version is the major.minor of the G'MIC it is
+  built with (4.1 for G'MIC 4.1.1, ``GMICVER`` in ``gmic_sources.txt``), so
+  only a new G'MIC major is a new plug-in major. Its describe test
+  (``.github/workflows/describe_plugins.sh``, which runs
+  ``check_versions.sh``) fails on any other version; there is no baseline.
+- openfx ships no plug-ins and has no baseline.
+
 Pull requests
 -------------
 
@@ -935,9 +986,10 @@ Differences between the repositories
        ``HostSupport/python/src``, or says why not in a ``Bindings:`` line.
    * - Saved projects
      - The plug-ins: a plug-in gets a new **major** version only if its current
-       major shipped in Natron 2.5.0 and the change either is incompatible (a
-       project saved with it could no longer be loaded: a parameter removed,
-       renamed or retyped, choice options reordered) and the behaviour differs,
+       major shipped in the previous release (Natron 2.5.0 today) and the
+       change either is incompatible (a project saved with it could no longer
+       be loaded: a parameter removed, renamed or retyped, choice options
+       reordered) and the behaviour differs,
        or changes the default of a parameter or a legitimate behaviour that
        saved projects rely on (Natron saves only the values that differ from
        the defaults, so an old project that never touched that parameter
@@ -947,7 +999,8 @@ Differences between the repositories
        behaviour, new choice options at the end) gets a **minor** bump, and so
        does a plain bug fix, even when it changes renders. New choice options
        go at the end: Nuke and Resolve restore a choice by its index, Natron by
-       its option id.
+       its option id. openfx-gmic is the exception: its plug-in version is
+       G'MIC's major.minor (see `Releases`_).
        openfx-supportext: a fix that changes plausible output of existing
        projects keeps the old behaviour behind a flag that the plug-in enables
        for its old version (crash, NaN and garbage fixes excepted). Library
@@ -1081,3 +1134,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        user-facing files at each repository's root (README, ``INSTALL*``,
        CONTRIBUTING, BUGS); not the changelog, the code of conduct or the
        maintainer notes under ``tools/``.
+   * - 2026-12-10
+     - The plug-in major check: no plug-in's major more than 1 above the
+       previous release, a plug-in that the previous release didn't ship at
+       major 1, only the bundles that release shipped counted; the baseline
+       of openfx-misc, openfx-io and openfx-arena is regenerated after each
+       release. openfx-gmic's plug-in version is G'MIC's major.minor, with
+       no baseline.
