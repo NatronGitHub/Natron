@@ -505,6 +505,11 @@ public:
     void revertToPluginThreadSafety();
 
     void setCurrentOpenGLRenderSupport(PluginOpenGLRenderSupport support);
+
+    /// enableGPURendering and the node's checkbox of api allow it (GPURender.h)
+    bool isGPUApiAllowedByNode(GPUApi api) const;
+    /// what allows api for a render of this node, the device excepted (chooseGPUApi())
+    GPUApiLevels getGPUApiLevels(GPUApi api) const;
     PluginOpenGLRenderSupport getCurrentOpenGLRenderSupport() const;
 
     /**

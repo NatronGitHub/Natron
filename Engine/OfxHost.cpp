@@ -109,6 +109,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
@@ -337,8 +338,8 @@ OfxHost::setProperties()
     // suite, so plug-ins must not rely on the version number alone. Natron supports the DrawSuite
     // (supportsDrawSuite()), Bytes params (kOfxHostSupportHostPropSupportsBytes, below), StrChoice params
     // (kOfxParamHostPropSupportsStrChoice, below) and the display order of choices (kOfxParamPropChoiceOrder,
-    // which has no host property); HostSupport declares the others (colour management, CUDA/Metal/OpenCL
-    // render...) as "not supported" until Natron implements them.
+    // which has no host property), and the GPU APIs that have a device (below); HostSupport declares the others
+    // (colour management...) as "not supported" until Natron implements them.
     _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
     _properties.setIntProperty(kOfxPropAPIVersion, 5, 1);
     _properties.setIntProperty(kOfxPropVersion, NATRON_VERSION_MAJOR, 0);
@@ -415,6 +416,13 @@ OfxHost::setProperties()
     _properties.setStringProperty( kOfxImageEffectPropOpenGLRenderSupported,
                                    appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? "true" : "false" ); // OFX 1.3
 #endif
+    // The other GPU APIs (GPURender.h): "true" when a device can render, before the plug-in scan, as for OpenGL above
+    // (the plug-in cache has a file per set of APIs, getCacheFilePath())
+    for (GPUApi api : gpuApis()) {
+        if (const GPUApiBackend* backend = appPTR->getGPUBackend(api)) {
+            backend->setHostProperties(_properties);
+        }
+    }
     _properties.setIntProperty(kOfxImageEffectPropRenderQualityDraft, 1); // OFX 1.4
     _properties.setStringProperty(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginBottomLeft); // OFX 1.4
 
@@ -469,8 +477,8 @@ OfxHost::applyCPURenderSupport(PluginOpenGLRenderSupport openGLSupport,
                                const OFX::Host::Property::Set& effectProps)
 {
     // HostSupport declares kOfxImageEffectPropCPURenderSupported on every descriptor, and so on every
-    // instance, with its spec default "true". Natron can't render with CUDA, Metal or OpenCL, so a
-    // plug-in that supports neither the CPU nor OpenGL keeps ePluginOpenGLRenderSupportNone.
+    // instance, with its spec default "true". A plug-in that supports neither the CPU nor OpenGL keeps
+    // ePluginOpenGLRenderSupportNone: it may render with another GPU API (GPURender.h), or not at all.
     if ( (openGLSupport == ePluginOpenGLRenderSupportYes) &&
          (effectProps.getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") ) {
         return ePluginOpenGLRenderSupportNeeded;
@@ -951,18 +959,38 @@ getOFXCacheDirPath()
     return ofxCachePath;
 }
 
+/// "_gpu-<api>-<api>..." for the GPU APIs of this build (OpenGL excepted: "_nogl", below) that have a usable device,
+/// in their order (e.g. "_gpu-metal-opencl"), "" if none: the plug-ins are described with those APIs only. A cache
+/// written by a host that declared none of them (before Natron renders with them, or without a device) is not read
+/// by one that declares some: a plug-in may declare a GPU API only when the host's property is "true".
+static QString
+gpuApisCacheSuffix()
+{
+    QString ret;
+    for (GPUApi api : gpuApis()) {
+        const GPUApiBackend* backend = (api == GPUApi::OpenGL) ? nullptr : appPTR->getGPUBackend(api);
+        if ( backend && backend->hasUsableDevice() ) {
+            ret += QLatin1Char('-');
+            ret += QString::fromUtf8( gpuApiName(api) ).toLower();
+        }
+    }
+
+    return ret.isEmpty() ? ret : QString::fromUtf8("_gpu") + ret;
+}
+
 ///Return the xml cache file used after Natron 2 RC2
 static QString
 getCacheFilePath()
 {
     QString ofxCachePath = getOFXCacheDirPath() + QLatin1Char('/');
     // the plug-ins are described with or without OpenGL rendering (kOfxImageEffectPropOpenGLRenderSupported, see
-    // setProperties()): one cache per case, e.g. when the GPU is gone
+    // setProperties()), and with the other GPU APIs that have a device: one cache per case, e.g. when the GPU is gone
     QString ofxCacheFilePath = ofxCachePath + QString::fromUtf8("OFXCache_") +
                                QString::fromUtf8(NATRON_VERSION_STRING) + QString::fromUtf8("_") +
                                QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) + QString::fromUtf8("_") +
                                QString::number(NATRON_BUILD_NUMBER) +
                                ( appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering) ? QString() : QString::fromUtf8("_nogl") ) +
+                               gpuApisCacheSuffix() +
                                QString::fromUtf8(".xml");
 
     return ofxCacheFilePath;
@@ -1267,6 +1295,23 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
         }
         glSupport = applyCPURenderSupport( glSupport, p->getDescriptor().getProps() );
         natronPlugin->setOpenGLRenderSupport(glSupport);
+        // the other GPU APIs of this build (GPURender.h); and those that the descriptor declares, for the node's
+        // checkboxes, whatever the build
+        GPUApiSet declared = 0;
+        for (GPUApi api : gpuApis()) {
+            if (api == GPUApi::OpenGL) {
+                continue;
+            }
+            const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+            if (backend) {
+                natronPlugin->setGPUSupport( api, backend->descriptorSupport( p->getDescriptor().getProps() ) );
+            }
+            if (bufferApiSupport( api, p->getDescriptor().getProps() ) != GPUSupport::None) {
+                declared |= gpuApiBit(api);
+            }
+        }
+        natronPlugin->setDeclaredGPUApis(declared);
+        natronPlugin->setCPURenderSupported(p->getDescriptor().getProps().getStringProperty(kOfxImageEffectPropCPURenderSupported) != "false");
 
         natronPlugin->setOfxPlugin(p);
 
@@ -1583,15 +1628,23 @@ class SpawnedThreadEffect_RAII
 {
     OfxHost::OfxHostDataTLSPtr _tls;
     OfxImageEffectInstance* _effect;
+    /// the GPU render session of the spawner's action (GPURender.h), on this thread: HostSupport's GPURenderScope, the
+    /// API's thread scope, and the session that clipGetImage uses
+    std::optional<GPURenderSessionThread> _gpuSession;
 
 public:
     SpawnedThreadEffect_RAII(const OfxHost::OfxHostDataTLSPtr& tls,
-                             OfxImageEffectInstance* effect)
+                             OfxImageEffectInstance* effect,
+                             GPURenderSession* gpuSession)
         : _tls(tls)
         , _effect(effect)
     {
         if (_effect) {
             _tls->effectsCallingMainEntry.push_back(_effect);
+        }
+        // (nothing on the spawner's thread, which runs the last thread function: it has the session already)
+        if ( gpuSession && _effect && !GPURenderSessionThread::find(*_effect) ) {
+            _gpuSession.emplace(gpuSession, true /*spawned*/);
         }
     }
 
@@ -1653,6 +1706,7 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
                       unsigned int threadMax,
                       QThread* spawnerThread,
                       OfxImageEffectInstance* effect,
+                      GPURenderSession* gpuSession,
                       void *customArg,
                       QSemaphore* tlsCopied = nullptr)
 {
@@ -1676,7 +1730,7 @@ threadFunctionWrapper(OfxThreadFunctionV1 func,
         // Uncomment if using plugins that generate FP exceptions
         boost_adaptbx::floating_point::exception_trapping trap(0);
 #endif
-        SpawnedThreadEffect_RAII spawnedEffect(tls, effect);
+        SpawnedThreadEffect_RAII spawnedEffect(tls, effect, gpuSession);
         // what the thread function renders (clipGetImage) is on the CPU (#1927)
         const OpenGLParallelWork parallelWork;
         func(threadIndex, threadMax, customArg);
@@ -1702,6 +1756,7 @@ public:
               unsigned int threadMax,
               QThread* spawnerThread,
               OfxImageEffectInstance* effect,
+              GPURenderSession* gpuSession,
               void *customArg,
               OfxStatus *stat,
               QSemaphore* tlsCopied = nullptr)
@@ -1712,6 +1767,7 @@ public:
         , _threadMax(threadMax)
         , _spawnerThread(spawnerThread)
         , _effect(effect)
+        , _gpuSession(gpuSession)
         , _customArg(customArg)
         , _stat(stat)
         , _tlsCopied(tlsCopied)
@@ -1725,7 +1781,7 @@ public:
         _started = true;
         assert(*_stat == kOfxStatFailed);
         try {
-            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _customArg, _tlsCopied);
+            *_stat = threadFunctionWrapper(_func, _threadIndex, _threadMax, _spawnerThread, _effect, _gpuSession, _customArg, _tlsCopied);
         } catch (...) {
             *_stat = kOfxStatErrMemory; // the wrapper catches the exceptions of func: the copy of the storage failed
         }
@@ -1737,6 +1793,7 @@ private:
     unsigned int _threadMax;
     QThread* _spawnerThread;
     OfxImageEffectInstance* _effect;
+    GPURenderSession* _gpuSession;
     void *_customArg;
     OfxStatus *_stat;
     QSemaphore* _tlsCopied; // see threadFunctionWrapper()
@@ -1843,6 +1900,9 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
     QThread* spawnerThread = QThread::currentThread();
     // the effect whose action called multiThread(), for the thread functions (see SpawnedThreadEffect_RAII)
     OfxImageEffectInstance* const effect = _imp->tlsData->getOrCreateTLSData()->effectCallingMainEntry();
+    // its GPU render session, if the action renders with a buffer API (GPURender.h): the thread functions get its queue
+    // (GPURenderScope) and its images (clipGetImage)
+    GPURenderSession* const gpuSession = effect ? GPURenderSessionThread::find(*effect) : nullptr;
     bool useThreadPool = appPTR->getUseThreadPool();
     std::vector<OfxStatus> status(nThreads, kOfxStatFailed); // the return status of each thread function
 
@@ -1866,7 +1926,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
                 const bool inPool = QThreadPool::globalInstance()->tryStart([&, i]() {
                     // released in all cases: multiThread() waits for it (E.6)
                     try {
-                        status[i] = threadFunctionWrapper(func, i, nThreads, spawnerThread, effect, customArg, &tlsCopied);
+                        status[i] = threadFunctionWrapper(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &tlsCopied);
                     } catch (...) {
                         status[i] = kOfxStatErrMemory; // the wrapper catches the exceptions of func
                     }
@@ -1875,7 +1935,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
                 if (inPool) {
                     ++poolFunctions;
                 } else {
-                    threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, customArg, &status[i], &tlsCopied) );
+                    threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i], &tlsCopied) );
                     threads.back()->start();
                     if ( !threads.back()->isRunning() && !threads.back()->started() ) {
                         // the system could not create the thread: its function never runs, and its status stays
@@ -1890,7 +1950,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             // (threadFunctionWrapper()), which the thread function may change (e.g. clipGetImage) (#2208). (Spawned and
             // spawner are the same thread here: the wrapper neither copies nor cleans up its storage.)
             tlsCopied.acquire( poolFunctions + (int)threads.size() );
-            status[last] = threadFunctionWrapper(func, last, nThreads, spawnerThread, effect, customArg);
+            status[last] = threadFunctionWrapper(func, last, nThreads, spawnerThread, effect, gpuSession, customArg);
         } catch (...) {
             // Out of memory while launching them (or any other failure): the thread functions launched so far still
             // run, and are waited for below. One that waits for all nThreads (a barrier) then never returns:
@@ -1913,7 +1973,7 @@ OfxHost::multiThread(OfxThreadFunctionV1 func,
             // all created before any starts: if one can't be, none runs
             threads.reserve(nThreads);
             for (unsigned int i = 0; i < nThreads; ++i) {
-                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, customArg, &status[i]) );
+                threads.push_back( std::make_unique<OfxThread>(func, i, nThreads, spawnerThread, effect, gpuSession, customArg, &status[i]) );
             }
         } catch (const std::bad_alloc &) {
             return kOfxStatErrMemory;

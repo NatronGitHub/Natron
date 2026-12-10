@@ -351,15 +351,38 @@ requireOpenGLRendering()
     return true;
 }
 
-// Sets OpenGL rendering (Preferences/GPU Rendering) for the lifetime of the object.
+// false, and the test is skipped, if OpenCL rendering can't be used: no OpenCL device that can render. The CPU devices
+// (e.g. PoCL on the Linux CI) are refused unless NATRON_OPENCL_ALLOW_CPU_DEVICE=1 is set before the tests start.
+[[nodiscard]] inline bool
+requireOpenCLRendering()
+{
+    const NATRON_NAMESPACE::GPUApiBackend* backend = NATRON_NAMESPACE::appPTR->getGPUBackend(NATRON_NAMESPACE::GPUApi::OpenCL);
+    if (!backend) {
+        skip("this build has no OpenCL rendering");
+
+        return false;
+    }
+    if ( !backend->hasUsableDevice() ) {
+        skip( backend->devices().empty() ? "no OpenCL device" :
+              "no OpenCL GPU (NATRON_OPENCL_ALLOW_CPU_DEVICE=1 allows the CPU devices)" );
+
+        return false;
+    }
+
+    return true;
+}
+
+// Sets the rendering of a GPU API (Preferences/GPU Rendering, enable<API>Rendering: OpenGL by default) for the
+// lifetime of the object.
 // Changing that setting deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
 // AppManager::clearPluginsLoadedCache()). The cache files are saved first and written back afterwards:
 // the TestsOfxCache test (Tests/CMakeLists.txt) runs on the cache written by the full Tests run.
-class ScopedOpenGLRendering
+class ScopedGPURendering
 {
 public:
-    explicit ScopedOpenGLRendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled)
-        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("enableOpenGLRendering").get() ) )
+    explicit ScopedGPURendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled,
+                                const char* knobName = "enableOpenGLRendering")
+        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(knobName).get() ) )
         , _savedValue(0)
         , _ofxCacheFiles()
     {
@@ -377,10 +400,10 @@ public:
         }
     }
 
-    ScopedOpenGLRendering(const ScopedOpenGLRendering&) = delete;
-    ScopedOpenGLRendering& operator=(const ScopedOpenGLRendering&) = delete;
+    ScopedGPURendering(const ScopedGPURendering&) = delete;
+    ScopedGPURendering& operator=(const ScopedGPURendering&) = delete;
 
-    ~ScopedOpenGLRendering()
+    ~ScopedGPURendering()
     {
         if (!_knob) {
             return;
@@ -388,7 +411,7 @@ public:
         try {
             _knob->setValue(_savedValue);
         } catch (const std::exception& e) {
-            ADD_FAILURE() << "restoring the OpenGL rendering preference: " << e.what();
+            ADD_FAILURE() << "restoring the GPU rendering preference: " << e.what();
         }
         if ( _ofxCacheFiles.empty() ) {
             return;
@@ -418,6 +441,8 @@ private:
     int _savedValue;
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
+
+typedef ScopedGPURendering ScopedOpenGLRendering;
 
 // Makes the memory pressure monitor of the node cache (MemoryPressureMonitor) see the given level for the lifetime of the
 // object, instead of the system's: it trims the cache when the system is short of memory. A test that depends on what

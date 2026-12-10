@@ -56,6 +56,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/DiskCacheNode.h"
@@ -374,21 +375,55 @@ Node::getCurrentOpenGLRenderSupport() const
         return ePluginOpenGLRenderSupportNone;
     }
 
-    // Ok still turned on, check the value of the opengl support knob in the Node page
-    KnobChoicePtr openglSupportKnob = _imp->openglRenderingEnabledKnob.lock();
-    if (openglSupportKnob) {
-        int index = openglSupportKnob->getValue();
-        if (index == 1) {
-            return ePluginOpenGLRenderSupportNone;
-        } else if (index == 2 && getApp()->isBackground()) {
-            return ePluginOpenGLRenderSupportNone;
-        }
+    // Ok still turned on, check the value of the GPU support knob in the Node page, and its OpenGL checkbox
+    if ( !isGPUApiAllowedByNode(GPUApi::OpenGL) ) {
+        return ePluginOpenGLRenderSupportNone;
     }
 
     // Descriptor returned that it supported OpenGL, let's see if it turned off/on in the instance the OpenGL rendering
     QMutexLocker k(&_imp->pluginsPropMutex);
 
     return _imp->currentSupportOpenGLRender;
+}
+
+bool
+Node::isGPUApiAllowedByNode(GPUApi api) const
+{
+    // enableGPURendering: Enabled / Disabled / Disabled if background
+    KnobChoicePtr gpuKnob = _imp->openglRenderingEnabledKnob.lock();
+    if (gpuKnob) {
+        const int index = gpuKnob->getValue();
+        if ( (index == 1) || ( (index == 2) && getApp()->isBackground() ) ) {
+            return false;
+        }
+    }
+    // the API's checkbox (none: the plug-in has a parameter of that name, or doesn't declare the API)
+    KnobBoolPtr apiKnob = _imp->gpuApiKnobs[static_cast<int>(api)].lock();
+
+    return !apiKnob || apiKnob->getValue();
+}
+
+GPUApiLevels
+Node::getGPUApiLevels(GPUApi api) const
+{
+    GPUApiLevels l;
+    if (!_imp->plugin) {
+        return l;
+    }
+    if (api == GPUApi::OpenGL) {
+        // (getCurrentOpenGLRenderSupport() checks the project and the node)
+        const PluginOpenGLRenderSupport s = getCurrentOpenGLRenderSupport();
+        l.plugin = (s == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed : (s == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
+    } else if ( _imp->plugin->getGPUSupport(api) != GPUSupport::None ) {
+        // the instance's support, which kOfxActionInstanceChanged may change
+        l.plugin = _imp->effect ? _imp->effect->supportsGPURender(api) : GPUSupport::None;
+    }
+    l.preferences = appPTR->getCurrentSettings()->isGPURenderingEnabled(api);
+    l.pluginSetting = _imp->plugin->isGPUApiEnabled(api);
+    l.project = getApp() && getApp()->getProject()->isGPURenderingEnabledInProject();
+    l.node = isGPUApiAllowedByNode(api);
+
+    return l;
 }
 
 bool
@@ -2208,11 +2243,32 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
     settingsPage->addKnob(enableLifetimeNodeKnob);
     _imp->enableLifeTimeKnob = enableLifetimeNodeKnob;
 
-    PluginOpenGLRenderSupport glSupport = ePluginOpenGLRenderSupportNone;
-    if (_imp->plugin && _imp->plugin->isOpenGLEnabled()) {
-        glSupport = _imp->plugin->getPluginOpenGLRenderSupport();
+    // The GPU APIs the plug-in supports (GPURender.h): the node-level choice (enableGPURendering, as in Natron 2.5), and
+    // one checkbox per API below it. When the node has any, each buffer API that this build doesn't have (CUDA on macOS,
+    // Metal elsewhere) has its checkbox too, hidden, whether this OS's plug-in binary declares it or not (plug-ins often
+    // declare an API only where they have it), as the Preferences keep the settings of every API on every OS: a
+    // project saved on another OS keeps the node's setting.
+    std::vector<GPUApi> nodeGPUApis;
+    bool anyBuiltGPUApi = false;
+    if (_imp->plugin) {
+        for (GPUApi api : gpuApis()) {
+            if ( _imp->plugin->declaresGPUApi(api) && ( (api != GPUApi::OpenGL) || _imp->plugin->isOpenGLEnabled() ) ) {
+                nodeGPUApis.push_back(api);
+                anyBuiltGPUApi = anyBuiltGPUApi || (api == GPUApi::OpenGL) || appPTR->getGPUBackend(api);
+            }
+        }
     }
-    if (glSupport != ePluginOpenGLRenderSupportNone) {
+    if ( !nodeGPUApis.empty() ) {
+        std::vector<GPUApi> withUnbuilt;
+        for (GPUApi api : gpuApis()) {
+            const bool declared = std::find(nodeGPUApis.begin(), nodeGPUApis.end(), api) != nodeGPUApis.end();
+            if ( declared || ( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) ) ) {
+                withUnbuilt.push_back(api);
+            }
+        }
+        nodeGPUApis.swap(withUnbuilt);
+    }
+    if ( !nodeGPUApis.empty() ) {
         KnobChoicePtr openglRenderingKnob = AppManager::createKnob<KnobChoice>(_imp->effect.get(), tr("GPU Rendering"), 1, false);
         assert(openglRenderingKnob);
         openglRenderingKnob->setAnimationEnabled(false);
@@ -2227,8 +2283,30 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
 
         openglRenderingKnob->setName("enableGPURendering");
         openglRenderingKnob->setHintToolTip( tr("Select when to activate GPU rendering for this node. Note that if the GPU Rendering parameter in the Project settings is set to disabled then GPU rendering will not be activated regardless of that value.") );
+        // (hidden if none of the APIs is in this build)
+        openglRenderingKnob->setSecret(!anyBuiltGPUApi);
         settingsPage->addKnob(openglRenderingKnob);
         _imp->openglRenderingEnabledKnob = openglRenderingKnob;
+
+        for (GPUApi api : nodeGPUApis) {
+            const std::string name = std::string("enable") + gpuApiName(api) + "Rendering";
+            if ( _imp->effect->getKnobByName(name) ) {
+                // a parameter of the plug-in has that name: no checkbox, the API is allowed (enableGPURendering)
+                qDebug() << getScriptName_mt_safe().c_str() << ": the plug-in has a parameter named" << name.c_str() << "- no checkbox for" << gpuApiName(api);
+                continue;
+            }
+            KnobBoolPtr apiKnob = AppManager::createKnob<KnobBool>( _imp->effect.get(), QString::fromUtf8( gpuApiName(api) ), 1, false );
+            apiKnob->setName(name);
+            apiKnob->setAnimationEnabled(false);
+            apiKnob->setDefaultValue(true);
+            apiKnob->setHintToolTip( tr("Allow %1 rendering for this node, when GPU Rendering, the Preferences and the project allow it. "
+                                        "A node uses the first allowed API in the order Metal, CUDA, OpenCL, OpenGL, else the CPU.")
+                                     .arg( QString::fromUtf8( gpuApiName(api) ) ) );
+            // not in this build: kept for the projects of the other OSes, hidden
+            apiKnob->setSecret( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) );
+            settingsPage->addKnob(apiKnob);
+            _imp->gpuApiKnobs[static_cast<int>(api)] = apiKnob;
+        }
     }
 
 
@@ -5592,6 +5670,15 @@ Node::onEffectKnobValueChanged(KnobI* what,
                 break;
         }
         ssinfo << "</font>";
+        for (GPUApi api : gpuApis()) {
+            if ( (api == GPUApi::OpenGL) || !_imp->plugin || (_imp->plugin->getGPUSupport(api) == GPUSupport::None) ) {
+                continue;
+            }
+            ssinfo << "<br /><b>" << tr("%1 Rendering Support:").arg( QString::fromUtf8( gpuApiName(api) ) ).toStdString()
+                   << "</b>: <font color=#c8c8c8>"
+                   << ( (_imp->effect && _imp->effect->supportsGPURender(api) != GPUSupport::None) ? tr("Yes") : tr("No") ).toStdString()
+                   << "</font>";
+        }
         _imp->nodeInfos.lock()->setValue( ssinfo.str() );
     } else if ( what == _imp->openglRenderingEnabledKnob.lock().get() ) {
          // Do nothing. Knob value will be checked in getCurrentOpenGLRenderSupport() calls.
@@ -5671,6 +5758,11 @@ Node::onOpenGLEnabledKnobChangedOnProject(bool activated)
         // This makes it so you can't change node level GPU
         // rendering state if the project has GPU rendering disabled.
         k->setAllDimensionsEnabled(activated);
+    }
+    for (const KnobBoolWPtr& w : _imp->gpuApiKnobs) {
+        if ( KnobBoolPtr apiKnob = w.lock() ) {
+            apiKnob->setAllDimensionsEnabled(activated);
+        }
     }
 }
 

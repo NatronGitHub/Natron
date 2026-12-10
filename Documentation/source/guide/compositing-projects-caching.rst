@@ -287,9 +287,11 @@ Keeping a large script fast
 - **Find the slow nodes.** With **Render > Enable Render Statistics**
   (:kbd:`F2`) on, the **Render statistics** window shows how long each node
   took to render the frame shown in the Viewer.
-- **GPU rendering.** Some plug-ins can render with OpenGL. Two settings must
-  allow it: **Edit > Preferences > GPU Rendering > OpenGL Rendering** (only
-  shown when an OpenGL renderer is available), and **GPU Rendering** in the
+- **GPU rendering.** Some plug-ins can render on the GPU, with Metal, CUDA,
+  OpenCL or OpenGL. Two settings must allow it: the API's setting in
+  **Edit > Preferences > GPU Rendering** (**Metal Rendering**,
+  **CUDA Rendering**, **OpenCL Rendering** or **OpenGL Rendering**, each
+  shown only when Natron found a device for it), and **GPU Rendering** in the
   **Settings** tab of the project settings, which can enable it, disable it,
   or disable it only when rendering with NatronRenderer. It only helps with
   the plug-ins that support it.

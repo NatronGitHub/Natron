@@ -761,8 +761,10 @@ getAllUpstreamNodesWithDependencies(const NodePtr& treeRoot,
 thread_local ParallelRenderArgsSetter* ParallelRenderArgsSetter::tPendingTree = nullptr;
 
 /**
- * @brief Whether a plug-in that needs OpenGL is upstream of node: then node renders its tiles and its thread functions
- * on the frame's thread (OpenGLParallelWork, #1927). A node needs it if one of its inputs needs OpenGL or has such a
+ * @brief Whether a plug-in that can't render on the CPU is upstream of node: one that needs OpenGL, or that sets
+ * kOfxImageEffectPropCPURenderSupported to "false" whatever the GPU APIs it supports (EffectInstance::canRenderOnCPU()).
+ * Only the frame's thread may render it with a GPU, so node renders its tiles and its thread functions on the frame's
+ * thread (OpenGLParallelWork, #1927). A node needs it if one of its inputs can't render on the CPU or has such a
  * node upstream. visited holds the result of each node already visited, so that each node is visited once, depth
  * first, without a recursion, which would overflow the stack of the render thread on a deep tree before any
  * GraphDepthGuard is reached; a node whose visit is not done yet counts as false (a graph is acyclic: only against a

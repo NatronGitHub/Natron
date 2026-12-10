@@ -474,7 +474,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K17
      - Plug-in cache (host-specific, not in the spec)
      - —
-     - Cache file per user and Natron version, with a separate ``_nogl`` file when no OpenGL renderer was found (``getCacheFilePath()``); cache version ``NatronOFXCachev3-`` followed by a SHA-1 of the host name (``OfxHost::getPluginCacheVersion``); entries checked against mtime/size. The host properties don't depend on the preferences except the host name, whose hash is in the cache version, so the cached descriptors stay valid (``OfxHost::setProperties``, ``getPluginCacheVersion``).
+     - Cache file per user and Natron version, with a separate ``_nogl`` file when no OpenGL renderer was found, and a ``_gpu-<apis>`` suffix naming the other GPU APIs that have a device, e.g. ``_gpu-metal-opencl`` (``getCacheFilePath()``, ``gpuApisCacheSuffix()``); cache version ``NatronOFXCachev3-`` followed by a SHA-1 of the host name (``OfxHost::getPluginCacheVersion``); entries checked against mtime/size. The host properties don't depend on the preferences except the host name, whose hash is in the cache version, so the cached descriptors stay valid (``OfxHost::setProperties``, ``getPluginCacheVersion``).
      - OK
 
 Problems (MISSING / WRONG / PARTIAL), by severity

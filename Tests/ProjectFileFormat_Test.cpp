@@ -1115,9 +1115,9 @@ TEST(ProjectFileFormat, OlderStringAnimation)
     }
 }
 
-// The enabled state of the GPU Rendering project parameter comes from the OpenGL Rendering preference of this
-// computer: it is not saved, and the state that an older Natron saved (the 2.5 project has it disabled) is not
-// restored (#2005).
+// The enabled state of the GPU Rendering project parameter comes from the GPU rendering preferences of this
+// computer (enabled if any GPU API is): it is not saved, and the state that an older Natron saved (the 2.5
+// project has it disabled) is not restored (#2005).
 TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
 {
     if ( dataDir().isEmpty() ) {
@@ -1131,19 +1131,19 @@ TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
     ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
     ASSERT_TRUE( readFile( dir + QString::fromUtf8("ProjectFileFormat-2.5.ntp") ).contains("<Name>gpuRendering</Name>") );
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    const bool openGLRendering = appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+    const bool gpuRenderingEnabled = appPTR->getCurrentSettings()->isAnyGPURenderingEnabled();
 
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ProjectFileFormat-2.5.ntp") ) );
     KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
     ASSERT_TRUE(gpuRendering);
-    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_EQ( gpuRenderingEnabled, gpuRendering->isEnabled(0) );
     EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("text.ntp"), eProjectFileFormatText) );
     EXPECT_FALSE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<Name>gpuRendering</Name>") );
 
     // and in a new project
     project->resetProject();
-    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_EQ( gpuRenderingEnabled, gpuRendering->isEnabled(0) );
     EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
 }
 

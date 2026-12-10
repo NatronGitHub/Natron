@@ -270,8 +270,8 @@ TEST(ProjectPythonRoundTrip, WriteShowsTheParametersOfItsFile)
 }
 
 // The state of the project parameters comes from Natron, not from a plug-in: GPU Rendering is disabled when the
-// OpenGL rendering preference is off, which the .ntp saves by mistake (#2005). A Python project must not write it,
-// or a project saved where OpenGL rendering is off would disable GPU Rendering where it is on (#2006).
+// rendering preference of every GPU API is off, which the .ntp saves by mistake (#2005). A Python project must not
+// write it, or a project saved where GPU rendering is off would disable GPU Rendering where it is on (#2006).
 TEST(ProjectPythonRoundTrip, ProjectParametersGetNoState)
 {
     QTemporaryDir tmpDir;
@@ -283,7 +283,7 @@ TEST(ProjectPythonRoundTrip, ProjectParametersGetNoState)
     KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
     ASSERT_TRUE(gpuRendering);
     const bool wasEnabled = gpuRendering->isEnabled(0);
-    gpuRendering->setEnabled(0, false); // as without OpenGL rendering
+    gpuRendering->setEnabled(0, false); // as without GPU rendering
 
     QString savedPath;
     const bool saved = project->saveProject( dir, QString::fromUtf8("GPU.py"), &savedPath, eProjectFileFormatPython );

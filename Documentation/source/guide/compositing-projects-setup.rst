@@ -87,7 +87,7 @@ GPU Rendering
 ~~~~~~~~~~~~~
 
 **GPU Rendering** sets when plug-ins that support it may render on the GPU
-with OpenGL:
+(with Metal, CUDA, OpenCL or OpenGL):
 
 - **Enabled**: when the plug-in supports it and the GPU resources are
   available.
@@ -95,8 +95,9 @@ with OpenGL:
 - **Disabled if background**: not when rendering from the command line with
   NatronRenderer, but enabled in the GUI.
 
-If **OpenGL Rendering** is disabled in **Preferences > GPU Rendering**, GPU
-rendering is never used, whatever this setting.
+A GPU API whose rendering is disabled in **Preferences > GPU Rendering**
+(**OpenGL Rendering**, **OpenCL Rendering**, ...) is never used, whatever this
+setting.
 
 .. _project-natron25-alpha-to-color:
 

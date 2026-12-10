@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <array>
 #include <atomic>
 
 #include "Node.h"
@@ -408,6 +409,8 @@ public:
     KnobBoolWPtr previewEnabledKnob;
     KnobBoolWPtr disableNodeKnob;
     KnobChoiceWPtr openglRenderingEnabledKnob;
+    /// the node's checkbox of each GPU API its plug-in supports (enable<API>Rendering), by GPUApi
+    std::array<KnobBoolWPtr, 4> gpuApiKnobs;
     KnobIntWPtr lifeTimeKnob;
     KnobBoolWPtr enableLifeTimeKnob;
     KnobStringWPtr knobChangedCallback;

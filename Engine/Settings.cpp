@@ -54,6 +54,7 @@
 #include "Engine/MemoryInfo.h" // getSystemTotalRAM, isApplication32Bits, printAsRAM
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -402,6 +403,50 @@ Settings::initializeKnobsRendering()
     _renderingPage->addKnob(_activateTransformConcatenationSupport);
 }
 
+namespace {
+/// the suffix of the QSettings key of a plug-in's switch for a GPU API
+const char*
+pluginGPUApiKeySuffix(GPUApi api)
+{
+    switch (api) {
+    case GPUApi::Metal:
+        return "_metal";
+    case GPUApi::CUDA:
+        return "_cuda";
+    case GPUApi::OpenCL:
+        return "_cl";
+    case GPUApi::OpenGL:
+        break;
+    }
+
+    return "_gl";
+}
+
+/// the names of the Preferences of each GPU API (OpenGL's are those of Natron 2.5 and RB-2.6, kept)
+struct GPUApiKnobNames
+{
+    const char* active;
+    const char* activeLabel;
+    const char* enable;
+    const char* enableLabel;
+    const char* devices;
+    const char* device;
+};
+
+const GPUApiKnobNames&
+gpuApiKnobNames(GPUApi api)
+{
+    static const GPUApiKnobNames names[kGPUApiCount] = {
+        { "activeMetalDevice", QT_TRANSLATE_NOOP("Settings", "Active Metal devices"), "enableMetalRendering", QT_TRANSLATE_NOOP("Settings", "Metal Rendering"), "metalDevices", "metalDevice" },
+        { "activeCUDADevice", QT_TRANSLATE_NOOP("Settings", "Active CUDA devices"), "enableCUDARendering", QT_TRANSLATE_NOOP("Settings", "CUDA Rendering"), "cudaDevices", "cudaDevice" },
+        { "activeOpenCLDevice", QT_TRANSLATE_NOOP("Settings", "Active OpenCL devices"), "enableOpenCLRendering", QT_TRANSLATE_NOOP("Settings", "OpenCL Rendering"), "openCLDevices", "openCLDevice" },
+        { "activeOpenGLRenderer", QT_TRANSLATE_NOOP("Settings", "Active OpenGL renderer"), "enableOpenGLRendering", QT_TRANSLATE_NOOP("Settings", "OpenGL Rendering"), "openGLDevices", "openGLDevice" },
+    };
+
+    return names[static_cast<int>(api)];
+}
+} // anon namespace
+
 void
 Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& renderers)
 {
@@ -409,14 +454,14 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
         // no OpenGL rendering: the GPU settings are hidden, and the pool is never asked for a context
         _availableOpenGLRenderers->setSecret(true);
         _nOpenGLContexts->setSecret(true);
-        _enableOpenGL->setSecret(true);
+        gpuKnobs(GPUApi::OpenGL).enable->setSecret(true);
+
         return;
     }
 
     _nOpenGLContexts->setSecret(false);
-    _enableOpenGL->setSecret(false);
 
-    // Natron 2.5's single choice, kept only to read its saved value (restoreOpenGLDevices())
+    // Natron 2.5's single choice, kept only to read its saved value (restoreGPUDevices())
     std::vector<ChoiceOption> entries;
     for (const OpenGLRendererInfo& r : renderers) {
         entries.push_back( ChoiceOption( r.label() ) );
@@ -426,100 +471,181 @@ Settings::populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& rendere
     // never saved: a Natron 2.5 install sharing these settings keeps its choice
     _sessionOnlyKnobs.insert( _availableOpenGLRenderers.get() );
 
-    // one checkbox per device: several may render at once (each frame on one of them)
-    for (std::size_t i = 0; i < renderers.size(); ++i) {
-        const OpenGLRendererInfo& r = renderers[i];
-        KnobBoolPtr k = AppManager::createKnob<KnobBool>( this, QString::fromUtf8( r.label().c_str() ) );
-        k->setName( "openGLDevice" + std::to_string(i) );
-        k->setHintToolTip( tr("Render with OpenGL on this device (%1, renderer %2). With several devices, each frame "
-                              "renders on one of them.").arg( QString::fromUtf8( r.backend.c_str() ) ).arg(r.id) );
-        k->setAnimationEnabled(false);
-        k->setSecret(renderers.size() == 1);
-        _gpuPage->addKnob(k);
-        _sessionOnlyKnobs.insert( k.get() ); // _openGLDevices is saved instead
-        _openGLDeviceKnobs.push_back(k);
+    populateGPUDevices(GPUApi::OpenGL);
+}
+
+void
+Settings::populateGPUDevices(GPUApi api)
+{
+    GPUApiKnobs& knobs = gpuKnobs(api);
+    GPUApiBackend* backend = appPTR->getGPUBackend(api);
+    const std::vector<GPUDeviceInfo> devices = backend ? backend->devices() : std::vector<GPUDeviceInfo>();
+    const bool available = backend && backend->hasUsableDevice();
+
+    // no device that can render: the API's settings are hidden, and it never renders
+    knobs.enable->setSecret(!available);
+    knobs.active->setSecret(!backend);
+
+    // one checkbox per device: several may render at once (each frame on one of them). A probe again (the tests)
+    // keeps the checkboxes it can and adds the others.
+    const GPUApiKnobNames& names = gpuApiKnobNames(api);
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        const GPUDeviceInfo& d = devices[i];
+        KnobBoolPtr k;
+        if ( i < knobs.deviceKnobs.size() ) {
+            k = knobs.deviceKnobs[i];
+        } else {
+            k = AppManager::createKnob<KnobBool>( this, QString::fromUtf8( d.label.c_str() ) );
+            k->setName( std::string(names.device) + std::to_string(i) );
+            k->setAnimationEnabled(false);
+            // after the stored keys of the API (and its earlier checkboxes) in the page
+            const std::vector<KnobIPtr> children = _gpuPage->getChildren();
+            int index = (int)children.size();
+            for (int c = 0; c < (int)children.size(); ++c) {
+                if (children[c] == knobs.devices) {
+                    index = c + 1 + (int)i;
+                    break;
+                }
+            }
+            _gpuPage->insertKnob(index, k);
+            _sessionOnlyKnobs.insert( k.get() ); // the stored keys are saved instead
+            knobs.deviceKnobs.push_back(k);
+        }
+        k->setLabel( QString::fromUtf8( d.label.c_str() ) );
+        const bool usable = backend->usable( (int)i );
+        QString hint = tr("Render with %1 on this device (%2). With several devices, each frame renders on one of them.")
+                       .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( d.key.c_str() ) );
+        if (!usable) {
+            hint += QLatin1Char(' ') + tr("This device is not a GPU: set %1=1 in the environment to render with it.")
+                    .arg( QString::fromUtf8( backend->softwareAllowedVariable() ) );
+        }
+        k->setHintToolTip(hint);
+        // a device that can't render is shown, greyed
+        k->setEnabled(0, usable);
+        k->setSecret(devices.size() == 1);
+    }
+    for (std::size_t i = devices.size(); i < knobs.deviceKnobs.size(); ++i) {
+        knobs.deviceKnobs[i]->setSecret(true);
+    }
+}
+
+bool
+Settings::isGPUDeviceKnob(const KnobI* k,
+                          GPUApi* api) const
+{
+    for (GPUApi a : gpuApis()) {
+        const GPUApiKnobs& knobs = gpuKnobs(a);
+        for (const KnobBoolPtr& d : knobs.deviceKnobs) {
+            if (d.get() == k) {
+                *api = a;
+
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void
+Settings::applyGPUDevices(GPUApi api,
+                          const std::vector<int>& enabled)
+{
+    GPUApiKnobs& knobs = gpuKnobs(api);
+    knobs.updating = true;
+    for (std::size_t i = 0; i < knobs.deviceKnobs.size(); ++i) {
+        knobs.deviceKnobs[i]->setValue( std::find(enabled.begin(), enabled.end(), (int)i) != enabled.end() );
+    }
+    knobs.updating = false;
+    GPUApiBackend* backend = appPTR->getGPUBackend(api);
+    if (!backend) {
+        return;
+    }
+    backend->setEnabledDevices(enabled);
+
+    // the active devices, in the GPU page
+    const std::vector<GPUDeviceInfo> devices = backend->devices();
+    std::string text;
+    for (int d : enabled) {
+        if ( (d >= 0) && ( d < (int)devices.size() ) ) {
+            text += devices[d].details.empty() ? ( "<p>" + devices[d].label + "</p>" ) : devices[d].details;
+        }
+    }
+    if ( !text.empty() ) {
+        knobs.active->setValue(text);
     }
 }
 
 void
-Settings::applyOpenGLDevices(const std::vector<int>& enabled)
+Settings::restoreGPUDevices(GPUApi api)
 {
-    _updatingOpenGLDevices = true;
-    for (std::size_t i = 0; i < _openGLDeviceKnobs.size(); ++i) {
-        _openGLDeviceKnobs[i]->setValue( std::find(enabled.begin(), enabled.end(), (int)i) != enabled.end() );
+    GPUApiBackend* backend = appPTR->getGPUBackend(api);
+    GPUApiKnobs& knobs = gpuKnobs(api);
+    if ( !backend || !backend->hasUsableDevice() ) {
+        return;
     }
-    _updatingOpenGLDevices = false;
-    if ( GPUContextPool* pool = appPTR->getGPUContextPool() ) {
-        pool->setDevices( enabled, getMaxOpenGLContexts() );
-    }
-
-    // the active devices, in the GPU page
-    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
-    QString text;
-    for (int d : enabled) {
-        if ( (d < 0) || ( d >= (int)renderers.size() ) ) {
-            continue;
+    std::vector<std::string> stored;
+    {
+        const QStringList lines = QString::fromUtf8( knobs.devices->getValue().c_str() ).split( QLatin1Char('\n'), Qt::SkipEmptyParts );
+        for (const QString& l : lines) {
+            stored.push_back( l.toStdString() );
         }
-        const OpenGLRendererInfo& r = renderers[d];
-        const QString maxMemoryString = (r.maxMemBytes <= 0) ? tr("Unknown") : printAsRAM(r.maxMemBytes);
-        text += (QString::fromUtf8("<p><h2>") +
-                 tr("OpenGL Renderer Infos:") +
-                 QString::fromUtf8("</h2></p><p><b>") +
-                 tr("Vendor:") +
-                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.vendorName.c_str() ) ) +
-                 tr("Renderer:") +
-                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.rendererName.c_str() ) ) +
-                 tr("OpenGL Version:") +
-                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glVersionString.c_str() ) ) +
-                 tr("GLSL Version:") +
-                 QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glslVersionString.c_str() ) ) +
-                 tr("Max. Memory:") +
-                 QString::fromUtf8("</b> %1</p><p><b>").arg(maxMemoryString) +
-                 tr("Max. Texture Size (px):") +
-                 QString::fromUtf8("</b> %1</p>").arg(r.maxTextureSize));
     }
-    if ( !text.isEmpty() ) {
-        _openglRendererString->setValue( text.toStdString() );
+    if ( (api == GPUApi::OpenGL) && stored.empty() && (_availableOpenGLRenderers->getValue() > 0) ) {
+        // Natron 2.5's choice of renderer (its label)
+        stored.push_back( _availableOpenGLRenderers->getActiveEntry().id );
     }
+    const std::vector<GPUDeviceInfo> devices = backend->devices();
+    std::vector<std::string> missing;
+    const std::vector<int> enabled = GPUDevices::enabled(devices, stored,
+                                                         [backend](const GPUDeviceInfo& d, const std::string& key) { return backend->matchesByFallback(d, key); },
+                                                         &missing,
+                                                         [backend](const GPUDeviceInfo& d) {
+                                                             return !d.software || backend->softwareAllowed();
+                                                         });
+    for (const std::string& m : missing) {
+        const QString message = tr("The %1 device \"%2\" chosen in the Preferences is not available: rendering on the default device.")
+                                .arg( QString::fromUtf8( gpuApiName(api) ) ).arg( QString::fromUtf8( m.c_str() ) );
+        appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), message );
+        std::cerr << message.toStdString() << std::endl;
+    }
+    applyGPUDevices(api, enabled);
 }
 
 void
 Settings::restoreOpenGLDevices()
 {
-    const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
-    if ( renderers.empty() ) {
-        return;
+    restoreGPUDevices(GPUApi::OpenGL);
+}
+
+bool
+Settings::isGPURenderingEnabled(GPUApi api) const
+{
+    const KnobChoicePtr& enable = gpuKnobs(api).enable;
+    if ( !enable || enable->getIsSecret() ) {
+        return false;
     }
-    std::vector<std::string> stored;
-    {
-        const QStringList lines = QString::fromUtf8( _openGLDevices->getValue().c_str() ).split( QLatin1Char('\n'), Qt::SkipEmptyParts );
-        for (const QString& l : lines) {
-            stored.push_back( l.toStdString() );
+    const EnableOpenGLEnum value = (EnableOpenGLEnum)enable->getValue();
+
+    return value == eEnableOpenGLEnabled || (value == eEnableOpenGLDisabledIfBackground && !appPTR->isBackground());
+}
+
+bool
+Settings::isAnyGPURenderingEnabled() const
+{
+    for (GPUApi api : gpuApis()) {
+        if ( isGPURenderingEnabled(api) ) {
+            return true;
         }
     }
-    if ( stored.empty() && (_availableOpenGLRenderers->getValue() > 0) ) {
-        // Natron 2.5's choice of renderer (its label)
-        stored.push_back( _availableOpenGLRenderers->getActiveEntry().id );
-    }
-    std::vector<std::string> missing;
-    const std::vector<int> enabled = OpenGLRenderers::enabled(renderers, stored, &missing);
-    for (const std::string& m : missing) {
-        const QString message = tr("The OpenGL device \"%1\" chosen in the Preferences is not available: rendering on the default device.")
-                                .arg( QString::fromUtf8( m.c_str() ) );
-        appPTR->writeToErrorLog_mt_safe( tr("OpenGL"), QDateTime::currentDateTime(), message );
-        std::cerr << message.toStdString() << std::endl;
-    }
-    applyOpenGLDevices(enabled);
+
+    return false;
 }
 
 bool
 Settings::isOpenGLRenderingEnabled() const
 {
-    if (_enableOpenGL->getIsSecret()) {
-        return false;
-    }
-    EnableOpenGLEnum enableOpenGL = (EnableOpenGLEnum)_enableOpenGL->getValue();
-    return enableOpenGL == eEnableOpenGLEnabled || (enableOpenGL == eEnableOpenGLDisabledIfBackground && !appPTR->isBackground());
+    return isGPURenderingEnabled(GPUApi::OpenGL);
 }
 
 int
@@ -537,58 +663,77 @@ Settings::refreshTexturesModeVisibility()
 }
 
 void
-Settings::initializeKnobsGPU()
+Settings::initializeKnobsGPUApi(GPUApi api)
 {
-    _gpuPage = AppManager::createKnob<KnobPage>( this, tr("GPU Rendering") );
-    _openglRendererString = AppManager::createKnob<KnobString>( this, tr("Active OpenGL renderer") );
-    _openglRendererString->setName("activeOpenGLRenderer");
-    _openglRendererString->setHintToolTip( tr("The currently active OpenGL renderer.") );
-    _openglRendererString->setAsLabel();
-    _gpuPage->addKnob(_openglRendererString);
+    GPUApiKnobs& knobs = gpuKnobs(api);
+    const GPUApiKnobNames& names = gpuApiKnobNames(api);
+    const QString apiName = QString::fromUtf8( gpuApiName(api) );
 
-    _availableOpenGLRenderers = AppManager::createKnob<KnobChoice>( this, tr("OpenGL renderer") );
-    _availableOpenGLRenderers->setName("chooseOpenGLRenderer");
-    _availableOpenGLRenderers->setHintToolTip( tr("The renderer used to perform OpenGL rendering. Changing the OpenGL renderer requires a restart of the application.") );
-    _gpuPage->addKnob(_availableOpenGLRenderers);
+    knobs.active = AppManager::createKnob<KnobString>( this, tr(names.activeLabel) );
+    knobs.active->setName(names.active);
+    knobs.active->setHintToolTip( tr("The %1 devices that render.").arg(apiName) );
+    knobs.active->setAsLabel();
+    knobs.active->setSecret(true); // until populateGPUDevices()
+    _gpuPage->addKnob(knobs.active);
 
-    _nOpenGLContexts = AppManager::createKnob<KnobInt>( this, tr("No. of OpenGL Contexts") );
-    _nOpenGLContexts->setName("maxOpenGLContexts");
-    _nOpenGLContexts->setMinimum(1);
-    _nOpenGLContexts->setDisplayMinimum(1);
-    _nOpenGLContexts->setDisplayMaximum(8);
-    _nOpenGLContexts->setMaximum(8);
-    _nOpenGLContexts->setHintToolTip( tr("The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL context can be attached to a CPU thread, allowing for more frames to be rendered simultaneously. Increasing this value may increase performances for graphs with mixed CPU/GPU nodes but can drastically reduce performances if too many OpenGL contexts are active at once.") );
-    _gpuPage->addKnob(_nOpenGLContexts);
+    if (api == GPUApi::OpenGL) {
+        _availableOpenGLRenderers = AppManager::createKnob<KnobChoice>( this, tr("OpenGL renderer") );
+        _availableOpenGLRenderers->setName("chooseOpenGLRenderer");
+        _availableOpenGLRenderers->setHintToolTip( tr("The renderer used to perform OpenGL rendering. Changing the OpenGL renderer requires a restart of the application.") );
+        _gpuPage->addKnob(_availableOpenGLRenderers);
 
+        _nOpenGLContexts = AppManager::createKnob<KnobInt>( this, tr("No. of OpenGL Contexts") );
+        _nOpenGLContexts->setName("maxOpenGLContexts");
+        _nOpenGLContexts->setMinimum(1);
+        _nOpenGLContexts->setDisplayMinimum(1);
+        _nOpenGLContexts->setDisplayMaximum(8);
+        _nOpenGLContexts->setMaximum(8);
+        _nOpenGLContexts->setHintToolTip( tr("The number of OpenGL contexts created to perform OpenGL rendering. Each OpenGL context can be attached to a CPU thread, allowing for more frames to be rendered simultaneously. Increasing this value may increase performances for graphs with mixed CPU/GPU nodes but can drastically reduce performances if too many OpenGL contexts are active at once.") );
+        _gpuPage->addKnob(_nOpenGLContexts);
+    }
 
-    _enableOpenGL = AppManager::createKnob<KnobChoice>( this, tr("OpenGL Rendering") );
-    _enableOpenGL->setName("enableOpenGLRendering");
+    knobs.enable = AppManager::createKnob<KnobChoice>( this, tr(names.enableLabel) );
+    knobs.enable->setName(names.enable);
     {
         std::vector<ChoiceOption> entries;
         assert(entries.size() == (int)Settings::eEnableOpenGLEnabled);
         entries.push_back(ChoiceOption("enabled",
                                        tr("Enabled").toStdString(),
-                                       tr("If a plug-in support GPU rendering, prefer rendering using the GPU if possible.").toStdString()));
+                                       tr("If a plug-in supports %1 rendering, prefer rendering with %1 if possible.").arg(apiName).toStdString()));
         assert(entries.size() == (int)Settings::eEnableOpenGLDisabled);
         entries.push_back(ChoiceOption("disabled",
                                        tr("Disabled").toStdString(),
-                                       tr("Disable GPU rendering for all plug-ins.").toStdString()));
+                                       tr("Disable %1 rendering for all plug-ins.").arg(apiName).toStdString()));
         assert(entries.size() == (int)Settings::eEnableOpenGLDisabledIfBackground);
         entries.push_back(ChoiceOption("foreground",
                                        tr("Disabled If Background").toStdString(),
-                                       tr("Disable GPU rendering when rendering with NatronRenderer but not in GUI mode.").toStdString()));
-        _enableOpenGL->populateChoices(entries);
+                                       tr("Disable %1 rendering when rendering with NatronRenderer but not in GUI mode.").arg(apiName).toStdString()));
+        knobs.enable->populateChoices(entries);
     }
-    _enableOpenGL->setHintToolTip( tr("Select whether to activate OpenGL rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.") );
-    _gpuPage->addKnob(_enableOpenGL);
+    knobs.enable->setHintToolTip( tr("Select whether to activate %1 rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.").arg(apiName) );
+    knobs.enable->setSecret(true); // until populateGPUDevices()
+    _gpuPage->addKnob(knobs.enable);
 
-    _openGLDevices = AppManager::createKnob<KnobString>( this, tr("OpenGL devices") );
-    _openGLDevices->setName("openGLDevices");
-    _openGLDevices->setHintToolTip( tr("The OpenGL devices that render, one per line (backend:id:vendor renderer). "
-                                       "Empty: the default device. Set by the device checkboxes below.") );
-    _openGLDevices->setSecret(true);
-    _gpuPage->addKnob(_openGLDevices);
-    // the device checkboxes follow (populateOpenGLRenderers())
+    knobs.devices = AppManager::createKnob<KnobString>( this, tr("%1 devices").arg(apiName) );
+    knobs.devices->setName(names.devices);
+    knobs.devices->setHintToolTip( tr("The %1 devices that render, one per line (their identity). "
+                                      "Empty: the default device. Set by the device checkboxes below.").arg(apiName) );
+    knobs.devices->setSecret(true);
+    _gpuPage->addKnob(knobs.devices);
+    // the device checkboxes follow (populateGPUDevices())
+}
+
+void
+Settings::initializeKnobsGPU()
+{
+    _gpuPage = AppManager::createKnob<KnobPage>( this, tr("GPU Rendering") );
+    // OpenGL first, as in Natron 2.5, then the others in the order a node tries them
+    initializeKnobsGPUApi(GPUApi::OpenGL);
+    for (GPUApi api : gpuApis()) {
+        if (api != GPUApi::OpenGL) {
+            initializeKnobsGPUApi(api);
+        }
+    }
 }
 
 void
@@ -1597,13 +1742,11 @@ Settings::setDefaultValues()
     _activateTransformConcatenationSupport->setDefaultValue(true);
 
     // General/GPU rendering
-    //_openglRendererString
     _nOpenGLContexts->setDefaultValue(2);
-#if NATRON_VERSION_MAJOR < 2 || (NATRON_VERSION_MAJOR == 2 && NATRON_VERSION_MINOR < 2)
-    _enableOpenGL->setDefaultValue((int)eEnableOpenGLDisabled);
-#else
-    _enableOpenGL->setDefaultValue((int)eEnableOpenGLDisabledIfBackground);
-#endif
+    // every GPU API: enabled in GUI sessions, disabled in background renders (NatronRenderer)
+    for (const GPUApiKnobs& knobs : _gpuApiKnobs) {
+        knobs.enable->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
+    }
 
     // General/Projects setup
     _firstReadSetProjectFormat->setDefaultValue(true);
@@ -1992,12 +2135,14 @@ Settings::restorePluginSettings()
                     settings.setValue( mtKey, plugin->isMultiThreadingEnabled() );
                 }
 
-                QString glKey = pluginIDKey + QString::fromUtf8("_gl");
-                if (settings.contains(glKey)) {
-                    bool openglEnabled = settings.value(glKey).toBool();
-                    plugin->setOpenGLEnabled(openglEnabled);
-                } else {
-                    settings.setValue(glKey, plugin->isOpenGLEnabled());
+                // the switch of each GPU API ("_gl": OpenGL's, as in Natron 2.5)
+                for (GPUApi api : gpuApis()) {
+                    const QString gpuKey = pluginIDKey + QString::fromUtf8( pluginGPUApiKeySuffix(api) );
+                    if ( settings.contains(gpuKey) ) {
+                        plugin->setGPUApiEnabled( api, settings.value(gpuKey).toBool() );
+                    } else {
+                        settings.setValue( gpuKey, plugin->isGPUApiEnabled(api) );
+                    }
                 }
 
             }
@@ -2028,8 +2173,9 @@ Settings::savePluginsSettings()
             QString mtKey = pluginID + QString::fromUtf8("_mt");
             settings.setValue(mtKey, plugin->isMultiThreadingEnabled());
 
-            QString glKey = pluginID + QString::fromUtf8("_gl");
-            settings.setValue(glKey, plugin->isOpenGLEnabled());
+            for (GPUApi api : gpuApis()) {
+                settings.setValue( pluginID + QString::fromUtf8( pluginGPUApiKeySuffix(api) ), plugin->isGPUApiEnabled(api) );
+            }
 
         }
     }
@@ -2228,12 +2374,18 @@ Settings::restoreSettings(bool useDefault)
         const bool hasGL = appPTR->hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, &missingGLError);
         if ( appPTR->getOpenGLRenderers().empty() || !hasGL ) {
             if ( missingGLError.isEmpty() ) {
-                _openglRendererString->setValue( tr("OpenGL rendering disabled: No device meeting %1 requirements could be found.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() );
+                gpuKnobs(GPUApi::OpenGL).active->setValue( tr("OpenGL rendering disabled: No device meeting %1 requirements could be found.").arg( QString::fromUtf8(NATRON_APPLICATION_NAME) ).toStdString() );
             } else {
-                _openglRendererString->setValue( missingGLError.toStdString() );
+                gpuKnobs(GPUApi::OpenGL).active->setValue( missingGLError.toStdString() );
             }
         } else {
-            restoreOpenGLDevices();
+            restoreGPUDevices(GPUApi::OpenGL);
+        }
+    }
+    // and those of the other GPU APIs
+    for (GPUApi api : gpuApis()) {
+        if (api != GPUApi::OpenGL) {
+            restoreGPUDevices(api);
         }
     }
 
@@ -2374,10 +2526,19 @@ Settings::onKnobValueChanged(KnobI* k,
     Q_EMIT settingChanged(k);
     bool ret = true;
 
-    const bool isOpenGLDeviceKnob = std::find_if( _openGLDeviceKnobs.begin(), _openGLDeviceKnobs.end(),
-                                                  [k](const KnobBoolPtr& d) { return d.get() == k; } ) != _openGLDeviceKnobs.end();
-    if ( (reason == eValueChangedReasonUserEdited) && !isOpenGLDeviceKnob ) {
-        _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: _openGLDevices is)
+    GPUApi deviceApi = GPUApi::OpenGL;
+    const bool isDeviceKnob = isGPUDeviceKnob(k, &deviceApi);
+    GPUApi enableApi = GPUApi::OpenGL;
+    bool isEnableKnob = false;
+    for (GPUApi api : gpuApis()) {
+        if ( gpuKnobs(api).enable.get() == k ) {
+            enableApi = api;
+            isEnableKnob = true;
+        }
+    }
+    (void)enableApi;
+    if ( (reason == eValueChangedReasonUserEdited) && !isDeviceKnob ) {
+        _sessionOnlyKnobs.erase(k); // the user chose this value: save it (the device checkboxes: <api>Devices is)
     }
 
     if ( k == _maxViewerDiskCacheGB.get() ) {
@@ -2508,25 +2669,28 @@ Settings::onKnobValueChanged(KnobI* k,
         if ( GPUContextPool* pool = appPTR->getGPUContextPool() ) {
             pool->setDevices( pool->devices(), getMaxOpenGLContexts() );
         }
-    } else if (isOpenGLDeviceKnob) {
-        if (!_updatingOpenGLDevices && !_restoringSettings) {
+    } else if (isDeviceKnob) {
+        GPUApiKnobs& knobs = gpuKnobs(deviceApi);
+        GPUApiBackend* backend = appPTR->getGPUBackend(deviceApi);
+        if (backend && !knobs.updating && !_restoringSettings) {
             // the checked devices render from now on (each frame on one of them); none checked: the default one
-            const std::vector<OpenGLRendererInfo>& renderers = appPTR->getOpenGLRenderers();
+            const std::vector<GPUDeviceInfo> devices = backend->devices();
             std::vector<int> enabled;
             std::string keys;
-            for (std::size_t i = 0; i < _openGLDeviceKnobs.size() && i < renderers.size(); ++i) {
-                if ( _openGLDeviceKnobs[i]->getValue() ) {
+            for (std::size_t i = 0; i < knobs.deviceKnobs.size() && i < devices.size(); ++i) {
+                if ( knobs.deviceKnobs[i]->getValue() && backend->usable( (int)i ) ) {
                     enabled.push_back( (int)i );
-                    keys += renderers[i].key() + '\n';
+                    keys += devices[i].key + '\n';
                 }
             }
             if ( enabled.empty() ) {
-                enabled = OpenGLRenderers::enabled( renderers, std::vector<std::string>(), nullptr );
+                enabled = GPUDevices::enabled( devices, std::vector<std::string>(), GPUDevices::FallbackMatch(), nullptr,
+                                               [backend](const GPUDeviceInfo& d) { return !d.software || backend->softwareAllowed(); } );
             }
-            _openGLDevices->setValue(keys);
-            applyOpenGLDevices(enabled);
+            knobs.devices->setValue(keys);
+            applyGPUDevices(deviceApi, enabled);
         }
-    } else if ( k == _enableOpenGL.get() ) {
+    } else if (isEnableKnob) {
         appPTR->refreshOpenGLRenderingFlagOnAllInstances();
         if (!_restoringSettings) {
             appPTR->clearPluginsLoadedCache();

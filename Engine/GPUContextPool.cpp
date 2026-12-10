@@ -44,10 +44,13 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QString>
 
+#include <ofxGPURender.h>
+
 #include "Global/FloatingPointExceptions.h"
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/MemoryInfo.h"
 #include "Engine/Settings.h"
 
 #ifdef _WIN32
@@ -868,6 +871,16 @@ OpenGLFrameLease::contextForThisThread() const
     return _context;
 }
 
+GPUFrameResources*
+OpenGLFrameLease::gpuResourcesForThisThread() const
+{
+    if ( (std::this_thread::get_id() != _owner) || OpenGLParallelWork::isRunning() ) {
+        return nullptr;
+    }
+
+    return &_gpuResources;
+}
+
 thread_local OpenGLRenderScope* OpenGLRenderScope::tCurrent = nullptr;
 
 OpenGLRenderScope::OpenGLRenderScope(GL::Attachment& attachment,
@@ -996,6 +1009,110 @@ OpenGLRenderScope*
 OpenGLRenderScope::current()
 {
     return tCurrent;
+}
+
+OpenGLBackend::OpenGLBackend(GPUContextPool* pool)
+    : GPUApiBackend(GPUApi::OpenGL)
+    , _pool(pool)
+{
+}
+
+namespace {
+std::string
+openGLDetails(const OpenGLRendererInfo& r)
+{
+    const QString maxMemoryString = (r.maxMemBytes <= 0) ? QCoreApplication::translate("Settings", "Unknown") : printAsRAM(r.maxMemBytes);
+    const auto tr = [](const char* s) { return QCoreApplication::translate("Settings", s); };
+    const QString text = QString::fromUtf8("<p><h2>") +
+                         tr("OpenGL Renderer Infos:") +
+                         QString::fromUtf8("</h2></p><p><b>") +
+                         tr("Vendor:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.vendorName.c_str() ) ) +
+                         tr("Renderer:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.rendererName.c_str() ) ) +
+                         tr("OpenGL Version:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glVersionString.c_str() ) ) +
+                         tr("GLSL Version:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glslVersionString.c_str() ) ) +
+                         tr("Max. Memory:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg(maxMemoryString) +
+                         tr("Max. Texture Size (px):") +
+                         QString::fromUtf8("</b> %1</p>").arg(r.maxTextureSize);
+
+    return text.toStdString();
+}
+} // anon namespace
+
+bool
+OpenGLBackend::probe(std::string* why)
+{
+    const bool ok = _pool->probe(why);
+    std::vector<GPUDeviceInfo> devices;
+    for (const OpenGLRendererInfo& r : _pool->renderers()) {
+        GPUDeviceInfo d;
+        d.key = r.key();
+        d.label = r.label();
+        d.details = openGLDetails(r);
+        d.software = r.software;
+        d.memBytes = r.maxMemBytes;
+        devices.push_back(d);
+    }
+    setDevices(devices);
+
+    return ok;
+}
+
+bool
+OpenGLBackend::matchesByFallback(const GPUDeviceInfo& device,
+                                 const std::string& key) const
+{
+    // the same renderer of the backend with another id: "backend:<id>:name"
+    const std::size_t c1 = key.find(':');
+    const std::size_t c2 = (c1 == std::string::npos) ? std::string::npos : key.find(':', c1 + 1);
+    if (c2 != std::string::npos) {
+        const std::size_t d1 = device.key.find(':');
+        const std::size_t d2 = (d1 == std::string::npos) ? std::string::npos : device.key.find(':', d1 + 1);
+        if ( (d2 != std::string::npos) && (device.key.substr(0, d1) == key.substr(0, c1)) &&
+             (device.key.substr(d2 + 1) == key.substr(c2 + 1)) ) {
+            return true;
+        }
+    }
+
+    // Natron 2.5's choice: the label of the renderer
+    return device.label == key;
+}
+
+bool
+OpenGLBackend::softwareAllowed() const
+{
+    return OpenGLRenderers::softwareAllowed();
+}
+
+void
+OpenGLBackend::setEnabledDevices(const std::vector<int>& enabled)
+{
+    GPUApiBackend::setEnabledDevices(enabled);
+    const int maxContexts = (appPTR && appPTR->getCurrentSettings()) ? appPTR->getCurrentSettings()->getMaxOpenGLContexts() : 1;
+    _pool->setDevices(enabled, maxContexts);
+}
+
+GPUSupport
+OpenGLBackend::descriptorSupport(const OFX::Host::Property::Set& props) const
+{
+    const std::string& str = props.getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
+    if (str == "needed") {
+        return GPUSupport::Needed;
+    } else if (str == "true") {
+        return (props.getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") ? GPUSupport::Needed : GPUSupport::Yes;
+    }
+
+    return GPUSupport::None;
+}
+
+GPUSupport
+OpenGLBackend::pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const
+{
+    return descriptorSupport( effect.getProps() );
 }
 
 NATRON_NAMESPACE_EXIT
