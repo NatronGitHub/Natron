@@ -62,6 +62,49 @@ raiseIfItemDeleted(const RotoItemPtr& item)
     return item && raiseIfContextDeleted( item->getContext() );
 }
 
+// A point index out of range raises IndexError: the Bezier functions throw a C++ exception, which must not go through
+// the Python interpreter (see makeShape() below), or dereference a missing point (getControlPointPosition()).
+static bool
+raiseIfBadPointIndex(const BezierPtr& bezier,
+                     int index)
+{
+    const int count = bezier->getControlPointsCount();
+
+    if ( (index < 0) || (index >= count) ) {
+        const std::string message = "BezierCurve: control point index " + std::to_string(index) + " out of range (the shape has " +
+                                    std::to_string(count) + " control points)";
+        PyErr_SetString( PyExc_IndexError, message.c_str() );
+
+        return true;
+    }
+
+    return false;
+}
+
+// The same for the index of a segment (addControlPointOnSegment()): the segment from the point at index to the next
+// one, -1 for the one from the last point to the first. A shape that is not finished has no segment from its last point
+// to the first (index -1 or the last point), and a shape without points has none: Bezier::addControlPointAfterIndex()
+// read past the points, or added a point on the missing segment.
+static bool
+raiseIfBadSegmentIndex(const BezierPtr& bezier,
+                       int index)
+{
+    const int count = bezier->getControlPointsCount();
+    const bool finished = bezier->isCurveFinished();
+    const int begin = finished ? -1 : 0;
+    const int end = finished ? count : count - 1;
+
+    if ( (count == 0) || (index < begin) || (index >= end) ) {
+        const std::string message = "BezierCurve: segment index " + std::to_string(index) + " out of range (the shape has " +
+                                    std::to_string(count) + " control points" + ( finished ? "" : " and is not finished" ) + ")";
+        PyErr_SetString( PyExc_IndexError, message.c_str() );
+
+        return true;
+    }
+
+    return false;
+}
+
 ItemBase::ItemBase(const RotoItemPtr& item)
     : _item(item)
 {
@@ -336,7 +379,7 @@ void
 BezierCurve::addControlPointOnSegment(int index,
                                       double t)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadSegmentIndex(_bezier, index) ) {
         return;
     }
     _bezier->addControlPointAfterIndex(index, t);
@@ -357,7 +400,7 @@ BezierCurve::movePointByIndex(int index,
                               double dx,
                               double dy)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->movePointByIndex(index, time, dx, dy);
@@ -369,7 +412,7 @@ BezierCurve::moveFeatherByIndex(int index,
                                 double dx,
                                 double dy)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->moveFeatherByIndex(index, time, dx, dy);
@@ -381,7 +424,7 @@ BezierCurve::moveLeftBezierPoint(int index,
                                  double dx,
                                  double dy)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->moveLeftBezierPoint(index, time, dx, dy);
@@ -393,7 +436,7 @@ BezierCurve::moveRightBezierPoint(int index,
                                   double dx,
                                   double dy)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->moveRightBezierPoint(index, time, dx, dy);
@@ -409,7 +452,7 @@ BezierCurve::setPointAtIndex(int index,
                              double rx,
                              double ry)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->setPointAtIndex(false, index, time, x, y, lx, ly, rx, ry);
@@ -425,10 +468,50 @@ BezierCurve::setFeatherPointAtIndex(int index,
                                     double rx,
                                     double ry)
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     _bezier->setPointAtIndex(true, index, time, x, y, lx, ly, rx, ry);
+}
+
+void
+BezierCurve::setPointBroken(int index,
+                            bool broken)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return;
+    }
+    _bezier->setPointBroken(false, index, broken);
+}
+
+bool
+BezierCurve::isPointBroken(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->isPointBroken(false, index);
+}
+
+void
+BezierCurve::setFeatherPointBroken(int index,
+                                   bool broken)
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return;
+    }
+    _bezier->setPointBroken(true, index, broken);
+}
+
+bool
+BezierCurve::isFeatherPointBroken(int index) const
+{
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
+        return {};
+    }
+
+    return _bezier->isPointBroken(true, index);
 }
 
 int
@@ -518,7 +601,7 @@ BezierCurve::getControlPointPosition(int index,
                                      double *rx,
                                      double *ry) const
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     BezierCPPtr cp = _bezier->getControlPointAtIndex(index);
@@ -538,7 +621,7 @@ BezierCurve::getFeatherPointPosition(int index,
                                      double *rx,
                                      double *ry) const
 {
-    if ( raiseIfItemDeleted(_bezier) ) {
+    if ( raiseIfItemDeleted(_bezier) || raiseIfBadPointIndex(_bezier, index) ) {
         return;
     }
     BezierCPPtr cp = _bezier->getFeatherPointAtIndex(index);

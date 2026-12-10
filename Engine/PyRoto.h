@@ -128,6 +128,13 @@ public:
 
     void setFeatherPointAtIndex(int index, double time, double x, double y, double lx, double ly, double rx, double ry);
 
+    // Whether the tangents of the control point (or the feather point) at index are broken: a point whose tangents
+    // are not broken has them realigned with the point when they are read (and rendered). Not animated.
+    void setPointBroken(int index, bool broken);
+    bool isPointBroken(int index) const;
+    void setFeatherPointBroken(int index, bool broken);
+    bool isFeatherPointBroken(int index) const;
+
     int getNumControlPoints() const;
 
     void getKeyframes(std::list<double>* keys) const;

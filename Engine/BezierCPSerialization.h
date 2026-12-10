@@ -125,19 +125,11 @@ BezierCP::load(Archive & ar,
     if (version >= BEZIER_CP_ADD_BROKEN) {
         ar & ::boost::serialization::make_nvp("Broken", _imp->broken);
     } else {
-        // For older projects, infer if the tangents are broken.
-        // Fixes https://github.com/NatronGitHub/Natron/issues/202
-
-        // The vector between the two bezier points
-        double vx = _imp->rightX - _imp->leftX;
-        double vy = _imp->rightY - _imp->leftY;
-        double v = std::sqrt(vx * vx + vy *vy);
-        // The normal vector
-        double nx = vy / v;
-        double ny = -vx / v;
-        // The (signed) distance from the position to the segment
-        double d = nx * (_imp->x - _imp->leftX) + ny * (_imp->y - _imp->leftY);
-        _imp->broken = (std::abs(d) < 1e-4);
+        // A point saved before the broken state was: not broken, as earlier versions loaded every point (Bezier::load()
+        // copied the points with BezierCP::clone(), which dropped the state). Inferring it from the static values
+        // (whether the point is on the line between its tangents) is wrong for animated points, whose static
+        // values are 0, and would change how these projects behave.
+        _imp->broken = false;
     }
     if ( (version >= BEZIER_CP_INTRODUCES_OFFSET) && (version < BEZIER_CP_REMOVE_OFFSET) ) {
         int offsetTime;

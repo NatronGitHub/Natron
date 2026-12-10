@@ -3064,6 +3064,14 @@ exportRotoLayer(int indentLevel,
                     exportBezierPointAtTime(indentLevel, *it2, false, time, idx, ts);
                     exportBezierPointAtTime(indentLevel, *fpIt, true, time, idx, ts);
                 }
+                // broken tangents, which are not realigned with their point (a new point's are not broken), as the .ntp
+                // saves them
+                if ( (*it2)->getBroken() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setPointBroken(") + NUM_INT(idx) + QString::fromUtf8(", True)") );
+                }
+                if ( (*fpIt)->getBroken() ) {
+                    WRITE_INDENT(indentLevel); WRITE_STRING( QString::fromUtf8("bezier.setFeatherPointBroken(") + NUM_INT(idx) + QString::fromUtf8(", True)") );
+                }
             }
             // the keyframes that are not smooth, as a new shape's (e.g. linear, as Natron 2.3.15 and earlier made them)
             {
