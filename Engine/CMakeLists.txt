@@ -81,6 +81,7 @@ target_link_libraries(NatronEngine
     PUBLIC
         HostSupport
         HostSupportOpenGL
+        HostSupportOpenCL
         Boost::headers
         Boost::serialization
         PkgConfig::Cairo
@@ -124,6 +125,9 @@ target_include_directories(NatronEngine SYSTEM PRIVATE ../libs/SequenceParsing)
 set_property(SOURCE ../libs/SequenceParsing/SequenceParsing.cpp
     APPEND PROPERTY COMPILE_OPTIONS ${NATRON_THIRD_PARTY_NO_WARNINGS})
 target_compile_definitions(NatronEngine
+    PUBLIC
+        # Engine/GPURenderOpenCL.h (openfx::HostSupportOpenCL)
+        NATRON_HAVE_OPENCL
     PRIVATE
         QT_NO_KEYWORDS
 )

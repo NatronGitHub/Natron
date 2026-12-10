@@ -52,6 +52,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
+#include "Engine/GPURender.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/OfxHost.h"
@@ -108,7 +109,16 @@ TEST(OfxHostProperties, NotYetSupported15Features)
     EXPECT_EQ( std::string("true"), props.getStringProperty(kOfxImageEffectPropCPURenderSupported) );
     EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
     EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropMetalRenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropOpenCLRenderSupported) );
+    // OpenCL (GPURenderOpenCL.cpp): "true" when an OpenCL device can render (not a CPU device, unless
+    // NATRON_OPENCL_ALLOW_CPU_DEVICE=1); OpenCL Images only if OpenCL renders
+    {
+        const GPUApiBackend* openCL = appPTR->getGPUBackend(GPUApi::OpenCL);
+        const bool renders = openCL && openCL->hasUsableDevice();
+        EXPECT_EQ( std::string(renders ? "true" : "false"), props.getStringProperty(kOfxImageEffectPropOpenCLRenderSupported) );
+        if (!renders) {
+            EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropOpenCLSupported) );
+        }
+    }
     EXPECT_EQ( std::string(kOfxImageEffectColourManagementNone), props.getStringProperty(kOfxImageEffectPropColourManagementStyle) );
 }
 

@@ -276,8 +276,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G5
      - `ofxGPURender.h:153-167 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L153-L167>`__ kOfxImageEffectPropCPURenderSupported (1.5.1), host RO, default "true"
      - DEFAULT
-     - Host "true", plug-in default "true" (ofxhIE:175,5536). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``, OfxHost.cpp:423-436). With CPU "false" and OpenGL "false" (CUDA/Metal/OpenCL-only plug-in), Natron still renders it on the CPU.
-     - PARTIAL
+     - Host "true", plug-in default "true" (ofxhIE:175,5536). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``). A plug-in with CPU "false" is never rendered on the CPU (``EffectInstance::canRenderOnCPU``): it renders with the first GPU API it supports that can render the frame, else the render fails with a persistent message (``chooseGPUApi``, ``renderRoI``); test ``Tests/OpenCLRender_Test.cpp`` (GPUApisNoCPU).
+     - OK
    * - G6
      - `ofxGPURender.h:171-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L171-L191>`__ "If a plug-in returns kOfxStatGLRenderFailed, the host should retry the render with OpenGL rendering disabled"; GLOutOfMemory: "may ... free resources on the GPU and retry"
      - SHOULD / MAY
@@ -326,13 +326,13 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G15
      - `ofxGPURender.h:684-766 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L684-L766>`__ OpenCL: host kOfxImageEffectPropOpenCLRenderSupported (Buffers) / kOfxImageEffectPropOpenCLSupported (Images) "false"; OpenCLEnabled; OpenCLImage
      - DEFAULT
-     - Host "false" for both (ofxhIE:5506,5538); OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows).
+     - Host "true" for each when an OpenCL device can render, images only if a usable device supports them, else "false" (``OpenCLBackend::setHostProperties``, ``Engine/GPURenderOpenCL.cpp``). In an OpenCL render, OpenCLEnabled = 1 and kOfxImageEffectPropOpenCLCommandQueue is the render's queue (ofxhIE:788-789, HostSupport's OpenCL ``GPURenderScope``), and clipGetImage gives OpenCL buffers, or OpenCL Images to a plug-in that supports only those; otherwise OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows). Test ``Tests/OpenCLRender_Test.cpp``.
      - OK
    * - G16
      - `ofxGPURender.h:769-784 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L769-L784>`__ OfxOpenCLProgramSuiteV1 "optional suite the host can provide"
      - MAY
-     - fetchSuite returns NULL unless ``supportsOpenCLProgramSuite()`` (ofxhIE:5689-5694); Natron doesn't override.
-     - OK (N/A)
+     - fetchSuite returns the suite while an OpenCL device can render (``OfxHost::supportsOpenCLProgramSuite``); ``compileProgram`` builds the program for the device of the calling thread's OpenCL render, with the binaries cached per user (``OfxHost::compileOpenCLProgram``, ``Engine/GPURenderOpenCL.cpp``); test ``Tests/OpenCLRender_Test.cpp``.
+     - OK
 
 5. ofxColour.h (Natron advertises no colour management)
 -------------------------------------------------------
@@ -496,11 +496,9 @@ Spec-only
 
 5. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts.
 
-6. **G5 PARTIAL: a plug-in with kOfxImageEffectPropCPURenderSupported "false" and no OpenGL** (CUDA/Metal/OpenCL only) is still rendered on the CPU (OfxHost.cpp:423-436).
+6. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3861-3868); Natron offers kOfxInteractPropScreenPixelRatio as an extension.
 
-7. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3861-3868); Natron offers kOfxInteractPropScreenPixelRatio as an extension.
-
-8. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
+7. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
 
 NEXT items met: kOfxImageEffectPropMetalTextureSupported, Win-arm64ec folder, kOfxInteractPropKeyModifiers (OFX 1.6, under ``#ifdef``), the interact cursor extension (a Natron extension).
 

@@ -38,6 +38,7 @@
 #include <QtCore/QString>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPURenderOpenCL.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -574,6 +575,11 @@ createGPUBufferBackend(GPUApi api)
 {
     switch (api) {
     case GPUApi::OpenCL:
+#ifdef NATRON_HAVE_OPENCL
+        return createOpenCLBackend();
+#else
+        break;
+#endif
     case GPUApi::Metal:
     case GPUApi::CUDA:
     case GPUApi::OpenGL:

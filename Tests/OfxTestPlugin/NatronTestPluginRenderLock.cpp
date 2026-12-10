@@ -16,12 +16,13 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// net.natron.test.RenderLockUnsafe, net.natron.test.RenderLockInstanceSafe and net.natron.test.RenderLockUnsafeGL
-// (Tests/OfxRenderLock_Test.cpp, #1614, #1998): temporal filters, kOfxImageEffectRenderUnsafe,
-// kOfxImageEffectRenderInstanceSafe, and kOfxImageEffectRenderUnsafe with an OpenGL render (and a CPU render), which
-// Natron renders while holding the node's render lock and, for the Unsafe ones, the plug-in's render lock. Their
-// labels (in the counter names) are Unsafe, InstanceSafe and UnsafeGL. When the render time is the value of their
-// "fetchTime" parameter, the render action:
+// net.natron.test.RenderLockUnsafe, net.natron.test.RenderLockInstanceSafe, net.natron.test.RenderLockUnsafeGL and
+// net.natron.test.RenderLockUnsafeCL (Tests/OfxRenderLock_Test.cpp, Tests/OpenCLRender_Test.cpp, #1614, #1998):
+// temporal filters, kOfxImageEffectRenderUnsafe, kOfxImageEffectRenderInstanceSafe, kOfxImageEffectRenderUnsafe with
+// an OpenGL render (and a CPU render), and kOfxImageEffectRenderUnsafe with an OpenCL render of buffers (and a CPU
+// render), which Natron renders while holding the node's render lock and, for the Unsafe ones, the plug-in's render
+// lock. Their labels (in the counter names) are Unsafe, InstanceSafe, UnsafeGL and UnsafeCL. When the render time is
+// the value of their "fetchTime" parameter, the render action:
 // - sets the counter "RenderLock.<label>.inRender";
 // - waits (10 s at most) until the counter "RenderLock.<waitFor>.inRender" is set (by another plug-in, or by the
 //   test), counting a timeout in "RenderLock.<label>.waitTimeout". waitFor is the "waitFor" parameter, or by
@@ -36,7 +37,9 @@
 // "RenderLock.<label>.glSpawnedThreads" when they run on another thread than the action's (Natron runs them on the
 // action's thread while it holds an OpenGL context: it waits for nothing that may wait for a context). Every render
 // action in "RenderLock.<label>.renders.<time>" (the time rounded to an integer), which tells the images that were
-// rendered from those taken from the cache.
+// rendered from those taken from the cache. The render actions of RenderLockUnsafeCL are also counted by API, in
+// "RenderLock.<label>.clRenders.<time>" (OpenCL) and "RenderLock.<label>.cpuRenders.<time>"; the OpenCL render writes
+// (0, 0, 0, 1) in its output (natronTestGPUApisFillOpenCLOutput()), as its CPU render does.
 // RenderLockUnsafeGL asks for an empty region of Source in getRegionsOfInterest, so that Natron never renders its
 // input before the action (an OpenGL output is not cached, so a test can't render it before), and fetches the
 // region (0, 0, fetchSize, fetchSize) of Source ("fetchSize" parameter, 8 by default).
@@ -63,6 +66,7 @@
 #include <ofxMultiThread.h>
 #include <ofxProperty.h>
 
+#include "NatronTestPluginGPUApis.h"
 #include "NatronTestPluginRegistry.h"
 
 namespace {
@@ -72,6 +76,7 @@ const OfxImageEffectSuiteV1* gEffectSuite = 0;
 const OfxParameterSuiteV1* gParamSuite = 0;
 const OfxImageEffectOpenGLRenderSuiteV1* gGLSuite = 0;
 const OfxMultiThreadSuiteV1* gThreadSuite = 0;
+const OfxOpenCLProgramSuiteV1* gProgramSuite = 0; // the host's, if any (RenderLockUnsafeCL)
 
 const char* const kParamFetchTime = "fetchTime";
 const char* const kParamWaitFor = "waitFor";
@@ -86,6 +91,7 @@ struct PluginKind
     const char* defaultWaitFor;
     const char* threadSafety;
     bool openGL;
+    bool openCL; ///< OpenCL buffers
 
     bool isUnsafe() const
     {
@@ -93,9 +99,10 @@ struct PluginKind
     }
 };
 
-const PluginKind kUnsafe = { "Unsafe", "InstanceSafe", kOfxImageEffectRenderUnsafe, false };
-const PluginKind kInstanceSafe = { "InstanceSafe", "Unsafe", kOfxImageEffectRenderInstanceSafe, false };
-const PluginKind kUnsafeGL = { "UnsafeGL", "InstanceSafe", kOfxImageEffectRenderUnsafe, true };
+const PluginKind kUnsafe = { "Unsafe", "InstanceSafe", kOfxImageEffectRenderUnsafe, false, false };
+const PluginKind kInstanceSafe = { "InstanceSafe", "Unsafe", kOfxImageEffectRenderInstanceSafe, false, false };
+const PluginKind kUnsafeGL = { "UnsafeGL", "InstanceSafe", kOfxImageEffectRenderUnsafe, true, false };
+const PluginKind kUnsafeCL = { "UnsafeCL", "InstanceSafe", kOfxImageEffectRenderUnsafe, false, true };
 
 std::mutex gMutex;
 std::map<OfxImageEffectHandle, int> gActionsInProgress; // by instance, guarded by gMutex
@@ -125,6 +132,10 @@ describe(OfxImageEffectHandle effect,
         // no concurrent OpenGL renders (the default of the OpenGL render suite): Natron keeps the effect's
         // attachment lock during the OpenGL render
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, "true");
+        gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, "true");
+    }
+    if (kind.openCL) {
+        gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, "true");
         gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, "true");
     }
 
@@ -341,6 +352,13 @@ render(OfxImageEffectHandle effect,
     const bool openGLRender = kind.openGL &&
                               (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropOpenGLEnabled, 0, &openGLEnabled) == kOfxStatOK) &&
                               openGLEnabled;
+    int openCLEnabled = 0;
+    const bool openCLRender = kind.openCL &&
+                              (gPropSuite->propGetInt(inArgs, kOfxImageEffectPropOpenCLEnabled, 0, &openCLEnabled) == kOfxStatOK) &&
+                              openCLEnabled;
+    if (kind.openCL) {
+        natronTestIncrementCounter( "RenderLock." + label + (openCLRender ? ".clRenders." : ".cpuRenders.") + std::to_string( std::lround(time) ) );
+    }
     if (openGLRender) {
         natronTestIncrementCounter("RenderLock." + label + ".glRenders");
         GLThreadCall call{ label, std::this_thread::get_id() };
@@ -364,8 +382,14 @@ render(OfxImageEffectHandle effect,
          (gParamSuite->paramGetValueAtTime(waitForParam, time, &waitForValue) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
-    // the CPU render writes its output, which the host reads (#2571); the OpenGL render draws nothing
-    const OfxStatus written = openGLRender ? kOfxStatOK : natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
+    // the CPU and OpenCL renders write their output, which the host reads (#2571); the OpenGL render draws nothing.
+    // RenderLockUnsafeCL writes (0, 0, 0, 1) with either.
+    OfxStatus written = kOfxStatOK;
+    if (openCLRender) {
+        written = natronTestGPUApisFillOpenCLOutput(gPropSuite, gEffectSuite, gProgramSuite, effect, inArgs, 0.f);
+    } else if (!openGLRender) {
+        written = natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f, kind.openCL ? 1.f : 0.f);
+    }
     if (time != fetchTime) {
         return written;
     }
@@ -405,6 +429,7 @@ pluginMain(const char* action,
         gParamSuite = (const OfxParameterSuiteV1*)gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
         gGLSuite = (const OfxImageEffectOpenGLRenderSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenGLRenderSuite, 1);
         gThreadSuite = (const OfxMultiThreadSuiteV1*)gHost->fetchSuite(gHost->host, kOfxMultiThreadSuite, 1);
+        gProgramSuite = (const OfxOpenCLProgramSuiteV1*)gHost->fetchSuite(gHost->host, kOfxOpenCLProgramSuite, 1);
 
         return (gPropSuite && gEffectSuite && gParamSuite && gThreadSuite && (gGLSuite || !kind.openGL) ) ? kOfxStatOK :
                kOfxStatErrMissingHostFeature;
@@ -462,6 +487,15 @@ unsafeGLMain(const char* action,
     return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, kUnsafeGL);
 }
 
+OfxStatus
+unsafeCLMain(const char* action,
+             const void* handle,
+             OfxPropertySetHandle inArgs,
+             OfxPropertySetHandle outArgs)
+{
+    return pluginMain(action, (OfxImageEffectHandle)handle, inArgs, outArgs, kUnsafeCL);
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -479,5 +513,9 @@ OfxPlugin gUnsafeGLPlugin = {
 };
 NatronTestPluginRegistrar gUnsafeRegistrar(&gUnsafePlugin);
 NatronTestPluginRegistrar gInstanceSafeRegistrar(&gInstanceSafePlugin);
+OfxPlugin gUnsafeCLPlugin = {
+    kOfxImageEffectPluginApi, 1, "net.natron.test.RenderLockUnsafeCL", 1, 0, setHost, unsafeCLMain
+};
 NatronTestPluginRegistrar gUnsafeGLRegistrar(&gUnsafeGLPlugin);
+NatronTestPluginRegistrar gUnsafeCLRegistrar(&gUnsafeCLPlugin);
 } // anonymous namespace
