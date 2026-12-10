@@ -1305,10 +1305,19 @@ AppManager::newAppInstanceInternal(const CLArgs& cl,
 
     ++_imp->_availableID;
 
+    // The instance is removed without closing its project: remove the lock file that the load wrote, which would make
+    // the next session ask whether the project is open elsewhere (e.g. a NatronRenderer script that raised, #2557)
+    auto removeLockFile = [&instance]() {
+        ProjectPtr project = instance->getProject();
+        if (project) {
+            project->removeOwnLockFile();
+        }
+    };
     try {
         instance->load(cl, makeEmptyInstance);
     } catch (const std::exception & e) {
         Dialogs::errorDialog( NATRON_APPLICATION_NAME, e.what(), false );
+        removeLockFile();
         // _availableID was already incremented: remove the instance that failed to load by its own ID
         removeInstance( instance->getAppID() );
         instance.reset();
@@ -1317,6 +1326,7 @@ AppManager::newAppInstanceInternal(const CLArgs& cl,
         return instance;
     } catch (...) {
         Dialogs::errorDialog( NATRON_APPLICATION_NAME, tr("Cannot load project").toStdString(), false );
+        removeLockFile();
         // _availableID was already incremented: remove the instance that failed to load by its own ID
         removeInstance( instance->getAppID() );
         instance.reset();

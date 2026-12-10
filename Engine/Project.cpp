@@ -3145,6 +3145,27 @@ Project::removeLockFile()
     }
 }
 
+void
+Project::removeOwnLockFile()
+{
+    const QString lockFilePath = getLockAbsoluteFilePath();
+
+    if ( lockFilePath.isEmpty() || !QFile::exists(lockFilePath) ) {
+        return;
+    }
+    QString author;
+    QString lastsave;
+    QString host;
+    qint64 pid = 0;
+    // written by this process (createLockFile()): its PID on this host. A process of another host, which shares the
+    // project's folder, can have the same PID.
+    if ( getLockFileInfos(QString::fromUtf8( _imp->getProjectPath().c_str() ), QString::fromUtf8( _imp->getProjectFilename().c_str() ),
+                          &author, &lastsave, &host, &pid) &&
+         ( pid == QCoreApplication::applicationPid() ) && ( host == QHostInfo::localHostName() ) ) {
+        QFile::remove(lockFilePath);
+    }
+}
+
 bool
 Project::getLockFileInfos(const QString& projectPath,
                           const QString& projectName,
@@ -3474,21 +3495,7 @@ Project::doResetEnd(bool aboutToQuit)
 {
     _imp->runOnProjectCloseCallback();
 
-    QString lockFilePath = getLockAbsoluteFilePath();
-    QString projectPath = QString::fromUtf8( _imp->getProjectPath().c_str() );
-    QString projectFilename = QString::fromUtf8( _imp->getProjectFilename().c_str() );
-    ///Remove the lock file if we own it
-    if ( QFile::exists(lockFilePath) ) {
-        QString author;
-        QString lastsave;
-        QString host;
-        qint64 pid;
-        if ( getLockFileInfos(projectPath, projectFilename, &author, &lastsave, &host, &pid) ) {
-            if ( pid == QCoreApplication::applicationPid() ) {
-                QFile::remove(lockFilePath);
-            }
-        }
-    }
+    removeOwnLockFile();
 
 
     if (aboutToQuit) {

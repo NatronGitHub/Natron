@@ -465,6 +465,11 @@ public:
     QString getLockAbsoluteFilePath() const;
     void createLockFile();
     void removeLockFile();
+    /**
+     * @brief Removes the lock file of the project if this process wrote it: when the project is closed, and when
+     * the application that loaded it fails (an error exit of NatronRenderer, which closes no project).
+     **/
+    void removeOwnLockFile();
     bool getLockFileInfos(const QString& projectPath, const QString& projectName, QString* authorName, QString* lastSaveDate, QString* host, qint64* appPID) const;
 
     virtual bool isProject() const OVERRIDE
