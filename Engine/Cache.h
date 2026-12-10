@@ -33,6 +33,7 @@
 #include <fstream>
 #include <functional>
 #include <list>
+#include <map>
 #include <set>
 #include <cstddef>
 #include <utility>
@@ -217,6 +218,7 @@ private:
 class CacheCleanerThread
     : public QThread
 {
+    // Taken after Cache::_lock (latestNodeHash()), never before it
     mutable QMutex _requestQueueMutex;
     struct CleanRequest
     {
@@ -225,7 +227,20 @@ class CacheCleanerThread
         bool removeAll = false; // quitThread() queues a default-initialized request
     };
 
+    // The latest node hash queued for a holder, while a request of the holder (not removeAll) is queued or being
+    // processed. A node's hash often changes several times in a row (its input is connected, then a parameter is set),
+    // and the node may render with its latest hash before the earlier requests are processed: a request removes the
+    // entries without the latest hash, not those without the hash it was queued with, which would remove the images
+    // just rendered (#2222). A holder has at most one such request queued, which does the work of all of them.
+    struct PendingHash
+    {
+        U64 latest = 0;
+        bool queued = false; // a request of the holder is in _requestsQueues, not only being processed
+    };
+
     std::list<CleanRequest> _requestsQueues;
+    std::map<std::string, PendingHash> _pendingHashes;
+    bool _paused;
     QWaitCondition _requestsQueueNotEmptyCond;
     CacheAPI* cache;
     QMutex mustQuitMutex;
@@ -238,6 +253,8 @@ public:
         : QThread()
         , _requestQueueMutex()
         , _requestsQueues()
+        , _pendingHashes()
+        , _paused(false)
         , _requestsQueueNotEmptyCond()
         , cache(cache)
         , mustQuitMutex()
@@ -257,6 +274,14 @@ public:
     {
         {
             QMutexLocker k(&_requestQueueMutex);
+            if (!removeAll) {
+                PendingHash& pending = _pendingHashes[holderID];
+                pending.latest = nodeHash;
+                if (pending.queued) {
+                    return;
+                }
+                pending.queued = true;
+            }
             CleanRequest r;
             r.holderID = holderID;
             r.nodeHash = nodeHash;
@@ -273,6 +298,10 @@ public:
 
     void quitThread()
     {
+        {
+            QMutexLocker k(&_requestQueueMutex);
+            _paused = false;
+        }
         if ( !isRunning() ) {
             return;
         }
@@ -302,6 +331,27 @@ public:
         return !_requestsQueues.empty();
     }
 
+    /// For the tests: while paused, the thread takes no request from the queue. quitThread() resumes it.
+    void setPaused(bool paused)
+    {
+        QMutexLocker k(&_requestQueueMutex);
+
+        _paused = paused;
+        if (!paused) {
+            _requestsQueueNotEmptyCond.wakeOne();
+        }
+    }
+
+    /// The latest node hash queued for the holder, or nodeHash if no request of the holder is queued or being processed
+    U64 latestNodeHash(const std::string & holderID,
+                       U64 nodeHash) const
+    {
+        QMutexLocker k(&_requestQueueMutex);
+        const std::map<std::string, PendingHash>::const_iterator it = _pendingHashes.find(holderID);
+
+        return it == _pendingHashes.end() ? nodeHash : it->second.latest;
+    }
+
 private:
 
     virtual void run() OVERRIDE FINAL
@@ -326,15 +376,29 @@ private:
 
                         return;
                     }
-                    while ( _requestsQueues.empty() ) {
+                    while ( _requestsQueues.empty() || _paused ) {
                         _requestsQueueNotEmptyCond.wait(k.mutex());
                     }
 
                     assert( !_requestsQueues.empty() );
                     front = _requestsQueues.front();
                     _requestsQueues.pop_front();
+                    if (!front.removeAll) {
+                        const std::map<std::string, PendingHash>::iterator it = _pendingHashes.find(front.holderID);
+                        if ( it != _pendingHashes.end() ) {
+                            it->second.queued = false;
+                        }
+                    }
                 }
                 cache->removeAllEntriesWithDifferentNodeHashForHolderPrivate(front.holderID, front.nodeHash, front.removeAll);
+                if (!front.removeAll) {
+                    QMutexLocker k(&_requestQueueMutex);
+                    const std::map<std::string, PendingHash>::iterator it = _pendingHashes.find(front.holderID);
+                    // unless a request of the holder was queued while this one was processed
+                    if ( (it != _pendingHashes.end()) && !it->second.queued ) {
+                        _pendingHashes.erase(it);
+                    }
+                }
             }
         }
     }
@@ -587,6 +651,12 @@ public:
         // which would start again if it was quit first.
         _cleanerThread.quitThread();
         _deleterThread.quitThread();
+    }
+
+    /// For the tests: while paused, the cleaner thread processes no request (waitForDeleterThread() resumes it)
+    void setCleanerThreadPaused(bool paused)
+    {
+        _cleanerThread.setPaused(paused);
     }
 
     /**
@@ -1799,6 +1869,13 @@ private:
         {
             QMutexLocker locker(&_lock);
 
+            // The hash of a request of the cleaner thread may be outdated: the node may have rendered with a newer
+            // one, queued since (see CacheCleanerThread::PendingHash). It is read with _lock locked: a node's new hash
+            // is queued right after it changes, on the main thread, before a render started after the change can add
+            // its images, which it does with _lock locked.
+            if (!removeAll) {
+                nodeHash = _cleanerThread.latestNodeHash(holderID, nodeHash);
+            }
             // Erase the entries in place: rebuilding the containers by iterating them would lose their LRU order,
             // since begin() iterates in hash order (#1130). This is called on every change of a node hash.
             removeEntriesOfHolder(_memoryCache, holderID, nodeHash, removeAll, &toDelete);
