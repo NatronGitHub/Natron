@@ -785,6 +785,8 @@ build webp # (for OIIO)
 build brotli # (for libjxl)
 build highway # (for libjxl)
 build libjxl # (JPEG XL, for OIIO)
+build openjph # (HTJ2K, for OIIO)
+build libultrahdr # (Ultra HDR JPEG, for OIIO)
 build openimageio
 build seexpr211 # (SeExpr 2.11, for openfx-io's SeExpr plug-ins)
 #build eigen

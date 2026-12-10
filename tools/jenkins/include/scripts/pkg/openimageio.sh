@@ -8,8 +8,9 @@ OIIO_VERSION_SHORT=3.2 # ${OIIO_VERSION%.*}
 # SDK ("+j2kmip": patches/OpenImageIO/3.2/oiio-3.2.3-jpeg2000-miplevels.patch,
 # "+j2kwrite": oiio-3.2.3-jpeg2000-small-write.patch, "+cropmip": oiio-3.2.3-oiiotool-croptofull-miplevels.patch,
 # "+jpegioproxy": oiio-3.2.3-jpeg-ioproxy-reopen.patch, "+jpegredres": oiio-3.2.3-jpeg-reducedresolutions.patch,
-# "+rawredres": oiio-3.2.3-raw-reducedresolutions.patch, "+findwebp": oiio-3.2.3-findwebp.patch)
-OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip+jpegioproxy+jpegredres+rawredres+findwebp"
+# "+rawredres": oiio-3.2.3-raw-reducedresolutions.patch, "+findwebp": oiio-3.2.3-findwebp.patch,
+# "+htj2k+uhdr": built against openjph.sh and libultrahdr.sh)
+OIIO_SDK_VERSION="${OIIO_VERSION}+j2kmip+j2kwrite+cropmip+jpegioproxy+jpegredres+rawredres+findwebp+htj2k+uhdr"
 OIIO_TAR="OpenImageIO-${OIIO_VERSION}.tar.gz"
 OIIO_SHA256=c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e
 # The header-only dependencies that the SDK doesn't have, from checked tarballs, in a private
@@ -62,14 +63,17 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
     OIIO_CMAKE_FLAGS+=( "-DUSE_PYTHON:BOOL=FALSE" "-DUSE_FIELD3D:BOOL=FALSE" )
     OIIO_CMAKE_FLAGS+=( "-DOIIO_BUILD_TESTS=0" "-DOIIO_BUILD_TOOLS=1" )
     OIIO_CMAKE_FLAGS+=( "-DBOOST_ROOT=$SDK_HOME" "-DSTOP_ON_WARNING:BOOL=FALSE" )
-    OIIO_CMAKE_FLAGS+=( "-DUSE_GIF:BOOL=TRUE" )
+    OIIO_CMAKE_FLAGS+=( "-DUSE_GIF:BOOL=TRUE" "-DUSE_WEBP:BOOL=TRUE" "-DWebP_ROOT=$SDK_HOME" )
     OIIO_CMAKE_FLAGS+=( "-DUSE_FREETYPE:BOOL=TRUE" "-DFREETYPE_INCLUDE_PATH=$SDK_HOME/include" )
     OIIO_CMAKE_FLAGS+=( "-DUSE_FFMPEG:BOOL=FALSE" )
     OIIO_CMAKE_FLAGS+=( "-DLINKSTATIC=0" "-DBUILDSTATIC=0" )
     OIIO_CMAKE_FLAGS+=( "-DOpenJPEG_ROOT=$SDK_HOME" "-DOPENJPEG_HOME=$SDK_HOME" "-DOPENJPEG_INCLUDE_DIR=$SDK_HOME/include/openjpeg-$OPENJPEG2_VERSION_SHORT" "-DUSE_OPENJPEG:BOOL=TRUE" )
     OIIO_CMAKE_FLAGS+=( "-DUSE_HEIF:BOOL=TRUE" )
-    # JPEG XL (libjxl.sh, #980): fail if libjxl is not found, instead of building OIIO without it
-    OIIO_CMAKE_FLAGS+=( "-DUSE_JXL:BOOL=TRUE" "-DJXL_ROOT=$SDK_HOME" "-DOpenImageIO_REQUIRED_DEPS=JXL" )
+    # HTJ2K (openjph.sh) and Ultra HDR JPEG (libultrahdr.sh), as in the macOS and Windows builds
+    OIIO_CMAKE_FLAGS+=( "-DUSE_OPENJPH:BOOL=TRUE" "-Dopenjph_ROOT=$SDK_HOME" "-DUSE_LIBUHDR:BOOL=TRUE" "-Dlibuhdr_ROOT=$SDK_HOME" )
+    # JPEG XL (libjxl.sh, #980): fail if libjxl is not found, instead of building OIIO without it;
+    # likewise the other optional formats that the SDK provides
+    OIIO_CMAKE_FLAGS+=( "-DUSE_JXL:BOOL=TRUE" "-DJXL_ROOT=$SDK_HOME" "-DOpenImageIO_REQUIRED_DEPS=JXL;openjph;libuhdr;WebP;GIF" )
     if version_gt 4.8.1 "$GCC_VERSION"; then
         OIIO_CMAKE_FLAGS+=( "-DUSE_CPP11:BOOL=FALSE" )
     fi
@@ -85,7 +89,7 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
     # OIIO 3: never download dependencies (fmt and robin-map come from $OIIO_EXT); use the SDK's OCIO 2
     OIIO_CMAKE_FLAGS+=( "-DOpenImageIO_BUILD_MISSING_DEPS=" "-DOpenImageIO_BUILD_LOCAL_DEPS=" "-DOpenColorIO_ROOT=$SDK_HOME" )
     OIIO_CMAKE_FLAGS+=( "-Dfmt_ROOT=$OIIO_EXT" "-DRobinmap_ROOT=$OIIO_EXT" )
-    OIIO_CMAKE_FLAGS+=( "-DUSE_PTEX:BOOL=FALSE" "-DUSE_DCMTK:BOOL=FALSE" "-DUSE_OPENVDB:BOOL=FALSE" "-DUSE_LIBUHDR:BOOL=FALSE" "-DUSE_TBB:BOOL=FALSE" "-DUSE_NUKE:BOOL=FALSE" )
+    OIIO_CMAKE_FLAGS+=( "-DUSE_PTEX:BOOL=FALSE" "-DUSE_DCMTK:BOOL=FALSE" "-DUSE_OPENVDB:BOOL=FALSE" "-DUSE_TBB:BOOL=FALSE" "-DUSE_NUKE:BOOL=FALSE" )
     OIIO_CMAKE_FLAGS+=( "-DCMAKE_INSTALL_LIBDIR=lib" "-DCMAKE_CXX_STANDARD=17" )
     mkdir build
     pushd build
