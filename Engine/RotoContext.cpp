@@ -847,45 +847,61 @@ RotoContext::isNearbyBezier(double x,
     ///MT-safe: only called on the main-thread
     assert( QThread::currentThread() == qApp->thread() );
 
+    // with nothing nearby, the outputs are defined too (onOverlayPenMotion() reads *feather either way)
+    *index = -1;
+    *t = 0.;
+    *feather = false;
+
     QMutexLocker l(&_imp->rotoContextMutex);
-    std::list<std::pair<BezierPtr, std::pair<int, double> > > nearbyBeziers;
+    // each curve with its own hit: isPointOnCurve() sets the feather flag of the curve it tests, so the flag
+    // returned is the one of the curve returned, not of the last curve tested
+    struct NearbyBezier
+    {
+        BezierPtr bezier;
+        int index;
+        double t;
+        bool feather;
+    };
+    std::list<NearbyBezier> nearbyBeziers;
     for (std::list<RotoLayerPtr>::const_iterator it = _imp->layers.begin(); it != _imp->layers.end(); ++it) {
         const RotoItems & items = (*it)->getItems();
         for (RotoItems::const_iterator it2 = items.begin(); it2 != items.end(); ++it2) {
             BezierPtr b = std::dynamic_pointer_cast<Bezier>(*it2);
             if ( b && !b->isLockedRecursive() ) {
-                double param;
-                int i = b->isPointOnCurve(x, y, acceptance, &param, feather);
+                double param = 0.;
+                bool isFeather = false;
+                int i = b->isPointOnCurve(x, y, acceptance, &param, &isFeather);
                 if (i != -1) {
-                    nearbyBeziers.push_back( std::make_pair( b, std::make_pair(i, param) ) );
+                    const NearbyBezier nearby = { b, i, param, isFeather };
+                    nearbyBeziers.push_back(nearby);
                 }
             }
         }
     }
 
-    std::list<std::pair<BezierPtr, std::pair<int, double> > >::iterator firstNotSelected = nearbyBeziers.end();
-    for (std::list<std::pair<BezierPtr, std::pair<int, double> > >::iterator it = nearbyBeziers.begin(); it != nearbyBeziers.end(); ++it) {
+    // the first selected curve, else the first curve
+    std::list<NearbyBezier>::const_iterator found = nearbyBeziers.end();
+    for (std::list<NearbyBezier>::const_iterator it = nearbyBeziers.begin(); it != nearbyBeziers.end(); ++it) {
         bool foundSelected = false;
         for (std::list<RotoItemPtr>::iterator it2 = _imp->selectedItems.begin(); it2 != _imp->selectedItems.end(); ++it2) {
-            if ( it2->get() == it->first.get() ) {
+            if ( it2->get() == it->bezier.get() ) {
                 foundSelected = true;
                 break;
             }
         }
         if (foundSelected) {
-            *index = it->second.first;
-            *t = it->second.second;
-
-            return it->first;
-        } else if ( firstNotSelected == nearbyBeziers.end() ) {
-            firstNotSelected = it;
+            found = it;
+            break;
+        } else if ( found == nearbyBeziers.end() ) {
+            found = it;
         }
     }
-    if ( firstNotSelected != nearbyBeziers.end() ) {
-        *index = firstNotSelected->second.first;
-        *t = firstNotSelected->second.second;
+    if ( found != nearbyBeziers.end() ) {
+        *index = found->index;
+        *t = found->t;
+        *feather = found->feather;
 
-        return firstNotSelected->first;
+        return found->bezier;
     }
 
     return BezierPtr();
