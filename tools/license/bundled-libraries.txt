@@ -54,6 +54,7 @@
 ^libopenjp2                                                        ; openjpeg ; LICENSE-openjpeg.txt
 ^lib(webp|sharpyuv)                                                ; webp ; LICENSE-webp.txt
 ^libjxl                                                            ; libjxl ; LICENSE-libjxl.txt
+^libuhdr                                                           ; libultrahdr ; LICENSE-libultrahdr.txt
 ^libhwy                                                            ; Highway ; LICENSE-Apache-2.0.txt
 ^libbrotli                                                         ; Brotli ; LICENSE-Brotli.txt
 ^libgif                                                            ; GIFLIB ; LICENSE-GIFLIB.txt
@@ -63,7 +64,6 @@
 ^libde265                                                          ; libde265 ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libkvazaar                                                        ; kvazaar ; LICENSE-kvazaar.txt
 ^libcryptopp                                                       ; Crypto++ ; LICENSE-Boost.txt
-^libtbb                                                            ; oneTBB ; LICENSE-Apache-2.0.txt
 
 # openfx-arena
 ^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt

@@ -70,7 +70,7 @@ Natron binaries include components from the following libraries:
 * OpenEXR (Modified BSD) https://openexr.com/en/latest/license.html (used by openfx-io directly and via OpenImageIO)
 * Imath (Modified BSD) https://github.com/AcademySoftwareFoundation/Imath (used by openfx-io via OpenEXR, OpenImageIO and OpenColorIO)
 * libdeflate (MIT) https://github.com/ebiggers/libdeflate (used by openfx-io via OpenEXR)
-* OpenJPH (2-clause BSD) https://github.com/aous72/OpenJPH (used by openfx-io via OpenEXR)
+* OpenJPH (2-clause BSD) https://github.com/aous72/OpenJPH (used by openfx-io via OpenEXR and OpenImageIO)
 * libtiff (Modified BSD) http://www.remotesensing.org/libtiff (used by openfx-io via OpenImageIO) 
 * LERC (Apache 2.0) https://github.com/Esri/lerc (used by openfx-io via libtiff)
 * JBIG-KIT (GPL 2.0 or later) https://www.cl.cam.ac.uk/~mgk25/jbigkit/ (Windows GPL builds only, used by libtiff; COMMERCIAL builds use a libtiff without it)
@@ -81,6 +81,7 @@ Natron binaries include components from the following libraries:
 * libjxl (Modified BSD, with a patent grant) https://github.com/libjxl/libjxl (used by openfx-io via OpenImageIO)
 * Highway (Apache 2.0 or Modified BSD) https://github.com/google/highway (used by openfx-io via libjxl)
 * Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl)
+* libultrahdr (MIT and Apache 2.0, with Adobe's gain map licence notice and the BSD-3-Clause modp_b64) https://github.com/google/libultrahdr (used by openfx-io via OpenImageIO)
 * HDF5 (Modified BSD) https://www.hdfgroup.org/HDF5 (used by openfx-io via OpenImageIO) 
 * Field3D (Modified BSD) https://github.com/imageworks/Field3D (used by openfx-io via OpenImageIO) 
 * GIFLIB (X Consortium-like licence) http://giflib.sourceforge.net (used by openfx-io via OpenImageIO) 
@@ -90,7 +91,6 @@ Natron binaries include components from the following libraries:
 * libde265 (LGPL 3.0) https://github.com/strukturag/libde265 (used by openfx-io via libheif)
 * kvazaar (3-clause BSD) https://github.com/ultravideo/kvazaar (used by openfx-io via libheif)
 * Crypto++ (Boost Software License) https://cryptopp.com (used by openfx-io via kvazaar, Windows binaries)
-* oneTBB (Apache 2.0) https://github.com/uxlfoundation/oneTBB (used by openfx-io via OpenImageIO)
 
 ## openfx-arena
 
