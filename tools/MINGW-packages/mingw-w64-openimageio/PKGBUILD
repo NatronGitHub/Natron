@@ -61,6 +61,7 @@ source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgv
         oiio-3.2.3-jpeg-ioproxy-reopen.patch
         oiio-3.2.3-jpeg-reducedresolutions.patch
         oiio-3.2.3-raw-reducedresolutions.patch
+        oiio-3.2.3-jpeg-uhdr-colorspace.patch
        )
 sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
@@ -72,6 +73,7 @@ sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
             '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
             'a5eb047fb29fd11d55ec7f7e48a94c73b92a6efe0a2220601d489120f78ddf45'
+            '6c5b185c0dfe5f000aa784c2eb8f06235c26f8585f96ec8996550a8b1779ee18'
            )
 
 # Helper macros to help make tasks easier #
@@ -104,6 +106,8 @@ prepare() {
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-reducedresolutions.patch"
   # Natron: the RAW reader exposes LibRaw's half-size processing as MIP level 1 on request, as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.2.3-raw-reducedresolutions.patch"
+  # Natron: an Ultra HDR JPEG decoded to linear half-float gets a linear color space, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-uhdr-colorspace.patch"
 }
 
 build() {

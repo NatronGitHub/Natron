@@ -1,0 +1,23 @@
+Natron: an Ultra HDR JPEG decoded to linear half-float RGBA gets a linear color space
+(lin_rec709_scene, lin_p3d65_scene or lin_rec2020_scene, from the HDR gamut) instead of the
+base JPEG image's srgb_rec709_scene, so that readers don't apply the sRGB curve to linear values.
+
+--- src/jpeg.imageio/jpeginput.cpp	2026-12-10 22:39:02
++++ src/jpeg.imageio/jpeginput.cpp	2026-12-10 22:39:02
+@@ -731,6 +731,16 @@
+     ImageSpec newspec = ImageSpec(uhdr_raw->w, uhdr_raw->h, nchannels, desc);
+     newspec.extra_attribs = std::move(m_spec.extra_attribs);
+     m_spec                = newspec;
++    // The decoded HDR image is linear (the decoder's default output transfer),
++    // in the gamut of the HDR rendition: replace the sRGB color space of the
++    // JPEG base image, which would be applied to linear values.
++    if (desc == TypeDesc::HALF && uhdr_raw->ct == UHDR_CT_LINEAR) {
++        switch (uhdr_raw->cg) {
++        case UHDR_CG_DISPLAY_P3: m_spec.set_colorspace("lin_p3d65_scene"); break;
++        case UHDR_CG_BT_2100: m_spec.set_colorspace("lin_rec2020_scene"); break;
++        default: m_spec.set_colorspace("lin_rec709_scene"); break;
++        }
++    }
+ 
+     return true;
+ #else
