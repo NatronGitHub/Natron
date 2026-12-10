@@ -60,6 +60,9 @@ if {${port_latest}} {
     # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
     # half-size processing as MIP level 1
     patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
+    # Natron: find WebP without its CMake config (MacPorts' webp is built with autotools, which
+    # installs only pkg-config files), so that the WebP plug-in is built
+    patchfiles-append   oiio-3.2.3-findwebp.patch
     # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
     # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
     # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,

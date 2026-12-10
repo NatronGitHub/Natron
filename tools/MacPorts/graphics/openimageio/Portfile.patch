@@ -1,5 +1,5 @@
---- Portfile.orig	2026-12-08 18:58:28
-+++ Portfile	2026-12-09 23:25:37
+--- Portfile.orig	2026-12-10 21:26:34
++++ Portfile	2026-12-10 22:37:51
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -21,7 +21,7 @@
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,10 +38,39 @@
+@@ -36,10 +38,42 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -47,6 +47,9 @@
 +    # Natron: with the open hint oiio:ReducedResolutions, the RAW reader exposes LibRaw's
 +    # half-size processing as MIP level 1
 +    patchfiles-append   oiio-3.2.3-raw-reducedresolutions.patch
++    # Natron: find WebP without its CMake config (MacPorts' webp is built with autotools, which
++    # installs only pkg-config files), so that the WebP plug-in is built
++    patchfiles-append   oiio-3.2.3-findwebp.patch
 +    # The OIIO 2.x Natron patches (oiio-2.0.8-*, oiio-2.3.20-strnlen,
 +    # oiio-2.4.6-*, patch-2.4.5-cmake-disable-wall-werror) are not applied to 3.x:
 +    # the legacy-macOS ones only matter below macOS 10.13 (10.9 for atomic-load) and do not apply,
@@ -62,7 +65,7 @@
                          port:onetbb \
                          port:OpenJPH \
                          port:tcp_wrappers \
-@@ -125,15 +156,54 @@
+@@ -125,15 +159,54 @@
                          port:libpng \
                          port:tiff
  
@@ -120,7 +123,7 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +212,27 @@
+@@ -142,7 +215,27 @@
                          -latomic
  }
  
@@ -148,7 +151,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +256,8 @@
+@@ -166,6 +259,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -157,7 +160,7 @@
      "
  }
  
-@@ -181,16 +273,38 @@
+@@ -181,16 +276,38 @@
      default_variants        +python314
  }
  
@@ -196,7 +199,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +314,16 @@
+@@ -200,9 +317,16 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -213,7 +216,7 @@
  
  configure.args-append       -DUSE_GIF=OFF
  # depends_lib-append          port:giflib
-@@ -211,16 +332,49 @@
+@@ -211,16 +335,49 @@
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF
