@@ -1854,11 +1854,10 @@ Image::halve1DImageForDepth(const RectI & roi,
                             bool copyBitMap,
                             Image* output) const
 {
-    const int width = roi.width();
     const int height = roi.height();
 
-    assert(width == 1 || height == 1); /// must be 1D
-    assert(width != 1 || height != 1); /// widthxheight can't be 1x1
+    assert(roi.width() == 1 || height == 1); /// must be 1D
+    assert(roi.width() != 1 || height != 1); /// widthxheight can't be 1x1
     assert( output->getComponents() == getComponents() );
     assert( _bounds.contains(roi) );
     assert( !copyBitMap || usesBitMap() );
