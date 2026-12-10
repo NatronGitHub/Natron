@@ -197,7 +197,7 @@ if(WIN32)
     add_compile_options($<$<CONFIG:Debug>:-O>)
 endif()
 # Only for the Windows settings below, which need it at configure time: Natron is built on Windows
-# with MSYS2 (Makefiles or Ninja), single-configuration generators that set CMAKE_BUILD_TYPE.
+# with MSYS2 and Ninja, a single-configuration generator that sets CMAKE_BUILD_TYPE.
 set(IS_DEBUG_BUILD OFF)
 if(CMAKE_BUILD_TYPE MATCHES "^(debug|Debug|DEBUG)$")
     set(IS_DEBUG_BUILD ON)
