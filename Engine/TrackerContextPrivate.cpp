@@ -1557,8 +1557,10 @@ euclideanToHomogenous(const Point& p)
     return r;
 }
 
+#ifdef DEBUG
 /// The image of p by the homography h. Returns false if h sends p to the line at infinity, where it has
-/// no image (see Transform::toEuclidean()): h is then degenerate for p.
+/// no image (see Transform::toEuclidean()): h is then degenerate for p. Only the debug check of
+/// computeHomographyFromNPoints() uses it.
 static bool
 applyHomography(const Point& p,
                 const Transform::Matrix3x3& h,
@@ -1566,6 +1568,7 @@ applyHomography(const Point& p,
 {
     return Transform::toEuclidean( Transform::matApply( h, euclideanToHomogenous(p) ), &ret->x, &ret->y );
 }
+#endif
 
 using namespace Robust;
 static void
