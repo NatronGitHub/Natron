@@ -21,7 +21,8 @@
 // plug-in in OpenGL render mode", ofxGPURender.h):
 // - net.natron.test.GLAttachFailed: kOfxImageEffectPropOpenGLRenderSupported "true";
 // - net.natron.test.GLAttachFailedNeeded: kOfxImageEffectPropOpenGLRenderSupported "needed".
-// Counters ("<name>.*"): attach, detach, glRenders, cpuRenders. The renders don't write any pixel.
+// Counters ("<name>.*"): attach, detach, glRenders, cpuRenders. The CPU render writes a black
+// output image; an OpenGL render draws nothing.
 
 #include <cstring>
 #include <string>
@@ -98,7 +99,8 @@ glPluginMain(const char* name,
         }
         natronTestIncrementCounter(prefix + (openGLEnabled ? ".glRenders" : ".cpuRenders"));
 
-        return kOfxStatOK;
+        // the CPU render writes its output image (an OpenGL render draws nothing: the tests don't look at it)
+        return openGLEnabled ? kOfxStatOK : natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

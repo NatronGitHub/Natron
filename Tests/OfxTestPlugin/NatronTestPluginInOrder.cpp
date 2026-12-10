@@ -155,7 +155,7 @@ render(OfxImageEffectHandle effect,
     }
     setDone(frame);
 
-    return stat;
+    return (stat == kOfxStatOK) ? natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f) : stat;
 }
 
 OfxStatus

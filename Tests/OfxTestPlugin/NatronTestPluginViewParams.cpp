@@ -17,7 +17,7 @@
  * ***** END LICENSE BLOCK ***** */
 
 // net.natron.test.ViewParams (Tests/OfxViewParams_Test.cpp): the view params of the Nuke OFX extension
-// (nuke/fnOfxExtensions.h), a generator that renders nothing. Params:
+// (nuke/fnOfxExtensions.h), a generator that writes a black output image. Params:
 // - view: a view chooser (kFnOfxParamTypeViewChooser, a "1D int param"), default 0, as OneView's "view";
 // - view1, view2: view choosers, defaults 0 and 1, as SideBySide's "view1" and "view2";
 // - views: a view pair (kFnOfxParamTypeViewPair, a "2D int param"), default (0, 1);
@@ -158,7 +158,7 @@ pluginMain(const char* action,
         return instanceChanged(inArgs);
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
