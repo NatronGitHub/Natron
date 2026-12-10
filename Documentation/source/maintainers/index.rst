@@ -79,4 +79,5 @@ knobs age, request pass…) that these chapters use.
 
     ofx-host-conformance
     todo
+    planned-features
     issue-triage
