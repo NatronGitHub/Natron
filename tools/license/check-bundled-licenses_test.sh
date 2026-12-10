@@ -1,7 +1,8 @@
 #!/bin/bash
 # Unit test of check-bundled-licenses.sh, on made-up packages and licence lists, and on the real
-# lists (bundled-libraries.txt, components/README.md and Gui/GuiResources.qrc must agree). Run it
-# after changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the
+# lists (bundled-libraries.txt, components/README.md and Gui/GuiResources.qrc must agree), and
+# checks that components/LICENSE-Mesa.txt is the licence of the Mesa of the Linux SDK, the Windows
+# osmesa package and the macOS SDK. Run it after changing check-bundled-licenses.sh or the lists (BASH_UNDER_TEST=/bin/bash runs the
 # script with another bash, e.g. macOS' bash 3.2).
 set -euo pipefail
 
@@ -125,6 +126,23 @@ if [ "$s" = 0 ] && [ -z "$out" ]; then
     echo "PASS the real lists agree"
 else
     echo "FAIL the real lists agree"; echo "$out"
+    failed=1
+fi
+
+# LICENSE-Mesa.txt is the licence of the Mesa that Shadertoy links (the Linux SDK's, the Windows
+# osmesa package's and the macOS SDK's, tools/tart/provision.sh): bump it with Mesa (docs/license.rst,
+# licenses/ and the notices of the new version)
+root=$(cd "$here/../.." && pwd)
+mesa_lic=$(sed -n '1s/^Mesa \([0-9.]*\) .*/\1/p' "$here/components/LICENSE-Mesa.txt")
+mesa_linux=$(sed -n 's/^OSMESA_VERSION=\([0-9.]*\).*/\1/p' "$root/tools/jenkins/include/scripts/pkg/osmesa.sh")
+mesa_windows=$(sed -n 's/^_osmesa=\([0-9.]*\).*/\1/p' "$root/tools/MINGW-packages/mingw-w64-osmesa/PKGBUILD")
+mesa_macos=$(sed -n 's/^osmesa_version=\([0-9.]*\).*/\1/p' "$root/tools/tart/provision.sh")
+if [ -n "$mesa_lic" ] && [ "$mesa_lic" = "$mesa_linux" ] && [ "$mesa_lic" = "$mesa_windows" ] &&
+       [ "$mesa_lic" = "$mesa_macos" ] &&
+       grep -q -x 'docs/license.rst' "$here/components/LICENSE-Mesa.txt"; then
+    echo "PASS LICENSE-Mesa.txt is the licence of Mesa $mesa_lic"
+else
+    echo "FAIL LICENSE-Mesa.txt: Mesa '$mesa_lic', the Linux SDK has '$mesa_linux', the Windows osmesa package '$mesa_windows', the macOS SDK '$mesa_macos' (and the file must have Mesa's docs/license.rst)"
     failed=1
 fi
 
