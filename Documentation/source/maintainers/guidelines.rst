@@ -70,6 +70,16 @@ Build system: CMake replaces qmake
 
 - **Everything is built with CMake**: every build, CI job and
   installer script, for Natron and the plug-ins.
+- **Every CMake build uses Ninja:** CI, weekly runs, releases, and the
+  documented and local builds. Configure with ``-G Ninja`` (on macOS,
+  MacPorts' ``/opt/local/bin/ninja``) and build with
+  ``cmake --build <dir> -j<N>``: the number of cores in the ``INSTALL_*.md``
+  files (``-j$(nproc)`` on Linux, ``-j$(sysctl -n hw.ncpu)`` on macOS and
+  FreeBSD), ``-j4`` on the `shared build machine`_. CMake builds no longer use
+  MacPorts' ``gmake``. CMake can't switch the generator of a build directory,
+  so an old Unix Makefiles build directory is configured again in a new
+  directory. The IDE generators (Xcode, Visual Studio) are only documented
+  alternatives.
 - **Natron has no qmake build** (decided 2026-12-01):
   no ``*.pro`` or ``*.pri`` file, and the release scripts in ``tools/jenkins``
   have no qmake path. A new source or test file goes into ``CMakeLists.txt``
@@ -1160,4 +1170,5 @@ and the rule each one replaced, so that the rules themselves need no dates:
        no baseline.
        The plug-ins reproduce the reference host's features, never its bugs:
        no bit-exact parity code, no ``-ffast-math``, parity tests with
-       tolerances.
+       tolerances. Every CMake build uses Ninja (it replaced Unix
+       Makefiles, and CMake builds no longer use MacPorts' ``gmake``).
