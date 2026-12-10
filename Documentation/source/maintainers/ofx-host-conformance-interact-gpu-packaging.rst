@@ -321,7 +321,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G14
      - `ofxGPURender.h:626-676 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L626-L676>`__ Metal: host kOfxImageEffectPropMetalRenderSupported "false"; MetalEnabled MAY
      - DEFAULT
-     - Host "false" (ofxhIE:5509); MetalEnabled 0, MetalCommandQueue NULL declared in inArgs (ofxhIE:1692,1694). kOfxImageEffectPropMetalTextureSupported (ofxhIE:176,5537) is NEXT.
+     - macOS with a Metal device: host "true" for kOfxImageEffectPropMetalRenderSupported and for kOfxImageEffectPropMetalTextureSupported (upstream main, after 1.5.1), whatever the Preferences (``GPURenderMetal.cpp``, ``setHostProperties()``); otherwise "false" (ofxhIE:5509). MetalEnabled or MetalTextureEnabled is 1, and MetalCommandQueue the render's queue, only in a Metal render (HostSupport's Metal ``RenderSession``, a ``GPURenderScope``); else 0 and NULL (ofxhIE:1692,1694).
      - OK
    * - G15
      - `ofxGPURender.h:684-766 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L684-L766>`__ OpenCL: host kOfxImageEffectPropOpenCLRenderSupported (Buffers) / kOfxImageEffectPropOpenCLSupported (Images) "false"; OpenCLEnabled; OpenCLImage

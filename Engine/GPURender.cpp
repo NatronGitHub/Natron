@@ -38,6 +38,7 @@
 #include <QtCore/QString>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPURenderMetal.h"
 #include "Engine/GPURenderOpenCL.h"
 
 NATRON_NAMESPACE_ENTER
@@ -581,6 +582,11 @@ createGPUBufferBackend(GPUApi api)
         break;
 #endif
     case GPUApi::Metal:
+#ifdef NATRON_HAVE_METAL
+        return createMetalBackend();
+#else
+        break;
+#endif
     case GPUApi::CUDA:
     case GPUApi::OpenGL:
         break;

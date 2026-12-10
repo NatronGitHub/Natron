@@ -557,6 +557,31 @@ with one mechanism for all of them:
   ``NATRON_GPU_RENDER_LOG=1`` prints a line per GPU render action
   ("<API> render: <node> frame <t> (<device>)").
 
+**Metal** (macOS only, ``Engine/GPURenderMetal.cpp``, openfx HostSupport's
+Metal component, ``-DOFX_HOSTSUPPORT_METAL=ON`` on Apple platforms; the
+component is Objective-C++ with ARC inside, and its headers are plain C++, so
+Natron's own code stays C++). The devices are those of ``MTLCopyAllDevices()``,
+the system default device first (the default device of the Preferences), with
+the key ``metal:<registryID>:<name>``. ``registryID`` is "global to all tasks"
+(``MTLDevice.h``) but isn't documented as kept across a restart, so a stored key
+whose ``registryID`` is gone matches a device of the same name, each key its own
+device (two identical GPUs). Each device gets a HostSupport Metal ``Device``,
+created on first use by its ``registryID``, and its unbounded pool of command
+queues. The host declares both ``kOfxImageEffectPropMetalRenderSupported`` and
+``kOfxImageEffectPropMetalTextureSupported``. A plug-in gets Metal buffers by
+default (on Apple Silicon they avoid a copy and a wait per input), or Metal
+textures if it supports only those, or if both and **Prefer Metal textures**
+(``preferMetalTextures``) is on; an output larger than 16384 pixels, the largest
+Metal texture, or an input that large rendered before the action, gets buffers
+when the plug-in has them, otherwise the next API or the CPU; an input that
+large fetched only in the action (outside the regions of interest) can't be a
+texture either, and that render goes to the next API or the CPU. Every action with a Metal session, and every thread of its
+multi-thread suite, runs in an Objective-C autorelease pool (the backend's
+thread scope), since Natron's threads have none. A plug-in's own command buffer
+that fails isn't seen by the host (Metal has no queue-wide error): the render
+reads back what the output holds, and there is no retry unless the plug-in
+returns ``kOfxStatGPURenderFailed``.
+
 **OpenCL** (``Engine/GPURenderOpenCL.cpp``, openfx HostSupport's OpenCL
 component; the OpenCL library is loaded at run time, so the build needs no
 SDK). The devices are those of every platform, with the key

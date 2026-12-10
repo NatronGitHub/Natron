@@ -75,5 +75,7 @@ If the viewer displays an error message about OpenGL, GPU rendering probably fai
 #. Now uncheck "Enable GPU Render" in the Shadertoy node and click the refresh/recycle button on the top of the viewer. Click again "Renderer Info..." and it should say it now uses Mesa in the ``GL_VERSION``. Does it fix the issue? If yes, you may try the next step to globally disable OpenGL rendering in Natron.
 #. To work around the problem, set "OpenGL Rendering" to "Disabled" in Edit → Preferences → GPU Rendering, click "Save", restart Natron, check that GPU rendering is still disabled in the preferences, and test your project.
 
+On macOS, plug-ins that support Metal render with Metal first. If a node renders wrongly or fails only with Metal, uncheck its **Metal** checkbox (under **GPU Rendering** in the node's **Node** tab): it then renders with the next GPU API it supports, or on the CPU. To turn Metal off for every node, set "Metal Rendering" to "Disabled" in Edit → Preferences → GPU Rendering. "Prefer Metal textures" there gives Metal textures instead of Metal buffers to the plug-ins that support both: try it, or turn it off again, if such a plug-in renders wrongly.
+
 
 If there is an error similar to ``Shadertoy3: Can not render: glGetString(GL_VERSION) failed.``, set "No. of OpenGL Contexts" to 5 in Edit → Preferences → GPU Rendering, click "Save" and restart Natron.

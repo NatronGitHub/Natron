@@ -485,6 +485,9 @@ Settings::populateGPUDevices(GPUApi api)
     // no device that can render: the API's settings are hidden, and it never renders
     knobs.enable->setSecret(!available);
     knobs.active->setSecret(!backend);
+    if ( (api == GPUApi::Metal) && _preferMetalTextures ) {
+        _preferMetalTextures->setSecret(!available);
+    }
 
     // one checkbox per device: several may render at once (each frame on one of them). A probe again (the tests)
     // keeps the checkboxes it can and adds the others.
@@ -648,6 +651,12 @@ Settings::isOpenGLRenderingEnabled() const
     return isGPURenderingEnabled(GPUApi::OpenGL);
 }
 
+bool
+Settings::isMetalTexturesPreferred() const
+{
+    return _preferMetalTextures && _preferMetalTextures->getValue();
+}
+
 int
 Settings::getMaxOpenGLContexts() const
 {
@@ -713,6 +722,18 @@ Settings::initializeKnobsGPUApi(GPUApi api)
     knobs.enable->setHintToolTip( tr("Select whether to activate %1 rendering or not. If disabled, even though a Project enable GPU rendering, it will not be activated.").arg(apiName) );
     knobs.enable->setSecret(true); // until populateGPUDevices()
     _gpuPage->addKnob(knobs.enable);
+
+    if (api == GPUApi::Metal) {
+        _preferMetalTextures = AppManager::createKnob<KnobBool>( this, tr("Prefer Metal textures") );
+        _preferMetalTextures->setName("preferMetalTextures");
+        _preferMetalTextures->setHintToolTip( tr("When a plug-in can take its images both as Metal buffers and as Metal textures, "
+                                                 "give it textures. Off by default: buffers avoid a copy and a wait per input on Apple "
+                                                 "Silicon. A plug-in that only takes textures always gets them; an image larger than "
+                                                 "16384 pixels is never a texture.") );
+        _preferMetalTextures->setAnimationEnabled(false);
+        _preferMetalTextures->setSecret(true); // until populateGPUDevices()
+        _gpuPage->addKnob(_preferMetalTextures);
+    }
 
     knobs.devices = AppManager::createKnob<KnobString>( this, tr("%1 devices").arg(apiName) );
     knobs.devices->setName(names.devices);
@@ -1743,6 +1764,7 @@ Settings::setDefaultValues()
 
     // General/GPU rendering
     _nOpenGLContexts->setDefaultValue(2);
+    _preferMetalTextures->setDefaultValue(false);
     // every GPU API: enabled in GUI sessions, disabled in background renders (NatronRenderer)
     for (const GPUApiKnobs& knobs : _gpuApiKnobs) {
         knobs.enable->setDefaultValue( (int)eEnableOpenGLDisabledIfBackground );
