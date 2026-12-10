@@ -89,4 +89,4 @@ This directory contains various tools to help building and maintaining Natron.
 
   [valgrind](http://valgrind.org/) suppression files.
   
-  There is also a suppression file for Python in `jenkins/include/natron/valgrind-python3.supp`.
+  The Linux package scripts run the unit tests under valgrind with the suppression file `jenkins/include/natron/valgrind.supp`, and fail on any error outside it.

@@ -109,6 +109,27 @@ run_with_backtrace() {
 # shellcheck source=sdk-common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/sdk-common.sh"
 
+# The valgrind command of the Linux x86_64 package scripts (build-natron.sh, build-Linux-installer.sh),
+# run with NATRON_VALGRIND_ENV:
+# - no error limit (by default memcheck stops reporting after 10,000,000 errors, or 1,000 different
+#   ones, so that an error repeated in a loop hides all the later ones), and exit status 99 if any
+#   error remains outside the suppressions, which fails the job (valgrind_status explains it);
+# - each error printed with its suppression and 40 frames, so that an exact one can be added to
+#   include/natron/valgrind.supp.
+# QT_ENABLE_REGEXP_JIT=0: the PCRE2 JIT of QRegularExpression generates code that valgrind can't
+# follow (frames "???" with no object) and that reads 16 bytes at a time past the end of the string;
+# without it, PCRE2's interpreter gives the same matches, and valgrind checks them.
+NATRON_VALGRIND=(valgrind --tool=memcheck --error-limit=no --error-exitcode=99 --num-callers=40 --gen-suppressions=all --suppressions="$INC_PATH/natron/valgrind.supp")
+NATRON_VALGRIND_ENV=(QT_ENABLE_REGEXP_JIT=0)
+
+# valgrind_status STATUS: prints why a NATRON_VALGRIND run failed, returns STATUS
+valgrind_status() {
+    if [ "$1" = 99 ]; then
+        echo "*** valgrind found memory errors (each one is printed above with its suppression): fix them, or add the exact suppression of a false positive to tools/jenkins/include/natron/valgrind.supp"
+    fi
+    return "$1"
+}
+
 # macOS and Windows: the SDK prefix and the architecture (Linux: sdk-common.sh)
 if [ "$PKGOS" = "OSX" ]; then
     macosx=$(uname -r | sed 's|\([0-9][0-9]*\)\.[0-9][0-9]*\.[0-9][0-9]*|\1|')

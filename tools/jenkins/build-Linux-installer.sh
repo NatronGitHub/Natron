@@ -725,7 +725,10 @@ rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
     # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
     # the suite took 21 min under valgrind on a GitHub x86_64 runner on 2026-12-06, 30 min on 2026-12-09
-    run_with_backtrace 3600 env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
+    # NATRON_VALGRIND (common.sh): fails on any error outside the suppressions
+    status=0
+    run_with_backtrace 3600 env "${NATRON_VALGRIND_ENV[@]}" PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen "${NATRON_VALGRIND[@]}" "${TMP_PORTABLE_DIR}/bin/Tests" || status=$?
+    valgrind_status "$status"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"
