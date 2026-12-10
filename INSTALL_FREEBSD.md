@@ -9,7 +9,7 @@ Natron on FreeBSD.
 In order to have Natron compiling, first you need to install the required libraries.
 
 ```
-pkg install cmake qt5 boost-all pyside2 expat cairo pkgconf googletest
+pkg install cmake ninja qt5 boost-all pyside2 expat cairo pkgconf googletest
 ```
 
 (`googletest` is Google Test, required to build the unit tests; without it, configure CMake with `-DNATRON_BUILD_TESTS=OFF`.)
@@ -30,10 +30,10 @@ Place it at the root of Natron repository.
 
 ### Build
 
-Natron is built with CMake. From the Natron source directory:
+Natron is built with CMake and Ninja. From the Natron source directory:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j$(sysctl -n hw.ncpu)
 ```
 

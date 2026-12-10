@@ -89,7 +89,7 @@ brew_switch() {  # use Homebrew, hide MacPorts
 }
 ```
 
-Run `port_switch` in the terminal you build from (before `launchBuildMain.sh` or `make`).
+Run `port_switch` in the terminal you build from (before `launchBuildMain.sh` or `cmake`).
 
 #### 0. A clean macOS 14 VM (tart)
 
@@ -428,7 +428,7 @@ Do this every few weeks, and before a release build. Each step is safe to stop a
 2. **Use MacPorts, not Homebrew, in this terminal.** Run `port_switch` (see "MacPorts from scratch" above), or `. $NATRON_SRC/tools/MacPorts/macports-env.sh`. Then check that none of these resolve to `/opt/homebrew` or `/usr/local`:
 
    ```Shell
-   which port pkg-config cmake python3
+   which port pkg-config cmake ninja python3
    ```
 
 3. **Update MacPorts and publish the overlay:**
@@ -646,7 +646,7 @@ for p in openfx-misc openfx-io openfx-arena openfx-gmic; do
       -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DOFX_LIBOMP_ROOT=/opt/local \
       -DCMAKE_PREFIX_PATH=/opt/local -DSEEXPR_HOME=/opt/local -DOFX_CXX_STANDARD=17 \
       -DPLUGIN_INSTALLDIR=$HOME/OFX/Natron-release
-  cmake --build build && cmake --install build
+  cmake --build build -j$(sysctl -n hw.ncpu) && cmake --install build
 done
 ```
 
@@ -656,7 +656,7 @@ Natron itself builds with CMake, the system (Apple) clang and the MacPorts libra
 
 ```Shell
 cd $NATRON_SRC
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNATRON_BUILD_TESTS=ON \
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNATRON_BUILD_TESTS=ON \
     -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
     -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
     -DPython3_EXECUTABLE=/opt/local/bin/python3.11
@@ -723,14 +723,14 @@ mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
 
 ## Building with CMake
 
-CMake is the supported build. It builds with Qt 5 and PySide2 by default; `-DNATRON_QT6=ON` selects Qt 6 and PySide6 (not covered by the macOS CI; following the Python version policy, use Python 3.13 with it, i.e. MacPorts `python313` and `py313-pyside6`, and `-DPython3_EXECUTABLE=/opt/local/bin/python3.13`). Other options: `-DCMAKE_BUILD_TYPE=Debug|Release|RelWithDebInfo`, `-DNATRON_BUILD_TESTS=OFF` (skip the unit tests), `-DNATRON_SYSTEM_LIBS=ON` (use system copies of the libraries in `libs/`). `cmake --install build --prefix <dir>` installs Natron; `-DNATRON_INSTALL_LAYOUT=PORTABLE` installs a self-contained `Natron.app`, as the release scripts do (see `Documentation/source/maintainers/building.rst`).
+CMake, with the Ninja generator (MacPorts `ninja`, installed with the build tools of section 6), is the supported build; the Xcode generator below is an alternative for working in Xcode. It builds with Qt 5 and PySide2 by default; `-DNATRON_QT6=ON` selects Qt 6 and PySide6 (not covered by the macOS CI; following the Python version policy, use Python 3.13 with it, i.e. MacPorts `python313` and `py313-pyside6`, and `-DPython3_EXECUTABLE=/opt/local/bin/python3.13`). Other options: `-DCMAKE_BUILD_TYPE=Debug|Release|RelWithDebInfo`, `-DNATRON_BUILD_TESTS=OFF` (skip the unit tests), `-DNATRON_SYSTEM_LIBS=ON` (use system copies of the libraries in `libs/`). `cmake --install build --prefix <dir>` installs Natron; `-DNATRON_INSTALL_LAYOUT=PORTABLE` installs a self-contained `Natron.app`, as the release scripts do (see `Documentation/source/maintainers/building.rst`).
 
 ### On MacPorts
 
 MacPorts' `py311-pyside2` has no CMake config files: CMake then finds Shiboken2 and PySide2 through `Python3_EXECUTABLE` (see `cmake/PySide2FromPython.cmake`). Build with the system (Apple) clang and the MacPorts libraries, from `$NATRON_SRC`, with Homebrew off the `PATH`:
 
 ```Shell
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
     -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
     -DPython3_EXECUTABLE=/opt/local/bin/python3.11
@@ -755,7 +755,7 @@ open build-xcode/Natron.xcodeproj
 
 The compiler options are not needed: the project uses Xcode's clang. Natron's debug definitions (`DEBUG`, `qDebug()` output) follow the Debug or Release configuration chosen in Xcode.
 
-The Xcode generator needs a full Xcode and uses its SDK. With `SDKROOT` or `CMAKE_OSX_SYSROOT` set to a Command Line Tools SDK, CMake finds no compiler, so the `SDKROOT` fallback above for shiboken2 doesn't work here: use the Makefile or Ninja build.
+The Xcode generator needs a full Xcode and uses its SDK. With `SDKROOT` or `CMAKE_OSX_SYSROOT` set to a Command Line Tools SDK, CMake finds no compiler, so the `SDKROOT` fallback above for shiboken2 doesn't work here: use the Ninja build.
 
 To build the plug-ins in Xcode, generate a project with their CMake build in the same way (`cmake -S . -B build-xcode -G Xcode`). Older plug-in sources ship hand-made Xcode projects, which need "Source Trees" variables set in Xcode's preferences: use CMake instead.
 

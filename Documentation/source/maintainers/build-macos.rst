@@ -29,7 +29,9 @@ binaries). ``launchBuildMain.sh`` performs six steps: checkout sources, build
 the plugins, build Natron, build the installer/DMG, run unit tests, archive
 artifacts. The plugins are built by ``tools/jenkins/build-plugins.sh``:
 openfx-misc, openfx-io, openfx-arena and openfx-gmic with CMake (Natron
-builds the plug-ins with CMake only), all at ``-O3`` without fast math. To
+builds the plug-ins with CMake only), all at ``-O3`` without fast math.
+Natron and the plug-ins are configured with the Ninja generator (MacPorts
+``ninja``). To
 build them by hand, see "Developing with the MacPorts SDK" in
 ``INSTALL_MACOS.md``.
 
@@ -40,7 +42,8 @@ Prerequisites
 - The **Natron custom-ports overlay** registered in MacPorts (see below).
 - The Xcode or Command Line Tools **clang** with MacPorts' ``libomp`` (for the plug-ins), and a MacPorts
   clang matching the OS default for ``NATRON_MACOS_CLANG=macports`` (see *Compiler selection*).
-- **No Homebrew tool on the** ``PATH``: ``which pkg-config qmake cmake python3``
+- MacPorts' ``cmake`` and ``ninja``.
+- **No Homebrew tool on the** ``PATH``: ``which pkg-config qmake cmake ninja python3``
   must not print anything under ``/opt/homebrew`` (or ``/usr/local`` on an
   Intel Mac with Homebrew), or the build silently picks up Homebrew headers and
   libraries.

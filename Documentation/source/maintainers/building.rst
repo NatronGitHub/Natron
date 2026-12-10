@@ -8,6 +8,17 @@ repository root, with one ``CMakeLists.txt`` per module. It requires CMake ≥
 3.21, which libs/OpenFX requires too (its policies are those of CMake 3.31).
 The CI builds and tests Natron with CMake on Linux, macOS and Windows.
 
+Natron and its plug-ins are always built with the **Ninja** generator: in the
+CI jobs, in the weekly and release builds (``tools/jenkins/build-natron.sh``
+and ``build-plugins.sh`` stop if ``ninja`` is missing), and in the local builds
+that the ``INSTALL_*.md`` files describe. Configure with
+``-G Ninja``, then build with ``cmake --build <dir> -j<N>`` and test with
+``ctest``, which don't depend on the generator. The IDE generators (Xcode,
+Visual Studio) are alternatives for working in an IDE only. Ninja comes from
+the distribution (``ninja-build`` on Debian, Ubuntu, Fedora and RHEL), MacPorts
+(``ninja``), MSYS2 (``mingw-w64-ucrt-x86_64-ninja``,
+``mingw-w64-clang-aarch64-ninja``) or the Linux SDK, which builds its own.
+
 CMake picks up every ``.cpp`` and ``.h`` in ``Engine/`` and ``Gui/``: re-run
 CMake after adding or removing a source file.
 
@@ -115,7 +126,7 @@ directories:
 For example, with MacPorts::
 
     git submodule update --init --recursive   # --recursive: libs/SequenceParsing/tinydir
-    cmake -S . -B build -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
+    cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="/opt/local/libexec/qt5;/opt/local" \
         -DPython3_EXECUTABLE=/opt/local/bin/python3.11
 
 shiboken2 parses the headers with its own libclang (LLVM 18 in MacPorts), which
