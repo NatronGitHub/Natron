@@ -376,7 +376,7 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   is, so a weekly run doesn't pick up new Rocky Linux packages by itself.
 - **Stages.** The whole SDK takes longer than the 6 hours a GitHub-hosted job
   may run, so ``tools/docker/natron-sdk-rockylinux/split-stages.sh`` splits
-  its Dockerfile into stages (``STAGE_ENDS="postgresql libheif ffmpeg"``),
+  its Dockerfile into stages (``STAGE_ENDS="git libheif ffmpeg"``),
   each built by one job (``sdk_stage1`` to ``sdk_stage4``, then
   ``sdk_final``) of ``linux_sdk_stage.yml`` and pushed as
   ``:<hash>-<arch>-stage<N>``. A stage that already exists (a re-run) isn't
