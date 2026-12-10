@@ -6,9 +6,9 @@
 # (tools/MacPorts/graphics/ImageMagick7 +natron) and Windows (tools/MINGW-packages/mingw-w64-imagemagick):
 # lcms2 (ICC profiles in ReadPSD), freetype and fontconfig (text), zlib, bzip2 and xz (compressed
 # layers), libpng. Shared, unlike macOS and Windows: build-Linux-installer.sh bundles the libraries.
-MAGICK7_VERSION=7.1.2-36
+MAGICK7_VERSION=7.1.2-37
 # sha256 of the GitHub release tarball (the same file as tools/MINGW-packages/mingw-w64-imagemagick)
-MAGICK7_SHA256=410cab5ed416329290e77cbd7833a76502671ea25a42d1cfe010f9067b27c2d6
+MAGICK7_SHA256=c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f
 MAGICK7_TAR="ImageMagick-${MAGICK7_VERSION}.tar.xz"
 #MAGICK7_SITE="https://gitlab.com/ImageMagick/ImageMagick/-/archive/${MAGICK7_VERSION}"
 # (imagemagick.org/archive/releases only keeps the latest releases)
@@ -16,7 +16,7 @@ MAGICK7_SITE="https://github.com/ImageMagick/ImageMagick/releases/download/${MAG
 if download_step; then
     download "$MAGICK7_SITE" "$MAGICK7_TAR" "$MAGICK7_SHA256"
 fi
-# The full installed version (e.g. 7.1.2-36): pkg-config only gives 7.1.2, which wouldn't
+# The full installed version (e.g. 7.1.2-37): pkg-config only gives 7.1.2, which wouldn't
 # trigger a rebuild for a new patch level.
 magick7_installed_version() {
     local h="$SDK_HOME/magick7/include/ImageMagick-7/MagickCore/version.h"

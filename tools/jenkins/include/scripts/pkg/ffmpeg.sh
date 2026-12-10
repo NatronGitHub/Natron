@@ -2,13 +2,13 @@
 
 # Install FFmpeg
 # see http://www.linuxfromscratch.org/blfs/view/svn/multimedia/ffmpeg.html
-FFMPEG_VERSION=9.0.2
+FFMPEG_VERSION=9.1
 # see https://ffmpeg.org/download.html
-FFMPEG_VERSION_LIBAVCODEC=63.1.102
+FFMPEG_VERSION_LIBAVCODEC=63.24.100
 FFMPEG_TAR="ffmpeg-${FFMPEG_VERSION}.tar.xz"
-FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 FFMPEG_SITE="https://ffmpeg.org/releases"
-# 9.0.2 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat") and the dnxhd
+# 9.1 + the 10-bit simple IDCT saturation patch (openfx-io#266, "+idct10sat") and the dnxhd
 # encoder mb_qscale patch (openfx-io#267, "+dnxqscale"), as on macOS (tools/MacPorts/multimedia/ffmpeg).
 # Drop each patch, and its suffix, with the first release that contains the fix.
 # "+natronmini2" (permanent): the configure options of the macOS +natronmini variant and of
@@ -58,9 +58,9 @@ if build_step && { force_build || { [ ! -d "$SDK_HOME/ffmpeg-gpl2" ] || [ ! -d "
     fi
     # GPL version 2 or later: no --enable-version3, which would make the binaries GPL 3 (or LGPL 3
     # for the LGPL build), and never --enable-nonfree. None of the enabled libraries requires
-    # version3 (configure fails otherwise): in FFmpeg 9.0.2 the version3 ones are gmp, libaribb24,
-    # liblensfun, libopencore-amr*, libvo-amrwbenc, mbedtls, rkmpp and OpenSSL 3, and libsmbclient
-    # (GPL 3).
+    # version3 (configure fails otherwise): in FFmpeg 9.1 the version3 ones are gmp, libaribb24,
+    # libastcenc, liblensfun, libopencore-amr*, libvo-amrwbenc, mbedtls, rkmpp and OpenSSL 3, and
+    # libsmbclient (GPL 3).
     GPL_SETTINGS=( "${LGPL_SETTINGS[@]}" "--enable-gpl" "--enable-libx264" "--enable-libx265" "--enable-libxvid" )
     # ffmpeg_check_license LICENSE: fail unless configure gave FFmpeg that licence (the string of
     # "ffmpeg -L" and av*_license()) and no version3 or nonfree code, as the macOS ffmpeg-lgpl

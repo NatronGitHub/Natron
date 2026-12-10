@@ -14,13 +14,13 @@
 # MSYS2's own imagemagick is a Q16, shared, modules build, which openfx-arena
 # can't link statically.
 
-_basever=7.1.2-36
+_basever=7.1.2-37
 pkgver=${_basever//-/.}
 
 _realname=imagemagick
 pkgbase="mingw-w64-natron_${_realname}"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
-pkgrel=3
+pkgrel=1
 pkgdesc="An image viewing/manipulation program, static Q32 HDRI build for openfx-arena (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -43,7 +43,7 @@ conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
 options=('strip' '!debug' 'libtool' 'staticlibs')
 
 source=("https://github.com/ImageMagick/ImageMagick/releases/download/${_basever}/ImageMagick-${_basever}.tar.xz")
-sha256sums=('410cab5ed416329290e77cbd7833a76502671ea25a42d1cfe010f9067b27c2d6')
+sha256sums=('c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f')
 
 build() {
   export lt_cv_deplibs_check_method='pass_all'

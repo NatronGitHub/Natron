@@ -14,8 +14,8 @@
 _realname=ffmpeg
 pkgbase="mingw-w64-natron_${_realname}-gpl2"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}-gpl2"
-pkgver=9.0.2
-pkgrel=4
+pkgver=9.1
+pkgrel=1
 pkgdesc="Complete solution to record, convert and stream audio and video, GPL-2.0-or-later build for Natron (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -55,14 +55,13 @@ makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
 source=(https://ffmpeg.org/releases/${_realname}-${pkgver}.tar.xz
         patch-libavcodec-simple_idct10-saturate.diff
         patch-libavcodec-dnxhdenc-mb_qscale.diff)
-sha256sums=('8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e'
+sha256sums=('1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
             '328d3a95101aaf8b73869a0a93788f5eb37161424a1566abdb437705836e079e'
             'd8e00ed145b38fbce972d9b5a56257edfdf3d2322f94aa9fea8cde81ed74d8f2')
 
 prepare() {
   cd "${srcdir}/${_realname}-${pkgver}"
-  # rename VERSION to avoid a conflict with the C++20 <version> header (as MSYS2 does)
-  mv VERSION VERSION.txt
+  # FFmpeg 9.1 has FF_VERSION, not VERSION, so nothing clashes with the C++20 <version> header
   patch -p0 -i "${srcdir}/patch-libavcodec-simple_idct10-saturate.diff"
   patch -p0 -i "${srcdir}/patch-libavcodec-dnxhdenc-mb_qscale.diff"
 }
