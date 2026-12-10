@@ -21,18 +21,18 @@ time a new project is saved:
 
 Binary (the default)
     A ``.ntp`` file, smaller and faster to load and save than a text file.
-    Natron 2.5 and earlier cannot open it: they report "Unrecognized or
-    damaged project file".
-Text (Natron 2.5 compatible)
-    A ``.ntp`` file in the XML format of Natron 2.5 and earlier, which they
-    can open. You can also read it, or compare two versions, with a text
-    tool.
+Text (XML)
+    A ``.ntp`` file in XML. You can read it, or compare two versions, with a
+    text tool.
 Python script
     A ``.py`` file: a Python script that rebuilds the project. It is easy to
     read, compare and generate with other programs. It keeps the node
     positions, sizes and colours, but not the window layout, the viewer
-    settings or the node graph zoom. Natron 2.5 and earlier cannot open it.
-    See :ref:`pythonProjects`.
+    settings or the node graph zoom. See :ref:`pythonProjects`.
+
+Natron 2.5 and earlier cannot open the projects saved by Natron 2.6, in any
+of these formats, nor the nodes copied from Natron 2.6 or its node presets
+(``.nps`` files).
 
 Natron detects the format when it opens a project, and a project keeps its
 format: **Save Project** saves a text project as text, a binary project as
@@ -43,11 +43,6 @@ default).
 
 Which format to choose:
 
-- To send a project to someone who uses Natron 2.5, save it as **Text
-  (Natron 2.5 compatible)**. Natron 2.5 cannot create the nodes that it
-  doesn't have, uses its own older version of plug-ins that have a newer
-  version in 2.6 (for example CheckerBoard), and ignores the parameters it
-  doesn't know, so the result may differ.
 - To keep projects in a version control system, or to compare them, use
   **Text** or **Python script**.
 - Otherwise, keep the **Binary** default.
