@@ -176,7 +176,14 @@ more formats.
      - ``jpg``, ``jpeg``, ``jpe``, ``jif``, ``jfif``, ``jfi``
      - ReadOIIO
      - WriteOIIO
-     - 8-bit, lossy, no alpha.
+     - 8-bit, lossy, no alpha. The Natron builds read an Ultra HDR JPEG (a
+       JPEG with an HDR gain map, as written by recent phones) as its HDR
+       image: linear, 16-bit float, with alpha. That image keeps the
+       primaries of the file (Display P3 on most phones, sometimes
+       Rec. 2020), but ReadOIIO reads it as linear Rec. 709, without a
+       gamut conversion, unless the OCIO config has a ``lin_p3d65_scene``
+       or ``lin_rec2020_scene`` color space: a Display P3 image then
+       looks slightly desaturated.
    * - JPEG 2000
      - ``jp2``, ``j2k``
      - ReadOIIO
@@ -230,8 +237,8 @@ more formats.
      - ``webp``
      - ReadOIIO
      - WriteOIIO
-     - Depends on the build (WebP support in OpenImageIO). The macOS builds
-       do not have it.
+     - The Natron builds for macOS, Linux and Windows have it; other builds
+       depend on WebP support in OpenImageIO.
    * - GIF
      - ``gif``
      - ReadFFmpeg
