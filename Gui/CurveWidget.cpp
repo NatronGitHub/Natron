@@ -1863,12 +1863,21 @@ CurveWidget::copySelectedKeyFramesToClipBoard()
     assert( qApp && qApp->thread() == QThread::currentThread() );
 
     _imp->_keyFramesClipBoard.clear();
-    _imp->_keyFramesClipBoardIsString.clear();
     for (SelectedKeys::iterator it = _imp->_selectedKeyFrames.begin(); it != _imp->_selectedKeyFrames.end(); ++it) {
         bool isString = isStringCurve(it->first);
+        // the options of the keyframes of a choice param
+        KnobCurveGui* isKnobCurve = dynamic_cast<KnobCurveGui*>( it->first.get() );
+        KnobChoice* isChoice = isKnobCurve ? dynamic_cast<KnobChoice*>( isKnobCurve->getInternalKnob().get() ) : NULL;
+        const KnobChoice::KeyframeOptions options = isChoice ? isChoice->copyKeyframeOptions( isKnobCurve->getDimension() ) : KnobChoice::KeyframeOptions();
         for (std::list<KeyPtr>::iterator it2 = it->second.begin(); it2 != it->second.end(); ++it2) {
-            _imp->_keyFramesClipBoard.push_back( (*it2)->key );
-            _imp->_keyFramesClipBoardIsString.push_back(isString);
+            CurveWidgetPrivate::ClipBoardKeyFrame k;
+            k.key = (*it2)->key;
+            k.isString = isString;
+            const KnobChoice::KeyframeOptions::const_iterator option = options.find( k.key.getTime() );
+            if ( option != options.end() ) {
+                k.option = option->second;
+            }
+            _imp->_keyFramesClipBoard.push_back(k);
         }
     }
 }
@@ -1894,10 +1903,15 @@ CurveWidget::pasteKeyFramesFromClipBoardToSelectedCurve()
     // string keyframes can only be pasted to string curves, and other keyframes to other curves
     bool isString = isStringCurve(curve);
     std::vector<KeyFrame> keys;
-    assert( _imp->_keyFramesClipBoard.size() == _imp->_keyFramesClipBoardIsString.size() );
+    // the keyframes of a choice param get the options of the copied ones, by ID
+    KnobChoice::KeyframeOptions options;
     for (std::size_t i = 0; i < _imp->_keyFramesClipBoard.size(); ++i) {
-        if (_imp->_keyFramesClipBoardIsString[i] == isString) {
-            keys.push_back(_imp->_keyFramesClipBoard[i]);
+        const CurveWidgetPrivate::ClipBoardKeyFrame& k = _imp->_keyFramesClipBoard[i];
+        if (k.isString == isString) {
+            keys.push_back(k.key);
+            if ( !k.option.id.empty() ) {
+                options[k.key.getTime()] = k.option;
+            }
         }
     }
     if ( keys.size() < _imp->_keyFramesClipBoard.size() ) {
@@ -1910,7 +1924,7 @@ CurveWidget::pasteKeyFramesFromClipBoardToSelectedCurve()
         return;
     }
     //this function will call update() for us
-    pushUndoCommand( new AddKeysCommand(this, curve, keys) );
+    pushUndoCommand( new AddKeysCommand(this, curve, keys, options) );
 }
 
 void

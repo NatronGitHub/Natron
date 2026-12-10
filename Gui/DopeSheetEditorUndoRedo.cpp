@@ -995,6 +995,8 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
         if (!knobContext) {
             continue;
         }
+        // the options that the keyframes pasted to a choice param get, by dimension and time
+        std::map<int, KnobChoice::KeyframeOptions> options;
         for (std::size_t i = 0; i < _keys.size(); ++i) {
 
             int dim = knobContext->getDimension();
@@ -1025,6 +1027,9 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
                             k.setTime(setTime);
 
                             knob->setKeyFrame(k, ViewSpec::all(), j, eValueChangedReasonNatronGuiEdited);
+                            if ( !_keys[i].option.id.empty() ) {
+                                options[j][setTime] = _keys[i].option;
+                            }
                         }
                     }
                 }
@@ -1037,6 +1042,11 @@ DSPasteKeysCommand::addOrRemoveKeyframe(bool add)
             }
             
             knob->endChanges();
+        }
+        // the pasted keyframes get the options of the copied ones: the param changes once more, with the final options
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knobContext->getInternalKnob().get() );
+        for (std::map<int, KnobChoice::KeyframeOptions>::const_iterator it2 = options.begin(); isChoice && it2 != options.end(); ++it2) {
+            isChoice->pasteKeyframeOptions(it2->second, it2->first);
         }
     }
 

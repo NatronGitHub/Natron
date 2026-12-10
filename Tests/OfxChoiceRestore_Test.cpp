@@ -712,8 +712,83 @@ TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
     }
 }
 
-// Paste Animation from a Choice param onto another one whose option IDs differ (PasteUndoCommand: cloneCurve(), then
-// setKeyframeOptionIDs() with getKeyframeOptionIDsFor()). The keyframes get the options of the copied keyframes that
+// Keyframes copied from a Choice param in the Curve Editor or the Dope Sheet and pasted at other times onto another one
+// (CurveWidget::pasteKeyFramesFromClipBoardToSelectedCurve(), DSPasteKeysCommand): the clipboard has the option of each
+// keyframe (copyKeyframeOptions()), the paste sets the keyframes with their indices, then gives them their options
+// (pasteKeyframeOptions()), as Paste Animation does. Each keyframe gets its option where the other menu has it (another
+// order), keeps the option that the copied param kept while it was missing, and keeps its index if the menu doesn't
+// have its option. Before, the editors pasted the indices only: the keyframes got the options at those indices.
+TEST(OfxChoiceRestore, PastedKeysKeepTheirOptions)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr from = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("copyFrom"), 1);
+    KnobChoicePtr to = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("pasteTo"), 1);
+    const std::vector<ChoiceOption> entries = {
+        ChoiceOption("a"), ChoiceOption("b"), ChoiceOption("c"), ChoiceOption("d"), ChoiceOption("e")
+    };
+    from->populateChoices(entries);
+    from->setValueAtTime(0., 0, ViewSpec::all(), 0); // a
+    from->setValueAtTime(5., 3, ViewSpec::all(), 0); // d, missing below
+    from->setValueAtTime(10., 1, ViewSpec::all(), 0); // b
+    from->setValueAtTime(15., 2, ViewSpec::all(), 0); // c
+    from->setValueAtTime(20., 4, ViewSpec::all(), 0); // e, which the other menu doesn't have
+    from->populateChoices( { entries[0], entries[1], entries[2], entries[4] } ); // d is kept by the keyframe at 5
+    ASSERT_EQ( 3, from->getValueAtTime(5.) ); // (it keeps its index meanwhile: eOptionRestorationMatch)
+    ASSERT_EQ( 3, from->getValueAtTime(20.) ); // e moved to the index 3: the keyframe follows it
+    to->populateChoices( { ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+
+    // copy, then paste 100 frames later
+    const KnobChoice::KeyframeOptions copied = from->copyKeyframeOptions(0);
+    ASSERT_EQ( 5u, copied.size() );
+    EXPECT_TRUE( copied.at(5.).missing );
+    EXPECT_EQ( std::string("d"), copied.at(5.).id );
+    EXPECT_FALSE( copied.at(10.).missing );
+    const KeyFrameSet keys = from->getCurve(ViewIdx(0), 0)->getKeyFrames_mt_safe();
+    KnobChoice::KeyframeOptions pasted;
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        KeyFrame k(*it);
+        k.setTime(it->getTime() + 100.);
+        ASSERT_TRUE( to->setKeyFrame(k, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited) );
+        pasted[k.getTime()] = copied.at( it->getTime() );
+    }
+    to->pasteKeyframeOptions(pasted, 0);
+    EXPECT_EQ( 1, to->getValueAtTime(100.) ); // a
+    EXPECT_EQ( 2, to->getValueAtTime(110.) ); // b
+    EXPECT_EQ( 0, to->getValueAtTime(115.) ); // c
+    EXPECT_EQ( 3, to->getValueAtTime(120.) ); // e: no such option, the index
+    const std::map<double, std::string> ids = { { 100., "a" }, { 105., "d" }, { 110., "b" }, { 115., "c" }, { 120., "" } };
+    ASSERT_EQ( 1u, to->getKeyframeOptionIDs().size() );
+    EXPECT_EQ( ids, to->getKeyframeOptionIDs()[0] );
+    // the kept option comes with the options
+    to->populateChoices( { ChoiceOption("d"), ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+    EXPECT_EQ( 0, to->getValueAtTime(105.) ); // d
+    EXPECT_EQ( 2, to->getValueAtTime(100.) ); // a
+
+    // a StrChoice param: a kept option that it doesn't have gives the default (OfxStrChoiceInstance::copyFrom() too)
+    KnobChoicePtr str = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("pasteToStr"), 1);
+    str->setOptionRestoration(KnobChoice::eOptionRestorationExactIDOrDefault);
+    str->populateChoices( { ChoiceOption("b"), ChoiceOption("a") } );
+    str->setDefaultValue(1);
+    KnobChoice::KeyframeOptions one;
+    KeyFrame k(0., 3.); // the index of d in from
+    ASSERT_TRUE( str->setKeyFrame(k, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited) );
+    one[0.] = copied.at(5.);
+    str->pasteKeyframeOptions(one, 0);
+    EXPECT_EQ( 1, str->getValueAtTime(0.) ); // the default, a
+    EXPECT_EQ( std::string("d"), str->getKeyframeOptionIDs()[0].at(0.) );
+    str->populateChoices( { ChoiceOption("b"), ChoiceOption("a"), ChoiceOption("d") } );
+    EXPECT_EQ( 2, str->getValueAtTime(0.) );
+}
+
+// Paste Animation from a Choice param onto another one whose option IDs differ (PasteUndoCommand: copyKeyframeOptions(),
+// cloneCurve(), then pasteKeyframeOptions()). The keyframes get the options of the copied keyframes that
 // the param has, wherever they are in its menu, and the options that the copied param keeps while they are missing.
 // The others keep their indices, also after a save and a load, without a warning: before the fix, the param kept the
 // IDs of the other menu as missing options, so that the load gave those keyframes the default.
@@ -736,8 +811,9 @@ TEST(OfxChoiceRestore, PastedKeyframesOfAnotherMenu)
     const auto paste = [](const KnobChoicePtr & from, const KnobChoicePtr & to) {
         const CurvePtr curve = from->getCurve(ViewIdx(0), 0);
         ASSERT_TRUE( bool(curve) );
+        const KnobChoice::KeyframeOptions options = from->copyKeyframeOptions(0);
         to->cloneCurve(ViewSpec::all(), 0, *curve);
-        to->setKeyframeOptionIDs( from->getKeyframeOptionIDsFor(*to) );
+        to->pasteKeyframeOptions(options, 0);
     };
 
     // options with the same IDs, in another order; a kept option that the param doesn't have stays kept
@@ -795,7 +871,7 @@ TEST(OfxChoiceRestore, PastedKeyframesOfAnotherMenu)
 }
 
 // The keyframes pasted onto a menu that has their options in another order get their options after the curve
-// (setKeyframeOptionIDs(), which Paste Animation and the Curve Editor and Dope Sheet pastes call): that is an edit, not a
+// (pasteKeyframeOptions(), which Paste Animation and the Curve Editor and Dope Sheet pastes call): that is an edit, not a
 // restoration. The plug-in gets a change with the final options, also when the paste sets the curve in the same bracket
 // (Paste Animation: before the fix, the options' silent change replaced the curve's, so the plug-in, the callbacks and
 // the expressions got none) or each keyframe in its own (the editors: before, the plug-in got only the copied indices),
@@ -818,7 +894,7 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
     from->setValueAtTime(now, 0, ViewSpec::all(), 0); // c
     from->setValueAtTime(now + 10., 1, ViewSpec::all(), 0); // a
     from->setValueAtTime(now + 20., 2, ViewSpec::all(), 0); // b
-    const KnobChoice::KeyframeOptionIDs ids = from->getKeyframeOptionIDs();
+    const KnobChoice::KeyframeOptions options = from->copyKeyframeOptions(0);
     const CurvePtr curve = from->getCurve(ViewIdx(0), 0);
     ASSERT_TRUE( bool(curve) );
     const std::string sawC("ChoiceRestore.instanceChanged.withIDs.2");
@@ -833,7 +909,7 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
     int before = NatronTestPlugin::counter(sawC);
     to->beginChanges();
     to->cloneCurve(ViewSpec::all(), 0, *curve);
-    to->setKeyframeOptionIDs(ids);
+    to->pasteKeyframeOptions(options, 0);
     to->endChanges();
     check("Paste Animation");
     EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) ); // the plug-in saw c at the current frame
@@ -846,7 +922,7 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
     }
     ASSERT_EQ( 0, to->getValueAtTime(now) ); // the copied index: a
     before = NatronTestPlugin::counter(sawC);
-    to->setKeyframeOptionIDs(ids);
+    to->pasteKeyframeOptions(options, 0);
     check("editors");
     EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) );
 }
