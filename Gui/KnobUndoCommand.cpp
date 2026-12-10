@@ -168,13 +168,15 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
     switch (_imp->type) {
     case eKnobClipBoardTypeCopyAnim: {
         // The keyframes of a choice param get the options of the copied keyframes, by ID, if the param has them, and
-        // the options that the copied param keeps while they are missing (KnobChoice::getKeyframeOptionIDsFor()); the
+        // the options that the copied param keeps while they are missing (KnobChoice::copyKeyframeOptions()); the
         // others keep their indices. The undo gives back the target's (undo()). Read before the copy, which may be to
         // the same param.
         KnobChoice* toChoice = dynamic_cast<KnobChoice*>( internalKnob.get() );
         KnobChoice* fromChoice = (isRedo && toChoice) ? dynamic_cast<KnobChoice*>( serializedKnob.get() ) : NULL;
-        const KnobChoice::KeyframeOptionIDs fromIDs = fromChoice ? fromChoice->getKeyframeOptionIDsFor(*toChoice) : KnobChoice::KeyframeOptionIDs();
-        KnobChoice::KeyframeOptionIDs toIDs;
+        std::vector<KnobChoice::KeyframeOptions> fromOptions;
+        for (int i = 0; fromChoice && i < fromChoice->getDimension(); ++i) {
+            fromOptions.push_back( fromChoice->copyKeyframeOptions(i) );
+        }
         internalKnob->beginChanges();
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
@@ -184,14 +186,10 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                     continue;
                 }
                 internalKnob->cloneCurve(ViewIdx(0), i, *fromCurve);
-                if ( fromDimension < (int)fromIDs.size() ) {
-                    toIDs.resize( internalKnob->getDimension() );
-                    toIDs[i] = fromIDs[fromDimension];
+                if ( fromDimension < (int)fromOptions.size() ) {
+                    toChoice->pasteKeyframeOptions(fromOptions[fromDimension], i);
                 }
             }
-        }
-        if ( !toIDs.empty() ) {
-            toChoice->setKeyframeOptionIDs(toIDs);
         }
         internalKnob->endChanges();
         break;

@@ -4,6 +4,9 @@
 # option, so that the keyframe kept its index and got the option at that index. The undo commands now record the kept
 # options before the edit and restore them after it (ChoiceKeyframeOptionStates). The Curve Editor commands do the same;
 # this test runs the Dope Sheet ones.
+# Keyframes copied and pasted onto another Choice param, in the Dope Sheet and in the Curve Editor, get their options
+# by ID, the kept one too (KnobChoice::copyKeyframeOptions(), pasteKeyframeOptions()): before, they got the options at
+# their indices in the other menu.
 import NatronGuiTest
 from natrontest import *
 
@@ -18,6 +21,13 @@ choice.setOptions(ALL)
 for t, v in ((10, 0), (20, 2), (30, 1)):  # a, c, b
     choice.setValueAtTime(v, t)
 choice.setOptions(ALL[:2])  # c is missing: the keyframe at 20 keeps it
+# the param that the keyframes are pasted to: other options, in another order (two keyframes, so that it has a row and
+# a curve that Frame All shows)
+other = gen.createChoiceParam("pasteTo", "Paste to")
+other.setOptions([ALL[2], ALL[1], ALL[0]])  # c, b, a
+OTHER_KEYS = ((100, 2), (110, 0))  # a, c
+for t, v in OTHER_KEYS:
+    other.setValueAtTime(v, t)
 gen.refreshUserParamsGUI()
 open_settings_panel(gen)
 show_tab("DopeSheetEditor")
@@ -54,6 +64,49 @@ check(undo_index(DS) == n + 1, "the scale is not one undo command: %r" % NatronG
 NatronGuiTest.sendKey(DS, "Ctrl+Z")
 wait_idle()
 check(key_frames(choice) == KEYS, "the undo of the scale left %r, not %r" % (key_frames(choice), KEYS))
+
+# copy the keyframes of the row (c is kept by the keyframe at 20), paste them at their times (Ctrl+Shift+V) to the
+# row of the other param: each one gets its option there, by ID
+OTHER = key_frames(other)
+other_row = "%s/%s" % (gen.getLabel(), other.getLabel())
+click_tree_item(TREE, row)  # selects its keyframes
+NatronGuiTest.sendKey(DS, "Ctrl+C")
+click_tree_item(TREE, other_row)  # the destination
+n = undo_index(DS)
+NatronGuiTest.sendKey(DS, "Ctrl+Shift+V")
+wait_idle()
+got = [other.getValueIDAtTime(t) for t in (10, 20, 30)]
+check(got == ["a", "c", "b"], "the Dope Sheet pasted the options %r, not a, c, b" % (got,))
+check(undo_index(DS) == n + 1, "the paste is one undo command: %r" % NatronGuiTest.getUndoStack(DS))
+NatronGuiTest.sendKey(DS, "Ctrl+Z")
+wait_idle()
+check(key_frames(other) == OTHER, "the undo of the paste left %r, not %r" % (key_frames(other), OTHER))
+
+# the same in the Curve Editor: a box selection of the keyframes on the curve of the param, Ctrl+C, a click on the
+# curve of the other param, Ctrl+V (the keyframes at their times)
+CE = "curveEditor"
+CE_TREE = "CurveEditorTree"
+show_tab("CurveEditor")
+click_tree_item(CE_TREE, row)
+NatronGuiTest.sendKey(CE, "A")  # frame all
+wait_idle()
+NatronGuiTest.drag(CE, 5, -0.5, 35, 2.5, steps=10)
+sel = NatronGuiTest.getCurveEditorSelection()
+check(sorted(k["time"] for k in sel) == [10.0, 20.0, 30.0], "the box selection is %r" % (sel,))
+NatronGuiTest.sendKey(CE, "Ctrl+C")
+click_tree_item(CE_TREE, other_row)
+NatronGuiTest.sendKey(CE, "A")
+wait_idle()
+click(CE, 105, 2.0)  # selects the curve of the other param (constant: a, index 2, from 100 to 110)
+n = undo_index(CE)
+NatronGuiTest.sendKey(CE, "Ctrl+V")
+wait_idle()
+got = [other.getValueIDAtTime(t) for t in (10, 20, 30)]
+check(got == ["a", "c", "b"], "the Curve Editor pasted the options %r, not a, c, b" % (got,))
+check(undo_index(CE) == n + 1, "the paste is one undo command")
+NatronGuiTest.sendKey(CE, "Ctrl+Z")
+wait_idle()
+check(key_frames(other) == OTHER, "the undo of the paste left %r, not %r" % (key_frames(other), OTHER))
 
 # the options come back, in another order: each keyframe gets its option, c too
 choice.setOptions([ALL[2], ALL[0], ALL[1]])

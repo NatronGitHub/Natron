@@ -75,6 +75,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
 AddKeysCommand::AddKeysCommand(CurveWidget *editor,
                                const CurveGuiPtr& curve,
                                const std::vector<KeyFrame> & keys,
+                               const KnobChoice::KeyframeOptions& options,
                                QUndoCommand *parent)
     : QUndoCommand(parent)
     , _keys()
@@ -93,6 +94,7 @@ AddKeysCommand::AddKeysCommand(CurveWidget *editor,
     }
     k.knobUI = guiKnob;
     k.keyframes = keys;
+    k.options = options;
     _keys.push_back(k);
 
     setText( addKeysText(_keys) );
@@ -194,6 +196,11 @@ AddKeysCommand::addOrRemoveKeyframe(bool isSetKeyCommand,
                 } // if (isKnobCurve) {
             } // for (std::size_t i = 0; i < it->second.size(); ++i) {
         } // if (guiKnob) {
+        KnobChoice* isChoice = dynamic_cast<KnobChoice*>( knob.get() );
+        if ( add && isChoice && isKnobCurve ) {
+            // pasted keyframes get the options of the copied ones
+            isChoice->pasteKeyframeOptions( it->options, isKnobCurve->getDimension() );
+        }
         if (knob) {
             knob->endChanges();
         }
@@ -241,7 +248,7 @@ SetKeysCommand::SetKeysCommand(CurveWidget *editor,
                                const CurveGuiPtr& curve,
                                const std::vector<KeyFrame> & keys,
                                QUndoCommand *parent)
-    : AddKeysCommand(editor, curve, keys, parent)
+    : AddKeysCommand(editor, curve, keys, KnobChoice::KeyframeOptions(), parent)
     , _guiCurve(curve)
     , _oldCurve()
 {

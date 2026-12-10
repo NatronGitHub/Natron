@@ -119,6 +119,8 @@ public:
         KnobGuiWPtr knobUI;
         int dimension;
         std::vector<KeyFrame> keyframes;
+        // the options that keyframes pasted to a choice param get, by keyframe time (KnobChoice::pasteKeyframeOptions())
+        KnobChoice::KeyframeOptions options;
     };
 
     typedef std::list<KeyToAdd > KeysToAddList;
@@ -130,6 +132,7 @@ public:
     AddKeysCommand(CurveWidget *editor,
                    const CurveGuiPtr& curve,
                    const std::vector<KeyFrame> & keys,
+                   const KnobChoice::KeyframeOptions& options = KnobChoice::KeyframeOptions(),
                    QUndoCommand *parent = 0);
 
     virtual ~AddKeysCommand() OVERRIDE

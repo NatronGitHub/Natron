@@ -1844,32 +1844,47 @@ KnobChoice::setKeyframeOptionIDs(const KeyframeOptionIDs& ids)
     remapKeyframeOptions(getEntries_mt_safe(), true);
 }
 
-KnobChoice::KeyframeOptionIDs
-KnobChoice::getKeyframeOptionIDsFor(const KnobChoice& to) const
+KnobChoice::KeyframeOptions
+KnobChoice::copyKeyframeOptions(int dimension) const
 {
-    KeyframeOptionIDs ids = getKeyframeOptionIDs();
-
-    for (std::size_t dim = 0; dim < ids.size(); ++dim) {
-        // the options that this param keeps while they are missing (read before to's options: one lock at a time)
-        std::map<double, std::string> kept;
-        {
-            QMutexLocker k(&_entriesMutex);
-            if ( dim < _missingKeyframeOptions.size() ) {
-                for (std::map<double, MissingKeyframeOption>::const_iterator it = _missingKeyframeOptions[dim].begin(); it != _missingKeyframeOptions[dim].end(); ++it) {
-                    kept[it->first] = it->second.id;
-                }
-            }
-        }
-        for (std::map<double, std::string>::iterator it = ids[dim].begin(); it != ids[dim].end(); ++it) {
-            const std::map<double, std::string>::const_iterator k = kept.find(it->first);
-            const bool isKept = ( k != kept.end() ) && (k->second == it->second); // (the keyframe has the kept index)
-            if ( !it->second.empty() && !isKept && !to.hasOption_mt_safe(it->second) ) {
-                it->second.clear();
-            }
+    KeyframeOptions options;
+    // the keyframes that a project saves (getKeyframeOptionIDs())
+    const CurvePtr curve = ( (dimension >= 0) && ( dimension < getDimension() ) && isAnimated(dimension) &&
+                             (_optionRestoration != eOptionRestorationIndex) ) ? getCurve(ViewIdx(0), dimension, true) : CurvePtr();
+    if (!curve) {
+        return options;
+    }
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+    QMutexLocker k(&_entriesMutex);
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        const double time = it->getTime();
+        const int index = (int)it->getValue();
+        KeyframeOption& option = options[time];
+        option.id = keyframeOptionID_locked(dimension, time, index, _entries);
+        if ( dimension < (int)_missingKeyframeOptions.size() ) {
+            const std::map<double, MissingKeyframeOption>::const_iterator found = _missingKeyframeOptions[dimension].find(time);
+            option.missing = ( found != _missingKeyframeOptions[dimension].end() ) && (found->second.index == index);
         }
     }
 
-    return ids;
+    return options;
+}
+
+void
+KnobChoice::pasteKeyframeOptions(const KeyframeOptions& options,
+                                 int dimension)
+{
+    if ( options.empty() || (dimension < 0) || ( dimension >= getDimension() ) ) {
+        return;
+    }
+    KeyframeOptionIDs ids(dimension + 1);
+    for (KeyframeOptions::const_iterator it = options.begin(); it != options.end(); ++it) {
+        const KeyframeOption& option = it->second;
+        // "": the keyframe keeps its index (setKeyframeOptionIDs())
+        const bool kept = !option.id.empty() && ( option.missing || hasOption_mt_safe(option.id) );
+        ids[dimension][it->first] = kept ? option.id : std::string();
+    }
+    setKeyframeOptionIDs(ids);
 }
 
 void

@@ -38,6 +38,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/Curve.h"
 #include "Engine/EngineFwd.h"
+#include "Engine/KnobTypes.h"
 
 #include "Gui/GuiFwd.h"
 
@@ -247,6 +248,7 @@ public:
         : context(other.context)
         , key(other.key)
         , isString(other.isString)
+        , option(other.option)
     {}
 
     friend bool operator==(const DopeSheetKey &key,
@@ -292,6 +294,9 @@ public:
     // The value of a string keyframe references a string (see StringAnimationManager): it can only be pasted to
     // string parameters. Stored here because the parameter may be gone when the keyframe is pasted.
     bool isString;
+    // The option of a keyframe of a choice param, which the keyframe pasted to a choice gets by ID
+    // (KnobChoice::pasteKeyframeOptions()): set by DopeSheet::copySelectedKeys().
+    KnobChoice::KeyframeOption option;
 };
 
 typedef DopeSheetKeyPtr DopeSheetKeyPtr;

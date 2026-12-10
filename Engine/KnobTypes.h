@@ -629,12 +629,34 @@ public:
      **/
     void setKeyframeOptionIDs(const KeyframeOptionIDs& ids);
 
+    /// The option of a keyframe, as a copy of the keyframe takes it to another param (copyKeyframeOptions())
+    struct KeyframeOption
+    {
+        std::string id; // "" if its index is not an option
+        bool missing = false; // the option is missing: the keyframe keeps it (it has another index meanwhile)
+
+        bool operator==(const KeyframeOption& other) const
+        {
+            return (id == other.id) && (missing == other.missing);
+        }
+    };
+    /// The options of the keyframes of a dimension, by keyframe time
+    typedef std::map<double, KeyframeOption> KeyframeOptions;
+
     /**
-     * @brief The option IDs of the keyframes of this param that another param, to, gets with a copy of their indices
-     * (Paste Animation, then to.setKeyframeOptionIDs()): the IDs that to has, and the options that this param keeps
-     * while they are missing. A keyframe whose option to doesn't have gets "": it keeps its index there.
+     * @brief The option of each keyframe of dimension, which a copy of the keyframes to another param takes with their
+     * indices (Paste Animation, the Curve Editor and Dope Sheet clipboards, OpenFX paramCopy), and gives to it with
+     * pasteKeyframeOptions(). Empty if dimension is not animated, and for a view param, as getKeyframeOptionIDs().
      **/
-    KeyframeOptionIDs getKeyframeOptionIDsFor(const KnobChoice& to) const;
+    KeyframeOptions copyKeyframeOptions(int dimension) const;
+
+    /**
+     * @brief The keyframes of dimension at the times of options were copied from another param with their indices: each
+     * one gets the option that it had there, if this param has it, and keeps it while it is missing if the other param
+     * kept it so (copyKeyframeOptions()). A keyframe whose option this param doesn't have keeps its index. Nothing for a
+     * menu whose keyframes keep their indices (setKeyframeOptionIDs()).
+     **/
+    void pasteKeyframeOptions(const KeyframeOptions& options, int dimension);
 
     /**
      * @brief A keyframe at time whose option optionID is not one of the options, as a loaded project has it (a Python
