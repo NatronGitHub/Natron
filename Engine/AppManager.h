@@ -430,7 +430,14 @@ public:
 
     void getErrorLog_mt_safe(std::list<LogEntry>* entries) const;
 
-    void writeToErrorLog_mt_safe(const QString& context, const QDateTime& date, const QString & str, bool isHtml = false, const LogEntry::LogEntryColor& color = LogEntry::LogEntryColor());
+    /// Appends an entry to the error log. In background mode (e.g. NatronRenderer), where nothing shows the log, it
+    /// is also printed on stderr now, as "context: str" (as plain text), unless printed: the caller printed the
+    /// message already. Either way, showErrorLog() doesn't print it again (LogEntry::printed).
+    void writeToErrorLog_mt_safe(const QString& context, const QDateTime& date, const QString & str, bool isHtml = false, const LogEntry::LogEntryColor& color = LogEntry::LogEntryColor(), bool printed = false);
+
+    /// The entries of the error log not printed yet (LogEntry::printed), which are then marked as printed: for the
+    /// showErrorLog() overrides that print the log
+    void takeUnprintedErrorLog_mt_safe(std::list<LogEntry>* entries);
 
     void clearErrorLog_mt_safe();
 

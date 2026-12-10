@@ -2149,7 +2149,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
                     std::cerr << tr("Failed to create an instance of %1:").arg(argsPluginID).toStdString() + '\n' + e.what() << std::endl;
                     // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
                     appPTR->writeToErrorLog_mt_safe( tr("Error while creating node"), QDateTime::currentDateTime(),
-                                                     tr("Failed to create an instance of %1:").arg(argsPluginID) + QLatin1Char(' ') + QString::fromUtf8( e.what() ) );
+                                                     tr("Failed to create an instance of %1:").arg(argsPluginID) + QLatin1Char(' ') + QString::fromUtf8( e.what() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
                 }
                 return NodePtr();
             }
@@ -2236,7 +2236,7 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
                 errorDialog(title, message, false);
             } else {
                 // e.g. a project load, which then says "see the error log" (PlaceholderNode::getMissingPluginReason())
-                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( title.c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+                appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( title.c_str() ), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ), false, LogEntry::LogEntryColor(), true /*printed*/ );
             }
         }
 

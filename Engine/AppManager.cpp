@@ -1869,7 +1869,7 @@ AppManager::findAndRunScriptFile(const QString& path,
                 std::string error, output;
                 if ( !NATRON_PYTHON_NAMESPACE::runPythonScriptFile(content.toStdString(), &error, &output) ) {
                     QString message(tr("Failed to load %1: %2").arg(absolutePath).arg(QString::fromUtf8( error.c_str() )) );
-                    appPTR->writeToErrorLog_mt_safe(tr("Python Script"), QDateTime::currentDateTime(), message, false);
+                    appPTR->writeToErrorLog_mt_safe(tr("Python Script"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/);
                     std::cerr << message.toStdString() << std::endl;
 
                     return false;
@@ -2125,7 +2125,7 @@ AppManager::loadPythonGroups()
                                      "Note that Natron disables usage "
                                  "of site-packages).");
             std::cerr << message.toStdString() << std::endl;
-            appPTR->writeToErrorLog_mt_safe(QLatin1String("qtpy.QtCore"), QDateTime::currentDateTime(), message);
+            appPTR->writeToErrorLog_mt_safe(QLatin1String("qtpy.QtCore"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/);
         }
     }
 
@@ -2135,7 +2135,7 @@ AppManager::loadPythonGroups()
         if (!ok) {
             QString message = tr("Failed to import qtpy.QtGui");
             std::cerr << message.toStdString() << std::endl;
-            appPTR->writeToErrorLog_mt_safe(QLatin1String("qtpy.QtGui"), QDateTime::currentDateTime(), message);
+            appPTR->writeToErrorLog_mt_safe(QLatin1String("qtpy.QtGui"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/);
         }
     }
 
@@ -3386,23 +3386,45 @@ AppManager::writeToErrorLog_mt_safe(const QString& context,
                                     const QDateTime& date,
                                     const QString & str,
                                     bool isHtml,
-                                    const LogEntry::LogEntryColor& color)
+                                    const LogEntry::LogEntryColor& color,
+                                    bool printed)
 {
-    QMutexLocker l(&_imp->errorLogMutex);
     LogEntry e;
     e.context = context;
     e.date = date;
     e.message = str;
     e.isHtml = isHtml;
     e.color = color;
+    // in background mode (e.g. NatronRenderer), nothing shows the log: the entry is printed now, once
+    const bool print = !printed && isBackground();
+    e.printed = printed || print;
+    QMutexLocker l(&_imp->errorLogMutex);
+    if (print) {
+        // under the log's mutex, so that the lines of the entries are not interleaved
+        std::cerr << context.toStdString() << ": " << str.toStdString() << std::endl;
+    }
     _imp->errorLog.push_back(e);
+}
+
+void
+AppManager::takeUnprintedErrorLog_mt_safe(std::list<LogEntry>* entries)
+{
+    entries->clear();
+    QMutexLocker l(&_imp->errorLogMutex);
+    for (std::list<LogEntry>::iterator it = _imp->errorLog.begin(); it != _imp->errorLog.end(); ++it) {
+        if (!it->printed) {
+            entries->push_back(*it);
+            it->printed = true;
+        }
+    }
 }
 
 void
 AppManager::showErrorLog()
 {
+    // the entries not printed yet (in background mode, they all were when they were written)
     std::list<LogEntry> log;
-    getErrorLog_mt_safe(&log);
+    takeUnprintedErrorLog_mt_safe(&log);
     for (std::list<LogEntry>::iterator it = log.begin(); it != log.end(); ++it) {
         // only print time - QTime.toString() uses the system locale, that's not what we want
         std::cout << QString::fromUtf8("[%2] %1: %3")

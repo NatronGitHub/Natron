@@ -3597,7 +3597,7 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
             const QString message = tr("Input %1 (%2) was not restored: it is downstream of this node, and connecting it would make a cycle.")
                                     .arg(i)
                                     .arg( QString::fromUtf8( input->getFullyQualifiedName().c_str() ) );
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( getFullyQualifiedName().c_str() ), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             std::cerr << getFullyQualifiedName() << ": " << message.toStdString() << std::endl;
             droppedInputs.push_back( std::make_pair( (int)i, input ) );
         }

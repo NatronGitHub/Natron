@@ -622,9 +622,8 @@ Project::loadProjectImpl(const QString & path,
 
         NodesRestoreStatus status;
         // the messages of the load, also those that don't set showErrorLog, e.g. a menu option that a plug-in no
-        // longer has (#2072): with a GUI, the log is shown when the load wrote one (#2210). Not in background mode,
-        // where showErrorLog() prints the whole log: the knob warnings of the load are printed when they are written
-        // (reportKnobSerializationWarning(), KnobChoice), and would be printed twice.
+        // longer has (#2072): the log is shown when the load wrote one (#2210). In background mode, every entry is
+        // printed when it is written, and showErrorLog() prints only the entries not printed yet (none).
         std::list<LogEntry> log;
         appPTR->getErrorLog_mt_safe(&log);
         const std::size_t logSize = log.size();
@@ -640,7 +639,7 @@ Project::loadProjectImpl(const QString & path,
         }
         log.clear();
         appPTR->getErrorLog_mt_safe(&log);
-        if ( status.showErrorLog || ( !getApp()->isBackground() && (log.size() > logSize) ) ) {
+        if ( status.showErrorLog || (log.size() > logSize) ) {
             appPTR->showErrorLog();
         }
     } catch (const MissingPluginsError & e) {
@@ -1037,7 +1036,7 @@ reportSaveProblem(const QString& title,
     } else {
         std::cerr << (isError ? "ERROR: " : "WARNING: ") << title.toStdString() << ": " << message.toStdString() << std::endl;
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( title, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
         }
     }
 }
@@ -1841,7 +1840,7 @@ Project::findAutoSaveForProject(const QString& projectPath,
             // qDebug() is silenced by QT_NO_DEBUG_OUTPUT: the error log and stderr are always shown
             const QString message = tr("The auto-save %1 is older than the project file: it is not offered.").arg(projectPath + entry);
             std::cerr << message.toStdString() << std::endl;
-            appPTR->writeToErrorLog_mt_safe( tr("Auto-save"), QDateTime::currentDateTime(), message );
+            appPTR->writeToErrorLog_mt_safe( tr("Auto-save"), QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
             continue;
         }
         candidates.append(entry);

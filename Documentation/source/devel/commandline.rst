@@ -58,6 +58,13 @@ General options
 .. option:: -b, --background
 
    Run in background mode: no user interface is shown. NatronRenderer and :option:`-t` imply it.
+   The messages that the error log window would show, such as the log messages of the OpenFX
+   plug-ins, their errors and warnings during a render, the errors of the plug-in scan, and the
+   warnings of a project load, are printed on the standard error, once, when they are written,
+   most as ``<context>: <message>``, where the context is the node or what the message is about
+   (``Plug-in`` for an OpenFX message that is not about a node). The error or warning that a node
+   shows (its persistent message) is printed on the standard output, as
+   ``Persistent message: <node> error: <message>`` (or ``warning:``).
 
 .. option:: -t [<script.py|project.ntp>], --interpreter [<script.py|project.ntp>]
 

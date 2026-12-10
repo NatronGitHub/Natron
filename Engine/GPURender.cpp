@@ -621,7 +621,8 @@ logGPUMessage(GPUApi api,
     case OFX::Host::LogLevel::Error:
     case OFX::Host::LogLevel::Warning:
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( gpuApiName(api) ), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ), false,
+                                             LogEntry::LogEntryColor(), true /*printed*/ );
         }
         std::cerr << prefix << text << std::endl;
         break;
