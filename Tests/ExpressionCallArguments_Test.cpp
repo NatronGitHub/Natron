@@ -20,7 +20,8 @@
 // the dimension is one of them. The arguments were split at the whitespace, and a parenthesis that follows an
 // opening one was not counted, so that a time written as an operation, e.g.
 // getValueAtTime(((frame - 1) * 2), 0) or getValueAtTime(frame - 1, 0), gave an operator as the dimension:
-// the expression was refused. They are split at the commas outside parentheses, brackets, braces and strings.
+// the expression was refused. They are split at the commas outside parentheses, brackets, braces and strings
+// (#2647).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
