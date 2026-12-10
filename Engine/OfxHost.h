@@ -219,6 +219,9 @@ public:
     /// @see OfxImageEffectOpenGLRenderSuiteV1.flushResources()
     virtual OfxStatus flushOpenGLResources() const OVERRIDE;
 #endif
+    /// OfxOpenCLProgramSuiteV1, while OpenCL can render (GPURenderOpenCL.h)
+    virtual bool supportsOpenCLProgramSuite() const OVERRIDE;
+    virtual OfxStatus compileOpenCLProgram(const char* pszProgramSource, int fOptional, void* pResult) OVERRIDE;
 
     virtual OFX::Host::Memory::Instance* newMemoryInstance(size_t nBytes) OVERRIDE FINAL WARN_UNUSED_RETURN;
     AbstractOfxEffectInstancePtr createOfxEffect(NodePtr node,

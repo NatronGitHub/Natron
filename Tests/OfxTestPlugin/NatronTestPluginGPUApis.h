@@ -25,6 +25,9 @@
 // file). Without one, the plug-in doesn't declare that API.
 
 #include <ofxCore.h>
+#include <ofxGPURender.h>
+#include <ofxImageEffect.h>
+#include <ofxProperty.h>
 
 // The output value of each API (red, green and blue; alpha is the red of Source at the pixel, 1 if not connected),
 // so that a test reads from the pixels which API rendered each node of a tree
@@ -55,6 +58,16 @@ struct NatronTestGPUApisRender
 
 // a render with the API: fills out's render window with (value, value, value, the red of in at the pixel or 1)
 typedef OfxStatus (*NatronTestGPUApisRenderFn)(const NatronTestGPUApisRender& render);
+
+// The OpenCL render of the GPU APIs plug-ins, for the other test plug-ins of the bundle that render with OpenCL
+// buffers: in an OpenCL render action whose arguments are inArgs, fills the render window of the output image with
+// (value, value, value, 1), with the property, image effect and OpenCL program suites of the calling plug-in
+// (programSuite may be null: the kernel is then built with clBuildProgram). Every render action of the bundle writes
+// its output, as natronTestFillOutput() does on the CPU.
+OfxStatus natronTestGPUApisFillOpenCLOutput(const OfxPropertySuiteV1* propSuite,
+                                            const OfxImageEffectSuiteV1* effectSuite,
+                                            const OfxOpenCLProgramSuiteV1* programSuite, OfxImageEffectHandle effect,
+                                            OfxPropertySetHandle inArgs, float value);
 
 // set by NatronTestPluginGPUApisMetal.mm (macOS): Metal buffers, and Metal textures (textures true)
 extern OfxStatus (*natronTestGPUApisMetal)(const NatronTestGPUApisRender& render, bool textures);

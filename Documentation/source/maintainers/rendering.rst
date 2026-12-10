@@ -557,6 +557,20 @@ with one mechanism for all of them:
   ``NATRON_GPU_RENDER_LOG=1`` prints a line per GPU render action
   ("<API> render: <node> frame <t> (<device>)").
 
+**OpenCL** (``Engine/GPURenderOpenCL.cpp``, openfx HostSupport's OpenCL
+component; the OpenCL library is loaded at run time, so the build needs no
+SDK). The devices are those of every platform, with the key
+``opencl:<platform>:<device>`` (identical devices get ``#2``, ``#3``, in the
+order of the platforms; a stored key matches the same names when its device
+is gone). The CPU devices (for example PoCL's) are greyed and never render
+unless ``NATRON_OPENCL_ALLOW_CPU_DEVICE=1`` is set before Natron starts. Each
+device gets one OpenCL context, created on first use. A plug-in gets OpenCL
+buffers, or OpenCL Images if it supports only those. Natron provides the
+OpenCL program suite: the programs are built for the device of the render
+of the calling thread, and their binaries are kept in the per-user cache
+location (``OpenCL``, private to the user), which **Clear all caches**
+empties.
+
 .. _maint-renderroi-example:
 
 Worked example: the life of a ``renderRoI`` call

@@ -41,6 +41,7 @@
 #include <QReadWriteLock>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QStringList>
 #include <QtConcurrentMap> // QtConcurrent
 #include <QtConcurrentRun> // QtConcurrent
 
@@ -1333,9 +1334,31 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
             return eRenderRoIRetCodeAborted;
         }
-        const QString message = getNode()->getOpenGLRenderUnavailableMessage();
+        QString message = getNode()->getOpenGLRenderUnavailableMessage();
         if ( !message.isEmpty() ) {
-            // OpenGL rendering is disabled or not available: the user must change that
+            // OpenGL rendering is disabled or not available: the user must change that. A plug-in that can't render
+            // on the CPU "needs" OpenGL (OfxHost::applyCPURenderSupport()) even when it supports other APIs: then any
+            // of them would do, and the message names them. If the render failed with an API before OpenGL (the CPU
+            // retry, chooseGPUApi()), it says so first: OpenGL is the last API it may use.
+            const Plugin* plugin = getNode()->getPlugin();
+            QStringList supported, failed;
+            for (GPUApi api : gpuApis()) {
+                if ( (api == GPUApi::OpenGL) || ( plugin && (plugin->getGPUSupport(api) != GPUSupport::None) ) ) {
+                    supported << QString::fromUtf8( gpuApiName(api) );
+                }
+                if ( (api != GPUApi::OpenGL) && (args.excludedGPUApis & gpuApiBit(api)) ) {
+                    failed << QString::fromUtf8( gpuApiName(api) );
+                }
+            }
+            if ( plugin && !plugin->isCPURenderSupported() && (supported.size() > 1) ) {
+                message = tr("%1 cannot render on the CPU, and none of the GPU APIs it supports (%2) is enabled or available: "
+                             "see Preferences > GPU Rendering, and the project's and the node's GPU Rendering settings.")
+                          .arg( QString::fromUtf8( getNode()->getLabel_mt_safe().c_str() ) ).arg( supported.join( QString::fromUtf8(", ") ) );
+            }
+            if ( !failed.isEmpty() ) {
+                message = ( (failed.size() == 1) ? tr("The %1 render failed. ") : tr("The %1 renders failed. ") )
+                          .arg( failed.join( QString::fromUtf8(", ") ) ) + message;
+            }
             setPersistentMessage( eMessageTypeError, message.toStdString() );
         } else {
             // No context for this render only: all the contexts are used by other frames, and this render can't

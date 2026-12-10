@@ -146,7 +146,8 @@ const char* const kKernelSource =
     "}\n";
 
 OfxStatus
-renderOpenCL(const NatronTestGPUApisRender& r)
+renderOpenCL(const NatronTestGPUApisRender& r,
+             const OfxOpenCLProgramSuiteV1* programSuite)
 {
     const OpenCLFunctions& cl = openCL();
 
@@ -154,8 +155,8 @@ renderOpenCL(const NatronTestGPUApisRender& r)
         return kOfxStatFailed;
     }
     void* program = nullptr;
-    if (gProgramSuite) {
-        if ( (gProgramSuite->compileProgram(kKernelSource, 0, &program) != kOfxStatOK) || !program ) {
+    if (programSuite) {
+        if ( (programSuite->compileProgram(kKernelSource, 0, &program) != kOfxStatOK) || !program ) {
             return kOfxStatFailed;
         }
     } else {
@@ -395,7 +396,7 @@ render(const std::string& label,
                 gPropSuite->propGetPointer(inArgs, kOfxImageEffectPropOpenCLCommandQueue, 0, &queue);
                 r.queue = queue;
                 r.value = kNatronTestGPUApisOpenCL;
-                stat = renderOpenCL(r);
+                stat = renderOpenCL(r, gProgramSuite);
             } else if (metal || metalTextures) {
                 gPropSuite->propGetPointer(inArgs, kOfxImageEffectPropMetalCommandQueue, 0, &queue);
                 r.queue = queue;
@@ -567,3 +568,33 @@ NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
 };
 } // anonymous namespace
+
+OfxStatus
+natronTestGPUApisFillOpenCLOutput(const OfxPropertySuiteV1* propSuite,
+                                  const OfxImageEffectSuiteV1* effectSuite,
+                                  const OfxOpenCLProgramSuiteV1* programSuite,
+                                  OfxImageEffectHandle effect,
+                                  OfxPropertySetHandle inArgs,
+                                  float value)
+{
+    OfxTime time = 0.;
+    NatronTestGPUApisRender r;
+
+    propSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    propSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &r.renderWindow.x1);
+    propSuite->propGetPointer(inArgs, kOfxImageEffectPropOpenCLCommandQueue, 0, &r.queue);
+    OfxImageClipHandle clip = 0;
+    OfxPropertySetHandle output = 0;
+    if ( (effectSuite->clipGetHandle(effect, kOfxImageEffectOutputClipName, &clip, 0) != kOfxStatOK) ||
+         (effectSuite->clipGetImage(clip, time, 0, &output) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    propSuite->propGetPointer(output, kOfxImagePropData, 0, &r.out.data);
+    propSuite->propGetIntN(output, kOfxImagePropBounds, 4, &r.out.bounds.x1);
+    propSuite->propGetInt(output, kOfxImagePropRowBytes, 0, &r.out.rowBytes);
+    r.value = value;
+    const OfxStatus stat = renderOpenCL(r, programSuite);
+    effectSuite->clipReleaseImage(output);
+
+    return stat;
+}

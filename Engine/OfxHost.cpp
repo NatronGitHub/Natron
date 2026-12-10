@@ -110,6 +110,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/AppManager.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
+#include "Engine/GPURenderOpenCL.h"
 #include "Engine/ParallelRenderArgs.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
@@ -2347,6 +2348,22 @@ OfxHost::flushOpenGLResources() const
 }
 
 #endif
+
+bool
+OfxHost::supportsOpenCLProgramSuite() const
+{
+    const GPUApiBackend* backend = appPTR->getGPUBackend(GPUApi::OpenCL);
+
+    return backend && backend->hasUsableDevice();
+}
+
+OfxStatus
+OfxHost::compileOpenCLProgram(const char* pszProgramSource,
+                              int fOptional,
+                              void* pResult)
+{
+    return NATRON_NAMESPACE::compileOpenCLProgram(pszProgramSource, fOptional, pResult);
+}
 
 NATRON_NAMESPACE_EXIT
 

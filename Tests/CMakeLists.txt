@@ -123,6 +123,7 @@ set(Tests_SOURCES
     OfxTestPlugin_Test.cpp
     OfxTransformEdges_Test.cpp
     OfxViewParams_Test.cpp
+    OpenCLRender_Test.cpp
     OpenGLRender_Test.cpp
     OpenGLRenderFailed_Test.cpp
     OpenGLRenderers_Test.cpp
@@ -253,6 +254,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(TestsOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
         FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
+endif()
+# The OpenCL render tests on a CPU OpenCL device (PoCL on the Linux CI), which Natron doesn't use for rendering otherwise
+# (NATRON_OPENCL_ALLOW_CPU_DEVICE): in the Tests test they are skipped without an OpenCL GPU. As TestsOpenGLSoftware: a
+# skipped test fails it, and it has its own caches (the plug-ins are described with OpenCL there).
+option(NATRON_TESTS_OPENCL_CPU "register TestsOpenCLCPU, the OpenCL tests on a CPU OpenCL device such as PoCL (fails if they are skipped)" OFF)
+if(NATRON_TESTS_OPENCL_CPU)
+    add_test(NAME TestsOpenCLCPU COMMAND Tests "--gtest_filter=OpenCLRender.*:GPURender.*")
+    set_tests_properties(TestsOpenCLCPU PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+        ENVIRONMENT "NATRON_OPENCL_ALLOW_CPU_DEVICE=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opencl-cpu")
 endif()
 # The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
 # test unloads the plug-ins, so it runs alone (in Tests, it only prints a note).

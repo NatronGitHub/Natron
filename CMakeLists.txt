@@ -503,6 +503,9 @@ set(OFX_SUPPORTS_PARAMETRIC ON)
 # OpenGL contexts (CGL, WGL, EGL, GLX), textures and renders (#1984). EGL, libGL and libX11 are
 # loaded at run time.
 set(OFX_HOSTSUPPORT_OPENGL ON)
+# openfx::HostSupportOpenCL (target OfxHostOpenCL): OpenCL devices, queues and renders. The OpenCL ICD loader (the
+# OpenCL framework on macOS) is loaded at run time: no build dependency.
+set(OFX_HOSTSUPPORT_OPENCL ON)
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
 add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)
@@ -510,6 +513,7 @@ target_sources(OfxHost PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extension
 target_include_directories(OfxHost PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libs/OpenFX_extensions>)
 add_library(HostSupport ALIAS OfxHost)
 add_library(HostSupportOpenGL ALIAS OfxHostOpenGL)
+add_library(HostSupportOpenCL ALIAS OfxHostOpenCL)
 
 # Release flavour, read by Global/Macros.h. Set after the bundled libs and
 # HostSupport so that changing the build number does not rebuild them.
