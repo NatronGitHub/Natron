@@ -89,7 +89,7 @@ defineDouble2D(OfxParamSetHandle paramSet,
 OfxStatus
 pluginMain(const char* action,
            const void* handle,
-           OfxPropertySetHandle /*inArgs*/,
+           OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -175,8 +175,11 @@ pluginMain(const char* action,
 
         return kOfxStatOK;
     }
-    if ( (std::strcmp(action, kOfxActionDestroyInstance) == 0) || (std::strcmp(action, kOfxImageEffectActionRender) == 0) ) {
+    if (std::strcmp(action, kOfxActionDestroyInstance) == 0) {
         return kOfxStatOK;
+    }
+    if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

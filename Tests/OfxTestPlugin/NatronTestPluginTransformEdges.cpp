@@ -34,8 +34,10 @@
 //   "TransformEdges.render.tx" to the x translation of its kFnOfxPropMatrix2D, rounded (-1 if it has none), and
 //   "TransformEdges.render.x1", ".y1", ".x2" and ".y2" to the bounds of the image, and "TransformEdges.render.pixel" to
 //   the red value of its pixel (x1, y1) times 1000, rounded. Without an image (the host gave it
-//   no source pixels), it sets "TransformEdges.render.noSource" to 1 and the other counters are unchanged. It doesn't
-//   write the output image. It doesn't support tiles: its region of interest is its region of definition.
+//   no source pixels), it sets "TransformEdges.render.noSource" to 1 and the other counters are unchanged. It copies
+//   the source pixels to the output image, as EdgeCopy (below) does, without applying its transform: when Natron
+//   doesn't fold it, a node below reads that output. It doesn't support tiles: its region of interest is its region
+//   of definition.
 //
 // net.natron.test.TransformEdgesApplies: the same, but the effect doesn't set kFnOfxImageEffectCanTransform: Natron
 // doesn't fold it into a chain, but folds the transforms upstream into its Source (which accepts them), as a masked
@@ -200,6 +202,8 @@ getTransform(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
+OfxStatus edgeCopyRender(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs);
+
 OfxStatus
 render(OfxImageEffectHandle effect,
        OfxPropertySetHandle inArgs)
@@ -215,7 +219,7 @@ render(OfxImageEffectHandle effect,
     if ( (gEffectSuite->clipGetImage(clip, time, 0, &image) != kOfxStatOK) || !image ) {
         natronTestSetCounter("TransformEdges.render.noSource", 1);
 
-        return kOfxStatOK;
+        return edgeCopyRender(effect, inArgs);
     }
     int edges = -1;
     if (gPropSuite->propGetInt(image, kNatronOfxImageEffectPropTransformEdges, 0, &edges) != kOfxStatOK) {
@@ -244,7 +248,7 @@ render(OfxImageEffectHandle effect,
     }
     gEffectSuite->clipReleaseImage(image);
 
-    return kOfxStatOK;
+    return edgeCopyRender(effect, inArgs);
 }
 
 OfxStatus

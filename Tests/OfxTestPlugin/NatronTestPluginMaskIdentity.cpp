@@ -20,7 +20,7 @@
 // "Mask", that only looks at the mask outside its render action as the masked plug-ins of openfx-misc do (e.g.
 // Merge): kOfxImageEffectActionIsIdentity returns Source when the mask is connected and its region of definition
 // doesn't intersect the render window. Its region of definition is the one of Source. It counts its renders
-// ("MaskIdentity.render"); its render action does not write the output image.
+// ("MaskIdentity.render"); its render action writes a black output image.
 // net.natron.test.MaskIdentityNoTiles is the same without tiles support (kOfxImageEffectPropSupportsTiles 0): the
 // default region of interest of its inputs is then their region of definition (e.g. the CImg filters of openfx-misc).
 
@@ -171,7 +171,7 @@ maskIdentityAction(bool supportsTiles,
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         natronTestIncrementCounter("MaskIdentity.render");
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

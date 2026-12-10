@@ -39,7 +39,7 @@ const OfxImageEffectSuiteV1* gEffectSuite = 0;
 OfxStatus
 frameRangeMain(const char* action,
                const void* handle,
-               OfxPropertySetHandle /*inArgs*/,
+               OfxPropertySetHandle inArgs,
                OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -98,7 +98,7 @@ frameRangeMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

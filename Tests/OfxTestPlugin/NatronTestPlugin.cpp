@@ -310,6 +310,7 @@ logLoadAction(const char* action,
 OfxStatus
 commonAction(const char* action,
              OfxImageEffectHandle effect,
+             OfxPropertySetHandle inArgs,
              const std::string& id)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
@@ -336,10 +337,10 @@ commonAction(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        // the tests don't look at the images
+        // the tests don't look at the images, but the host does (natronTestFillOutput())
         incrementCounter(id + ".render");
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
     if (std::strcmp(action, kOfxImageEffectActionGetTimeDomain) == 0) {
         // the default time domain: counted, to check that the host caches it
@@ -419,7 +420,7 @@ paramInteractMain(const char* action,
 OfxStatus
 paramInteractPluginMain(const char* action,
                         const void* handle,
-                        OfxPropertySetHandle /*inArgs*/,
+                        OfxPropertySetHandle inArgs,
                         OfxPropertySetHandle /*outArgs*/)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -463,7 +464,7 @@ paramInteractPluginMain(const char* action,
         return kOfxStatOK;
     }
 
-    return commonAction(action, effect, "ParamInteract");
+    return commonAction(action, effect, inArgs, "ParamInteract");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -472,7 +473,7 @@ paramInteractPluginMain(const char* action,
 OfxStatus
 singleInstancePluginMain(const char* action,
                          const void* handle,
-                         OfxPropertySetHandle /*inArgs*/,
+                         OfxPropertySetHandle inArgs,
                          OfxPropertySetHandle /*outArgs*/)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -507,7 +508,7 @@ singleInstancePluginMain(const char* action,
         return kOfxStatReplyDefault;
     }
 
-    return commonAction(action, effect, "SingleInstance");
+    return commonAction(action, effect, inArgs, "SingleInstance");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -590,7 +591,7 @@ syncPrivateDataPluginMain(const char* action,
         return kOfxStatOK;
     }
 
-    return commonAction(action, effect, "SyncPrivateData");
+    return commonAction(action, effect, inArgs, "SyncPrivateData");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -951,7 +952,7 @@ paramsPluginMain(const char* action,
         return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
-    return commonAction(action, effect, "Params");
+    return commonAction(action, effect, inArgs, "Params");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1161,7 +1162,7 @@ generatorPluginMain(const char* action,
         return fillOutput(effect, inArgs, 0.5f, opaque ? 1.f : 0.5f);
     }
 
-    return commonAction(action, effect, "Generator");
+    return commonAction(action, effect, inArgs, "Generator");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1237,7 +1238,7 @@ multiPARPluginMain(const char* action,
         return fillOutput(effect, inArgs, 0.f);
     }
 
-    return commonAction(action, effect, "MultiPAR");
+    return commonAction(action, effect, inArgs, "MultiPAR");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1342,7 +1343,7 @@ clipGetImagePluginMain(const char* action,
         return fillOutput(effect, inArgs, 0.f);
     }
 
-    return commonAction(action, effect, "ClipGetImage");
+    return commonAction(action, effect, inArgs, "ClipGetImage");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1473,7 +1474,7 @@ sequentialMain(const char* action,
         return stat;
     }
 
-    return commonAction(action, effect, id);
+    return commonAction(action, effect, inArgs, id);
 }
 
 OfxStatus
@@ -1547,7 +1548,7 @@ timeBlurPluginMain(const char* action,
         return fillOutput(effect, inArgs, 0.f);
     }
 
-    return commonAction(action, effect, "TimeBlur");
+    return commonAction(action, effect, inArgs, "TimeBlur");
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -1649,7 +1650,7 @@ gpuRenderFailedMain(const char* action,
         return fillOutput(effect, inArgs, 1.f);
     }
 
-    return commonAction(action, effect, id);
+    return commonAction(action, effect, inArgs, id);
 }
 
 struct GPUFailurePlugin
@@ -1739,7 +1740,7 @@ questionPluginMain(const char* action,
         return kOfxStatOK;
     }
 
-    return commonAction(action, effect, "Question");
+    return commonAction(action, effect, inArgs, "Question");
 }
 
 void
@@ -1833,21 +1834,46 @@ natronTestFillOutput(const OfxPropertySuiteV1* propSuite,
     void* data = 0;
     OfxRectI bounds;
     int rowBytes = 0;
+    const char* components = 0;
+    const char* depth = 0;
     OfxStatus stat = kOfxStatOK;
     if ( (propSuite->propGetPointer(image, kOfxImagePropData, 0, &data) != kOfxStatOK) ||
          (propSuite->propGetIntN(image, kOfxImagePropBounds, 4, &bounds.x1) != kOfxStatOK) ||
-         (propSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) || !data ) {
+         (propSuite->propGetInt(image, kOfxImagePropRowBytes, 0, &rowBytes) != kOfxStatOK) ||
+         (propSuite->propGetString(image, kOfxImageEffectPropComponents, 0, &components) != kOfxStatOK) ||
+         (propSuite->propGetString(image, kOfxImageEffectPropPixelDepth, 0, &depth) != kOfxStatOK) || !data ) {
         stat = kOfxStatFailed;
     } else {
-        const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
-        const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
-        const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
-        const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
-        for (int y = y1; y < y2; ++y) {
-            float* pix = (float*)( (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes ) + 4 * (x1 - bounds.x1);
-            for (int x = x1; x < x2; ++x, pix += 4) {
-                pix[0] = pix[1] = pix[2] = value;
-                pix[3] = alpha;
+        // the components and depth of the image (the plug-ins that support several give the host the choice)
+        const int nComps = (std::strcmp(components, kOfxImageComponentRGBA) == 0) ? 4 :
+                           (std::strcmp(components, kOfxImageComponentRGB) == 0) ? 3 :
+                           (std::strcmp(components, kOfxImageComponentAlpha) == 0) ? 1 : 0;
+        const int bytes = (std::strcmp(depth, kOfxBitDepthFloat) == 0) ? 4 :
+                          (std::strcmp(depth, kOfxBitDepthShort) == 0) ? 2 :
+                          (std::strcmp(depth, kOfxBitDepthByte) == 0) ? 1 : 0;
+        if ( (nComps == 0) || (bytes == 0) ) {
+            stat = kOfxStatErrUnsupported;
+        } else {
+            const int x1 = renderWindow.x1 > bounds.x1 ? renderWindow.x1 : bounds.x1;
+            const int x2 = renderWindow.x2 < bounds.x2 ? renderWindow.x2 : bounds.x2;
+            const int y1 = renderWindow.y1 > bounds.y1 ? renderWindow.y1 : bounds.y1;
+            const int y2 = renderWindow.y2 < bounds.y2 ? renderWindow.y2 : bounds.y2;
+            for (int y = y1; y < y2; ++y) {
+                char* row = (char*)data + (std::ptrdiff_t)(y - bounds.y1) * rowBytes;
+                for (int x = x1; x < x2; ++x) {
+                    for (int c = 0; c < nComps; ++c) {
+                        // alpha is the last component of RGBA and the only one of Alpha
+                        const float v = (c == nComps - 1 && nComps != 3) ? alpha : value;
+                        void* pix = row + (std::ptrdiff_t)( (x - bounds.x1) * nComps + c ) * bytes;
+                        if (bytes == 4) {
+                            *(float*)pix = v;
+                        } else if (bytes == 2) {
+                            *(unsigned short*)pix = (unsigned short)(v <= 0.f ? 0 : v >= 1.f ? 65535 : (int)(v * 65535.f + 0.5f));
+                        } else {
+                            *(unsigned char*)pix = (unsigned char)(v <= 0.f ? 0 : v >= 1.f ? 255 : (int)(v * 255.f + 0.5f));
+                        }
+                    }
+                }
             }
         }
     }

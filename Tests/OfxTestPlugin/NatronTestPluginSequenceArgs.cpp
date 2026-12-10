@@ -27,7 +27,7 @@
 //   from those of the last Begin of the same instance
 //   (End is called "after a sequence of renders" with the same arguments);
 // - "SequenceArgs.interactive": a Begin with kOfxPropIsInteractive set.
-// Its render action does not write the output image.
+// Its render action writes a black output image.
 
 #include <cstring>
 #include <map>
@@ -167,7 +167,7 @@ sequenceArgsMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

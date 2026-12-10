@@ -16,7 +16,7 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The default clip preferences of the clips (Tests/OfxClipComponents_Test.cpp). They render nothing.
+// The default clip preferences of the clips (Tests/OfxClipComponents_Test.cpp). They write a black output image.
 // - net.natron.test.ComponentsRGBA, net.natron.test.ComponentsRGB, net.natron.test.ComponentsAlpha: generators (the
 //   General context, without inputs, where the plug-in may set the output components) whose output has these
 //   components;
@@ -208,7 +208,7 @@ OfxStatus
 componentsPluginMain(const ComponentsPlugin& plugin,
                      const char* action,
                      const void* handle,
-                     OfxPropertySetHandle /*inArgs*/,
+                     OfxPropertySetHandle inArgs,
                      OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -290,7 +290,7 @@ componentsPluginMain(const ComponentsPlugin& plugin,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

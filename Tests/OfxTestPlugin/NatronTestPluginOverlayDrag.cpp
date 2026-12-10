@@ -192,7 +192,7 @@ getDelay(OfxImageEffectHandle effect)
 OfxStatus
 overlayDragPluginMain(const char* action,
                       const void* handle,
-                      OfxPropertySetHandle /*inArgs*/,
+                      OfxPropertySetHandle inArgs,
                       OfxPropertySetHandle outArgs)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -247,7 +247,7 @@ overlayDragPluginMain(const char* action,
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         std::this_thread::sleep_for( std::chrono::milliseconds( getDelay(effect) ) );
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

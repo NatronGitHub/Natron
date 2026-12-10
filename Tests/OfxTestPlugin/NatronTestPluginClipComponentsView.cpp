@@ -20,8 +20,8 @@
 // (kFnOfxImageEffectPropMultiPlanar, nuke/fnOfxExtensions.h) whose kFnOfxImageEffectActionGetClipComponents
 // counts the view it gets in kFnOfxImageEffectPropView ("ClipComponentsView.view<N>", N < 0 if it is
 // missing) and, as the Support library's plug-ins do (setPassThroughClip(clip, args.time, args.view)),
-// returns it as the pass-through view. It asks for the color plane of both clips. Its render action does
-// not write the output image.
+// returns it as the pass-through view. It asks for the color plane of both clips. Its render action writes a
+// black output image.
 // The action returns the status that the counter "ClipComponentsView.status" holds (0, the default, is
 // kOfxStatOK), and sets its outputs only on kOfxStatOK (#2063).
 
@@ -113,7 +113,7 @@ clipComponentsViewMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
