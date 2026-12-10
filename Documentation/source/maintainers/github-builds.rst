@@ -937,6 +937,10 @@ Natron's GitHub releases are made from tags:
       done
       git tag -a v2.6.0-rc1 -m "Natron 2.6.0-rc1" && git push origin v2.6.0-rc1
 
+  For a stable release (``v2.6.0``), regenerate and commit Natron's plug-in
+  pages before tagging Natron, and commit the plug-in repositories' new
+  baselines after it (see :ref:`maint-guidelines-releases`).
+
   ``tools/tart/natron-build.sh -b v2.6.0-rc1`` makes the same release build
   locally. A stable tag (``v2.6.0``) only triggers ``build_installer.yml``:
   run ``linux_packages.yml`` and the macOS workflows by hand on the tag. ``linux_packages.yml`` attaches
