@@ -273,6 +273,14 @@ public:
      **/
     void setPointAtIndex(bool feather, int index, double time, double x, double y, double lx, double ly, double rx, double ry);
 
+    /**
+     * @brief Whether the tangents of the control point (or of the feather point) at index are broken: not realigned
+     * with the point when they are read (BezierCP::getLeftBezierPointAtTime()). This state is not animated.
+     * Throws std::invalid_argument if index is out of range.
+     **/
+    void setPointBroken(bool feather, int index, bool broken);
+    bool isPointBroken(bool feather, int index) const;
+
 private:
 
     void setPointAtIndexInternal(bool setLeft, bool setRight, bool setPoint, bool feather, bool featherAndCp, int index, double time, double x, double y, double lx, double ly, double rx, double ry);

@@ -32,6 +32,7 @@
 #include <iterator>
 #include <string>
 
+#include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -465,6 +466,215 @@ TEST(ProjectPythonRoundTrip, RotoControlPointsKeepTheirTangents)
         shape.reset();
         roto.reset();
     }
+}
+
+// A point whose tangents are broken keeps them as they were set, also when they are read (and rendered), after a
+// save and a load: the .ntp lost the broken state (BezierCP::clone(), which Bezier::save() and load() use, did not copy
+// it), and a Python project did not write it, so the tangents were realigned with the point (#2414).
+TEST(ProjectPythonRoundTrip, RotoBrokenTangentsAreKept)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    // left, right: not aligned with the point (50, 20)
+    const double tangents[2][2] = { { 30., 35. }, { 75., 20. } };
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+        ASSERT_TRUE(roto);
+        RotoContextPtr context = roto->getRotoContext();
+        ASSERT_TRUE(context);
+        BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+        ASSERT_TRUE(shape);
+        shape->addControlPoint(50., 20., 0.);
+        shape->addControlPoint(50., 50., 0.);
+        shape->setCurveFinished(true);
+        shape->setPointAtIndex(false, 1, 0., 50., 20., tangents[0][0], tangents[0][1], tangents[1][0], tangents[1][1]);
+        shape->setPointBroken(false, 1, true);
+        shape->setPointBroken(true, 1, true);
+        {
+            // a copy of the shape (Bezier::clone(), e.g. the undo of a shape's change) keeps the state too
+            BezierPtr copy = context->makeBezier(0., 0., "Copy", 0., false);
+            ASSERT_TRUE(copy);
+            copy->clone( shape.get() );
+            ASSERT_EQ( 3, copy->getControlPointsCount() );
+            EXPECT_TRUE( copy->isPointBroken(false, 1) );
+            EXPECT_TRUE( copy->isPointBroken(true, 1) );
+            EXPECT_FALSE( copy->isPointBroken(false, 0) );
+            context->removeItem(copy);
+        }
+        context->clearSelection(RotoItem::eSelectionReasonOther);
+        shape.reset();
+        context.reset();
+        const std::string name = roto->getScriptName();
+        roto.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        roto = appPTR->getTopLevelInstance()->getProject()->getNodeByName(name);
+        ASSERT_TRUE( roto && roto->getRotoContext() );
+        const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+        ASSERT_EQ( 1u, items.size() );
+        shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+        ASSERT_TRUE(shape);
+        ASSERT_EQ( 3u, shape->getControlPoints().size() );
+        EXPECT_TRUE( shape->isPointBroken(false, 1) );
+        EXPECT_TRUE( shape->isPointBroken(true, 1) );
+        EXPECT_FALSE( shape->isPointBroken(false, 0) );
+        EXPECT_FALSE( shape->isPointBroken(true, 2) );
+        const BezierCPPtr point = shape->getControlPointAtIndex(1);
+        ASSERT_TRUE(point);
+        double lx, ly, rx, ry;
+        // read as they are rendered: not realigned
+        point->getLeftBezierPointAtTime(false, 0., ViewIdx(0), &lx, &ly, true);
+        point->getRightBezierPointAtTime(false, 0., ViewIdx(0), &rx, &ry, true);
+        EXPECT_EQ(tangents[0][0], lx);
+        EXPECT_EQ(tangents[0][1], ly);
+        EXPECT_EQ(tangents[1][0], rx);
+        EXPECT_EQ(tangents[1][1], ry);
+        shape.reset();
+        roto.reset();
+    }
+}
+
+// A control point saved before the broken state was (BezierCP version 4, Natron 2.3.x and earlier) loads with its
+// tangents not broken, as before: the state was not kept by the load, so the inference from its static values (which
+// are 0 for an animated point, and marked a point on the line between its tangents broken) never applied (#2414).
+TEST(ProjectPythonRoundTrip, RotoPointsWithoutBrokenStateLoadUnbroken)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    RotoContextPtr context = roto->getRotoContext();
+    ASSERT_TRUE(context);
+    BezierPtr shape = context->makeBezier(10., 10., "Bezier", 0., false);
+    ASSERT_TRUE(shape);
+    shape->addControlPoint(50., 20., 0.);
+    shape->addControlPoint(50., 50., 0.);
+    shape->setCurveFinished(true);
+    context->clearSelection(RotoItem::eSelectionReasonOther);
+    shape.reset();
+    context.reset();
+    const std::string name = roto->getScriptName();
+    roto.reset();
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("Old.ntp"), &savedPath, eProjectFileFormatText ) );
+
+    // the file of an older version: the points have no Broken element, and the static values of the first point
+    // (unused: the point is animated) are on the line between its tangents, which the inference marked broken
+    QString text = QString::fromUtf8( NatronTest::readFile( dir + QString::fromUtf8("Old.ntp") ) );
+    const QString cpTag = QString::fromUtf8("<CP class_id=");
+    const int cp = text.indexOf(cpTag);
+    ASSERT_GE(cp, 0);
+    const int tagEnd = text.indexOf(QLatin1Char('>'), cp);
+    QString tag = text.mid(cp, tagEnd - cp);
+    ASSERT_TRUE( tag.contains( QString::fromUtf8("version=\"5\"") ) ) << tag.toStdString();
+    tag.replace( QString::fromUtf8("version=\"5\""), QString::fromUtf8("version=\"4\"") );
+    text.replace(cp, tagEnd - cp, tag);
+    const QString zero = QString::fromUtf8("0.00000000000000000e+00");
+    for (const char * element : { "X", "Right_X" }) {
+        const QString value = QString::fromUtf8("<%1>%2</%1>").arg( QString::fromUtf8(element), zero );
+        const int at = text.indexOf(value, cp);
+        ASSERT_GE(at, 0) << element;
+        text.replace( at, value.size(), QString::fromUtf8("<%1>%2</%1>").arg( QString::fromUtf8(element), QString::fromUtf8( (element[0] == 'X') ? "1" : "2" ) ) );
+    }
+    const int brokenCount = text.count( QString::fromUtf8("<Broken>") );
+    ASSERT_GT(brokenCount, 0);
+    text.remove( QRegularExpression( QString::fromUtf8("[ \t]*<Broken>[01]</Broken>\r?\n") ) );
+    ASSERT_EQ( 0, text.count( QString::fromUtf8("<Broken>") ) );
+    ASSERT_TRUE( NatronTest::writeFile( dir + QString::fromUtf8("Old.ntp"), text.toUtf8() ) );
+
+    ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("Old.ntp") ) );
+    roto = project->getNodeByName(name);
+    ASSERT_TRUE( roto && roto->getRotoContext() );
+    const std::list<RotoDrawableItemPtr> items = roto->getRotoContext()->getCurvesByRenderOrder();
+    ASSERT_EQ( 1u, items.size() );
+    shape = std::dynamic_pointer_cast<Bezier>( items.front() );
+    ASSERT_TRUE(shape);
+    ASSERT_EQ( 3, shape->getControlPointsCount() );
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_FALSE( shape->isPointBroken(false, i) ) << i;
+        EXPECT_FALSE( shape->isPointBroken(true, i) ) << i;
+    }
+    shape.reset();
+    roto.reset();
+}
+
+// BezierCurve.setPointBroken() and setFeatherPointBroken() break the tangents of a point from Python, which
+// setPointAtIndex() can't do: the tangents it sets are realigned with the point unless they are broken (#2414). The
+// functions that take the index of a point raise IndexError for an index out of range: they threw a C++ exception
+// through the interpreter, or (getControlPointPosition(), addControlPointOnSegment() after the last point of an open
+// shape) read a missing point; addControlPointOnSegment(-1) on an open shape added a point on a missing segment.
+TEST(PyBezierCurve, SetPointBroken)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_ROTO, PLUGINID_OFX_MERGE }, "openfx-misc") ) {
+        return;
+    }
+    const NatronTest::ProjectResetScope resetProject;
+    appPTR->getTopLevelInstance()->getProject()->resetProject();
+    NodePtr roto = NatronTest::createNode(PLUGINID_NATRON_ROTO);
+    ASSERT_TRUE(roto);
+    const std::string script =
+        "b = " + appPTR->getTopLevelInstance()->getAppIDString() + "." + roto->getScriptName() + ".getRotoContext().createBezier(10, 10, 0)\n"
+        "b.addControlPoint(50, 20)\n"
+        "b.addControlPoint(50, 50)\n"
+        "b.setCurveFinished(True)\n"
+        "b.setPointAtIndex(1, 0, 50, 20, 30, 35, 75, 20)\n"
+        "assert not b.isPointBroken(1)\n"
+        "assert not b.isFeatherPointBroken(1)\n"
+        "p = b.getControlPointPosition(1, 0)\n"
+        "assert p[2:4] != (30.0, 35.0), p\n" // realigned
+        "b.setPointBroken(1, True)\n"
+        "assert b.isPointBroken(1)\n"
+        "assert not b.isFeatherPointBroken(1)\n"
+        "p = b.getControlPointPosition(1, 0)\n"
+        "assert p == (50.0, 20.0, 30.0, 35.0, 75.0, 20.0), p\n"
+        "b.setFeatherPointBroken(1, True)\n"
+        "assert b.isFeatherPointBroken(1)\n"
+        "b.setPointBroken(1, False)\n"
+        "assert not b.isPointBroken(1)\n"
+        "bad = [lambda: b.setPointBroken(3, True), lambda: b.isPointBroken(-1), lambda: b.setFeatherPointBroken(3, True),\n"
+        "       lambda: b.isFeatherPointBroken(3), lambda: b.getControlPointPosition(3, 0), lambda: b.getFeatherPointPosition(-1, 0),\n"
+        "       lambda: b.setPointAtIndex(3, 0, 0, 0, 0, 0, 0, 0), lambda: b.setFeatherPointAtIndex(-1, 0, 0, 0, 0, 0, 0, 0),\n"
+        "       lambda: b.movePointByIndex(3, 0, 1, 1), lambda: b.moveFeatherByIndex(3, 0, 1, 1),\n"
+        "       lambda: b.moveLeftBezierPoint(3, 0, 1, 1), lambda: b.moveRightBezierPoint(-1, 0, 1, 1),\n"
+        "       lambda: b.addControlPointOnSegment(-2, 0.5), lambda: b.addControlPointOnSegment(3, 0.5)]\n"
+        "for i, f in enumerate(bad):\n"
+        "    try:\n"
+        "        f()\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for call %d' % i)\n"
+        "assert b.getNumControlPoints() == 3\n"
+        // a shape that is not finished has no segment from its last point to the first (its last point, or -1)
+        "o = " + appPTR->getTopLevelInstance()->getAppIDString() + "." + roto->getScriptName() + ".getRotoContext().createBezier(0, 0, 0)\n"
+        "o.addControlPoint(10, 0)\n"
+        "for i in (1, -1):\n"
+        "    try:\n"
+        "        o.addControlPointOnSegment(i, 0.5)\n"
+        "    except IndexError:\n"
+        "        continue\n"
+        "    raise AssertionError('no IndexError for segment %d of an open shape' % i)\n"
+        "assert o.getNumControlPoints() == 2\n"
+        "o.addControlPointOnSegment(0, 0.5)\n"
+        "assert o.getNumControlPoints() == 3\n"
+        "del b, o\n";
+    std::string err, output;
+    EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(script, &err, &output) ) << err << output;
+    roto.reset();
 }
 
 // Shapes saved while they are selected keep their own values: those that differed when they were selected together,

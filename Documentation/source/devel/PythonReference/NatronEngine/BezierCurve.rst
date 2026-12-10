@@ -27,7 +27,7 @@ Functions
 - def :meth:`getFeatherDistanceParam<NatronEngine.BezierCurve.getFeatherDistanceParam>` ()
 - def :meth:`getFeatherFallOff<NatronEngine.BezierCurve.getFeatherFallOff>` (time)
 - def :meth:`getFeatherFallOffParam<NatronEngine.BezierCurve.getFeatherFallOffParam>` ()
-- def :meth:`getFeatherPointPosition<NatronEngine.BezierCurve.getControlPointPosition>` (index,time)
+- def :meth:`getFeatherPointPosition<NatronEngine.BezierCurve.getFeatherPointPosition>` (index,time)
 - def :meth:`getIsActivated<NatronEngine.BezierCurve.getIsActivated>` (time)
 - def :meth:`getKeyframeInterpolation<NatronEngine.BezierCurve.getKeyframeInterpolation>` (time)
 - def :meth:`getKeyframes<NatronEngine.BezierCurve.getKeyframes>` ()
@@ -36,6 +36,8 @@ Functions
 - def :meth:`getOpacityParam<NatronEngine.BezierCurve.getOpacityParam>` ()
 - def :meth:`getOverlayColor<NatronEngine.BezierCurve.getOverlayColor>` ()
 - def :meth:`isCurveFinished<NatronEngine.BezierCurve.isCurveFinished>` ()
+- def :meth:`isFeatherPointBroken<NatronEngine.BezierCurve.isFeatherPointBroken>` (index)
+- def :meth:`isPointBroken<NatronEngine.BezierCurve.isPointBroken>` (index)
 - def :meth:`moveFeatherByIndex<NatronEngine.BezierCurve.moveFeatherByIndex>` (index, time, dx, dy)
 - def :meth:`moveLeftBezierPoint<NatronEngine.BezierCurve.moveLeftBezierPoint>` (index, time, dx, dy)
 - def :meth:`movePointByIndex<NatronEngine.BezierCurve.movePointByIndex>` (index, time, dx, dy)
@@ -48,10 +50,12 @@ Functions
 - def :meth:`setFeatherDistance<NatronEngine.BezierCurve.setFeatherDistance>` (dist, time)
 - def :meth:`setFeatherFallOff<NatronEngine.BezierCurve.setFeatherFallOff>` (falloff, time)
 - def :meth:`setFeatherPointAtIndex<NatronEngine.BezierCurve.setFeatherPointAtIndex>` (index, time, x, y, lx, ly, rx, ry)
+- def :meth:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>` (index, broken)
 - def :meth:`setKeyframeInterpolation<NatronEngine.BezierCurve.setKeyframeInterpolation>` (time, interpolation)
 - def :meth:`setOpacity<NatronEngine.BezierCurve.setOpacity>` (opacity, time)
 - def :meth:`setOverlayColor<NatronEngine.BezierCurve.setOverlayColor>` (r, g, b)
 - def :meth:`setPointAtIndex<NatronEngine.BezierCurve.setPointAtIndex>` (index, time, x, y, lx, ly, rx, ry)
+- def :meth:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>` (index, broken)
 
 
 .. _bezier.details:
@@ -76,13 +80,25 @@ You can then move and remove control points of the Bezier.
 To get the position of the control points of the Bezier as well as the position of the feather
 points, use the functions :func:`getControlPointPosition<NatronEngine.BezierCurve.getControlPointPosition>` and
 :func:`getFeatherPointPosition<NatronEngine.BezierCurve.getFeatherPointPosition>`.
-The *index* passed to the function must be between 0 and :func:`getNumControlPoints<NatronEngine.BezierCurve.getNumControlPoints>` -1.
+The *index* passed to the function must be between 0 and :func:`getNumControlPoints<NatronEngine.BezierCurve.getNumControlPoints>` -1:
+the functions that take the index of a point raise :class:`IndexError` otherwise, except
+:func:`removeControlPointByIndex<NatronEngine.BezierCurve.removeControlPointByIndex>`, which does nothing, and
+:func:`addControlPointOnSegment<NatronEngine.BezierCurve.addControlPointOnSegment>`, which takes the index of a segment.
 
 The *time* passed to the function corresponds to a time on the timeline's in frames.
 If it lands on a keyframe of the Bezier shape, then the position at that keyframe is returned,
 otherwise the position is sampled between the surrounding keyframes.
 
 To get a list of all keyframes time for a Bezier call the function :func:`getKeyframes()<NatronEngine.BezierCurve.getKeyframes>`.
+
+The two tangents of a point are aligned with it, unless they are
+*broken* (a point whose tangents were moved separately in the Viewer): a point whose tangents are not
+broken has them realigned with the point when they are read and rendered, whatever positions
+:func:`setPointAtIndex<NatronEngine.BezierCurve.setPointAtIndex>` gave them. To make a cusp, or any point
+whose tangents are not aligned, also call
+:func:`setPointBroken(index, True)<NatronEngine.BezierCurve.setPointBroken>` (and
+:func:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>` for its feather point).
+The broken state is not animated: it applies at all times.
 
 A Bezier curve has several parameters that the API allows you to modify:
 
@@ -126,7 +142,11 @@ the timeline's current time for this shape.
     :param t: :class:`float`
 
 Adds a new control point to a *closed* shape (see :func:`isCurveFinished()<NatronEngine.BezierCurve.isCurveFinished>`).
-The *index* is the index of the Bezier segment linking the control points at *index* and *index + 1*.
+The *index* is the index of the Bezier segment linking the control points at *index* and *index + 1*,
+or -1 for the segment linking the last control point to the first one. It raises :class:`IndexError` if there
+is no such segment: the index is below -1 or not below the number of control points, or the shape is not
+finished and the index is -1 or the index of its last control point (a shape that is not finished has no
+segment from its last control point to the first).
 *t* is a value between [0,1] indicating the distance from the control point *index* the new control point should be.
 The closer to 1 *t* is, the closer the new control point will be to the control point at *index +1*.
 By default the feather point attached to this point will be equivalent to the control point.
@@ -371,6 +391,26 @@ the last control point and the first control point and the Bezier will be render
 
 
 
+.. method:: BezierCurve.isFeatherPointBroken(index)
+
+    :param index: :class:`int`
+    :rtype: :class:`bool`
+
+Returns whether the tangents of the feather point at the given *index* (zero-based) are broken,
+see :func:`setFeatherPointBroken<NatronEngine.BezierCurve.setFeatherPointBroken>`.
+
+
+
+.. method:: BezierCurve.isPointBroken(index)
+
+    :param index: :class:`int`
+    :rtype: :class:`bool`
+
+Returns whether the tangents of the control point at the given *index* (zero-based) are broken,
+see :func:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>`.
+
+
+
 .. method:: BezierCurve.moveFeatherByIndex(index, time, dx, dy)
 
 
@@ -431,7 +471,7 @@ The *time* parameter is given so that if auto-keying is enabled a new keyframe w
 
     :param index: :class:`int`
 
-Removes the control point at the given *index* (zero-based).
+Removes the control point at the given *index* (zero-based). An *index* out of range does nothing.
 
 
 
@@ -520,6 +560,17 @@ at (lx,ly) and right Bezier point at (rx,ry).
 The *time* parameter is given so that if auto-keying is enabled a new keyframe will be set.
 
 
+.. method:: BezierCurve.setFeatherPointBroken(index, broken)
+
+    :param index: :class:`int`
+    :param broken: :class:`bool`
+
+Breaks the tangents of the feather point at the given *index* (zero-based), or aligns them again
+if *broken* is False, as :func:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>` does for the
+control point. The Viewer breaks the tangents of the control point and of its feather point together.
+
+
+
 .. method:: BezierCurve.setOpacity(opacity, time)
 
 
@@ -560,4 +611,18 @@ Set the point at the given *index* at  the position (x,y) with the left Bezier p
 at (lx,ly) and right Bezier point at (rx,ry).
 
 The *time* parameter is given so that if auto-keying is enabled a new keyframe will be set.
+Unless the tangents of the point are broken (see :func:`setPointBroken<NatronEngine.BezierCurve.setPointBroken>`),
+they are realigned with the point when they are read and rendered.
 
+
+
+.. method:: BezierCurve.setPointBroken(index, broken)
+
+    :param index: :class:`int`
+    :param broken: :class:`bool`
+
+Breaks the tangents of the control point at the given *index* (zero-based), or aligns them again
+if *broken* is False. The tangents of a point that is not broken are realigned with the point when
+they are read and rendered: e.g. a point at (50, 20) whose tangents
+:func:`setPointAtIndex<NatronEngine.BezierCurve.setPointAtIndex>` set to (30, 35) and (75, 20)
+keeps them only if they are broken. The broken state is not animated, and is saved with the project.
