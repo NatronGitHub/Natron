@@ -73,6 +73,7 @@
         <file alias="LICENSE-libtess.txt">../tools/license/components/LICENSE-libtess.txt</file>
         <file alias="LICENSE-libtheora.txt">../tools/license/components/LICENSE-libtheora.txt</file>
         <file alias="LICENSE-libtiff.txt">../tools/license/components/LICENSE-libtiff.txt</file>
+        <file alias="LICENSE-libultrahdr.txt">../tools/license/components/LICENSE-libultrahdr.txt</file>
         <file alias="LICENSE-libuuid.txt">../tools/license/components/LICENSE-libuuid.txt</file>
         <file alias="LICENSE-libvorbis.txt">../tools/license/components/LICENSE-libvorbis.txt</file>
         <file alias="LICENSE-libvpl.txt">../tools/license/components/LICENSE-libvpl.txt</file>

@@ -1,5 +1,5 @@
 --- Portfile.orig	2026-12-10 21:26:34
-+++ Portfile	2026-12-10 22:37:51
++++ Portfile	2026-12-11 07:56:38
 @@ -16,13 +16,15 @@
  
  # Keep this condition the same in the opencolorio, openimageio, and osl ports.
@@ -8,20 +8,19 @@
  
  if {${port_latest}} {
 -    github.setup        AcademySoftwareFoundation OpenImageIO 3.1.17.0 v
--    revision            3
++    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
++    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
+     revision            3
 -    checksums           rmd160  9bbafd99f5825d38a22293d4eeeaf88011721792 \
 -                        sha256  92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013 \
 -                        size    56133013
-+    # Natron: OpenImageIO 3.2 (upstream MacPorts has 3.1.17.0)
-+    github.setup        AcademySoftwareFoundation OpenImageIO 3.2.3.0 v
-+    revision            2
 +    checksums           rmd160  b29ec2708d5648d16282c64467f24969d1e346e8 \
 +                        sha256  c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e \
 +                        size    58605807
  } else {
      github.setup        AcademySoftwareFoundation OpenImageIO 2.1.20.0 v
      revision            21
-@@ -36,10 +38,42 @@
+@@ -36,11 +38,43 @@
  github.tarball_from     archive
  
  if {${port_latest}} {
@@ -57,14 +56,16 @@
 +}
 +
 +if {${port_latest}} {
-+    # Natron: openvdb is only pulled in by the openvdb variant (+natron conflicts with it)
++    # Natron: openvdb (and onetbb with it) is only pulled in by the openvdb variant
++    # (+natron conflicts with it)
      depends_lib-append  port:imath \
                          port:libxml2 \
                          port:openexr \
 -                        port:openvdb \
-                         port:onetbb \
+-                        port:onetbb \
                          port:OpenJPH \
                          port:tcp_wrappers \
+                         path:lib/libssl.dylib:openssl
 @@ -125,15 +159,54 @@
                          port:libpng \
                          port:tiff
@@ -123,7 +124,7 @@
  }
  
  if {[string match *gcc* ${configure.compiler}] \
-@@ -142,7 +215,27 @@
+@@ -142,7 +215,31 @@
                          -latomic
  }
  
@@ -132,6 +133,10 @@
 +variant natron conflicts ffmpeg qt5 dicom openvdb ptex dicom requires opencolorio openjpeg freetype jxl description {Natron version} {
 +    if {${configure.cxx_stdlib} eq "libstdc++"} {
 +    }
++    # Natron: fail to configure if one of Natron's optional formats is missing, instead of
++    # silently leaving it out, as in Natron's Linux and Windows SDKs (quoted: the ';' are
++    # CMake list separators, not shell ones)
++    configure.args-append {-DOpenImageIO_REQUIRED_DEPS="JXL;openjph;libuhdr;WebP;GIF"}
 +}
 +
  configure.args-append   -DUSE_PYTHON=OFF
@@ -151,7 +156,7 @@
  
  set pythons_suffixes    {310 311 312 313 314}
  
-@@ -166,6 +259,8 @@
+@@ -166,6 +263,8 @@
          configure.args-append   -DPYTHON_VERSION=${v} \
                                  -DPYTHON_EXECUTABLE=${prefix}/bin/python${v} \
                                  -DPYTHON_SITE_DIR=${frameworks_dir}/Python.framework/Versions/${v}/lib/python${v}
@@ -160,7 +165,7 @@
      "
  }
  
-@@ -181,16 +276,38 @@
+@@ -181,16 +280,38 @@
      default_variants        +python314
  }
  
@@ -199,7 +204,7 @@
  set opencv_ver 4
  if {${os.platform} eq "darwin" && ${os.major} < 11} {
      # opencv4 does not build on 10.6 and earlier.
-@@ -200,9 +317,16 @@
+@@ -200,31 +321,83 @@
      configure.args-append   -DOpenCV_INCLUDE_DIR=${prefix}/include/opencv${opencv_ver} \
                              -DOpenCV_ROOT=${prefix}/lib/opencv${opencv_ver}
  }
@@ -214,9 +219,15 @@
 +    configure.args-append -DUSE_FREETYPE:BOOL=TRUE -DFREETYPE_INCLUDE_DIRS=${prefix}/include/freetype2
 +}
  
- configure.args-append       -DUSE_GIF=OFF
- # depends_lib-append          port:giflib
-@@ -211,16 +335,49 @@
+-configure.args-append       -DUSE_GIF=OFF
+-# depends_lib-append          port:giflib
++#configure.args-append       -DUSE_GIF=OFF
++# Natron: giflib5 (5.2.2, in libexec), which the overlay's webp and libjxl already use (the overlay's
++# giflib, 5.2.1 in ${prefix}/lib, would bundle a second libgif.7.dylib)
++depends_lib-append          port:giflib5
++configure.args-append       -DUSE_GIF:BOOL=TRUE -DGIF_ROOT=${prefix}/libexec/giflib5
+ 
+ #configure.args-append       -DUSE_HEIF=OFF
  depends_lib-append          port:libheif
  
  #configure.args-append       -DUSE_PTEX=OFF
@@ -229,6 +240,10 @@
  #configure.args-append       -DUSE_LIBRAW=OFF
  depends_lib-append          port:libraw
  
++# Natron: no TBB unless the openvdb variant needs it, as in Natron's Linux and Windows SDKs
++# (OIIO only uses it in parallel_for, and not by default: oiio_use_tbb is 0)
++configure.args-append       -DUSE_TBB:BOOL=FALSE
++
 +variant openvdb description {Use OpenVDB.} {
 +    if {${port_latest}} {
 +        depends_lib-append          port:openvdb \
@@ -264,5 +279,16 @@
 +    configure.args-append -DUSE_DICOM:BOOL=TRUE
 +}
  
- configure.args-append       -DUSE_WEBP=OFF
- # depends_lib-append          port:webp
+-configure.args-append       -DUSE_WEBP=OFF
+-# depends_lib-append          port:webp
++#configure.args-append       -DUSE_WEBP=OFF
++depends_lib-append          port:webp
++configure.args-append       -DUSE_WEBP:BOOL=TRUE
+ 
++# Natron: Ultra HDR JPEG (a JPEG with an HDR gain map), as in Natron's Linux and Windows SDKs
++depends_lib-append          port:libultrahdr
++configure.args-append       -DUSE_LIBUHDR:BOOL=TRUE
++
+ # TODO: Add this functionality to github portgroup
+ livecheck.url               https://api.github.com/repos/${github.author}/${github.project}/tags?per_page=200
+ livecheck.curloptions
