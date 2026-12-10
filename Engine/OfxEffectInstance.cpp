@@ -69,6 +69,7 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/KnobTypes.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/Node.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/NodeMetadata.h"
@@ -2755,6 +2756,29 @@ OfxEffectInstance::render(const RenderActionArgs& args)
             }
         }
 
+        // A render with a buffer API (OpenCL, Metal, CUDA): the session of this action (opened by renderRoI(), see
+        // GPURenderSession) takes the host's output image, gives the plug-in the API's images, and copies the render
+        // window back after the action
+        GPURenderSession* gpuSession = args.useOpenGL ? nullptr : GPURenderSessionThread::find(*_imp->effect);
+        if (gpuSession) {
+            OFX::Host::ImageEffect::Image* cpuOutput = nullptr;
+            {
+                // the host's image, not the session's
+                const GPURenderSessionThread::CPUImages cpuImages(*_imp->effect);
+                cpuOutput = _imp->outputClip->getImage( (OfxTime)args.time, nullptr );
+            }
+            if (!cpuOutput) {
+                return eStatusFailed;
+            }
+            if ( !gpuSession->setOutput(*_imp->outputClip, cpuOutput, ofxRoI) ) {
+                // out of GPU memory, or no API image for the output: render again without the API
+                qDebug() << getScriptName_mt_safe().c_str() << gpuApiName( gpuSession->api() )
+                         << "render: no output image - rendering without it";
+
+                return eStatusOutOfMemory;
+            }
+        }
+
         ///Take the preferences lock so that it cannot be modified throughout the action.
         QReadLocker preferencesLocker(&_imp->preferencesLock);
         stat = _imp->effect->renderAction( (OfxTime)args.time,
@@ -2789,6 +2813,24 @@ OfxEffectInstance::render(const RenderActionArgs& args)
                     stat = kOfxStatErrMemory;
                 }
             }
+        }
+        if (gpuSession) {
+            if ( gpuSession->failed() ) {
+                // an image couldn't be copied to or from the API: render again without it, whatever the action
+                // returned
+                setThreadLocalOpenGLInputTextureFailed();
+            } else if (stat == kOfxStatOK) {
+                if ( gpuSession->readOutput() ) {
+                    logGPURender( gpuSession->api(), getScriptName_mt_safe(), args.time, gpuSession->deviceName() );
+                } else {
+                    stat = kOfxStatErrMemory;
+                }
+            }
+        }
+        if ( gpuSession && ( (stat == kOfxStatGPURenderFailed) || (stat == kOfxStatGPUOutOfMemory) || (stat == kOfxStatErrMemory) ) ) {
+            // the buffer APIs' failures, as OpenGL's below (HostSupport's <API>::gpuFailed()): render again without the
+            // API (the next one, or the CPU)
+            return eStatusOutOfMemory;
         }
     }
 
@@ -3513,6 +3555,36 @@ OfxEffectInstance::supportsOpenGLRender() const
 
         return ePluginOpenGLRenderSupportNeeded;
     }
+}
+
+GPUSupport
+OfxEffectInstance::supportsGPURender(GPUApi api) const
+{
+    if ( (api == GPUApi::OpenGL) || !effectInstance() ) {
+        return GPUSupport::None;
+    }
+    const GPUApiBackend* backend = appPTR->getGPUBackend(api);
+
+    return backend ? backend->pluginSupport( *effectInstance() ) : GPUSupport::None;
+}
+
+bool
+OfxEffectInstance::canRenderOnCPU() const
+{
+    if ( !effectInstance() ) {
+        return true;
+    }
+    // Natron's rule (EffectInstanceRenderRoI.cpp): the CPU unless kOfxImageEffectPropCPURenderSupported is "false" or
+    // OpenGL is "needed". A "needed" OpenCL, Metal or CUDA still allows the CPU (it is GPUSupport::Needed, so that
+    // the message of a failed render names it). The header says "a plug-in has to have [that] render support, without
+    // which it cannot work" (ofxGPURender.h), and openfx HostSupport's canRenderOnCPU() refuses the CPU then, unless
+    // the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (NatronGitHub/openfx#418): whether
+    // Natron follows it is decision #2204.
+    if (effectInstance()->getProps().getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") {
+        return false;
+    }
+
+    return supportsOpenGLRender() != ePluginOpenGLRenderSupportNeeded;
 }
 
 bool

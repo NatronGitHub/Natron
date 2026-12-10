@@ -459,13 +459,67 @@ functions, so glad's and HostSupport's loaders are never mixed. The viewer
 widgets themselves are ``QOpenGLWidget`` subclasses (see :ref:`maint-gui`), and
 share no OpenGL objects with the render contexts.
 
-The preferences extend to the other GPU APIs (OpenCL, Metal, CUDA) the same way:
-per API, an ``enable<API>Rendering`` choice (Enabled / Disabled / Disabled if
-background), a device list stored by stable identity, and on each node, under
-``enableGPURendering``, one checkbox per API the plug-in supports. An API is
-used only if all levels allow it, in the order CUDA, Metal, OpenCL, OpenGL;
-otherwise the next one, or the CPU. Knobs are saved by name, so old projects get
-the defaults, and older versions ignore the new knobs.
+**The GPU APIs.** OpenGL is one of four GPU APIs (``Engine/GPURender.h``),
+with one mechanism for all of them:
+
+- **The order.** A node renders with the first API, in the order Metal, CUDA,
+  OpenCL, OpenGL, that its plug-in supports and that every level allows:
+  the Preferences (``enable<API>Rendering``: Enabled / Disabled / Disabled If
+  Background), the plug-in's switch in Preferences > Plug-ins (one column per
+  API that this build has on this OS), the project's ``gpuRendering``, the
+  node's ``enableGPURendering`` (unchanged: Enabled / Disabled / Disabled If
+  Background) and, below it, the node's checkbox of the API
+  (``enable<API>Rendering``, on by default, created for each API that the
+  plug-in declares; when the node has any GPU API, the checkbox of each API
+  that this build doesn't have, CUDA on macOS or Metal elsewhere, is also
+  created, hidden, whether the plug-in declares it on this OS or not, so that
+  a project made on another OS keeps it), and a device for the frame. Otherwise the next API, or
+  the CPU (``chooseGPUApi()``). The CPU is refused only when
+  ``kOfxImageEffectPropCPURenderSupported`` is "false" or the plug-in needs
+  OpenGL. A plug-in that sets OpenCL, Metal or CUDA to "needed" still renders
+  on the CPU when none of them can, unlike openfx HostSupport's
+  ``canRenderOnCPU()``, which refuses it unless the plug-in set
+  ``kOfxImageEffectPropCPURenderSupported`` to "true" itself; when a plug-in
+  that can't render on the CPU gets no API, the message names the one it
+  needs, else the first one it supports. A render that fails with
+  an API (``kOfxStatGPURenderFailed``, ``kOfxStatGPUOutOfMemory``,
+  ``kOfxStatErrMemory``, or an image that couldn't be copied to or from it)
+  renders again with that API excluded (``RenderRoIArgs::excludedGPUApis``):
+  the next API, or the CPU, or the render fails if the plug-in can't render on
+  the CPU. Knobs are saved by name: old projects keep their
+  ``enableGPURendering`` and get the new checkboxes at their defaults.
+- **The devices.** Each API has a backend (``GPUApiBackend``), probed once at
+  startup, before the OFX plug-in scan: its devices, each with a stable key
+  stored in the Preferences (``<api>Devices``, one checkbox per device, the
+  software ones greyed unless the API's variable allows them), and its host
+  properties ("true" when a device can render, whatever the Preferences). A
+  stored device that is gone is reported in the error log, and the first
+  usable device renders instead. The API's Preferences are hidden when no
+  device can render.
+- **The buffer APIs** (OpenCL, Metal, CUDA: ``GPUBufferBackend``). A frame tree
+  uses one device per API, chosen round-robin among the enabled devices, and
+  takes a queue (or stream) from that device's unbounded pool only for its GPU
+  render actions (``GPUFrameResources``). An action nested in another open
+  action of the same API (a node upstream, rendered during a fetch) gets
+  another queue of the same device, as HostSupport's queues serve one render
+  at a time. The queues go back when the outermost action of the API ends.
+  Taking one never waits. A queue that can't be created (for lack of memory,
+  for example) fails only that render, which renders without the API, and
+  the rest of its frame doesn't try the API again; the device is disabled for
+  the session when it is lost, or after three frames in a row failed so. The
+  render of an action is a session
+  (``GPURenderSession``, HostSupport's ``RenderSession`` of the API): it takes
+  the host's output image, gives the plug-in the API's images in
+  ``clipGetImage`` (``OfxClipInstance``, also on the threads of the
+  multi-thread suite, where ``SpawnedThreadEffect_RAII`` opens the session's
+  scope), and copies the render window back after the action. Images between
+  nodes, and between APIs, are in RAM, and a GPU render isn't cached.
+- **Only the frame's thread renders on a GPU**, with the whole render window
+  in one action, as for OpenGL above.
+- **Logging.** HostSupport's messages: errors and warnings in the error log,
+  information on the terminal at startup only, debug messages to ``qDebug``.
+  ``NATRON_GPU_RENDER_LOG=1`` prints a line per GPU render action
+  ("<API> render: <node> frame <t> (<device>)").
 
 .. _maint-renderroi-example:
 

@@ -65,6 +65,7 @@
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/GraphDepthGuard.h"
 #include "Engine/OutputSchedulerThread.h"
 #include "Engine/PluginMemory.h"
@@ -129,6 +130,12 @@ EffectInstance::lock(const ImagePtr & entry)
     NodePtr n = _node.lock();
 
     n->lock(entry);
+}
+
+GPUSupport
+EffectInstance::supportsGPURender(GPUApi /*api*/) const
+{
+    return GPUSupport::None;
 }
 
 bool
@@ -2725,8 +2732,8 @@ EffectInstance::Implementation::renderHandler(const EffectTLSDataPtr& tls,
                     // An image the plug-in fetched could not be rendered because the graph is too
                     // deep: the result is wrong, don't mark it as rendered in the cache.
                     st = eStatusFailed;
-                } else if ( planes.useOpenGL && tls->currentRenderArgs.openGLInputTextureFailed ) {
-                    // An input could not be loaded into a texture (#1945). The plug-in should have returned
+                } else if ( planes.useGPU && tls->currentRenderArgs.openGLInputTextureFailed ) {
+                    // An input could not be given to the GPU API (OpenGL: a texture, #1945; the buffer APIs: GPURenderSession::failed()). The plug-in should have returned
                     // kOfxStatErrMemory ("The plug-in should abort the GL render and return kOfxStatErrMemory,
                     // after which the host can decide to retry the operation with CPU based processing",
                     // ofxGPURender.h, clipLoadTexture), but it may have rendered without that input (e.g. a

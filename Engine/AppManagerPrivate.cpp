@@ -1053,7 +1053,9 @@ AppManagerPrivate::probeOpenGLRendering()
     OpenGLRequirementsData& renderingReq = glRequirements[eOpenGLRequirementsTypeRendering];
     std::string error;
     // the renderers without OpenGL 2.0, framebuffer objects or float textures are not listed
-    const bool ok = renderingContextPool->probe(&error);
+    // (OpenGL's backend of the GPU APIs, GPURender.h, on the pool)
+    gpuBackends[static_cast<int>(GPUApi::OpenGL)].reset( new OpenGLBackend( renderingContextPool.get() ) );
+    const bool ok = gpuBackends[static_cast<int>(GPUApi::OpenGL)]->probe(&error);
     renderingReq.hasRequirements = ok;
     if (!ok) {
         // OpenGL may load (the viewer may run, e.g. on a software renderer), but plug-ins can't render with it: say
@@ -1066,8 +1068,31 @@ AppManagerPrivate::probeOpenGLRendering()
 }
 
 void
+AppManagerPrivate::probeGPUApis()
+{
+    for (GPUApi api : gpuApis()) {
+        if (api == GPUApi::OpenGL) {
+            continue; // probeOpenGLRendering()
+        }
+        std::unique_ptr<GPUBufferBackend> backend = createGPUBufferBackend(api);
+        if (!backend) {
+            continue; // not in this build, or not on this OS
+        }
+        std::string why;
+        if ( !backend->probe(&why) ) {
+            qDebug() << gpuApiName(api) << "rendering is disabled:" << why.c_str();
+        }
+        gpuBackends[static_cast<int>(api)] = std::move(backend);
+    }
+}
+
+void
 AppManagerPrivate::tearDownGL()
 {
+    // the GPU devices, before the OpenGL contexts
+    for (std::unique_ptr<GPUApiBackend>& b : gpuBackends) {
+        b.reset();
+    }
     // the contexts of the renders (no instance is attached to them any more); the pool masks the floating-point
     // exceptions of the drivers
     renderingContextPool.reset();

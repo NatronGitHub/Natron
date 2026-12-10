@@ -176,6 +176,9 @@ public:
         // Set to false if you don't want the node to render using the GPU at all
         bool allowGPURendering;
 
+        // the GPU APIs whose render of this node failed (GPURender.h): the next one, or the CPU (the CPU retry)
+        unsigned int excludedGPUApis;
+
         // the time that was passed to the original renderRoI call of the caller node
         double callerRenderTime;
 
@@ -198,6 +201,7 @@ public:
             , calledFromGetImage(false)
             , returnStorage(eStorageModeRAM)
             , allowGPURendering(true)
+            , excludedGPUApis(0)
             , callerRenderTime(0.)
             , renderAgainCount(0)
         {
@@ -231,6 +235,7 @@ public:
             , calledFromGetImage(calledFromGetImage)
             , returnStorage(returnStorage)
             , allowGPURendering(true)
+            , excludedGPUApis(0)
             , callerRenderTime(callerRenderTime)
             , renderAgainCount(0)
         {
@@ -1395,6 +1400,15 @@ public:
         return ePluginOpenGLRenderSupportNone;
     }
 
+    /// The instance's support of a buffer GPU API (OpenCL, Metal, CUDA: GPURender.h); OpenGL's is supportsOpenGLRender()
+    virtual GPUSupport supportsGPURender(GPUApi api) const;
+
+    /// The instance can render on the CPU: kOfxImageEffectPropCPURenderSupported isn't "false", and it needs no OpenGL
+    virtual bool canRenderOnCPU() const
+    {
+        return true;
+    }
+
     /**
      * @brief If this effect is a writer then the file path corresponding to the output images path will be fed
      * with the content of pattern.
@@ -1527,6 +1541,9 @@ public:
         std::map<int, ImagePremultiplicationEnum> inputPremult;
         ImagePremultiplicationEnum outputPremult;
         bool useOpenGL;
+        /// rendered with a GPU API, OpenGL or another one (GPURender.h): the render window in one action, on the frame's
+        /// thread, not cached
+        bool useGPU;
         void* glContextData; ///< see RenderActionArgs::glContextData
 
         ImagePlanesToRender()
@@ -1535,6 +1552,7 @@ public:
             , inputPremult()
             , outputPremult(eImagePremultiplicationPremultiplied)
             , useOpenGL(false)
+            , useGPU(false)
             , glContextData(nullptr)
         {
         }

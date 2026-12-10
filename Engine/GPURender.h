@@ -1,0 +1,473 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+#ifndef NATRON_ENGINE_GPURENDER_H
+#define NATRON_ENGINE_GPURENDER_H
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <ofxCore.h>
+#include <ofxhImageEffect.h>
+#include <ofxhUtilities.h>
+
+#include "Engine/EngineFwd.h"
+
+NATRON_NAMESPACE_ENTER
+
+/*
+ * The GPU APIs that Natron renders OFX plug-ins with (OpenGL, OpenCL, Metal, CUDA), on openfx HostSupport's
+ * components, with one mechanism for all of them:
+ * - the order in which a node tries them (GPUApi, chooseGPUApi()), and the levels that allow each one: Preferences,
+ *   the plug-in's setting, the project and the node;
+ * - one backend per API (GPUApiBackend): its devices, listed once at startup, before the OFX plug-in scan, with a
+ *   stable identity stored in the Preferences (GPUDevices::enabled());
+ * - for the APIs whose images are buffers (OpenCL, Metal, CUDA: GPUBufferBackend), one device per frame tree, a
+ *   queue (or stream) leased only while a GPU render action of the frame runs (GPUFrameResources), and the render
+ *   session of an action (GPURenderSession), which the plug-in's threads of the multi-thread suite reach through the
+ *   render args of the frame (ParallelRenderArgs::gpuSession).
+ * OpenGL keeps its frame lease (OpenGLFrameLease, GPUContextPool.h): its contexts are the only GPU resource a render
+ * can wait for.
+ * See Documentation/source/maintainers/rendering.rst, "GPU renders".
+ */
+
+/// The GPU APIs, in the order a node tries them when its plug-in supports several (decided 2026-12-10)
+enum class GPUApi
+{
+    Metal = 0,
+    CUDA,
+    OpenCL,
+    OpenGL
+};
+
+constexpr int kGPUApiCount = 4;
+
+/// a set of GPUApi, bit (1 << api)
+typedef unsigned int GPUApiSet;
+
+inline GPUApiSet
+gpuApiBit(GPUApi api)
+{
+    return 1u << static_cast<unsigned int>(api);
+}
+
+/// "Metal", "CUDA", "OpenCL", "OpenGL"
+const char* gpuApiName(GPUApi api);
+
+/// all the APIs, in their order
+const std::array<GPUApi, kGPUApiCount>& gpuApis();
+
+/// How a plug-in instance supports an API (from its properties)
+enum class GPUSupport
+{
+    None,  ///< not supported
+    Yes,   ///< supported
+    Needed ///< "needed": "a plug-in has to have [that API's] render support, without which it cannot work"
+    ///< (ofxGPURender.h). Natron still renders a plug-in that needs OpenCL, Metal or CUDA on the CPU unless it
+    ///< sets kOfxImageEffectPropCPURenderSupported to "false" (EffectInstance::canRenderOnCPU())
+};
+
+/**
+ * @brief The support of an API whose images are buffers (OpenCL, Metal, CUDA) in the properties of a plug-in
+ * descriptor or instance, whether this build has the API or not: Needed if its buffer property
+ * (kOfxImageEffectPropOpenCLRenderSupported, kOfxImageEffectPropMetalRenderSupported,
+ * kOfxImageEffectPropCudaRenderSupported) is "needed", Yes if it is "true" or if its other mode
+ * (kOfxImageEffectPropOpenCLSupported, Images; kOfxImageEffectPropMetalTextureSupported, textures) is "true", else
+ * None. None for OpenGL (OfxEffectInstance::supportsOpenGLRender()).
+ **/
+GPUSupport bufferApiSupport(GPUApi api, const OFX::Host::Property::Set& props);
+
+/// What allows an API for the render of a node: all must be true for the API to be used
+struct GPUApiLevels
+{
+    GPUSupport plugin = GPUSupport::None; ///< the instance's support of the API
+    bool preferences = false;   ///< Preferences > GPU Rendering, enable<API>Rendering (Settings::isGPURenderingEnabled())
+    bool pluginSetting = false; ///< Preferences > Plug-ins, the plug-in's switch for the API (Plugin::isGPUApiEnabled())
+    bool project = false;       ///< the project's gpuRendering
+    bool node = false;          ///< the node's enableGPURendering and its enable<API>Rendering checkbox
+    bool device = false;        ///< the render has a device (OpenGL: a context) for the API
+};
+
+/// The choice of chooseGPUApi()
+struct GPUApiChoice
+{
+    std::optional<GPUApi> api;  ///< the API to render with; none: the CPU, or fail (cpu false)
+    bool cpu = false;           ///< render on the CPU
+    /// no API and no CPU: the first API the plug-in needs (GPUSupport::Needed, or its only one when it can't render on
+    /// the CPU) that a level refused, for the message
+    std::optional<GPUApi> refused;
+};
+
+/**
+ * @brief The API a node renders with: the first one of gpuApis() that the plug-in supports, that no level refuses,
+ * and that is not in excluded (the APIs whose render failed, the CPU retry); else the CPU if canRenderOnCPU; else
+ * none (the render fails, with refused).
+ * canRenderOnCPU: kOfxImageEffectPropCPURenderSupported isn't "false", and the plug-in doesn't need OpenGL (Natron's
+ * rule, EffectInstance::canRenderOnCPU()). refused names the first API that the plug-in needs, else its first one.
+ **/
+GPUApiChoice chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels, GPUApiSet excluded, bool canRenderOnCPU);
+
+/// A device of an API, as listed in the Preferences
+struct GPUDeviceInfo
+{
+    std::string key;     ///< the stable identity stored in the Preferences
+    std::string label;   ///< the name shown to the user
+    std::string details; ///< the "Active <API> device" text (HTML)
+    bool software = false; ///< not a GPU (a CPU OpenCL device, a software OpenGL renderer)
+    std::int64_t memBytes = 0; ///< its memory, 0 if unknown
+};
+
+/// The choice of devices from the stored keys (for the tests too)
+namespace GPUDevices {
+/// matches(device, key): the backend's fallback, when no key matches exactly (e.g. the same name)
+typedef std::function<bool (const GPUDeviceInfo& device, const std::string& key)> FallbackMatch;
+
+/**
+ * @brief The indices in devices of the enabled devices, from the stored keys: a key matches its device, else the first
+ * device that fallback matches and that no other key took. The keys that match nothing go to *missing. With no key,
+ * or no key that matches, the default device: the first one that usable accepts (all of them if it is empty). Empty if
+ * none is usable.
+ **/
+std::vector<int> enabled(const std::vector<GPUDeviceInfo>& devices,
+                         const std::vector<std::string>& stored,
+                         const FallbackMatch& fallback,
+                         std::vector<std::string>* missing,
+                         const std::function<bool (const GPUDeviceInfo&)>& usable = {});
+
+/// Gives the devices that have the same key as an earlier one the keys key#2, key#3, ...
+void makeKeysUnique(std::vector<GPUDeviceInfo>* devices);
+} // namespace GPUDevices
+
+/**
+ * @brief A GPU API's devices and its part of the host descriptor. One per API that this build has (AppManager), created
+ * and probed on the main thread at startup, before the OFX plug-in scan.
+ **/
+class GPUApiBackend
+{
+public:
+    explicit GPUApiBackend(GPUApi api);
+    virtual ~GPUApiBackend();
+    GPUApiBackend(const GPUApiBackend&) = delete;
+    GPUApiBackend& operator=(const GPUApiBackend&) = delete;
+
+    GPUApi api() const { return _api; }
+
+    /**
+     * @brief Lists the devices (main thread, while no render runs: at startup, or again in the tests). False, with the
+     * reason in *why, if none can render: then the API's Preferences are hidden and the host descriptor doesn't
+     * declare it.
+     **/
+    virtual bool probe(std::string* why) = 0;
+
+    /// the devices listed by probe(), in the order of the Preferences (the software ones too)
+    std::vector<GPUDeviceInfo> devices() const;
+    /// a device can render: a GPU, or a software device that softwareAllowed() accepts
+    bool usable(int device) const;
+    bool hasUsableDevice() const;
+
+    /// the fallback match of a stored key that matches no device exactly (default: none)
+    virtual bool matchesByFallback(const GPUDeviceInfo& device, const std::string& key) const;
+    /// whether the software devices may render (an environment variable of the API)
+    virtual bool softwareAllowed() const { return false; }
+    /// the name of that variable, for the messages ("" if none)
+    virtual const char* softwareAllowedVariable() const { return ""; }
+
+    /// The devices that render (indices in devices()), chosen in the Preferences
+    virtual void setEnabledDevices(const std::vector<int>& enabled);
+    std::vector<int> enabledDevices() const;
+    /// The device of a new frame tree: the next enabled device that is not disabled, round-robin; -1 if none
+    int nextFrameDevice();
+    /// A device failed (lost, a sticky error): it renders no more frames in this session (a warning)
+    void disableDevice(int device, const std::string& why);
+    bool isDisabled(int device) const;
+    /// The number of queues in a row that device couldn't create before it is disabled (queueFailed()); at most one
+    /// per frame, as a frame doesn't try the API again (GPUFrameResources::acquire())
+    static constexpr int kMaxQueueFailures = 3;
+    /**
+     * @brief A queue of device couldn't be created (why): only the frame that wanted it renders without the API, as
+     * the failure may be transient (memory taken by other frames or applications). The device is disabled when
+     * deviceLost, or after kMaxQueueFailures failures in a row (a warning for the others). queueCreated() resets the
+     * count.
+     **/
+    void queueFailed(int device, const std::string& why, bool deviceLost);
+    void queueCreated(int device);
+
+    /// the host descriptor properties of the API (OfxHost::setProperties(), before the plug-ins are described):
+    /// "true" when a device can render, independently of the Preferences
+    virtual void setHostProperties(OFX::Host::Property::Set& host) const = 0;
+    /// the instance's support of the API (its properties, which kOfxActionInstanceChanged may change)
+    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const = 0;
+    /// the plug-in descriptor's support (before an instance exists, e.g. to create the node's knobs)
+    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const = 0;
+
+    /// Clear all caches: the API's caches (e.g. OpenCL's program cache), when no render runs
+    virtual void clearCaches() {}
+
+protected:
+    void setDevices(std::vector<GPUDeviceInfo> devices);
+    void log(OFX::Host::LogLevel level, const std::string& message) const;
+
+private:
+    const GPUApi _api;
+    mutable std::mutex _mutex;
+    std::vector<GPUDeviceInfo> _devices;
+    std::vector<int> _enabled;
+    std::vector<bool> _disabled;
+    std::vector<int> _queueFailures; ///< queueFailed() in a row, per device
+    unsigned int _next = 0;
+};
+
+class GPURenderSession;
+
+/// The queue (or stream) of an API on a device, leased from the device's pool (unbounded: taking one never waits)
+class GPUQueueLease
+{
+public:
+    virtual ~GPUQueueLease();
+    /// the device, an index in GPUApiBackend::devices()
+    virtual int device() const = 0;
+    /// false if the queue couldn't be created (then error() says why)
+    virtual bool ok() const = 0;
+    virtual std::string error() const = 0;
+    /// the queue couldn't be created because the device is gone or unusable (not a transient failure)
+    virtual bool deviceLost() const { return false; }
+};
+
+/// What a render scope opens on a thread for an API (Metal: an autorelease pool; CUDA: the device's context)
+class GPUThreadScope
+{
+public:
+    virtual ~GPUThreadScope();
+};
+
+/// The geometry of a render, known when its session is opened
+struct GPURenderGeometry
+{
+    OfxRectI renderWindow = {0, 0, 0, 0};
+    OfxRectI outputBounds = {0, 0, 0, 0};
+    /// the largest width or height of the input images rendered before the action, which the session copies to the
+    /// GPU (0 if none; an image fetched later, in the action, isn't known)
+    int maxInputSize = 0;
+};
+
+/**
+ * @brief One GPU render of an instance with a buffer API (its Begin/Render/EndSequenceRender actions): HostSupport's
+ * RenderSession of the API, which is an ImageEffect::GPURenderScope, on the calling thread. An automatic object
+ * (held by a GPURenderSessionScope): destroyed on its thread, innermost first.
+ **/
+class GPURenderSession
+{
+public:
+    explicit GPURenderSession(GPUApi api);
+    virtual ~GPURenderSession();
+    GPURenderSession(const GPURenderSession&) = delete;
+    GPURenderSession& operator=(const GPURenderSession&) = delete;
+
+    GPUApi api() const { return _api; }
+    /// the actions are sent with the API (the instance and the host both support it)
+    virtual bool ok() const = 0;
+    /// The output of the next render action: the host's output image, a reference that the session takes (released
+    /// when the session ends or at the next setOutput(): HostSupport's session needs it until then). The API's image,
+    /// nullptr if that failed.
+    virtual OFX::Host::ImageEffect::Image* setOutput(OFX::Host::ImageEffect::ClipInstance& clip,
+                                                     OFX::Host::ImageEffect::Image* image,
+                                                     const OfxRectI& renderWindow) = 0;
+    bool hasOutput() const { return _hasOutput; }
+    /// clipGetImage during the session (thread-safe): for an input, cpuImage (not consumed) copied to the API; for
+    /// the output, the output of setOutput(). A new reference, nullptr if it failed (then failed())
+    virtual OFX::Host::ImageEffect::Image* getImage(OFX::Host::ImageEffect::ClipInstance& clip,
+                                                    OFX::Host::ImageEffect::Image* cpuImage) = 0;
+    /// waits for the queue and copies the output back to the host's image; false if that fails
+    virtual bool readOutput() = 0;
+    /// an image couldn't be copied to or from the API
+    virtual bool failed() const = 0;
+    /// the HostSupport scope API and native queue, for the threads of the multi-thread suite (GPURenderScope)
+    virtual OFX::Host::ImageEffect::GPURenderScope::API scopeApi() const = 0;
+    virtual void* nativeQueue() const = 0;
+    /// the device (an index in GPUApiBackend::devices()) and its name, for the logs
+    virtual int device() const = 0;
+    virtual std::string deviceName() const = 0;
+    /// the instance the session renders
+    virtual const OFX::Host::ImageEffect::Instance& effect() const = 0;
+
+protected:
+    /// the derived class's setOutput(): keeps image (after HostSupport's session took it), releases the previous one
+    void keepOutput(OFX::Host::ImageEffect::Image* image, bool ok);
+    /// the derived class's destructor: releases the output, after HostSupport's session is destroyed
+    void releaseOutput();
+
+private:
+    const GPUApi _api;
+    bool _hasOutput = false;
+    OFX::Host::ImageEffect::Image* _output = nullptr; ///< the host's output image
+};
+
+/// A backend whose images are buffers: OpenCL, Metal, CUDA
+class GPUBufferBackend
+    : public GPUApiBackend
+{
+public:
+    using GPUApiBackend::GPUApiBackend;
+
+    /// a queue of device, from its pool (never waits); its ok() is false if it couldn't be created
+    virtual std::unique_ptr<GPUQueueLease> takeQueue(int device) = 0;
+    /// the session of a render of effect on queue (a scope on this thread), in the API's mode for it
+    virtual std::unique_ptr<GPURenderSession> openSession(OFX::Host::ImageEffect::Instance& effect,
+                                                          GPUQueueLease& queue,
+                                                          const GPURenderGeometry& geometry) = 0;
+    /// what the API opens on a thread that renders with device: around the session on the render thread (opened
+    /// before it, destroyed after it), and on each thread of its multi-thread suite (Metal: an autorelease pool; CUDA:
+    /// the device's context). Default: nothing.
+    virtual std::unique_ptr<GPUThreadScope> threadScope(int /*device*/) const { return nullptr; }
+    /// after a session: whether its device must be disabled (e.g. a sticky CUDA error), with why
+    virtual bool deviceFailed(const GPUQueueLease& /*queue*/, std::string* /*why*/) const { return false; }
+};
+
+/**
+ * @brief The buffer-API resources of a frame render (owned by its ParallelRenderArgsSetter): per API, the device of the
+ * frame tree (one for the whole tree) and its queues, leased by the GPU render actions of the frame that need them and
+ * given back when the outermost one ends, so that a queue is only held where the renders upstream never wait
+ * (GPURenderAction, EffectInstanceRenderRoI.cpp). An action gets a queue that no open action of the frame uses: the
+ * frame's queue, or, for an action nested in another open action of the same API (a node upstream, rendered during a
+ * fetch), another queue of the same device. HostSupport's queues and streams serve one render at a time (a Metal
+ * plug-in may enqueue a command buffer before a fetch and commit it after: a nested render on its queue would wait
+ * behind it forever). The pools are unbounded: taking a queue never waits.
+ **/
+class GPUFrameResources
+{
+public:
+    GPUFrameResources() = default;
+    ~GPUFrameResources();
+    GPUFrameResources(const GPUFrameResources&) = delete;
+    GPUFrameResources& operator=(const GPUFrameResources&) = delete;
+
+    /// the device of the frame for api (chosen on first use, round-robin among the enabled devices), -1 if none
+    int device(GPUApi api);
+
+    /**
+     * @brief A queue of api for a GPU render action of the frame (frame's thread), on the frame's device: an idle
+     * queue of the frame, else a new lease. nullptr if none (then the device is disabled). Each non-null result needs
+     * a release(api, queue) when the action ends.
+     **/
+    GPUQueueLease* acquire(GPUApi api);
+    /// the action that acquired queue ended; when no action of the frame uses a queue of api, they are given back
+    void release(GPUApi api, GPUQueueLease* queue);
+    /// the queues of api the frame holds (for the tests)
+    int queueCount(GPUApi api);
+
+private:
+    struct Lease
+    {
+        std::unique_ptr<GPUQueueLease> queue;
+        bool busy = false; ///< an open action uses it
+    };
+    struct Slot
+    {
+        int device = -2; ///< -2: not chosen yet
+        std::vector<Lease> leases;
+        int busy = 0;
+    };
+
+    std::mutex _mutex;
+    std::array<Slot, kGPUApiCount> _slots;
+};
+
+/**
+ * @brief The session that OfxClipInstance::getImage() uses on this thread (find()): on the thread of a GPU render
+ * action (the session is the HostSupport scope there), or on a thread of its multi-thread suite (spawned: then this
+ * also opens HostSupport's GPURenderScope of the session, and the API's thread scope). Innermost first.
+ **/
+class GPURenderSessionThread
+{
+public:
+    /// session may be null (nothing)
+    GPURenderSessionThread(GPURenderSession* session, bool spawned);
+    ~GPURenderSessionThread();
+    GPURenderSessionThread(const GPURenderSessionThread&) = delete;
+    GPURenderSessionThread& operator=(const GPURenderSessionThread&) = delete;
+
+    /// the session of the innermost scope of this thread for effect, nullptr if none
+    static GPURenderSession* find(const OFX::Host::ImageEffect::Instance& effect);
+    /// the session of the innermost scope of this thread, nullptr if none
+    static GPURenderSession* current();
+
+    /// While it exists, find(effect) gives no session on this thread: the host's CPU images of effect (the output of
+    /// a render action, before it is given to the session; an input, before the session copies it). The renders that
+    /// the fetch starts upstream still find their own sessions.
+    class CPUImages
+    {
+    public:
+        explicit CPUImages(const OFX::Host::ImageEffect::Instance& effect)
+            : _previous(tBypass)
+            , _effect(&effect)
+        {
+            tBypass = this;
+        }
+
+        ~CPUImages() { tBypass = _previous; }
+
+        CPUImages(const CPUImages&) = delete;
+        CPUImages& operator=(const CPUImages&) = delete;
+
+    private:
+        friend class GPURenderSessionThread;
+        CPUImages* const _previous;
+        const OFX::Host::ImageEffect::Instance* const _effect;
+    };
+
+private:
+    std::unique_ptr<GPUThreadScope> _threadScope; // (first: destroyed last)
+    std::optional<OFX::Host::ImageEffect::GPURenderScope> _scope;
+    GPURenderSession* const _session;
+    GPURenderSessionThread* const _previous;
+    static thread_local GPURenderSessionThread* tCurrent;
+    static thread_local CPUImages* tBypass;
+};
+
+/// The backend of a buffer API that this build has on this OS, nullptr otherwise (OpenGL's is OpenGLBackend,
+/// GPUContextPool.h). Each API adds its own (Engine/GPURender<API>.cpp).
+std::unique_ptr<GPUBufferBackend> createGPUBufferBackend(GPUApi api);
+
+/// The messages of HostSupport's GPU components: Error and Warning to the error log (and stderr), Info to stderr during
+/// the probe at startup only (else qDebug), Debug to qDebug. The API's prefix ("OpenCL: ") is added once.
+void logGPUMessage(GPUApi api, OFX::Host::LogLevel level, const std::string& message);
+/// while true (the probe at startup), Info messages go to stderr
+void setGPUStartupLogging(bool startup);
+
+/// NATRON_GPU_RENDER_LOG=1 (or NATRON_OPENGL_RENDER_LOG=1 for OpenGL): a line per GPU render action
+bool gpuRenderLogEnabled(GPUApi api);
+void logGPURender(GPUApi api, const std::string& node, double time, const std::string& device);
+
+NATRON_NAMESPACE_EXIT
+
+#endif // NATRON_ENGINE_GPURENDER_H

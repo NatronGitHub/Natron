@@ -196,8 +196,8 @@ details.
        the Writer of a render on disk still renders its frames in parallel
        (PARTIAL).
    * - Image effects 6.1
-     - The plug-in lock of an Unsafe plug-in is released while a render waits
-       in clipGetImage (PARTIAL, deliberate).
+     - The plug-in lock of an Unsafe plug-in is released while a CPU, OpenCL,
+       Metal or CUDA render waits in clipGetImage (PARTIAL, deliberate).
    * - Interacts I16
      - An interact whose Draw fails is not ignored afterwards (MISSING).
    * - Interacts I29
@@ -253,8 +253,8 @@ plug-ins or projects.
   loads them all, with a warning, and moving nodes into or out of a group
   creates the copy before it deletes the original. Image effects 2.1.
 - The plug-in lock of an Unsafe plug-in is released while one of its renders
-  waits for an upstream image in clipGetImage, so that two renders can't
-  deadlock; its code still never runs on two threads at once. Image effects
-  6.1.
+  (CPU, OpenCL, Metal or CUDA; not OpenGL) waits for an upstream image in
+  clipGetImage, so that two renders can't deadlock; its code still never runs
+  on two threads at once. Image effects 6.1.
 - PenUp and KeyUp are sent to every overlay even after one of them trapped
   the event, so that every overlay sees the release. Interacts I20.

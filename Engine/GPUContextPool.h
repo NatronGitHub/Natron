@@ -41,6 +41,7 @@
 #include <ofxhOpenGLRender.h>
 
 #include "Engine/EngineFwd.h"
+#include "Engine/GPURender.h"
 
 NATRON_NAMESPACE_ENTER
 
@@ -195,6 +196,34 @@ private:
 };
 
 /**
+ * @brief OpenGL as one of the GPU APIs (GPURender.h): its devices are the renderers of the pool, its stable identity
+ * OpenGLRendererInfo::key(), and the devices that render are the pool's (GPUContextPool::setDevices()). Its renders
+ * use the frame lease (OpenGLFrameLease) and OpenGLRenderScope, not GPUBufferBackend's sessions.
+ **/
+class OpenGLBackend
+    : public GPUApiBackend
+{
+public:
+    explicit OpenGLBackend(GPUContextPool* pool);
+
+    /// GPUContextPool::probe(), and the devices from its renderers
+    virtual bool probe(std::string* why) OVERRIDE;
+    /// the same renderer of the backend with another id ("backend:<id>:name"), or Natron 2.5's choice (the label)
+    virtual bool matchesByFallback(const GPUDeviceInfo& device, const std::string& key) const OVERRIDE;
+    virtual bool softwareAllowed() const OVERRIDE;
+    virtual const char* softwareAllowedVariable() const OVERRIDE { return "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER"; }
+    /// and to the pool, with "No. of OpenGL Contexts" contexts each
+    virtual void setEnabledDevices(const std::vector<int>& enabled) OVERRIDE;
+    /// kOfxImageEffectPropOpenGLRenderSupported is set by OfxHost::setProperties() (it has a cache file per value)
+    virtual void setHostProperties(OFX::Host::Property::Set& /*host*/) const OVERRIDE {}
+    virtual GPUSupport pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const OVERRIDE;
+    virtual GPUSupport descriptorSupport(const OFX::Host::Property::Set& descriptor) const OVERRIDE;
+
+private:
+    GPUContextPool* const _pool;
+};
+
+/**
  * @brief The OpenGL context of a frame render, held for the whole frame (option A of #1984), from before
  * its first render lock to its end. A frame render nested on the same thread reuses the thread's lease.
  * Never waited for while the thread holds a render lock (asserted in debug builds).
@@ -227,6 +256,10 @@ public:
     /// the context of the frame render of this thread (also during its parallel work), nullptr if none
     static OFX::Host::OpenGL::Context* contextOfThisThread();
 
+    /// The frame's resources of the other GPU APIs (GPURender.h), for a render on the calling thread: on the frame's
+    /// thread outside a parallel work only, as contextForThisThread(); nullptr on another thread (the CPU)
+    GPUFrameResources* gpuResourcesForThisThread() const;
+
 private:
     OFX::Host::OpenGL::Context* _context = nullptr;
     int _device = -1;
@@ -234,6 +267,10 @@ private:
     bool _acquired = false;              ///< the lease is this object's (not an outer one's)
     bool _neededRenderGotNoContext = false;
     OpenGLFrameLease* _previous = nullptr;
+    /// the devices and queues of the buffer APIs of the frame (taking them never waits). This lease is the frame's GPU
+    /// slot for every API: the render args hold it const, and its mutable members are the frame's GPU state (not
+    /// caches), changed only on the frame's thread, or under GPUFrameResources' mutex
+    mutable GPUFrameResources _gpuResources;
     static thread_local OpenGLFrameLease* tCurrent;
 };
 

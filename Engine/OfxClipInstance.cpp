@@ -41,6 +41,7 @@
 #include "Global/MathUtils.h"
 #include "Engine/CacheEntry.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/Settings.h"
@@ -839,6 +840,24 @@ OfxClipInstance::getImagePlaneInternal(OfxTime time,
         return false;
     }
 
+    // During a render with a buffer API (OpenCL, Metal, CUDA) of this clip's instance, on this thread: the plug-in
+    // gets the API's images (GPURenderSession), made from the host's CPU images
+    GPURenderSession* const gpuSession = _effectInstance ? GPURenderSessionThread::find(*_effectInstance) : nullptr;
+    if (gpuSession) {
+        OFX::Host::ImageEffect::Image* cpuImage = nullptr;
+        bool ok = false;
+        {
+            const GPURenderSessionThread::CPUImages cpuImages(*_effectInstance);
+            ok = getImagePlaneInternal(time, view, optionalBounds, ofxPlane, &cpuImage);
+        }
+        if (!ok || !cpuImage) {
+            return false;
+        }
+        *image = gpuSession->getImage(*this, cpuImage);
+        cpuImage->releaseReference();
+
+        return *image != nullptr;
+    }
     if ( isOutput() ) {
         return getOutputImageInternal(ofxPlane, image);
     }

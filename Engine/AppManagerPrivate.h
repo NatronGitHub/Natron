@@ -55,6 +55,7 @@
 #include "Engine/FrameEntry.h"
 #include "Engine/Image.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/TLSHolder.h"
@@ -222,6 +223,8 @@ public:
     AppManager::OpenGLContextSaver openGLContextSaver;
 
     std::unique_ptr<GPUContextPool> renderingContextPool;
+    /// the GPU APIs of this build (GPURender.h), by GPUApi; OpenGL's is renderingContextPool's
+    std::array<std::unique_ptr<GPUApiBackend>, 4> gpuBackends;
     std::unique_ptr<QCoreApplication> _qApp;
 
 public:
@@ -257,6 +260,7 @@ public:
 
     /// lists the OpenGL renderers and checks the rendering requirements (once, at startup, before the plug-in scan)
     void probeOpenGLRendering();
+    void probeGPUApis();
 
     void tearDownGL();
 

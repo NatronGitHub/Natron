@@ -297,7 +297,7 @@ did not ask for in ``getFramesNeeded``, a region larger than its
          input images of this render, and calls renderRoI on the input
          effect with these input images. If the image was rendered before the
          action, or is in the cache, renderRoI returns it. Otherwise renderRoI
-         releases the plug-in lock of the caller, except during a GPU render,
+         releases the plug-in lock of the caller, except during an OpenGL render,
          renders the image upstream, and takes the lock again. getImage converts the image if needed;
          the clip wraps it in an OfxImage, and HostSupport returns its
          property set to the plug-in, which releases it with
@@ -321,7 +321,7 @@ did not ask for in ``getFramesNeeded``, a region larger than its
        alt rendered before the action, or cached
            I-->>E: the image, nothing rendered
        else not rendered yet
-           I->>I: UpstreamRenderLockRelease: the caller's plug-in lock is released (not in a GPU render)
+           I->>I: UpstreamRenderLockRelease: the caller's plug-in lock is released (not in an OpenGL render)
            I->>I: render upstream (renderRoI recursion)
            I-->>E: the image, and the plug-in lock is taken again
        end
@@ -357,11 +357,13 @@ did not ask for in ``getFramesNeeded``, a region larger than its
    action holds its plug-in lock (an Unsafe plug-in), ``renderRoI`` releases it
    first (``UpstreamRenderLockRelease``) and takes it back when it returns, so
    that two renders that wait for each other's nodes can't deadlock (see the
-   :ref:`render locks <maint-render-locks>`). During a GPU render action, the
-   plug-in lock is never released, and an upstream render that would have to
-   wait fails instead: the fetch returns ``kOfxStatErrMemory``, and the frame
-   is rendered again on the CPU, or, for a plug-in that can only render on the
-   GPU, its render fails (``GPURenderAction::refuseWait``).
+   :ref:`render locks <maint-render-locks>`). The render actions of OpenCL,
+   Metal and CUDA follow the same rule. During an OpenGL render action, which
+   holds an OpenGL context, the plug-in lock is never released, and an
+   upstream render that would have to wait fails instead: the fetch returns
+   ``kOfxStatErrMemory``, and the frame is rendered again without the GPU, or,
+   for a plug-in that can only render on the GPU, its render fails
+   (``GPURenderAction::refuseWait``).
 5. ``getImage`` upscales the image if the plug-in doesn't support the
    :term:`render scale`, and converts its planes to the clip preferences if needed. The clip
    wraps it in an ``OfxImage`` (``OfxClipInstance.h``), which holds a read

@@ -1974,11 +1974,11 @@ Project::initializeKnobs()
         _imp->gpuSupport->populateChoices(entries);
     }
     _imp->gpuSupport->setAnimationEnabled(false);
-    _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that if the OpenGL Rendering parameter in the Preferences/GPU Rendering is set to disabled then GPU rendering will not be activated regardless of that value.") );
+    _imp->gpuSupport->setHintToolTip( tr("Select when to activate GPU rendering for plug-ins. Note that a GPU API (Metal, CUDA, OpenCL, OpenGL) whose rendering is disabled in Preferences/GPU Rendering is not used, regardless of that value.") );
     _imp->gpuSupport->setEvaluateOnChange(false);
-    // enabled by the OpenGL Rendering preference, by default: the state isn't project data, which an .ntp would save
+    // enabled by the GPU rendering preferences (any API), by default: the state isn't project data, which an .ntp would save
     // as a change (KnobHelper::hasModificationsForSerialization()) (#2005)
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
     page->addKnob(_imp->gpuSupport);
 
     _imp->natron25AlphaToColor = AppManager::createKnob<KnobBool>( this, tr("Natron 2.5 Alpha to Color") );
@@ -2480,7 +2480,7 @@ Project::getProjectViewsCount() const
 bool
 Project::isGPURenderingEnabledInProject() const
 {
-    if (!appPTR->getCurrentSettings()->isOpenGLRenderingEnabled()) {
+    if (!appPTR->getCurrentSettings()->isAnyGPURenderingEnabled()) {
         return false;
     }
     int index = _imp->gpuSupport->getValue();
@@ -2757,7 +2757,7 @@ Project::load(const ProjectSerialization & obj,
 
     // the state that the file has, which an older Natron saved, came from the preferences of the computer that saved
     // it (#2005)
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
 
     return status;
 }
@@ -2919,7 +2919,7 @@ Project::onKnobValueChanged(KnobI* knob,
 void
 Project::refreshOpenGLRenderingFlagOnNodes()
 {
-    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isOpenGLRenderingEnabled());
+    _imp->gpuSupport->setDefaultEnabled(0, appPTR->getCurrentSettings()->isAnyGPURenderingEnabled());
 
     const bool activated = isGPURenderingEnabledInProject();
     NodesList allNodes;

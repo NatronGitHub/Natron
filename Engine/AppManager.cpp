@@ -455,7 +455,11 @@ AppManager::loadFromArgs(const CLArgs& cl)
     // The OpenGL renderers, once, before the OFX plug-in scan: the plug-ins are described with OpenGL rendering
     // only if a context can be created (kOfxImageEffectPropOpenGLRenderSupported)
     _imp->renderingContextPool.reset( new GPUContextPool() );
+    setGPUStartupLogging(true);
     _imp->probeOpenGLRendering();
+    // The other GPU APIs, likewise: the host descriptor declares an API only if a device can render with it
+    _imp->probeGPUApis();
+    setGPUStartupLogging(false);
 
     //  QCoreApplication will hold a reference to that appManagerArgc integer until it dies.
     //  Thus ensure that the QCoreApplication is destroyed when returning this function.
@@ -958,6 +962,12 @@ AppManager::loadInternal(const CLArgs& cl)
     }
     _imp->_settings->populateOpenGLRenderers( hasOpenGLForRequirements(eOpenGLRequirementsTypeRendering, 0) ?
                                               getOpenGLRenderers() : std::vector<OpenGLRendererInfo>() );
+    // and the devices of the other GPU APIs (their settings stay hidden without a backend or a device)
+    for (GPUApi api : gpuApis()) {
+        if (api != GPUApi::OpenGL) {
+            _imp->_settings->populateGPUDevices(api);
+        }
+    }
 
 
     // Settings: we must load these and set the custom settings (using python) ASAP, before creating the OFX Plugin Cache
@@ -1492,6 +1502,12 @@ AppManager::clearAllCaches()
 
     clearDiskCache();
     clearNodeCache();
+    // the GPU APIs' caches (OpenCL's program binaries)
+    for (GPUApi api : gpuApis()) {
+        if (GPUApiBackend* backend = getGPUBackend(api)) {
+            backend->clearCaches();
+        }
+    }
 
 
     ///for each app instance clear all its nodes cache
@@ -4266,6 +4282,33 @@ GPUContextPool*
 AppManager::getGPUContextPool() const
 {
     return _imp->renderingContextPool.get();
+}
+
+GPUApiBackend*
+AppManager::getGPUBackend(GPUApi api) const
+{
+    return _imp->gpuBackends[static_cast<int>(api)].get();
+}
+
+bool
+AppManager::reprobeGPUApi(GPUApi api,
+                          std::string* why)
+{
+    GPUApiBackend* backend = getGPUBackend(api);
+    if (!backend) {
+        if (why) {
+            *why = std::string(gpuApiName(api)) + " is not built in";
+        }
+
+        return false;
+    }
+    const bool ok = backend->probe(why);
+    if (_imp->_settings) {
+        _imp->_settings->populateGPUDevices(api);
+        _imp->_settings->restoreGPUDevices(api);
+    }
+
+    return ok;
 }
 
 void

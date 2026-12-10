@@ -28,6 +28,7 @@
 
 #include "Global/Macros.h"
 
+#include <array>
 #include <string>
 #include <map>
 #include <set>
@@ -82,6 +83,7 @@ public:
         eKnownHostNameNone,
     };
 
+    /// the values of each GPU API's enable<API>Rendering choice (option ids "enabled", "disabled", "foreground")
     enum EnableOpenGLEnum
     {
         eEnableOpenGLEnabled = 0,
@@ -398,6 +400,21 @@ public:
     /// the Preferences of the OpenGL renderers (GPUContextPool::renderers()), at startup before the settings are restored
     void populateOpenGLRenderers(const std::vector<OpenGLRendererInfo>& renderers);
 
+    /**
+     * @brief The Preferences of the devices of a GPU API (GPUApiBackend::devices()), at startup before the settings are
+     * restored, or again after AppManager::reprobeGPUApi(): one checkbox per device (secret when there is only one, and
+     * not enabled for a software device that the API doesn't accept), and the API's settings hidden if no device can
+     * render.
+     **/
+    void populateGPUDevices(GPUApi api);
+    /// the enabled devices of api from its stored keys (<api>Devices), applied to its backend (called by
+    /// restoreSettings()); warns about the stored devices that are gone
+    void restoreGPUDevices(GPUApi api);
+    /// enable<API>Rendering: Enabled, or Disabled If Background in a GUI session, and the API has a device
+    bool isGPURenderingEnabled(GPUApi api) const;
+    /// isGPURenderingEnabled() for at least one API (the project's GPU Rendering parameter is enabled then)
+    bool isAnyGPURenderingEnabled() const;
+
     /// hides the viewer's texture bit depth setting if the viewer's OpenGL has no float textures
     void refreshTexturesModeVisibility();
 
@@ -480,18 +497,31 @@ private:
 
     // General/GPU rendering
     KnobPagePtr _gpuPage;
-    KnobStringPtr _openglRendererString;
+    // OpenGL's own: Natron 2.5's choice of renderer (read once), and the number of contexts per device
     KnobChoicePtr _availableOpenGLRenderers;
     KnobIntPtr _nOpenGLContexts;
-    KnobChoicePtr _enableOpenGL;
-    // the enabled OpenGL devices: their OpenGLRendererInfo::key(), one per line (empty: the default device)
-    KnobStringPtr _openGLDevices;
-    // one checkbox per renderer (not saved: _openGLDevices is), in the order of AppManager::getOpenGLRenderers()
-    std::vector<KnobBoolPtr> _openGLDeviceKnobs;
-    bool _updatingOpenGLDevices = false;
 
-    /// the enabled devices (indices in AppManager::getOpenGLRenderers()) to the checkboxes and to the GPUContextPool
-    void applyOpenGLDevices(const std::vector<int>& enabled);
+    /// The Preferences of a GPU API (GPURender.h), the same for each one
+    struct GPUApiKnobs
+    {
+        KnobStringPtr active;   ///< "Active <API> device": the enabled devices (a label)
+        KnobChoicePtr enable;   ///< enable<API>Rendering: Enabled / Disabled / Disabled If Background
+        /// the enabled devices: their GPUDeviceInfo::key, one per line (empty: the default device)
+        KnobStringPtr devices;
+        /// one checkbox per device (not saved: devices is), in the order of GPUApiBackend::devices()
+        std::vector<KnobBoolPtr> deviceKnobs;
+        bool updating = false;
+    };
+
+    std::array<GPUApiKnobs, 4> _gpuApiKnobs;
+
+    GPUApiKnobs& gpuKnobs(GPUApi api) { return _gpuApiKnobs[static_cast<int>(api)]; }
+    const GPUApiKnobs& gpuKnobs(GPUApi api) const { return _gpuApiKnobs[static_cast<int>(api)]; }
+    void initializeKnobsGPUApi(GPUApi api);
+    /// the enabled devices (indices in the backend's devices()) to the checkboxes, the backend and the active label
+    void applyGPUDevices(GPUApi api, const std::vector<int>& enabled);
+    /// the API of a device checkbox, if k is one
+    bool isGPUDeviceKnob(const KnobI* k, GPUApi* api) const;
 
 
 

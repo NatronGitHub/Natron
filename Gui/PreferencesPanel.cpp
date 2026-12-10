@@ -23,6 +23,9 @@
 #include <Python.h>
 // ***** END PYTHON BLOCK *****
 
+#include <array>
+#include <vector>
+
 #include "PreferencesPanel.h"
 
 #include <map>
@@ -50,6 +53,7 @@ CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/KnobTypes.h"
 #include "Global/QtCompat.h"
+#include "Engine/GPURender.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
 
@@ -72,7 +76,8 @@ CLANG_DIAG_ON(uninitialized)
 #define COL_ENABLED COL_VERSION + 1
 #define COL_RS_ENABLED COL_ENABLED + 1
 #define COL_MT_ENABLED COL_RS_ENABLED + 1
-#define COL_GL_ENABLED COL_MT_ENABLED + 1
+// then one column per GPU API (gpuColumnApis()): OpenGL, and the others that this build has on this OS
+#define COL_GPU_FIRST COL_MT_ENABLED + 1
 
 NATRON_NAMESPACE_ENTER
 
@@ -160,13 +165,28 @@ struct PreferenceTab
     KnobPageGuiWPtr page;
 };
 
+// The GPU APIs that have a column in the Plug-ins page, in their order (GPURender.h): OpenGL always (its column
+// predates the others), the others if this build has them on this OS
+static std::vector<GPUApi>
+gpuColumnApis()
+{
+    std::vector<GPUApi> ret;
+    for (GPUApi api : gpuApis()) {
+        if ( (api == GPUApi::OpenGL) || appPTR->getGPUBackend(api) ) {
+            ret.push_back(api);
+        }
+    }
+
+    return ret;
+}
+
 // The flags of a plug-in that the Plug-ins page edits
 struct PluginFlags
 {
     bool activated = false;
     bool renderScale = false;
     bool multiThreading = false;
-    bool openGL = false;
+    std::array<bool, kGPUApiCount> gpu = { { false, false, false, false } };
 
     static PluginFlags read(const Plugin& plugin)
     {
@@ -175,7 +195,9 @@ struct PluginFlags
         flags.activated = plugin.isActivated();
         flags.renderScale = plugin.isRenderScaleEnabled();
         flags.multiThreading = plugin.isMultiThreadingEnabled();
-        flags.openGL = plugin.isOpenGLEnabled();
+        for (GPUApi api : gpuApis()) {
+            flags.gpu[static_cast<int>(api)] = plugin.isGPUApiEnabled(api);
+        }
 
         return flags;
     }
@@ -185,7 +207,9 @@ struct PluginFlags
         plugin->setActivated(activated);
         plugin->setRenderScaleEnabled(renderScale);
         plugin->setMultiThreadingEnabled(multiThreading);
-        plugin->setOpenGLEnabled(openGL);
+        for (GPUApi api : gpuApis()) {
+            plugin->setGPUApiEnabled(api, gpu[static_cast<int>(api)]);
+        }
     }
 };
 
@@ -197,7 +221,7 @@ struct PluginTreeNode
         , enabledCheckbox(NULL)
         , rsCheckbox(NULL)
         , mtCheckbox(NULL)
-        , glCheckbox(NULL)
+        , gpuCheckboxes()
         , plugin(NULL)
         , shownFlags()
     {
@@ -209,16 +233,19 @@ struct PluginTreeNode
         enabledCheckbox->setChecked( plugin->isActivated() );
         rsCheckbox->setChecked( plugin->isRenderScaleEnabled() );
         mtCheckbox->setChecked( plugin->isMultiThreadingEnabled() );
-        // unchecked if the plug-in can't render with OpenGL
-        glCheckbox->setChecked( plugin->isOpenGLEnabled() &&
-                                (plugin->getPluginOpenGLRenderSupport() != ePluginOpenGLRenderSupportNone) );
+        // unchecked if the plug-in can't render with the API
+        for (GPUApi api : gpuApis()) {
+            if (AnimatedCheckBox* cb = gpuCheckboxes[static_cast<int>(api)]) {
+                cb->setChecked( plugin->isGPUApiEnabled(api) && (plugin->getGPUSupport(api) != GPUSupport::None) );
+            }
+        }
     }
 
     QTreeWidgetItem* item;
     AnimatedCheckBox* enabledCheckbox;
     AnimatedCheckBox* rsCheckbox;
     AnimatedCheckBox* mtCheckbox;
-    AnimatedCheckBox* glCheckbox;
+    std::array<AnimatedCheckBox*, kGPUApiCount> gpuCheckboxes; ///< by GPUApi, nullptr if the API has no column
     Plugin* plugin;
     // The plug-in's flags when the panel was shown, restored by Cancel (#1538)
     PluginFlags shownFlags;
@@ -655,8 +682,12 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
     treeHeader->setText( COL_RS_ENABLED, tr("R-S") );
     treeHeader->setToolTip(COL_MT_ENABLED, tr("If unchecked, there can only be a single render issued at a time for a node of this plug-in. This can alter performances a lot."));
     treeHeader->setText( COL_MT_ENABLED, tr("M-T") );
-    treeHeader->setToolTip(COL_GL_ENABLED, tr("If unchecked, OpenGL rendering is disabled for any node with this plug-in. If the checkbox is disabled, the plug-in does not support OpenGL rendering"));
-    treeHeader->setText( COL_GL_ENABLED, tr("OpenGL") );
+    const std::vector<GPUApi> columnApis = gpuColumnApis();
+    for (std::size_t i = 0; i < columnApis.size(); ++i) {
+        const QString name = QString::fromUtf8( gpuApiName(columnApis[i]) );
+        treeHeader->setToolTip( (int)(COL_GPU_FIRST + i), tr("If unchecked, %1 rendering is disabled for any node with this plug-in. If the checkbox is disabled, the plug-in does not support %1 rendering").arg(name) );
+        treeHeader->setText( (int)(COL_GPU_FIRST + i), name );
+    }
     _imp->pluginsView->setHeaderItem(treeHeader);
     _imp->pluginsView->setSelectionMode(QAbstractItemView::NoSelection);
     _imp->pluginsView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
@@ -728,7 +759,7 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
                 _imp->pluginsView->setItemWidget(node.item, COL_MT_ENABLED, checkbox);
                 node.mtCheckbox = checkbox;
             }
-            {
+            for (std::size_t i = 0; i < columnApis.size(); ++i) {
                 QWidget *checkboxContainer = new QWidget(0);
                 QHBoxLayout* checkboxLayout = new QHBoxLayout(checkboxContainer);
                 AnimatedCheckBox* checkbox = new AnimatedCheckBox(checkboxContainer);
@@ -736,12 +767,12 @@ PreferencesPanel::createPluginsView(QGridLayout* pluginsFrameLayout)
                 checkboxLayout->setContentsMargins(0, 0, 0, 0);
                 checkboxLayout->setSpacing(0);
                 checkbox->setFixedSize( TO_DPIX(NATRON_SMALL_BUTTON_SIZE), TO_DPIY(NATRON_SMALL_BUTTON_SIZE) );
-                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onGLEnabledCheckBoxChecked(bool)) );
-                _imp->pluginsView->setItemWidget(node.item, COL_GL_ENABLED, checkbox);
-                if (plugin->getPluginOpenGLRenderSupport() == ePluginOpenGLRenderSupportNone) {
+                QObject::connect( checkbox, SIGNAL(clicked(bool)), this, SLOT(onGPUEnabledCheckBoxChecked(bool)) );
+                _imp->pluginsView->setItemWidget(node.item, (int)(COL_GPU_FIRST + i), checkbox);
+                if (plugin->getGPUSupport(columnApis[i]) == GPUSupport::None) {
                     checkbox->setReadOnly(true);
                 }
-                node.glCheckbox = checkbox;
+                node.gpuCheckboxes[static_cast<int>(columnApis[i])] = checkbox;
             }
             node.showPluginFlags();
 
@@ -1040,17 +1071,20 @@ PreferencesPanel::onMTEnabledCheckBoxChecked(bool checked)
 }
 
 void
-PreferencesPanel::onGLEnabledCheckBoxChecked(bool checked)
+PreferencesPanel::onGPUEnabledCheckBoxChecked(bool checked)
 {
     AnimatedCheckBox* cb = qobject_cast<AnimatedCheckBox*>(sender());
     if (!cb) {
         return;
     }
     for (PluginTreeNodeList::iterator it = _imp->pluginsList.begin(); it!=_imp->pluginsList.end(); ++it) {
-        if (it->glCheckbox == cb) {
-            it->plugin->setOpenGLEnabled(checked);
-            _imp->pluginSettingsChanged = true;
-            break;
+        for (GPUApi api : gpuApis()) {
+            if (it->gpuCheckboxes[static_cast<int>(api)] == cb) {
+                it->plugin->setGPUApiEnabled(api, checked);
+                _imp->pluginSettingsChanged = true;
+
+                return;
+            }
         }
     }
 }
