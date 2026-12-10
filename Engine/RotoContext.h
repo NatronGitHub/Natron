@@ -224,6 +224,8 @@ public:
     /**
      * @brief Returns a bezier curves nearby the point (x,y) and the parametric value
      * which would be used to find the exact Bezier point lying on the curve.
+     * A selected curve comes first. *index, *t and *feather (whether the point is on the feather) are those of
+     * the curve returned; with no curve nearby, it returns null, *index is -1, *t is 0 and *feather is false.
      **/
     BezierPtr isNearbyBezier(double x, double y, double acceptance, int* index, double* t, bool *feather) const;
 
