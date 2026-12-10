@@ -83,7 +83,7 @@ Natron is built with CMake and Ninja, in an MSYS2 **UCRT64** shell. The Windows 
 (shiboken6 needs clang and llvm-tools too.) Then, from the Natron source directory:
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-    cmake --build build
+    cmake --build build -j$(nproc)
 
 Useful options (add them to the first `cmake` command): `-DCMAKE_BUILD_TYPE=Debug` or `Release`, `-DNATRON_QT6=ON` (Qt 6 and PySide6, built as C++20; Qt 5 builds are C++17), `-DNATRON_BUILD_TESTS=OFF` (skip the unit tests), `-DNATRON_SYSTEM_LIBS=ON` (use system copies of the libraries in `libs/`).
 

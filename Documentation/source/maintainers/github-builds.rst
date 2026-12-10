@@ -84,7 +84,7 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
 ``NatronRenderer`` tests and the GUI tests, see :ref:`maint-tests`):
 
 - **Linux** (``unix_test``): Ubuntu 24.04 with its Qt 5, PySide2 5.15.13 and
-  Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc, ``make``.
+  Python 3.12 (pinned: Ubuntu 26.04 no longer ships PySide2), gcc and Ninja.
   Before building, it runs the unit tests of the Python tools (``python3 -m unittest discover -s
   tools/utils -p 'test_*.py'``). The tests use the ``natron_testing``
   builds of openfx-io and openfx-misc (Ubuntu 24.04 zips) and
@@ -94,8 +94,8 @@ runs ``ctest`` (the ``Tests`` google-test binary, the Python-driven
   need Natron's package repository, which only the plug-ins and the Windows
   package use. The tests use the ``natron_testing`` UCRT64 builds of openfx-io and
   openfx-misc.
-- **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang and
-  MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
+- **macOS** (``macos-test``): macOS 15 arm64, the system (Xcode) clang,
+  MacPorts' CMake and Ninja and MacPorts libraries (Python 3.11, PySide2), never Homebrew, which the job
   takes off the ``PATH``. ``/opt/local`` is restored from a cache keyed on the
   MacPorts version, the overlay (``tools/MacPorts``), the port list and
   ``MACPORTS_CACHE_VERSION`` (bump it to drop the cache). There are no prebuilt

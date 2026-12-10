@@ -228,12 +228,12 @@ Plugins/
 
 # Build
 
-Natron is built with CMake (3.21 or later). The distribution package is recent enough on Ubuntu 22.04 and later, Debian 12 and later, Fedora, and RHEL/Rocky/Alma 8.8 and later and 9 (`dnf install cmake`). On older systems, install a newer CMake with `pip install cmake` (in a virtual environment or with `--user`), or from https://cmake.org/download/ (or Kitware's APT repository on Ubuntu).
+Natron is built with CMake (3.21 or later) and Ninja (the `ninja-build` package on Debian, Ubuntu, Fedora and RHEL, `ninja` on Arch Linux). The distribution package is recent enough on Ubuntu 22.04 and later, Debian 12 and later, Fedora, and RHEL/Rocky/Alma 8.8 and later and 9 (`dnf install cmake`). On older systems, install a newer CMake with `pip install cmake` (in a virtual environment or with `--user`), or from https://cmake.org/download/ (or Kitware's APT repository on Ubuntu).
 
 From the Natron source directory:
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j$(nproc)
 ```
 
@@ -282,7 +282,7 @@ sudo pacman -S expat boost-libs gcc
 You will also need additional Boost libraries, cairo, and Qt5 (provided by PySide2). They can be installed with the following command:
 
 ```
-sudo pacman -S cmake boost cairo pyside2 python-pyqt gtest
+sudo pacman -S cmake ninja boost cairo pyside2 python-pyqt gtest
 ```
 
 (`gtest` is Google Test, required to build the unit tests.)
@@ -305,7 +305,7 @@ git submodule update --init --recursive
 Build it with CMake, as described in [Build](#build):
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j$(nproc)
 ```
 
@@ -320,7 +320,7 @@ any Debian-based distribution.
 For Ubuntu 24.04 (Python 3.12, Qt 5.15), these are the packages that the Linux CI job installs (`.github/workflows/ci.yml`), plus `cmake`, which the GitHub runner already has:
 
 ```
-sudo apt install build-essential cmake libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
+sudo apt install build-essential cmake ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
   qt5-qmake qtbase5-dev qtdeclarative5-dev \
   python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
   clang libgtest-dev
@@ -331,7 +331,7 @@ sudo apt install build-essential cmake libboost-serialization-dev libboost-syste
 For a Qt 6 build (`-DNATRON_QT6=ON`), replace the Qt 5 and PySide2 packages with the Qt 6 and PySide6 ones. Ubuntu 24.04 has no PySide6/Shiboken6 packages: they start with Ubuntu 26.04. On Ubuntu 26.04 (no `libboost-system-dev` there: Boost.System is header-only since Boost 1.89):
 
 ```
-sudo apt install build-essential cmake libboost-serialization-dev libexpat1-dev libcairo2-dev \
+sudo apt install build-essential cmake ninja-build libboost-serialization-dev libexpat1-dev libcairo2-dev \
   qt6-base-dev \
   python3-dev libshiboken6-dev shiboken6 libpyside6-dev python3-pyside6.qtwidgets python3-qtpy \
   clang libgtest-dev
@@ -340,19 +340,19 @@ sudo apt install build-essential cmake libboost-serialization-dev libexpat1-dev 
 For Ubuntu 22.04 using Python 3.10 and Qt 5.15, install the required dependencies (its googletest is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`, see [Build](#build)):
 
 ```
-sudo apt install build-essential cmake libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev qt5-qmake qtbase5-dev python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
+sudo apt install build-essential cmake ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev qt5-qmake qtbase5-dev python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy
 ```
 
 For Debian 12, install the following packages instead (its googletest is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`, see [Build](#build)):
 
 ```
-sudo apt install build-essential cmake qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2.qtcore libpyside2-dev libshiboken2-dev
+sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2.qtcore libpyside2-dev libshiboken2-dev
 ```
 
 For most Debian/Ubuntu-based systems, install the required packages:
 
 ```
-sudo apt install build-essential cmake qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2 libpyside2-dev libshiboken2-dev libgtest-dev
+sudo apt install build-essential cmake ninja-build qtbase5-dev libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev python3-dev python3-pyside2 libpyside2-dev libshiboken2-dev libgtest-dev
 ```
 
 Get Natron:
@@ -368,28 +368,27 @@ mv OpenColorIO-Configs-Natron-v2.6 OpenColorIO-Configs
 Build:
 
 ```
-mkdir ../build-Natron && cd ../build-Natron
-cmake ../Natron
-make -j8
-make test
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j$(nproc)
+(cd build && ctest)
 ```
 
 ## Fedora/RHEL-based
 
 Instructions for Fedora, Red Hat Enterprise Linux and derivatives. You can use either the dnf or yum package managers
 
-On RHEL and derivative distributions you need the EPEL repository:
+On RHEL and derivative distributions you need the EPEL repository, and the repository that has `ninja-build`: CodeReady Builder on RHEL 9 and its derivatives (`dnf config-manager --set-enabled crb` on Rocky Linux and AlmaLinux, `subscription-manager repos --enable codeready-builder-for-rhel-9-$(arch)-rpms` on RHEL), PowerTools on RHEL 8 and its derivatives (`dnf config-manager --set-enabled powertools` on Rocky Linux and AlmaLinux, `subscription-manager repos --enable codeready-builder-for-rhel-8-$(arch)-rpms` on RHEL):
 
 ``` yum install epel-release ``` or ``` dnf install epel-release ```
 
 Install required packages:
 
 ```
-yum install cmake fontconfig-devel gcc-c++ expat-devel python-pyside2-devel shiboken2-devel qt5-qtbase-devel boost-devel pixman-devel cairo-devel gtest-devel
+yum install cmake ninja-build fontconfig-devel gcc-c++ expat-devel python-pyside2-devel shiboken2-devel qt5-qtbase-devel boost-devel pixman-devel cairo-devel gtest-devel
 ```
 or
 ```
-dnf install cmake fontconfig-devel gcc-c++ expat-devel python-pyside2-devel shiboken2-devel qt5-qtbase-devel boost-devel pixman-devel cairo-devel gtest-devel
+dnf install cmake ninja-build fontconfig-devel gcc-c++ expat-devel python-pyside2-devel shiboken2-devel qt5-qtbase-devel boost-devel pixman-devel cairo-devel gtest-devel
 ```
 
 Then build with CMake, as described in [Build](#build). On RHEL 9 and derivatives, EPEL's googletest (1.11) is too old for the unit tests: configure with `-DNATRON_BUILD_TESTS=OFF`.
