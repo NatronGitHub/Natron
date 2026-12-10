@@ -231,6 +231,30 @@ TEST_F(ImageCacheTest, RemovingTheEntriesOfADestroyedNodeKeepsThoseOfAnIdentical
     EXPECT_EQ( imageBFirst->size() + imageBSecond->size(), ramOccupiedBy(_holderB) );
 }
 
+// #2222: a node's hash changes twice in a row (its input is connected, then a parameter is set), and the node renders
+// with the second hash before the cleaner thread has processed the request queued for the first one. That request must
+// keep the images of the node's latest hash: it removed the image just rendered, even while a render used it.
+TEST_F(ImageCacheTest, AnOutdatedHashChangeKeepsTheImagesOfTheLatestHash)
+{
+    const U64 oldHash = 0x1111111111111111ULL;
+    const U64 firstHash = 0x8888888888888888ULL;
+    const U64 latestHash = 0x9999999999999999ULL;
+    ImagePtr oldImage = createImage(makeKey(_holderA, oldHash), 0);
+    ImagePtr latestImage = createImage(makeKey(_holderA, latestHash), 0);
+    ASSERT_TRUE(oldImage && latestImage);
+
+    // the cleaner thread processes the request of the first hash after the second hash is queued
+    _cache->setCleanerThreadPaused(true);
+    _cache->removeAllEntriesWithDifferentNodeHashForHolderPublic(_holderA.get(), firstHash);
+    _cache->removeAllEntriesWithDifferentNodeHashForHolderPublic(_holderA.get(), latestHash);
+    _cache->setCleanerThreadPaused(false);
+    _cache->waitForDeleterThread(); // also waits for the cleaner thread
+
+    EXPECT_TRUE( isInCache(latestImage) ) << "the request of an earlier hash of the node removed the image of its latest hash";
+    EXPECT_FALSE( isInCache(oldImage) );
+    EXPECT_EQ( (std::size_t)1, hashesInCache().size() );
+}
+
 // #1350: the deleter and cleaner threads of the cache must be finished before the cache, which owns
 // their QThread, is destroyed, else Qt aborts the process with "QThread: Destroyed while thread is
 // still running". This happened at exit, in ~AppManager: waitForDeleterThread() returned before

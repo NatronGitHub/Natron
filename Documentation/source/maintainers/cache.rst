@@ -181,7 +181,13 @@ When a node's hash changes, its old images can never be requested again.
 ``AppManager::removeAllImagesFromCacheWithMatchingIDAndDifferentKey``, which
 queues a request on the cache's ``CacheCleanerThread`` (``Cache.h``): the
 cleaner thread removes, in the background, the entries of that node (same
-cache ID) whose hash differs from the new one.
+cache ID) whose hash differs from the new one. A node's hash often changes
+several times in a row (an input is connected, then a parameter is set), and
+the node may render with its latest hash before the cleaner thread gets to
+the earlier requests. A request therefore keeps the entries of the latest
+hash queued for the node, not those of the hash it was queued with, which
+would remove the images just rendered. A node has at most one of these
+requests waiting in each cache's queue.
 
 Memory pressure
 ---------------
