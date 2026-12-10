@@ -16,8 +16,8 @@ if build_step && { force_build || { { [ ! -s "$SDK_HOME/lib/pkgconfig/yaml-cpp.p
     mkdir build
     pushd build
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE"
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     #cp "$SDK_HOME/share/pkgconfig/yaml-cpp.pc" "$SDK_HOME/lib/pkgconfig/yaml-cpp.pc"
     popd
     popd

@@ -67,8 +67,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/OpenColorIO.
           -DCMAKE_CXX_STANDARD=17 -DOCIO_BUILD_PYTHON=OFF -DOCIO_BUILD_TESTS=OFF -DOCIO_BUILD_GPU_TESTS=OFF -DOCIO_BUILD_DOCS=OFF -DOCIO_BUILD_OPENFX=OFF \
           -DOCIO_INSTALL_EXT_PACKAGES=NONE -Dpystring_ROOT="$OCIO_EXT" -Dminizip-ng_ROOT="$OCIO_EXT" -Dsse2neon_ROOT="$OCIO_EXT/include" \
           -DCMAKE_PREFIX_PATH="$SDK_HOME" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     if [ "$OCIO_BUILD_GIT" = 1 ]; then

@@ -30,7 +30,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/libturbojpeg
 	      -DCMAKE_INSTALL_DOCDIR="$SDK_HOME/share/doc/libjpeg-turbo-${LIBJPEGTURBO_VERSION}" \
 	      -DCMAKE_INSTALL_DEFAULT_LIBDIR=lib  \
 	      ..
-	make install
+	cmake --build . -j"${MKJOBS}"
+	cmake --install .
 	cd ..
     fi
     popd

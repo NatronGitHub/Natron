@@ -47,8 +47,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/OpenEXR.pc" 
         if [ $j -gt 2 ]; then
             j=2
         fi
-        make -j${j}
-        make install
+        cmake --build . -j"${j}"
+        cmake --install .
         popd
     fi
     popd
