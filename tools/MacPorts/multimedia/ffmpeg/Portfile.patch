@@ -1,14 +1,5 @@
---- Portfile.orig	2026-12-06 09:30:01
-+++ Portfile	2026-12-07 08:15:37
-@@ -18,7 +18,7 @@
- 
- # Please increase the revision of mpv whenever ffmpeg's version is updated.
- version             9.0.2
--revision            3
-+revision            7
- epoch               1
- 
- license             LGPL-2.1+
+--- Portfile.orig	2026-12-10 10:18:44
++++ Portfile	2026-12-10 10:18:44
 @@ -71,6 +71,9 @@
                      path:bin/pkg-config:pkgconfig \
                      port:texinfo
@@ -36,7 +27,7 @@
  
  patchfiles-append   patch-libavcodec-audiotoolboxenc.c.diff
  
-@@ -128,6 +132,18 @@
+@@ -135,6 +139,18 @@
  # error: call to undeclared function 'VTRegisterProfessionalVideoWorkflowVideoEncoders' on 10.9
  patchfiles-append   patch-libavcodec-videotoolboxenc.c.diff
  
@@ -55,7 +46,7 @@
  # enable auto configure of asm optimizations
  # requires Xcode 3.1 or better on Leopard
  minimum_xcodeversions {9 3.1}
-@@ -141,6 +157,28 @@
+@@ -148,6 +164,28 @@
  # warning: unknown warning option '-Wno-bool-operation'; did you mean '-Wno-bool-conversion'? [-Wunknown-warning-option]
  compiler.blacklist-append {clang < 900}
  
@@ -84,10 +75,11 @@
  # The old ffmpeg port was GPL-2+ as base and had a no_gpl variant, so this keeps us consistent
  # Also, -gpl2 causes other ports to fail to build due to the missing libpostproc (#35473)
  default_variants-append +gpl2
-@@ -162,7 +200,35 @@
+@@ -168,8 +206,36 @@
+ 
  set port_sharedir   ${prefix}/share
  set port_docdir     ${port_sharedir}/doc/${my_name}
- 
++
 +if {${subport} eq "ffmpeg-lgpl"} {
 +    set port_prefix     ${prefix}/libexec/${subport}
 +    set port_sharedir   ${port_prefix}/share
@@ -96,7 +88,7 @@
 +                    --prefix=${prefix}
 +    configure.pre_args-append \
 +                    --prefix=${port_prefix}
-+
+ 
 +    pre-configure {
 +        if {[variant_isset gpl2] || [variant_isset gpl3] || [variant_isset nonfree]} {
 +            return -code error "${subport} is the LGPL FFmpeg of Natron's COMMERCIAL builds: install it without +gpl2, +gpl3 or +nonfree"
@@ -120,7 +112,7 @@
                      --cc="${configure.cc}"
  
  configure.args-append \
-@@ -193,6 +259,8 @@
+@@ -200,6 +266,8 @@
                      --enable-libmodplug \
                      --enable-libmp3lame \
                      --enable-libopenjpeg \
@@ -129,7 +121,7 @@
                      --enable-libopus \
                      --enable-librsvg \
                      --enable-libsoxr \
-@@ -202,7 +270,6 @@
+@@ -209,7 +277,6 @@
                      --enable-libvpx \
                      --enable-libwebp \
                      --enable-libzimg \
@@ -137,7 +129,7 @@
                      --enable-lzma \
                      --enable-pthreads \
                      --enable-shared \
-@@ -299,11 +366,18 @@
+@@ -294,11 +361,18 @@
      # av1 codecs, available on 10.5+
      if {${os.major} >= 9} {
          configure.args-append \
@@ -159,7 +151,7 @@
      }
  
      # rav1e available on 10.6+
-@@ -342,7 +416,16 @@
+@@ -337,7 +411,16 @@
                      --disable-dependency-tracking
  
  if {${universal_possible} && [variant_isset universal]} {
@@ -176,7 +168,7 @@
          set merger_host($arch) ""
          lappend merger_configure_args($arch) \
                      --arch=${arch}
-@@ -377,6 +460,24 @@
+@@ -372,6 +455,24 @@
  
  destroot.env-append V=1
  
@@ -201,7 +193,7 @@
  post-destroot {
      # Copy docs
      file mkdir ${destroot}${port_docdir}
-@@ -386,6 +487,61 @@
+@@ -381,6 +482,61 @@
      }
  }
  
@@ -263,7 +255,7 @@
  variant x11 {
      # enable x11grab_xcb input device
      depends_lib-append \
-@@ -448,20 +604,34 @@
+@@ -443,20 +599,34 @@
                      path:lib/pkgconfig/gnutls.pc:gnutls
  }
  
@@ -300,7 +292,7 @@
  }
  
  variant gpl3 requires gpl2 description {Enable GPL code, license will be GPL-3+} {
-@@ -509,8 +679,11 @@
+@@ -504,8 +674,11 @@
                      port:libvmaf
  }
  

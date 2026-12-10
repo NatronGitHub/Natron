@@ -17,8 +17,8 @@ set my_name         ffmpeg
 conflicts           ffmpeg-devel
 
 # Please increase the revision of mpv whenever ffmpeg's version is updated.
-version             9.0.2
-revision            3
+version             9.1
+revision            0
 epoch               1
 
 license             LGPL-2.1+
@@ -61,9 +61,9 @@ distname            ${my_name}-${version}
 dist_subdir         ${my_name}
 use_xz              yes
 
-checksums           rmd160  e4eb22bca3395ecb499dd6fd256e16e7d74cd4ce \
-                    sha256  8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e \
-                    size    12040788
+checksums           rmd160  b60f43d90fe073e9bb743e30a2dec6809026c324 \
+                    sha256  1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 \
+                    size    12557532
 
 depends_build-append \
                     port:cctools \
@@ -123,6 +123,13 @@ patchfiles-append   patch-add-pixeldensity.diff
 # Patch submitted to upstream, remove once upstream has included it
 if {${os.platform} eq "darwin" && ${os.major} < 17} {
     patchfiles-append   patch-libavdevice-avfoundation.diff
+}
+
+# error: type arguments cannot be applied to non-parameterized class 'NSArray'
+# https://code.ffmpeg.org/FFmpeg/FFmpeg/issues/26733
+# not sure if this will be fixed in the upstream
+if {${os.platform} eq "darwin" && ${os.major} < 15} {
+    patchfiles-append   patch-libavdevice-avfoundation-pre-10.11-sdk.diff
 }
 
 # error: call to undeclared function 'VTRegisterProfessionalVideoWorkflowVideoEncoders' on 10.9
@@ -222,18 +229,6 @@ platform darwin 8 {
 }
 
 platform darwin {
-    # disable asm on Tiger
-    # libblueray doesn't build on Tiger so disable for now (#39442)
-    if {${os.major} < 9} {
-        depends_lib-delete \
-                    port:libbluray
-        configure.args-replace \
-                    --enable-libbluray \
-                    --disable-libbluray
-        configure.args-append \
-                    --disable-asm
-    }
-
     # as of 1.6.0 libvpx only supports darwin 10 or later
     if {${os.major} < 10} {
         depends_lib-delete \
