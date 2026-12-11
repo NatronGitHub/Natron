@@ -60,3 +60,14 @@
 # Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
 # getParam() returns None, so the exported lines do nothing
 #2456 */{extraMatrix}*
+
+# The inputs of a Viewer that NatronRenderer keeps without creating it: the re-saved .ntp writes them as the file
+# had them, the .py as a Viewer node saves them (its connected inputs, by label). A Viewer of Natron 1 (Spaceship)
+# loses its input in the .ntp, which also keeps four parameters of the 1.0 file at their defaults (userTextArea,
+# forceCaching, disableNode, highDefUpstream); the Viewers of older 2.x files keep their unconnected inputs
+# (Inputs_map items without a node: TestFrameBlend, TestRetimeTransform, TestTimeBlur)
+#2560 /Project/NodesCollection/{Viewer2}/{*} Spaceship/Spaceship_Natron.ntp
+#2560 /Project/NodesCollection/{Viewer2}/Inputs_map/#0 Spaceship/Spaceship_Natron.ntp
+#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestFrameBlend/frameblend.ntp
+#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestRetimeTransform/retimetransform.ntp
+#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestTimeBlur/timeblur.ntp
