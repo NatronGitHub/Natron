@@ -286,6 +286,8 @@ public:
 
     /**
      * @brief Determines whether a connection is possible for the given node at the given input number.
+     * False for an input whose pixel aspect ratio differs from the other inputs' on a node that doesn't support
+     * it, as connectInput() raises then (except while a project or PyPlug script runs, or a node tree is created).
      **/
     bool canConnectInput(int inputNumber, const Effect* node) const;
 
@@ -294,8 +296,21 @@ public:
      * This function uses canSetInput(int,Effect) to determine whether a connection is possible.
      * There's no auto-magic behind this function: you must explicitly disconnect any already connected Effect
      * to the given inputNumber otherwise this function will return false.
+     * If this node doesn't support inputs with different pixel aspect ratios and the PAR of input differs from the
+     * PAR of its other connected inputs, and the connection is possible otherwise, it raises ValueError (see
+     * connectInputWithReformat()), except while a project or PyPlug script runs or a node tree is created, which
+     * connects them as saved (the node shows its PAR warning once the tree is refreshed).
      **/
     bool connectInput(int inputNumber, const Effect* input);
+
+    /**
+     * @brief As connectInput(), but if this node doesn't support inputs with different pixel aspect ratios and
+     * the PAR of input differs from the PAR of its other connected inputs, it inserts a Reformat node (openfx-misc)
+     * between them that resamples input to that PAR, keeping its displayed size. Returns the Reformat, or None if
+     * none was needed (input is then connected directly). Raises ValueError if the connection is not possible,
+     * and RuntimeError if a Reformat is needed and the plug-in is not available.
+     **/
+    Effect* connectInputWithReformat(int inputNumber, const Effect* input);
 
     /**
      * @brief Disconnects any Effect connected to the given inputNumber.
