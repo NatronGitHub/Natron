@@ -1144,7 +1144,8 @@ TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
 // options of the new node kept "none" as the active entry, a missing option once the inputs were connected, which the
 // .ntp and the .py saved as a chosen option, unlike the .ntp of a node created with its inputs, as an .ntp loads it:
 // the .ntp → .py → .ntp round trip of the Spaceship projects and of the DropShadow PyPlug, which creates its nodes
-// first, had an outputLayer (#2729).
+// first, had an outputLayer (#2729). The same when the menu is read before the inputs are connected, as the GUI shows
+// it when the panel of a new node opens: KnobChoice::getActiveEntry() made "none" the active entry.
 TEST(ProjectPythonRoundTrip, LayerMenuAtItsDefaultIsNotSaved)
 {
     if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
@@ -1156,33 +1157,39 @@ TEST(ProjectPythonRoundTrip, LayerMenuAtItsDefaultIsNotSaved)
     const QString dir = tmpDir.path() + QLatin1Char('/');
     const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
 
-    for (const auto& f : kFormats) {
-        SCOPED_TRACE(f.fileName);
-        appPTR->getTopLevelInstance()->getProject()->resetProject();
-        NodePtr shuffle = NatronTest::createNode(PLUGINID_OFX_SHUFFLE);
-        NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
-        ASSERT_TRUE(shuffle && constant);
-        KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
-        ASSERT_TRUE(layer);
-        ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
-        for (int i = 0; i < shuffle->getNInputs(); ++i) {
-            ASSERT_TRUE( shuffle->connectInput(constant, i) );
-        }
-        ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
-        EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-        EXPECT_TRUE( layer->isActiveEntryPresentInEntries() ); // (read before the save without getActiveEntry())
-        layer.reset();
-        const std::string name = shuffle->getScriptName();
-        shuffle.reset();
-        constant.reset();
+    for (const bool readFirst : { false, true }) {
+        for (const auto& f : kFormats) {
+            SCOPED_TRACE(f.fileName);
+            SCOPED_TRACE(readFirst ? "read before its inputs are connected" : "not read");
+            appPTR->getTopLevelInstance()->getProject()->resetProject();
+            NodePtr shuffle = NatronTest::createNode(PLUGINID_OFX_SHUFFLE);
+            NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+            ASSERT_TRUE(shuffle && constant);
+            KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+            ASSERT_TRUE(layer);
+            ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+            if (readFirst) {
+                EXPECT_EQ( layer->getEntryID_mt_safe(0), layer->getActiveEntry().id );
+            }
+            for (int i = 0; i < shuffle->getNInputs(); ++i) {
+                ASSERT_TRUE( shuffle->connectInput(constant, i) );
+            }
+            ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+            EXPECT_TRUE( layer->isActiveEntryPresentInEntries() ); // (read before the save without getActiveEntry())
+            layer.reset();
+            const std::string name = shuffle->getScriptName();
+            shuffle.reset();
+            constant.reset();
 
-        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
-        layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "outputLayer") );
-        ASSERT_TRUE(layer);
-        EXPECT_EQ( std::string(), layer->getPendingOptionID() );
-        EXPECT_FALSE( layer->hasModificationsForSerialization() );
-        EXPECT_EQ( color, layer->getActiveEntry().id );
-        layer.reset();
+            ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+            layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "outputLayer") );
+            ASSERT_TRUE(layer);
+            EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+            EXPECT_FALSE( layer->hasModificationsForSerialization() );
+            EXPECT_EQ( color, layer->getActiveEntry().id );
+            layer.reset();
+        }
     }
 }
 

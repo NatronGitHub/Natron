@@ -543,6 +543,9 @@ public:
     ChoiceOption getEntry(int v) const;
     /// the ID of the entry index, empty if there is no such entry
     std::string getEntryID_mt_safe(int index) const;
+    /// The option that the menu shows: the active entry (the one of the master if the knob is slaved), else the option at
+    /// the value's index, without making it the active entry (a menu that was never set stays at its index when its
+    /// options change). Not const: it reads the value (getValue()).
     ChoiceOption getActiveEntry();
     void setActiveEntry(const ChoiceOption& opt);
 
