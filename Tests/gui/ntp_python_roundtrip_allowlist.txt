@@ -36,6 +36,10 @@
 # option at the saved default index, a layer that the menu doesn't have yet when the .py loads
 #2538 /Project/NodesCollection/{HSVTool1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
 #2538 /Project/NodesCollection/{ZRemap_Normalize_Z}/{Invert1}/{channels}/#0/Default BayMax/Natron2_BayMaxProject_2[12]_fixed.ntp
+# The same for the input layer menu of two Premult nodes of the Spaceship projects 21, 22 and test: its default is 1
+# in the .ntp and 0 after the round trip, which the test reports as a value only in the .ntp
+#2538 /Project/NodesCollection/{Premult1[45]}/{inputPlane}/#0/Value Spaceship/Spaceship_Natron_2[12]_fixed.ntp
+#2538 /Project/NodesCollection/{Premult1[45]}/{inputPlane}/#0/Value Spaceship/test.ntp
 
 # Kept by design (#2014 is closed, the Developers Guide says so: python-projects.rst): PyPlug instances
 # get the installed PyPlug's parameter definitions. (The defaults of plug-in parameters that the .ntp saved
