@@ -45,6 +45,7 @@
 #include <QtCore/QTemporaryDir>
 
 #include "Engine/DebuggerBacktrace.h"
+#include "Global/PythonUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -130,16 +131,22 @@ findGdb()
 }
 
 // The gdb command of run_render_soak_test.py without "info threads", with gdb's output in logPath (a death test only
-// reads stderr): a change to one is not tested by the other
+// reads stderr): a change to one is not tested by the other. Except on Windows, where the command runs with no shell,
+// gdb's errors go to logPath.err: a gdb that can't start would only leave an empty log.
 std::string
 gdbCommand(const QString& gdb,
            const QString& logPath)
 {
     const std::string log = QDir::fromNativeSeparators(logPath).toStdString();
+    std::string command = "\"" + QDir::toNativeSeparators(gdb).toStdString() + "\" -nx -batch -p %p"
+                          " -ex \"set pagination off\" -ex \"set logging file " + log + "\""
+                          " -ex \"set logging redirect on\" -ex \"set logging enabled on\""
+                          " -ex \"thread apply all bt\" -ex detach";
+#ifndef _WIN32
+    command += " 2> '" + log + ".err'";
+#endif
 
-    return "\"" + QDir::toNativeSeparators(gdb).toStdString() + "\" -nx -batch -p %p -ex \"set pagination off\""
-           " -ex \"set logging file " + log + "\" -ex \"set logging redirect on\" -ex \"set logging enabled on\""
-           " -ex \"thread apply all bt\" -ex detach";
+    return command;
 }
 
 // A frame line of gdb ("#3  0x... in __GI_abort () ...") that has function in its name
@@ -159,6 +166,14 @@ contentsOf(const QString& path)
     QFile f(path);
 
     return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8( f.readAll() ) : QString();
+}
+
+// What a failed check of gdb's output prints: the output, and gdb's errors (gdbCommand())
+std::string
+gdbOutputAndErrors(const QString& output,
+                   const QString& logPath)
+{
+    return output.toStdString() + "\ngdb's errors:\n" + contentsOf( logPath + QString::fromUtf8(".err") ).toStdString();
 }
 
 // print() more times than allowed, then printFatal() twice; then exits with status 0
@@ -275,6 +290,37 @@ TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
 }
 #endif
 
+#ifndef _WIN32
+// The command has PYTHONPATH without the directories of the bundled Python, also in a death test, which the parent
+// started with the PYTHONPATH that it set up, and with the directories of the user, quoted: the Python of the gdb of
+// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11)
+TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
+{
+    std::string expected;
+    if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&expected) ) {
+        GTEST_SKIP() << "setupPythonEnv() did not change PYTHONPATH";
+    }
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile pathFile("NATRON_TEST_BACKTRACE_PYTHONPATH_FILE", "pythonpath.txt");
+    const QString& path = pathFile.path();
+    ASSERT_FALSE( path.isEmpty() );
+    // a directory of the user, before the bundled ones of this process (the child drops those)
+    const std::string userDir = "/tmp/it's a dir";
+    const QByteArray pythonPath = qgetenv("PYTHONPATH");
+    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + ':' + pythonPath );
+    const std::string command = "printf '%s\\n' \"${PYTHONPATH-(unset)}\" >> '" + path.toStdString() + "'";
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install(command);
+        DebuggerBacktrace::print("a test");
+        std::exit(0);
+    }, testing::ExitedWithCode(0), "NATRON BACKTRACE END .exit status 0." );
+    qputenv("PYTHONPATH", pythonPath);
+    const QStringList lines = linesOf(path);
+    ASSERT_EQ( 1, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
+    EXPECT_EQ( expected.empty() ? userDir : userDir + ':' + expected, lines[0].toStdString() );
+}
+#endif
+
 // With the gdb command of the soak test: gdb attaches to the process that aborts on a thread (on Linux, with ptrace_scope
 // 1 too), prints the frames of that thread, and the process still aborts
 TEST(DebuggerBacktrace, GdbPrintsTheBacktraceOfAnAbort)
@@ -292,8 +338,9 @@ TEST(DebuggerBacktrace, GdbPrintsTheBacktraceOfAnAbort)
         abortOnAThread();
     }, "NATRON BACKTRACE BEGIN: SIGABRT" );
     const QString output = contentsOf( logFile.path() );
-    EXPECT_TRUE( hasFrameOf(output, "abort") ) << output.toStdString();
-    EXPECT_TRUE( hasFrameOf(output, "abortOnAThread") || output.contains( QString::fromUtf8("operator()") ) ) << output.toStdString();
+    EXPECT_TRUE( hasFrameOf(output, "abort") ) << gdbOutputAndErrors( output, logFile.path() );
+    EXPECT_TRUE( hasFrameOf(output, "abortOnAThread") || output.contains( QString::fromUtf8("operator()") ) )
+            << gdbOutputAndErrors( output, logFile.path() );
 }
 
 #ifdef _WIN32

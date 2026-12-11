@@ -59,6 +59,13 @@ NATRON_PYTHON_NAMESPACE_ENTER
 std::wstring setupPythonEnv(const std::string& binPath);
 
 /**
+ * @brief Whether setupPythonEnv() changed PYTHONPATH. If it did, *value is PYTHONPATH as it was before Natron (or the
+ * Natron process that started this one) added the directories of the bundled Python, possibly empty: for programs
+ * that run another Python, such as a debugger.
+ **/
+bool pythonPathWithoutBundledPython(std::string* value);
+
+/**
  * @brief Must be called after setupPythonEnv(): initializes Python (with PyConfig, PEP 587)
  * with the program name commandLineArgsWide[0], the given Python home (if not empty) and the
  * user site disabled, then sets sys.argv to commandLineArgsWide and prepends the directory of

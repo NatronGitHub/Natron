@@ -58,7 +58,9 @@ std::string expandCommand(const std::string& command, long long pid);
  * failed assert(), std::terminate()) prints the backtraces first, then goes on to the handler that was there before
  * (the default: the process aborts as before). On Windows, an unhandled exception (a crash, on any thread) prints them
  * too, before the exception filter that was there before. Linux's SIGSEGV handler (AppManager.cpp) calls printFatal().
- * An empty command does nothing; a second call does nothing.
+ * An empty command does nothing; a second call does nothing. Except on Windows, the command runs with PYTHONPATH
+ * without the directories of the bundled Python (setupPythonEnv(), called before install()): the debugger may have a
+ * Python of its own. (On Windows it inherits them: MSYS2's gdb has the Python that Natron bundles.)
  **/
 void install(const std::string& command);
 
