@@ -1397,10 +1397,18 @@
         <modify-function signature="connectInput(int,const Effect*)">
             <inject-code class="target" position="beginning">
                 %RETURN_TYPE %0 = %CPPSELF.%FUNCTION_NAME(%1,%2);
-                if (PyErr_Occurred()) { // RuntimeError: the node was deleted
+                if (PyErr_Occurred()) { // RuntimeError: the node was deleted; ValueError: different pixel aspect ratios
                     return 0;
                 }
                 %PYARG_0 = %CONVERTTOPYTHON[%RETURN_TYPE](%0);
+            </inject-code>
+        </modify-function>
+        <modify-function signature="connectInputWithReformat(int,const Effect*)">
+            <modify-argument index="return">
+                <define-ownership class="target" owner="target"/>
+            </modify-argument>
+            <inject-code class="target" position="beginning">
+                <insert-template name="ownedResultOrRaise"/>
             </inject-code>
         </modify-function>
         <modify-function signature="disconnectInput(int)">

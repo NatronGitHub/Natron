@@ -6209,6 +6209,12 @@ EffectInstance::Implementation::checkMetadata(NodeMetadata &md)
 
         ++nbConnectedInputs;
 
+        // the metadata PARs of the inputs are all the output's (getDefaultMetadata()): the PAR of the connected
+        // node tells whether the image is relabelled (a Reformat resamples it, see PixelAspectReformat)
+        if ( !supportsMultipleClipPARs && (inputs[i]->getAspectRatio(-1) != outputPAR) ) {
+            mustWarnPAR = true;
+        }
+
         const double fps = inputs[i]->getFrameRate();
 
 
@@ -6262,7 +6268,9 @@ EffectInstance::Implementation::checkMetadata(NodeMetadata &md)
         warnings[Node::eStreamWarningFrameRate] = QString();
     }
 
-    if (mustWarnPAR && nbConnectedInputs > 1) {
+    // the OpenFX effects only, as the check of their connections (PixelAspectReformat::getMismatch()): a Group or a
+    // RotoPaint gives its inputs to nodes inside it, which handle their PARs
+    if ( mustWarnPAR && (nbConnectedInputs > 1) && _publicInterface->isOpenFX() ) {
         QString parWarnings = tr("One or multiple input have a pixel aspect ratio different of the output. It is not "
                                  "handled correctly by this node and may yield unwanted results. Please adjust the "
                                  "pixel aspect ratios of the inputs so that they match by using a Reformat node.");

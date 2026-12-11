@@ -62,6 +62,7 @@
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/NodeSerialization.h"
 #include "Engine/OutputSchedulerThread.h"
+#include "Engine/PixelAspectReformat.h"
 #include "Engine/PlaceholderNode.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -956,9 +957,20 @@ NodeCollection::connectNodes(int inputNumber,
         appPTR->writeToErrorLog_mt_safe(QString::fromUtf8( output->getScriptName().c_str() ) , QDateTime::currentDateTime(), err, false, c);
 
     }
+    // the connections made by code connect inputs with different pixel aspect ratios anyway, with a warning (the Node
+    // Graph proposes a Reformat, also for its automatic connections, and Python raises). Not while a node tree is created (a project load, a paste):
+    // the PARs are those of the nodes' creation until the tree is refreshed, and the node's own PAR warning
+    // (Node::eStreamWarningPixelAspectRatio) is set then.
+    const AppInstancePtr app = output->getApp();
+    double inputPAR, targetPAR;
+    const bool parMismatch = connectionOk && !( app && app->isCreatingNodeTree() ) &&
+                             PixelAspectReformat::getMismatch(*output, input, inputNumber, &inputPAR, &targetPAR);
 
     if ( !connectionOk || !output->connectInput(input, inputNumber) ) {
         return false;
+    }
+    if (parMismatch) {
+        PixelAspectReformat::logMismatch(*output, *input, inputPAR, targetPAR);
     }
 
     return true;
