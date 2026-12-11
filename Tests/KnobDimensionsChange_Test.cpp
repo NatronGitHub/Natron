@@ -40,6 +40,7 @@
 
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/Curve.h"
 #include "Engine/Knob.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/ViewIdx.h"
@@ -159,4 +160,34 @@ TEST(KnobDimensionsChange, SetValuesRefreshesTheListenersOfEveryDimension)
     }
     EXPECT_EQ( 3., slave->getValue(0) );
     EXPECT_EQ( 4., slave->getValue(1) );
+}
+
+// A KnobDimensionsChange_RAII given the time, view and reason of the change makes all the changes of the knob one
+// change, also those of the key functions, which take other reasons and views: the undo of a value edit of an
+// animated knob sets the values and sets the old keys back or removes the new ones. Without them, each dimension was a
+// change of its own, which read the dimensions after it not set yet.
+TEST(KnobDimensionsChange, ValuesAndKeysAreOneChange)
+{
+    DimensionsChangeTestHolder holder;
+    holder.initializeKnobsPublic();
+    holder.knob = AppManager::createKnob<KnobDouble>(&holder, std::string("value"), 2);
+    holder.knob->setName("value");
+    KeyFrame key;
+    for (int i = 0; i < 2; ++i) {
+        holder.knob->setValueAtTime(1., 0., ViewSpec::all(), i, eValueChangedReasonPluginEdited, &key);
+        holder.knob->setValueAtTime(2., 0., ViewSpec::all(), i, eValueChangedReasonPluginEdited, &key);
+    }
+    holder.changes.clear();
+    {
+        KnobDimensionsChange_RAII change(holder.knob, 1., ViewSpec::current(), eValueChangedReasonUserEdited);
+        for (int i = 0; i < 2; ++i) {
+            holder.knob->setValueAtTime(1., 5. + i, ViewSpec::current(), i, eValueChangedReasonUserEdited, &key);
+            // as the undo removes a key: reported with eValueChangedReasonNatronInternalEdited
+            holder.knob->onKeyFrameRemoved(2., ViewIdx(0), i, false);
+        }
+    }
+    ASSERT_EQ( 1u, holder.changes.size() );
+    EXPECT_EQ( 5., holder.changes[0].first );
+    EXPECT_EQ( 6., holder.changes[0].second );
+    holder.knob.reset();
 }

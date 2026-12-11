@@ -138,28 +138,21 @@ private:
         // If the knob has several UI (one in the viewer and one in the settings panel) refreshUI
         bool refreshUI = holder ? holder->isInViewerUIKnob(knob) : false;
 
+        const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
+        const double time = ( holder && holder->getApp() ) ? holder->getApp()->getTimeLine()->currentFrame() : 0.;
+
         knob->beginChanges();
+        // one value change for all the dimensions, reported with all the old values, as setValue() reports it: the key
+        // functions below take other reasons and views, which would make it several changes
+        KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
-
-        typename std::list<T>::iterator next = _oldValue.end();
-        if ( next != _oldValue.end() ) {
-            ++next;
-        }
 
         for (typename std::list<T>::iterator it = _oldValue.begin(); it != _oldValue.end(); ++it) {
             int dimension = _dimension == -1 ? i : _dimension;
 
-            if ( ( it == _oldValue.begin() ) && (_oldValue.size() > 1) ) {
-                knob->blockValueChanges();
-            }
 
-            if ( ( next == _oldValue.end() ) && (_oldValue.size() > 1) ) {
-                knob->unblockValueChanges();
-            }
-
-
-            knobUI->setValue(dimension, *it, NULL, refreshUI, !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited);
+            knobUI->setValue(dimension, *it, NULL, refreshUI, reason);
 
             if ( knob->getHolder()->getApp() ) {
                 if (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) {
@@ -179,15 +172,13 @@ private:
                 }
             }
 
-            if ( next != _oldValue.end() ) {
-                ++next;
-            }
             ++i;
         }
 
         ///This will refresh all dimensions
         knobUI->onInternalValueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronGuiEdited);
 
+        change.end();
         knob->endChanges();
         // the selected Roto items that kept their own value get it back (#2533)
         _itemStates.restore();
@@ -235,18 +226,14 @@ private:
 
         bool modifiedKeyFrames = false;
 
+        const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
+
         knob->beginChanges();
+        // as in undo()
+        KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
         int i = 0;
-        typename std::list<T>::iterator next = _newValue.end();
-        if ( next != _newValue.end() ) {
-            ++next;
-        }
         for (typename std::list<T>::iterator it = _newValue.begin(); it != _newValue.end(); ++it) {
             int dimension = _dimension == -1 ? i : _dimension;
-
-            if ( ( it == _newValue.begin() ) && (_newValue.size() > 1) ) {
-                knob->blockValueChanges();
-            }
 
             // find out if there's already an existing keyframe before calling setValue: in the curve that the GUI shows,
             // which also has the keys set during a render (Knob<T>::setValue() queues them)
@@ -259,11 +246,6 @@ private:
                 Q_UNUSED(found); // we don't care if it existed or not
             }
 
-            if ( ( next == _newValue.end() ) && (_newValue.size() > 1) ) {
-                knob->unblockValueChanges();
-            }
-
-            const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
             if ( _firstRedoCalled &&
                  ( (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) ||
                    (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeModified) ) ) {
@@ -281,9 +263,6 @@ private:
                 _merge = false;
             }
             ++i;
-            if ( next != _newValue.end() ) {
-                ++next;
-            }
         }
 
 
@@ -293,6 +272,7 @@ private:
         }
 
 
+        change.end();
         knob->endChanges();
 
         if (modifiedKeyFrames) {

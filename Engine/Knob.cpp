@@ -2025,6 +2025,7 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     , _previous(gDimensionsChange)
     , _ended(false)
     , _reporting(false)
+    , _oneChange(false)
     , _dimensions()
     , _recording(0)
     , _inSetValue(false)
@@ -2044,6 +2045,20 @@ KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
     }
     if (_knob) {
         gDimensionsChange = this;
+    }
+}
+
+KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(const KnobIPtr& knob,
+                                                     double time,
+                                                     ViewSpec view,
+                                                     ValueChangedReasonEnum reason)
+    : KnobDimensionsChange_RAII( knob.get() )
+{
+    if (_knob) {
+        _oneChange = true;
+        _time = _queuedTime = time;
+        _view = _queuedView = view;
+        _reason = _originalReason = _queuedReason = reason;
     }
 }
 
@@ -2128,7 +2143,7 @@ KnobDimensionsChange_RAII::collect(KnobHelper* knob,
     if (!c) {
         return false;
     }
-    if ( !c->_dimensions.empty() &&
+    if ( !c->_oneChange && !c->_dimensions.empty() &&
          ( (c->_reason != reason) || (c->_originalReason != originalReason) || !sameViewSpec(c->_view, view) ) ) {
         c->reportCollected();
     }
@@ -2141,6 +2156,9 @@ KnobDimensionsChange_RAII::collect(KnobHelper* knob,
         c->_inSetValue = true;
     }
     c->_dimensions.insert(dimension);
+    if (c->_oneChange) {
+        return true;
+    }
     c->_time = time;
     c->_view = view;
     c->_reason = reason;
@@ -2160,7 +2178,7 @@ KnobDimensionsChange_RAII::collectQueued(KnobHelper* knob,
     if (!c) {
         return false;
     }
-    if ( c->_queued && ( (c->_queuedReason != reason) || !sameViewSpec(c->_queuedView, view) ) ) {
+    if ( !c->_oneChange && c->_queued && ( (c->_queuedReason != reason) || !sameViewSpec(c->_queuedView, view) ) ) {
         c->reportQueued();
     }
     KnobHolder::ValueChanges* recording = KnobHolder::ValueChangesRecorder::current();
@@ -2168,6 +2186,9 @@ KnobDimensionsChange_RAII::collectQueued(KnobHelper* knob,
         c->_queuedRecording = recording;
     }
     c->_queued = true;
+    if (c->_oneChange) {
+        return true;
+    }
     c->_queuedTime = time;
     c->_queuedView = view;
     c->_queuedReason = reason;
