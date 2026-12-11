@@ -16,9 +16,11 @@ name: Python project round trip
 # allowlist) comes from the commit that the package was built from, which its NatronRenderer -v
 # prints, not from the branch of the run: a package that is older than the branch (its weekly
 # failed, or a run given by hand) lacks the fixes and the options of the newer commits (#2537).
-# Weekly (Sunday, after the package workflows) and on demand; never skipped: the packages are
-# rebuilt every week, with the plug-ins' moving branches. No macOS job yet (#2001 asks for the Linux
-# and Windows packages): the x86_64 DMG artifact of macos_x86_64.yml could be used the same way.
+# Weekly (Sunday, after the package workflows) and on demand; never skipped. The Windows packages
+# are rebuilt every week, the Linux ones only when their build key changed (linux_packages.yml):
+# on an unchanged week, the natron_testing Linux archive is the earlier build of the same commits.
+# No macOS job yet (#2001 asks for the Linux and Windows packages): the x86_64 DMG artifact of
+# macos_x86_64.yml could be used the same way.
 on:
   workflow_dispatch:
     inputs:
