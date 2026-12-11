@@ -94,9 +94,10 @@ This function sets the inputs of the kept Viewer named *name*, and its position 
 given. *inputs* is a dictionary of the script-names of nodes of this group, by input index (from 0
 to 9), e.g. ``{0: "Blur1"}``; it replaces the inputs that the Viewer had. The Viewer then follows
 its input nodes, as a connected Viewer does: when one is renamed, the Viewer saved with the project
-uses the new name, and when one is deleted, that input is no longer saved. A name that is not a
-node of the group is kept as it is in a *.ntp* file (the GUI then leaves that input unconnected),
-and dropped from a Python project.
+uses the new name, and when one is deleted, that input is no longer saved. The names are looked up
+when the function is called, so set the inputs after creating their nodes: a name that is not a node
+of the group, or an empty one, is ignored, as with a GUI, where a Viewer can't be connected to a node
+that doesn't exist.
 
 Returns *False* if the group keeps no Viewer of that name, as with a GUI, where the Viewers are
 nodes. Raises *ValueError* if an input index is not from 0 to 9.

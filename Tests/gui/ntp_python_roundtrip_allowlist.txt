@@ -24,6 +24,10 @@
 #1937 /ProjectGui/NodesGui/*{Viewer*}/[rgb]
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Width
 #1937 /ProjectGui/NodesGui/*{Viewer*}/Height
+# The parameters of a Viewer that NatronRenderer keeps without creating it: the .py doesn't write them
+# (Group.setViewerWithoutGui() sets its inputs and its position only). Natron 1 saved every parameter of a node:
+# the Viewer of Spaceship_Natron.ntp has four, at their defaults
+#1937 /Project/NodesCollection/{Viewer2}/{*} Spaceship/Spaceship_Natron.ntp
 
 # Kept by design (#2009 is fixed): an older project keeps the derivatives that it saved, which 2.6 no longer
 # computes (they depended on the order the keyframes were set in), so that it renders as before; the Python
@@ -60,17 +64,6 @@
 # Python has no parameter for a Double of 9 dimensions (the Extra Matrix of a Roto node and of its shapes):
 # getParam() returns None, so the exported lines do nothing
 #2456 */{extraMatrix}*
-
-# The inputs of a Viewer that NatronRenderer keeps without creating it: the re-saved .ntp writes them as the file
-# had them, the .py as a Viewer node saves them (its connected inputs, by label). A Viewer of Natron 1 (Spaceship)
-# loses its input in the .ntp, which also keeps four parameters of the 1.0 file at their defaults (userTextArea,
-# forceCaching, disableNode, highDefUpstream); the Viewers of older 2.x files keep their unconnected inputs
-# (Inputs_map items without a node: TestFrameBlend, TestRetimeTransform, TestTimeBlur)
-#2560 /Project/NodesCollection/{Viewer2}/{*} Spaceship/Spaceship_Natron.ntp
-#2560 /Project/NodesCollection/{Viewer2}/Inputs_map/#0 Spaceship/Spaceship_Natron.ntp
-#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestFrameBlend/frameblend.ntp
-#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestRetimeTransform/retimetransform.ntp
-#2560 /Project/NodesCollection/{Viewer1}/Inputs_map/#[1-9] TestTimeBlur/timeblur.ntp
 
 # The ICC profile menus of ReadPSD (openfx-arena): a profile that the machine doesn't have shows as an extra option,
 # "<name> (not installed)", that the plug-in adds and selects when its instance is created with the saved name (an
