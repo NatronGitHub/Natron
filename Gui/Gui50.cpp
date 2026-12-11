@@ -37,6 +37,7 @@
 #include <QDebug>
 #include <QThread>
 #include <QTimer>
+#include <QPointer>
 
 #include <QApplication> // qApp
 GCC_DIAG_UNUSED_PRIVATE_FIELD_OFF
@@ -821,6 +822,33 @@ Gui::getNodesEntitledForOverlays(NodesList & nodes) const
             }
         }
     }
+}
+
+void
+Gui::giveFocusToNewOverlaysLater()
+{
+    // queued: after the settings panel is built, and outside the action that showed it. Without it, the overlays
+    // still get GainFocus before their first pen or key action (ViewerTab::giveFocusToNewOverlays(nodes, ...)).
+    if (_imp->_newOverlaysFocusQueued) {
+        // e.g. a project load that opens many panels
+        return;
+    }
+    _imp->_newOverlaysFocusQueued = true;
+    QTimer::singleShot(0, this, [this]() {
+        _imp->_newOverlaysFocusQueued = false;
+        std::list<QPointer<ViewerTab> > viewers;
+        {
+            QMutexLocker k(&_imp->_viewerTabsMutex);
+            for (std::list<ViewerTab*>::const_iterator it = _imp->_viewerTabs.begin(); it != _imp->_viewerTabs.end(); ++it) {
+                viewers.push_back(*it);
+            }
+        }
+        for (std::list<QPointer<ViewerTab> >::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
+            if (*it) {
+                (*it)->giveFocusToNewOverlaysNow();
+            }
+        }
+    });
 }
 
 void

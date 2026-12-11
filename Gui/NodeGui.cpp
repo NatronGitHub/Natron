@@ -2085,6 +2085,10 @@ NodeGui::activate(bool triggerRender)
             (*it)->renderCurrentFrame(true);
         }
     }
+    if ( !isMultiInstanceChild && _graph->getGui() ) {
+        // its overlay, if it has one, gets GainFocus if a viewer has the keyboard focus
+        _graph->getGui()->giveFocusToNewOverlaysLater();
+    }
 }
 
 void
@@ -2960,6 +2964,10 @@ NodeGui::onDisabledKnobToggled(bool disabled)
     _disabledTopLeftBtmRight->setVisible(!enabled);
     _disabledBtmLeftTopRight->setVisible(!enabled);
     update();
+    if ( !disabled && _graph && _graph->getGui() ) {
+        // its overlay, if it has one, gets GainFocus if a viewer has the keyboard focus
+        _graph->getGui()->giveFocusToNewOverlaysLater();
+    }
 }
 
 void

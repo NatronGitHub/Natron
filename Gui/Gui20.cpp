@@ -631,6 +631,8 @@ Gui::removeViewerTab(ViewerTab* tab,
             graph->removeNode(gui);
         }
     } else {
+        // before it is hidden: the overlays that have the keyboard focus from it get LoseFocus
+        tab->notifyOverlaysViewerRemoved();
         tab->hide();
 
 

@@ -468,6 +468,14 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    as the window system reports them. Pass the held modifiers to the pen events too, e.g.
    ``drag(..., modifiers="Ctrl")``.
 
+.. function:: setWindowActive(target, active)
+
+   Deactivate the window of *target* (*active* ``False``), as when the user switches to another
+   application: the widget that has the focus in that window gets *FocusOut*, and Natron sees the window
+   as inactive. Activated again (*active* ``True``), the window gives the focus back to that widget
+   (*FocusIn*). A key or a press in a deactivated window activates it, as a click would. No real window is
+   activated or deactivated: it needs the synthetic focus (``NATRON_TEST_NO_FOCUS``, the default).
+
 .. function:: getEdgeLine(node, inputNb)
 
    Return the arrow of the input *inputNb* of *node* (its fully qualified name, e.g. ``"Group1.Blur1"``), or its

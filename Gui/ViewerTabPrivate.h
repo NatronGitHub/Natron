@@ -55,6 +55,27 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+/**
+ * @brief An application event filter that makes the keyboard focus of the overlays follow that of the viewer's widget
+ * tree (the ViewerTab, its ViewerGL, its spin boxes...): ViewerTab::updateOverlaysFocus() at each FocusIn and FocusOut.
+ **/
+class ViewerTabFocusTracker
+    : public QObject
+{
+public:
+    explicit ViewerTabFocusTracker(ViewerTab* tab)
+        : QObject(tab)
+        , _tab(tab)
+    {
+    }
+
+protected:
+    virtual bool eventFilter(QObject* target, QEvent* e) OVERRIDE FINAL;
+
+private:
+    ViewerTab* _tab;
+};
+
 struct ViewerTabPrivate
 {
     struct InputName
@@ -200,6 +221,16 @@ struct ViewerTabPrivate
 
     bool hasPenDown;
     bool hasCaughtPenMotionWhileDragging;
+
+    // The keyboard focus of the overlays: "An interact instance should be issued a gain focus action before any key
+    // or pen actions are issued, and a lose focus action when it goes" (ofxInteracts.rst). overlaysFocused is true
+    // while the keyboard focus is in the viewer's widget tree (focusTracker); focusedOverlays are the overlays that
+    // got GainFocus from this viewer and no LoseFocus since (ViewerTab::giveFocusToNewOverlays()); loseFocusOnPenUp
+    // is true when the focus went during a drag: the overlays get LoseFocus after its pen up, not in the middle of it.
+    bool overlaysFocused;
+    std::list<NodeWPtr> focusedOverlays;
+    bool loseFocusOnPenUp;
+    ViewerTabFocusTracker* focusTracker; // owned by the ViewerTab
 
     ViewerTabPrivate(ViewerTab* publicInterface,
                      ViewerInstance* node);

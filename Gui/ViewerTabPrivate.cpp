@@ -153,6 +153,10 @@ ViewerTabPrivate::ViewerTabPrivate(ViewerTab* publicInterface,
     , fps(24.)
     , hasPenDown(false)
     , hasCaughtPenMotionWhileDragging(false)
+    , overlaysFocused(false)
+    , focusedOverlays()
+    , loseFocusOnPenUp(false)
+    , focusTracker(NULL)
 {
     infoWidget[0] = infoWidget[1] = NULL;
 }
