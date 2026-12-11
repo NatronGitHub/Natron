@@ -33,6 +33,7 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <list>
 #include <memory>
@@ -50,6 +51,7 @@
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/Image.h"
 #include "Engine/ImageKey.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
@@ -454,4 +456,37 @@ TEST_F(ImageCacheTest, NodeCacheIsTrimmedWhenTheSystemIsShortOfMemory)
     fill(0xF100);
     appPTR->waitForCacheThreads();
     EXPECT_LE(before + 8 * imageSize, appPTR->getCachesTotalMemorySize() ) << "the node cache did not grow again";
+}
+
+// The size of an image (Image::size(), which the cache reads to account for its entries) read while another thread
+// grows the image (Image::ensureBounds(), which swaps its buffer and bitmap): it reads no buffer or bitmap that the
+// other thread is changing (ThreadSanitizer reported such reads), and it only grows. In a normal build this checks only
+// that the size grows; the race itself is found by the ThreadSanitizer job, which runs this test.
+TEST(CacheEntrySize, SizeReadWhileAnotherThreadGrowsTheImage)
+{
+    // with a bitmap, as the images in the cache have
+    ImagePtr img = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), RectD(0., 0., 16., 16.), RectI(0, 0, 16, 16), 0, 1.,
+                                            eImageBitDepthFloat, eImagePremultiplicationPremultiplied, eImageFieldingOrderNone, true );
+    const int nSteps = 100;
+    std::atomic<bool> grown{false};
+    std::thread grower([img, &grown]() {
+        for (int i = 1; i <= nSteps; ++i) {
+            img->ensureBounds( RectI(0, 0, 16 + 4 * i, 16) );
+        }
+        grown = true;
+    });
+    std::size_t previous = 0;
+    bool shrank = false;
+    while (!grown) {
+        const std::size_t current = img->size();
+        if (current < previous) {
+            shrank = true;
+        }
+        previous = current;
+    }
+    grower.join();
+    EXPECT_FALSE(shrank) << "the size of the image got smaller while it grew";
+    const std::size_t width = 16 + 4 * nSteps;
+    // the RGBA float pixels, and one byte of bitmap per pixel
+    EXPECT_EQ( width * 16 * 4 * sizeof(float) + width * 16, img->size() );
 }
