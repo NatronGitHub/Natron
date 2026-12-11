@@ -185,8 +185,11 @@ details.
      - The clip-preference restrictions of the contexts are not enforced
        (PARTIAL).
    * - Image effects 3.8, 3.11, 4.7
-     - A PAR mismatch is not resampled, and a frame-rate change is not mapped
-       to the output frame range (PARTIAL).
+     - A PAR mismatch is resampled only by a Reformat that the Node Graph
+       proposes or that Python inserts, to the other inputs' PAR rather than
+       the smallest of all (project loads and later upstream PAR changes keep
+       it), and a frame-rate change is not mapped to
+       the output frame range (PARTIAL).
    * - Image effects 5.4, 5.21
      - Non-tiled input clips can get less than their RoD, and plug-ins
        without multi-resolution support get no padded inputs (PARTIAL,

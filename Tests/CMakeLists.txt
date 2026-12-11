@@ -672,9 +672,10 @@ foreach(_natron_gui_test ${NatronGuiTests_SCRIPTS})
             "OFX_PLUGIN_PATH=${_natron_gui_test_ofx_path}")
     endif()
 endforeach()
-# the PyPlug that test_pyplug_export_version.py exports (#1527)
+# the PyPlug that test_pyplug_export_version.py exports (#1527), and the one that test_graph_par_reformat.py
+# creates with the Tab dialog
 if(TEST gui.pyplug_export_version)
-    set_property(TEST gui.pyplug_export_version APPEND PROPERTY ENVIRONMENT
+    set_property(TEST gui.pyplug_export_version gui.graph_par_reformat APPEND PROPERTY ENVIRONMENT
         "NATRON_PLUGIN_PATH=${CMAKE_CURRENT_SOURCE_DIR}/data/pyplugs;PYTHONDONTWRITEBYTECODE=1")
 endif()
 # splitting a pane with an OpenGL view in it gives no OpenGL error: an incomplete framebuffer (Qt's warning),
