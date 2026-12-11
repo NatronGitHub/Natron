@@ -231,6 +231,13 @@ if [ "$s" = 1 ] && grep -q "port dir ImageMagick7 failed" "$tmp/log"; then
 else
     fail "collect -S macos: port dir: status $s" "$(cat "$tmp/log")"
 fi
+# -c: a copy of Natron's tools/ without git (the tart VM)
+mkdir -p "$tmp/nogit"
+"$script" collect -S -p macos -a arm64 -n "$tmp/nogit" -c "$commit" -o "$tmp/macos-sdk-c" -s "$tmp/macos-sdk-c/SOURCES.txt" > "$tmp/log" 2>&1 ||
+    fail "collect -S -c macos" "$(cat "$tmp/log")"
+expect "collect -c: the commit given" "$tmp/macos-sdk-c/SOURCES-MANIFEST.txt" "^commit	$commit$"
+s=0; "$script" collect -S -p macos -a arm64 -n "$tmp/nogit" -c 1234567 -o "$tmp/macos-sdk-c2" -s "$tmp/c2.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "not a full commit sha" "$tmp/log"; then pass "collect -c: a short sha is refused"; else fail "collect -c short: status $s" "$(cat "$tmp/log")"; fi
 out=$tmp/windows-sdk
 rm -f "$tmp/bin/pacman"
 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$out" -s "$tmp/wsdk-SOURCES.txt" > "$tmp/log" 2>&1 ||
