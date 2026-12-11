@@ -449,7 +449,8 @@ is a good choice for a high-quality master that other applications can read.
 For distribution files, render an image sequence or a high-quality master
 first, then convert it with ``ffmpeg``: this gives access to all the options of
 the encoders, and to audio. WriteFFmpeg does not write audio. See
-:doc:`tutorials-ffmpeg`.
+:doc:`tutorials-ffmpeg`, and :doc:`tutorials-delivery` for the format to give
+to each recipient.
 
 
 .. _compositing-projects-readers-gpl:
