@@ -36,7 +36,8 @@ plugins() {
     done
 }
 
-ALL=(IO Misc CImg Shadertoy Arena GMIC)
+# openfx-gmic's bundle has G'MIC's major version in its name (GMIC4.ofx.bundle, #2671)
+ALL=(IO Misc CImg Shadertoy Arena GMIC4)
 plugins macos MacOS "${ALL[@]}"
 plugins linux Linux-x86-64 "${ALL[@]}"
 plugins windows Win64 "${ALL[@]}" ArenaCL
@@ -46,10 +47,23 @@ check "a complete Windows package, with an extra bundle" 0 "^Info:" "$tmp/window
 
 for b in "${ALL[@]}"; do
     rm -rf "$tmp/linux/$b.ofx.bundle"
-    check "a package without $b" 1 "^Error: the package has no $b\.ofx\.bundle" "$tmp/linux"
+    b_re="$b"
+    [ "$b" != GMIC4 ] || b_re='GMIC[*]' # (the pattern of check-plugin-bundles.sh)
+    check "a package without $b" 1 "^Error: the package has no $b_re\.ofx\.bundle" "$tmp/linux"
     plugins linux Linux-x86-64 "${ALL[@]}"
 done
-rm -rf "$tmp/linux/Arena.ofx.bundle" "$tmp/linux/GMIC.ofx.bundle"
+plugins linux Linux-x86-64 IO Misc CImg Shadertoy Arena GMIC5
+check "another G'MIC major" 0 "^Info: the package has the IO Misc CImg Shadertoy Arena GMIC5 plug-in bundles$" "$tmp/linux"
+plugins linux Linux-x86-64 IO Misc CImg Shadertoy Arena GMIC
+check "openfx-gmic before the rename (GMIC.ofx.bundle)" 0 "^Info: the package has the IO Misc CImg Shadertoy Arena GMIC plug-in bundles$" "$tmp/linux"
+plugins linux Linux-x86-64 "${ALL[@]}" GMIC
+check "an old GMIC.ofx.bundle next to GMIC4.ofx.bundle" 1 "^Error: the package has more than one GMIC\*\.ofx\.bundle .*: (GMIC\.ofx\.bundle GMIC4|GMIC4\.ofx\.bundle GMIC)\.ofx\.bundle$" "$tmp/linux"
+plugins linux Linux-x86-64 "${ALL[@]}"
+rm "$tmp/linux/GMIC4.ofx.bundle/Contents/Linux-x86-64/GMIC4.ofx"
+touch "$tmp/linux/GMIC4.ofx.bundle/Contents/Linux-x86-64/GMIC.ofx"
+check "a G'MIC bundle whose binary has another name" 1 "^Error: .*/GMIC4\.ofx\.bundle has no Contents/<arch>/GMIC4\.ofx" "$tmp/linux"
+plugins linux Linux-x86-64 "${ALL[@]}"
+rm -rf "$tmp/linux/Arena.ofx.bundle" "$tmp/linux/GMIC4.ofx.bundle"
 out=$(run "$tmp/linux" 2>&1 || true)
 if [ "$(echo "$out" | grep -c '^Error:')" = 2 ]; then
     echo "PASS every missing bundle is reported"

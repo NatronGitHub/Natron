@@ -27,6 +27,11 @@
   #error NatronSource must be the portable tree (ISCC /DNatronSource=<tree>, see build-Windows-installer.sh)
 #endif
 #define Src NatronSource
+; openfx-gmic's bundle in the portable tree, GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, ISCC
+; /DGmicBundle=<name>, see build-Windows-installer.sh)
+#ifndef GmicBundle
+  #error GmicBundle must be the name of the G'MIC bundle (ISCC /DGmicBundle=GMIC4.ofx.bundle, see build-Windows-installer.sh)
+#endif
 ; The licence page: Natron's licence notice followed by the GPL 2.0 and the GPL 3.0 (ISCC
 ; /DNatronLicense=<file>, written by build-Windows-installer.sh)
 #ifndef NatronLicense
@@ -141,7 +146,9 @@ Type: filesandordirs; Name: "{app}\bin\assetimporters"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\bin\mesa"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Arena.ofx.bundle"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\CImg.ofx.bundle"; Check: IsNatronInstall
-Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\GMIC.ofx.bundle"; Check: IsNatronInstall
+; every G'MIC bundle: GMIC.ofx.bundle (older versions) and GMIC<G'MIC major>.ofx.bundle of any major
+; (Inno Setup runs [InstallDelete] before it installs [Files], the new G'MIC bundle among them)
+Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\GMIC*.ofx.bundle"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\IO.ofx.bundle"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Misc.ofx.bundle"; Check: IsNatronInstall
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Shadertoy.ofx.bundle"; Check: IsNatronInstall
@@ -162,7 +169,7 @@ Type: filesandordirs; Name: "{app}\Plugins\__pycache__"
 Type: filesandordirs; Name: "{app}\Plugins\PyPlugs\__pycache__"
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Arena.ofx.bundle"
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\CImg.ofx.bundle"
-Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\GMIC.ofx.bundle"
+Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\GMIC*.ofx.bundle"
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\IO.ofx.bundle"
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Misc.ofx.bundle"
 Type: filesandordirs; Name: "{app}\Plugins\OFX\Natron\Shadertoy.ofx.bundle"
@@ -188,7 +195,7 @@ Source: "{#Src}\Plugins\natron_convert_project.py"; DestDir: "{app}\Plugins\"; C
 Source: "{#Src}\Plugins\PyPlugs\*"; DestDir: "{app}\Plugins\PyPlugs\"; Components: pyplugs; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Plugins\OFX\Natron\Arena.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Arena.ofx.bundle\"; Components: arena; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Plugins\OFX\Natron\CImg.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\CImg.ofx.bundle\"; Components: cimg; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Src}\Plugins\OFX\Natron\GMIC.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\GMIC.ofx.bundle\"; Components: gmic; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Plugins\OFX\Natron\{#GmicBundle}\*"; DestDir: "{app}\Plugins\OFX\Natron\{#GmicBundle}\"; Components: gmic; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Plugins\OFX\Natron\IO.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\IO.ofx.bundle\"; Components: io; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Plugins\OFX\Natron\Misc.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Misc.ofx.bundle\"; Components: misc; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\*"; DestDir: "{app}\Plugins\OFX\Natron\Shadertoy.ofx.bundle\"; Components: stoy; Flags: ignoreversion recursesubdirs createallsubdirs

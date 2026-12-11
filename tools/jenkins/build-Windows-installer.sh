@@ -185,9 +185,14 @@ installPlugin Misc
 installPlugin CImg
 installPlugin Shadertoy
 installPlugin Arena ARENA_DLL
-installPlugin GMIC GMIC_DLL
+# openfx-gmic's bundle, GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
+    installPlugin "$(basename "$b" .ofx.bundle)" GMIC_DLL
+done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
+# the one G'MIC bundle (check-plugin-bundles.sh), which Natron.iss installs (GmicBundle)
+GMIC_BUNDLE="$(basename "${TMP_PORTABLE_DIR}"/Plugins/OFX/Natron/GMIC*.ofx.bundle)"
 
 location="${TMP_PORTABLE_DIR}"
 mkdir -p "$location/docs" "$location/bin" "$location/lib" "$location/Resources" "$location/Plugins/PyPlugs"
@@ -433,7 +438,7 @@ NATRON_ISS_LICENSE="${TMP_PATH}/Natron-Setup-LICENSE.txt"
     echo
     cat "${TMP_PORTABLE_DIR}/docs/LICENSE-GPL-3.0.txt"
 } > "${NATRON_ISS_LICENSE}"
-(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/DNatronLicense=$(cygpath -w "${NATRON_ISS_LICENSE}")" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
+(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/DNatronLicense=$(cygpath -w "${NATRON_ISS_LICENSE}")" "/DGmicBundle=${GMIC_BUNDLE}" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
 if [ ! -f "${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe" ]; then
     echo "Error: ISCC did not make ${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe"
     exit 1

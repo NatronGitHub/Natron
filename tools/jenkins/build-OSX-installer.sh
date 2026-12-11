@@ -195,8 +195,10 @@ else
     echo "APPLNtrn" > "${package}/Contents/PkgInfo"
 fi
 
-for bin in IO Misc CImg Arena GMIC Shadertoy Extra Magick OCL; do
-    ofx_binary="${package}/Contents/Plugins/OFX/Natron/${bin}.ofx.bundle/Contents/MacOS/${bin}.ofx"
+# every plug-in bundle (GMIC<G'MIC major>.ofx.bundle among them: GMIC4.ofx.bundle, #2671)
+for bundle in "${package}/Contents/Plugins/OFX/Natron"/*.ofx.bundle; do
+    bin="$(basename "$bundle" .ofx.bundle)"
+    ofx_binary="${bundle}/Contents/MacOS/${bin}.ofx"
 
     #Strip binary
     if [ -x "$ofx_binary" ] && [ "$COMPILE_TYPE" != "debug" ]; then
