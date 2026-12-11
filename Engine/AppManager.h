@@ -649,7 +649,8 @@ public:
     GPUContextPool* getGPUContextPool() const;
     /// the backend of a GPU API (GPURender.h), nullptr if this build or OS doesn't have the API
     GPUApiBackend* getGPUBackend(GPUApi api) const;
-    /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs; false if none
+    /// Lists the devices of api again (the tests, e.g. with a fake driver), while no render runs, and updates the
+    /// host properties of the API; false if none
     bool reprobeGPUApi(GPUApi api, std::string* why = nullptr);
 
 

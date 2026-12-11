@@ -596,6 +596,34 @@ of the calling thread, and their binaries are kept in the per-user cache
 location (``OpenCL``, private to the user), which **Clear all caches**
 empties.
 
+**CUDA** (``Engine/GPURenderCUDA.cpp``, openfx HostSupport's CUDA component;
+Linux and Windows only, nothing CUDA is built on macOS). The CUDA driver
+(``libcuda.so.1``, ``nvcuda.dll`` from System32) is loaded at run time, so the
+build needs no CUDA toolkit. The devices are those that CUDA enumerates,
+after ``CUDA_VISIBLE_DEVICES`` and ``CUDA_DEVICE_ORDER``, with their UUID as
+the key (``GPU-…``, from ``cuDeviceGetUuid_v2``, which is also the UUID of a
+MIG instance). A stored UUID that is gone matches nothing else: two identical
+GPUs must not swap silently. Each device's primary context is retained while
+the device is used, and is current during the session (HostSupport's
+``ContextScope``) and on the threads of the multi-thread suite
+(``GPUBufferBackend::threadScope()``). Without it, the plug-in's kernels on
+those threads run on device 0. The queue of a frame is a HostSupport
+``CUDA::Stream`` (``CU_STREAM_NON_BLOCKING``). The session opens it, and the
+plug-in gets it (``kOfxImageEffectPropCudaStream``) only if the plug-in also
+supports streams; ``readOutput()`` waits for it. A sticky CUDA error (for
+example ``CUDA_ERROR_ILLEGAL_ADDRESS`` from a plug-in's kernel) breaks the
+device's context for the whole process. ``deviceFailed()`` then disables the
+device for the session (``disableDevice()``, with a warning). The render that
+got it renders again without CUDA, and the next frames use the other enabled
+devices. HostSupport frees each session's device memory with ``cuMemFree``,
+which waits for the device's other streams, so frames rendered in parallel on
+one GPU wait for each other at the end of each CUDA node. The tests use a fake
+CUDA driver (``Tests/FakeCUDA``), a library that both the ``Tests`` binary
+(through ``setCUDAProcAddressForTests()`` and
+``AppManager::reprobeGPUApi()``) and the test plug-in load, so they run on any
+Linux or Windows machine. ``NATRON_TESTS_CUDA_REAL=1`` runs them on the
+machine's CUDA driver.
+
 .. _maint-renderroi-example:
 
 Worked example: the life of a ``renderRoI`` call

@@ -107,7 +107,13 @@ TEST(OfxHostProperties, NotYetSupported15Features)
     ASSERT_TRUE(OFX::Host::ImageEffect::gImageEffectHost != NULL);
     OFX::Host::Property::Set& props = hostProps();
     EXPECT_EQ( std::string("true"), props.getStringProperty(kOfxImageEffectPropCPURenderSupported) );
-    EXPECT_EQ( std::string("false"), props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
+    // CUDA (GPURenderCUDA.cpp, Linux and Windows): "true", streams included, when a CUDA device can render
+    {
+        const GPUApiBackend* cuda = appPTR->getGPUBackend(GPUApi::CUDA);
+        const std::string renders = (cuda && cuda->hasUsableDevice()) ? "true" : "false";
+        EXPECT_EQ( renders, props.getStringProperty(kOfxImageEffectPropCudaRenderSupported) );
+        EXPECT_EQ( renders, props.getStringProperty(kOfxImageEffectPropCudaStreamSupported) );
+    }
     // Metal (macOS): both ways of passing images when a Metal device can render, whatever the Preferences
     const GPUApiBackend* metal = appPTR->getGPUBackend(GPUApi::Metal);
     const std::string metalSupported = ( metal && metal->hasUsableDevice() ) ? "true" : "false";

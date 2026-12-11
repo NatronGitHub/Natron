@@ -37,6 +37,11 @@ Graphics card:
   ``GL_EXT_framebuffer_object``) and ``GL_ARB_vertex_array_object`` (or
   ``GL_APPLE_vertex_array_object``). Without them, these plug-ins render on
   the CPU.
+- CUDA rendering, which some OpenFX plug-ins can use on Linux and Windows,
+  needs an NVIDIA graphics card and an NVIDIA driver for CUDA 11.0 or later.
+  The CUDA toolkit is not needed. The cards that Natron found are listed in
+  Edit → Preferences → GPU Rendering, under "Active CUDA devices". macOS has
+  no CUDA.
 - If the graphics driver does not meet these requirements, Natron can use a
   slower software OpenGL renderer: see :ref:`the FAQ <software-opengl>`.
 

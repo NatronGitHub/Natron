@@ -316,7 +316,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G13
      - `ofxGPURender.h:546-617 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L546-L617>`__ CUDA: host descriptor kOfxImageEffectPropCudaRenderSupported / CudaStreamSupported RO, "false" when unsupported; CudaEnabled MAY; CudaStream "will only be set if the host and plug-in both support CUDA streams"
      - DEFAULT / MUST
-     - Host "false" for both (ofxhIE:5507-5508; Natron never sets them). CudaEnabled = 0 in render args. HostSupport adds kOfxImageEffectPropCudaStream to the inArgs only in a CUDA ``GPURenderScope`` with a stream, when the host and the plug-in both support streams (``cudaStreamsSupported()``); Natron has no CUDA renders, so it is never set.
+     - On Linux and Windows, the host sets both to "true" once a CUDA device can render, else "false" (``CUDABackend::setHostProperties``, Engine/GPURenderCUDA.cpp); on macOS, which has no CUDA, they stay "false" (ofxhIE:5507-5508). CudaEnabled is 1 only in a CUDA render (HostSupport's ``GPURenderScope`` with ``API::CUDA``), 0 otherwise. HostSupport adds kOfxImageEffectPropCudaStream, the frame's stream, to the inArgs only when the plug-in supports streams too (``cudaStreamsSupported()``); a plug-in without streams gets none and waits for its own work. Tests ``Tests/CUDARender_Test.cpp`` (fake driver ``Tests/FakeCUDA``).
      - OK
    * - G14
      - `ofxGPURender.h:626-676 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L626-L676>`__ Metal: host kOfxImageEffectPropMetalRenderSupported "false"; MetalEnabled MAY

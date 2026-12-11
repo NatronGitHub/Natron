@@ -38,6 +38,7 @@
 #include <QtCore/QString>
 
 #include "Engine/AppManager.h"
+#include "Engine/GPURenderCUDA.h"
 #include "Engine/GPURenderMetal.h"
 #include "Engine/GPURenderOpenCL.h"
 
@@ -588,6 +589,11 @@ createGPUBufferBackend(GPUApi api)
         break;
 #endif
     case GPUApi::CUDA:
+#ifdef NATRON_HAVE_CUDA
+        return createCUDABackend();
+#else
+        break;
+#endif
     case GPUApi::OpenGL:
         break;
     }
