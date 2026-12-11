@@ -125,14 +125,15 @@ jobs:
           mkdir dist
           if [ -n "$PACKAGE_RUN_ID" ]; then
             gh run download "$PACKAGE_RUN_ID" -R "$GITHUB_REPOSITORY" -n Natron-Linux-x86_64 -D dist
+            echo "NATRON_FROM=the package of linux_packages.yml run $PACKAGE_RUN_ID" >> "$GITHUB_ENV"
           else
             gh release download natron_testing -R "$GITHUB_REPOSITORY" -p 'Natron-*-Linux-x86_64.tar.xz' -p natron_testing-commit.txt -D dist
             echo "natron_testing commit: $(cat dist/natron_testing-commit.txt)"
+            echo "NATRON_FROM=the package of the natron_testing pre-release" >> "$GITHUB_ENV"
           fi
           tar -xJf dist/*.tar.xz -C dist
           P=$(dirname "$(find "$PWD/dist" -maxdepth 2 -name NatronRenderer -type f | head -1)")
           [ -x "$P/NatronRenderer" ] || { echo "::error::no NatronRenderer in the package"; exit 1; }
-          "$P/NatronRenderer" -v | head -3 || true
           {
             echo "RENDERER=$P/NatronRenderer"
             echo "IDIFF=$([ -x "$P/bin/idiff" ] && echo "$P/bin/idiff")"
@@ -166,7 +167,22 @@ jobs:
             echo "IDIFF="
             echo "OFX_DIRS=$PWD/Plugins:$PWD/build/Tests/OfxPlugins"
             echo "PYPLUGS=$PWD/natron/Gui/Resources/PyPlugs"
+            echo "NATRON_FROM=built from source"
           } >> "$GITHUB_ENV"
+
+      - name: Report the commit of the soaked Natron
+        continue-on-error: true
+        timeout-minutes: 10
+        # the package may be older than the soak scripts (#2738): which commit the results are of. A package
+        # gives it with -v; a source build is of its checkout (its -v gives a placeholder commit, #2746)
+        run: |
+          if [ "$NATRON_BUILD" = source ]; then
+            commit="--sha=$(git -C natron rev-parse HEAD)" git_dir=natron
+          else
+            commit=$RENDERER git_dir=soak
+          fi
+          bash soak/.github/workflows/natron_commit.sh "$commit" "$git_dir" "Soaked Natron (Linux)" "$NATRON_FROM" \
+            "the soak scripts are of the run's commit, not of %s"
 
       - name: Soak
         run: |
@@ -273,6 +289,7 @@ jobs:
           fi
           [ -n "$run_id" ] || { echo "::error::no successful build_installer.yml run on RB-2.6: give package_run_id"; exit 1; }
           echo "build_installer.yml run $run_id"
+          echo "NATRON_FROM=the portable zip of build_installer.yml run $run_id" >> "$GITHUB_ENV"
           # the portable zip (not the -Setup, -tests or -unit_tests_failures artifacts), unzipped with Windows'
           # tar (older runs uploaded the unzipped tree, used as is)
           gh run download "$run_id" -R "$GITHUB_REPOSITORY" -p 'Natron-*-Windows-x86_64' -D dist
@@ -323,7 +340,22 @@ jobs:
             echo "OFX_DIRS=$(cygpath -w "$PWD/ofx-plugins");$(cygpath -w "$PWD/build/Tests/OfxPlugins")"
             echo "PYPLUGS=$(cygpath -w "$PWD/natron/Gui/Resources/PyPlugs")"
             echo "BUNDLE_BIN="
+            echo "NATRON_FROM=built from source"
           } >> "$GITHUB_ENV"
+
+      - name: Report the commit of the soaked Natron
+        continue-on-error: true
+        timeout-minutes: 10
+        # the package may be older than the soak scripts (#2738): which commit the results are of. A package
+        # gives it with -v; a source build is of its checkout (its -v gives a placeholder commit, #2746)
+        run: |
+          if [ "$NATRON_BUILD" = source ]; then
+            commit="--sha=$(git -C natron rev-parse HEAD)" git_dir=natron
+          else
+            commit=$RENDERER git_dir=soak
+          fi
+          bash soak/.github/workflows/natron_commit.sh "$commit" "$git_dir" "Soaked Natron (Windows)" "$NATRON_FROM" \
+            "the soak scripts are of the run's commit, not of %s"
 
       - name: Soak
         run: |

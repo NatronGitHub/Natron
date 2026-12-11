@@ -98,7 +98,9 @@ jobs:
         mkdir dist
         if [ -n "${RUN_ID}" ]; then
           gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -n Natron-Linux-x86_64 -D dist
+          echo "NATRON_FROM=linux_packages.yml run ${RUN_ID}" >> "${GITHUB_ENV}"
         else
+          echo "NATRON_FROM=the natron_testing pre-release" >> "${GITHUB_ENV}"
           gh release download natron_testing -R "${GITHUB_REPOSITORY}" -D dist \
             -p 'Natron-RB-2.6-Linux-x86_64.tar.xz' -p 'Natron-RB-2.6-Linux-x86_64-commits.txt'
         fi
@@ -129,6 +131,7 @@ jobs:
           [ -n "${RUN_ID}" ] || { echo "::error::no successful Build Installer run on RB-2.6"; exit 1; }
         fi
         echo "Build Installer run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+        echo "NATRON_FROM=build_installer.yml run ${RUN_ID}" >> "${GITHUB_ENV}"
         # the portable zip (not the -Setup, -tests, -unit_tests_failures or compare- artifacts), unzipped
         # with Windows' tar (older runs uploaded the unzipped tree, used as is)
         gh run download "${RUN_ID}" -R "${GITHUB_REPOSITORY}" -p 'Natron-*-Windows-x86_64' -D dist
@@ -147,13 +150,13 @@ jobs:
 
     - name: Find the commit of the package
       id: package
+      timeout-minutes: 10
+      # the package may be older than the run's commit (#2738): the log and the job summary say which
+      # commit it is, and of when; the driver, corpus and allowlist of that commit check it (#2537)
       run: |
-        version=$(timeout 120 "${RENDERER}" -v < /dev/null 2>&1 || true)
-        echo "${version}"
-        # "Natron version 2.6 at commit <sha> on branch <branch>" (the first such line)
-        sha=$(echo "${version}" | sed -n '/ at commit [0-9a-f]\{40\} /{s/.* at commit \([0-9a-f]\{40\}\) .*/\1/p;q;}')
-        [ -n "${sha}" ] || { echo "::error::NatronRenderer -v gives no commit: cannot check out the driver and allowlist of the package"; exit 1; }
-        echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+        bash Natron/.github/workflows/natron_commit.sh "${RENDERER}" Natron "${{ matrix.os }} package" "${NATRON_FROM}" \
+          "the driver, corpus and allowlist of %s check it" ||
+          { echo "::error::no commit for the package: cannot check out the driver and allowlist of the package"; exit 1; }
 
     - name: Check out the commit of the package
       uses: actions/checkout@v7
@@ -161,23 +164,6 @@ jobs:
         ref: ${{ steps.package.outputs.sha }}
         path: Natron-package
         persist-credentials: false
-
-    - name: Report the commit of the package
-      env:
-        SHA: ${{ steps.package.outputs.sha }}
-      run: |
-        date=$(git -C Natron-package log -1 --format=%cs)
-        echo "Package: [${SHA:0:10}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA}) of ${date}" | tee -a "${GITHUB_STEP_SUMMARY}"
-        if [ "${SHA}" != "${GITHUB_SHA}" ]; then
-          msg="the ${{ matrix.os }} package is of ${SHA:0:10} (${date}), not of the run's commit ${GITHUB_SHA:0:10}: the driver, corpus and allowlist of ${SHA:0:10} check it"
-          if [ "$(( $(date +%s) - $(git -C Natron-package log -1 --format=%ct) ))" -gt $(( 7 * 86400 )) ]; then
-            # its package workflow has published nothing for more than a week
-            echo "::warning::${msg} (more than a week old)"
-          else
-            # e.g. a merge came after the package was built
-            echo "::notice::${msg}"
-          fi
-        fi
 
     # The zips of the BayMax and Spaceship assets: SourceForge is slow (about 30 minutes for both)
     # and sometimes flaky. They never change (Natron 2.3.12 examples).
