@@ -461,9 +461,12 @@ bundleDesktopLibs "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
 # binaries still have their symbol tables
 "$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
 
-# strip binaries
+# strip binaries, but not Tests, which is removed after its run: DebuggerBacktrace's test checks
+# that gdb shows the frames of the test's own functions
 if [ "$COMPILE_TYPE" != "debug" ]; then
-    strip -s "${TMP_PORTABLE_DIR}/bin"/* &>/dev/null || true
+    for f in "${TMP_PORTABLE_DIR}/bin"/*; do
+        [ "${f##*/}" = Tests ] || strip -s "$f" &>/dev/null || true
+    done
     strip -s "${TMP_PORTABLE_DIR}/lib"/* &>/dev/null || true
     strip -s "${TMP_PORTABLE_DIR}/bin"/*/* &>/dev/null || true
 fi
