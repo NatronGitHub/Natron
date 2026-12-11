@@ -90,6 +90,7 @@ set(Tests_SOURCES
     OfxCustomParamInterp_Test.cpp
     OfxDrawSuite_Test.cpp
     OfxFrameRange_Test.cpp
+    OfxGotoTime_Test.cpp
     OfxHostOverlayHandle_Test.cpp
     OfxHostProperties_Test.cpp
     OfxImageMemory_Test.cpp
