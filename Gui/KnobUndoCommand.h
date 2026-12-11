@@ -46,6 +46,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/TimeLine.h"
 #include "Engine/Curve.h"
 #include "Engine/Knob.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/RotoContext.h"
@@ -174,6 +175,9 @@ private:
 
             ++i;
         }
+        // a menu gets back its active entry, which setValue() replaced with the option of the value: a menu that was
+        // never set stays so (#2744)
+        _choiceEntry.restore();
 
         ///This will refresh all dimensions
         knobUI->onInternalValueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronGuiEdited);
@@ -220,6 +224,7 @@ private:
             _time = time;
             // the selected Roto items that keep their own value, which the edit replaces (#2533)
             _itemStates.record(knob);
+            _choiceEntry.record(knob);
         }
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
@@ -335,6 +340,7 @@ private:
     bool _firstRedoCalled;
     double _time; // the time of the change: the current time at the first redo
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the change
+    ChoiceActiveEntryState _choiceEntry; // the active entry of a menu before the change
 };
 
 

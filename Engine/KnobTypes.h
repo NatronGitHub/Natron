@@ -547,7 +547,14 @@ public:
     /// the value's index, without making it the active entry (a menu that was never set stays at its index when its
     /// options change). Not const: it reads the value (getValue()).
     ChoiceOption getActiveEntry();
+    /// The active entry (the one of the master if the knob is slaved), empty if the menu was never set: what a copy of
+    /// the knob gets (the clone functions), so that the copy of a menu that was never set isn't set either.
+    ChoiceOption getActiveEntryIfSet() const;
     void setActiveEntry(const ChoiceOption& opt);
+    /// Gives the menu back an active entry that a value set has replaced (an undo, a reset: see ChoiceActiveEntryState).
+    /// A set queued during a render makes the option of its value the active entry when the render is over: opt then
+    /// replaces it again, unless more values were queued after this call (onQueuedValuesDequeued()).
+    void restoreActiveEntry(const ChoiceOption& opt);
 
     int getNumEntries() const;
 
@@ -862,6 +869,13 @@ private:
     virtual void handleSignalSlotsForAliasLink(const KnobIPtr& alias, bool connect) OVERRIDE FINAL;
     virtual void onInternalValueChanged(int dimension, double time, ViewSpec view) OVERRIDE FINAL;
     virtual void cloneExtraData(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
+    // a menu reset to its default is as a new one: never set if its default is the first option, else set to its
+    // default option
+    virtual void onDefaultValueRestored(int dimension) OVERRIDE FINAL;
+    virtual void onQueuedValuesDequeued(std::size_t queuedCount) OVERRIDE FINAL;
+    // the active entry of a clone (the clone functions): returns whether it changed
+    bool cloneActiveEntry(const KnobChoice* other, int dimension, int otherDimension);
+
     virtual bool cloneExtraDataAndCheckIfChanged(KnobI* other, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual void cloneExtraData(KnobI* other, double offset, const RangeD* range, int dimension = -1, int otherDimension = -1) OVERRIDE FINAL;
     virtual void keyframeSet_virtual(int dimension, double time) OVERRIDE FINAL;
@@ -876,6 +890,10 @@ private:
     std::vector<ChoiceOption> _entries;
     std::vector<int> _displayOrder; // protected by _entriesMutex; empty: the natural order (never the identity)
     ChoiceOption _currentEntry; // protected by _entriesMutex
+    // restoreActiveEntry() during a render: the entry, and the number of values queued then (0: none), protected by
+    // _entriesMutex
+    ChoiceOption _entryAfterQueuedValues;
+    std::size_t _queuedValuesAtRestore = 0;
     bool _addNewChoice;
     static const std::string _typeNameStr;
     bool _isCascading;
@@ -958,6 +976,28 @@ private:
         KnobChoice::KeyframeOptionIDs ids;
     };
     std::vector<Record> _records;
+};
+
+/**
+ * @brief The active entry of a choice param as it is (KnobChoice::getActiveEntryIfSet(), empty if the menu was never
+ * set), which an undo command records before it changes the value, and gives back after it has set the old value back:
+ * setValue() makes the option of the value the active entry (KnobChoice::onInternalValueChanged()), so that a menu that
+ * was never set would become a set one, and a menu would lose the missing option that it keeps (e.g. a layer of an
+ * input that is not connected).
+ **/
+class ChoiceActiveEntryState
+{
+public:
+    /// Records the active entry of knob, if it is a choice param, unless it was recorded already
+    void record(const KnobIPtr& knob);
+
+    /// Gives the recorded knob, if it still exists and is not animated, its recorded active entry
+    void restore() const;
+
+private:
+    KnobIWPtr _knob;
+    ChoiceOption _entry;
+    bool _recorded = false;
 };
 
 /******************************KnobSeparator**************************************/

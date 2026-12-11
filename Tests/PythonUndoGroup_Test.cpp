@@ -39,6 +39,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/Bezier.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/NodeGroup.h"
@@ -841,4 +842,48 @@ TEST(PythonUndoGroup, RotoNodeEditUndoGivesTheShapesTheirOwnValues)
     command.redo();
     EXPECT_DOUBLE_EQ( 0.6, a->getOpacity(1.) ) << "after the redo";
     EXPECT_DOUBLE_EQ( 0.6, b->getOpacity(1.) ) << "after the redo";
+}
+
+// The undo of a group that set a menu that was never set gives back a menu that was never set: the copy of the knob
+// that the group records got the option that the menu showed, which the undo made its active entry. A layer menu
+// (Shuffle's output layer, "none" until its inputs are connected) then kept "none" as a missing option once its
+// inputs were connected, which the project files save as a chosen option (#2744, as #2729).
+TEST(PythonUndoGroup, UndoGivesBackAMenuThatWasNeverSet)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
+    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE(shuffle && constant);
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    ASSERT_TRUE( bool(layer) );
+    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+    ASSERT_GE( layer->getNumEntries(), 2 );
+    ASSERT_EQ( std::string(), layer->getActiveEntryIfSet().id ); // never set
+
+    // what "with app.undoGroup('Layer'): p.setValue(1)" does
+    PythonUndoGroupCommand command("Layer");
+    command.recordKnob(layer);
+    layer->setValue(1);
+    command.finish();
+    ASSERT_FALSE( command.isEmpty() );
+    EXPECT_EQ( layer->getEntryID_mt_safe(1), layer->getActiveEntryIfSet().id );
+
+    command.redo(); // the first redo does nothing
+    command.undo();
+    EXPECT_EQ( 0, layer->getValue() );
+    EXPECT_EQ( std::string(), layer->getActiveEntryIfSet().id ) << "the undo gives back a menu that was never set";
+    command.redo();
+    EXPECT_EQ( layer->getEntryID_mt_safe(1), layer->getActiveEntryIfSet().id ) << "the redo sets it again";
+    command.undo();
+
+    for (int i = 0; i < shuffle->getNInputs(); ++i) {
+        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    }
+    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+    EXPECT_EQ( color, layer->getActiveEntry().id );
 }

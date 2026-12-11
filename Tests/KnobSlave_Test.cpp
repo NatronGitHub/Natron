@@ -42,10 +42,13 @@
 #include "Engine/Curve.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/Project.h"
 #include "Engine/ViewIdx.h"
+
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -368,4 +371,37 @@ TEST_F(KnobSlaveTest, PartialUnlinkKeepsIgnoreMasterPersistence)
 
     _slave->unSlave(1, true);
     EXPECT_FALSE( _slave->isMastersPersistenceIgnored() );
+}
+
+// A menu that was never set, unlinked from a master that was never set either (Unlink, Declone), stays a menu that was
+// never set: the link and the unlink copy the master's state (KnobChoice::cloneExtraDataAndCheckIfChanged()), which gave
+// it the option that the master showed as its active entry. A layer menu (Shuffle's output layer, "none" until its inputs
+// are connected) then kept "none" as a missing option once its inputs were connected, which the project files save
+// as a chosen option (#2744, as #2729).
+TEST(KnobSlaveChoice, UnlinkedMenuThatWasNeverSetStaysSo)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr master = nodes.create(PLUGINID_OFX_SHUFFLE);
+    NodePtr shuffle = nodes.create(PLUGINID_OFX_SHUFFLE);
+    NodePtr constant = nodes.create(PLUGINID_OFX_CONSTANT);
+    ASSERT_TRUE(master && shuffle && constant);
+    KnobChoicePtr masterLayer = std::dynamic_pointer_cast<KnobChoice>( master->getKnobByName("outputLayer") );
+    KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+    ASSERT_TRUE(masterLayer && layer);
+    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+    ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+
+    ASSERT_TRUE( layer->slaveTo(0, masterLayer, 0) );
+    layer->unSlave(0, true /*copyState*/);
+    EXPECT_EQ( std::string(), layer->getActiveEntryIfSet().id ) << "the unlinked menu was never set";
+
+    for (int i = 0; i < shuffle->getNInputs(); ++i) {
+        ASSERT_TRUE( shuffle->connectInput(constant, i) );
+    }
+    ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+    EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+    EXPECT_EQ( color, layer->getActiveEntry().id );
 }
