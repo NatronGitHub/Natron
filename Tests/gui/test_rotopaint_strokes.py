@@ -31,17 +31,6 @@ def eraser_items():
     return [i for i in roto_items(context) if i.getScriptName().startswith("Eraser")]
 
 
-def paint_tool():
-    """The tool of the paint tool button of the viewer toolbar (its current action), if that button is down."""
-    QtWidgets = qt_modules()[2]
-    for w in all_widgets():
-        if w.metaObject().className() == "Natron::ViewerToolButton" and w.isVisible():
-            texts = [a.text() for a in w.actions()]
-            if "Eraser Tool" in texts:
-                return w.defaultAction().text() if w.isDown() else None
-    return None
-
-
 check(roto_items(context) == [], "a new RotoPaint has %d items" % len(roto_items(context)))
 check_close(displayed_red(cx, cy), GREY, 3, "the grey input before painting")
 
@@ -99,12 +88,7 @@ check(pencil.getNumControlPoints() == 3,
 
 # N again: the Eraser (after an undo, the first N selects the paint tool used last, the Pencil, and the next one the
 # Eraser); a drag along the brush stroke erases its paint
-for _ in range(3):
-    if paint_tool() == "Eraser Tool":
-        break
-    NatronGuiTest.sendKey("Viewer1", "N")
-    wait_idle()
-check(paint_tool() == "Eraser Tool", "N does not select the Eraser: %r" % paint_tool())
+select_roto_tool("N", "Eraser Tool")
 # The paint is read at zoom 1, on the row of the strokes; the eraser drag is at the fitted zoom. Zoomed out (0.27 on
 # a 1600x1000 window, less on CI's 1280x1024 xvfb screen), the viewer shows a render at a lower mipmap level (a
 # quarter of the resolution below zoom 0.25), filtered over a few canvas pixels: there the soft rim of the brush

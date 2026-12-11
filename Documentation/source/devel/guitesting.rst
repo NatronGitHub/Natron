@@ -444,6 +444,17 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    separated by commas. As for a real key press, a key that the target does not handle itself
    triggers the matching shortcut of the window's menus, e.g. *Edit > Undo*.
 
+.. function:: keyEvent(target, type, key, modifiers='')
+
+   Send one key press (*type* ``"press"``) or key release (``"release"``) of *key* to *target* (as for
+   :func:`sendKey`), without the shortcuts: e.g. a modifier key held during pen events, which the Roto
+   overlay counts from its key events (the Ctrl and Shift modifiers of the ellipse and rectangle tools, Ctrl
+   for the clone offset). *key* is a single key in the portable text of ``QKeySequence``, or ``"Shift"``,
+   ``"Ctrl"``, ``"Alt"`` or ``"Meta"`` for a modifier key; *modifiers* (as for :func:`penEvent`) are the
+   modifiers already held. The press of a modifier key has its own modifier, its release no longer has it,
+   as the window system reports them. Pass the held modifiers to the pen events too, e.g.
+   ``drag(..., modifiers="Ctrl")``.
+
 .. function:: getEdgeLine(node, inputNb)
 
    Return the arrow of the input *inputNb* of *node* (its fully qualified name, e.g. ``"Group1.Blur1"``), or its
