@@ -27,8 +27,9 @@
 
 #include <stdexcept>
 
-#include <boost/config.hpp> // BOOST_COMPILER
-#include <boost/predef.h> // BOOST_PREDEF_ macros
+#ifdef __APPLE__
+#include <AvailabilityMacros.h> // MAC_OS_X_VERSION_MIN_REQUIRED
+#endif
 
 CLANG_DIAG_OFF(deprecated)
 #include <QSplitter>
@@ -40,6 +41,7 @@ CLANG_DIAG_OFF(deprecated)
 #include <QItemSelectionModel>
 #include <QHeaderView>
 #include <QDir>
+#include <QSysInfo>
 CLANG_DIAG_ON(deprecated)
 #include <qhttpserver.h>
 
@@ -56,6 +58,26 @@ CLANG_DIAG_ON(deprecated)
 #include "Gui/TableModelView.h"
 
 #define THIRD_PARTY_LICENSE_DIR_PATH ":"
+
+namespace {
+// The compiler and its version, from the compiler's own macros
+QString
+compilerName()
+{
+#if defined(__clang__) // before __GNUC__, which clang defines too
+    return QString::fromUtf8("Clang version " __clang_version__);
+#elif defined(__GNUC__)
+    return QString::fromUtf8("GNU C++ version " __VERSION__);
+#elif defined(_MSC_FULL_VER)
+    return QString::fromUtf8("Microsoft Visual C++ version %1.%2.%3")
+           .arg(_MSC_FULL_VER / 10000000)
+           .arg( (_MSC_FULL_VER / 100000) % 100, 2, 10, QLatin1Char('0') )
+           .arg(_MSC_FULL_VER % 100000);
+#else
+    return QString::fromUtf8("unknown compiler");
+#endif
+}
+} // anon namespace
 
 NATRON_NAMESPACE_ENTER
 
@@ -144,195 +166,39 @@ AboutWindow::AboutWindow(QWidget* parent)
         QString argStr = ( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_COMMIT "\">")
                            + QString::fromUtf8(GIT_COMMIT).mid(0, 7)
                            + QString::fromUtf8("</a>") );
-#if BOOST_ARCH_ALPHA
-#define BOOST_ARCH_NAME BOOST_ARCH_ALPHA_NAME
-#elif BOOST_ARCH_ARM
-#define BOOST_ARCH_NAME BOOST_ARCH_ARM_NAME
-#elif BOOST_ARCH_BLACKFIN
-#define BOOST_ARCH_NAME BOOST_ARCH_BLACKFIN_NAME
-#elif BOOST_ARCH_CONVEX
-#define BOOST_ARCH_NAME BOOST_ARCH_CONVEX_NAME
-#elif BOOST_ARCH_IA64
-#define BOOST_ARCH_NAME BOOST_ARCH_IA64_NAME
-#elif BOOST_ARCH_M68K
-#define BOOST_ARCH_NAME BOOST_ARCH_M68K_NAME
-#elif BOOST_ARCH_MIPS
-#define BOOST_ARCH_NAME BOOST_ARCH_MIPS_NAME
-#elif BOOST_ARCH_PARISK
-#define BOOST_ARCH_NAME BOOST_ARCH_PARISK_NAME
-#elif BOOST_ARCH_PPC
-#define BOOST_ARCH_NAME BOOST_ARCH_PPC_NAME
-#elif BOOST_ARCH_PYRAMID
-#define BOOST_ARCH_NAME BOOST_ARCH_PYRAMID_NAME
-#elif BOOST_ARCH_RS6000
-#define BOOST_ARCH_NAME BOOST_ARCH_RS6000_NAME
-#elif BOOST_ARCH_SPARC
-#define BOOST_ARCH_NAME BOOST_ARCH_SPARC_NAME
-#elif BOOST_ARCH_SH
-#define BOOST_ARCH_NAME BOOST_ARCH_SH_NAME
-#elif BOOST_ARCH_SYS370
-#define BOOST_ARCH_NAME BOOST_ARCH_SYS370_NAME
-#elif BOOST_ARCH_SYS390
-#define BOOST_ARCH_NAME BOOST_ARCH_SYS390_NAME
-#elif BOOST_ARCH_Z
-#define BOOST_ARCH_NAME BOOST_ARCH_Z_NAME
-#elif BOOST_ARCH_X86_32
-#define BOOST_ARCH_NAME BOOST_ARCH_X86_32_NAME
-#elif BOOST_ARCH_X86_64
-#define BOOST_ARCH_NAME BOOST_ARCH_X86_64_NAME
-#else
-#define BOOST_ARCH_NAME "unknown arch"
-#endif
-
-#if BOOST_OS_AIX
-#define BOOST_OS_NAME BOOST_OS_AIX_NAME
-#define BOOST_OS BOOST_OS_AIX
-#elif BOOST_OS_AMIGAOS
-#define BOOST_OS_NAME BOOST_OS_AMIGAOS_NAME
-#define BOOST_OS BOOST_OS_AMIGAOS
-#elif BOOST_OS_ANDROID
-#define BOOST_OS_NAME BOOST_OS_ANDROID_NAME
-#define BOOST_OS BOOST_OS_ANDROID
-#elif BOOST_OS_BEOS
-#define BOOST_OS_NAME BOOST_OS_BEOS_NAME
-#define BOOST_OS BOOST_OS_BEOS
-#elif BOOST_OS_BSD
-#define BOOST_OS_NAME BOOST_OS_BSD_NAME
-#define BOOST_OS BOOST_OS_BSD
-#elif BOOST_OS_CYGWIN
-#define BOOST_OS_NAME BOOST_OS_CYGWIN_NAME
-#define BOOST_OS BOOST_OS_CYGWIN
-#elif BOOST_OS_HAIKU
-#define BOOST_OS_NAME BOOST_OS_HAIKU_NAME
-#define BOOST_OS BOOST_OS_HAIKU
-#elif BOOST_OS_HPUX
-#define BOOST_OS_NAME BOOST_OS_HPUX_NAME
-#define BOOST_OS BOOST_OS_HPUX
-#elif BOOST_OS_IOS
-#define BOOST_OS_NAME BOOST_OS_IOS_NAME
-#define BOOST_OS BOOST_OS_IOS
-#elif BOOST_OS_IRIX
-#define BOOST_OS_NAME BOOST_OS_IRIX_NAME
-#define BOOST_OS BOOST_OS_IRIX
-#elif BOOST_OS_LINUX
-#define BOOST_OS_NAME BOOST_OS_LINUX_NAME
-#define BOOST_OS BOOST_OS_LINUX
-#elif BOOST_OS_MACOS
-#define BOOST_OS_NAME BOOST_OS_MACOS_NAME
-#define BOOST_OS BOOST_OS_MACOS
-#elif BOOST_OS_OS400
-#define BOOST_OS_NAME BOOST_OS_OS400_NAME
-#define BOOST_OS BOOST_OS_OS400
-#elif BOOST_OS_QNX
-#define BOOST_OS_NAME BOOST_OS_QNX_NAME
-#define BOOST_OS BOOST_OS_QNX
-#elif BOOST_OS_SOLARIS
-#define BOOST_OS_NAME BOOST_OS_SOLARIS_NAME
-#define BOOST_OS BOOST_OS_SOLARIS
-#elif BOOST_OS_UNIX
-#define BOOST_OS_NAME BOOST_OS_UNIX_NAME
-#define BOOST_OS BOOST_OS_UNIX
-#elif BOOST_OS_SVR4
-#define BOOST_OS_NAME BOOST_OS_SVR4_NAME
-#define BOOST_OS BOOST_OS_SVR4
-#elif BOOST_OS_VMS
-#define BOOST_OS_NAME BOOST_OS_VMS_NAME
-#define BOOST_OS BOOST_OS_VMS
-#elif BOOST_OS_WINDOWS
-#define BOOST_OS_NAME BOOST_OS_WINDOWS_NAME
-#define BOOST_OS BOOST_OS_WINDOWS
-#elif BOOST_OS_BSD_BSDI
-#define BOOST_OS_NAME BOOST_OS_BSD_BSDI_NAME
-#define BOOST_OS BOOST_OS_BSD_BSDI
-#elif BOOST_OS_BSD_DRAGONFLY
-#define BOOST_OS_NAME BOOST_OS_BSD_DRAGONFLY_NAME
-#define BOOST_OS BOOST_OS_BSD_DRAGONFLY
-#elif BOOST_OS_BSD_FREE
-#define BOOST_OS_NAME BOOST_OS_BSD_FREE_NAME
-#define BOOST_OS BOOST_OS_BSD_FREE
-#elif BOOST_OS_BSD_NET
-#define BOOST_OS_NAME BOOST_OS_BSD_NET_NAME
-#define BOOST_OS BOOST_OS_BSD_NET
-#elif BOOST_OS_BSD_OPEN
-#define BOOST_OS_NAME BOOST_OS_BSD_OPEN_NAME
-#define BOOST_OS BOOST_OS_BSD_OPEN
-#else
-#define BOOST_OS_NAME "unknown OS"
-#define BOOST_OS BOOST_VERSION_NUMBER_NOT_AVAILABLE
-#endif
-
-        QString osVer = QString::fromUtf8(BOOST_OS_NAME);
-#if BOOST_OS_MACOS >= BOOST_VERSION_NUMBER(10,0,0)
-        // special case for OSX, detect min/max versions
-        // see #include <AvailabilityMacros.h>
-        //    MAC_OS_X_VERSION_MIN_REQUIRED
-        //    MAC_OS_X_VERSION_MAX_ALLOWED
-        //#define MAC_OS_X_VERSION_10_0         1000
-        //#define MAC_OS_X_VERSION_10_1         1010
-        //#define MAC_OS_X_VERSION_10_2         1020
-        //#define MAC_OS_X_VERSION_10_3         1030
-        //#define MAC_OS_X_VERSION_10_4         1040
-        //#define MAC_OS_X_VERSION_10_5         1050
-        //#define MAC_OS_X_VERSION_10_6         1060
-        //#define MAC_OS_X_VERSION_10_7         1070
-        //#define MAC_OS_X_VERSION_10_8         1080
-        //#define MAC_OS_X_VERSION_10_9         1090
-        //#define MAC_OS_X_VERSION_10_10      101000
-        //#define MAC_OS_X_VERSION_10_10_2    101002
-        //#define MAC_OS_X_VERSION_10_10_3    101003
-        //#define MAC_OS_X_VERSION_10_11      101100
-        //#define MAC_OS_X_VERSION_10_11_2    101102
-        //#define MAC_OS_X_VERSION_10_11_3    101103
-        //#define MAC_OS_X_VERSION_10_11_4    101104
-        //#define MAC_OS_X_VERSION_10_12      101200
-        //#define MAC_OS_X_VERSION_10_12_1    101201
-        //#define MAC_OS_X_VERSION_10_12_2    101202
-        //#define MAC_OS_X_VERSION_10_12_4    101204
-        //#define MAC_OS_X_VERSION_10_13      101300
-        //#define MAC_OS_X_VERSION_10_13_1    101301
-        //#define MAC_OS_X_VERSION_10_13_2    101302
-        //#define MAC_OS_X_VERSION_10_13_4    101304
-        //#define MAC_OS_X_VERSION_10_14      101400
-        //#define MAC_OS_X_VERSION_10_14_1    101401
-        //#define MAC_OS_X_VERSION_10_14_4    101404
-        //#define MAC_OS_X_VERSION_10_15      101500
-        //#define MAC_OS_VERSION_11_0         110000
-        //#define MAC_OS_VERSION_11_1         110100
-        //#define MAC_OS_VERSION_11_3         110300
-        const bool version_available = true;
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 100000
-        const unsigned major = MAC_OS_X_VERSION_MIN_REQUIRED / 100;
-        const unsigned minor = (MAC_OS_X_VERSION_MIN_REQUIRED % 100) / 10;
-        const unsigned patch = MAC_OS_X_VERSION_MIN_REQUIRED % 10;
-#else
-        const unsigned major = MAC_OS_X_VERSION_MIN_REQUIRED / 10000;
+        // The system that the binary was compiled for
+#if defined(Q_OS_MACOS)
+        // with the oldest macOS version that it runs on (the deployment target)
+        QString osVer = QString::fromUtf8("macOS %1").arg(MAC_OS_X_VERSION_MIN_REQUIRED / 10000);
         const unsigned minor = (MAC_OS_X_VERSION_MIN_REQUIRED % 10000) / 100;
         const unsigned patch = MAC_OS_X_VERSION_MIN_REQUIRED % 100;
-#endif
-#else
-        //#define BOOST_VERSION_NUMBER(major,minor,patch) ( (((major)%100)*10000000) + (((minor)%100)*100000) + ((patch)%100000) )
-        const bool version_available = BOOST_OS != BOOST_VERSION_NUMBER_NOT_AVAILABLE;
-        const unsigned major = BOOST_OS/10000000;
-        const unsigned minor = (BOOST_OS-10000000*major)/100000;
-        const unsigned patch = BOOST_OS % 100000;
-#endif
-        // coverity[unsigned_compare]
-        if (version_available && major > 0) {
-            osVer += QString::fromUtf8(" %1").arg(major);
-            // coverity[unsigned_compare]
-            if (minor > 0 || patch > 0) {
-                osVer += QString::fromUtf8(".%1").arg(minor);
-                if (patch > 0) {
-                    osVer += QString::fromUtf8(".%1").arg(patch);
-                }
+        if (minor > 0 || patch > 0) {
+            osVer += QString::fromUtf8(".%1").arg(minor);
+            if (patch > 0) {
+                osVer += QString::fromUtf8(".%1").arg(patch);
             }
         }
+#elif defined(Q_OS_WIN)
+        const QString osVer = QString::fromUtf8("Windows");
+#elif defined(Q_OS_LINUX)
+        const QString osVer = QString::fromUtf8("Linux");
+#elif defined(Q_OS_FREEBSD)
+        const QString osVer = QString::fromUtf8("FreeBSD");
+#elif defined(Q_OS_NETBSD)
+        const QString osVer = QString::fromUtf8("NetBSD");
+#elif defined(Q_OS_OPENBSD)
+        const QString osVer = QString::fromUtf8("OpenBSD");
+#elif defined(Q_OS_UNIX)
+        const QString osVer = QString::fromUtf8("Unix");
+#else
+        const QString osVer = QString::fromUtf8("unknown OS");
+#endif
         QString gitStr = QString::fromUtf8("<p>%1</p>").arg(tr("This software was compiled from the source "
                                                                "code branch %1 at version %2 using %3 targeting %4 for %5.")
                                                             .arg( QString::fromUtf8("<a href=\"https://github.com/NatronGitHub/Natron/tree/" GIT_BRANCH "\">" GIT_BRANCH "</a>") ) // %1
                                                             .arg(argStr) // %2
-                                                            .arg( QString::fromUtf8(BOOST_COMPILER) ) // %3
-                                                            .arg( QString::fromUtf8(BOOST_ARCH_NAME) ) // %4
+                                                            .arg( compilerName() ) // %3
+                                                            .arg( QSysInfo::buildCpuArchitecture() ) // %4
                                                             .arg(osVer) );// %5
 
         aboutText.append(gitStr);
