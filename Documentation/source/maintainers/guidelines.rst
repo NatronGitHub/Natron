@@ -268,19 +268,57 @@ CI and packages
 
 The workflows are described in :doc:`github-builds`; the rules are:
 
-- **Exactly three full builds with tests per pull request:** macOS 15 arm64
-  (the system Xcode clang and MacPorts libraries), one Linux target (Ubuntu
-  24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
+- **Two tiers of pull requests.** A pull request in the **local tier** is
+  tested locally, plus a Linux build and test on the shared EC2 hosts (see
+  `Shared build machine`_), and skips the pull-request CI: it carries the
+  ``ci:skip`` label. The local tier is documentation, tests, scripts, and
+  small fixes to a single plug-in. The **CI tier** runs the full
+  pull-request CI below. It is everything else, and every change on this
+  list, even when it is also a test, a script or a small fix:
+
+  - build, CMake, workflow, SDK or packaging files (a test that only adds
+    its file to an existing CMake list stays in the local tier);
+  - shared code: the openfx public API and HostSupport, SupportExt,
+    openfx-io's IOSupport, and submodule bumps;
+  - Natron's Engine and Python API;
+  - openfx-io's FFmpeg code;
+  - the G'MIC and CImg sources, and the G'MIC parser;
+  - code that handles integer widths or paths;
+  - anything over about 300 lines across several components;
+  - pull requests from external contributors.
+
+  The author proposes the tier, the third reviewer confirms it in the final
+  reconciled review, and the maintainer may move a pull request to the other
+  tier. Every C or C++ change (sources or headers) keeps at least the
+  Windows jobs, in either tier: on a local-tier pull request, the
+  ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
+  still run when it changes a C or C++ file. *Why: the MSVC and MinGW
+  headers define macros, such as* ``near``, *that break code which builds
+  everywhere else.* Each repository adds the ``ci:skip`` check to its
+  workflows in its next workflow pull request; until then, its local-tier
+  pull requests run the full CI, which must then be green too.
+- **The weekly runs are the safety net** for the local tier: a weekly failure
+  traced to a local-tier pull request becomes an issue, and that kind of
+  change moves to the CI tier.
+- **Exactly three full builds with tests per CI-tier pull request:** macOS 15
+  arm64 (the system Xcode clang and MacPorts libraries), one Linux target
+  (Ubuntu 24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
   a macOS job that was cancelled or got no runner (the package runs'
   exception: `Runner shortages`_ below).
 - **Green CI means Linux and Windows passed**, judged by the latest run of each
-  job. A Windows job that didn't run for lack of a runner counts as green if
-  Linux passed: still queued after 3 hours, or cancelled or timed out before
-  its first build step (within 2 minutes of starting). A job cancelled because
-  a newer run superseded it (``concurrency``) doesn't count: judge the newer
-  run. A job that ran and failed is red.
+  job, or by the run before a rebase that touches none of the pull request's
+  files (see `Pull requests`_). For a local-tier pull request, green means its
+  local and EC2 Linux results, recorded in the final reconciled review (the
+  commands, their results and the sha they ran on), and its Windows jobs for a
+  C or C++ change; these results, too, still count after a rebase that touches
+  none of its files. A Windows job that didn't run for lack of a runner counts
+  as green if Linux passed (for the local tier, its EC2 Linux run): still
+  queued after 3 hours, or cancelled or timed out before its first build step
+  (within 2 minutes of starting). A job cancelled because a newer run
+  superseded it (``concurrency``) doesn't count: judge the newer run. A job
+  that ran and failed is red.
 - **In the package workflows (weekly, on demand, pre-release tags), the macOS
   DMGs are also tested on macOS 15,** besides the latest runner: that test
   blocks publishing when it runs and fails (known failures excepted), but not
@@ -291,7 +329,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   where CI lacks them, the GUI tests, plug-ins or Natron-Tests it touches);
   for a docs-only change, build the docs. On RB-2.6 that is a Qt 5 build; Qt 6
   is checked through RB-2.7. The full suite on every platform is GitHub CI's
-  job. Push a test together with its fix, not before it.
+  job for CI-tier pull requests; the weekly runs cover the local tier. Push a
+  test together with its fix, not before it.
 - **Everything else is weekly, never nightly,** or run by hand: extra C++
   standards, Qt 6, Debug builds, other compilers and OS versions, and the
   packages. When a weekly run builds, and what it keeps, is in
@@ -299,10 +338,12 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **Dispatch the weekly-only jobs when they matter:** when a pull request
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
-- **Watching a run:** one watcher per run, polling at most every 5 minutes,
-  and every wait has a deadline (``timeout``). Wait on a process id or a file,
-  never on ``pgrep -f`` with a pattern that also matches the waiting shell
-  itself.
+- **Watching a run:** one watcher per run, and every wait has a deadline
+  (``timeout``). Wait with ``gh event listen`` (a preview command, only on
+  accounts enabled for event subscriptions), or else on a process id or a
+  file; never with a short sleep loop, and never on ``pgrep -f`` with a
+  pattern that also matches the waiting shell itself. Polls are at least 5
+  minutes apart.
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
   dependency cache per OS. Workflow artifacts (not published on a release)
@@ -569,21 +610,37 @@ The process, for every pull request, code or documentation:
    more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
-   draft (step 5).
+   draft (step 5). A local-tier pull request (see `CI and packages`_) gets
+   the ``ci:skip`` label before it is marked ready; its local tests and its
+   Linux run on the EC2 hosts take the place of CI, except for the Windows
+   jobs of a C or C++ change. Without a C or C++ change, no real run is
+   expected, and the check above doesn't apply.
    Never rebase the RB-2.6 to RB-2.7 forward merge.
-4. **CI passes:** the maintainer reviews it. **Only after the maintainer's
-   approval** is it merged: an approval that names the pull request (or a
-   listed set of them), given by the maintainer directly; an approval relayed
-   by someone else doesn't count. A condition ("merge when CI passes") is
-   fine, for the pull requests it names. It is merged only when the reviewers
-   say "merge" on the final head, every finding they raised is fixed or
-   answered, CI passes on that head, and it is rebased on the latest base
-   branch. A pull request that changes after the approval needs the
+4. **CI passes** (for a local-tier pull request, its local and EC2 results; see
+   `CI and packages`_): the maintainer reviews it. **Only after the
+   maintainer's approval** is it merged: an approval that names the pull
+   request (or a listed set of them), given by the maintainer directly; an
+   approval relayed by someone else doesn't count. A condition ("merge when CI
+   passes") is fine, for the pull requests it names. It is merged only when the
+   reviewers say "merge" on the final head, every finding they raised is fixed
+   or answered, CI passes on that head, and it is rebased on the latest base
+   branch. A rebase that touches none of its files needs no new CI run: none of
+   the base's new commits changes a file of the pull request (``git diff
+   --name-only <old base> <new base>`` shares no file with it), so every commit
+   is "=" in ``git range-diff``. The push of that rebase may start a run, but
+   the reviewers judge green from the run before the rebase (or, for the local
+   tier, from the local and EC2 results before it), and the final reconciled
+   review says so. The merge doesn't wait for that new run, but if it fails
+   before the merge, it counts (step 5). Approved, green pull requests that
+   share no file are merged one after another in the same way, each rebased on
+   the merge before it without a CI re-run; each still needs the maintainer's
+   approval. A pull request that changes after the approval needs the
    reviewers' re-check, not a new approval. Only the person coordinating the
-   reviews merges. Never enable auto-merge; the administrator override is
-   used only for the approving review that the maintainer's own account can't
-   give (GitHub doesn't let an author approve their own pull request).
-5. **CI fails:** put it back to draft, fix it, and go back to step 2.
+   reviews merges. Never enable auto-merge; the administrator override is used
+   only for the approving review that the maintainer's own account can't give
+   (GitHub doesn't let an author approve their own pull request).
+5. **CI fails** (or, in the local tier, a local or EC2 test): put it back to
+   draft, fix it, and go back to step 2.
 
 Merge methods (Natron): squash a pull request that fixes one issue; rebase (one
 commit per issue) a pull request that fixes several; a merge commit for the
@@ -917,15 +974,33 @@ Shared build machine
 --------------------
 
 These rules hold on any machine that several people or jobs build on at the
-same time, such as the maintainer's macOS build Mac.
+same time, such as the maintainer's macOS build Mac and the two shared Linux
+hosts on EC2.
 
-- **Heavy jobs take a build slot.** Every configure, build, long test run or
-  SDK build takes one of the two slots of the machine's build-slot script,
-  and releases it when it ends; each builds with ``-j4`` at most. A job takes
-  a slot only while the load average is below 30, at least 20% of the memory
-  is free and the disk has at least 30 GB free (50 GB for the second slot);
-  otherwise it waits. The container SDK image build may run beside the two
-  slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **Builds and tests that don't need macOS go to the EC2 Linux hosts** when
+  one of them is free (no other job on it, see below): ``ec2-small`` (4
+  cores) or ``ec2-med`` (8 cores). The Mac takes them only when both are
+  busy; reference-host checks stay on the Mac.
+- **The EC2 hosts are shared with other projects.** Check them first
+  (``tmux ls``, ``uptime`` and ``nvidia-smi``), run each job with ``nice
+  19`` in a tmux session named ``<session name>-<label>``, so that
+  ``tmux ls`` shows whose it is, and build through ccache where it is
+  installed (``ec2-med``): ``-DCMAKE_C_COMPILER_LAUNCHER=ccache
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache``.
+- **Heavy jobs take a build slot** on the Mac. Every configure, build, long
+  test run or SDK build takes one of the two slots of the machine's
+  build-slot script, and releases it when it ends; each builds with ``-j4``
+  at most. A job takes a slot only while the 1-minute load average is below
+  40, at least 20% of the memory is free and the disk has at least 30 GB free
+  (50 GB for the second slot); otherwise it waits. A job holds a slot for 60
+  minutes at most: past that, the script frees its slot for the next job, so
+  split a longer job into steps that each take the slot again
+  (``build-slot.sh status`` flags the holders past 45 minutes). The
+  container SDK image build may run beside the two slots. *Why: overload has
+  crashed the machine, and every job on it, twice.*
+- **Reuse a pull request's build tree.** Its later review rounds build
+  incrementally in the same worktree and build directory, instead of a new
+  one each time.
 - **Every slot job shows its session.** ``build-slot.sh status`` shows each
   job that holds or waits for a slot with its label and the session it
   belongs to, recorded when the job asks for a slot. A detached job started
@@ -943,9 +1018,9 @@ same time, such as the maintainer's macOS build Mac.
   a missing port stops and asks.
 - **Build and run under** ``/tmp``: build trees and test binaries go into the
   shared scratch directory under ``/tmp``, one ``mktemp -d`` directory per
-  job, never into ``~/Documents`` or a worktree there. *Why: macOS asks for
-  the privacy (TCC) permission of every new binary that touches*
-  ``~/Documents``.
+  job or pull request, never into ``~/Documents`` or a worktree there.
+  *Why: macOS asks for the privacy (TCC) permission of every new binary that
+  touches* ``~/Documents``.
 - **Clean only your own scratch entries,** and only those untouched for 12
   hours, not open by any process, and holding no uncommitted or unpushed git
   work. Never delete the whole scratch directory, and never touch the
@@ -973,11 +1048,11 @@ same time, such as the maintainer's macOS build Mac.
   in the host's safe mode (no third-party plug-ins), with an empty home
   directory and a timeout. A GUI run (for screenshots) needs the
   maintainer's agreement, like any GUI launch above. It takes no build slot,
-  but waits while the load average is above 30. The non-commercial reference
-  host refuses third-party OpenFX plug-ins, so only its built-in nodes can be
-  compared. Public text about these checks, their results or a decision
-  based on them (issues, pull requests, comments, the documentation) says
-  "the reference host", never its name.
+  but waits while the 1-minute load average is above 30. The non-commercial
+  reference host refuses third-party OpenFX plug-ins, so only its built-in
+  nodes can be compared. Public text about these checks, their results or a
+  decision based on them (issues, pull requests, comments, the
+  documentation) says "the reference host", never its name.
 
 Differences between the repositories
 ------------------------------------
@@ -1172,3 +1247,18 @@ and the rule each one replaced, so that the rules themselves need no dates:
        no bit-exact parity code, no ``-ffast-math``, parity tests with
        tolerances. Every CMake build uses Ninja (it replaced Unix
        Makefiles, and CMake builds no longer use MacPorts' ``gmake``).
+   * - 2026-12-11
+     - Two tiers of pull requests: the local tier (documentation, tests,
+       scripts, small single-plug-in fixes) is tested locally and on the EC2
+       Linux hosts and skips the pull-request CI (``ci:skip``), except for
+       the Windows jobs of a C or C++ change; the CI tier keeps the full CI
+       (it replaced the full CI on every pull request). The weekly runs are
+       the local tier's safety net. A rebase that touches none of a pull
+       request's files needs no new CI run, and approved, green pull
+       requests that share no file merge one after another without a CI
+       re-run (it replaced a CI run after every rebase). Builds and tests
+       that don't need macOS go to the EC2 hosts first, and a pull request's
+       later rounds reuse its build tree. On the shared Mac, a slot needs a
+       1-minute load average below 40 (it replaced below 30), and a job
+       holds it 60 minutes at most. Waits use ``gh event listen``, a process
+       id or a file, never a short sleep loop.
