@@ -34,6 +34,7 @@
 #include <utility>
 #include <stdexcept>
 
+#include <QThread>
 #include <QTextStream>
 #include <QSettings>
 #include <QFile>
@@ -867,6 +868,48 @@ Gui::sortAllPluginsToolButtons()
     }
 }
 
+static void
+findOrCreateToolButtonRecursive(Gui* gui,
+                                const PluginGroupNodePtr& n)
+{
+    gui->findOrCreateToolButton(n);
+    const std::list<PluginGroupNodePtr>& children = n->getChildren();
+    for (std::list<PluginGroupNodePtr>::const_iterator it = children.begin(); it != children.end(); ++it) {
+        findOrCreateToolButtonRecursive(gui, *it);
+    }
+}
+
+void
+Gui::createPluginsToolButtons()
+{
+    const std::list<PluginGroupNodePtr>& topLevel = appPTR->getTopLevelPluginsToolButtons();
+    for (std::list<PluginGroupNodePtr>::const_iterator it = topLevel.begin(); it != topLevel.end(); ++it) {
+        findOrCreateToolButtonRecursive(this, *it);
+    }
+    sortAllPluginsToolButtons();
+}
+
+void
+Gui::rebuildPluginsToolButtons()
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // Deleted later, not now: a caller may be a slot of one of these menus, or run while one is open.
+    // The tool bar's buttons (QToolBar::addWidget()'s actions, which delete their button).
+    const QList<QAction*> toolBarActions = _imp->_toolBox->actions();
+    for (QAction * action : toolBarActions) {
+        _imp->_toolBox->removeAction(action);
+        action->deleteLater();
+    }
+    _imp->_toolButtonMenuOpened = 0;
+    for (std::size_t i = 0; i < _imp->_toolButtons.size(); ++i) {
+        _imp->_toolButtons[i]->deleteMenuAndActionLater();
+        _imp->_toolButtons[i]->deleteLater();
+    }
+    _imp->_toolButtons.clear();
+    createPluginsToolButtons();
+    addToolButttonsToToolBar();
+}
+
 ToolButton*
 Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
 {
@@ -972,7 +1015,7 @@ Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
         ///the behavior of Natron via the Preferences Readers/Writers tabs.
         QMenu* imageMenu = pluginsToolButton->getMenu();
         assert(imageMenu);
-        QAction* createReaderAction = new QAction(this);
+        QAction* createReaderAction = new QAction(imageMenu); // deleted with the menu (rebuildPluginsToolButtons())
         QObject::connect( createReaderAction, SIGNAL(triggered()), this, SLOT(createReader()) );
         createReaderAction->setText( tr("Read") );
         QPixmap readImagePix;
@@ -982,7 +1025,7 @@ Gui::findOrCreateToolButton(const PluginGroupNodePtr & plugin)
         createReaderAction->setShortcut( QKeySequence(Qt::Key_R) );
         imageMenu->addAction(createReaderAction);
 
-        QAction* createWriterAction = new QAction(this);
+        QAction* createWriterAction = new QAction(imageMenu);
         QObject::connect( createWriterAction, SIGNAL(triggered()), this, SLOT(createWriter()) );
         createWriterAction->setText( tr("Write") );
         QPixmap writeImagePix;

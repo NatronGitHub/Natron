@@ -19,6 +19,8 @@
 
 // A plug-in that supports OpenGL render but sets kOfxImageEffectPropCPURenderSupported (OFX 1.5.1) to
 // "false" can only render with OpenGL: Natron must treat it like an OpenGL render support of "needed".
+// The plug-ins that Natron doesn't offer for new nodes (Plugin::isOffered()): which ones, their project nodes, the
+// documentation, and the versions, readers and writers that the lookups pick.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -28,14 +30,33 @@
 
 #include "Global/Macros.h"
 
+#include <memory>
+#include <string>
+#include <vector>
+
 #include <gtest/gtest.h>
 
 #include <ofxGPURender.h>
 #include <ofxhPropertySuite.h>
 
+#include <QtCore/QByteArray>
+#include <QtCore/QFileInfo>
+#include <QtCore/QString>
+#include <QtCore/QTemporaryDir>
+
+#include "Engine/AppInstance.h"
+#include "Engine/AppManager.h"
+#include "Engine/CreateNodeArgs.h"
+#include "Engine/NodeGroup.h"
+#include "Engine/DocumentationGroups.h"
+#include "Engine/Node.h"
 #include "Engine/OfxHost.h"
+#include "Engine/PlaceholderNode.h"
+#include "Engine/Plugin.h"
+#include "Engine/Project.h"
 
 #include "OfxTestPlugin.h"
+#include "TestUtils.h"
 
 NATRON_NAMESPACE_USING
 
@@ -58,6 +79,73 @@ apply(PluginOpenGLRenderSupport openGLSupport,
 
     return NATRON_NAMESPACE::OfxHost::applyCPURenderSupport(openGLSupport, props);
 }
+
+// CPU "false", and only the GPU API that Natron doesn't build on this OS: never offered, on any host
+const char* const kGPUApisOtherOSOnly = "net.natron.test.GPUApisOtherOSOnly";
+
+Plugin*
+pluginOf(const char* pluginID,
+         int majorVersion = -1)
+{
+    try {
+        return appPTR->getPluginBinary(QString::fromUtf8(pluginID), majorVersion, -1, false);
+    } catch (const std::exception&) {
+        return 0;
+    }
+}
+
+// every version of pluginID but except (the shared plug-ins may have other versions of the test plug-ins' IDs)
+std::vector<Plugin*>
+versionsOf(const char* pluginID,
+           const Plugin* except = 0)
+{
+    std::vector<Plugin*> versions;
+    const PluginsMap& plugins = appPTR->getPluginsList();
+    PluginsMap::const_iterator found = plugins.find(pluginID);
+
+    if ( found != plugins.end() ) {
+        for (Plugin * plugin : found->second) {
+            if (plugin != except) {
+                versions.push_back(plugin);
+            }
+        }
+    }
+
+    return versions;
+}
+
+// Marks plug-ins as not offered for the scope (as a re-probe does), and restores them
+class NotOfferedScope
+{
+public:
+    NotOfferedScope() = default;
+    NotOfferedScope(const NotOfferedScope&) = delete;
+    NotOfferedScope& operator=(const NotOfferedScope&) = delete;
+
+    ~NotOfferedScope()
+    {
+        for (Plugin * plugin : _plugins) {
+            plugin->setOffered(true, std::string());
+        }
+    }
+
+    void add(Plugin* plugin)
+    {
+        if ( plugin && plugin->setOffered(false, "not offered by the test") ) {
+            _plugins.push_back(plugin);
+        }
+    }
+
+    void add(const std::vector<Plugin*>& plugins)
+    {
+        for (Plugin * plugin : plugins) {
+            add(plugin);
+        }
+    }
+
+private:
+    std::vector<Plugin*> _plugins;
+};
 }
 
 // The default ("true", what every plug-in written before OFX 1.5.1 gets) changes nothing.
@@ -78,12 +166,14 @@ TEST(OfxCPURenderSupport, NoCPURender)
     EXPECT_EQ( ePluginOpenGLRenderSupportNone, apply(ePluginOpenGLRenderSupportNone, "false") );
 }
 
-// The plug-in scan (HostSupport's ImageEffect::canRenderOnHost()) offers a test plug-in that can't render on the CPU
+// Natron offers a test plug-in that can't render on the CPU (OfxHost::canOfferPlugin(), the rule of HostSupport's plug-in
+// scan, ImageEffect::canRenderOnHost())
 // (kOfxImageEffectPropCPURenderSupported "false", or OpenGL "needed") if, and only if, the host descriptor supports
 // one of its GPU APIs: the rule that lets the GPU tests skip such a plug-in instead of failing
 // (NatronTestPlugin::requireGPUOnlyTestPlugin()). The ones that can render on the CPU are always offered. Tests checks
 // it with the machine's devices, TestsOpenGLSoftware with a software OpenGL renderer, TestsCUDAFake with the fake CUDA
-// driver.
+// driver. The plug-ins that are not offered are registered all the same (a re-probe may offer them:
+// CUDARender.ReprobeChangesThePluginsOffered).
 TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
 {
     if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis", kNatronTestPluginGPURenderFailed }) ) {
@@ -91,6 +181,7 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
     }
     const bool openGL = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported });
     const bool buffers = NatronTestPlugin::hostSupportsAnyGPUApi({ kNatronTestGPUApisBufferProps });
+    const bool cuda = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropCudaRenderSupported });
     const struct
     {
         const char* id;
@@ -106,9 +197,356 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
         // CPU "false", with OpenGL and the buffer APIs, or the buffer APIs only
         { "net.natron.test.GPUApisNoCPU", openGL || buffers },
         { "net.natron.test.GPUApisNoCPUNoGL", buffers },
+        // CPU "false", CUDA only (it declares it only where Natron has CUDA: Linux and Windows)
+        { "net.natron.test.GPUApisCUDAOnly", cuda },
+        // CPU "false", only the buffer API that Natron doesn't build on this OS
+        { kGPUApisOtherOSOnly, false },
     };
     for (const auto& p : plugins) {
         EXPECT_EQ( p.offered, NatronTestPlugin::isAvailable(p.id) ) << p.id << " (host OpenGL " << openGL
                                                                     << ", buffer APIs " << buffers << ")";
+        const Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(p.id), -1, -1, false);
+        EXPECT_TRUE(plugin) << p.id << " is registered";
+        if (plugin) {
+            EXPECT_EQ( p.offered, plugin->getIsUserCreatable() ) << p.id << " is in the plug-in menus";
+            EXPECT_EQ( p.offered, NatronTest::notOfferedReason(*plugin).empty() ) << p.id << ": " << NatronTest::notOfferedReason(*plugin);
+        }
     }
+}
+
+// A project (.ntp or Python) that has a node of a plug-in that Natron doesn't offer (here one that can't render on the
+// CPU and declares only a GPU API that Natron doesn't build on this OS) loads it as the real node, not a placeholder, with no missing
+// plug-in, and the node fails to render with an error: it never renders on the CPU ("a host SHOULD render a plug-in
+// that sets this property to "false" only with a GPU API that the plug-in supports, never with images in CPU memory",
+// ofxGPURender.h). Outside a load, it gets no new node, and a placeholder for one (a pasted Group's child) says why;
+// the documentation still makes its node, out of the project, as DocumentationGroups lists it.
+TEST(OfxCPURenderSupport, ProjectNodeOfAPluginNotOfferedFailsToRender)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
+        return;
+    }
+    const Plugin* plugin = pluginOf(kGPUApisOtherOSOnly);
+    ASSERT_TRUE(plugin) << kGPUApisOtherOSOnly << " is registered";
+    ASSERT_FALSE( plugin->isOffered() );
+    EXPECT_NE( std::string::npos, PlaceholderNode::getMissingPluginReason(kGPUApisOtherOSOnly, 1, 0).toStdString().find("is not offered on this host: ") )
+            << PlaceholderNode::getMissingPluginReason(kGPUApisOtherOSOnly, 1, 0).toStdString();
+
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+
+    // no new node in the project
+    testing::internal::CaptureStdout();
+    testing::internal::CaptureStderr();
+    NodePtr refused = NatronTest::createNode(kGPUApisOtherOSOnly);
+    std::string output = testing::internal::GetCapturedStdout();
+    output += testing::internal::GetCapturedStderr();
+    EXPECT_FALSE(refused) << "no new node";
+    EXPECT_NE( std::string::npos, output.find("Cannot create a node of") ) << output;
+
+    // the documentation's node, out of the project (AppInstance::exportDocs(), DocumentationManager)
+    EXPECT_TRUE( DocumentationGroups::isDocumented(plugin) );
+    {
+        CreateNodeArgs args( kGPUApisOtherOSOnly, NodeCollectionPtr() );
+        args.setProperty(kCreateNodeArgsPropNoNodeGUI, true);
+        args.setProperty(kCreateNodeArgsPropOutOfProject, true);
+        args.setProperty(kCreateNodeArgsPropSilent, true);
+        NodePtr doc = app->createNode(args);
+        EXPECT_TRUE(doc) << "the documentation makes the page that it lists";
+        if (doc) {
+            doc->destroyNode(true /*blockingDestroy*/, false /*autoReconnect*/);
+        }
+    }
+
+    // a project with a node of GPUApis, which becomes one of the plug-in that is not offered, saved as .ntp and in
+    // Python format (whose script creates the node with app.createNode(), see AppInstance::createNodeInternal())
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    for (const ProjectFileFormatEnum format : { eProjectFileFormatText, eProjectFileFormatPython }) {
+        const bool python = (format == eProjectFileFormatPython);
+        SCOPED_TRACE(python ? "Python project" : ".ntp project");
+        const QString name = QString::fromUtf8(python ? "notoffered.py" : "notoffered.ntp");
+        {
+            NodePtr node = NatronTest::createNode("net.natron.test.GPUApis");
+            ASSERT_TRUE(node);
+            node->setScriptName("NotOffered");
+            QString savedPath;
+            ASSERT_TRUE( project->saveProject(dir, name, &savedPath, format) );
+        }
+        const QByteArray idTag = python ? QByteArray("\"net.natron.test.GPUApis\"") :
+                                 QByteArray("<Plugin_id>net.natron.test.GPUApis</Plugin_id>");
+        const QByteArray otherTag = python ? QByteArray("\"") + kGPUApisOtherOSOnly + "\"" :
+                                    QByteArray("<Plugin_id>") + kGPUApisOtherOSOnly + "</Plugin_id>";
+        QByteArray contents = NatronTest::readFile(dir + name);
+        const int id = contents.indexOf(idTag);
+        ASSERT_GE(id, 0) << contents.constData();
+        contents.replace(id, idTag.size(), otherTag);
+        ASSERT_EQ( -1, contents.indexOf(idTag) ) << "one node";
+        ASSERT_TRUE( NatronTest::writeFile(dir + name, contents) );
+        project->resetProject();
+
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        // no placeholder allowed: the plug-in isn't missing
+        const bool loaded = project->loadProject(dir, name, false, true, eMissingPluginsActionFail);
+        output = testing::internal::GetCapturedStdout();
+        output += testing::internal::GetCapturedStderr();
+        ASSERT_TRUE(loaded) << output;
+        EXPECT_EQ( std::string::npos, output.find("Cannot create a node of") ) << output;
+        NodePtr node = project->getNodeByName("NotOffered");
+        ASSERT_TRUE(node) << output;
+        EXPECT_FALSE( dynamic_cast<PlaceholderNode*>( node->getEffectInstance().get() ) ) << "the real node";
+        EXPECT_EQ( std::string(kGPUApisOtherOSOnly), node->getPluginID() );
+
+        const int cpuRenders = NatronTestPlugin::counter("GPUApisOtherOSOnly.CPU");
+        testing::internal::CaptureStdout();
+        const bool rendered = bool( NatronTestPlugin::renderFrame(node, 1.) );
+        output = testing::internal::GetCapturedStdout();
+        EXPECT_FALSE(rendered) << "it can't render on the CPU, nor with a GPU API of this build";
+        EXPECT_NE( std::string::npos, output.find("cannot render on the CPU") ) << output;
+        EXPECT_EQ( cpuRenders, NatronTestPlugin::counter("GPUApisOtherOSOnly.CPU") ) << "never on the CPU";
+        node.reset();
+        project->resetProject();
+    }
+}
+
+// The version that a node gets without a version (app.createNode("X"), a node shortcut) or with a major version that
+// doesn't exist is an offered one: here ReadCDR 90.0 when 91.0 (and any other version) isn't offered. A major version that exists is kept,
+// offered or not (a project's node).
+TEST(OfxCPURenderSupport, NewNodesGetAnOfferedVersion)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ PLUGINID_OFX_READCDR }) ) {
+        return;
+    }
+    Plugin* v90 = pluginOf(PLUGINID_OFX_READCDR, 90);
+    Plugin* v91 = pluginOf(PLUGINID_OFX_READCDR, 91);
+    ASSERT_TRUE(v90 && v91);
+    ASSERT_EQ( 90, v90->getMajorVersion() );
+    ASSERT_EQ( 91, v91->getMajorVersion() );
+    EXPECT_EQ( v91, pluginOf(PLUGINID_OFX_READCDR) ) << "the highest version";
+
+    NotOfferedScope notOffered;
+    notOffered.add( versionsOf(PLUGINID_OFX_READCDR, v90) );
+    EXPECT_EQ( v90, pluginOf(PLUGINID_OFX_READCDR) ) << "the highest offered version";
+    EXPECT_EQ( v90, pluginOf(PLUGINID_OFX_READCDR, 95) ) << "no such major: the highest offered version";
+    EXPECT_EQ( v90, pluginOf(PLUGINID_OFX_READCDR, 90) );
+    EXPECT_EQ( v91, pluginOf(PLUGINID_OFX_READCDR, 91) ) << "the major version asked for, offered or not";
+    notOffered.add(v90);
+    EXPECT_EQ( v91, pluginOf(PLUGINID_OFX_READCDR) ) << "none is offered: the highest version";
+}
+
+// The readers and writers of a format (the Read and Write nodes' decoders and encoders) are the offered ones, which
+// follow the re-probes: here ReadCDR and WritePFM, the only plug-ins of the "natrontestversion" files, when none of
+// their versions is offered, and when one is (the maps of the formats are made at startup, with every reader and
+// writer).
+TEST(OfxCPURenderSupport, ReadersAndWritersAreTheOfferedOnes)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ PLUGINID_OFX_READCDR, PLUGINID_OFX_WRITEPFM }) ) {
+        return;
+    }
+    const std::string format("natrontestversion");
+    ASSERT_EQ( std::string(PLUGINID_OFX_READCDR), appPTR->getReaderPluginIDForFileType(format) );
+    ASSERT_EQ( std::string(PLUGINID_OFX_WRITEPFM), appPTR->getWriterPluginIDForFileType(format) );
+    {
+        NotOfferedScope notOffered;
+        notOffered.add( versionsOf( PLUGINID_OFX_READCDR, pluginOf(PLUGINID_OFX_READCDR, 90) ) );
+        notOffered.add( versionsOf( PLUGINID_OFX_WRITEPFM, pluginOf(PLUGINID_OFX_WRITEPFM, 90) ) );
+        EXPECT_EQ( std::string(PLUGINID_OFX_READCDR), appPTR->getReaderPluginIDForFileType(format) ) << "version 90 is offered";
+        EXPECT_EQ( std::string(PLUGINID_OFX_WRITEPFM), appPTR->getWriterPluginIDForFileType(format) ) << "version 90 is offered";
+        notOffered.add( pluginOf(PLUGINID_OFX_READCDR, 90) );
+        notOffered.add( pluginOf(PLUGINID_OFX_WRITEPFM, 90) );
+        EXPECT_EQ( std::string(), appPTR->getReaderPluginIDForFileType(format) );
+        EXPECT_EQ( std::string(), appPTR->getWriterPluginIDForFileType(format) );
+        IOPluginSetForFormat readers, writers;
+        appPTR->getReadersForFormat(format, &readers);
+        appPTR->getWritersForFormat(format, &writers);
+        EXPECT_TRUE( readers.empty() );
+        EXPECT_TRUE( writers.empty() );
+    }
+    EXPECT_EQ( std::string(PLUGINID_OFX_READCDR), appPTR->getReaderPluginIDForFileType(format) ) << "offered again";
+    IOPluginSetForFormat readers;
+    appPTR->getReadersForFormat(format, &readers);
+    EXPECT_EQ( 1u, readers.size() );
+}
+
+// AppManager::findBestPluginVersion(), on the versions of its comment, (1,0) (1,2) (3,1) (3,4) (4,2), and (2,0) (2,1);
+// AppManager::choosePluginVersion(), when some of them aren't offered: a new node gets an offered version, a project's
+// node keeps its major version with its highest minor
+TEST(PluginVersions, BestAndChosenVersion)
+{
+    const auto make = [](int major, int minor) {
+        return std::unique_ptr<Plugin>( new Plugin( 0, QString(), QString::fromUtf8("net.natron.test.Versions"), QString::fromUtf8("Versions"),
+                                                    QString(), QStringList(), QStringList(), 0, major, minor, false, false, false ) );
+    };
+    std::unique_ptr<Plugin> v10 = make(1, 0), v12 = make(1, 2), v31 = make(3, 1), v34 = make(3, 4), v42 = make(4, 2);
+    PluginVersionsOrdered versions = { v10.get(), v12.get(), v31.get(), v34.get(), v42.get() };
+    EXPECT_EQ( v12.get(), AppManager::findBestPluginVersion(versions, 1, false) );
+    EXPECT_EQ( v34.get(), AppManager::findBestPluginVersion(versions, 2, false) ) << "the highest minor of the closest major above";
+    EXPECT_EQ( v34.get(), AppManager::findBestPluginVersion(versions, 3, false) );
+    EXPECT_EQ( v42.get(), AppManager::findBestPluginVersion(versions, 6, false) );
+    EXPECT_EQ( v42.get(), AppManager::findBestPluginVersion(versions, -1, false) );
+    EXPECT_EQ( v12.get(), AppManager::findBestPluginVersion(versions, 0, false) );
+    std::unique_ptr<Plugin> v20 = make(2, 0), v21 = make(2, 1);
+    EXPECT_EQ( v21.get(), AppManager::findBestPluginVersion(PluginVersionsOrdered{ v20.get(), v21.get() }, 0, false) );
+
+    // (3,4) and (4,2) are not offered
+    v34->setOffered(false, "not offered by the test");
+    v42->setOffered(false, "not offered by the test");
+    EXPECT_EQ( v31.get(), AppManager::findBestPluginVersion(versions, 2, true) );
+    EXPECT_EQ( v31.get(), AppManager::findBestPluginVersion(versions, -1, true) );
+    EXPECT_EQ( v31.get(), AppManager::choosePluginVersion(versions, -1, true) ) << "the highest offered version";
+    EXPECT_EQ( v31.get(), AppManager::choosePluginVersion(versions, 3, true) ) << "a new node: the offered minor of the major";
+    EXPECT_EQ( v34.get(), AppManager::choosePluginVersion(versions, 3, false) ) << "a project's node: the highest minor of its major";
+    EXPECT_EQ( v42.get(), AppManager::choosePluginVersion(versions, 4, true) ) << "the major asked for, offered or not";
+    EXPECT_EQ( v31.get(), AppManager::choosePluginVersion(versions, 6, true) ) << "no such major: the best offered version";
+    EXPECT_EQ( v31.get(), AppManager::choosePluginVersion(versions, 2, false) );
+    for (Plugin * p : versions) {
+        p->setOffered(false, "not offered by the test");
+    }
+    EXPECT_EQ( nullptr, AppManager::findBestPluginVersion(versions, -1, true) );
+    EXPECT_EQ( v42.get(), AppManager::choosePluginVersion(versions, -1, true) ) << "none is offered: the highest version";
+    EXPECT_EQ( v34.get(), AppManager::choosePluginVersion(versions, 2, true) );
+}
+
+namespace {
+// A PyPlug or a toolset of the tests (moduleName.py in dir, on the Python path, removed with the scope), whose
+// createInstance() creates a node of kGPUApisOtherOSOnly; registered plug-ins can't be removed: the scope
+// deactivates it
+struct NotOfferedPyPlugScope
+{
+    Plugin* plugin = nullptr;
+    std::string pathDir, moduleName;
+
+    NotOfferedPyPlugScope(const QTemporaryDir& tmpDir,
+                          const char* pyPlugID,
+                          const char* label,
+                          bool toolset)
+    {
+        const QString dir = tmpDir.path() + QLatin1Char('/');
+        const QString module = QString::fromUtf8("NatronTest") + QString::fromUtf8(label);
+        const std::string script = std::string("from NatronEngine import *\n"
+                                               "def getPluginID():\n"
+                                               "    return '") + pyPlugID + "'\n"
+                                               "def getLabel():\n"
+                                               "    return '" + label + "'\n"
+                                               "def getVersion():\n"
+                                               "    return 1\n"
+                                               "def createInstance(app, group):\n"
+                                               "    n = app.createNode('" + kGPUApisOtherOSOnly + "', -1, group if group else app)\n"
+                                               "    if n:\n"
+                                               "        n.setScriptName('" + label + "Node')\n";
+        if ( !NatronTest::writeFile( dir + module + QString::fromUtf8(".py"), QByteArray( script.c_str() ) ) ) {
+            ADD_FAILURE() << "cannot write the module";
+
+            return;
+        }
+        std::string err, output;
+        pathDir = tmpDir.path().toStdString();
+        moduleName = module.toStdString();
+        // importlib.invalidate_caches(): the module may be written in the same clock tick as the previous import from
+        // this directory (the import system caches its listing)
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import importlib\nimportlib.invalidate_caches()\n"
+                                                                                      "import sys\nsys.path.insert(0, r'" + pathDir + "')\n"
+                                                                                      // imported, as AppManager::loadPythonGroups() does
+                                                                                      "import " + moduleName + "\n", &err, &output) ) << err;
+        plugin = appPTR->registerPlugin( dir, QStringList() << QString::fromUtf8("Other") << QString::fromUtf8("Test"),
+                                         QString::fromUtf8(pyPlugID), QString::fromUtf8(label), QString(), QStringList(),
+                                         false, false, 0, false, 1, 0, false );
+        if (plugin) {
+            plugin->setPythonModule(dir + module);
+            plugin->setToolsetScript(toolset);
+        }
+    }
+
+    NotOfferedPyPlugScope(const NotOfferedPyPlugScope&) = delete;
+    NotOfferedPyPlugScope& operator=(const NotOfferedPyPlugScope&) = delete;
+
+    // a destructor must not throw (C.36, C.37)
+    ~NotOfferedPyPlugScope()
+    {
+        if (plugin) {
+            plugin->setActivated(false);
+        }
+        std::string err, output;
+        if ( !pathDir.empty() &&
+             !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
+                                                                               "sys.path.remove(r'" + pathDir + "')\n"
+                                                                               "sys.modules.pop('" + moduleName + "', None)\n", &err, &output) ) {
+            ADD_FAILURE() << err;
+        }
+    }
+};
+} // anonymous namespace
+
+// The nodes that a PyPlug's createInstance() creates keep their plug-in, offered or not, as a project's do; a
+// toolset, and a script run as the command-line script or --onload (AppInstance::loadPythonScript()), get no new
+// node of a plug-in that isn't offered, as any other Python creation.
+TEST(OfxCPURenderSupport, PyPlugKeepsItsNodesButScriptsAndToolsetsAreRefused)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
+        return;
+    }
+    const Plugin* notOffered = pluginOf(kGPUApisOtherOSOnly);
+    ASSERT_TRUE(notOffered);
+    ASSERT_FALSE( notOffered->isOffered() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+    NatronTest::ProjectResetScope resetProject;
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+
+    {
+        NotOfferedPyPlugScope pyPlug(tmpDir, "net.natron.test.NotOfferedPyPlug", "NotOfferedPyPlug", false);
+        ASSERT_TRUE(pyPlug.plugin);
+        NatronTest::NodeScope nodes;
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        NodePtr pyPlugNode = nodes.add( NatronTest::createNode("net.natron.test.NotOfferedPyPlug") );
+        std::string output = testing::internal::GetCapturedStdout();
+        output += testing::internal::GetCapturedStderr();
+        ASSERT_TRUE(pyPlugNode) << output;
+        NodeGroup* group = pyPlugNode->isEffectGroup();
+        ASSERT_TRUE(group);
+        NodePtr inner = group->getNodeByName("NotOfferedPyPlugNode");
+        ASSERT_TRUE(inner) << "the PyPlug keeps its node: " << output;
+        EXPECT_EQ( std::string(kGPUApisOtherOSOnly), inner->getPluginID() );
+    }
+    {
+        NotOfferedPyPlugScope toolset(tmpDir, "net.natron.test.NotOfferedToolset", "NotOfferedToolset", true);
+        ASSERT_TRUE(toolset.plugin);
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        NatronTest::createNode("net.natron.test.NotOfferedToolset");
+        std::string output = testing::internal::GetCapturedStdout();
+        output += testing::internal::GetCapturedStderr();
+        EXPECT_FALSE( project->getNodeByName("NotOfferedToolsetNode") ) << "a toolset makes no new node of it";
+        EXPECT_NE( std::string::npos, output.find("Cannot create a node of") ) << output;
+    }
+    {
+        const QString path = tmpDir.path() + QString::fromUtf8("/NatronTestNotOfferedScript.py");
+        const std::string script = std::string("def createInstance(app, group):\n"
+                                               "    n = app.createNode('") + kGPUApisOtherOSOnly + "')\n"
+                                               "    if n:\n"
+                                               "        n.setScriptName('NotOfferedScriptNode')\n";
+        ASSERT_TRUE( NatronTest::writeFile( path, QByteArray( script.c_str() ) ) );
+        // The import system caches the directory listing, which a file written in the same clock tick as the previous
+        // import from this directory (the toolset's, above) may not be in: the import of the script then fails. It
+        // failed on Windows, whose file times follow a clock tick of about 16 ms.
+        std::string err, out;
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import importlib\nimportlib.invalidate_caches()\n", &err, 0) ) << err;
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        const bool loaded = app->loadPythonScript( QFileInfo(path) );
+        std::string output = testing::internal::GetCapturedStdout();
+        output += testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(loaded) << output;
+        EXPECT_FALSE( project->getNodeByName("NotOfferedScriptNode") ) << "a script makes no new node of it";
+        EXPECT_NE( std::string::npos, output.find("Cannot create a node of") ) << output;
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("import sys\n"
+                                                                                      "while r'" + tmpDir.path().toStdString() + "' in sys.path:\n"
+                                                                                      "    sys.path.remove(r'" + tmpDir.path().toStdString() + "')\n"
+                                                                                      "sys.modules.pop('NatronTestNotOfferedScript', None)\n", &err, &out) ) << err;
+    }
+    project->resetProject();
 }

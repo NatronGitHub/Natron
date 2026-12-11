@@ -24,15 +24,19 @@
 // - net.natron.test.GPUApis: kOfxImageEffectPropCPURenderSupported "true";
 // - net.natron.test.GPUApisNoCPU: kOfxImageEffectPropCPURenderSupported "false" (it can't render on the CPU);
 // - net.natron.test.GPUApisNoCUDAStream: kOfxImageEffectPropCudaStreamSupported "false" (CUDA without a stream);
-// - net.natron.test.GPUApisNoCPUNoGL: CPU "false" and no OpenGL (a plug-in that only renders with a buffer API).
-// Each but GPUApisNoCPUNoGL also declares the buffer API that Natron doesn't build on this OS (CUDA on macOS, Metal on
+// - net.natron.test.GPUApisNoCPUNoGL: CPU "false" and no OpenGL (a plug-in that only renders with a buffer API);
+// - net.natron.test.GPUApisCUDAOnly: CPU "false" and CUDA only, where it is built (Linux and Windows): the host offers
+//   it only while it has a CUDA device (Tests/CUDARender_Test.cpp);
+// - net.natron.test.GPUApisOtherOSOnly: CPU "false" and only the buffer API that Natron doesn't build on this OS: never
+//   offered, its nodes from a project fail to render (Tests/OfxCPURenderSupport_Test.cpp).
+// Each but GPUApisNoCPUNoGL, GPUApisCUDAOnly and GPUApisOtherOSOnly also declares the buffer API that Natron doesn't build on this OS (CUDA on macOS, Metal on
 // the others), which it never renders with; GPUApisNoCPUNoGL declares only the APIs of this OS, as plug-ins built per
 // OS often do.
 // Parameters: failOpenGL, failOpenCL, failMetal, failCUDA (the render with that API returns kOfxStatGPURenderFailed),
 // threadedFetch (Source is fetched by thread 0 of 2 of the multi-thread suite, a spawned thread unless the host runs
 // them on the calling thread: counter "GPUApis.fetchOnSpawnedThread"), lateFetch (no region of Source in
 // getRegionsOfInterest: Natron renders Source during the render action, nested in it).
-// Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream or GPUApisNoCPUNoGL, the API CPU,
+// Counters ("<label>.<api>", the label GPUApis, GPUApisNoCPU, GPUApisNoCUDAStream, GPUApisNoCPUNoGL, GPUApisCUDAOnly or GPUApisOtherOSOnly, the API CPU,
 // OpenGL, OpenCL, Metal, MetalTextures or CUDA): the render actions with that API; "<label>.failed.<api>": those
 // that failed as asked; "<label>.fetchFailed".
 // The OpenCL kernel is built with the host's OfxOpenCLProgramSuiteV1 when it has one, else with clBuildProgram; the
@@ -455,6 +459,9 @@ struct Variant
     bool cpu = true;        ///< kOfxImageEffectPropCPURenderSupported
     bool cudaStream = true; ///< kOfxImageEffectPropCudaStreamSupported (with CUDA)
     bool openGL = true;     ///< kOfxImageEffectPropOpenGLRenderSupported "true"
+    bool openCL = true;     ///< kOfxImageEffectPropOpenCLRenderSupported "true"
+    bool metal = true;      ///< kOfxImageEffectPropMetalRenderSupported and MetalTextureSupported "true" (with Metal)
+    bool cuda = true;       ///< kOfxImageEffectPropCudaRenderSupported "true" (with CUDA)
     bool otherOsApi = true; ///< the buffer API that Natron doesn't build on this OS, declared "true"
 };
 
@@ -492,12 +499,12 @@ pluginMain(const char* label,
         gPropSuite->propSetInt(props, kOfxImageEffectPropSupportsTiles, 0, 0);
         gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, variant.cpu ? "true" : "false");
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, variant.openGL ? "true" : "false");
-        gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, "true");
-        if (natronTestGPUApisMetal) {
+        gPropSuite->propSetString(props, kOfxImageEffectPropOpenCLRenderSupported, 0, variant.openCL ? "true" : "false");
+        if (natronTestGPUApisMetal && variant.metal) {
             gPropSuite->propSetString(props, kOfxImageEffectPropMetalRenderSupported, 0, "true");
             gPropSuite->propSetString(props, kOfxImageEffectPropMetalTextureSupported, 0, "true");
         }
-        if (natronTestGPUApisCUDA) {
+        if (natronTestGPUApisCUDA && variant.cuda) {
             gPropSuite->propSetString(props, kOfxImageEffectPropCudaRenderSupported, 0, "true");
             gPropSuite->propSetString(props, kOfxImageEffectPropCudaStreamSupported, 0, variant.cudaStream ? "true" : "false");
         }
@@ -620,6 +627,38 @@ gpuApisNoCPUNoGLMain(const char* action,
     return pluginMain("GPUApisNoCPUNoGL", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
 }
 
+OfxStatus
+gpuApisCUDAOnlyMain(const char* action,
+                    const void* handle,
+                    OfxPropertySetHandle inArgs,
+                    OfxPropertySetHandle outArgs)
+{
+    Variant v;
+    v.cpu = false;
+    v.openGL = false;
+    v.openCL = false;
+    v.metal = false;
+    v.otherOsApi = false;
+
+    return pluginMain("GPUApisCUDAOnly", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
+}
+
+OfxStatus
+gpuApisOtherOSOnlyMain(const char* action,
+                       const void* handle,
+                       OfxPropertySetHandle inArgs,
+                       OfxPropertySetHandle outArgs)
+{
+    Variant v;
+    v.cpu = false;
+    v.openGL = false;
+    v.openCL = false;
+    v.metal = false;
+    v.cuda = false;
+
+    return pluginMain("GPUApisOtherOSOnly", v, action, (OfxImageEffectHandle)handle, inArgs, outArgs);
+}
+
 void
 setHost(OfxHost* host)
 {
@@ -631,10 +670,12 @@ OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCPU", 1, 0, setHost, gpuApisNoCPUMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCUDAStream", 1, 0, setHost, gpuApisNoCUDAStreamMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisNoCPUNoGL", 1, 0, setHost, gpuApisNoCPUNoGLMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisCUDAOnly", 1, 0, setHost, gpuApisCUDAOnlyMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GPUApisOtherOSOnly", 1, 0, setHost, gpuApisOtherOSOnlyMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
     NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
-    NatronTestPluginRegistrar(&gPlugins[3]),
+    NatronTestPluginRegistrar(&gPlugins[3]), NatronTestPluginRegistrar(&gPlugins[4]), NatronTestPluginRegistrar(&gPlugins[5]),
 };
 } // anonymous namespace
 

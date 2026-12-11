@@ -175,6 +175,19 @@ ToolButton::setAction(QAction* action)
     _imp->_action = action;
 }
 
+void
+ToolButton::deleteMenuAndActionLater()
+{
+    if (_imp->_menu) {
+        // _action is the menu's menuAction(), which the menu owns
+        _imp->_menu->deleteLater();
+    } else if (_imp->_action) {
+        _imp->_action->deleteLater();
+    }
+    _imp->_menu = 0;
+    _imp->_action = 0;
+}
+
 PluginGroupNodePtr
 ToolButton::getPluginToolButton() const
 {

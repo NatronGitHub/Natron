@@ -562,7 +562,8 @@ setUnlicensed(const Node& node,
     // (Node::getPlugin() is const: the application's plug-in list gives the same plug-in)
     Plugin* binary = 0;
     try {
-        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false);
+        binary = appPTR->getPluginBinary(plugin->getPluginID(), plugin->getMajorVersion(), plugin->getMinorVersion(), false,
+                                         false /*offeredFirst*/);
     } catch (const std::exception&) {
         binary = 0;
     }

@@ -183,6 +183,12 @@ public:
     bool isLoadingProject() const;
 
     /**
+     * @brief Returns true while the script of a project saved in Python format runs (Project::loadPythonProjectInternal()):
+     * that load doesn't set isLoadingProject().
+     **/
+    bool isRunningPythonProjectScript() const;
+
+    /**
      * @brief Whether a project saved by Natron 2.5 or earlier (or by an unknown version) is loading: the items and
      * nodes made during that load keep the render of Natron 2.5 (#2393, #2394, #2398, #2416, #2418).
      **/

@@ -965,10 +965,19 @@ Project::loadPythonProjectInternal(const QString & path,
     _imp->guiDataWithoutGui.reset();
     // the script sets the GUI data of the nodes (see onGuiDataSet())
     _imp->pythonProjectSetGuiData = false;
-    _imp->runningPythonProjectScript = true;
     std::string error;
-    const bool scriptOk = getApp()->runPythonProjectScript(filePath, &error);
-    _imp->runningPythonProjectScript = false;
+    bool scriptOk;
+    {
+        // raised while the script runs, also if it throws: createNodeInternal() exempts its nodes
+        // (isRunningPythonProjectScript())
+        struct RunningScript
+        {
+            std::atomic<bool>& flag;
+            explicit RunningScript(std::atomic<bool>& f) : flag(f) { flag = true; }
+            ~RunningScript() { flag = false; }
+        } running(_imp->runningPythonProjectScript);
+        scriptOk = getApp()->runPythonProjectScript(filePath, &error);
+    }
     const bool hasGuiData = _imp->pythonProjectSetGuiData;
     if (!scriptOk) {
         // the script stopped at the first error: the project is incomplete (loadProjectImpl() sets fileLoadedWithErrors())
@@ -2935,6 +2944,12 @@ Project::isLoadingProject() const
     QMutexLocker l(&_imp->isLoadingProjectMutex);
 
     return _imp->isLoadingProject;
+}
+
+bool
+Project::isRunningPythonProjectScript() const
+{
+    return _imp->runningPythonProjectScript;
 }
 
 AlphaToColorEnum

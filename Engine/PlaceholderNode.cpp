@@ -69,6 +69,12 @@ PlaceholderNode::getMissingPluginReason(const std::string& pluginID,
             // the user needs a licence, not the plug-in (#2290)
             return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not licensed").arg(id);
         }
+        std::string notOfferedReason;
+        if ( !plugin->isOffered(&notOfferedReason) ) {
+            // AppInstance::createNodeInternal() refused it (Plugin::isOffered())
+            return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 is not offered on this host: %2")
+                   .arg( id, QString::fromUtf8( notOfferedReason.c_str() ) );
+        }
 
         return QCoreApplication::translate("PlaceholderNode", "the plug-in %1 could not be created (see the error log)").arg(id);
     }

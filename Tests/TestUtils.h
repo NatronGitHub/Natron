@@ -118,6 +118,17 @@ growsLinearly(unsigned long long smallCount,
     return testing::AssertionSuccess();
 }
 
+// why the host doesn't offer the plug-in for new nodes; empty if it does
+inline std::string
+notOfferedReason(const NATRON_NAMESPACE::Plugin& plugin)
+{
+    std::string reason;
+
+    plugin.isOffered(&reason);
+
+    return reason;
+}
+
 // true if the host loaded a plug-in with that ID (any version)
 inline bool
 isPluginAvailable(const std::string& pluginID)
@@ -125,7 +136,9 @@ isPluginAvailable(const std::string& pluginID)
     try {
         NATRON_NAMESPACE::Plugin* p = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8( pluginID.c_str() ), -1, -1, false);
 
-        return p && p->getLibraryBinary();
+        // offered too: a plug-in that can't render on this host is registered, but makes no new node
+        // (Plugin::isOffered())
+        return p && p->getLibraryBinary() && p->isOffered();
     } catch (...) {
         return false;
     }

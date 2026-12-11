@@ -95,7 +95,7 @@
 namespace NatronTestPlugin {
 using NatronTest::createNode;
 
-// true if the host loaded the test plug-in
+// true if the host loaded the test plug-in and offers it for new nodes (Plugin::isOffered())
 inline bool
 isAvailable(const char* pluginID)
 {
@@ -110,7 +110,18 @@ reportMissing(const char* pluginID)
 {
 #ifdef NATRON_TESTS_OFX_PLUGIN_DIR
     if ( QDir( QString::fromUtf8(NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle") ).exists() ) {
-        ADD_FAILURE() << "test plug-in " << pluginID << " not loaded from " NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle";
+        std::string notOfferedReason;
+        NATRON_NAMESPACE::Plugin* plugin = 0;
+        try {
+            plugin = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8(pluginID), -1, -1, false);
+        } catch (...) {
+            plugin = 0;
+        }
+        if ( plugin && !plugin->isOffered(&notOfferedReason) ) {
+            ADD_FAILURE() << "test plug-in " << pluginID << " loaded, but not offered: " << notOfferedReason;
+        } else {
+            ADD_FAILURE() << "test plug-in " << pluginID << " not loaded from " NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle";
+        }
 
         return;
     }
@@ -137,7 +148,7 @@ requireTestPlugins(std::initializer_list<const char*> pluginIDs)
 // true if the host descriptor says "true" for one of these GPU render support properties
 // (kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported, ...): the descriptor that the
 // plug-in scan reads (gImageEffectHost). Natron sets them before the scan, from the devices that can render
-// (OfxHost::setProperties()); AppManager::reprobeGPUApi() updates them.
+// (OfxHost::setProperties()); AppManager::reprobeGPUApi() updates them, and the plug-ins offered.
 inline bool
 hostSupportsAnyGPUApi(std::initializer_list<const char*> gpuProps)
 {
@@ -155,18 +166,19 @@ hostSupportsAnyGPUApi(std::initializer_list<const char*> gpuProps)
     return false;
 }
 
-// requireTestPlugins() for a test plug-in that the plug-in scan offers only if the host has one of its GPU APIs: it
-// sets kOfxImageEffectPropCPURenderSupported to "false", or kOfxImageEffectPropOpenGLRenderSupported to "needed"
-// (HostSupport's ImageEffect::canRenderOnHost(): "A host SHOULD NOT offer a plug-in that sets this property to "false"
-// if none of these GPU APIs is supported by both the host (on its descriptor) and the plug-in", ofxGPURender.h).
-// offeredAtScan says whether the host had one at the scan: if not, the missing plug-in is skipped, not a failure.
+// requireTestPlugins() for a test plug-in that the host offers only if it has one of its GPU APIs: it sets
+// kOfxImageEffectPropCPURenderSupported to "false", or kOfxImageEffectPropOpenGLRenderSupported to "needed"
+// (OfxHost::canOfferPlugin(), HostSupport's ImageEffect::canRenderOnHost(): "A host SHOULD NOT offer a plug-in that
+// sets this property to "false" if none of these GPU APIs is supported by both the host (on its descriptor) and the
+// plug-in", ofxGPURender.h). hostHasItsApis says whether the host has one: if not, the plug-in that isn't offered is
+// skipped, not a failure.
 [[nodiscard]] inline bool
 requireGPUOnlyTestPlugin(const char* pluginID,
-                         bool offeredAtScan)
+                         bool hostHasItsApis)
 {
-    if ( !offeredAtScan && !isAvailable(pluginID) ) {
+    if ( !hostHasItsApis && !isAvailable(pluginID) ) {
         NatronTest::skip(std::string("test plug-in ") + pluginID +
-                         " not offered by the plug-in scan: the host had none of its GPU APIs at startup");
+                         " not offered: the host has none of its GPU APIs");
 
         return false;
     }
@@ -174,15 +186,15 @@ requireGPUOnlyTestPlugin(const char* pluginID,
     return requireTestPlugins({ pluginID });
 }
 
-// requireGPUOnlyTestPlugin() for a part of a test: if the plug-in was not offered (and is missing), false after
-// NatronTest::skipPart(), and the caller skips that part only
+// requireGPUOnlyTestPlugin() for a part of a test: if the plug-in is not offered, false after NatronTest::skipPart(),
+// and the caller skips that part only
 [[nodiscard]] inline bool
 requireGPUOnlyTestPluginPart(const char* pluginID,
-                             bool offeredAtScan)
+                             bool hostHasItsApis)
 {
-    if ( !offeredAtScan && !isAvailable(pluginID) ) {
+    if ( !hostHasItsApis && !isAvailable(pluginID) ) {
         NatronTest::skipPart(std::string("test plug-in ") + pluginID +
-                             " not offered by the plug-in scan: the host had none of its GPU APIs at startup");
+                             " not offered: the host has none of its GPU APIs");
 
         return false;
     }
