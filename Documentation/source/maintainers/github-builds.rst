@@ -299,7 +299,8 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
 Next to each SDK archive and zip that these workflows publish,
 ``<archive>.SOURCES.txt`` and ``<archive>.sources.tar.xz`` say where its
 source is and list it: they are uploaded with the archive, and ``prune``
-deletes them with it. The archives published before them have none (see
+deletes them with it. The Linux SDK image has the same files
+(`The SDK image`_). The archives and images made before them have none (see
 :doc:`sdk-source-mirror` for what to do with them).
 
 The macOS and Linux SDKs still build their own OSMesa and LLVM
@@ -325,7 +326,8 @@ reads the SDKs this way:
   their versions: those versions if dnf still has them, else the current
   ones), ``. /opt/Natron-sdk/natron-sdk-env.sh`` sets the environment of the
   image, and the build runs under ``scl enable gcc-toolset-14``, as in CI.
-  ``natron-sdk.txt`` has the hash, the image digest, the commit and the run.
+  ``natron-sdk.txt`` has the hash, the image digest, the commit and the run,
+  and the image's label, which names the commit that built the image.
   **This route is rolling** (the container and its packages move): a job that
   wants the build-key skip builds in the pinned image
   ``ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>-<arch>`` instead.
@@ -394,9 +396,15 @@ All of Natron's dependencies are built in the Rocky Linux 9 SDK Docker image
   cache (``:buildcache-<arch>-<stage>``), which only the default branch
   updates. Changing ``STAGE_ENDS`` changes the hash, and the number of
   ``sdk_stage<N>`` jobs in ``linux_packages.yml`` must match it.
+- **The directions to its source.** ``build.sh`` runs
+  ``tools/license/source-archive.sh collect -S`` and puts its
+  ``SOURCES.txt`` into the image as ``/opt/Natron-sdk/SOURCES.txt``, with
+  the manifest as ``/opt/Natron-sdk.sources.tar.xz`` and the label
+  ``org.natrongithub.sdk.sources``, which names the file and the
+  ``Natron-<commit>/`` folder on SourceForge (:doc:`sdk-source-mirror`).
 - **The archive.** On RB-2.6, ``sdk_archive`` publishes the image's
   ``SDK_HOME`` on the ``linux-sdk`` release, once per hash (`The SDK
-  releases`_).
+  releases`_), with the image's two files next to it.
 
 The archives and their tests
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

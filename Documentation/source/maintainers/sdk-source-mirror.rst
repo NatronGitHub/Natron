@@ -223,7 +223,17 @@ output of ``collect -S`` (see below), which ``stage`` reads. They are
 uploaded with the archive, and ``sdk_release.sh prune`` deletes them with it
 (a ``-SOURCES.txt`` suffix would make them an archive of their own). The
 archive has the same ``SOURCES.txt`` at its root (the macOS SDK as
-``/opt/local/etc/natron-sdk-SOURCES.txt``).
+``/opt/local/etc/natron-sdk-SOURCES.txt``). So do the SDKs that CI keeps:
+the Linux SDK image ``ghcr.io/natrongithub/natron-sdk-rockylinux9`` has it
+as ``/opt/Natron-sdk/SOURCES.txt``, the root of the SDK that the Linux
+archive is made from, with the manifest as ``/opt/Natron-sdk.sources.tar.xz``
+and the label ``org.natrongithub.sdk.sources``, which names the file and the
+``Natron-<commit>/`` folder; the macOS SDK artifact of ``macos_sdk.yml``
+has the two files in ``sdk-sources/``, and the zip artifact of
+``build_pacman_repo.yml`` has its ``SOURCES.txt`` at its root. The
+intermediate stages of a CI SDK build (the ``-stage<N>`` images of the
+Linux SDK, the ``sdk-state`` artifacts of the macOS SDK, kept three days)
+have none: they are parts of the SDK of their hash or key.
 
 Layout, under ``Third_Party/Sources``:
 
@@ -283,10 +293,26 @@ Layout, under ``Third_Party/Sources``:
    For an SDK archive or a package repository zip, download its
    ``<archive>.sources.tar.xz``, extract it into a directory, and give that
    directory to ``stage``, with the packages of the same commit (the commit
-   in its ``SOURCES.txt``) or alone. ``linux_packages.yml`` writes it for
-   each Linux SDK archive (its ``sdk_archive`` job, which also adds it to
+   in its ``SOURCES.txt``) or alone. For the Linux SDK, it is written once
+   per image, by ``tools/docker/natron-sdk-rockylinux/build.sh``, which puts
+   it in the image (``/opt/Natron-sdk.sources.tar.xz``); the
+   ``sdk_archive`` job of ``linux_packages.yml`` publishes the image's two
+   files with the archive that it makes from that image (and adds them to
    the archive of the current SDK hash if that one was published without
-   it, but not to the archives of other hashes), ``macos_sdk.yml`` for each
+   them, but not to the archives of other hashes). The image, and every
+   archive made from it, names the commit that built the image, which can
+   be a commit of a pull request's branch (a run dispatched on that branch,
+   whose image RB-2.6 then reuses): stage it on the day the image is built,
+   after ``git -C <Natron clone> fetch origin <commit>``, while the branch
+   still has it. For an image that has no archive (one built on another
+   branch, or one whose archives were pruned after 30 days), take the
+   manifest from the image, without running it::
+
+      id=$(docker create --platform linux/<amd64|arm64> <image>)
+      docker cp "$id:/opt/Natron-sdk.sources.tar.xz" . && docker rm "$id"
+      mkdir <dir> && tar -C <dir> -xJf Natron-sdk.sources.tar.xz
+
+   ``macos_sdk.yml`` writes it for each
    macOS SDK, on the runner that provisioned it (``macos_sdk.sh sources``),
    which ``macos_dmg.yml`` publishes with it, and ``build_pacman_repo.yml``
    for each zip, which the maintainer uploads with the zip
@@ -341,16 +367,32 @@ Layout, under ``Third_Party/Sources``:
           done
           sed -n -E 's/.* commit ([0-9a-f]{40}):$/\1/p' "$d"/sdk-*/*.SOURCES.txt > "$d/sdk"
           count "$d/sdk" "the SDK archives"
-          sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" > "$d/published.txt"
+          # the Linux SDK images: the commit in the label of each <hash>-<arch> image;
+          # an image without the label is an error
+          img=ghcr.io/natrongithub/natron-sdk-rockylinux9
+          gh api --paginate /orgs/NatronGitHub/packages/container/natron-sdk-rockylinux9/versions \
+              --jq '.[].metadata.container.tags[]' | grep -E '^[0-9a-f]{16}-(amd64|arm64)$' > "$d/image-tags"
+          while read -r t; do
+              l=$(docker buildx imagetools inspect "$img:$t" --format '{{ index .Image.Config.Labels "org.natrongithub.sdk.sources" }}')
+              c=$(sed -n -E 's|.*/Natron-([0-9a-f]{40})/$|\1|p' <<< "$l")
+              [ -n "$c" ] || { echo "Error: $img:$t has no org.natrongithub.sdk.sources label" >&2; exit 1; }
+              echo "$c"
+          done < "$d/image-tags" > "$d/images"
+          count "$d/images" "the SDK images"
+          sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" "$d/images" > "$d/published.txt"
           mv "$d/published.txt" /tmp/published.txt
       )
       tools/license/source-archive.sh prune -u <user> $(cat /tmp/published.txt)
 
-   On an error, ``/tmp/published.txt`` is not written, and ``prune`` without
+   The images need ``gh`` with the ``read:packages`` scope
+   (``gh auth refresh -s read:packages``) and ``docker login ghcr.io``. On an
+   error, ``/tmp/published.txt`` is not written, and ``prune`` without
    a commit refuses to run. The block also stops on a published archive that
-   has no ``.SOURCES.txt``. A macOS SDK archive published without them can
-   only be deleted (its sources can be listed only where it was
-   provisioned). For a Linux SDK archive or a zip published without them,
+   has no ``.SOURCES.txt``, and on an SDK image without the label (one
+   built before the label): it has no directions to its source, so delete
+   it from the package's versions once no branch builds with its hash. A
+   macOS SDK archive published without them can only be deleted (its
+   sources can be listed only where it was provisioned). For a Linux SDK archive or a zip published without them,
    either delete it, or run ``collect -S`` at the commit that
    built it (step 2: the ``commit`` line of the Linux archive's
    ``natron-sdk.txt``, the run of ``build_pacman_repo.yml`` for a zip) and
