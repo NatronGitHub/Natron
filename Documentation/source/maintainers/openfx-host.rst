@@ -413,9 +413,10 @@ the right class for the parameter type, and the instance creates its knob.
   (``doValueChangeOnMainThread``). A node that can
   (``canHandleEvaluateOnChangeInOtherThread``) runs the action on that thread,
   but its render request is always queued to the main thread
-  (``doEvaluateOnMainThread``). The knob's own property changes made on
-  Natron's side (label, enabled, secret, ranges, hint, e.g. from Python) are
-  copied back into the OFX properties (``connectDynamicProperties``).
+  (``doEvaluateOnMainThread``; see :ref:`maint-main-thread-handoff`). The
+  knob's own property changes made on Natron's side (label, enabled, secret,
+  ranges, hint, e.g. from Python) are copied back into the OFX properties
+  (``connectDynamicProperties``).
 
 The same change also reaches the parameter's widget; see
 :ref:`maint-gui-flows`.

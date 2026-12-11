@@ -84,7 +84,8 @@ How values, animation, links and expressions interact is explained in
 Rendering, scheduling and caching
 ---------------------------------
 
-Covered in depth in :ref:`maint-rendering`. Key files: ``EffectInstanceRenderRoI.cpp``,
+Covered in depth in :ref:`maint-rendering`; the threads and the lock order
+are in :ref:`maint-threading`. Key files: ``EffectInstanceRenderRoI.cpp``,
 ``ParallelRenderArgs.*``, ``OutputSchedulerThread.*``, ``GenericSchedulerThread.*``,
 ``ThreadPool.*``, ``AbortableRenderInfo.*``, ``RenderStats.*``, and the cache
 (``Cache.h``, ``CacheEntry.h``, ``LRUHashTable.h``, ``MemoryFile.*``,
@@ -145,8 +146,8 @@ Application services
 - ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts
   of the renders. The contexts themselves are openfx HostSupport's
   (``ofxhOpenGLContext.h``). The pool lists the renderers and the devices of
-  the Preferences, and gives a frame render its context and an instance its
-  OpenGL render; see :ref:`maint-gpu-contexts`.
+  the Preferences, and gives an OpenGL render action its context and an
+  instance its OpenGL render; see :ref:`maint-gpu-contexts`.
 
 The Python API
 --------------

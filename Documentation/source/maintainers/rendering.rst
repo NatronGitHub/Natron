@@ -160,16 +160,16 @@ on a common base:
 - ``ThreadPool`` (``ThreadPool.cpp``) and Qt's ``QtConcurrent`` provide the
   worker threads that render rectangles in parallel; ``AbortableThread`` /
   ``AbortableRenderInfo`` let a render be cancelled promptly when the user acts
-  again.
+  again. All the threads, and what each may touch, are listed in
+  :ref:`maint-threads`.
 
 Aborting renders
 ----------------
 
-Because feedback must be immediate, any in-flight render can be **aborted**.
-``AbortableRenderInfo`` tracks whether a given render has been cancelled;
-render code polls it and unwinds cleanly. When you write a long-running loop in
-render code, check the abort flag periodically — a render that ignores aborts
-makes the whole UI feel stuck.
+Any render in flight can be **aborted**: ``AbortableRenderInfo`` tracks
+whether a render was cancelled, and render code polls it and unwinds. Who
+aborts, who checks, and what happens to a render that ignores it is in
+:ref:`maint-aborts`.
 
 .. _maint-deep-graphs:
 
@@ -348,20 +348,9 @@ action that may wait and finds none waits on the first device it tried, until
 a context of that device is released or the render is aborted.
 
 **A thread that holds a context waits for nothing that may wait for a
-context**: no render lock, no pixels that another thread renders, no work of
-another thread. A thread that waits for a context may hold render locks. The
-renders upstream of an OpenGL action only try their locks (see the render steps
-below), and while a thread holds a context, the tiles it renders and the OFX
-thread functions it starts run on that thread, one after the other. openfx
-HostSupport relies on the same rule for its contexts and attachments. A queue
-of OpenCL, Metal or CUDA is different: nobody waits for one, and HostSupport's
-sessions never wait for another thread, only for GPU work (their own, or, in
-CUDA's ``cuMemFree``, that of the device's other streams), so a thread that holds one follows
-the rules of a CPU render. The renders upstream of such an action may wait, and
-the plug-in lock of an Unsafe plug-in is released for them. Natron can't see a
-plug-in's own locks: one that holds its own mutex across ``clipGetImage``,
-while another of its renders holds a context and wants that mutex, deadlocks,
-as it would with any host that follows HostSupport's rule.
+context**, while a thread that waits for one may hold render locks; a queue of
+OpenCL, Metal or CUDA makes nobody wait. What that means for the renders
+upstream of a GPU action is in :ref:`maint-lock-order`.
 
 .. list-table:: Who gets an OpenGL context in its OpenGL action
    :header-rows: 1
@@ -816,89 +805,20 @@ Suppose the Viewer needs the visible region of a Blur node at frame 10.
     ``renderRoI`` calls itself again to render them (at most three times).
     This keeps concurrent renders from duplicating work.
 
-    Until 2.6, this could hang:
-
-    - a thread waited for its own rectangles, which were only marked as
-      rendered after the wait, so two threads waiting on the same image waited
-      for each other forever;
-    - the reference count of the images being rendered was racy: an entry
-      could be erased while another thread used it, and that thread's
-      rectangles then stayed ``PIXEL_UNAVAILABLE`` forever. The count is now
-      only changed under ``imagesBeingRenderedMutex``, and no thread waits for
-      an image's ``ImageBeingRendered::lock`` while holding that mutex.
+    A thread never waits for its own rectangles: they are released before it
+    waits for the others. The reference count of the images being rendered is
+    only changed under ``imagesBeingRenderedMutex``, and no thread waits for an
+    image's ``ImageBeingRendered::lock`` while holding that mutex.
 
     A render that stalls with the CPU idle may be related (see
     :ref:`maint-issue-triage`).
 
-    .. _maint-render-locks:
-
-    **Render locks.** These locks guard the plug-in code of the render
-    action, not data. The render action of an Unsafe or Instance-safe effect
-    (or of an effect without concurrent OpenGL renders, on its main instance)
-    runs under the node's lock (``Node::getRenderInstancesSharedMutex()``), so
-    it never runs twice at the same time on the node. That of an Unsafe
-    plug-in also runs under the plug-in's lock (``Plugin::getPluginLock()``,
-    shared by all its instances), taken after it. The action may render
-    images upstream: ``getImage`` of an image that was not rendered before the
-    action (a frame not asked for in ``getFramesNeeded``, a larger region), or
-    an identity tile. The lock order: node locks are taken from downstream to
-    upstream, following the graph, and are held during the whole action; a
-    plug-in lock is taken last, and released while the thread renders upstream
-    or waits for the pixels of other threads. The nested ``renderRoI``
-    releases it (``UpstreamRenderLockRelease`` and ``RenderLock`` in
-    ``EffectInstanceRenderRoI.cpp``) before it renders anything or waits for
-    other threads, and takes it again when it returns. The locks of Unsafe
-    plug-ins are shared by nodes anywhere in the graph: holding one while
-    waiting upstream could deadlock two renders. The code
-    of an Unsafe plug-in still never runs on two threads at once, but a render
-    of another node of the plug-in may run while an action waits in
-    ``clipGetImage``.
-
-    **GPU renders.** A GPU render holds GPU resources during its action: a GPU context (or
-    queue) current for the frame, and the instance's attachment to it
-    (HostSupport's ``Attachment``, which may make the instance wait for the
-    renders on another context before it attaches it to this one). Where the
-    context goes in the lock order depends on how it is shared:
-
-    - **A context taken in the action, after the render locks** (Natron's
-      OpenGL contexts, ``OpenGLActionContext``). The context is the last
-      lock in the order, so the rule is: **a thread that holds a context
-      waits for nothing that may wait for a context**: no render lock, no
-      pixels of another thread, no work of another thread. A thread that
-      waits for a context may hold render locks. Inside an OpenGL render
-      action the context can't be released (the plug-in's GPU state is in
-      it): the images rendered upstream for that action never wait. Their
-      render locks are only tried and never released, and pixels being
-      rendered by another thread are not waited for. When an upstream render
-      would have to wait, the input fetch fails (``kOfxStatErrMemory``). The
-      renders on the way are then neither cached nor reported as failures,
-      and the effect renders the frame again without the GPU, by the same
-      rule as an input texture that can't be allocated. A plug-in that can
-      only render on the GPU fails then. The plug-in lock of an OpenGL render
-      is never released: taking it back would wait with the context held.
-      While a thread holds a context, its tiles and its OFX thread functions
-      run on it, one after the other, under the same rules.
-    - **A queue taken in the action, after the render locks** (the queues of
-      OpenCL, Metal and CUDA, ``GPUFrameResources``). Taking one never waits,
-      and nobody waits for one, so it needs no place in the order: the
-      renders upstream of such an action take their locks and wait for
-      pixels as on the CPU, and the plug-in lock of an Unsafe plug-in is
-      released for them. An action of a buffer API nested in an OpenGL action
-      follows the OpenGL rule, since its thread holds the context.
-    - **A context leased exclusively for a whole frame, before any render
-      lock** (a pool that gives each frame render its own; Natron's OpenGL
-      contexts before this design). The lease is first in the lock order, and
-      its holder may wait for render locks and pixels, but a pool that makes
-      frames wait for a lease must not be entered with render locks held, and
-      every frame that may render on the GPU holds a context for its whole
-      render, which caps the frames by the number of contexts.
-
-    Known exceptions: the threads of the OFX multi-thread suite and the tile
-    threads of an ``eRenderSafetyFullySafeFrame`` effect have neither the render
-    locks nor the GPU-action state of the thread that started them, while that
-    thread holds them: an upstream render on such a thread waits as usual. They
-    never use OpenGL (``OpenGLParallelWork``), so they hold no context, and
-    they don't run while the thread that starts them holds one.
+    **Render locks.** The render action of an Unsafe or Instance-safe effect
+    runs under its node's render lock, and that of an Unsafe plug-in also under
+    the plug-in's lock, which is released while the action renders upstream or
+    waits for other threads; a GPU render also holds a context or a queue. The
+    rules, the lock order and the known exceptions are in
+    :ref:`maint-lock-order`.
 
     When ``renderRoI`` is called from ``getImage`` and the cached image is too
     small, the image is copied into a larger one (``copyAndResizeIfNeeded``)
