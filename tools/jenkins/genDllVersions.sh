@@ -409,10 +409,12 @@ fi
 NATRON_ROOTS=("$TMP_BINARIES_PATH"/bin/*.exe "${NATRON_TOOLS[@]}")
 ARENA_OFX=""
 GMIC_OFX=""
+GMIC_BUNDLE=""
 for ofx in "$TMP_BINARIES_PATH"/OFX/Plugins/*.ofx.bundle/Contents/*/*.ofx; do
     case "$(basename "$ofx")" in
         Arena.ofx) ARENA_OFX="$ofx" ;;
-        GMIC.ofx) GMIC_OFX="$ofx" ;;
+        # GMIC<G'MIC major>.ofx (GMIC4.ofx, #2671)
+        GMIC*.ofx) GMIC_OFX="$ofx" GMIC_BUNDLE="$(basename "$ofx" .ofx).ofx.bundle" ;;
         *) NATRON_ROOTS+=("$ofx") ;;
     esac
 done
@@ -677,10 +679,10 @@ emit_array() { # emit_array <variable name> <name of the associative array>
 {
     for d in "${!NATRON_SET[@]}"; do printf 'bin\t%s\t%s\n' "$(basename "$d")" "$d"; done
     for d in "${!ARENA_SET[@]}"; do printf 'Arena.ofx.bundle\t%s\t%s\n' "$(basename "$d")" "$d"; done
-    for d in "${!GMIC_SET[@]}"; do printf 'GMIC.ofx.bundle\t%s\t%s\n' "$(basename "$d")" "$d"; done
+    for d in "${!GMIC_SET[@]}"; do printf '%s\t%s\t%s\n' "$GMIC_BUNDLE" "$(basename "$d")" "$d"; done
 } | sort -f > "$REPORT_FILE_NAME"
 
-echo "*** Bundled DLLs: ${#NATRON_SET[@]} in bin/, ${#ARENA_SET[@]} in Arena.ofx.bundle, ${#GMIC_SET[@]} in GMIC.ofx.bundle (list in $REPORT_FILE_NAME)"
+echo "*** Bundled DLLs: ${#NATRON_SET[@]} in bin/, ${#ARENA_SET[@]} in Arena.ofx.bundle, ${#GMIC_SET[@]} in ${GMIC_BUNDLE:-GMIC*.ofx.bundle} (list in $REPORT_FILE_NAME)"
 cat "$REPORT_FILE_NAME"
 
 # Local variables:

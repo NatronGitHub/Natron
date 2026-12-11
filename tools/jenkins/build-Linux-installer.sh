@@ -692,7 +692,10 @@ installPlugin "CImg" "$ALL_NATRON_LIBS"
 installPlugin "Shadertoy" "$ALL_NATRON_LIBS"
 installPlugin "Arena" "$ALL_NATRON_LIBS"
 installPlugin "ArenaCL" "$ALL_NATRON_LIBS"
-installPlugin "GMIC" "$ALL_NATRON_LIBS"
+# openfx-gmic's bundle, GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
+    installPlugin "$(basename "$b" .ofx.bundle)" "$ALL_NATRON_LIBS"
+done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 

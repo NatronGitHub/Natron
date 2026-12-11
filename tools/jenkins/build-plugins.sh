@@ -53,7 +53,8 @@ if [ "${DEBUG_SCRIPTS:-}" = "1" ]; then
         fi
     fi
     if [ "$BUILD_GMIC" = "1" ]; then
-        if [ -d "$TMP_BINARIES_PATH/OFX/Plugins/GMIC.ofx.bundle" ] || [ -d "$TMP_BINARIES_PATH/Natron.app/Contents/Plugins/OFX/Natron/GMIC.ofx.bundle" ]; then
+        # GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+        if compgen -G "$TMP_BINARIES_PATH/OFX/Plugins/GMIC*.ofx.bundle" > /dev/null || compgen -G "$TMP_BINARIES_PATH/Natron.app/Contents/Plugins/OFX/Natron/GMIC*.ofx.bundle" > /dev/null; then
             BUILD_GMIC=0
         fi
     fi

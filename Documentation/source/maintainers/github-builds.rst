@@ -616,22 +616,23 @@ The Windows installer and portable zip
 ``windows-2022`` and, in the weekly and tag runs (or with ``msystem``), in
 CLANGARM64 on ``windows-11-arm``, with the package repository pinned by
 ``windows_pacman_repo_version.txt``. Windows has two separate downloads,
-made from the same portable tree: the installer, ``<name>-Setup.exe``
-(Inno Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the
-files are compressed in it, and ``/DNatronLicense=<file>``, the licence page
-written by ``build-Windows-installer.sh``), and the portable zip, which users
-unzip and run in place (its files at its root, so that *Extract All* makes one
-folder named after the zip; no Setup.exe in it). The ``win-installer`` job
-makes both, checks that the zip holds only the portable tree and that its paths
-stay under ``MAX_PATH`` when extracted into a Downloads folder, checks that
-every plug-in loads (``verify_plugin_loads.cpp``), runs the bundle without
-MSYS2, installs, upgrades, runs and uninstalls Natron with the Setup.exe, and
-compares the tree's file list and DLLs with the 2.6.0-alpha1 package (the
-``compare-<installer>`` artifact). Its artifacts are the zip itself (so
-downloading it gives a zip that holds the portable zip) and the Setup.exe
-(``<name>-Setup``). The build runs in a short workspace path (``D:/nbw``;
-``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive), because of
-Windows' 260-character ``MAX_PATH``.
+made from the same portable tree: the installer, ``<name>-Setup.exe`` (Inno
+Setup: ``Natron.iss``, compiled with ``/DNatronSource=<tree>``, so the files
+are compressed in it, ``/DNatronLicense=<file>``, the licence page written by
+``build-Windows-installer.sh``, and ``/DGmicBundle=<name>``, the G'MIC bundle,
+whose name has G'MIC's major version: ``GMIC4.ofx.bundle``), and the portable
+zip, which users unzip and run in place (its files at its root, so that
+*Extract All* makes one folder named after the zip; no Setup.exe in it). The
+``win-installer`` job makes both, checks that the zip holds only the portable
+tree and that its paths stay under ``MAX_PATH`` when extracted into a Downloads
+folder, checks that every plug-in loads (``verify_plugin_loads.cpp``), runs the
+bundle without MSYS2, installs, upgrades, runs and uninstalls Natron with the
+Setup.exe, and compares the tree's file list and DLLs with the 2.6.0-alpha1
+package (the ``compare-<installer>`` artifact). Its artifacts are the zip
+itself (so downloading it gives a zip that holds the portable zip) and the
+Setup.exe (``<name>-Setup``). The build runs in a short workspace path
+(``D:/nbw``; ``C:/nbw`` on ``windows-11-arm``, which has no ``D:`` drive),
+because of Windows' 260-character ``MAX_PATH``.
 
 The ``natron-tests`` job then runs Natron-Tests on Natron as users get it:
 on a fresh runner that never had MSYS2 (``windows-latest``, or
