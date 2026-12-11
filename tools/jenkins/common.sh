@@ -562,6 +562,15 @@ else
 fi
 QT_VERSION_MINOR=$(echo $QT_VERSION | cut -d. -f2)
 
+# The licence tools of tools/license (check-static-lgpl.sh, source-archive.sh), which the
+# installers run: those of the Natron checkout, the commit being built, else (a commit older than
+# these tools) those next to these scripts. In the Linux SDK container, the scripts are in /home
+# without tools/license.
+LICENSE_TOOLS="$TMP_PATH/Natron/tools/license"
+if [ ! -x "$LICENSE_TOOLS/check-static-lgpl.sh" ]; then
+    LICENSE_TOOLS="$CWD/../license"
+fi
+
 # Load compiler related stuff
 source $CWD/compiler-common.sh
 

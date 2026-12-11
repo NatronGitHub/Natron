@@ -1032,12 +1032,12 @@ done
 # before the binaries are stripped below; the plug-ins' strip above is for Universal i386
 # builds only), then SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
 # maintainer's "tools/license/source-archive.sh stage" reads to upload the sources
-"$CWD"/../license/check-static-lgpl.sh "${package}"
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${package}"
 source_archive_git=()
 for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
     if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
 done
-env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$CWD"/../license/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
     -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
     "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
