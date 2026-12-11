@@ -767,6 +767,7 @@ Image::onMemoryAllocated(bool diskRestoration)
 {
     if (_cache || _useBitmap) {
         _bitmap.initialize(_bounds);
+        _bitmapSize.store( _bitmap.getBounds().area() );
     }
 
     if (diskRestoration) {
@@ -1138,6 +1139,7 @@ Image::ensureBounds(const RectI& newBounds,
     swapBuffer(*tmpImg);
     if ( usesBitMap() ) {
         _bitmap.swap(tmpImg->_bitmap);
+        _bitmapSize.store( _bitmap.getBounds().area() );
     }
 
     return true;

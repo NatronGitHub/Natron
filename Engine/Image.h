@@ -31,6 +31,7 @@
 #include <list>
 #include <map>
 #include <algorithm> // min, max
+#include <atomic>
 #include <bitset>
 
 #include "Global/GlobalDefines.h"
@@ -313,15 +314,7 @@ public:
     };
     virtual size_t size() const OVERRIDE FINAL
     {
-        std::size_t dt = dataSize();
-        bool got = _entryLock.tryLockForRead();
-
-        dt += _bitmap.getBounds().area();
-        if (got) {
-            _entryLock.unlock();
-        }
-
-        return dt;
+        return dataSize() + _bitmapSize.load();
     }
 
     ///Overridden from BufferableObject
@@ -1089,6 +1082,9 @@ private:
     ImageBitDepthEnum _bitDepth;
     int _depthBytesSize;
     Bitmap _bitmap;
+    // the size of _bitmap (the area of its bounds), set under the write lock wherever _bitmap changes, so that size()
+    // reads it without a lock (see CacheEntryHelper::_dataSize)
+    std::atomic<std::size_t> _bitmapSize{0};
     RectD _rod;     // rod in canonical coordinates (not the same as the OFX::Image RoD, which is in pixel coordinates)
     RectI _bounds;
     double _par;
