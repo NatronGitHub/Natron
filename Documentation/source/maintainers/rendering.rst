@@ -526,7 +526,13 @@ with one mechanism for all of them:
   properties ("true" when a device can render, whatever the Preferences). A
   stored device that is gone is reported in the error log, and the first
   usable device renders instead. The API's Preferences are hidden when no
-  device can render.
+  device can render. The plug-in scan (openfx HostSupport's
+  ``ImageEffect::canRenderOnHost()``) doesn't offer a plug-in whose
+  ``kOfxImageEffectPropCPURenderSupported`` is "false" when the host property
+  of none of its GPU APIs is "true", nor one whose OpenGL is "needed" when no
+  usable OpenGL renderer was found; it says so in the error log, and a project
+  node of that plug-in is a placeholder. A later re-probe of an API changes its
+  host properties but not the plug-ins offered, until Natron restarts.
 - **The buffer APIs** (OpenCL, Metal, CUDA: ``GPUBufferBackend``). A frame tree
   uses one device per API, chosen round-robin among the enabled devices, and
   takes a queue (or stream) from that device's unbounded pool only for its GPU
