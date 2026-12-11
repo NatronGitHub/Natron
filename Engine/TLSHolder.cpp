@@ -28,14 +28,17 @@
 
 #include <cassert>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/OfxClipInstance.h"
 #include "Engine/OfxHost.h"
 #include "Engine/OfxParamInstance.h"
 #include "Engine/Project.h"
 #include "Engine/ThreadPool.h"
 
+#include <QCoreApplication>
 #include <QWaitCondition>
 #include <QThread>
 #include <QDebug>
@@ -65,6 +68,19 @@ TLSHolder<EffectInstance::EffectTLSData>::copyTLS(const QThread* fromThread,
     //Copy constructor
     data.value = std::make_shared<EffectInstance::EffectTLSData>( *(found->second.value) );
     perThreadData[toThread] = data;
+}
+
+std::string
+currentThreadDescription()
+{
+    QThread* curThread = QThread::currentThread();
+    std::ostringstream ss;
+
+    ss << "thread " << (const void*)curThread << " \"" << ( curThread ? curThread->objectName().toStdString() : std::string() )
+       << "\" (native thread " << DebuggerBacktrace::nativeThreadId()
+       << ( (qApp && curThread == qApp->thread()) ? ", the main thread)" : ")" );
+
+    return ss.str();
 }
 
 AppTLS::AppTLS()
@@ -140,9 +156,10 @@ AppTLS::cleanupTLSForThread()
     // (#2124). Say which thread (the render soak test fails on this line).
     const int clipTLSDepth = OfxClipInstance::clipTLSDepthOnThisThread();
     if (clipTLSDepth != 0) {
-        std::cerr << "AppTLS::cleanupTLSForThread(): thread " << (const void*)curThread << " \""
-                  << ( curThread ? curThread->objectName().toStdString() : std::string() ) << "\" cleans up its storage while "
+        std::cerr << "AppTLS::cleanupTLSForThread(): " << currentThreadDescription() << " cleans up its storage while "
                   << clipTLSDepth << " clip thread storages are set on it" << std::endl;
+        // where the cleanup is called from (the tests' NATRON_BACKTRACE_COMMAND)
+        DebuggerBacktrace::print("AppTLS::cleanupTLSForThread() during an action");
     }
 
     AbortableThread* isAbortableThread = dynamic_cast<AbortableThread*>(curThread);

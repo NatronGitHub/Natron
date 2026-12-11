@@ -30,6 +30,7 @@
 #include <mutex>
 #include <new>
 #include <set>
+#include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
@@ -230,4 +231,25 @@ TEST(AppTLS, CopiedTLSCleansUpAPartialCopyThatThrows)
     ASSERT_TRUE(threw) << "the exception of the copy reaches the caller";
     EXPECT_FALSE(copyLeft) << "the partial copy stayed on the thread";
     EXPECT_FALSE(ownDataLeft) << "the data that the thread made before the copy stayed";
+}
+
+// When the lookup of getOrCreateTLSData() misses the data that the thread has (a failed lookup, or another thread with
+// the same QThread), the insert that follows finds it: getOrCreateTLSData() returned new data that was in no map, so the
+// pushes of an action were lost (https://github.com/NatronGitHub/Natron/issues/2124). It now returns the data of the map,
+// and says so.
+TEST(AppTLS, CreateAfterAMissedLookupReturnsTheDataOfTheThread)
+{
+    std::shared_ptr<TLSHolder<TestData> > holder = std::make_shared<TLSHolder<TestData> >();
+    std::string output;
+
+    runOnThreadAndCleanup([&holder, &output]() {
+        std::shared_ptr<TestData> data = holder->getOrCreateTLSData();
+        data->value = 1;
+        testing::internal::CaptureStderr();
+        std::shared_ptr<TestData> again = holder->createTLSDataAfterMiss(); // as after a lookup that missed data
+        output = testing::internal::GetCapturedStderr();
+        EXPECT_EQ(data, again);
+        EXPECT_EQ( data, holder->getTLSData() );
+    });
+    EXPECT_NE( std::string::npos, output.find("TLSHolder::getOrCreateTLSData(): the lookup missed the storage of thread") ) << output;
 }
