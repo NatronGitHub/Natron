@@ -47,6 +47,7 @@
 #include "Global/Macros.h"
 
 #include <climits>
+#include <cstdint>
 #include <istream>
 #include <ostream>
 #include <string>
@@ -55,7 +56,6 @@
 GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
 // clang-format off
 GCC_DIAG_OFF(unused-parameter)
-#include <boost/cstdint.hpp>
 #include <boost/serialization/string.hpp>
 #include <boost/serialization/item_version_type.hpp>
 #include <boost/archive/archive_exception.hpp>
@@ -130,16 +130,16 @@ class PortableBinaryIArchive
 public:
     // These are public, as in the Boost example: the Boost archive machinery calls them.
 
-    void loadInteger(boost::intmax_t & l, int maxsize);
-    void loadIEEE754(boost::uint64_t* bits, int nbytes);
+    void loadInteger(std::intmax_t & l, int maxsize);
+    void loadIEEE754(std::uint64_t* bits, int nbytes);
     // Throws if the archive has less than size bytes left.
-    void checkSize(boost::uintmax_t size);
+    void checkSize(std::uintmax_t size);
 
     // default for all integer types (and bool)
     template<class T>
     void load(T & t)
     {
-        boost::intmax_t l;
+        std::intmax_t l;
 
         loadInteger(l, sizeof(T));
         t = T(l);
@@ -147,7 +147,7 @@ public:
 
     void load(boost::serialization::item_version_type & t)
     {
-        boost::intmax_t l;
+        std::intmax_t l;
 
         loadInteger(l, sizeof(boost::serialization::item_version_type));
         t = boost::serialization::item_version_type(l);
@@ -155,7 +155,7 @@ public:
 
     void load(boost::archive::version_type & t)
     {
-        boost::intmax_t l;
+        std::intmax_t l;
 
         loadInteger(l, sizeof(boost::archive::version_type));
         t = boost::archive::version_type(l);
@@ -163,7 +163,7 @@ public:
 
     void load(boost::archive::class_id_type & t)
     {
-        boost::intmax_t l;
+        std::intmax_t l;
 
         loadInteger(l, sizeof(boost::archive::class_id_type));
         t = boost::archive::class_id_type( static_cast<int>(l) );
@@ -225,14 +225,14 @@ class PortableBinaryOArchive
     typedef boost::archive::detail::common_oarchive<PortableBinaryOArchive> archive_base_t;
 
 public:
-    void saveInteger(boost::intmax_t l);
-    void saveIEEE754(boost::uint64_t bits, int nbytes);
+    void saveInteger(std::intmax_t l);
+    void saveIEEE754(std::uint64_t bits, int nbytes);
 
     // default for all integer types (and bool)
     template<class T>
     void save(const T & t)
     {
-        saveInteger( static_cast<boost::intmax_t>(t) );
+        saveInteger( static_cast<std::intmax_t>(t) );
     }
 
     void save(const std::string & t)
