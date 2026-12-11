@@ -183,9 +183,25 @@ pacman_owners() {
         awk '{ i = index($0, " is owned by ") } i { split(substr($0, i + 13), a, " "); print substr($0, 1, i - 1) "\t" a[1] }' || true
 }
 
-write_sources_txt() { # write_sources_txt FILE ID PLATFORM VERSION
-    local id="$2" platform="$3" version="$4"
-    cat > "$1" <<EOF
+# write_sources_txt FILE ID PLATFORM VERSION: the directions to the source of a package or, with -S,
+# of an SDK archive or the Windows package repository zip
+write_sources_txt() {
+    local id="$2" platform="$3" version="$4" what=package libs="bundled library"
+    if [ "$SDK" = 1 ]; then
+        what=archive libs=port
+        cat > "$1" <<EOF
+Natron's $platform build SDK, commit ${id#Natron-}:
+where to get the source code
+
+This archive contains the libraries and tools that Natron and its plug-ins
+are built with, under the GNU GPL, the GNU LGPL, the MPL 2.0, the CeCILL-C
+and other licences. The complete corresponding source code of everything in
+this archive is available, at no charge, from SourceForge (GPL-3.0 section
+6(d); the archive is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL
+code allows):
+EOF
+    else
+        cat > "$1" <<EOF
 Natron ${version:-(development build)}, commit ${id#Natron-}, $platform package:
 where to get the source code
 
@@ -195,6 +211,9 @@ in the package). The complete corresponding source code of everything in this
 package is available, at no charge, from SourceForge (GPL-3.0 section 6(d);
 the package is conveyed under GPL-3.0, which all its GPL-2.0 and LGPL code
 allows):
+EOF
+    fi
+    cat >> "$1" <<EOF
 
   $SF_FILES/$id/
 
@@ -202,8 +221,8 @@ allows):
       Natron at this commit, with its submodules and build scripts (tools/)
   $id-sources-$platform.tar.xz
       this file, SOURCES-MANIFEST.txt (the list of every other source of this
-      package, as the build wrote it) and, for macOS, the MacPorts Portfile
-      and patches of every bundled library
+      $what, as the build wrote it) and, for macOS, the MacPorts Portfile
+      and patches of every $libs
   SOURCES-MANIFEST-$platform.txt
       the same list, with the path on this mirror and the sha256 of every
       file: use this one
@@ -214,7 +233,7 @@ The upstream source archives that it lists are in
 
 (SOURCES-MANIFEST-$platform.txt gives the path of each one under
 Third_Party/Sources).
-The source code stays available there for as long as this package is
+The source code stays available there for as long as this $what is
 distributed. Questions: https://github.com/NatronGitHub/Natron/issues
 EOF
 }
