@@ -957,14 +957,22 @@ Node::canConnectInput(const NodePtr& input,
     }
 
     ///Check for invalid index
+    bool alreadyConnected;
     {
         QMutexLocker l(&_imp->inputsMutex);
         if ( (inputNumber < 0) || ( inputNumber >= (int)_imp->guiInputs.size() ) ) {
             return eCanConnectInput_indexOutOfRange;
         }
-        if ( _imp->guiInputs[inputNumber].lock() ) {
-            return eCanConnectInput_inputAlreadyConnected;
+        alreadyConnected = (bool)_imp->guiInputs[inputNumber].lock();
+    }
+    if (alreadyConnected) {
+        // a reconnection (the Node Graph replaces the input) must not close a cycle either: replaceInput() would
+        // refuse it without saying why
+        if ( !checkIfConnectingInputIsOk( input.get() ) ) {
+            return eCanConnectInput_graphCycles;
         }
+
+        return eCanConnectInput_inputAlreadyConnected;
     }
 
     NodeGroup* isGrp = input->isEffectGroup();
