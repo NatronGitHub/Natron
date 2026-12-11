@@ -901,7 +901,8 @@ Other workflows
   instead (RelWithDebInfo, for backtraces with symbols), e.g. a commit before
   a fix. When every run of the first cycle of graphs, drivers and
   configurations fails without a stall, the soak stops there; the job summary
-  gives the result. ctest runs a short version without BayMax
+  gives the result, and which commit the soaked Natron is of, and of when.
+  ctest runs a short version without BayMax
   (``RenderSoakTest``, and ``RenderSoakNoThreadsTest`` with multithreading
   off) in every CI build.
 - **Project Python round trip** (``project_python_roundtrip.yml``, weekly
@@ -911,7 +912,8 @@ Other workflows
   as a text ``.ntp`` again, and compares the two ``.ntp`` files. It
   builds nothing: it uses the Linux x86_64 archive of ``natron_testing`` and
   the Windows portable zip of the last successful ``build_installer.yml``
-  run on RB-2.6 (a manual run can name other runs). A difference fails the job
+  run on RB-2.6 (a manual run can name other runs); the job summary says
+  which commit each package is of, and of when. A difference fails the job
   unless ``Tests/gui/ntp_python_roundtrip_allowlist.txt`` lists it, with the
   issue that tracks it; remove the entry when the issue is fixed. The
   ``NtpPythonRoundTripTest`` ctest runs the same check on the built-in

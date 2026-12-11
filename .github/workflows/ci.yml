@@ -130,7 +130,7 @@ jobs:
           fi
       # The licence lists (tools/license: bundled-libraries.txt, components/README.md and
       # Gui/GuiResources.qrc) must agree, else the package jobs fail at their end; and the
-      # package-check and release scripts' own tests (a few seconds)
+      # package-check, release and workflow scripts' own tests (a few seconds)
       - name: Unit tests of the licence, package and release scripts
         shell: bash
         run: |
@@ -146,6 +146,7 @@ jobs:
           tools/jenkins/check-gpl-libraw_test.sh
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
           .github/workflows/check_natron_tests_test.sh
+          .github/workflows/natron_commit_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
