@@ -18,11 +18,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/openssl.pc" 
     start_build
     untar "$SRC_PATH/$OPENSSL_TAR"
     pushd "openssl-$OPENSSL_VERSION"
-    # Use versioned symbols for OpenSSL binary compatibility.
-    # Patch from http://www.linuxfromscratch.org/patches/downloads/openssl/
-    if version_gt 1.1.0 "$OPENSSL_VERSION"; then
-        patch -Np1 -i "$INC_PATH"/patches/openssl/openssl-1.0.2m-compat_versioned_symbols-1.patch
-    fi
     env CFLAGS="$BF" CXXFLAGS="$BF" ./config --prefix="$SDK_HOME" shared ${OPENSSL_CONFIG}
     perl configdata.pm --dump
     # no parallel build for openssl < 1.1.0, and it's safer to avoid parallel build
