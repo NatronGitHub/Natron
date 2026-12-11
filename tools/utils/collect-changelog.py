@@ -265,7 +265,8 @@ COMPONENTS = (
 # The plug-in bundles, in the order of their groups in the Plugins section.
 BUNDLES = ('openfx-io', 'openfx-misc', 'openfx-arena', 'openfx-gmic')
 
-_PREFIX_RE = re.compile(r'^- (?P<prefix>[^:]{1,60}?):(?:\s|$)')
+# The head of a line may list several plug-ins, hence the long limit.
+_PREFIX_RE = re.compile(r'^- (?P<prefix>[^:]{1,200}?):(?:\s|$)')
 _PAREN_RE = re.compile(r'\s*\([^)]*\)')
 _REF_TOKEN = r'\(?(?:[\w.-]+/)?[\w.-]*#\d+\)?'
 _TRAILING_REFS_RE = re.compile(rf'(?:\s+{_REF_TOKEN})+\s*$')
