@@ -4967,11 +4967,20 @@ EffectInstance::getThreadLocalNeededComponents(ComponentsNeededMapPtr* neededCom
 void
 EffectInstance::updateThreadLocalRenderTime(double time)
 {
-    if ( QThread::currentThread() != qApp->thread() ) {
-        EffectTLSDataPtr tls = _imp->getTLSData();
-        if (tls && tls->currentRenderArgs.validArgs) {
-            tls->currentRenderArgs.time = time;
-        }
+    EffectTLSDataPtr tls = _imp->getTLSData();
+
+    // Only the render args of an instance changed action of this node: those that onKnobValueChanged_public() sets,
+    // an analysis whose tree root is this node (outside a render, whose args are currentRenderArgs). The values
+    // without a time (getValue()) are read at their time (getCurrentTime()): they follow the timeline, as after the
+    // action. Only this node's move: the nodes upstream, whose render args are set when the action first reads an
+    // input (eTreeSetupWhenUsed), get the action's time, which doesn't matter since the action passes a time to read
+    // them. Other render args (a render, a viewer's) keep their time.
+    if ( !tls || tls->currentRenderArgs.validArgs || tls->frameArgs.empty() ) {
+        return;
+    }
+    const ParallelRenderArgsPtr& args = tls->frameArgs.back();
+    if ( args->isAnalysis && (args->treeRoot == getNode()) ) {
+        args->time = time;
     }
 }
 

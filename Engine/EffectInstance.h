@@ -1477,9 +1477,9 @@ public:
     }
 
     /**
-     * @brief If the plug-in calls timelineGoTo and we're during a render/instance changed action,
-     * then all the knobs will retrieve the current time as being the one in the last render args thread-storage.
-     * This function is here to update the last render args thread storage.
+     * @brief If the plug-in calls gotoTime (OfxTimeLineSuiteV1) in an instance changed action, the knobs read their
+     * values without a time (getValue()) at the time of the render args of that action (getCurrentTime()): this sets
+     * that time, so that they read them at the new time of the timeline. Other render args keep their time.
      **/
     void updateThreadLocalRenderTime(double time);
 

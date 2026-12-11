@@ -40,8 +40,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 83
-        - 10
+        - 84
+        - 9
         - 1
         - 0
         - 5
@@ -72,8 +72,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 319
-        - 45
+        - 320
+        - 44
         - 5
         - 1
         - 14

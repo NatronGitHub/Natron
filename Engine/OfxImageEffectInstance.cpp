@@ -37,7 +37,10 @@
 #include <set>
 #include <sstream>
 #include <locale>
-#include <mutex> // std::call_once
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex> // std::call_once, std::mutex
 #include <stdexcept>
 #include <cstring> // for std::memcpy, std::memset, std::strcmp
 
@@ -74,6 +77,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/NodeMetadata.h"
 #include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
+#include "Engine/OfxHost.h"
 #include "Engine/OfxMemory.h"
 #include "Engine/OfxOverlayInteract.h"
 #include "Engine/OfxParamInstance.h"
@@ -1359,7 +1363,125 @@ OfxImageEffectInstance::timeLineGetTime()
     return effect->getApp()->getTimeLine()->currentFrame();
 }
 
+namespace {
+// One gotoTime at a time, on any thread (see timeLineGotoTime())
+std::atomic<bool> gGotoTimeInProgress(false);
+
+class GotoTimeInProgress_RAII
+{
+public:
+    GotoTimeInProgress_RAII()
+    {
+        bool expected = false;
+
+        _claimed = gGotoTimeInProgress.compare_exchange_strong(expected, true);
+    }
+
+    ~GotoTimeInProgress_RAII()
+    {
+        if (_claimed) {
+            gGotoTimeInProgress = false;
+        }
+    }
+
+    GotoTimeInProgress_RAII(const GotoTimeInProgress_RAII&) = delete;
+    GotoTimeInProgress_RAII& operator=(const GotoTimeInProgress_RAII&) = delete;
+
+    bool claimed() const
+    {
+        return _claimed;
+    }
+
+private:
+    bool _claimed;
+};
+
+// How long a thread other than the main thread waits for the main thread to start its gotoTime (see timeLineGotoTime())
+const std::chrono::milliseconds kGotoTimeMainThreadStartTimeout(2000);
+
+// A gotoTime of a thread other than the main thread, which the main thread runs
+struct GotoTimeRequest
+{
+    enum class StateEnum
+    {
+        ePending, // not started by the main thread yet
+        eRunning,
+        eDone,
+        eCancelled // the calling thread gave up before the main thread started it: the main thread doesn't run it
+    };
+
+    std::mutex mutex;
+    std::condition_variable cond;
+    StateEnum state = StateEnum::ePending;
+    bool ok = false;
+};
+
+// Ends a GotoTimeRequest that the main thread started: on every path, it is done (ok if set) and its caller woken up
+class GotoTimeRequestDone_RAII
+{
+public:
+    explicit GotoTimeRequestDone_RAII(GotoTimeRequest* request)
+        : _request(request)
+    {
+    }
+
+    ~GotoTimeRequestDone_RAII()
+    {
+        {
+            std::lock_guard<std::mutex> l(_request->mutex);
+            _request->state = GotoTimeRequest::StateEnum::eDone;
+            _request->ok = ok;
+        }
+        _request->cond.notify_all();
+    }
+
+    GotoTimeRequestDone_RAII(const GotoTimeRequestDone_RAII&) = delete;
+    GotoTimeRequestDone_RAII& operator=(const GotoTimeRequestDone_RAII&) = delete;
+
+    bool ok = false;
+
+private:
+    GotoTimeRequest* _request;
+};
+
+// Move the timeline, on the main thread. Its side effects run before this returns, in the slots of
+// TimeLine::frameChanged: the parameters are refreshed at the new time, and the instance changed actions of the time
+// change (kOfxChangeTime) are called. The renders of the viewers are only started.
+void
+gotoFrameOnMainThread(const OfxEffectInstancePtr& effect,
+                      int frame)
+{
+    assert( QThread::currentThread() == qApp->thread() );
+    // Calling seek will force a re-render of the frame T so we wipe the overlay redraw needed counter
+    bool redrawNeeded = effect->checkIfOverlayRedrawNeeded();
+    Q_UNUSED(redrawNeeded);
+
+    effect->getApp()->getTimeLine()->seekFrame( frame, false, 0, eTimelineChangeReasonOtherSeek );
+}
+} // anonymous namespace
+
 /// set the timeline to a specific time
+// "This function moves the timeline to the indicated frame and returns. Any side effects of the timeline change are
+// also triggered and completed before this returns (for example instance changed actions and renders if the output of
+// the effect is being viewed)" (ofxTimeLine.h). Natron waits for the instance changed actions of the time change, not
+// for the renders, which it starts when it needs them. When it returns, getTime gives the new time, and the parameters
+// have their values at the new time. The instance changed actions run on the main thread ("main threads, where any
+// action may be called; render threads, where only a subset of actions may be called", ofxThreadSafety.rst), so:
+// - On the main thread, the timeline moves at once. A plug-in may call gotoTime in its instance changed action (e.g.
+//   TrackerPM, while it tracks): the values it reads without a time then are those at the new time, also in the
+//   refresh of its parameters that the seek does.
+// - On another thread, the main thread moves the timeline, and gotoTime waits until it is done. A render thread, in an
+//   action of this instance, must not wait for the main thread, which may wait for it ("a main thread should generally
+//   issue an abort to any linked render thread when a parameter or other value affecting the effect (eg: time) has
+//   been changed", ofxThreadSafety.rst; a render in NatronRenderer blocks the main thread), and neither must a thread
+//   function of the multithread suite, whose caller waits for it, and may be the main thread: gotoTime returns
+//   kOfxStatFailed ("the change failed for some host specific reason") there (in a thread function, on any thread,
+//   so that the status doesn't depend on the number of CPUs). Any other thread (one of the plug-in's)
+//   is outside the actions of this instance, so it holds none of their locks while it waits; if the main thread
+//   doesn't start the change within kGotoTimeMainThreadStartTimeout, it is waiting for something else (maybe this
+//   thread), and gotoTime gives up with kOfxStatFailed, before the timeline has moved.
+// - It is not reentrant: a gotoTime called while another one is in progress (in an instance changed action that the
+//   other one triggered, or on another thread) returns kOfxStatFailed, so it can't wait for itself.
 void
 OfxImageEffectInstance::timeLineGotoTime(double t)
 {
@@ -1374,14 +1496,82 @@ OfxImageEffectInstance::timeLineGotoTime(double t)
     }
     const int frame = (int)std::floor(t + 0.5);
 
-    effect->updateThreadLocalRenderTime(frame);
+    // (HostSupport returns kOfxStatFailed for the status of this exception: only kOfxStatErrValue is passed through)
+    GotoTimeInProgress_RAII inProgress;
+    if ( !inProgress.claimed() ) {
+        throw OFX::Host::Property::Exception(kOfxStatFailed);
+    }
 
-    ///Calling seek will force a re-render of the frame T so we wipe the overlay redraw needed counter
-    bool redrawNeeded = effect->checkIfOverlayRedrawNeeded();
-    Q_UNUSED(redrawNeeded);
+    // a thread function of the multithread suite, whose caller waits for it (on any thread: it runs on the calling
+    // thread, maybe the main thread, when there is one CPU or one thread function)
+    if ( appPTR->getOFXHost()->multiThreadIsSpawnedThread() ) {
+        throw OFX::Host::Property::Exception(kOfxStatFailed);
+    }
 
-    effect->getApp()->getTimeLine()->seekFrame( frame, false, 0, eTimelineChangeReasonOtherSeek );
-}
+    if ( QThread::currentThread() == qApp->thread() ) {
+        // the values read without a time in the rest of the calling action, and in the refresh of its parameters,
+        // which the seek does
+        effect->updateThreadLocalRenderTime(frame);
+        // the knobs of a decoder or an encoder belong to its Read or Write node (OfxParamToKnob::getKnobHolder()),
+        // whose knobChanged() calls the decoder's
+        NodePtr container = effect->getNode()->getIOContainer();
+        EffectInstancePtr containerEffect = container ? container->getEffectInstance() : EffectInstancePtr();
+        if (containerEffect) {
+            containerEffect->updateThreadLocalRenderTime(frame);
+        }
+        gotoFrameOnMainThread(effect, frame);
+
+        return;
+    }
+
+    // a render thread (in an action of this instance)
+    if (effect->getRecursionLevel() > 0) {
+        throw OFX::Host::Property::Exception(kOfxStatFailed);
+    }
+
+    std::shared_ptr<GotoTimeRequest> request = std::make_shared<GotoTimeRequest>();
+    OfxEffectInstanceWPtr weakEffect = effect;
+    QMetaObject::invokeMethod(qApp, [request, weakEffect, frame]() {
+        {
+            std::lock_guard<std::mutex> l(request->mutex);
+            if (request->state == GotoTimeRequest::StateEnum::eCancelled) {
+                return;
+            }
+            request->state = GotoTimeRequest::StateEnum::eRunning;
+        }
+        // whatever happens below, the calling thread stops waiting (and releases gGotoTimeInProgress)
+        GotoTimeRequestDone_RAII done(request.get());
+        OfxEffectInstancePtr liveEffect = weakEffect.lock();
+        if ( liveEffect && liveEffect->getApp() ) {
+            // no exception may leave a queued call of the event loop
+            try {
+                gotoFrameOnMainThread(liveEffect, frame);
+                done.ok = true;
+            } catch (const std::exception& e) {
+                qDebug() << "gotoTime:" << e.what();
+            } catch (...) {
+                qDebug() << "gotoTime: unknown exception";
+            }
+        }
+    }, Qt::QueuedConnection);
+
+    const GotoTimeRequest* const r = request.get();
+    const auto started = [r]() {
+        return r->state != GotoTimeRequest::StateEnum::ePending;
+    };
+    const auto done = [r]() {
+        return r->state == GotoTimeRequest::StateEnum::eDone;
+    };
+    std::unique_lock<std::mutex> l(request->mutex);
+    if ( !request->cond.wait_for(l, kGotoTimeMainThreadStartTimeout, started) ) {
+        request->state = GotoTimeRequest::StateEnum::eCancelled;
+        throw OFX::Host::Property::Exception(kOfxStatFailed);
+    }
+    request->cond.wait(l, done);
+    if (!request->ok) {
+        throw OFX::Host::Property::Exception(kOfxStatFailed);
+    }
+} // OfxImageEffectInstance::timeLineGotoTime
 
 /// get the first and last times available on the effect's timeline
 void
