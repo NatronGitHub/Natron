@@ -130,7 +130,7 @@ unmapped() {
         while IFS= read -r f; do
             is_library "$f" || continue
             case "${f##*/}" in Natron*|libNatron*) continue ;; esac
-            if [ -n "$NOSOURCE_RE" ] && echo "${f##*/}" | grep -q -E "$NOSOURCE_RE"; then
+            if [ -n "$NOSOURCE_RE" ] && grep -q -E "$NOSOURCE_RE" <<< "${f##*/}"; then
                 tab nosource "$f"
             else
                 tab unmapped "$f"
@@ -272,8 +272,22 @@ copy_portgroups() {
     done
 }
 
+# negated_defaults PORT +V1+V2...: " -D" for each default variant D of PORT ("[+]D", or "(+)D" from
+# variants.conf) that is not among the installed ones: port distfiles adds the defaults, and
+# ImageMagick7 +natron conflicts with its default +x11
+negated_defaults() {
+    local v
+    { port -q variants "$1" 2> /dev/null || true; } | sed -n 's/^ *[[(]+[])]\([^:]*\):.*/\1/p' |
+        while read -r v; do
+            case "$2+" in
+                *"+$v+"*) ;;
+                *) printf ' -%s' "$v" ;;
+            esac
+        done
+}
+
 collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
-    local out="$1" manifest="$2" work port ver variants dir tree default name sha urls size
+    local out="$1" manifest="$2" work port ver variants dir tree tree_ver inst default name sha urls size
     shift 2
     work=$(mktemp -d)
     if [ "$SDK" = 1 ]; then
@@ -288,11 +302,19 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
     fi
     default=$(macports_default_tree)
     while read -r port; do
-        # "  x264 @0.165.3222_0+variant (active)"
+        # "  x264 @0.165.3222_0+variant (active)" (a version may have a "-": ImageMagick7's 7.1.2-37)
         ver=$(port -q installed "$port" 2> /dev/null | awk '/\(active\)/ { print $2 }')
-        variants=$(echo "$ver" | sed -n 's/^@[^+-]*//p')
+        variants=$(echo "$ver" | sed -n 's/^@[^+]*//p')
+        variants="${variants//+/ +}$(negated_defaults "$port" "$variants")"
         tab port "$port" "${ver#@}" >> "$manifest"
-        dir=$(port dir "$port")
+        dir=$(port dir "$port") || die "port dir $port failed: no ports tree has it"
+        # the Portfile of the ports tree gives the distfiles: it must be the installed version's
+        # (not so for an outdated port, or an overlay port changed since it was installed)
+        tree_ver=$(port -q info --line --version --revision "$port" 2> /dev/null | tr '\t' _ || true)
+        inst=${ver#@}
+        inst=${inst%%+*}
+        [ "$tree_ver" = "$inst" ] ||
+            die "$port $inst is installed, but its Portfile ($dir) is ${tree_ver:-unreadable}: upgrade or reinstall it, then collect again"
         # (<tree>/<category>/<port>)
         tree=$(dirname "$(dirname "$dir")")
         echo "$tree" >> "$work/trees"
@@ -300,15 +322,17 @@ collect_macos() { # collect_macos OUTDIR MANIFEST DIR...
         cp -pR "$dir/Portfile" "$out/macports/$port/"
         if [ -d "$dir/files" ]; then cp -pR "$dir/files" "$out/macports/$port/"; fi
         copy_portgroups "$dir/Portfile" "$tree" "$default" "$out/macports"
-        # the sha256 and size of the Portfile's checksums
+        # the sha256 and size of the Portfile's checksums (a failure would lose the port's sources)
         # shellcheck disable=SC2086
-        port -q distfiles "$port" ${variants//+/ +} 2> /dev/null | awk -v port="$port" '
+        port -q distfiles "$port" $variants > "$work/distfiles" 2> "$work/err" ||
+            { cat "$work/err" >&2; die "port distfiles $port $variants failed"; }
+        awk -v port="$port" '
             function out() { if (name != "") print name "\t" sha "\t" urls "\t" size }
             /^\[/ { out(); name = substr($1, 2, length($1) - 2); sha = "-"; size = ""; urls = ""; n = 0; next }
             /^ sha256:/ { sha = $2; next }
             /^ size:/ { size = $2; next }
             /^  [a-z]+:\/\// { if (n++ < 2) urls = urls (urls == "" ? "" : " ") $1 }
-            END { out() }' |
+            END { out() }' "$work/distfiles" |
             while IFS=$'\t' read -r name sha urls size; do
                 tab file "MacPorts/$port/$name" "$sha" "$urls" "$size" >> "$manifest"
             done
@@ -338,10 +362,11 @@ pkgbuild_sources() {
             if [ "$sum" = SKIP ]; then sum=-; fi
             name=${s%%::*}
             url=${s#*::}
-            if [ "$name" = "$s" ]; then name=${url##*/}; fi
+            # (the name of a source without "name::": its URL's, without the #commit= fragment)
+            if [ "$name" = "$s" ]; then name=${url%%#*}; name=${name##*/}; fi
             case "$url" in
                 git+*) url=${url#git+}; name=${name%.git}
-                       tab git "$name" "${url%%#*}" "$(echo "$url" | sed -n 's/.*#\(commit\|tag\)=//p')" ;;
+                       tab git "$name" "${url%%#*}" "$(echo "$url" | sed -n -E 's/.*#(commit|tag)=//p')" ;;
                 *://*) tab file "$name" "$sum" "$url" ;;
             esac
         done
@@ -349,16 +374,20 @@ pkgbuild_sources() {
 }
 
 collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
-    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb
+    local natron="$1" manifest="$2" work prefix p pkg ver fver base pb env
     shift 2
     work=$(mktemp -d)
     # Natron's own packages (tools/MINGW-packages): their PKGBUILD is in Natron's tree, their
     # upstream sources go to MSYS2-natron/<pkgbase>/. "<pkgbase>-<version><TAB><PKGBUILD>", an
     # epoch written "<epoch>~" as in MSYS2's file names (Windows forbids ":")
+    # In an MSYS2 environment, only the packages that it builds (their mingw_arch lists it, as
+    # build_natron_package_repo.sh checks: e.g. qt5-base is CLANGARM64's only)
+    env=$(echo "${MSYSTEM:-}" | tr '[:upper:]' '[:lower:]')
     for p in "$natron"/tools/MINGW-packages/*/PKGBUILD; do
         [ -f "$p" ] || continue
         # shellcheck disable=SC1090,SC2154
         (set +eu; MINGW_PACKAGE_PREFIX=${MINGW_PACKAGE_PREFIX:-mingw-w64-ucrt-x86_64} source "$p" > /dev/null 2>&1
+         if [ -n "$env" ] && [[ " ${mingw_arch[*]} " != *" $env "* ]]; then exit 0; fi
          tab "${pkgbase:-${pkgname[0]:-}}-${epoch:+$epoch~}${pkgver:-}-${pkgrel:-}" "$p") || true
     done > "$work/natron-pkgbuilds"
     if [ "$SDK" = 1 ]; then

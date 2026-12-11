@@ -47,6 +47,8 @@ mkdir -p "$tmp/opt/lib" "$tmp/opt/etc/macports" "$tmp/ports/multimedia/x264/file
 echo lib > "$tmp/opt/lib/libx264.165.dylib"
 printf '%s\n' 'PortGroup cmake 1.1' > "$tmp/ports/multimedia/x264/Portfile"
 echo patch > "$tmp/ports/multimedia/x264/files/patch-a.diff"
+mkdir -p "$tmp/ports/graphics/ImageMagick7"
+echo 'name ImageMagick7' > "$tmp/ports/graphics/ImageMagick7/Portfile"
 echo 0123456789abcdef0123456789abcdef01234567 > "$tmp/ports/.git_commit"
 # a PortGroup of the port's tree that uses one of the default tree
 printf '%s\n' 'PortGroup muniversal 1.1' > "$tmp/ports/_resources/port1.0/group/cmake-1.1.tcl"
@@ -77,6 +79,29 @@ if [ "\$1" = provides ]; then
     done
     exit 0
 fi
+# (ImageMagick7, active in the SDK only: a version with a "-", and a default variant, x11, that
+# conflicts with the installed natron one, as port distfiles says)
+# (port -q info --line --version --revision PORT: the version of the ports tree's Portfile)
+if [ "\$2" = info ]; then
+    case "\$6" in
+        x264) printf '0.165.3222\t0\n' ;;
+        ImageMagick7) printf '7.1.2-37\t0\n' ;;
+        *) exit 1 ;;
+    esac
+    exit 0
+fi
+case "\$1 \$2 \$3" in
+    "-q installed active") printf '%s\n' "  x264 @0.165.3222_0+natron (active)" "  ImageMagick7 @7.1.2-37_0+natron (active)"; exit 0 ;;
+    "-q installed ImageMagick7") echo "  ImageMagick7 @7.1.2-37_0+natron (active)"; exit 0 ;;
+    "dir ImageMagick7 ") echo "$tmp/ports/graphics/ImageMagick7"; exit 0 ;;
+    "-q variants ImageMagick7") printf '%s\n' '   natron: Natron' '     * conflicts with x11' '[+]x11: Enable X11 support'; exit 0 ;;
+    "-q distfiles ImageMagick7")
+        [ "\$4 \$5" = "+natron -x11" ] || { echo "Error: ImageMagick7: Variant natron conflicts with x11" >&2; exit 1; }
+        printf '%s\n' '[ImageMagick-7.1.2-37.tar.xz] /opt/local/var/macports/distfiles/ImageMagick7/ImageMagick-7.1.2-37.tar.xz' \
+            ' sha256: c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f' ' size: 10368160' \
+            '  https://github.com/ImageMagick-7.1.2-37.tar.xz'
+        exit 0 ;;
+esac
 case "\$1 \$2" in
     "-q installed") echo "  x264 @0.165.3222_0+natron (active)" ;;
     "dir x264") echo "$tmp/ports/multimedia/x264" ;;
@@ -178,12 +203,45 @@ out=$tmp/macos-sdk
 "$script" collect -S -p macos -a arm64 -n "$root" -o "$out" -s "$out/SOURCES.txt" > "$tmp/log" 2>&1 || fail "collect -S macos" "$(cat "$tmp/log")"
 expect "collect -S macos: every active port" "$out/SOURCES-MANIFEST.txt" "^port	x264	"
 expect "collect -S macos: the SDK's platform" "$out/SOURCES-MANIFEST.txt" "^platform	macos-sdk-arm64$"
+expect "collect -S macos: a version with a \"-\", a default variant negated" "$out/SOURCES-MANIFEST.txt" "^file	MacPorts/ImageMagick7/ImageMagick-7\.1\.2-37\.tar\.xz	c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f	https://github\.com/ImageMagick-7\.1\.2-37\.tar\.xz	10368160$"
+sed 's/"-q variants ImageMagick7")/"-q variants none")/' "$tmp/bin/port" > "$tmp/port-conflict"
+mkdir -p "$tmp/bin-conflict"
+install -m 755 "$tmp/port-conflict" "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-x" -s "$tmp/x.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "port distfiles ImageMagick7 .* failed" "$tmp/log" && grep -q "conflicts with x11" "$tmp/log"; then
+    pass "collect -S macos: a port distfiles failure fails, with its error"
+else
+    fail "collect -S macos: port distfiles failure: status $s" "$(cat "$tmp/log")"
+fi
+# the ports tree's Portfile of another version than the installed one, a port that no tree has
+sed "s/printf '7.1.2-37/printf '7.1.2-38/" "$tmp/bin/port" > "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-v" -s "$tmp/v.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "ImageMagick7 7.1.2-37_0 is installed, but its Portfile (.*) is 7.1.2-38_0" "$tmp/log"; then
+    pass "collect -S macos: a Portfile of another version than the installed one fails"
+else
+    fail "collect -S macos: Portfile version: status $s" "$(cat "$tmp/log")"
+fi
+sed 's/"dir ImageMagick7 ") echo .*/"dir ImageMagick7 ") exit 1 ;;/' "$tmp/bin/port" > "$tmp/bin-conflict/port"
+s=0; PATH="$tmp/bin-conflict:$PATH" "$script" collect -S -p macos -a arm64 -n "$root" -o "$tmp/macos-sdk-d" -s "$tmp/d.txt" > "$tmp/log" 2>&1 || s=$?
+if [ "$s" = 1 ] && grep -q "port dir ImageMagick7 failed" "$tmp/log"; then
+    pass "collect -S macos: a port that no ports tree has fails"
+else
+    fail "collect -S macos: port dir: status $s" "$(cat "$tmp/log")"
+fi
 out=$tmp/windows-sdk
 rm -f "$tmp/bin/pacman"
 MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$out" -s "$tmp/wsdk-SOURCES.txt" > "$tmp/log" 2>&1 ||
     fail "collect -S windows" "$(cat "$tmp/log")"
 expect "collect -S windows: Natron's packages, without pacman" "$out/SOURCES-MANIFEST.txt" "^file	MSYS2-natron/$ffbase/$fftar	[0-9a-f]{64}	https://"
 if grep -q "^file	MSYS2/" "$out/SOURCES-MANIFEST.txt"; then fail "collect -S windows: an MSYS2 package"; else pass "collect -S windows: no MSYS2 package"; fi
+expect "collect -S windows: a git source's commit" "$out/SOURCES-MANIFEST.txt" "^git	seexpr	https://github\.com/wdas/SeExpr	[0-9a-f]{7,40}$"
+# in an MSYS2 environment, only its packages (mingw_arch): qt5-base is CLANGARM64's only
+for env in UCRT64 CLANGARM64; do
+    MSYSTEM=$env MINGW_PACKAGE_PREFIX=mingw-w64-ucrt-x86_64 "$script" collect -S -p windows -a x86_64 -n "$root" -o "$tmp/wsdk-$env" -s "$tmp/wsdk-$env.txt" > "$tmp/log" 2>&1 ||
+        fail "collect -S windows $env" "$(cat "$tmp/log")"
+done
+expect "collect -S windows CLANGARM64: a git source without a name, at its commit" "$tmp/wsdk-CLANGARM64/SOURCES-MANIFEST.txt" "^git	qtbase	https://invent\.kde\.org/qt/qt/qtbase	[0-9a-f]{40}$"
+if grep -q "qtbase" "$tmp/wsdk-UCRT64/SOURCES-MANIFEST.txt"; then fail "collect -S windows UCRT64: CLANGARM64's qt5-base listed"; else pass "collect -S windows UCRT64: only its packages"; fi
 
 # --- stage: a made-up commit, with a submodule, and made-up upstream files
 git init -q "$tmp/sub" && echo sub > "$tmp/sub/s.txt" && git -C "$tmp/sub" add s.txt && git -C "$tmp/sub" -c user.name=t -c user.email=t@t commit -q -m s
