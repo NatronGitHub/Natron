@@ -177,9 +177,18 @@ NodeGraph::hasItemNearbyMouse(const QPoint& mousePosViewport,
         }
     }
     if ( !edges.empty() ) {
-        *edge = *edges.begin();
-
+        // the arrow nearest to the mouse (the set is ordered by address: its first one is any of them, e.g. one of
+        // the unconnected inputs of a Merge, whose arrows start next to each other)
         QPointF scenePos = mapToScene(mousePosViewport);
+        double nearest = 0.;
+        for (std::set<Edge*>::iterator it = edges.begin(); it != edges.end(); ++it) {
+            const double d2 = (*it)->distance2To( (*it)->mapFromScene(scenePos) );
+            if ( !*edge || (d2 < nearest) ) {
+                *edge = *it;
+                nearest = d2;
+            }
+        }
+
         if ( (*edge)->hasSource() && (*edge)->isBendPointVisible() && (*edge)->isNearbyBendPoint(scenePos) ) {
             return eNearbyItemEdgeBendPoint;
         } else {

@@ -672,12 +672,16 @@ dist2ToSegment(const QLineF & line,
                               p1.y() + t * ( p2.y() - p1.y() ) ) );
 }
 
+double
+Edge::distance2To(const QPointF &point) const
+{
+    return dist2ToSegment(line(), point);
+}
+
 bool
 Edge::contains(const QPointF &point) const
 {
-    double d2 = dist2ToSegment(line(), point);
-
-    return d2 <= kGraphicalContainerOffset * kGraphicalContainerOffset;
+    return distance2To(point) <= kGraphicalContainerOffset * kGraphicalContainerOffset;
 }
 
 void
