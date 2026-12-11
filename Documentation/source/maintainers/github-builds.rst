@@ -882,6 +882,25 @@ references are the Linux x86_64 outputs of a ``linux_packages.yml`` run,
 checked against the aarch64 outputs). Run the workflows on a branch to check
 a change of Natron-Tests before merging it.
 
+**Reference-host conformance.** ``integration/TestRotoParity`` and
+``integration/TestRotoPaintParity`` check that the built-in Roto and
+RotoPaint nodes behave as in the reference host: each case of their
+``cases.json`` is a small scene of our own (shapes, feathers and fall-off
+curves, blending modes, lifetimes, output channels, a Merge of the node over
+a plate; paint strokes, their brush, spacing, pressure and tools), which
+``NatronRenderer`` builds, renders and compares with the reference host's
+render of the same scene, within a tolerance for rounding. The references are
+stored as 16-bit PNGs, so CI needs no reference host; the scripts that make
+them again (one reference-host process per case) are in Natron-Tests'
+``parity/nuke/Natron/roto/`` and run locally. When Natron is wrong, the pull
+request that adds the case fixes it. A difference that needs more work is a
+known failure at the standard tolerance, with a twin, ``<case>_bound``, that
+must pass: its tolerance is set just above the largest difference measured on
+the CI platforms (:ref:`maint-reference-host-parity`). A case that Natron
+can't build (a feature it lacks), a defect of the reference host, or a
+difference by design over the whole image is a known failure alone, with no
+twin.
+
 Other workflows
 ---------------
 
