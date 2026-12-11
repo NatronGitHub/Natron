@@ -57,6 +57,7 @@
 //   the output frame rate to it in getClipPreferences (kOfxImageEffectPropSetableFrameRate). If its "fail"
 //   parameter is true, kOfxImageEffectActionGetRegionOfDefinition and kOfxImageEffectActionRender return
 //   kOfxStatFailed, as a Read node whose file is missing does with "On missing frame: Error" (#1602).
+//   It counts its renders ("Generator.render") and the pixels of their render windows ("Generator.renderedPixels").
 //   It counts its kOfxImageEffectActionGetRegionOfDefinition actions ("Generator.regionOfDefinition"), and that
 //   action also fails while the counter "Generator.failRoD" is set: a file that goes missing and comes back,
 //   without a parameter change (so the hashes stay the same).
@@ -110,6 +111,7 @@
 // "unload <id> live=<live instances>" to the file it names, for the tests that check what a Natron
 // process did before it exited (Tests/gui/run_renderer_exit_unload_test.py, #1557).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -184,7 +186,10 @@ incrementCounter(const std::string& name,
                  int delta = 1)
 {
     std::lock_guard<std::mutex> l(gMutex);
-    gCounters[name] += delta;
+    // saturated, never overflowed: "Generator.renderedPixels" grows by the pixels of each render
+    int& counter = gCounters[name];
+    const long long sum = static_cast<long long>(counter) + delta;
+    counter = static_cast<int>( std::min<long long>( std::max<long long>(sum, INT_MIN), INT_MAX ) );
 }
 
 OfxStatus
@@ -1153,6 +1158,11 @@ generatorPluginMain(const char* action,
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
         incrementCounter("Generator.render");
+        // the area of the render windows, which a viewer makes smaller than the region of definition when it shows
+        // a part of the image (unless its Full Frame mode is on)
+        OfxRectI window = { 0, 0, 0, 0 };
+        gPropSuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1);
+        incrementCounter( "Generator.renderedPixels", (window.x2 - window.x1) * (window.y2 - window.y1) );
         int opaque = 0;
         OfxParamHandle param = getParam(effect, "opaque");
         if (param) {
