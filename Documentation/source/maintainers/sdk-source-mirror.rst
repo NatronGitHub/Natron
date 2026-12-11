@@ -213,9 +213,15 @@ The directions next to the binaries: the ``SOURCES.txt`` of each package
 pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
 (``attach_to_prerelease.sh``); the notes of ``natron_testing`` and
 ``natron-weekly`` point to the ``Natron-<commit>`` folders. When writing the
-notes of a stable release by hand, keep that line. The SDK archives and the
-Windows package repository zip don't have a ``SOURCES.txt`` next to them
-yet.
+notes of a stable release by hand, keep that line. The Linux SDK archives
+and the Windows package repository zips have theirs next to them on their
+release: ``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name
+without its extension (``natron-sdk-linux-<arch>-<hash>``,
+``natron_package_repo-<version>``), and ``<archive>.sources.tar.xz``, the
+output of ``collect -S`` (see below), which ``stage`` reads. They are
+uploaded with the archive, and ``sdk_release.sh prune`` deletes them with it
+(a ``-SOURCES.txt`` suffix would make them an archive of their own). The
+archive has the same ``SOURCES.txt`` at its root.
 
 Layout, under ``Third_Party/Sources``:
 
@@ -272,12 +278,23 @@ Layout, under ``Third_Party/Sources``:
    source package that is gone from ``repo.msys2.org`` can't be staged any
    more.
 
-   For an SDK archive, run ``collect -S`` first: the Linux SDK and the Windows
-   package repository zip can be collected on any machine, at the commit that
-   built them (``collect -S -p linux`` or ``-p windows``); the macOS SDK on the
-   machine that provisioned it (``collect -S -p macos``, every active port).
-   Keep the SDK manifests as long as their archives are published: step 3
-   needs their commits.
+   For an SDK archive or a package repository zip, download its
+   ``<archive>.sources.tar.xz``, extract it into a directory, and give that
+   directory to ``stage``, with the packages of the same commit (the commit
+   in its ``SOURCES.txt``) or alone. ``linux_packages.yml`` writes it for
+   each Linux SDK archive (its ``sdk_archive`` job, which also adds it to
+   the archive of the current SDK hash if that one was published without
+   it, but not to the archives of other hashes), and
+   ``build_pacman_repo.yml`` for each
+   zip, which the maintainer uploads with the zip
+   (``tools/MINGW-packages/README.md``). ``collect -S`` can also be run by
+   hand: the Linux SDK and the Windows zip on any machine, at the commit that
+   built them (``collect -S -p linux``, or ``-p windows`` with the
+   ``MSYSTEM`` and ``MINGW_PACKAGE_PREFIX`` of the zip's environment, as in
+   its MSYS2 shell); the macOS SDK on the machine that provisioned it
+   (``collect -S -p macos``, every active port). Its ``-o`` directory, as
+   ``tar -C <dir> -cJf <archive>.sources.tar.xz .``, and its ``SOURCES.txt``,
+   as ``<archive>.SOURCES.txt``, are the two files of the archive.
 #. **Clean-up.** A ``Natron-<commit>`` folder stays as long as any package
    or SDK of that commit is published, on GitHub or on SourceForge: ``prune``
    takes the published commits and prints the ``sftp`` commands that delete
@@ -307,15 +324,29 @@ Layout, under ``Third_Party/Sources``:
           git -C <Natron clone> tag -l 'v*' > "$d/tag-names"
           while read -r t; do git -C <Natron clone> rev-parse "$t^{commit}"; done < "$d/tag-names" > "$d/tags"
           count "$d/tags" "the tags"
-          # the SDK archives still published: the commit of their manifests
-          awk -F'\t' '$1 == "commit" { print $2 }' <SDK sources>/*/SOURCES-MANIFEST.txt > "$d/sdk"
-          count "$d/sdk" "the SDK manifests"
+          # the SDK archives and package repository zips: the commit in each <archive>.SOURCES.txt;
+          # an archive without one is an error (its commit would be missing)
+          for r in linux-sdk windows-mingw-package-repo; do
+              gh release view "$r" -R NatronGitHub/Natron --json assets --jq '.assets[].name' > "$d/$r.assets"
+              # (an archive above 2 GiB is in parts: .tar.zst.partaa, ...)
+              sed -n -E 's/\.(tar\.zst|zip)(\.partaa)?$//p' "$d/$r.assets" | while read -r a; do
+                  grep -qxF "$a.SOURCES.txt" "$d/$r.assets" || { echo "Error: $r: $a has no $a.SOURCES.txt" >&2; exit 1; }
+              done
+              gh release download "$r" -R NatronGitHub/Natron -p '*.SOURCES.txt' -D "$d/sdk-$r"
+          done
+          sed -n -E 's/.* commit ([0-9a-f]{40}):$/\1/p' "$d"/sdk-*/*.SOURCES.txt > "$d/sdk"
+          count "$d/sdk" "the SDK archives"
           sort -u "$d/weekly" "$d/testing.txt" "$d/tags" "$d/sdk" > "$d/published.txt"
           mv "$d/published.txt" /tmp/published.txt
       )
       tools/license/source-archive.sh prune -u <user> $(cat /tmp/published.txt)
 
    On an error, ``/tmp/published.txt`` is not written, and ``prune`` without
-   a commit refuses to run. The SDK archives published so far have no
-   manifest yet: run ``collect -S`` at the commit of each one first (step 2),
-   or the block stops with an error about the SDK manifests.
+   a commit refuses to run. The block also stops on a published archive that
+   has no ``.SOURCES.txt``. For a Linux SDK archive or a zip published
+   without them, either delete it, or run ``collect -S`` at the commit that
+   built it (step 2: the ``commit`` line of the Linux archive's
+   ``natron-sdk.txt``, the run of ``build_pacman_repo.yml`` for a zip) and
+   upload its two files with ``sdk_release.sh upload``. Adding them moves the
+   archive's date, which is the newest of its assets' upload dates: the
+   retention rule then counts it as a new archive.

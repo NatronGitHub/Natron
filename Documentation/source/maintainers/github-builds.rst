@@ -296,6 +296,12 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
        without a ``.sha256`` need theirs uploaded once by hand
        (``tools/MINGW-packages/README.md``)
 
+Next to each Linux SDK archive and zip that these workflows publish,
+``<archive>.SOURCES.txt`` and ``<archive>.sources.tar.xz`` say where its
+source is and list it: they are uploaded with the archive, and ``prune``
+deletes them with it. The archives published before them have none (see
+:doc:`sdk-source-mirror` for what to do with them).
+
 The macOS and Linux SDKs still build their own OSMesa and LLVM
 (the same Mesa 25.0.7 and LLVM 19.1.7), which their archives carry, so the
 osmesa-install archive is only needed for builds outside these SDKs. CI

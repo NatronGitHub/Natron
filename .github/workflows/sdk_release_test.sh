@@ -123,6 +123,32 @@ check "linux: all recent archives kept, the older one deleted" "natron-sdk-linux
 natron-sdk-linux-x86_64-0000.tar.zst.sha256" "$(deleted linux-sdk natron-sdk-linux-x86_64- natron-sdk-linux-aarch64-)"
 check "find: a whole file without its .sha256 is not found" "natron-sdk-linux-x86_64-3333" \
     "$(run find linux-sdk natron-sdk-linux-x86_64- | head -1 | cut -d' ' -f2)"
+# 6b. the directions to an SDK's source, <id>.SOURCES.txt and <id>.sources.tar.xz (source-archive.sh
+# collect -S), go with their archive: find returns the archive once, prune deletes them with it.
+# (<id>-SOURCES.txt would be an archive of its own, <id>-SOURCES, with the default ERE.)
+assets <<'EOF'
+2026-09-01T00:00:00Z natron-sdk-linux-x86_64-1111.tar.zst +
+2026-09-01T00:00:10Z natron-sdk-linux-x86_64-1111.SOURCES.txt +
+2026-09-01T00:00:20Z natron-sdk-linux-x86_64-1111.sources.tar.xz +
+2026-09-10T00:00:00Z natron-sdk-linux-x86_64-2222.tar.zst +
+2026-09-20T00:00:00Z natron-sdk-linux-x86_64-3333.tar.zst +
+2026-09-20T00:00:10Z natron-sdk-linux-x86_64-3333.SOURCES.txt +
+2026-09-20T00:00:20Z natron-sdk-linux-x86_64-3333.sources.tar.xz +
+2026-09-20T00:00:00Z natron_package_repo-20260920-1.zip +
+2026-09-20T00:00:10Z natron_package_repo-20260920-1.SOURCES.txt +
+2026-09-20T00:00:20Z natron_package_repo-20260920-1.sources.tar.xz +
+EOF
+check "sources: find returns each archive once, its SOURCES files included" "2026-09-20T00:00:20Z natron-sdk-linux-x86_64-3333
+2026-09-10T00:00:00Z natron-sdk-linux-x86_64-2222
+2026-09-01T00:00:20Z natron-sdk-linux-x86_64-1111" "$(run find linux-sdk natron-sdk-linux-x86_64-)"
+check "sources: prune deletes them with their archive" "natron-sdk-linux-x86_64-1111.SOURCES.txt
+natron-sdk-linux-x86_64-1111.SOURCES.txt.sha256
+natron-sdk-linux-x86_64-1111.sources.tar.xz
+natron-sdk-linux-x86_64-1111.sources.tar.xz.sha256
+natron-sdk-linux-x86_64-1111.tar.zst
+natron-sdk-linux-x86_64-1111.tar.zst.sha256" "$(deleted linux-sdk natron-sdk-linux-x86_64- | LC_ALL=C sort)"
+check "sources: with the zips' version ERE too" "natron_package_repo-20260920-1" \
+    "$(run find -u "$VERSION" windows-mingw-package-repo natron_package_repo- | cut -d' ' -f2)"
 # 7. an empty release
 : > "$SDK_RELEASE_ASSETS"
 check "empty release: nothing to delete" "" "$(deleted linux-sdk natron-sdk-linux-x86_64-)"
