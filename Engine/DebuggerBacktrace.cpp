@@ -24,6 +24,8 @@
 
 #include "DebuggerBacktrace.h"
 
+#include "Global/PythonUtils.h"
+
 #include <atomic>
 #include <csignal>
 #include <cstdint>
@@ -131,6 +133,35 @@ runCommand()
 #endif
 }
 
+#ifndef _WIN32
+// The shell commands that give the command PYTHONPATH without the directories of the bundled Python, if Python setup
+// added them (setupPythonEnv()): with their standard library, a debugger built with another Python version can't run
+// its Python (Rocky Linux 9's gdb, with Python 3.9, ends with "Fatal Python error" and prints nothing, where Natron's
+// Linux packages bundle Python 3.11; Xcode's lldb, with Python 3.9, loses its Python commands)
+std::string
+pythonPathCommands()
+{
+    std::string value;
+
+    if ( !NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&value) ) {
+        return std::string();
+    }
+    if ( value.empty() ) {
+        return "unset PYTHONPATH; ";
+    }
+    std::string quoted = "'";
+    for (char c : value) {
+        if (c == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += c;
+        }
+    }
+
+    return "PYTHONPATH=" + quoted + "'; export PYTHONPATH; ";
+}
+#endif
+
 bool
 printBacktraces(const char* reason)
 {
@@ -187,10 +218,12 @@ install(const std::string& command)
 #else
     const long long pid = (long long)getpid();
 #endif
-    g_command = new std::string( expandCommand(command, pid) ); // never deleted (see g_command)
 #ifdef _WIN32
+    g_command = new std::string( expandCommand(command, pid) ); // never deleted (see g_command)
     g_commandLine = new char[g_command->size() + 1];
     std::memcpy( g_commandLine, g_command->c_str(), g_command->size() + 1 );
+#else
+    g_command = new std::string( pythonPathCommands() + expandCommand(command, pid) ); // never deleted (see g_command)
 #endif
 #if defined(__linux__) && defined(PR_SET_PTRACER)
     // the debugger is a child of this process: with ptrace_scope 1 (Ubuntu's default) it may not attach to its parent

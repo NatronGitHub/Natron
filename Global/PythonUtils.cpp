@@ -30,6 +30,7 @@
 
 #include "PythonUtils.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -55,6 +56,10 @@
 
 NATRON_NAMESPACE_ENTER
 NATRON_PYTHON_NAMESPACE_ENTER
+
+// set by setupPythonEnv() (pythonPathWithoutBundledPython())
+static bool g_pythonPathChanged = false;
+static std::string g_pythonPathWithoutBundled;
 
 static bool fileExists(const std::string& path)
 {
@@ -207,11 +212,27 @@ std::wstring setupPythonEnv(const std::string& binPath)
 #     else
         const char pathSep = ':';
 #     endif
-        std::string toPrependStr = StrUtils::join(toPrepend, pathSep);
-        if (pythonPath.empty()) {
-            pythonPath = toPrependStr;
-        } else {
-            pythonPath = toPrependStr + pathSep + pythonPath;
+        // The entries of PYTHONPATH that are not directories of toPrepend: those that the process that started this
+        // one, the same Natron, added are dropped too (a death test, a background render), so that they are not
+        // added twice. Empty entries are kept.
+        std::vector<std::string> others;
+        for (std::size_t start = 0; !pythonPath.empty() && start <= pythonPath.size(); ) {
+            std::size_t end = pythonPath.find(pathSep, start);
+            if (end == std::string::npos) {
+                end = pythonPath.size();
+            }
+            const std::string dir = pythonPath.substr(start, end - start);
+            if ( std::find(toPrepend.begin(), toPrepend.end(), dir) == toPrepend.end() ) {
+                others.push_back(dir);
+            }
+            start = end + 1;
+        }
+        g_pythonPathChanged = true;
+        g_pythonPathWithoutBundled = StrUtils::join(others, pathSep);
+
+        pythonPath = StrUtils::join(toPrepend, pathSep);
+        if ( !others.empty() ) {
+            pythonPath += pathSep + g_pythonPathWithoutBundled;
         }
         // Py_SetPath() sets the whole path, but setting PYTHONPATH still keeps the system's python path
         ProcInfo::putenv_wrapper( "PYTHONPATH", pythonPath.c_str() );
@@ -222,6 +243,16 @@ std::wstring setupPythonEnv(const std::string& binPath)
 
     return pythonHome.empty() ? std::wstring() : StrUtils::utf8_to_utf16(pythonHome);
 } // setupPythonEnv
+
+bool
+pythonPathWithoutBundledPython(std::string* value)
+{
+    if (g_pythonPathChanged) {
+        *value = g_pythonPathWithoutBundled;
+    }
+
+    return g_pythonPathChanged;
+}
 
 // Exit on a Python initialization error, as Py_Initialize() and Py_Main() do.
 static void
