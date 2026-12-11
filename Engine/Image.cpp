@@ -1138,8 +1138,14 @@ Image::ensureBounds(const RectI& newBounds,
     assert( _bounds.contains(newBounds) );
     swapBuffer(*tmpImg);
     if ( usesBitMap() ) {
+        const std::size_t oldBitmapSize = _bitmapSize.load();
         _bitmap.swap(tmpImg->_bitmap);
         _bitmapSize.store( _bitmap.getBounds().area() );
+        // swapBuffer() reported the new buffer with the old bitmap: the cache subtracts the whole size() when the
+        // image leaves it
+        if (_cache) {
+            _cache->notifyEntrySizeChanged( oldBitmapSize, _bitmapSize.load() );
+        }
     }
 
     return true;
