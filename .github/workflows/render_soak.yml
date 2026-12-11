@@ -53,6 +53,9 @@ on:
       drivers:
         description: 'Drivers (comma-separated: cli, python)'
         default: 'cli,python'
+      natron_tests_ref:
+        description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) for the baymax graph (default master)'
+        default: 'master'
 
 permissions:
   contents: read
@@ -94,6 +97,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
+          ref: ${{ inputs.natron_tests_ref || 'master' }}
           path: Natron-Tests
 
       - name: Install Linux system packages
@@ -234,6 +238,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: NatronGitHub/Natron-Tests
+          ref: ${{ inputs.natron_tests_ref || 'master' }}
           path: Natron-Tests
 
       - name: Set up MSYS2

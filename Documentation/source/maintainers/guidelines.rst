@@ -957,6 +957,22 @@ These rules apply to the unit and script tests of every repository (Natron's
 - **CI:** a failure shows whether it is functional or regression (two
   ``ctest`` steps in Natron, no extra job); both must pass to merge.
 
+Natron-Tests: integration and parity
+------------------------------------
+
+- **Two suites.** ``integration/`` has Natron's render tests
+  (``runTests.sh``, run from that directory) and their known-failure lists
+  (``integration/known_failures/``, see `Natron-Tests known failures`_);
+  CI runs it on every package. ``parity/`` has the comparisons with
+  reference hosts, which run locally: ``parity/common/``, the shared tools;
+  ``parity/nuke/<repository>/`` and ``parity/resolve/<repository>/``, each
+  repository's tests. The parity checks against stored reference-host
+  renders (the Roto ones) stay in ``integration/``, where CI runs them.
+- **Parity cases** use the node that the menu creates, and each documented
+  difference has a self-contained note. Known differences follow
+  :ref:`maint-reference-host-parity`. Details: Natron-Tests'
+  ``parity/README.md``.
+
 Natron-Tests known failures
 ---------------------------
 
@@ -1299,3 +1315,6 @@ and the rule each one replaced, so that the rules themselves need no dates:
        compared pixels all fail is a strict expected failure alone, and a case
        that Natron can't set up has no twin. Parity tests cover only the
        latest major version of each plug-in.
+       Natron-Tests has two suites, ``integration/`` and ``parity/`` (they
+       replaced the tests at the repository root and its
+       ``reference-host/`` tools).
