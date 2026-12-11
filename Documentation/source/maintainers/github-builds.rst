@@ -190,9 +190,10 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
        Linux and Windows results
    * - 04:47
      - ``linux_packages.yml``
-     - nothing if the build key is unchanged; else SDK image (only if its
-       definition changed) and ``linux-sdk`` archive, archives,
-       Natron-Tests, ``natron_testing``, ``natron-weekly``
+     - if the build key is unchanged, only Natron-Tests, on the matching
+       ``natron-weekly`` build; else SDK image (only if its definition
+       changed) and ``linux-sdk`` archive, archives, Natron-Tests,
+       ``natron_testing``, ``natron-weekly``
    * - 05:17
      - ``macos_x86_64.yml``
      - SDK (reused, updated or rebuilt; ``macos-sdk``), DMG, Natron-Tests,
@@ -226,10 +227,13 @@ is how Natron's workflows apply them:
   those commits (``IO_COMMIT``, ``MISC_COMMIT``, ``ARENA_COMMIT`` and
   ``GMIC_COMMIT`` of ``launchBuildMain.sh``). A scheduled run whose key is the
   one recorded with the newest ``natron-weekly`` build of both archs
-  (``-build-key.txt``; ``sdk_release.sh unchanged``) skips everything else,
-  and its summary says "unchanged since <date> (<key>)". Its ``test`` and
-  ``test_latest`` jobs skip too for now; ``skip_tests=false`` in ``build_key``
-  makes them run on the ``natron_testing`` archives. A
+  (``-build-key.txt``; ``sdk_release.sh unchanged``) skips the SDK, package
+  and publishing jobs, and its summary says "unchanged since <date> (<key>)". Its ``test`` and
+  ``test_latest`` jobs (rolling: dnf in ``rockylinux/rockylinux:9``, apt on
+  the Ubuntu runner) still run, on the ``natron-weekly`` build of that key for
+  each arch (``weekly_x86_64`` and ``weekly_aarch64`` of ``build_key``,
+  downloaded with ``sdk_release.sh download``); a failure fails the run, and
+  nothing is published. A
   ``rebuild_sdk`` run keeps the key (same hash) and replaces the
   ``linux-sdk`` archive of that hash.
 - **macos_x86_64.yml, macos_arm64.yml and build_installer.yml** never skip

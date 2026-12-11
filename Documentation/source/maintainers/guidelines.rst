@@ -477,11 +477,15 @@ Xcode.
   summary then says "unchanged since <date> (<key>)", and the published
   ``-build-inputs.txt`` lists the inputs.
 - **Rolling jobs rebuild every week,** even with an unchanged key, so that
-  toolchain drift shows up within a week. Today almost every plug-in job is
-  rolling. In Natron, the ``package`` job of the Linux packages (Rocky Linux 9
-  SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
-  packages (dnf, apt); what they do in a week when the ``package`` job skips
-  is not decided yet, and for now they skip too. The
+  toolchain drift shows up within a week. Rolling test jobs still run on a
+  week whose pinned build skips, on the latest published build that matched
+  the key. Today almost every plug-in job is rolling. In Natron, the
+  ``package`` job of the Linux packages (Rocky Linux 9 SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
+  packages (dnf, apt), so they still run every week: when the ``package`` job
+  skips, they test the latest published package of each architecture that
+  matched the key. They catch the operating system and library updates
+  that break the existing package without a change in Natron. A failure
+  fails the run and gets an issue as usual, and nothing is republished. The
   Windows packages (MSYS2) always rebuild, and so do the macOS packages (the
   runner's Xcode and image), unless the job pins its Xcode and runner
   image.
@@ -1278,7 +1282,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        holds it 60 minutes at most. Waits use ``gh event listen``, a process
        id or a file, never a short sleep loop. A pull request from an
        external contributor is in the CI tier unless the maintainer allows
-       the local tier for that pull request.
+       the local tier for that pull request. Rolling test jobs still run on
+       a week whose pinned build skips, on the latest published build that
+       matched the key, as the Linux packages' tests do (it replaced
+       skipping them along with the package).
        Every deviation from the reference host that we accept is a strict
        expected failure paired with a passing twin, whose threshold, allowed
        pixel count, or both, are set just above the largest deviation
