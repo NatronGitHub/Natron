@@ -458,7 +458,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME RendererMissingReadTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_missing_read_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererMissingReadTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 660)
-    # NatronRenderer removes the lock file of the project it loaded, also when its script raises or it has nothing to render (#2557)
+    # NatronRenderer removes the lock file of the project it loaded, also when its script raises or it has nothing to render (#2557),
+    # and never writes the project, also when the load uses a newer version of a PyPlug of the project (#2566)
     add_test(NAME RendererLockFileTest
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/run_renderer_lock_file_test.py $<TARGET_FILE:NatronRenderer>)
     set_tests_properties(RendererLockFileTest PROPERTIES TIMEOUT 660)
