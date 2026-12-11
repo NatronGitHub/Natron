@@ -132,6 +132,14 @@ public:
         return _knobsValues;
     }
 
+    // Adds the values of a knob that the serialization doesn't have (e.g. a knob at its default value, which is not
+    // saved: makeDetachedNodeSerialization())
+    void addKnobValues(const KnobSerializationPtr& knob)
+    {
+        _knobsValues.push_back(knob);
+        _nbKnobs = (int)_knobsValues.size();
+    }
+
     // Whether a value of the knob was saved. A knob that has no modifications is not saved, nor
     // knobs that did not exist in the Natron version that saved the project.
     bool hasKnob(const std::string& knobName) const;
@@ -522,6 +530,14 @@ private:
 
     BOOST_SERIALIZATION_SPLIT_MEMBER()
 };
+
+// The state of the node now, as a preset file or a project has it. A NodeSerialization made from a node refers to its
+// knobs and reads their values when it is used, after they may have changed (see copyKnobSerializations()); this copy
+// keeps the values of the time of the call, e.g. the state before a preset, for its Undo. With withDefaultKnobs, it
+// also has the knobs at their default values, which a NodeSerialization doesn't save, so that loading it gives them
+// their defaults back (Node::loadStateBeforePreset()). Null if node is null, or if the copy fails (an archive error,
+// e.g. a value that doesn't read back).
+NodeSerializationPtr makeDetachedNodeSerialization(const NodePtr& node, bool serializeInputs = true, bool withDefaultKnobs = false);
 
 NATRON_NAMESPACE_EXIT
 

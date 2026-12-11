@@ -341,7 +341,8 @@ private:
     bool _isUndone;
     NodeGuiWPtr _node;
     std::list<NodeWPtr> _oldChildren, _newChildren; //< children if multi-instance
-    std::list<NodeSerializationPtr> _newSerializations, _oldSerialization;
+    std::list<NodeSerializationPtr> _newSerializations;
+    NodeSerializationPtr _oldSerialization; //< the state before the preset (makeDetachedNodeSerialization())
 };
 
 class RenameNodeUndoRedoCommand

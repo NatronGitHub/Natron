@@ -31,6 +31,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <functional>
 #include <list>
 #include <bitset>
 #include <unordered_set>
@@ -138,6 +139,28 @@ public:
     // expressions and links that it doesn't have are removed (the alias links made by the script are kept).
     void loadKnobs(const NodeSerialization & serialization, bool updateKnobGui = false,
                    const NodePtr& loadedEmbeddedNode = NodePtr(), bool overScriptValues = false);
+
+    // The Engine part of loading a preset onto this node, and of its Redo (LoadNodePresetsCommand::redo()): loads the
+    // preset's values (loadKnobs()), rebuilds the user knobs, calls afterLoad (the command's multi-instance children),
+    // restores the preset's expressions and links (restoreSerializationLinks()).
+    void loadPreset(const NodeSerialization & preset, const std::function<void()>& afterLoad = std::function<void()>());
+
+    // The Engine part of the Undo of a preset (LoadNodePresetsCommand::undo()): loads before, the state of the node
+    // before the preset (makeDetachedNodeSerialization() with the knobs at their defaults, so that those get their
+    // defaults back), after removing the expressions and links that before doesn't have (dropLinksMissingFrom()); then
+    // as loadPreset() (#2660).
+    void loadStateBeforePreset(const NodeSerialization & before, const std::function<void()>& afterLoad = std::function<void()>());
+
+    // Before a state of the node is loaded again (the Undo of a preset): removes the expressions and links of the knobs
+    // (user knobs excepted) that the state has none for, which loadKnobs() and restoreSerializationLinks() would leave
+    // (#2660).
+    void dropLinksMissingFrom(const NodeSerialization & state);
+
+    // Once a serialization (a preset, or the state that its Undo restores) is loaded onto this node: restores its
+    // expressions and links (storeKnobsLinks(), restoreKnobsLinks()) to the active nodes of the project; a link that
+    // can't be restored is skipped, as for a paste (#1612).
+    void restoreSerializationLinks(const NodeSerialization & serialization);
+
 
 
     // returns whether the serialization has a value for the knob

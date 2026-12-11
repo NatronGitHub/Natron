@@ -1214,6 +1214,73 @@ Node::computeHashAfterInputChange()
 
 
 void
+Node::dropLinksMissingFrom(const NodeSerialization & state)
+{
+    std::unordered_set<std::string> withLinks;
+    for (const KnobSerializationPtr& k : state.getKnobsValues()) {
+        if ( k->hasLinksOrExpressions() ) {
+            withLinks.insert( k->getName() );
+        }
+    }
+    for (const KnobIPtr& knob : getKnobs()) {
+        if ( knob->isUserKnob() || withLinks.count( knob->getName() ) ) {
+            continue;
+        }
+        if ( const KnobIPtr aliasMaster = knob->getAliasMaster() ) {
+            knob->setKnobAsAliasOfThis(aliasMaster, false);
+        }
+        for (int d = 0; d < knob->getDimension(); ++d) {
+            if ( knob->isSlave(d) ) {
+                knob->unSlave(d, false);
+            }
+            if ( !knob->getExpression(d).empty() ) {
+                knob->clearExpression(d, true);
+            }
+        }
+    }
+}
+
+void
+Node::restoreSerializationLinks(const NodeSerialization & serialization)
+{
+    NodesList allNodes;
+    getApp()->getProject()->getActiveNodesExpandGroups(&allNodes);
+    std::map<std::string, std::string> oldNewScriptNames;
+    storeKnobsLinks(serialization, oldNewScriptNames);
+    restoreKnobsLinks(allNodes, oldNewScriptNames, false);
+}
+
+void
+Node::loadPreset(const NodeSerialization & preset,
+                 const std::function<void()>& afterLoad)
+{
+    loadKnobs(preset, true);
+    // loadKnobs() may have created user knobs: rebuild the settings panel (#480)
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // A preset is file data: a link that can't be restored (its master node isn't in the project, or a damaged
+    // dimension) is skipped, as for a paste, instead of throwing out of the undo stack (#1612).
+    restoreSerializationLinks(preset);
+}
+
+void
+Node::loadStateBeforePreset(const NodeSerialization & before,
+                            const std::function<void()>& afterLoad)
+{
+    // the expressions and links that the preset added, which the old state doesn't have (#2660)
+    dropLinksMissingFrom(before);
+    loadKnobs(before, true);
+    _imp->effect->recreateUserKnobs(true);
+    if (afterLoad) {
+        afterLoad();
+    }
+    // the expressions and links of the old state, as loadPreset() restores the preset's
+    restoreSerializationLinks(before);
+}
+
+void
 Node::loadKnobs(const NodeSerialization & serialization,
                 bool updateKnobGui,
                 const NodePtr& loadedEmbeddedNode,

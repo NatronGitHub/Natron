@@ -27,7 +27,10 @@
 
 #include <algorithm> // std::any_of
 #include <cassert>
+#include <sstream>
 #include <stdexcept>
+
+#include <QDebug>
 
 #include "Engine/AppInstance.h"
 #include "Engine/Knob.h"
@@ -249,6 +252,47 @@ NodeSerialization::hasKnob(const std::string& knobName) const
     return std::any_of( _knobsValues.begin(), _knobsValues.end(), [&knobName](const KnobSerializationPtr& knob) {
         return knob->getName() == knobName;
     } );
+}
+
+// declared in NodeSerialization.h
+NodeSerializationPtr
+makeDetachedNodeSerialization(const NodePtr& node,
+                              bool serializeInputs,
+                              bool withDefaultKnobs)
+{
+    if (!node) {
+        return NodeSerializationPtr();
+    }
+    std::stringstream ss;
+    NodeSerializationPtr detached = std::make_shared<NodeSerialization>();
+    // as copyKnobSerializations(): an archive error (e.g. a value that doesn't read back) gives no copy
+    try {
+        {
+            // the archive is destroyed before it is read, which writes its end tag (see copyKnobSerializations())
+            NodeSerialization live(node, serializeInputs);
+            if (withDefaultKnobs) {
+                // the knobs that NodeSerialization doesn't save when they have no modifications (see its constructor)
+                for (const KnobIPtr& knob : node->getKnobs()) {
+                    if ( !knob->isUserKnob() && knob->getIsPersistent() && !dynamic_cast<KnobGroup*>( knob.get() ) &&
+                         !dynamic_cast<KnobPage*>( knob.get() ) && !live.hasKnob( knob->getName() ) ) {
+                        live.addKnobValues( std::make_shared<KnobSerialization>(knob) );
+                    }
+                }
+            }
+            boost::archive::xml_oarchive oArchive(ss);
+            oArchive << boost::serialization::make_nvp("Node", live);
+        }
+        boost::archive::xml_iarchive iArchive(ss);
+        iArchive >> boost::serialization::make_nvp("Node", *detached);
+    } catch (const std::exception& e) {
+        qDebug() << "makeDetachedNodeSerialization():" << e.what();
+
+        return NodeSerializationPtr();
+    } catch (...) {
+        return NodeSerializationPtr();
+    }
+
+    return detached;
 }
 
 NATRON_NAMESPACE_EXIT
