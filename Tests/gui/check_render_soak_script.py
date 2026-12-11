@@ -26,6 +26,7 @@ Usage: check_render_soak_script.py (ctest: RenderSoakScriptTest). A child Python
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -134,6 +135,74 @@ class CacheDirOption(unittest.TestCase):
         soak.natronrunner.CACHE_DIR_OPTION = False
         self.assertEqual(cmd, soak.natronrunner.with_cache_dir(cmd, env))
         self.assertEqual(cmd, soak.Watchdog(cmd, env, "out", 10, "log.txt", False).cmd)
+
+
+class SetupFailure(unittest.TestCase):
+    """The soak stops when every run of the first full cycle failed without a stall (#2737)."""
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp(prefix="soak-check-")
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.summary = os.path.join(self.work, "job-summary.md")
+
+    def soak(self, args, results, job_summary=True):
+        """Runs run_soak() with the runs giving results in turn (a fake one_run()); returns (status, runs)."""
+        opts = soak.parse_args(["NatronRenderer"] + (["--job-summary", self.summary] if job_summary else []) + args)
+        runs = []
+
+        def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, with_stats):
+            runs.append((graph, driver, config))
+            return {"run": index, "graph": graph, "driver": driver, "config": config, "frames": 10, "writers": 1,
+                    "stats": with_stats, "result": results[min(index, len(results) - 1)], "seconds": 1.,
+                    "longest_gap": 1., "details": ""}
+
+        with mock.patch.object(soak, "one_run", one_run), \
+                mock.patch.object(soak, "setup_baymax", return_value=[]), \
+                mock.patch.object(soak, "setup_graph", return_value=("p.ntp", {"Write1": "w#.png"})), \
+                mock.patch.object(soak, "write_input_sequence"):
+            status = soak.run_soak(renderer="NatronRenderer", wrapper=[], work=self.work, opts=opts)
+        return status, runs
+
+    def job_summary(self):
+        with open(self.summary) as f:
+            return f.read()
+
+    def test_one_combination(self):
+        # BayMax alone, one configuration (render soak run 48808732798): the first cycle is 3 runs
+        status, runs = self.soak(["--graphs", "baymax", "--configs", "parallel2", "--runs", "100"], ["FAIL"])
+        self.assertEqual(1, status)
+        self.assertEqual(3, len(runs))
+        self.assertIn("SOAK STOPPED: every one of the 3 runs", self.job_summary())
+
+    def test_full_cycle(self):
+        # 2 graphs x 2 drivers x 2 configurations: every pair runs once in the first 8 runs
+        status, runs = self.soak(["--graphs", "writers,sequential", "--configs", "default,1thread",
+                                  "--runs", "100"], ["FAIL"])
+        self.assertEqual(1, status)
+        self.assertEqual(8, len(runs))
+        self.assertEqual(8, len(set(runs)))
+
+    def test_a_stall_or_a_pass_keeps_it_going(self):
+        for first in ("STALL", "ok"):
+            with self.subTest(first=first):
+                status, runs = self.soak(["--graphs", "baymax", "--configs", "parallel2", "--runs", "6"],
+                                         [first, "FAIL"])
+                self.assertEqual(1, status)
+                self.assertEqual(6, len(runs))
+                self.assertNotIn("SOAK STOPPED", self.job_summary())
+
+    def test_no_job_summary(self):
+        # without --job-summary (the ctest runs, in CI jobs that have a job summary too), nothing is written
+        status, _ = self.soak(["--graphs", "baymax", "--configs", "parallel2", "--runs", "100"], ["FAIL"],
+                              job_summary=False)
+        self.assertEqual(1, status)
+        self.assertFalse(os.path.exists(self.summary))
+
+    def test_passed(self):
+        status, runs = self.soak(["--graphs", "baymax", "--configs", "parallel2", "--runs", "4"], ["ok"])
+        self.assertEqual(0, status)
+        self.assertEqual(4, len(runs))
+        self.assertIn("Soak: 4 runs, 0 failed (0 stalls)", self.job_summary())
 
 
 if __name__ == "__main__":

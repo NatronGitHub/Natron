@@ -65,11 +65,15 @@ Options:
   --idiff PATH       idiff, to compare the first frame of each BayMax configuration with its reference (default:
                      idiff on PATH; no comparison without it)
   --debugger         run NatronRenderer under natron-lldb.sh (or set NATRON_TEST_WRAPPER, see natronrunner.py)
+  --job-summary FILE add the result to FILE, a GitHub Actions job summary (render_soak.yml: $GITHUB_STEP_SUMMARY)
 
 Exit status: 0 on success, 77 if skipped (no OpenColorIO configuration, or the plug-ins of openfx-misc and
 openfx-io are not on OFX_PLUGIN_PATH), 1 on failure (including a graph whose project could not be saved). A stall
-prints "SOAK STALL". SOAK_HANG_FRAME=<n> makes the Python driver hang at frame n, to check the watchdog;
-SOAK_CRASH_FRAME=<n> makes NatronRenderer abort at frame n of the Python driver, to check the backtraces.
+prints "SOAK STALL". When every run of the first full cycle of (graph, driver, configuration), and at least 3 runs,
+failed without a stall (a broken setup, or a failure that repeats in every run), the soak stops there and prints
+"SOAK STOPPED". With --job-summary, the result is also added to that file. SOAK_HANG_FRAME=<n> makes the Python
+driver hang at frame n, to check the watchdog; SOAK_CRASH_FRAME=<n> makes NatronRenderer abort at frame n of the
+Python driver, to check the backtraces.
 """
 
 import argparse
@@ -123,6 +127,12 @@ INPUT_FRAMES = 50  # frames of the sequence that the Read node of the writers gr
 # nodes; in BayMax, the misses of all the SoakRunGain nodes are added up: the one before the Write node misses at every
 # frame (the ones after the Read nodes don't, when the image is a still or the branch is switched off at that frame).
 PROBES = {"writers": "Grade", "sequential": "Grade", "baymax": "SoakRunGain"}
+# When every run of the first full cycle of (graph, driver, configuration) failed without a stall, the soak stops
+# (#2737): its setup is broken, or the same failure repeats in every run, and the runs until the deadline would only
+# fail the same way
+MIN_SETUP_FAILURE_RUNS = 3
+SETUP_FAILURE = ("SOAK STOPPED: every one of the %d runs of the first cycle of graphs, drivers and configurations "
+                 "failed, none by a stall (a broken setup, or a failure in every run: see the failures above)")
 # Natron-Tests' BayMax project: its configurations, as runTests.sh reads them, and the idiff options it uses for BayMax
 BAYMAX_CONFS = ("conf", "conf2", "conf3", "conf4")
 BAYMAX_IDIFF_OPTS = ["-warn", "0.001", "-fail", "0.008", "-failpercent", "0.2", "-hardfail", "0.08", "-abs",
@@ -158,6 +168,8 @@ def parse_args(argv):
     parser.add_argument("--idiff", default="",
                         help="idiff, to compare frames of BayMax with the references (default: on PATH)")
     parser.add_argument("--debugger", action="store_true")
+    parser.add_argument("--job-summary", default="",
+                        help="add the result to this file (render_soak.yml: the job summary, $GITHUB_STEP_SUMMARY)")
     opts = parser.parse_args(argv)
     unknown = [c for c in opts.configs.split(",") if c not in CONFIGS]
     if unknown:
@@ -691,6 +703,8 @@ def run_soak(renderer, wrapper, work, opts):
     runs = opts.runs or len(combos)
     deadline = time.time() + opts.duration if opts.duration else None
     summaries = []
+    first_cycle = first_cycle_runs(len(combos), len(configs))
+    setup_failed = False
     while True:
         index = len(summaries)
         more = index < runs if deadline is None else time.time() < deadline
@@ -704,6 +718,9 @@ def run_soak(renderer, wrapper, work, opts):
         with_stats = (index // len(combos)) % 2 == 0  # every other run of each (graph, driver)
         summaries.append(one_run(index, renderer, wrapper, work, graph, setups[graph], driver, config, opts,
                                  with_stats))
+        if len(summaries) == first_cycle and all_failed_without_stall(summaries):
+            setup_failed = True
+            break
     with open(os.path.join(work, "summary.json"), "w") as f:
         json.dump(summaries, f, indent=1)
     failed = [s for s in summaries if s["result"] != "ok"]
@@ -714,7 +731,36 @@ def run_soak(renderer, wrapper, work, opts):
              sum(s["seconds"] for s in summaries), max(s["longest_gap"] for s in summaries)))
     for s in failed:
         print("  run %(run)d %(graph)s %(driver)s %(config)s: %(result)s %(details)s" % s)
+    if setup_failed:
+        print(SETUP_FAILURE % len(summaries))
+    if opts.job_summary:
+        write_job_summary(opts.job_summary, summaries, setup_failed)
     return 1 if failed else 0
+
+
+def first_cycle_runs(combos, configs):
+    """The number of runs of the first full cycle: every (graph, driver) with every configuration (see run_soak()),
+    and at least MIN_SETUP_FAILURE_RUNS, so that one random failure of a soak of one combination doesn't stop it."""
+    return max(combos * configs, MIN_SETUP_FAILURE_RUNS)
+
+
+def all_failed_without_stall(summaries):
+    """Whether every run failed, and none by a stall (#2737): the soak can't run at all (e.g. NatronRenderer rejects
+    an option, a plug-in is missing, the graph is broken), or the same failure repeats in every run, and more runs
+    would only fail the same way."""
+    return bool(summaries) and all(s["result"] == "FAIL" for s in summaries)
+
+
+def write_job_summary(path, summaries, setup_failed):
+    """Appends the result of the soak to path, the job summary of a GitHub Actions job (--job-summary)."""
+    failed = [s for s in summaries if s["result"] != "ok"]
+    stalls = sum(s["result"] == "STALL" for s in failed)
+    if setup_failed:
+        line = SETUP_FAILURE % len(summaries)
+    else:
+        line = "Soak: %d runs, %d failed (%d stalls)" % (len(summaries), len(failed), stalls)
+    with open(path, "a") as f:
+        f.write(line + "\n")
 
 
 def main(argv):

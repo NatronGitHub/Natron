@@ -171,7 +171,8 @@ jobs:
       - name: Soak
         run: |
           args=(--graphs "$SOAK_GRAPHS" --frames "$SOAK_FRAMES" --duration $((SOAK_DURATION * 60))
-                --stall-timeout "$SOAK_STALL_TIMEOUT" --natron-tests "$PWD/Natron-Tests" --out "$PWD/soak-out")
+                --stall-timeout "$SOAK_STALL_TIMEOUT" --natron-tests "$PWD/Natron-Tests" --out "$PWD/soak-out"
+                --job-summary "$GITHUB_STEP_SUMMARY")
           [ -n "$SOAK_CONFIGS" ] && args+=(--configs "$SOAK_CONFIGS")
           args+=(--drivers "$SOAK_DRIVERS")
           [ -n "$IDIFF" ] && args+=(--idiff "$IDIFF")
@@ -328,7 +329,7 @@ jobs:
         run: |
           args=(--graphs "$SOAK_GRAPHS" --frames "$SOAK_FRAMES" --duration $((SOAK_DURATION * 60))
                 --stall-timeout "$SOAK_STALL_TIMEOUT" --natron-tests "$(cygpath -w "$PWD/Natron-Tests")"
-                --out "$(cygpath -w "$PWD/soak-out")")
+                --out "$(cygpath -w "$PWD/soak-out")" --job-summary "$(cygpath -w "$GITHUB_STEP_SUMMARY")")
           [ -n "$SOAK_CONFIGS" ] && args+=(--configs "$SOAK_CONFIGS")
           args+=(--drivers "$SOAK_DRIVERS")
           [ -n "$IDIFF" ] && args+=(--idiff "$IDIFF")
