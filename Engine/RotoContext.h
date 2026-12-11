@@ -574,6 +574,39 @@ private:
     std::list<std::pair<KnobIWPtr, std::list<Record> > > _records; // by parameter of the node
 };
 
+// The points and the keyframes of shapes, to put them back: the undo of a change of their keyframes (a removed
+// keyframe takes the positions of the points at that time with it).
+class BezierShapeStates
+{
+public:
+    /// Records the control and feather points of curve and its keyframe times, unless curve is already recorded
+    void record(const BezierPtr& curve);
+
+    /// Gives each recorded shape its keyframes and its points back; the caller evaluates the change (evaluate())
+    void restore() const;
+
+    /// Tells the Roto contexts of the recorded shapes that they changed, once per context
+    void evaluate() const;
+
+    bool empty() const
+    {
+        return _records.empty();
+    }
+
+    /// Keeps in before and after only the shapes whose keyframe times differ between them
+    static void keepChangedKeyframes(BezierShapeStates* before, BezierShapeStates* after);
+
+private:
+    struct Record
+    {
+        BezierPtr curve;
+        std::list<BezierCPPtr> points, featherPoints; // copies
+        std::set<double> keyframes;
+    };
+
+    std::list<Record> _records;
+};
+
 
 NATRON_NAMESPACE_EXIT
 

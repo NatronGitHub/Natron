@@ -143,13 +143,14 @@ protected:
 
     void addOrRemoveKeyframe(bool isSetKeyCommand, bool add);
 
-    // records the parameters of the keys for the selected Roto items that keep their own value (#2533)
+    // records the parameters of the keys for the selected Roto items that keep their own value (#2533), and the shapes
     void recordItemStates();
 
     virtual void undo() OVERRIDE;
     virtual void redo() OVERRIDE;
 
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the keys
+    BezierShapeStates _shapes; // the shapes of the keys, with their keyframes and points before the keys
 
 private:
     KeysToAddList _keys;
@@ -213,6 +214,7 @@ private:
     CurveWidget* _curveWidget;
     RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the removal
     ChoiceKeyframeOptionStates _options; // the missing options that the removed keyframes kept
+    BezierShapeStates _shapes; // the shapes whose keyframes are removed, with their points at those keyframes
 };
 
 //////////////////////////////MOVE KEY COMMAND//////////////////////////////////////////////

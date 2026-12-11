@@ -28,8 +28,10 @@
 
 #include "Global/Macros.h"
 
+#include <functional>
 #include <list>
 #include <map>
+#include <string>
 
 CLANG_DIAG_OFF(deprecated)
 CLANG_DIAG_OFF(uninitialized)
@@ -38,6 +40,7 @@ CLANG_DIAG_ON(deprecated)
 CLANG_DIAG_ON(uninitialized)
 
 #include "Engine/EngineFwd.h"
+#include "Engine/RotoContext.h" // BezierShapeStates
 #include "Engine/UndoCommand.h"
 
 
@@ -77,7 +80,8 @@ private:
     double _time; //< the time at which the change was made
     std::list<RotoDrawableItemPtr> _selectedCurves;
     std::list<int> _indexesToMove; //< indexes of the control points
-    std::list<std::pair<BezierCPPtr, BezierCPPtr> > _originalPoints, _selectedPoints, _pointsToDrag;
+    std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints, _pointsToDrag;
+    BezierShapeStates _shapes; //< the shapes of the points before the move
 };
 
 
@@ -126,7 +130,8 @@ private:
     Transform::Matrix3x3Ptr _matrix;
     double _time; //< the time at which the change was made
     std::list<RotoDrawableItemPtr> _selectedCurves;
-    std::list<std::pair<BezierCPPtr, BezierCPPtr> > _originalPoints, _selectedPoints;
+    std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints;
+    BezierShapeStates _shapes; //< the shapes of the points before the transform
 };
 
 class AddPointUndoCommand
@@ -153,6 +158,7 @@ private:
     BezierPtr _curve;
     int _index;
     double _t;
+    BezierShapeStates _shapes; //< the shape before the point was added
 };
 
 
@@ -311,7 +317,8 @@ private:
     double _time; //< the time at which the change was made
     std::list<RotoDrawableItemPtr> _selectedCurves;
     std::list<std::pair<BezierCPPtr, BezierCPPtr> > _selectedPoints;
-    BezierCPPtr _tangentBeingDragged, _oldCp, _oldFp;
+    BezierCPPtr _tangentBeingDragged;
+    BezierShapeStates _shapes; //< the shape of the point before the move
     bool _left;
     bool _breakTangents;
 };
@@ -344,7 +351,8 @@ private:
     bool _rippleEditEnabled;
     double _time; //< the time at which the change was made
     BezierPtr _curve;
-    std::pair<BezierCPPtr, BezierCPPtr> _oldPoint, _newPoint;
+    std::pair<BezierCPPtr, BezierCPPtr> _newPoint;
+    BezierShapeStates _shapes; //< the shape of the point before the move
 };
 
 
@@ -411,7 +419,7 @@ public:
     struct SmoothCuspCurveData
     {
         BezierPtr curve;
-        SelectedPointList newPoints, oldPoints;
+        SelectedPointList newPoints;
     };
 
     SmoothCuspUndoCommand(const RotoPaintInteractPtr& roto,
@@ -434,6 +442,7 @@ private:
     bool _cusp;
     std::list<SmoothCuspCurveData> curves;
     std::pair<double, double> _pixelScale;
+    BezierShapeStates _shapes; //< the shapes before the smooth or cusp
 };
 
 
@@ -553,6 +562,35 @@ private:
     double _time;
 };
 
+
+// An action that adds or removes keyframes of the shapes of a Roto context (Add Keyframe, Remove Keyframe, Clear
+// Animation): the action runs in the first redo(); undo() gives every shape its points and keyframes from before
+// the action, and the next redo() those from after it.
+class ShapeKeyframesUndoCommand
+    : public UndoCommand
+{
+    Q_DECLARE_TR_FUNCTIONS(ShapeKeyframesUndoCommand)
+
+public:
+
+    ShapeKeyframesUndoCommand(const RotoContextPtr& context,
+                              const std::string& text,
+                              const std::function<void()>& action);
+
+    virtual ~ShapeKeyframesUndoCommand();
+
+    virtual void undo() OVERRIDE FINAL;
+    virtual void redo() OVERRIDE FINAL;
+
+private:
+    // the states of all the shapes of the context
+    BezierShapeStates record() const;
+
+    RotoContextWPtr _context;
+    std::function<void()> _action;
+    bool _firstRedoCalled;
+    BezierShapeStates _before, _after;
+};
 
 NATRON_NAMESPACE_EXIT
 
