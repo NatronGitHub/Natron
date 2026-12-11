@@ -41,6 +41,7 @@
 
 #include "Global/MathUtils.h"
 #include "Engine/CacheEntry.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/GPURender.h"
 #include "Engine/OfxEffectInstance.h"
@@ -1649,6 +1650,18 @@ OfxClipInstance::setClipTLS(ViewIdx view,
     assert(tls);
     RenderActionDataPtr d( new RenderActionData() );
     d->clipComponents = components;
+    const unsigned long long nativeThread = DebuggerBacktrace::nativeThreadId();
+    if ( tls->view.empty() ) {
+        tls->setByNativeThread = nativeThread;
+    } else if (tls->setByNativeThread != nativeThread) {
+        // an action of another thread is running on this storage of this thread: two threads share a QThread (#2124)
+        OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
+        NodePtr node = effect ? effect->getNode() : NodePtr();
+        std::cerr << "OfxClipInstance::setClipTLS(): the clip thread storage of " << getName() << " of "
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on " << currentThreadDescription()
+                  << " is in use by an action of native thread " << tls->setByNativeThread << std::endl;
+        DebuggerBacktrace::print("OfxClipInstance::setClipTLS(): a clip thread storage in use by another thread");
+    }
     // all three or none: invalidateClipTLS() pops the three
     tls->view.push_back(view);
     try {
@@ -1679,17 +1692,22 @@ OfxClipInstance::invalidateClipTLS(const ClipDataTLSPtr& tls)
     --clipTLSDepth;
     // The storage that setClipTLS() pushed on must still be the storage of this clip on this thread: if it was
     // removed meanwhile (#2124), the action read none after that. Say which thread and effect (the render soak test
-    // fails on this line).
+    // fails on this line). A second lookup tells a removal (it finds the same) from a lookup that failed while the
+    // storage was there (it finds it).
     const ClipDataTLSPtr current = _imp->tlsData->getTLSData();
     if (current != tls) {
-        QThread* curThread = QThread::currentThread();
+        const ClipDataTLSPtr again = _imp->tlsData->getTLSData();
         OfxEffectInstancePtr effect = _imp->nodeInstance.lock();
         NodePtr node = effect ? effect->getNode() : NodePtr();
+        const char* secondLookup = (again == tls) ? "a second lookup finds it: the first lookup failed, nothing was removed" :
+                                   (again == current) ? "a second lookup finds the same" : "a second lookup finds yet another one";
         std::cerr << "OfxClipInstance::invalidateClipTLS(): the clip thread storage of " << getName() << " of "
-                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on thread " << (const void*)curThread
-                  << " \"" << ( curThread ? curThread->objectName().toStdString() : std::string() )
-                  << "\" was removed during the action: the thread now has "
-                  << ( current ? "another one" : "none" ) << " (" << clipTLSDepth << " others still set on this thread)" << std::endl;
+                  << ( node ? node->getScriptName_mt_safe() : std::string("?") ) << " on " << currentThreadDescription()
+                  << " is not the one that the action started with (set by native thread " << tls->setByNativeThread
+                  << "): the thread now has " << ( current ? "another one" : "none" ) << " (" << clipTLSDepth
+                  << " others still set on this thread); " << secondLookup << std::endl;
+        // where the action is (the tests' NATRON_BACKTRACE_COMMAND)
+        DebuggerBacktrace::print("OfxClipInstance::invalidateClipTLS(): not the clip thread storage that the action started with");
     }
     // pop what setClipTLS() pushed, from the storage it pushed it on
     assert( !tls->view.empty() );

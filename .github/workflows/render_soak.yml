@@ -50,6 +50,9 @@ on:
       configs:
         description: 'Threading configurations (comma-separated, see CONFIGS in run_render_soak_test.py; default all)'
         default: ''
+      drivers:
+        description: 'Drivers (comma-separated: cli, python)'
+        default: 'cli,python'
 
 permissions:
   contents: read
@@ -66,6 +69,7 @@ env:
   SOAK_DURATION: ${{ inputs.duration || '150' }}
   SOAK_STALL_TIMEOUT: ${{ inputs.stall_timeout || '180' }}
   SOAK_CONFIGS: ${{ inputs.configs }}
+  SOAK_DRIVERS: ${{ inputs.drivers || 'cli,python' }}
 
 jobs:
   linux:
@@ -169,6 +173,7 @@ jobs:
           args=(--graphs "$SOAK_GRAPHS" --frames "$SOAK_FRAMES" --duration $((SOAK_DURATION * 60))
                 --stall-timeout "$SOAK_STALL_TIMEOUT" --natron-tests "$PWD/Natron-Tests" --out "$PWD/soak-out")
           [ -n "$SOAK_CONFIGS" ] && args+=(--configs "$SOAK_CONFIGS")
+          args+=(--drivers "$SOAK_DRIVERS")
           [ -n "$IDIFF" ] && args+=(--idiff "$IDIFF")
           [ -n "$PYPLUGS" ] && args+=(--pyplug-path "$PYPLUGS")
           OFX_PLUGIN_PATH=$OFX_DIRS OCIO=$PWD/OpenColorIO-Configs/blender/config.ocio \
@@ -306,7 +311,9 @@ jobs:
             unzip -q openfx-io-build-windows_ucrt64-testing.zip
             wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-windows_ucrt64-testing.zip
             unzip -q openfx-misc-build-windows_ucrt64-testing.zip)
-          cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          # _GLIBCXX_ASSERTIONS: libstdc++ checks the return values of the pthread calls of std::shared_mutex,
+          # winpthreads' rwlock on Windows only (the thread storage maps, #2124), which it ignores otherwise
+          cmake -S natron -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
           cmake --build build -j$(nproc) --target NatronRenderer
           cmake --build build -j$(nproc) --target NatronTestPlugin || echo "::warning::no NatronTestPlugin target"
           {
@@ -323,6 +330,7 @@ jobs:
                 --stall-timeout "$SOAK_STALL_TIMEOUT" --natron-tests "$(cygpath -w "$PWD/Natron-Tests")"
                 --out "$(cygpath -w "$PWD/soak-out")")
           [ -n "$SOAK_CONFIGS" ] && args+=(--configs "$SOAK_CONFIGS")
+          args+=(--drivers "$SOAK_DRIVERS")
           [ -n "$IDIFF" ] && args+=(--idiff "$IDIFF")
           [ -n "$PYPLUGS" ] && args+=(--pyplug-path "$PYPLUGS")
           python=${MINGW_PREFIX}/bin/python

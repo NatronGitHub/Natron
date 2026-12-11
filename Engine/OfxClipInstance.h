@@ -306,6 +306,9 @@ private:
         //////////////////////////////////////////////////////////////
         /// Valid only throughought a render action
         std::list<RenderActionDataPtr> renderData;
+        // the native thread (DebuggerBacktrace::nativeThreadId()) that pushed the first level of the stacks above: an
+        // action of another one on this storage means that two threads share it (#2124)
+        unsigned long long setByNativeThread = 0;
         //////////////////////////////////////////////////////////////
         //////////////////////////////////////////////////////////////
 
@@ -328,6 +331,7 @@ private:
             : view(other.view)
             , mipmapLevel(other.mipmapLevel)
             , renderData()
+            , setByNativeThread(other.setByNativeThread)
             , componentsPresent(other.componentsPresent)
             , unmappedComponents(other.unmappedComponents)
         {
