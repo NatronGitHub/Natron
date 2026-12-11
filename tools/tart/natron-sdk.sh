@@ -21,6 +21,16 @@ tart_lock
 trap 'ssh $(tart_sshopts "$WIP") -O exit admin@dummy 2>/dev/null || true; tart_unlock' EXIT
 
 finish() { # replace $SDK_IMAGE with $WIP, keep the old one as -prev
+    # the sources of the SDK (every active port, source-archive.sh collect -S), listed where it was
+    # provisioned and kept in the image, in ~admin/natron-sdk-sources: stage them before
+    # publishing the image (push). The VM's tools/ is a copy without git: -c gives its commit
+    # (local changes to tracked files are copied too: push only an image made from a clean
+    # checkout of a published commit).
+    log "listing the sources of the SDK in ~admin/natron-sdk-sources"
+    if ! git -C "$NATRON_SRC" diff --quiet HEAD -- tools; then
+        log "warning: tools/ has uncommitted changes, which the image was built with: its natron-sdk-sources names $(git -C "$NATRON_SRC" rev-parse --short HEAD), which doesn't have them; don't push this image"
+    fi
+    vm_ssh "$WIP" "PATH=/opt/local/bin:/opt/local/sbin:\$PATH bash Documents/third_party/Natron/tools/license/source-archive.sh collect -S -p macos -a \$(uname -m) -c $(git -C "$NATRON_SRC" rev-parse HEAD) -n Documents/third_party/Natron -o natron-sdk-sources -s natron-sdk-sources/SOURCES.txt"
     vm_provision "$WIP" -- cleanup
     vm_stop "$WIP"
     if vm_exists "$SDK_IMAGE"; then

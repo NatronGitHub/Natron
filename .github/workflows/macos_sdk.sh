@@ -23,6 +23,12 @@
 #   macos_sdk.sh save FILE [final]   tar the SDK into FILE (final: without the build directories
 #                                    and the logs; the MacPorts registry and the port archives
 #                                    are kept, so that port works on the unpacked SDK)
+#   macos_sdk.sh sources DIR         list the sources of the provisioned SDK (every active port:
+#                                    tools/license/source-archive.sh collect -S, which only works
+#                                    where the SDK was provisioned) into DIR/SOURCES.txt and
+#                                    DIR/sources.tar.xz, published with the SDK archive; the
+#                                    SOURCES.txt also goes into the SDK, as
+#                                    /opt/local/etc/natron-sdk-SOURCES.txt (run it before save)
 #   macos_sdk.sh steps               print the provision.sh steps of the SDK
 set -euo pipefail
 
@@ -248,6 +254,17 @@ save)
     sudo tar -cf - "${excludes[@]}" -C / "${paths[@]}" | zstd -T0 -3 -q -o "$file"
     ls -l "$file"
     df -h /
+    ;;
+sources)
+    dir=$1
+    root=$(cd "$(dirname "$0")/../.." && pwd)
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    "$root/tools/license/source-archive.sh" collect -S -p macos -a "$(uname -m)" -n "$root" -o "$dir/sources" -s "$dir/SOURCES.txt"
+    tar -C "$dir/sources" -cJf "$dir/sources.tar.xz" .
+    rm -rf "$dir/sources"
+    sudo cp "$dir/SOURCES.txt" /opt/local/etc/natron-sdk-SOURCES.txt
+    ls -l "$dir"
     ;;
 steps)
     echo "$SDK_STEPS"

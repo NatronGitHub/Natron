@@ -296,7 +296,7 @@ with ``SHA256SUMS``), then the newest Natron SDK archive:
        without a ``.sha256`` need theirs uploaded once by hand
        (``tools/MINGW-packages/README.md``)
 
-Next to each Linux SDK archive and zip that these workflows publish,
+Next to each SDK archive and zip that these workflows publish,
 ``<archive>.SOURCES.txt`` and ``<archive>.sources.tar.xz`` say where its
 source is and list it: they are uploaded with the archive, and ``prune``
 deletes them with it. The archives published before them have none (see

@@ -213,15 +213,17 @@ The directions next to the binaries: the ``SOURCES.txt`` of each package
 pre-release of a tag gets "Source code: … ``Natron-<commit>/``" in its notes
 (``attach_to_prerelease.sh``); the notes of ``natron_testing`` and
 ``natron-weekly`` point to the ``Natron-<commit>`` folders. When writing the
-notes of a stable release by hand, keep that line. The Linux SDK archives
-and the Windows package repository zips have theirs next to them on their
-release: ``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name
-without its extension (``natron-sdk-linux-<arch>-<hash>``,
-``natron_package_repo-<version>``), and ``<archive>.sources.tar.xz``, the
+notes of a stable release by hand, keep that line. The SDK archives and the
+Windows package repository zips have theirs next to them on their release:
+``<archive>.SOURCES.txt``, where ``<archive>`` is the asset's name without
+its extension (``natron-sdk-linux-<arch>-<hash>``,
+``natron-sdk-macos-<arch>-<key>``, ``natron_package_repo-<version>``), and
+``<archive>.sources.tar.xz``, the
 output of ``collect -S`` (see below), which ``stage`` reads. They are
 uploaded with the archive, and ``sdk_release.sh prune`` deletes them with it
 (a ``-SOURCES.txt`` suffix would make them an archive of their own). The
-archive has the same ``SOURCES.txt`` at its root.
+archive has the same ``SOURCES.txt`` at its root (the macOS SDK as
+``/opt/local/etc/natron-sdk-SOURCES.txt``).
 
 Layout, under ``Third_Party/Sources``:
 
@@ -284,10 +286,13 @@ Layout, under ``Third_Party/Sources``:
    in its ``SOURCES.txt``) or alone. ``linux_packages.yml`` writes it for
    each Linux SDK archive (its ``sdk_archive`` job, which also adds it to
    the archive of the current SDK hash if that one was published without
-   it, but not to the archives of other hashes), and
-   ``build_pacman_repo.yml`` for each
-   zip, which the maintainer uploads with the zip
-   (``tools/MINGW-packages/README.md``). ``collect -S`` can also be run by
+   it, but not to the archives of other hashes), ``macos_sdk.yml`` for each
+   macOS SDK, on the runner that provisioned it (``macos_sdk.sh sources``),
+   which ``macos_dmg.yml`` publishes with it, and ``build_pacman_repo.yml``
+   for each zip, which the maintainer uploads with the zip
+   (``tools/MINGW-packages/README.md``). The tart SDK image keeps the
+   directory in ``~admin/natron-sdk-sources`` (``tools/tart/README.md``).
+   ``collect -S`` can also be run by
    hand: the Linux SDK and the Windows zip on any machine, at the commit that
    built them (``collect -S -p linux``, or ``-p windows`` with the
    ``MSYSTEM`` and ``MINGW_PACKAGE_PREFIX`` of the zip's environment, as in
@@ -326,7 +331,7 @@ Layout, under ``Third_Party/Sources``:
           count "$d/tags" "the tags"
           # the SDK archives and package repository zips: the commit in each <archive>.SOURCES.txt;
           # an archive without one is an error (its commit would be missing)
-          for r in linux-sdk windows-mingw-package-repo; do
+          for r in linux-sdk macos-sdk windows-mingw-package-repo; do
               gh release view "$r" -R NatronGitHub/Natron --json assets --jq '.assets[].name' > "$d/$r.assets"
               # (an archive above 2 GiB is in parts: .tar.zst.partaa, ...)
               sed -n -E 's/\.(tar\.zst|zip)(\.partaa)?$//p' "$d/$r.assets" | while read -r a; do
@@ -343,8 +348,10 @@ Layout, under ``Third_Party/Sources``:
 
    On an error, ``/tmp/published.txt`` is not written, and ``prune`` without
    a commit refuses to run. The block also stops on a published archive that
-   has no ``.SOURCES.txt``. For a Linux SDK archive or a zip published
-   without them, either delete it, or run ``collect -S`` at the commit that
+   has no ``.SOURCES.txt``. A macOS SDK archive published without them can
+   only be deleted (its sources can be listed only where it was
+   provisioned). For a Linux SDK archive or a zip published without them,
+   either delete it, or run ``collect -S`` at the commit that
    built it (step 2: the ``commit`` line of the Linux archive's
    ``natron-sdk.txt``, the run of ``build_pacman_repo.yml`` for a zip) and
    upload its two files with ``sdk_release.sh upload``. Adding them moves the

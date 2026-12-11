@@ -44,8 +44,8 @@
 # The upstream files are shared by all the commits; a file name is never given another content.
 #
 # Commands:
-#   source-archive.sh collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC -o DIR -s SOURCES_TXT
-#                             [-g GITDIR]... [-x ERE]... [BUNDLED_DIR]...
+#   source-archive.sh collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] -o DIR
+#                             -s SOURCES_TXT [-g GITDIR]... [-x ERE]... [BUNDLED_DIR]...
 #       Run by the package builds (build-*-installer.sh), CI and local: writes DIR/
 #       SOURCES-MANIFEST.txt, the list of the sources of what the package bundles (on macOS, also
 #       DIR/macports/<port>/ with its Portfile and files/), and SOURCES_TXT, which points to the
@@ -53,6 +53,8 @@
 #       macOS and Windows: the MacPorts ports and MSYS2 packages that own the bundled binaries of
 #       the BUNDLED_DIRs (macOS: also the ports trees' revisions and the PortGroups that the
 #       Portfiles use). -g: a git checkout bundled too (the plug-ins), recorded at its commit.
+#       -c: the commit of NATRON_SRC, when it is not a git checkout (the copy of tools/ in the
+#       tart VM, natron-sdk.sh).
 #       A bundled library or framework binary that no port or package owns (not under the
 #       prefix, or under it without an owner: a pip module, a file of a removed package) is an
 #       "unmapped" line, which stage refuses, unless it is Natron's own (Natron*, libNatron*) or
@@ -447,22 +449,23 @@ collect_windows() { # collect_windows NATRON_SRC MANIFEST DIR...
 }
 
 cmd_collect() {
-    local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() opt g commit id manifest
+    local platform="" arch="" natron="" out="" sources_txt="" gitdirs=() opt g commit="" id manifest
     SDK=0
     NOSOURCE_RE=""
     OPTIND=1
-    while getopts Sp:a:n:o:s:g:x: opt; do
+    while getopts Sp:a:n:c:o:s:g:x: opt; do
         case "$opt" in
             S) SDK=1 ;;
             x) NOSOURCE_RE="${NOSOURCE_RE:+$NOSOURCE_RE|}$OPTARG" ;;
-            p) platform=$OPTARG ;; a) arch=$OPTARG ;; n) natron=$OPTARG ;; o) out=$OPTARG ;;
+            p) platform=$OPTARG ;; a) arch=$OPTARG ;; n) natron=$OPTARG ;; c) commit=$OPTARG ;; o) out=$OPTARG ;;
             s) sources_txt=$OPTARG ;; g) gitdirs+=("$OPTARG") ;; *) die "collect: bad option" ;;
         esac
     done
     shift $((OPTIND - 1))
     [ -n "$platform" ] && [ -n "$arch" ] && [ -d "$natron" ] && [ -n "$out" ] && [ -n "$sources_txt" ] ||
-        die "usage: collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC -o DIR -s SOURCES_TXT [-g GITDIR]... [-x ERE]... [DIR]..."
-    commit=$(git -C "$natron" rev-parse HEAD)
+        die "usage: collect [-S] -p linux|macos|windows -a ARCH -n NATRON_SRC [-c COMMIT] -o DIR -s SOURCES_TXT [-g GITDIR]... [-x ERE]... [DIR]..."
+    commit=${commit:-$(git -C "$natron" rev-parse HEAD)}
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "collect: $commit is not a full commit sha"
     id="Natron-$commit"
     rm -rf "$out"
     mkdir -p "$out"
