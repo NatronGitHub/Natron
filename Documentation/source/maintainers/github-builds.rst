@@ -259,7 +259,7 @@ the parts and checks the ``.sha256``); ``sdk_release_test.sh`` (run by
 full SDK is two
 downloads: the osmesa-install OSMesa/LLVM archive of the platform and
 architecture (release ``osmesa-mesa-<Mesa>-llvm-<LLVM>`` of
-`osmesa-install <https://github.com/devernay/osmesa-install/releases>`_,
+`osmesa-install <https://github.com/devernay/osmesa-install/releases>`__,
 with ``SHA256SUMS``), then the newest Natron SDK archive:
 
 .. list-table::
