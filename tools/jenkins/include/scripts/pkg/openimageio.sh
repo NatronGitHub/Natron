@@ -49,9 +49,6 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/libOpenImageIO.so" ] |
         # in name order: oiio-3.2.3-jpeg-ioproxy-reopen.patch must come before oiio-3.2.3-jpeg-reducedresolutions.patch
         patches=$(find "$INC_PATH/patches/OpenImageIO/$OIIO_VERSION_SHORT" -type f | LC_ALL=C sort)
 	for p in $patches; do
-            if [[ "$p" == *-mingw-* ]] && [ "$OS" != "MINGW64_NT-6.1" ]; then
-                continue
-            fi
             echo "*** applying $p"
             patch -p1 -i "$p"
 	done
