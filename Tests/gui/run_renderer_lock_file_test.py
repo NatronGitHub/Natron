@@ -18,11 +18,16 @@
 # along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
 # ***** END LICENSE BLOCK *****
 
-"""Headless test: NatronRenderer removes the lock file of the project it loaded, error exits included (#2557).
+"""Headless test: NatronRenderer removes the lock file of the project it loaded, error exits included (#2557),
+and never writes the project file (#2566).
 
 Usage: run_renderer_lock_file_test.py /path/to/NatronRenderer [--debugger]
 
-A first NatronRenderer -t run saves an empty project p.ntp. Then each case runs
+A first NatronRenderer -t run saves a project p.ntp (text) with a PyPlug, and the test makes it an older
+project: one that has version 1 of the PyPlug, whose version 2 is on the plug-in path. The load offers to use
+version 2 (the background app answers yes). Before 684206ae45 (#2424), the load then saved the project: a
+command-line render rewrote the project file, with a backup p.ntp.~1~ (#2566). Then each case starts from
+that older project, with no backup, and runs
 "NatronRenderer -l <script> p.ntp", whose script checks that p.ntp.lock exists while the project is
 open, and:
 - "raise": the script raises an exception (exit status 1);
@@ -32,8 +37,9 @@ open, and:
 - "foreign": the "raise" case, with a lock that another process wrote before the run (PID 1, on
   another host): NatronRenderer must leave it as it is, the lock of a session that has the project
   open.
-After each run, except in the foreign case, p.ntp.lock must be gone (it stayed after the error exits,
-and the next GUI session asked whether the project was open elsewhere), and p.ntp must be unchanged.
+After each run, the PyPlug update must have been offered; except in the foreign case, p.ntp.lock must be gone
+(it stayed after the error exits, and the next GUI session asked whether the project was open elsewhere); p.ntp
+must be unchanged, with no backup.
 
 No plug-in is needed. Exit status: 0 on success, 1 on failure. --debugger runs NatronRenderer under
 natron-lldb.sh, or set NATRON_TEST_WRAPPER (see natronrunner.py).
@@ -48,13 +54,40 @@ import natronrunner
 
 TIMEOUT = 120  # seconds per run
 
+PYPLUG_ID = "net.natron.test.RendererLockPyPlug"
+
+# A PyPlug, version 2: a group without nodes but its input and output (no OpenFX plug-in needed)
+PYPLUG = """
+from NatronEngine import *
+def getPluginID():
+    return %r
+def getLabel():
+    return "RendererLockPyPlug"
+def getVersion():
+    return 2
+def getGrouping():
+    return "Other/Test"
+def createInstance(app, group):
+    inp = app.createNode("fr.inria.built-in.Input", -1, group)
+    out = app.createNode("fr.inria.built-in.Output", -1, group)
+    out.connectInput(0, inp)
+""" % PYPLUG_ID
+
+# text: the test edits the PyPlug version that the project saved
 SAVE_SCRIPT = """
 import sys
+import NatronEngine
 from NatronEngine import natron
-if not app1.saveProjectAs(%r):
+if not app1.createNode(%r):
+    sys.exit(2)
+if not app1.saveProjectAs(%r, NatronEngine.Natron.ProjectFileFormatEnum.eProjectFileFormatText):
     sys.exit(2)
 natron.quit(0)
 """
+
+PYPLUG_VERSION = b"<PythonModuleVersion>%d</PythonModuleVersion>"
+# the question of NodeCollectionSerialization::restoreFromSerialization(), printed by the background app
+PYPLUG_UPDATE_OFFERED = "QUESTION ASKED: New PyPlug version"
 
 # The first line of each case's -l script: the lock of the loaded project exists
 CHECK_LOCK = """
@@ -84,12 +117,16 @@ def main(argv):
     cmd_wrapper = natronrunner.wrapper(argv[2:])
     out_dir = tempfile.mkdtemp(prefix="natron-lock-file-test-")
     try:
-        env = natronrunner.natron_env(out_dir)
+        pyplugs = os.path.join(out_dir, "pyplugs")
+        os.mkdir(pyplugs)
+        with open(os.path.join(pyplugs, "NatronTestRendererLockPyPlug.py"), "w") as f:
+            f.write(PYPLUG)
+        env = natronrunner.natron_env(out_dir, NATRON_PLUGIN_PATH=pyplugs)
         project = os.path.join(out_dir, "p.ntp")
         lock = project + ".lock"
         save = os.path.join(out_dir, "save.py")
         with open(save, "w") as f:
-            f.write(SAVE_SCRIPT % project)
+            f.write(SAVE_SCRIPT % (PYPLUG_ID, project))
         status, out = natronrunner.run(cmd_wrapper + [renderer, "--no-settings", "-t", save], env, TIMEOUT)
         sys.stdout.write(out)
         if status != 0 or not os.path.isfile(project):
@@ -100,9 +137,22 @@ def main(argv):
             return 1
         with open(project, "rb") as f:
             saved = f.read()
+        if saved.count(PYPLUG_VERSION % 2) != 1:
+            print("FAILED: the saved project does not have version 2 of the PyPlug once")
+            return 1
+        # an older project, with version 1 of the PyPlug
+        saved = saved.replace(PYPLUG_VERSION % 2, PYPLUG_VERSION % 1)
+        with open(project, "wb") as f:
+            f.write(saved)
         ok = True
         for name, code, expected in CASES:
             print("Case %s:" % name)
+            # each case starts from the older project, with no backup, so that a write is blamed on its case
+            with open(project, "wb") as f:
+                f.write(saved)
+            for e in os.listdir(out_dir):
+                if e.startswith("p.ntp.~"):
+                    os.remove(os.path.join(out_dir, e))
             script = os.path.join(out_dir, name + ".py")
             with open(script, "w") as f:
                 f.write(CHECK_LOCK % lock + code)
@@ -116,6 +166,9 @@ def main(argv):
                 ok = False
                 continue
             lines = [line.strip() for line in out.splitlines()]
+            if PYPLUG_UPDATE_OFFERED not in out:
+                print("FAILED (%s): the load did not offer the newer version of the PyPlug" % name)
+                ok = False
             if "LOCK present" not in lines:
                 print("FAILED (%s): the script did not see the lock file of the open project" % name)
                 ok = False
