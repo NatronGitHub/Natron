@@ -359,11 +359,20 @@ Node::setCurrentOpenGLRenderSupport(PluginOpenGLRenderSupport support)
 PluginOpenGLRenderSupport
 Node::getCurrentOpenGLRenderSupport() const
 {
-
+    // An OpenGL "needed" plug-in that may render on the CPU (it set kOfxImageEffectPropCPURenderSupported to "true"
+    // itself: openfx HostSupport's ImageEffect::canRenderOnCPU(), OfxEffectInstance::canRenderOnCPU()) renders as an
+    // OpenGL "true" one: with OpenGL when the checks below allow it, else on the CPU.
+    bool neededWithCPU = false;
     if (_imp->plugin) {
-        PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
-        if (pluginProp != ePluginOpenGLRenderSupportYes) {
+        const PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
+        neededWithCPU = (pluginProp == ePluginOpenGLRenderSupportNeeded) && _imp->effect && _imp->effect->canRenderOnCPU();
+        if ( (pluginProp != ePluginOpenGLRenderSupportYes) && !neededWithCPU ) {
+            // (a plug-in that needs OpenGL fails in renderRoI when the checks below don't allow it, with the reason)
             return pluginProp;
+        }
+        // the plug-in's OpenGL switch in Preferences > Plug-ins
+        if ( !_imp->plugin->isOpenGLEnabled() ) {
+            return ePluginOpenGLRenderSupportNone;
         }
     }
 
@@ -383,7 +392,8 @@ Node::getCurrentOpenGLRenderSupport() const
     // Descriptor returned that it supported OpenGL, let's see if it turned off/on in the instance the OpenGL rendering
     QMutexLocker k(&_imp->pluginsPropMutex);
 
-    return _imp->currentSupportOpenGLRender;
+    return ( neededWithCPU && (_imp->currentSupportOpenGLRender == ePluginOpenGLRenderSupportNeeded) ) ?
+           ePluginOpenGLRenderSupportYes : _imp->currentSupportOpenGLRender;
 }
 
 bool
@@ -516,8 +526,9 @@ Node::refreshDynamicProperties()
     PluginOpenGLRenderSupport pluginGLSupport = ePluginOpenGLRenderSupportNone;
     if (_imp->plugin) {
         pluginGLSupport = _imp->plugin->getPluginOpenGLRenderSupport();
-        if (_imp->plugin->isOpenGLEnabled() && pluginGLSupport == ePluginOpenGLRenderSupportYes) {
-            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance
+        if (pluginGLSupport == ePluginOpenGLRenderSupportYes) {
+            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance (the plug-in's
+            // OpenGL switch in the Preferences is checked by getCurrentOpenGLRenderSupport(), as it may change)
             pluginGLSupport = _imp->effect->supportsOpenGLRender();
         }
     }

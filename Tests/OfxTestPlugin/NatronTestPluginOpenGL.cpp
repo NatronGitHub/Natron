@@ -20,7 +20,9 @@
 // kOfxActionOpenGLContextAttached returns kOfxStatFailed ("the host should not attempt to run the
 // plug-in in OpenGL render mode", ofxGPURender.h):
 // - net.natron.test.GLAttachFailed: kOfxImageEffectPropOpenGLRenderSupported "true";
-// - net.natron.test.GLAttachFailedNeeded: kOfxImageEffectPropOpenGLRenderSupported "needed".
+// - net.natron.test.GLAttachFailedNeeded: kOfxImageEffectPropOpenGLRenderSupported "needed";
+// - net.natron.test.GLAttachFailedNeededCPU: "needed", and kOfxImageEffectPropCPURenderSupported set to "true" by the
+//   plug-in, which may then render on the CPU (openfx HostSupport's ImageEffect::canRenderOnCPU()).
 // Counters ("<name>.*"): attach, detach, glRenders, cpuRenders. The CPU render writes a black
 // output image; an OpenGL render draws nothing.
 
@@ -42,6 +44,7 @@ const OfxImageEffectSuiteV1* gEffectSuite = 0;
 OfxStatus
 glPluginMain(const char* name,
              const char* openGLRenderSupported,
+             bool cpuRenderSupportedSet,
              const char* action,
              OfxImageEffectHandle effect,
              OfxPropertySetHandle inArgs)
@@ -69,6 +72,9 @@ glPluginMain(const char* name,
         gPropSuite->propSetString(props, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat);
         gPropSuite->propSetString(props, kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe);
         gPropSuite->propSetString(props, kOfxImageEffectPropOpenGLRenderSupported, 0, openGLRenderSupported);
+        if (cpuRenderSupportedSet) {
+            gPropSuite->propSetString(props, kOfxImageEffectPropCPURenderSupported, 0, "true");
+        }
 
         return kOfxStatOK;
     }
@@ -112,7 +118,7 @@ glAttachFailedMain(const char* action,
                    OfxPropertySetHandle inArgs,
                    OfxPropertySetHandle /*outArgs*/)
 {
-    return glPluginMain("GLAttachFailed", "true", action, (OfxImageEffectHandle)handle, inArgs);
+    return glPluginMain("GLAttachFailed", "true", false, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
@@ -121,7 +127,16 @@ glAttachFailedNeededMain(const char* action,
                          OfxPropertySetHandle inArgs,
                          OfxPropertySetHandle /*outArgs*/)
 {
-    return glPluginMain("GLAttachFailedNeeded", "needed", action, (OfxImageEffectHandle)handle, inArgs);
+    return glPluginMain("GLAttachFailedNeeded", "needed", false, action, (OfxImageEffectHandle)handle, inArgs);
+}
+
+OfxStatus
+glAttachFailedNeededCPUMain(const char* action,
+                            const void* handle,
+                            OfxPropertySetHandle inArgs,
+                            OfxPropertySetHandle /*outArgs*/)
+{
+    return glPluginMain("GLAttachFailedNeededCPU", "needed", true, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 void
@@ -133,8 +148,9 @@ setHost(OfxHost* host)
 OfxPlugin gPlugins[] = {
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLAttachFailed", 1, 0, setHost, glAttachFailedMain },
     { kOfxImageEffectPluginApi, 1, "net.natron.test.GLAttachFailedNeeded", 1, 0, setHost, glAttachFailedNeededMain },
+    { kOfxImageEffectPluginApi, 1, "net.natron.test.GLAttachFailedNeededCPU", 1, 0, setHost, glAttachFailedNeededCPUMain },
 };
 NatronTestPluginRegistrar gRegistrars[] = {
-    NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]),
+    NatronTestPluginRegistrar(&gPlugins[0]), NatronTestPluginRegistrar(&gPlugins[1]), NatronTestPluginRegistrar(&gPlugins[2]),
 };
 } // anonymous namespace

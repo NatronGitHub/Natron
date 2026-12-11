@@ -194,6 +194,7 @@ TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
         // OpenGL "needed"
         { "net.natron.test.GLDrawNeeded", openGL },
         { "net.natron.test.GLAttachFailedNeeded", openGL },
+        { "net.natron.test.GLAttachFailedNeededCPU", openGL },
         // CPU "false", with OpenGL and the buffer APIs, or the buffer APIs only
         { "net.natron.test.GPUApisNoCPU", openGL || buffers },
         { "net.natron.test.GPUApisNoCPUNoGL", buffers },
