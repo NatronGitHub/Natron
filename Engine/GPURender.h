@@ -93,9 +93,10 @@ enum class GPUSupport
     None,  ///< not supported
     Yes,   ///< supported
     Needed ///< OpenGL only: "needed", "a plug-in has to have OpenGL support, without which it cannot work"
-    ///< (ofxGPURender.h), or "true" with kOfxImageEffectPropCPURenderSupported "false" (OpenGLBackend). The buffer
-    ///< APIs have no "needed" (a plug-in's is "true"): a plug-in that can only render with them sets the CPU to
-    ///< "false" (EffectInstance::canRenderOnCPU())
+    ///< (ofxGPURender.h), or "true" with kOfxImageEffectPropCPURenderSupported "false" (OpenGLBackend); a "needed"
+    ///< plug-in that set kOfxImageEffectPropCPURenderSupported to "true" itself renders as "true"
+    ///< (Node::getCurrentOpenGLRenderSupport()). The buffer APIs have no "needed" (a plug-in's is "true"): a plug-in
+    ///< that can only render with them sets the CPU to "false" (EffectInstance::canRenderOnCPU())
 };
 
 /**
@@ -134,8 +135,9 @@ struct GPUApiChoice
  * @brief The API a node renders with: the first one of gpuApis() that the plug-in supports, that no level refuses,
  * and that is not in excluded (the APIs whose render failed, the CPU retry); else the CPU if canRenderOnCPU; else
  * none (the render fails, with refused).
- * canRenderOnCPU: kOfxImageEffectPropCPURenderSupported isn't "false", and the plug-in doesn't need OpenGL (Natron's
- * rule, EffectInstance::canRenderOnCPU()). refused names the first API that the plug-in needs, else its first one.
+ * canRenderOnCPU: kOfxImageEffectPropCPURenderSupported isn't "false", and the plug-in doesn't need OpenGL unless it
+ * set kOfxImageEffectPropCPURenderSupported to "true" itself (openfx HostSupport's ImageEffect::canRenderOnCPU(),
+ * EffectInstance::canRenderOnCPU()). refused names the first API that the plug-in needs, else its first one.
  **/
 GPUApiChoice chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels, GPUApiSet excluded, bool canRenderOnCPU);
 

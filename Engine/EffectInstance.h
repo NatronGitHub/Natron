@@ -1404,6 +1404,7 @@ public:
     virtual GPUSupport supportsGPURender(GPUApi api) const;
 
     /// The instance can render on the CPU: kOfxImageEffectPropCPURenderSupported isn't "false", and it needs no OpenGL
+    /// unless it set kOfxImageEffectPropCPURenderSupported to "true" itself (OfxEffectInstance::canRenderOnCPU())
     virtual bool canRenderOnCPU() const
     {
         return true;

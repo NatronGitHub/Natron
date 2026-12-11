@@ -1169,13 +1169,12 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
     ////////////////////////////// End Compute RoI /////////////////////////////////////////////////////////////////////////
+    // (an OpenGL "needed" plug-in that may render on the CPU is "true": Node::getCurrentOpenGLRenderSupport())
     const PluginOpenGLRenderSupport openGLSupport = frameArgs->currentOpenglSupport;
     // OpenGL failed (kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory or kOfxStatErrMemory from the OpenGL render,
     // or an input texture that could not be loaded): render again without OpenGL if the plug-in can render on the
-    // CPU (not "needed", and kOfxImageEffectPropCPURenderSupported isn't "false"), else fail with a message. The
-    // failures are those of openfx HostSupport's OpenGL::gpuFailed() (ofxhOpenGLRender.h), but the CPU rule is not
-    // its OpenGL::cpuRetryAllowed(), which also allows an OpenGL "needed" plug-in that set
-    // kOfxImageEffectPropCPURenderSupported to "true" itself (OfxEffectInstance::canRenderOnCPU()).
+    // CPU, else fail with a message: openfx HostSupport's OpenGL::gpuFailed() and OpenGL::cpuRetryAllowed()
+    // (ofxhOpenGLRender.h), whose CPU rule is canRenderOnCPU().
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {
@@ -1214,7 +1213,9 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
         for (GPUApi api : gpuApis()) {
             GPUApiLevels& l = levels[static_cast<int>(api)];
             if (api == GPUApi::OpenGL) {
-                // decided below, with the frame's OpenGL slot: here only what makes it come before the CPU
+                // decided below, with the frame's OpenGL slot: here only what makes it come before the CPU. The
+                // Preferences, the plug-in's switch, the project and the node are in openGLSupport
+                // (Node::getCurrentOpenGLRenderSupport(); a plug-in that needs OpenGL fails below with the reason)
                 l.plugin = (openGLSupport == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed :
                            (openGLSupport == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
                 l.preferences = l.pluginSetting = l.project = l.node = true;

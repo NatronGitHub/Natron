@@ -446,7 +446,9 @@ upstream of a GPU action is in :ref:`maint-lock-order`.
 action (all are used by other frames, and the render can't wait) fails for that
 render only, and so do the nodes downstream, without a persistent message
 (``OpenGLFrameLease::neededRenderGotNoContext()``). A plug-in that can also
-render on the CPU renders that frame on the CPU. The persistent error is for
+render on the CPU (OpenGL "true", or "needed" with
+``kOfxImageEffectPropCPURenderSupported`` set to "true" by the plug-in)
+renders that frame on the CPU. The persistent error is for
 OpenGL disabled or unavailable.
 
 **Only the frame's thread renders with OpenGL**, so the result
@@ -506,7 +508,17 @@ with one mechanism for all of them:
   a project made on another OS keeps it), and a device for the frame. Otherwise the next API, or
   the CPU (``chooseGPUApi()``). The CPU is refused only when
   ``kOfxImageEffectPropCPURenderSupported`` is "false" or the plug-in needs
-  OpenGL. "needed" is a value of ``kOfxImageEffectPropOpenGLRenderSupported``
+  OpenGL, as openfx HostSupport's ``ImageEffect::canRenderOnCPU()`` decides
+  (``OfxEffectInstance::canRenderOnCPU()``): a plug-in whose OpenGL is
+  "needed" but that set ``kOfxImageEffectPropCPURenderSupported`` to "true"
+  itself renders as one whose OpenGL is "true"
+  (``Node::getCurrentOpenGLRenderSupport()``): with OpenGL when the
+  plug-in's switch in Preferences > Plug-ins, the project, the node and the
+  context attach allow it, else on the CPU, and on the CPU again after a
+  failed OpenGL render. HostSupport departs from the spec there, with a
+  warning. With the default "true", it is refused. A plug-in whose OpenGL is
+  "true" also renders on the CPU when its switch in Preferences > Plug-ins
+  is off. "needed" is a value of ``kOfxImageEffectPropOpenGLRenderSupported``
   only: a plug-in's "needed" for OpenCL, Metal or CUDA is "true"
   (``bufferApiSupport()``), so the plug-in still renders on the CPU when
   none of them can; a plug-in that can only render
