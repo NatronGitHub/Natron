@@ -158,7 +158,8 @@ CLANG_DIAG_ON(uninitialized)
 
 #define kRotoBrushSpacingParam "brushSpacing"
 #define kRotoBrushSpacingParamLabel "Brush Spacing"
-#define kRotoBrushSpacingParamHint "Spacing between stamps of the paint brush"
+#define kRotoBrushSpacingParamHint "Spacing between stamps of the paint brush, as a fraction of the brush size: 1 for " \
+    "stamps that touch, more for stamps apart."
 
 #define kRotoBrushHardnessParam "brushHardness"
 #define kRotoBrushHardnessParamLabel "Brush Hardness"
@@ -1149,7 +1150,8 @@ public:
         brushSpacing->populate();
         brushSpacing->setDefaultValue(0.1);
         brushSpacing->setMinimum(0);
-        brushSpacing->setMaximum(1);
+        // above 1, the dabs are apart (a dotted stroke), as in the reference host: only the slider stops at 1
+        brushSpacing->setDisplayMaximum(1);
         knobs.push_back(brushSpacing);
 
         brushHardness = std::make_shared<KnobDouble>((KnobHolder*)NULL, tr(kRotoBrushHardnessParamLabel), 1, true);
@@ -1942,7 +1944,8 @@ public:
             brushSpacing->setHintToolTip( tr(kRotoBrushSpacingParamHint) );
             brushSpacing->setDefaultValue(0.1);
             brushSpacing->setMinimum(0.);
-            brushSpacing->setMaximum(1.);
+            // the knob of the selected strokes: no maximum either, as the strokes' own (above)
+            brushSpacing->setDisplayMaximum(1.);
             brushSpacing->setDefaultAllDimensionsEnabled(false);
             brushSpacing->setIsPersistent(false);
             strokePage->addKnob(brushSpacing);
