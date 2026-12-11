@@ -7,8 +7,9 @@
 #
 #   run-natron-tests.sh NATRON.app|NATRON.dmg NATRON_TESTS_DIR OUTDIR NAME
 #
-# NATRON_TESTS_DIR is a Natron-Tests checkout with known_failures/ (its result.txt, summary.txt and
-# failed/ are overwritten). TEST=TestFoo or TESTCUSTOM=TestBar run a single test (see runTests.sh);
+# NATRON_TESTS_DIR is a Natron-Tests checkout; the suite is its integration/ directory, with
+# known_failures/ (its result.txt, summary.txt and failed/ are overwritten). TEST=TestFoo or
+# TESTCUSTOM=TestBar run a single test (see runTests.sh);
 # TEST_TIMEOUT (seconds, default 14400) limits the whole suite; ALL_PROXY is passed on to runTests.sh.
 # KNOWN_FAILURES_ARCH (arm64 or x86_64, default: the architecture of NatronRenderer) selects the
 # known_failures/ list of the CPU architecture.
@@ -23,9 +24,11 @@
 # a known failure, a known failure passed (UNEXPECTED PASS), or the suite did not run.
 set -euo pipefail
 
-[ $# = 4 ] || { sed -n 2,23p "$0"; exit 2; }
+[ $# = 4 ] || { sed -n 2,24p "$0"; exit 2; }
 SRC=$1
-TESTS=$(cd "$2" && pwd)
+[ -f "$2/integration/runTests.sh" ] ||
+    { echo "$2 has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout" >&2; exit 2; }
+TESTS=$(cd "$2/integration" && pwd)
 mkdir -p "$3"
 OUT=$(cd "$3" && pwd)
 NAME=$4
@@ -143,7 +146,7 @@ if [ -f "$OUT/$NAME-tests.txt" ] && [ -f "$OUT/$NAME-tests-summary.txt" ]; then
     [ "$status" = 0 ] || log "Error: runTests.sh exited with status $status (a test failed that isn't a known failure, a known failure passed, or the run failed)"
     # also with a Natron-Tests whose runTests.sh doesn't fail on unexpected passes yet
     if grep -q '^UNEXPECTED PASS: [1-9]' "$OUT/$NAME-tests-summary.txt"; then
-        log "Error: known failures passed (UNEXPECTED PASS): remove them from Natron-Tests' known_failures/"
+        log "Error: known failures passed (UNEXPECTED PASS): remove them from Natron-Tests' integration/known_failures/"
         status=1
     fi
 elif [ -f "$OUT/$NAME-tests.txt" ]; then

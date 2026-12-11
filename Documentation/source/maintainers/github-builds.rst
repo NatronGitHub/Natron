@@ -847,11 +847,18 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 Natron-Tests
 ------------
 
-`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ is the render
-regression suite: ``runTests.sh`` renders each test project with
-``NatronRenderer`` and compares the result with its reference images. The
-package workflows run it on the packaged Natron, with its bundled plug-ins,
-from Natron-Tests' ``master``: ``linux_packages.yml`` (``test`` and
+`Natron-Tests <https://github.com/NatronGitHub/Natron-Tests>`_ has two
+suites. ``integration/`` is the render regression suite: ``runTests.sh``,
+run from that directory, renders each test project with ``NatronRenderer``
+and compares the result with its reference images. ``parity/`` has the
+comparisons with reference hosts (``parity/common/``: the shared tools;
+``parity/nuke/<repository>/`` and ``parity/resolve/<repository>/``: each
+repository's tests), which need a reference host and run locally, not in CI
+(the checks against stored reference-host renders stay in ``integration/``);
+its ``README.md`` gives their rules. The package workflows run the
+integration suite on the packaged Natron, with its bundled plug-ins, from
+Natron-Tests' ``master`` (``natron_tests_ref`` selects another branch, tag or
+commit): ``linux_packages.yml`` (``test`` and
 ``test_latest``), ``macos_dmg_tests.yml`` (called by ``macos_dmg.yml`` for
 ``macos_x86_64.yml`` and ``macos_arm64.yml``), and ``build_installer.yml``
 (``natron-tests``). ``tools/tart/natron-test.sh`` runs it by hand on a DMG in
@@ -866,21 +873,21 @@ fails at once if it can't. The Windows ``natron-tests`` job leaves the
 download to ``runTests.sh``.
 
 **Known failures.** Natron-Tests lists the tests that are expected to fail in
-``known_failures/``: ``common.txt`` (every platform, where most of them should
-be), ``linux.txt``, ``macos.txt``, ``windows.txt``, and ``arm64.txt``,
-``x86_64.txt``. ``runTests.sh`` reports them as ``KNOWN FAIL``; a listed test
-that passes is an ``UNEXPECTED PASS`` and fails the run, like a failure that
-isn't listed, because the lists no longer describe the build. **Every entry
-cites an open Natron issue**: never add a test to a list without one, and when
-the issue is closed, remove the entry or give it another open issue. A test
-goes into a platform or architecture list only when a run shows that it
-passes elsewhere.
+``integration/known_failures/``: ``common.txt`` (every platform, where most of
+them should be), ``linux.txt``, ``macos.txt``, ``windows.txt``, and
+``arm64.txt``, ``x86_64.txt``. ``runTests.sh`` reports them as ``KNOWN FAIL``;
+a listed test that passes is an ``UNEXPECTED PASS`` and fails the run, like a
+failure that isn't listed, because the lists no longer describe the build.
+**Every entry cites an open Natron issue**: never add a test to a list without
+one, and when the issue is closed, remove the entry or give it another open
+issue. A test goes into a platform or architecture list only when a run shows
+that it passes elsewhere.
 
 **References.** To add a test or regenerate references, follow Natron-Tests'
-``README.md`` (e.g. its "FFmpeg reader tests" section: the ``TestRead*``
-references are the Linux x86_64 outputs of a ``linux_packages.yml`` run,
-checked against the aarch64 outputs). Run the workflows on a branch to check
-a change of Natron-Tests before merging it.
+``integration/README.md`` (e.g. its "FFmpeg reader tests" section: the
+``TestRead*`` references are the Linux x86_64 outputs of a
+``linux_packages.yml`` run, checked against the aarch64 outputs). Run the
+workflows on a branch to check a change of Natron-Tests before merging it.
 
 Other workflows
 ---------------

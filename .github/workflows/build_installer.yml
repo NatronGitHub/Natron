@@ -548,6 +548,7 @@ jobs:
             if [ ! -f "${APP}/$f" ]; then echo "::error::the zip has no ${NAME}/$f"; exit 1; fi
           done
           echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')"
+          [ -f Natron-Tests/integration/runTests.sh ] || { echo "::error::Natron-Tests has no integration/runTests.sh: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
           # PATH for runTests.sh: Git Bash's /usr/bin before the Windows directories, whose
           # find.exe, sort.exe and timeout.exe aren't the POSIX ones (curl.exe and tar.exe come
           # from System32). Git for Windows may have no unzip, which runTests.sh uses on two zips
@@ -568,7 +569,7 @@ jobs:
               *:"${SYS}"/*) echo "::error::$t is the Windows one ($p), not a POSIX tool"; exit 1 ;;
             esac
           done
-          if [ -n "$(cd Natron-Tests && git ls-files --eol runTests.sh | grep crlf)" ] || grep -q $'\r' Natron-Tests/runTests.sh; then
+          if [ -n "$(cd Natron-Tests/integration && git ls-files --eol runTests.sh | grep crlf)" ] || grep -q $'\r' Natron-Tests/integration/runTests.sh; then
             echo "::error::Natron-Tests was checked out with CRLF line endings"; exit 1
           fi
           # the unzipped Natron must start, with nothing but Windows on PATH (otherwise every test
@@ -577,14 +578,14 @@ jobs:
           # (OCIO: a Windows path, as Natron reads it; KNOWN_FAILURES_ARCH: Git Bash sets no
           # MSYSTEM_CARCH, and may run emulated on ARM64)
           status=0
-          (cd Natron-Tests && timeout -s KILL 7200 env PATH="${TESTPATH}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
+          (cd Natron-Tests/integration && timeout -s KILL 7200 env PATH="${TESTPATH}" KNOWN_FAILURES_ARCH=${{ matrix.arch }} \
             OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
             FFMPEG="${APP}/bin/ffmpeg.exe" COMPARE="${APP}/bin/idiff.exe" \
             bash runTests.sh "${APP}/bin/NatronRenderer.exe" < /dev/null > "${OUT}/${NAME}-tests.log" 2>&1) || status=$?
           echo "runTests.sh exited with status ${status} (its output: ${NAME}-tests.log in the ${NAME}-tests artifact)"
           # a render killed by the timeout may leave NatronRenderer running
           taskkill -f -im NatronRenderer.exe -t > /dev/null 2>&1 || true
-          cd Natron-Tests
+          cd Natron-Tests/integration
           [ ! -f result.txt ] || mv result.txt "${OUT}/${NAME}-tests.txt"
           [ ! -f summary.txt ] || { cat summary.txt; mv summary.txt "${OUT}/${NAME}-tests-summary.txt"; }
           if [ -n "$(ls -A failed 2> /dev/null)" ]; then
@@ -652,7 +653,7 @@ jobs:
         # start (that step failed already). runTests.sh doesn't fail the step when a test fails:
         # check_natron_tests.sh fails the job, as tools/docker/natron-test.sh does on Linux, if a
         # test failed that isn't a known failure, or if a known failure passed (UNEXPECTED PASS:
-        # Natron-Tests' known_failures/ lists must be updated). Then nothing is published.
+        # Natron-Tests' integration/known_failures/ lists must be updated). Then nothing is published.
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         run: |
           RESULTS="results/${NAME}-tests.txt"

@@ -56,7 +56,8 @@ Options:
   --size WxH         size of the rendered images (default 320x180)
   --out DIR          keep the logs, backtraces and summary in DIR (default: a temporary directory, removed)
   --ofx-path DIR     add DIR to OFX_PLUGIN_PATH (the test plug-ins, for net.natron.test.Sequential)
-  --natron-tests DIR a Natron-Tests checkout, with BayMax/Robot (runTests.sh downloads it), for --graphs baymax
+  --natron-tests DIR a Natron-Tests checkout, with integration/BayMax/Robot (runTests.sh downloads it), for
+                     --graphs baymax
   --pyplug-path DIR  add DIR to NATRON_PLUGIN_PATH (BayMax needs the LightWrap PyPlug of Gui/Resources/PyPlugs)
   --idiff PATH       idiff, to compare the first frame of each BayMax configuration with its reference (default:
                      idiff on PATH; no comparison without it)
@@ -138,7 +139,7 @@ def parse_args(argv):
     parser.add_argument("--out", default="")
     parser.add_argument("--ofx-path", default="")
     parser.add_argument("--natron-tests", default="",
-                        help="a Natron-Tests checkout with BayMax/Robot, for the baymax graph")
+                        help="a Natron-Tests checkout with integration/BayMax/Robot, for the baymax graph")
     parser.add_argument("--pyplug-path", default="",
                         help="add this directory to NATRON_PLUGIN_PATH (BayMax uses the LightWrap PyPlug: "
                              "Gui/Resources/PyPlugs of the sources, for a build tree)")
@@ -424,10 +425,10 @@ def setup_baymax(work, natron_tests):
     Each configuration is a dict: conf (its file name), project, first, last, node (the output node), quality, and
     pattern (the output files).
     """
-    source = os.path.join(natron_tests, "BayMax") if natron_tests else ""
+    source = os.path.join(natron_tests, "integration", "BayMax") if natron_tests else ""
     if not os.path.isdir(os.path.join(source, "Robot")):
-        print("graph baymax skipped: no BayMax/Robot in the Natron-Tests checkout %r (--natron-tests; runTests.sh "
-              "downloads Robot)" % natron_tests)
+        print("graph baymax skipped: no integration/BayMax/Robot in the Natron-Tests checkout %r (--natron-tests; "
+              "runTests.sh downloads Robot)" % natron_tests)
         return None
     target = os.path.join(work, "BayMax")
     if not os.path.isdir(target):
