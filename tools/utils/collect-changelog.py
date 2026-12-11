@@ -56,6 +56,12 @@ Run it from the top of a Natron checkout, after `git fetch origin`, with
     # Editorial pass: rewrite the topmost version for users, by hand.
     tools/utils/collect-changelog.py --commit   # commit CHANGELOG.md as is
 
+The topmost version of CHANGELOG.md, as edited by hand, is the source of
+truth: --write only adds the new lines and regroups the section; it keeps
+the lines already there (it merges two lines only when they differ by their
+references alone, and regrouping a section twice changes nothing), so the
+editorial pass only has to fold the new lines in.
+
 --commit uses the message that --write saved in the git directory; it
 fetches nothing and pushes nothing. --write refuses to run while
 CHANGELOG.md has uncommitted changes (--force overrides). The procedure,

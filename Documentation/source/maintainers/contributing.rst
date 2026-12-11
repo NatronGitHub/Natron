@@ -322,11 +322,21 @@ The procedure, from an up-to-date RB-2.6 checkout with ``gh`` authenticated:
    refuses to run when ``CHANGELOG.md`` has uncommitted changes: a second
    ``--write`` would add the lines again.
 4. **Editorial pass**, which can't be automated: a person rewrites (or reviews
-   a rewrite of) the topmost version for users. One entry
-   per user-visible change; related fixes merged into one line; internal items
-   removed (refactors, test-only, CI and documentation-only changes, follow-ups
-   of features that no release has shipped yet); every pull request and issue
-   reference kept.
+   a rewrite of) the topmost version for users, who should be able to read
+   it in a few minutes. It keeps only user-facing changes, in short lines:
+   related changes merged into as few lines as possible, grouped by feature
+   area (in ``Plugins``, at most one line per plug-in, named as in Natron's
+   menus; several plug-ins may share a line), and what users must know when
+   they upgrade (format changes, removed features, new requirements such as
+   the minimum OS version, renders that change) stated explicitly, as a line
+   or a short clause. Internal changes (build system, CI, packaging
+   internals, tests, refactors, documentation for maintainers, crashes and
+   races that users would not describe, fixes of features that no release
+   has shipped) and the fixes users would not notice are folded into one
+   ``Bug fixes, performance improvements.`` line at the end of ``Changes``
+   and of ``Plugins``; their references are dropped (the pull request
+   descriptions keep them). The edited version is the reference: the next
+   ``--write`` keeps its lines and only adds and regroups the new ones.
 5. Run the same command with ``--commit``. It commits ``CHANGELOG.md`` as it
    is, with the message saved by ``--write`` (``CHANGELOG: collect #a..#b``,
    and one ``Merged-until:`` trailer per repository); it fetches and pushes
