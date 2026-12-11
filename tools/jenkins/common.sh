@@ -315,8 +315,8 @@ BUNDLED_PYTHON_PSUTIL="psutil==7.2.2 \
 --hash=sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979"
 
 # bundle_python_packages PYTHON [OPTION...] -- REQUIREMENT...: installs pip (PYTHON_PIP_VERSION)
-# with PYTHON, from its PyPI wheel, checked against PYTHON_PIP_WHEEL_SHA256 (the wheel runs
-# itself: python pip.whl/pip install pip.whl), then the REQUIREMENTs (pip requirement lines with
+# with PYTHON, from its PyPI wheel, checked against PYTHON_PIP_WHEEL_SHA256 (the wheel's pip
+# installs the wheel), then the REQUIREMENTs (pip requirement lines with
 # their sha256, e.g. BUNDLED_PYTHON_REQUIREMENTS) with pip --require-hashes, from wheels only.
 # Each OPTION is passed to both pip install commands (e.g. --upgrade --target DIR).
 bundle_python_packages() {
@@ -328,6 +328,12 @@ bundle_python_packages() {
     done
     [ $# -eq 0 ] || shift
     d=$(mktemp -d "${TMPDIR:-/tmp}/bundle-python.XXXXXX")
+    # PYTHON is a native program on Windows: give it Windows paths for the wheel and the
+    # requirements file, rather than rely on MSYS2's argument conversion (MSYS2's /tmp is not
+    # D:/tmp).
+    if [ "$PKGOS" = "Windows" ]; then
+        d=$(cygpath -m "$d")
+    fi
     whl="$d/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
     $CURL --fail --output "$whl" "https://files.pythonhosted.org/packages/py3/p/pip/pip-${PYTHON_PIP_VERSION}-py3-none-any.whl"
     if command -v sha256sum >/dev/null 2>&1; then
@@ -339,7 +345,12 @@ bundle_python_packages() {
         (>&2 echo "Error: $whl has sha256 $sum, expected $PYTHON_PIP_WHEEL_SHA256")
         exit 1
     fi
-    "$python" "$whl/pip" install --no-index --no-deps ${pip_opts[@]+"${pip_opts[@]}"} "$whl"
+    # Run the wheel's pip as a module, the wheel in place of the current directory on sys.path, not
+    # as "$python" "$whl/pip": on Windows, pip refuses to install itself when its program name
+    # (sys.argv[0]) is "pip" ("To modify pip, please run ... -m pip"), and "-m pip" alone would run
+    # the pip that PYTHON already has, if any (none in the Linux and Windows bundles).
+    "$python" -c 'import runpy, sys; sys.path[0] = sys.argv.pop(1); runpy.run_module("pip", run_name="__main__", alter_sys=True)' \
+        "$whl" install --no-index --no-deps ${pip_opts[@]+"${pip_opts[@]}"} "$whl"
     printf '%s\n' "$@" > "$d/requirements.txt"
     "$python" -m pip install --require-hashes --only-binary :all: ${pip_opts[@]+"${pip_opts[@]}"} -r "$d/requirements.txt"
     rm -rf "$d"
