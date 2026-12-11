@@ -304,6 +304,11 @@ Rendered images are kept in the caches owned by ``AppManager`` (node images,
 ``DiskCache`` node images and Viewer textures), under a hash that changes
 whenever a parameter or an input changes. See :ref:`maint-cache`.
 
+.. toctree::
+   :maxdepth: 1
+
+   cache
+
 .. _maint-gpu-contexts:
 
 GPU rendering contexts
@@ -838,8 +843,3 @@ statistics) is read from the thread-local ``ParallelRenderArgs``, not from live
 node state. That is what keeps these steps consistent even if the user changes
 a parameter mid-render — and why bypassing that TLS is a classic source of
 render bugs.
-
-.. toctree::
-   :maxdepth: 1
-
-   cache
