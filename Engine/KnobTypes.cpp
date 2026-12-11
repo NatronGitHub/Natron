@@ -568,10 +568,7 @@ KnobChoice::cloneExtraData(KnobI* other,
 
     // the keyframes are other's (cloneCurves()), with the options they keep
     cloneMissingKeyframeOptions(other, 0., NULL, dimension, otherDimension);
-    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
-    QMutexLocker k(&_entriesMutex);
-    _currentEntry = otherEntry;
+    ignore_result( cloneActiveEntry(isChoice, dimension, otherDimension) );
 }
 
 bool
@@ -586,15 +583,9 @@ KnobChoice::cloneExtraDataAndCheckIfChanged(KnobI* other,
     }
 
     const bool keyframeOptionsChanged = cloneMissingKeyframeOptions(other, 0., NULL, dimension, otherDimension);
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
-    QMutexLocker k(&_entriesMutex);
-    if (_currentEntry.id != otherEntry.id) {
-        _currentEntry = otherEntry;
+    const bool entryChanged = cloneActiveEntry(isChoice, dimension, otherDimension);
 
-        return true;
-    }
-
-    return keyframeOptionsChanged;
+    return keyframeOptionsChanged || entryChanged;
 }
 
 void
@@ -612,10 +603,27 @@ KnobChoice::cloneExtraData(KnobI* other,
 
     // the keyframes are other's, shifted by offset (cloneCurves()), with the options they keep
     cloneMissingKeyframeOptions(other, offset, range, dimension, otherDimension);
-    // other may be slaved to this knob: its active entry is then this one's, so it is read before the lock
-    ChoiceOption otherEntry = isChoice->getActiveEntry();
+    ignore_result( cloneActiveEntry(isChoice, dimension, otherDimension) );
+}
+
+bool
+KnobChoice::cloneActiveEntry(const KnobChoice* other,
+                             int dimension,
+                             int otherDimension)
+{
+    // The active entry is dimension 0's (onInternalValueChanged()). A copy into another dimension leaves it. A copy of
+    // another dimension of other into dimension 0 gives it a value that has no active entry: the menu is never set
+    // and shows the option at that value. Otherwise the copy gets other's active entry as it is, empty if other was
+    // never set. other may be slaved to this knob: its active entry is then this one's, so it is read before the lock.
+    if (dimension > 0) {
+        return false;
+    }
+    const ChoiceOption otherEntry = (otherDimension > 0) ? ChoiceOption() : other->getActiveEntryIfSet();
     QMutexLocker k(&_entriesMutex);
+    const bool changed = (_currentEntry.id != otherEntry.id);
     _currentEntry = otherEntry;
+
+    return changed;
 }
 
 bool
@@ -1263,6 +1271,22 @@ KnobChoice::setActiveEntry(const ChoiceOption& opt)
     _currentEntry = opt;
 }
 
+
+ChoiceOption
+KnobChoice::getActiveEntryIfSet() const
+{
+    const std::pair<int, KnobIPtr> master = getMaster(0);
+
+    if (master.second) {
+        const KnobChoice* isChoice = dynamic_cast<const KnobChoice*>( master.second.get() );
+        if (isChoice) {
+            return isChoice->getActiveEntryIfSet();
+        }
+    }
+    QMutexLocker l(&_entriesMutex);
+
+    return _currentEntry;
+}
 
 ChoiceOption
 KnobChoice::getActiveEntry()
@@ -1913,6 +1937,81 @@ ChoiceKeyframeOptionStates::record(const KnobIPtr& knob)
     r.knob = knob;
     r.ids = choice->getKeyframeOptionIDs();
     _records.push_back(r);
+}
+
+void
+ChoiceActiveEntryState::record(const KnobIPtr& knob)
+{
+    const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>(knob);
+
+    if (!choice || _recorded) {
+        return;
+    }
+    _knob = knob;
+    _entry = choice->getActiveEntryIfSet();
+    _recorded = true;
+}
+
+void
+ChoiceActiveEntryState::restore() const
+{
+    const KnobChoicePtr choice = std::dynamic_pointer_cast<KnobChoice>( _knob.lock() );
+
+    // (the active entry of an animated menu is the option at the current frame)
+    if ( choice && !choice->isAnimated(0) ) {
+        choice->restoreActiveEntry(_entry);
+    }
+}
+
+void
+KnobChoice::onDefaultValueRestored(int dimension)
+{
+    // (the active entry is the one of the first dimension; only the menus that keep a missing option, as
+    // getPendingOptionID(), and an animated one's active entry is the option at the current frame)
+    if ( (dimension > 0) || _fixedOptions || (_optionRestoration == eOptionRestorationIndex) ||
+         (_optionRestoration == eOptionRestorationExactIDOrDefault) || isAnimated(0) ) {
+        return;
+    }
+    // A new menu is set to its default option by the default value set at its creation (setDefaultValue(), which
+    // resets to it: the value changes from 0, onInternalValueChanged()), and a default of 0 leaves it never set. A reset
+    // gives it that state again, also when its value was already the default (a set to the same value sets nothing), and
+    // a menu created by setDefaultValue() keeps it, as in Natron 2.5.
+    const int def = getDefaultValue(0);
+    ChoiceOption entry;
+    {
+        QMutexLocker k(&_entriesMutex);
+        if ( (def > 0) && ( def < (int)_entries.size() ) ) {
+            entry = _entries[def];
+        }
+    }
+    restoreActiveEntry(entry);
+}
+
+void
+KnobChoice::restoreActiveEntry(const ChoiceOption& opt)
+{
+    // Main thread only, as dequeueValuesSet() and onQueuedValuesDequeued(): no value is queued or dequeued between the
+    // count and the update below
+    assert( QThread::currentThread() == qApp->thread() );
+    const std::size_t queued = getQueuedValuesCount();
+    QMutexLocker k(&_entriesMutex);
+
+    _currentEntry = opt;
+    _entryAfterQueuedValues = opt;
+    _queuedValuesAtRestore = queued;
+}
+
+void
+KnobChoice::onQueuedValuesDequeued(std::size_t queuedCount)
+{
+    QMutexLocker k(&_entriesMutex);
+
+    // the queued values were set (and their options made the active entry): give back the entry that
+    // restoreActiveEntry() gave during the render, if no value was queued after it
+    if ( (_queuedValuesAtRestore > 0) && (queuedCount == _queuedValuesAtRestore) ) {
+        _currentEntry = _entryAfterQueuedValues;
+    }
+    _queuedValuesAtRestore = 0;
 }
 
 void

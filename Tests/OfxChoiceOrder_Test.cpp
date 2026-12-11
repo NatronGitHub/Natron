@@ -688,6 +688,99 @@ TEST_F(OfxChoiceOrderTest, UndoKeepsMissingKeyframeOptions)
     EXPECT_EQ( std::string(), knob->getKeyframeOptionIDs()[0][10.] );
 }
 
+// A menu that was never set has no active entry, and is not saved however its options change (#2744). The undo of a
+// value set in the panel and of Paste Value set the old value again, then put back the active entry recorded before
+// (ChoiceActiveEntryState): the menu stays never set. Reset to Default makes a menu never set again.
+TEST_F(OfxChoiceOrderTest, UndoAndResetKeepAMenuNeverSet)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("neverSetTest"), 1);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    std::vector<ChoiceOption> before;
+    before.push_back( ChoiceOption("none") );
+    before.push_back( ChoiceOption("b") );
+    std::vector<ChoiceOption> after;
+    after.push_back( ChoiceOption("color") );
+    after.push_back( ChoiceOption("b") );
+    knob->populateChoices(before);
+    ASSERT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+
+    // a value set, then its undo: the menu is never set, and the new options leave nothing to save
+    {
+        ChoiceActiveEntryState state;
+        state.record(knob);
+        knob->setValue(1);
+        knob->setValue(0);
+        EXPECT_EQ( std::string("none"), knob->getActiveEntryIfSet().id );
+        state.restore();
+        EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+        knob->populateChoices(after);
+        EXPECT_EQ( std::string(), knob->getPendingOptionID() );
+    }
+    // a menu that was set keeps its missing option through a value set and its undo
+    {
+        knob->populateChoices(before);
+        knob->setValue(1);
+        knob->setValue(0); // none (a value set to the value it has already doesn't set the menu)
+        knob->populateChoices(after);
+        ASSERT_EQ( std::string("none"), knob->getPendingOptionID() );
+        ChoiceActiveEntryState state;
+        state.record(knob);
+        knob->setValue(1);
+        knob->setValue(0);
+        state.restore();
+        EXPECT_EQ( std::string("none"), knob->getPendingOptionID() );
+    }
+    // Reset to Default: never set again
+    knob->populateChoices(before);
+    knob->setValue(1);
+    knob->resetToDefaultValue(0);
+    EXPECT_EQ( 0, knob->getValue() );
+    EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+    knob->populateChoices(after);
+    EXPECT_EQ( std::string(), knob->getPendingOptionID() );
+}
+
+// The active entry of a menu is its dimension 0's (KnobChoice::onInternalValueChanged()): a copy into another dimension
+// (a link or an unlink of that dimension only) leaves it, a copy of dimension 0 or of all dimensions copies it, and a
+// copy of another dimension into dimension 0 makes the menu never set.
+TEST_F(OfxChoiceOrderTest, CloneOfAnotherDimensionKeepsTheActiveEntry)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("dimTest"), 2);
+    KnobChoicePtr other = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("dimOther"), 2);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("x") );
+    entries.push_back( ChoiceOption("y") );
+    entries.push_back( ChoiceOption("z") );
+    knob->populateChoices(entries);
+    other->populateChoices(entries);
+    knob->setValue(1, ViewSpec::all(), 0); // y
+    other->setValue(2, ViewSpec::all(), 0); // z
+    other->setValue(1, ViewSpec::all(), 1);
+    ASSERT_EQ( std::string("y"), knob->getActiveEntryIfSet().id );
+    ASSERT_EQ( std::string("z"), other->getActiveEntryIfSet().id );
+
+    knob->clone(other.get(), 1, 1);
+    EXPECT_EQ( 1, knob->getValue(1) );
+    EXPECT_EQ( std::string("y"), knob->getActiveEntryIfSet().id );
+    EXPECT_FALSE( knob->cloneAndCheckIfChanged(other.get(), 1, 1) );
+    EXPECT_EQ( std::string("y"), knob->getActiveEntryIfSet().id );
+    knob->clone(other.get(), 0., nullptr, 1, 1);
+    EXPECT_EQ( std::string("y"), knob->getActiveEntryIfSet().id );
+
+    knob->clone(other.get(), 0, 0);
+    EXPECT_EQ( 2, knob->getValue(0) );
+    EXPECT_EQ( std::string("z"), knob->getActiveEntryIfSet().id );
+
+    // a copy of dimension 1 into dimension 0: its value has no active entry, the menu is never set and shows its option
+    knob->clone(other.get(), 0, 1);
+    EXPECT_EQ( 1, knob->getValue(0) );
+    EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+    EXPECT_EQ( std::string("y"), knob->getActiveEntry().id );
+}
+
 namespace {
 // A holder that can be set to render, as an effect whose node renders in the GUI: the values set then are queued
 // (KnobHolder::isSetValueCurrentlyPossible())
@@ -748,4 +841,130 @@ TEST_F(OfxChoiceOrderTest, KeyframesFollowOptionsDuringRender)
     const std::map<double, std::string> saved = { { 5., "c" } };
     EXPECT_EQ( saved, knob->getKeyframeOptionIDs()[0] );
     knob.reset();
+}
+
+// An undo or a reset during a render, when the values set are queued until the render is over (dequeueValuesSet(),
+// which makes the option of the value the active entry): a menu that was never set stays so, unless a value was set
+// after the undo or the reset.
+TEST_F(OfxChoiceOrderTest, UndoAndResetDuringRenderKeepAMenuNeverSet)
+{
+    SKIP_IF_NO_PLUGIN();
+    RenderingHolder holder;
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(&holder, std::string("renderingNeverSet"), 1);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    std::vector<ChoiceOption> before;
+    before.push_back( ChoiceOption("none") );
+    before.push_back( ChoiceOption("b") );
+    std::vector<ChoiceOption> after;
+    after.push_back( ChoiceOption("color") );
+    after.push_back( ChoiceOption("b") );
+
+    // a value set, then its undo during a render
+    knob->populateChoices(before);
+    {
+        ChoiceActiveEntryState state;
+        state.record(knob);
+        knob->setValue(1);
+        holder.setRendering(true);
+        knob->setValue(0); // queued
+        state.restore();
+        holder.setRendering(false);
+        knob->dequeueValuesSet(false);
+        EXPECT_EQ( 0, knob->getValue() );
+        EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+        knob->populateChoices(after);
+        EXPECT_EQ( std::string(), knob->getPendingOptionID() );
+    }
+    // a value set after the undo, during the same render: the menu is set to it
+    knob->populateChoices(before);
+    {
+        ChoiceActiveEntryState state;
+        state.record(knob);
+        knob->setValue(1);
+        holder.setRendering(true);
+        knob->setValue(0); // queued
+        state.restore();
+        knob->setValue(1); // queued after the undo
+        holder.setRendering(false);
+        knob->dequeueValuesSet(false);
+        EXPECT_EQ( 1, knob->getValue() );
+        EXPECT_EQ( std::string("b"), knob->getActiveEntryIfSet().id );
+    }
+    // Reset to default during a render
+    knob->populateChoices(before);
+    knob->setValue(1);
+    holder.setRendering(true);
+    knob->resetToDefaultValue(0); // queued
+    holder.setRendering(false);
+    knob->dequeueValuesSet(false);
+    EXPECT_EQ( 0, knob->getValue() );
+    EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
+    knob->populateChoices(after);
+    EXPECT_EQ( std::string(), knob->getPendingOptionID() );
+    knob.reset();
+}
+
+// A dynamic menu with a default other than its first option, created as OfxChoiceInstance creates it (its options,
+// then its default, with the value changes blocked, then its restoration and options mode), is set to its default
+// option, as in Natron 2.5: it follows it when an option is inserted before it. A reset gives it that state again; a
+// menu whose default is its first option is never set after a reset.
+TEST_F(OfxChoiceOrderTest, NewMenuWithADefaultFollowsItsOption)
+{
+    SKIP_IF_NO_PLUGIN();
+    KnobChoicePtr knob = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("defaultTest"), 1);
+    std::vector<ChoiceOption> entries;
+    entries.push_back( ChoiceOption("a") );
+    entries.push_back( ChoiceOption("b") );
+    entries.push_back( ChoiceOption("c") );
+    knob->populateChoices(entries);
+    knob->blockValueChanges();
+    knob->setDefaultValue(2, 0); // c
+    knob->unblockValueChanges();
+    knob->setHostCanAddOptions(true);
+    knob->setFixedOptions(false);
+    ASSERT_EQ(KnobChoice::eOptionRestorationMatch, knob->getOptionRestoration());
+    EXPECT_EQ( 2, knob->getValue() );
+    EXPECT_EQ( std::string("c"), knob->getActiveEntryIfSet().id );
+    // an option inserted before c
+    std::vector<ChoiceOption> inserted;
+    inserted.push_back( ChoiceOption("a") );
+    inserted.push_back( ChoiceOption("new") );
+    inserted.push_back( ChoiceOption("b") );
+    inserted.push_back( ChoiceOption("c") );
+    knob->populateChoices(inserted);
+    EXPECT_EQ( 3, knob->getValue() );
+    EXPECT_EQ( std::string("c"), knob->getActiveEntry().id );
+
+    // a reset: the default option, set (at index 2 now)
+    knob->resetToDefaultValue(0);
+    EXPECT_EQ( 2, knob->getValue() );
+    EXPECT_EQ( std::string("b"), knob->getActiveEntryIfSet().id );
+    // also when the value is the default already, and its option is missing (a menu of its own, set to c by a value
+    // set, whatever its creation left)
+    {
+        KnobChoicePtr missing = AppManager::createKnob<KnobChoice>(_node->getEffectInstance().get(), std::string("defaultMissingTest"), 1);
+        missing->populateChoices(entries);
+        missing->blockValueChanges();
+        missing->setDefaultValue(2, 0); // c
+        missing->unblockValueChanges();
+        missing->setHostCanAddOptions(true);
+        missing->setFixedOptions(false);
+        missing->setValue(1);
+        missing->setValue(2); // c
+        std::vector<ChoiceOption> withoutC( entries.begin(), entries.begin() + 2 );
+        withoutC.push_back( ChoiceOption("d") );
+        missing->populateChoices(withoutC); // a, b, d: c is missing, at the index 2
+        ASSERT_EQ( std::string("c"), missing->getPendingOptionID() );
+        ASSERT_EQ( 2, missing->getValue() );
+        missing->resetToDefaultValue(0);
+        EXPECT_EQ( std::string(), missing->getPendingOptionID() );
+        EXPECT_EQ( std::string("d"), missing->getActiveEntryIfSet().id );
+    }
+
+    // a default of 0: never set after a reset
+    knob->setDefaultValue(0, 0);
+    knob->setValue(1);
+    knob->resetToDefaultValue(0);
+    EXPECT_EQ( 0, knob->getValue() );
+    EXPECT_EQ( std::string(), knob->getActiveEntryIfSet().id );
 }

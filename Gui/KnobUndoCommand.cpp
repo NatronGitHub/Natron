@@ -65,6 +65,7 @@ struct PasteUndoCommandPrivate
     KnobIPtr fromKnob;
     RotoItemKnobStates itemStates; // the selected Roto items that kept their own value before the paste
     ChoiceKeyframeOptionStates options; // the missing options that the keyframes kept before the paste
+    ChoiceActiveEntryState activeEntry; // the active entry of a menu before the paste
 
     PasteUndoCommandPrivate()
         : knob()
@@ -74,6 +75,7 @@ struct PasteUndoCommandPrivate
         , originalSerialization()
         , itemStates()
         , options()
+        , activeEntry()
     {
         originalSerialization = std::make_shared<KnobSerialization>();
     }
@@ -148,6 +150,9 @@ PasteUndoCommand::undo()
     _imp->itemStates.restore();
     // the keyframes get back the missing options that they kept
     _imp->options.restore();
+    // a menu gets back its active entry, which the value set back (Paste Value) or the copy of the recorded knob, which
+    // has no options (Paste Link), replaced: a menu that was never set stays so, a set one keeps its option (#2744)
+    _imp->activeEntry.restore();
 } // undo
 
 void
@@ -156,6 +161,7 @@ PasteUndoCommand::redo()
     // the selected Roto items that keep their own value, which the paste replaces (#2533)
     _imp->itemStates.record( _imp->knob.lock()->getKnob() );
     _imp->options.record( _imp->knob.lock()->getKnob() );
+    _imp->activeEntry.record( _imp->knob.lock()->getKnob() );
     copyFrom(_imp->fromKnob, true);
 } // undo
 

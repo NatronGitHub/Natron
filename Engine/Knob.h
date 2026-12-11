@@ -2289,6 +2289,15 @@ protected:
 
     virtual void resetExtraToDefaultValue(int /*dimension*/) {}
 
+    // called by a reset to the default (also the one of setDefaultValue()) after it has set the default value
+    virtual void onDefaultValueRestored(int /*dimension*/) {}
+
+    // the number of values set while they can't be (during a render), which dequeueValuesSet() sets afterwards
+    std::size_t getQueuedValuesCount() const;
+
+    // called by dequeueValuesSet() after it has set and evaluated the queuedCount values that were queued
+    virtual void onQueuedValuesDequeued(std::size_t /*queuedCount*/) {}
+
     // the GUI curve that gets the keys of the sets queued during a render (KnobImpl.h)
     CurvePtr guiCurveForQueuedKeys(ViewSpec view, int dimension) const;
 
