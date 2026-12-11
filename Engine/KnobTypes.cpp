@@ -884,9 +884,16 @@ void
 KnobChoice::remapKeyframeOptions(const std::vector<ChoiceOption>& oldEntries,
                                  bool isEdit)
 {
-    // read the default and the active entry before locking _entriesMutex (they lock the values)
+    // read the default before locking _entriesMutex (it locks the values)
     const int defaultIndex = getDefaultValue(0);
-    const ChoiceOption active = getActiveEntry();
+    // The active entry as it is (empty if the menu was never set), restored below. Not getActiveEntry(): it would store
+    // the option at the value's index, among the new options, which becomes a missing option that the project files
+    // save (e.g. Shuffle's layer menu, "none" before its inputs are connected).
+    ChoiceOption active;
+    {
+        QMutexLocker k(&_entriesMutex);
+        active = _currentEntry;
+    }
     // a keyframe whose option is missing gets the default (as the value of a StrChoice param), or keeps its index
     const bool useDefault = (_optionRestoration == eOptionRestorationExactIDOrDefault);
     std::vector<int> changedDims;

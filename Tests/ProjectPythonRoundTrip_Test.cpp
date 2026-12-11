@@ -1139,6 +1139,53 @@ TEST(ProjectPythonRoundTrip, MaskSetToNoneStaysDisabled)
     }
 }
 
+// A layer menu that nobody set stays at its default when the plug-in sets its options: Shuffle's output layer, whose
+// options are "none" and the other planes while its inputs are not connected, then the Color plane first. The
+// options of the new node kept "none" as the active entry, a missing option once the inputs were connected, which the
+// .ntp and the .py saved as a chosen option, unlike the .ntp of a node created with its inputs, as an .ntp loads it:
+// the .ntp → .py → .ntp round trip of the Spaceship projects and of the DropShadow PyPlug, which creates its nodes
+// first, had an outputLayer (#2729).
+TEST(ProjectPythonRoundTrip, LayerMenuAtItsDefaultIsNotSaved)
+{
+    if ( !NatronTest::requirePlugins({ PLUGINID_OFX_SHUFFLE, PLUGINID_OFX_CONSTANT }, "openfx-misc") ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    const std::string color = ImagePlaneDesc::getRGBAComponents().getPlaneOption().id;
+
+    for (const auto& f : kFormats) {
+        SCOPED_TRACE(f.fileName);
+        appPTR->getTopLevelInstance()->getProject()->resetProject();
+        NodePtr shuffle = NatronTest::createNode(PLUGINID_OFX_SHUFFLE);
+        NodePtr constant = NatronTest::createNode(PLUGINID_OFX_CONSTANT);
+        ASSERT_TRUE(shuffle && constant);
+        KnobChoicePtr layer = std::dynamic_pointer_cast<KnobChoice>( shuffle->getKnobByName("outputLayer") );
+        ASSERT_TRUE(layer);
+        ASSERT_NE( color, layer->getEntryID_mt_safe(0) ); // the options without the inputs
+        for (int i = 0; i < shuffle->getNInputs(); ++i) {
+            ASSERT_TRUE( shuffle->connectInput(constant, i) );
+        }
+        ASSERT_EQ( color, layer->getEntryID_mt_safe(0) );
+        EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+        EXPECT_TRUE( layer->isActiveEntryPresentInEntries() ); // (read before the save without getActiveEntry())
+        layer.reset();
+        const std::string name = shuffle->getScriptName();
+        shuffle.reset();
+        constant.reset();
+
+        ASSERT_TRUE( saveAndLoad(dir, f.fileName, f.format) );
+        layer = std::dynamic_pointer_cast<KnobChoice>( knobOf(name, "outputLayer") );
+        ASSERT_TRUE(layer);
+        EXPECT_EQ( std::string(), layer->getPendingOptionID() );
+        EXPECT_FALSE( layer->hasModificationsForSerialization() );
+        EXPECT_EQ( color, layer->getActiveEntry().id );
+        layer.reset();
+    }
+}
+
 // The characters outside the Basic Multilingual Plane (two UTF-16 units), in a label and in the value of a String
 // parameter: a printable one (an emoji) is written as it is, a non-printable one as its code point (\U escape), and
 // both come back. Each unit of the pair was written as a \u escape, a lone surrogate in Python, which lost the
