@@ -100,7 +100,8 @@ struct NodeCollectionPrivate
     struct ViewerWithoutGui
     {
         NodeSerializationPtr serialization;
-        // by input name: the input node, null if it wasn't found (its name is kept), set by connectViewersWithoutGui()
+        // by input name: the input node, set by connectViewersWithoutGui() (an input whose node it didn't find is
+        // dropped, see getViewersWithoutGui())
         std::map<std::string, NodeWPtr> inputs;
         bool connected = false;
     };
@@ -584,9 +585,31 @@ NodeCollection::clearNodesInternal(bool blocking)
 void
 NodeCollection::addViewerWithoutGui(const NodeSerializationPtr& viewer)
 {
-    NodeCollectionPrivate::ViewerWithoutGui v;
+    // Its connected inputs, by label, as a Viewer node saves them (Node::getInputNames()), so that the project and
+    // its Python script save the same inputs: the files of Natron 1 have them by index (getOldInputs(), lost when
+    // the project is saved again, #2560), and those of older 2.x versions have the unconnected ones too, without a
+    // node.
+    std::map<std::string, std::string> inputs;
+    const std::vector<std::string>& oldInputs = viewer->getOldInputs();
+    for (std::size_t i = 0; i < oldInputs.size(); ++i) {
+        if ( !oldInputs[i].empty() ) {
+            // the number of the input from 1 (ViewerInstance::getInputLabel(), see setViewerWithoutGui())
+            inputs[std::to_string(i + 1)] = oldInputs[i];
+        }
+    }
+    const std::map<std::string, std::string>& savedInputs = viewer->getInputs();
+    for (std::map<std::string, std::string>::const_iterator it = savedInputs.begin(); it != savedInputs.end(); ++it) {
+        if ( !it->second.empty() ) {
+            inputs.insert(*it);
+        }
+    }
+    // a copy: the serialization of a project file may be shared
+    NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(*viewer);
+    serialization->setInputs(inputs);
+    serialization->clearOldInputs();
 
-    v.serialization = viewer;
+    NodeCollectionPrivate::ViewerWithoutGui v;
+    v.serialization = serialization;
     QMutexLocker l(&_imp->nodesMutex);
     _imp->viewersWithoutGui.push_back(v);
 }
@@ -639,8 +662,12 @@ NodeCollection::getViewersWithoutGui() const
         for (std::map<std::string, std::string>::const_iterator input = savedInputs.begin(); input != savedInputs.end(); ++input) {
             std::map<std::string, NodeWPtr>::const_iterator found = it->inputs.find(input->first);
             if ( found == it->inputs.end() ) {
-                // not found when the project was loaded: as in the file
-                inputs.insert(*input);
+                // no such node when the nodes of the collection were created: lost, as when a Viewer node is
+                // connected to it (NodeCollectionSerialization::restoreFromSerialization()), so that the project
+                // and its Python script save the same inputs; before, as in the file (e.g. a save during the load)
+                if (!it->connected) {
+                    inputs.insert(*input);
+                }
             } else if ( NodePtr node = found->second.lock() ) {
                 // renamed, or deleted
                 if ( node->isActivated() ) {
@@ -755,7 +782,10 @@ NodeCollection::setViewerWithoutGui(const std::string& scriptName,
         // by input label: the number of the input from 1 (ViewerInstance::getInputLabel())
         std::map<std::string, std::string> inputsByLabel;
         for (std::map<int, std::string>::const_iterator it = inputs.begin(); it != inputs.end(); ++it) {
-            inputsByLabel[std::to_string(it->first + 1)] = it->second;
+            // the connected inputs only, as addViewerWithoutGui() keeps them
+            if ( !it->second.empty() ) {
+                inputsByLabel[std::to_string(it->first + 1)] = it->second;
+            }
         }
         // a copy: the serialization of a project file may be shared
         NodeSerializationPtr serialization = std::make_shared<NodeSerialization>(*found->serialization);
@@ -3785,9 +3815,8 @@ exportGroupInternal(int indentLevel,
         }
     }
     // The inputs of the Viewers kept without GUI: by input label, the number of the input from 1
-    // (ViewerInstance::getInputLabel()), or by index in the files of Natron 1 (getOldInputs(), see
-    // NodeCollectionSerialization::restoreFromSerialization()), and only the nodes that the script names (not the
-    // children of a multi-instance node, which their parent creates)
+    // (ViewerInstance::getInputLabel(), also for the files of Natron 1: see addViewerWithoutGui()), and only the
+    // nodes that the script names (not the children of a multi-instance node, which their parent creates)
     std::set<std::string> exportedNames;
     for (NodesList::const_iterator it = exportedNodes.begin(); it != exportedNodes.end(); ++it) {
         if ( !(*it)->getParentMultiInstance() ) {
@@ -3796,10 +3825,6 @@ exportGroupInternal(int indentLevel,
     }
     for (std::list<NodeSerializationPtr>::const_iterator it = viewersWithoutGui.begin(); it != viewersWithoutGui.end(); ++it) {
         std::map<int, std::string> inputs; // by index
-        const std::vector<std::string>& oldInputs = (*it)->getOldInputs();
-        for (std::size_t i = 0; i < oldInputs.size(); ++i) {
-            inputs[(int)i] = oldInputs[i];
-        }
         const std::map<std::string, std::string>& namedInputs = (*it)->getInputs();
         for (std::map<std::string, std::string>::const_iterator input = namedInputs.begin(); input != namedInputs.end(); ++input) {
             bool isNumber = false;

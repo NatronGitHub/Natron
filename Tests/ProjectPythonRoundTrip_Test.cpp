@@ -30,6 +30,8 @@
 #include "Global/Macros.h"
 
 #include <iterator>
+#include <list>
+#include <map>
 #include <string>
 
 #include <QtCore/QRegularExpression>
@@ -49,6 +51,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
+#include "Engine/NodeSerialization.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/PyNode.h"
@@ -1182,4 +1185,129 @@ TEST(ProjectPythonRoundTrip, CharactersOutsideTheBMPAreKept)
         text.reset();
         dot.reset();
     }
+}
+
+namespace {
+// A project in the format of Natron 1.0 (as Natron-Tests' Spaceship_Natron.ntp): Dot1, and Viewer1 with the inputs
+// that Natron 1 saved by index, Dot1 on its second input
+const char kNatron10ViewerProject[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\n"
+    "<!DOCTYPE boost_serialization>\n"
+    "<boost_serialization signature=\"serialization::archive\" version=\"10\">\n"
+    "<Background_project>1</Background_project>\n"
+    "<Project class_id=\"0\" tracking_level=\"0\" version=\"2\">\n"
+    "<NatronVersion>Natron v1.0.0 from git branch workshop commit 9120b0b3da8e92e6b548c2bb17f417f10666d480  for   Windows 64bit</NatronVersion>\n"
+    "<NodesCount>2</NodesCount>\n"
+    "<item class_id=\"1\" tracking_level=\"0\" version=\"3\">\n"
+    "<Plugin_label>Dot1</Plugin_label><Plugin_id>fr.inria.built-in.Dot</Plugin_id>\n"
+    "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version><KnobsCount>0</KnobsCount>\n"
+    "<Inputs_map class_id=\"2\" tracking_level=\"0\" version=\"0\"><count>1</count><item_version>0</item_version><item></item></Inputs_map>\n"
+    "<KnobsAge>1</KnobsAge><MasterNode></MasterNode><HasRotoContext>0</HasRotoContext><MultiInstanceParent></MultiInstanceParent>\n"
+    "</item>\n"
+    "<item>\n"
+    "<Plugin_label>Viewer1</Plugin_label><Plugin_id>fr.inria.built-in.Viewer</Plugin_id>\n"
+    "<Plugin_major_version>1</Plugin_major_version><Plugin_minor_version>0</Plugin_minor_version><KnobsCount>0</KnobsCount>\n"
+    "<Inputs_map><count>3</count><item_version>0</item_version><item></item><item>Dot1</item><item></item></Inputs_map>\n"
+    "<KnobsAge>1</KnobsAge><MasterNode></MasterNode><HasRotoContext>0</HasRotoContext><MultiInstanceParent></MultiInstanceParent>\n"
+    "</item>\n"
+    "<ProjectKnobsCount>0</ProjectKnobsCount>\n"
+    "<AdditionalFormats class_id=\"3\" tracking_level=\"0\" version=\"0\"><count>0</count><item_version>0</item_version></AdditionalFormats>\n"
+    "<Timeline_current_time>1</Timeline_current_time><Timeline_left_bound>1</Timeline_left_bound><Timeline_right_bound>100</Timeline_right_bound>\n"
+    "<NodeCounters class_id=\"4\" tracking_level=\"0\" version=\"0\"><count>0</count><item_version>0</item_version></NodeCounters>\n"
+    "<CreationDate>1407000000000</CreationDate>\n"
+    "</Project>\n"
+    "</boost_serialization>\n";
+
+// The inputs of the Viewer named name that the project keeps without creating it, by label; "missing" if it keeps no
+// such Viewer, "old inputs" if it keeps inputs by index
+std::map<std::string, std::string>
+keptViewerInputs(const std::string& name)
+{
+    const std::list<NodeSerializationPtr> viewers = appPTR->getTopLevelInstance()->getProject()->getViewersWithoutGui();
+    for (std::list<NodeSerializationPtr>::const_iterator it = viewers.begin(); it != viewers.end(); ++it) {
+        if ( (*it)->getNodeScriptName() == name ) {
+            if ( !(*it)->getOldInputs().empty() ) {
+                return { { "old inputs", "" } };
+            }
+
+            return (*it)->getInputs();
+        }
+    }
+
+    return { { "missing", "" } };
+}
+} // anonymous namespace
+
+// NatronRenderer keeps the Viewers of a project without creating them, and writes them back when it saves the
+// project: with their connected inputs only, by label, as a Viewer node saves them, so that the .ntp and the .py
+// have the same inputs (#2560). A Viewer of Natron 1, whose inputs are saved by index, lost them in the .ntp; one of
+// an older 2.x file kept its inputs without a node, and an input whose node the project doesn't have, which the .py
+// doesn't write. Group.setViewerWithoutGui() keeps the connected inputs only too.
+TEST(ProjectPythonRoundTrip, KeptViewersSaveTheirConnectedInputs)
+{
+    ASSERT_TRUE( appPTR->isBackground() );
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+
+    // files of 2.x: the Viewer of Tests/data/ProjectGuiData.ntp with an input 2 without a node, as Natron-Tests'
+    // TestTimeBlur/timeblur.ntp has nine, or with a node that the project doesn't have (with LF line endings: a
+    // Windows checkout gives the file CRLF ones, since .gitattributes has "* text=auto")
+    const QByteArray gui =
+        NatronTest::readFile( QString::fromUtf8(NATRON_TESTS_DATA_DIR "/ProjectGuiData.ntp") ).replace("\r\n", "\n");
+    const QByteArray connected = "<count>1</count>\n\t\t\t\t<item_version>0</item_version>\n"
+                                 "\t\t\t\t<item class_id=\"4\" tracking_level=\"0\" version=\"0\">\n"
+                                 "\t\t\t\t\t<first>1</first>\n\t\t\t\t\t<second>Dot2</second>\n\t\t\t\t</item>\n";
+    ASSERT_EQ( 1, gui.count(connected) ) << "the Viewer1 inputs of ProjectGuiData.ntp changed";
+    const auto withInput2 = [&gui, &connected](const char* nodeName) {
+        return QByteArray(gui).replace( connected, QByteArray(connected).replace("<count>1</count>", "<count>2</count>") +
+                                        "\t\t\t\t<item>\n\t\t\t\t\t<first>2</first>\n\t\t\t\t\t<second>" + QByteArray(nodeName) +
+                                        "</second>\n\t\t\t\t</item>\n" );
+    };
+
+    const struct
+    {
+        const char* fileName;
+        QByteArray contents;
+        std::map<std::string, std::string> inputs; // of Viewer1, by label
+        const char* pythonLine; // that the .py has for Viewer1
+    } projects[] = {
+        {   "Natron10.ntp", QByteArray(kNatron10ViewerProject), { { "2", "Dot1" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {1: \"Dot1\"}"
+        },
+        {   "EmptyInput.ntp", withInput2(""), { { "1", "Dot2" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {0: \"Dot2\"}"
+        },
+        {   "MissingInput.ntp", withInput2("Missing"), { { "1", "Dot2" } },
+            "group.setViewerWithoutGui(\"Viewer1\", {0: \"Dot2\"}"
+        },
+    };
+    for (const auto& p : projects) {
+        SCOPED_TRACE(p.fileName);
+        const QString fileName = QString::fromUtf8(p.fileName);
+        ASSERT_TRUE( NatronTest::writeFile(dir + fileName, p.contents) );
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+
+        // the .py saved from the file has them, and keeps them when it is loaded
+        ASSERT_TRUE( saveAndLoad(dir, "Saved.py", eProjectFileFormatPython) );
+        const QByteArray script = NatronTest::readFile( dir + QString::fromUtf8("Saved.py") );
+        EXPECT_TRUE( script.contains(p.pythonLine) ) << script.constData();
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+
+        // the .ntp saved again from the file has them
+        ASSERT_TRUE( project->loadProject(dir, fileName) );
+        ASSERT_TRUE( saveAndLoad(dir, "Saved.ntp", eProjectFileFormatText) );
+        EXPECT_EQ( p.inputs, keptViewerInputs("Viewer1") );
+    }
+
+    // Group.setViewerWithoutGui() with an input without a node
+    std::string err, output;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "if not " + appPTR->getTopLevelInstance()->getAppIDString() +
+                     ".setViewerWithoutGui('Viewer1', {0: 'Dot2', 1: ''}):\n    raise RuntimeError('no Viewer1')\n", &err, &output) ) << err;
+    const std::map<std::string, std::string> dot2 = { { "1", "Dot2" } };
+    EXPECT_EQ( dot2, keptViewerInputs("Viewer1") );
 }

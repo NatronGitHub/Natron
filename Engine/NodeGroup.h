@@ -108,12 +108,13 @@ public:
      * @brief Without a GUI (NatronRenderer), the Viewers of a project file are not created: the collection keeps
      * their serialization, and their GUI data (the entries of the ProjectGui part named after them), which saving the
      * project writes back (see NodeCollectionSerialization::initialize() and Project::saveProjectInternal()). Until
-     * the nodes are cleared. MT-safe.
+     * the nodes are cleared. It keeps the connected inputs, by label, as a Viewer node saves them (also those of a
+     * file of Natron 1, saved by index). MT-safe.
      **/
     void addViewerWithoutGui(const NodeSerializationPtr& viewer);
     // Once the nodes of the collection are created: the Viewers follow their input nodes, renamed or deleted later
     void connectViewersWithoutGui();
-    // copies, with the names their input nodes have now
+    // copies, with the names their input nodes have now (without the inputs whose node wasn't found)
     std::list<NodeSerializationPtr> getViewersWithoutGui() const;
     // false if the collection keeps no Viewer named scriptName
     bool setViewerWithoutGuiData(const std::string& scriptName, const NodeGuiSerialization& data);
