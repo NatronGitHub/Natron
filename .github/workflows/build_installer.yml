@@ -529,6 +529,7 @@ jobs:
         id: natron_tests
         timeout-minutes: 150
         run: |
+          [ -d /c/nd ] || { echo "::error::no portable zip to test: the win-installer job of ${{ matrix.msystem }} did not upload it"; exit 1; }
           ZIP=$(find /c/nd -maxdepth 2 -type f -name 'Natron-*.zip')
           if [ "$(echo "${ZIP}" | grep -c .)" != 1 ]; then echo "::error::not exactly one zip in the artifact:"; echo "${ZIP}"; exit 1; fi
           NAME=$(basename "${ZIP}" .zip)
