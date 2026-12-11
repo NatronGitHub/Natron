@@ -62,6 +62,7 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/RotoContextPrivate.h" // for getCompositingOperators
 #include "Engine/RotoLayer.h"
 #include "Engine/RotoStrokeItem.h"
+#include "Engine/RotoUndoCommand.h"
 #include "Engine/TimeLine.h"
 #include "Engine/Utils.h" // convertFromPlainText
 #include "Engine/ViewIdx.h"
@@ -95,6 +96,34 @@ CLANG_DIAG_ON(uninitialized)
 #endif
 
 NATRON_NAMESPACE_ENTER
+
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// Whether Add Keyframe (add) or Remove Keyframe at time changes one of the shapes of items, those of their layers
+// included (as RotoContext::setKeyframeOnSelectedCurves() and removeKeyframeOnSelectedCurves() go through them)
+bool
+changesShapeKeyframes(const std::list<RotoItemPtr>& items,
+                      double time,
+                      bool add)
+{
+    for (std::list<RotoItemPtr>::const_iterator it = items.begin(); it != items.end(); ++it) {
+        if ( BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(*it) ) {
+            std::set<double> keyframes;
+            isBezier->getKeyframeTimes(&keyframes);
+            if ( ( keyframes.count(time) == 0 ) == add ) {
+                return true;
+            }
+        } else if ( RotoLayerPtr isLayer = std::dynamic_pointer_cast<RotoLayer>(*it) ) {
+            if ( changesShapeKeyframes(isLayer->getItems_mt_safe(), time, add) ) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
 
 
 class RemoveItemsUndoCommand
@@ -747,19 +776,51 @@ RotoPanel::onGoToNextKeyframeButtonClicked()
 void
 RotoPanel::onAddKeyframeButtonClicked()
 {
-    _imp->context->setKeyframeOnSelectedCurves();
+    RotoContextPtr context = _imp->context;
+    // no undo step if no selected shape changes
+    if ( !changesShapeKeyframes(context->getSelectedItems(), context->getTimelineCurrentTime(), true) ) {
+        return;
+    }
+    const RotoContextWPtr weakContext = context;
+    const std::function<void()> action = [weakContext]() {
+        if ( RotoContextPtr c = weakContext.lock() ) {
+            c->setKeyframeOnSelectedCurves();
+        }
+    };
+
+    context->getNode()->pushUndoCommand( std::make_shared<ShapeKeyframesUndoCommand>(context, tr("Add keyframe").toStdString(), action) );
 }
 
 void
 RotoPanel::onRemoveAnimationButtonClicked()
 {
-    _imp->context->removeAnimationOnSelectedCurves();
+    RotoContextPtr context = _imp->context;
+    const RotoContextWPtr weakContext = context;
+    const std::function<void()> action = [weakContext]() {
+        if ( RotoContextPtr c = weakContext.lock() ) {
+            c->removeAnimationOnSelectedCurves();
+        }
+    };
+
+    context->getNode()->pushUndoCommand( std::make_shared<ShapeKeyframesUndoCommand>(context, tr("Clear animation").toStdString(), action) );
 }
 
 void
 RotoPanel::onRemoveKeyframeButtonClicked()
 {
-    _imp->context->removeKeyframeOnSelectedCurves();
+    RotoContextPtr context = _imp->context;
+    // no undo step if no selected shape changes
+    if ( !changesShapeKeyframes(context->getSelectedItems(), context->getTimelineCurrentTime(), false) ) {
+        return;
+    }
+    const RotoContextWPtr weakContext = context;
+    const std::function<void()> action = [weakContext]() {
+        if ( RotoContextPtr c = weakContext.lock() ) {
+            c->removeKeyframeOnSelectedCurves();
+        }
+    };
+
+    context->getNode()->pushUndoCommand( std::make_shared<ShapeKeyframesUndoCommand>(context, tr("Remove keyframe").toStdString(), action) );
 }
 
 void

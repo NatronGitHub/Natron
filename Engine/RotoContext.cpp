@@ -6094,6 +6094,118 @@ RotoContext::declarePythonFields()
     }
 }
 
+void
+BezierShapeStates::record(const BezierPtr& curve)
+{
+    if (!curve) {
+        return;
+    }
+    for (std::list<Record>::const_iterator it = _records.begin(); it != _records.end(); ++it) {
+        if (it->curve == curve) {
+            return;
+        }
+    }
+    Record r;
+    r.curve = curve;
+    const std::list<BezierCPPtr>& points = curve->getControlPoints();
+    for (std::list<BezierCPPtr>::const_iterator it = points.begin(); it != points.end(); ++it) {
+        r.points.push_back( std::make_shared<BezierCP>(**it) );
+    }
+    const std::list<BezierCPPtr>& featherPoints = curve->getFeatherPoints();
+    for (std::list<BezierCPPtr>::const_iterator it = featherPoints.begin(); it != featherPoints.end(); ++it) {
+        BezierCPPtr fp = std::make_shared<FeatherPoint>(curve);
+        fp->clone(**it);
+        r.featherPoints.push_back(fp);
+    }
+    curve->getKeyframeTimes(&r.keyframes);
+    _records.push_back(r);
+}
+
+void
+BezierShapeStates::restore() const
+{
+    for (std::list<Record>::const_iterator it = _records.begin(); it != _records.end(); ++it) {
+        const BezierPtr& curve = it->curve;
+        const std::list<BezierCPPtr>& points = curve->getControlPoints();
+        const std::list<BezierCPPtr>& featherPoints = curve->getFeatherPoints();
+        if ( ( points.size() != it->points.size() ) || ( featherPoints.size() != it->featherPoints.size() ) ) {
+            // the shape has other points: not the state recorded (the undo stack keeps the order of the edits)
+            continue;
+        }
+        // the keyframes added and removed first, which tells the panels, the timeline and the editors; then the
+        // points as they were, at each keyframe
+        std::set<double> keyframes;
+        curve->getKeyframeTimes(&keyframes);
+        for (std::set<double>::const_iterator itK = keyframes.begin(); itK != keyframes.end(); ++itK) {
+            if ( !it->keyframes.count(*itK) ) {
+                curve->removeKeyframe(*itK);
+            }
+        }
+        for (std::set<double>::const_iterator itK = it->keyframes.begin(); itK != it->keyframes.end(); ++itK) {
+            if ( !keyframes.count(*itK) ) {
+                curve->setKeyframe(*itK);
+            }
+        }
+        std::list<BezierCPPtr>::const_iterator itSaved = it->points.begin();
+        for (std::list<BezierCPPtr>::const_iterator itP = points.begin(); itP != points.end(); ++itP, ++itSaved) {
+            (*itP)->clone(**itSaved);
+        }
+        itSaved = it->featherPoints.begin();
+        for (std::list<BezierCPPtr>::const_iterator itF = featherPoints.begin(); itF != featherPoints.end(); ++itF, ++itSaved) {
+            (*itF)->clone(**itSaved);
+        }
+        // the orientation of the polygon at each keyframe, which gives the direction of the feather (the clones
+        // restored the internal and the gui curves: both orientations)
+        curve->refreshPolygonOrientation(false);
+        curve->refreshPolygonOrientation(true);
+        curve->incrementNodesAge();
+    }
+}
+
+void
+BezierShapeStates::evaluate() const
+{
+    std::set<RotoContextPtr> contexts;
+
+    for (std::list<Record>::const_iterator it = _records.begin(); it != _records.end(); ++it) {
+        RotoContextPtr context = it->curve->getContext();
+        if ( context && contexts.insert(context).second ) {
+            context->evaluateChange();
+        }
+    }
+}
+
+void
+BezierShapeStates::keepChangedKeyframes(BezierShapeStates* before,
+                                        BezierShapeStates* after)
+{
+    std::set<BezierPtr> changed;
+
+    for (std::list<Record>::const_iterator itB = before->_records.begin(); itB != before->_records.end(); ++itB) {
+        bool same = false;
+        for (std::list<Record>::const_iterator itA = after->_records.begin(); itA != after->_records.end(); ++itA) {
+            if (itA->curve == itB->curve) {
+                same = (itA->keyframes == itB->keyframes);
+                break;
+            }
+        }
+        if (!same) {
+            changed.insert(itB->curve);
+        }
+    }
+    BezierShapeStates* states[2] = {before, after};
+    for (int i = 0; i < 2; ++i) {
+        std::list<Record>& records = states[i]->_records;
+        for (std::list<Record>::iterator it = records.begin(); it != records.end(); ) {
+            if ( changed.count(it->curve) ) {
+                ++it;
+            } else {
+                it = records.erase(it);
+            }
+        }
+    }
+}
+
 NATRON_NAMESPACE_EXIT
 
 NATRON_NAMESPACE_USING

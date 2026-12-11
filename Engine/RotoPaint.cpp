@@ -28,6 +28,10 @@
 #include <sstream> // stringstream
 #include <cassert>
 #include <stdexcept>
+#include <functional>
+#include <list>
+#include <memory> // make_shared
+#include <set>
 
 #include "Engine/AppInstance.h"
 #include "Engine/Image.h"
@@ -1277,24 +1281,37 @@ RotoPaint::knobChanged(KnobI* k,
     } else if ( k == _imp->ui->resetCloneOffsetButton.lock().get() ) {
         _imp->ui->onBreakMultiStrokeTriggered();
         _imp->ui->cloneOffset.first = _imp->ui->cloneOffset.second = 0;
-    } else if ( k == _imp->ui->addKeyframeButton.lock().get() ) {
-        for (SelectedItems::iterator it = _imp->ui->selectedItems.begin(); it != _imp->ui->selectedItems.end(); ++it) {
-            Bezier* isBezier = dynamic_cast<Bezier*>( it->get() );
+    } else if ( ( k == _imp->ui->addKeyframeButton.lock().get() ) || ( k == _imp->ui->removeKeyframeButton.lock().get() ) ) {
+        // an undo step, which gives the shapes back their points at a removed keyframe
+        const bool add = ( k == _imp->ui->addKeyframeButton.lock().get() );
+        // the selected shapes that the button changes: no undo step if there are none
+        std::list<BezierPtr> shapes;
+        for (SelectedItems::const_iterator it = _imp->ui->selectedItems.begin(); it != _imp->ui->selectedItems.end(); ++it) {
+            BezierPtr isBezier = std::dynamic_pointer_cast<Bezier>(*it);
             if (!isBezier) {
                 continue;
             }
-            isBezier->setKeyframe(time);
-        }
-        getNode()->getRotoContext()->evaluateChange();
-    } else if ( k == _imp->ui->removeKeyframeButton.lock().get() ) {
-        for (SelectedItems::iterator it = _imp->ui->selectedItems.begin(); it != _imp->ui->selectedItems.end(); ++it) {
-            Bezier* isBezier = dynamic_cast<Bezier*>( it->get() );
-            if (!isBezier) {
-                continue;
+            std::set<double> keyframes;
+            isBezier->getKeyframeTimes(&keyframes);
+            if ( ( keyframes.count(time) == 0 ) == add ) {
+                shapes.push_back(isBezier);
             }
-            isBezier->removeKeyframe(time);
         }
-        getNode()->getRotoContext()->evaluateChange();
+        if ( shapes.empty() ) {
+            return true;
+        }
+        const std::function<void()> action = [shapes, time, add]() {
+            for (std::list<BezierPtr>::const_iterator it = shapes.begin(); it != shapes.end(); ++it) {
+                if (add) {
+                    (*it)->setKeyframe(time);
+                } else {
+                    (*it)->removeKeyframe(time);
+                }
+            }
+        };
+        pushUndoCommand( std::make_shared<ShapeKeyframesUndoCommand>(getNode()->getRotoContext(),
+                                                                     add ? tr("Add keyframe").toStdString() : tr("Remove keyframe").toStdString(),
+                                                                     action) );
     } else if ( k == _imp->ui->removeItemsMenuAction.lock().get() ) {
         ///if control points are selected, delete them, otherwise delete the selected beziers
         if ( !_imp->ui->selectedCps.empty() ) {

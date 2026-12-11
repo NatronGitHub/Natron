@@ -629,13 +629,18 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
 - ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
+- ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
+  transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
+  the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation
+  buttons of the Roto panel, the deletion of the shape's keyframes in the Curve Editor and their paste onto
+  themselves, each with undo and redo and the rendered shape of each frame.
 - ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
 - ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
   user edit for ``onParamChanged``.
 
 Not covered yet: the Return key (it swaps A and B only while the viewer has the keyboard focus, which synthetic
 events don't give), the layer menu, Full frame; the Roto feather, the Ctrl and Shift modifiers of the ellipse and
-rectangle tools, shape keyframes; the RotoPaint clone brush.
+rectangle tools; the RotoPaint clone brush.
 
 Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

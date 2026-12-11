@@ -219,6 +219,11 @@ AddKeysCommand::recordItemStates()
         if (knob) {
             _itemStates.record(knob);
         }
+        // a shape keyframe pasted at the time of one of its keyframes replaces nothing, and its undo keeps it
+        const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->curveUI.get() );
+        if (isBezierCurve) {
+            _shapes.record( isBezierCurve->getBezier() );
+        }
     }
 }
 
@@ -226,6 +231,9 @@ void
 AddKeysCommand::undo()
 {
     addOrRemoveKeyframe(false, false);
+    // the shapes get back the keyframes they had, with their points
+    _shapes.restore();
+    _shapes.evaluate();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
 }
@@ -278,7 +286,8 @@ SetKeysCommand::undo()
             _guiCurve->getInternalCurve()->clone(*_oldCurve);
         }
     } else if (isBezierCurve) {
-        // not implemented
+        _shapes.restore();
+        _shapes.evaluate();
     }
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
@@ -393,6 +402,9 @@ void
 RemoveKeysCommand::undo()
 {
     addOrRemoveKeyframe(true);
+    // the shapes get back their points at the keyframes, not the ones interpolated there
+    _shapes.restore();
+    _shapes.evaluate();
     // the selected Roto items that kept their own value get it back (#2533)
     _itemStates.restore();
     // the keyframes get back the missing options that they kept
@@ -408,6 +420,10 @@ RemoveKeysCommand::redo()
         if (isKnobCurve) {
             _itemStates.record( isKnobCurve->getInternalKnob() );
             _options.record( isKnobCurve->getInternalKnob() );
+        }
+        const BezierCPCurveGui* isBezierCurve = dynamic_cast<const BezierCPCurveGui*>( it->first.get() );
+        if (isBezierCurve) {
+            _shapes.record( isBezierCurve->getBezier() );
         }
     }
     addOrRemoveKeyframe(false);
