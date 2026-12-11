@@ -82,6 +82,8 @@ The ProRes, DNxHR/DNxHD and FFV1 encoders are part of FFmpeg itself, so they
 are available in every Natron build.
 
 
+.. _ffmpeg-di-colorspace:
+
 Color space and bit depth
 -------------------------
 

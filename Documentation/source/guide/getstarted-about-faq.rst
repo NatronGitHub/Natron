@@ -4,6 +4,10 @@
 FAQ
 ===
 
+This page answers general questions about Natron. For the questions that
+users ask most often about using it (the size of the Viewer, Roto masks,
+rendering, file formats), see :doc:`getstarted-faq-common`.
+
 Can I use Natron for commercial work?
 *************************************
 

@@ -371,3 +371,7 @@ curves of the Curve Editor do).
 
 To set keyframes from a Python script, see the Python reference for
 :ref:`AnimatedParam <AnimatedParam>`.
+
+The :doc:`motion graphics tutorial <tutorials-motiongraphics>` animates a
+title, a squash and stretch, and a zoom transition with keyframes and
+expressions.

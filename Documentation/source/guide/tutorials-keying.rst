@@ -5,8 +5,8 @@ Keying
 ======
 
 These tutorials show practical techniques for pulling keys (mattes) from green
-screen and blue screen footage, and for removing the color spill of the screen
-from the foreground.
+screen and blue screen footage, and from footage shot without a screen, and for
+removing the color spill of the screen from the foreground.
 
 - :doc:`Hue Keyer <tutorials-keying-huekeyer>`: build a mask from a range of
   hues, and combine it with HueCorrect for color effects.
@@ -16,6 +16,9 @@ from the foreground.
   spill maps of the despill nodes as an extra matte.
 - :doc:`Refining a matte with ColorLookup <tutorials-keying-colorlookup>`:
   use curves instead of the keyer's own controls to adjust the matte contrast.
+- :doc:`Pulling a matte without a green screen <tutorials-keying-luminance>`:
+  key the luminance to replace a sky or recolor a white garment, and know
+  when to roto instead.
 
 .. toctree::
    :maxdepth: 2
@@ -25,6 +28,7 @@ from the foreground.
    tutorials-keying-multipass
    tutorials-keying-despill
    tutorials-keying-colorlookup
+   tutorials-keying-luminance
 
 See also
 --------

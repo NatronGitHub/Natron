@@ -4,7 +4,10 @@
 Troubleshooting
 ===============
 
-Natron has bugs, as any software does.
+Natron has bugs, as any software does. Before reporting one, check the
+:doc:`common questions <getstarted-faq-common>`: many surprises (the size of
+the Viewer, a Roto node that does not mask, a black render, a video that does
+not play) have a simple explanation.
 
 Natron is also a free and open-source software, and bugs are fixed by volunteers when they have some spare time, so please be tolerant and do not expect your bug to be fixed within the hour. It may take days, weeks, or it may even never be fixed.
 

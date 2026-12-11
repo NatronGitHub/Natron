@@ -72,7 +72,8 @@ output the images read from disk instead of its input: this is a quick way to
 look at the rendered files in the Viewer.
 
 See :ref:`fr.inria.built-in.Write` for all the parameters of the Write node,
-and :doc:`thenodes-image-write` for an overview.
+and :doc:`thenodes-image-write` for an overview. To choose the file format
+for an editor, a web site or a GIF, see :doc:`tutorials-delivery`.
 
 .. _render-failures:
 
