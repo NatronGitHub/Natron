@@ -109,5 +109,32 @@ class WatchdogDuringBacktrace(unittest.TestCase):
         self.assertIsNone(status)
 
 
+class CacheDirOption(unittest.TestCase):
+    """A Natron without --cache-dir (a package built before it): the runs give NATRON_DISK_CACHE_PATH only."""
+
+    def setUp(self):
+        patcher = mock.patch.object(soak.natronrunner, "CACHE_DIR_OPTION", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def fake_natron(usage):
+        """A command that prints usage for -h, as Natron -h prints its options."""
+        return [sys.executable, "-c", "import sys; print(%r if sys.argv[1:] == ['-h'] else 'not -h')" % usage]
+
+    def test_detected(self):
+        self.assertTrue(soak.natronrunner.has_cache_dir_option(self.fake_natron("  --cache-dir <folder>\n  -v")))
+        self.assertFalse(soak.natronrunner.has_cache_dir_option(self.fake_natron("  --clear-cache\n  -v")))
+
+    def test_commands(self):
+        env = {"NATRON_DISK_CACHE_PATH": "/tmp/cache"}
+        cmd = ["NatronRenderer", "-w", "Write1", "p.ntp"]
+        self.assertEqual(["NatronRenderer", "--cache-dir", "/tmp/cache"] + cmd[1:],
+                         soak.natronrunner.with_cache_dir(cmd, env))
+        soak.natronrunner.CACHE_DIR_OPTION = False
+        self.assertEqual(cmd, soak.natronrunner.with_cache_dir(cmd, env))
+        self.assertEqual(cmd, soak.Watchdog(cmd, env, "out", 10, "log.txt", False).cmd)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
