@@ -14,10 +14,9 @@ shows how to check the result before you send it.
 Render an image sequence first, encode second
 ---------------------------------------------
 
-Render the final composite to an image sequence (for example
-``shot010_####.exr``, ``.png`` or ``.tif``), then make every delivery file
-from that sequence: a ProRes for the editor, an H.264 for the web, a GIF for
-a chat. This way:
+Render the final composite to an image sequence, then make every delivery
+file from that sequence: a ProRes for the editor, an H.264 for the web, a GIF
+for a chat. This way:
 
 - a render that stops half-way can be resumed: only the missing frames are
   rendered again (uncheck **Overwrite** in the Write node);
@@ -25,6 +24,15 @@ a chat. This way:
   project again;
 - the ``ffmpeg`` command-line tool gives access to all the options of the
   encoders, and adds audio, which Natron does not write.
+
+The sequence that you encode with ``ffmpeg`` must be *display-referred*:
+PNG files, or 16-bit TIFF files, written with the sRGB or Rec. 709 color space
+in the **File Colorspace** of the Write node (for example
+``shot010_####.png``). ``ffmpeg`` does not apply a view transform: an EXR
+sequence holds scene-linear values, and encoding it directly gives wrong,
+dark or washed-out colors. An EXR sequence is the master for a VFX hand-off;
+if it is your master, render a second PNG or TIFF sequence from it for
+``ffmpeg``. See :ref:`ffmpeg-di-colorspace`.
 
 See :doc:`compositing-projects-render` for the Write node, and
 :doc:`tutorials-ffmpeg` for ``ffmpeg``.
@@ -44,8 +52,8 @@ Which format?
        elements to layer)
      - Apple ProRes 4444 (``.mov``), or an EXR, PNG or TIFF image sequence
      - With ProRes, check **Alpha** in the Write node, or the alpha is
-       dropped. With an image sequence, set **Output Components** to
-       **RGBA**.
+       dropped. With an image sequence, check that **Output Components** is
+       **RGBA** (the default).
    * - An editing application, without alpha
      - Apple ProRes 422 HQ, or Avid DNxHR (``.mov``)
      - Both are intra-frame: every frame is decoded on its own, so editing
@@ -79,6 +87,10 @@ From the rendered image sequence:
 
 - ``-framerate 24``: the frame rate of the sequence; use the one of your
   project.
+- ``-i render_%04d.png``: the file names, with ``%04d`` for four digits.
+  ``ffmpeg`` looks for a first frame numbered 0 to 4: for a sequence that
+  starts at another number, such as 1001, add ``-start_number 1001`` before
+  ``-i``. :doc:`tutorials-imagesequence` explains these input options.
 - ``-crf 18``: the quality, from 0 (best) to 51; 18 to 23 are usual values.
   ``-preset slow`` makes a smaller file than the default, more slowly.
 - ``-pix_fmt yuv420p``: Y'CbCr 4:2:0, 8 bits, which every player decodes.
@@ -136,11 +148,12 @@ back file** in the Write node) and look at it in the Viewer:
   shows the transparent areas. A file without alpha shows an opaque alpha.
 - **Premultiplication**: soft edges that look darker or brighter than in
   Natron, or a dark or bright fringe, mean that the receiving application
-  reads the colors with the wrong premultiplication. WriteFFmpeg writes
-  unpremultiplied colors (*straight* alpha), as most editing applications
-  expect, and so do PNG and TIFF; EXR files store premultiplied colors. In
-  the editing application, set the alpha of the clip to *straight* or
-  *premultiplied* accordingly. See :doc:`compositing-channels`.
+  reads the colors with the wrong premultiplication. WriteFFmpeg and PNG
+  files store unpremultiplied colors (*straight* alpha), as most editing
+  applications expect; EXR and TIFF files store premultiplied colors (TIFF
+  marks its alpha as associated). In the editing application, set the alpha
+  of the clip to *straight* or *premultiplied* accordingly. See
+  :doc:`compositing-channels`.
 - **Players**: most players do not show alpha, and draw transparent areas
   black: this does not mean that the render is broken. Some players also draw
   their own controls or subtitles over the picture; check the frames in

@@ -78,9 +78,10 @@ and this one on the y dimension::
 
     30 * NatronEngine.ExprUtils.snoise((frame * 0.1, 7.0, 0.0))
 
-``snoise`` returns a value that varies smoothly between about -0.5 and 0.5,
-so the element moves by up to about 15 pixels. ``frame * 0.1`` sets the speed
-(a larger factor moves faster), and the second number (0 and 7) makes the
+``snoise`` returns a value that varies smoothly, mostly between -0.5 and 0.5
+and rarely beyond about -0.7 and 0.7, so the element moves by about 15
+pixels, and at most about 20. ``frame * 0.1`` sets the speed (a larger
+factor moves faster), and the second number (0 and 7) makes the
 two dimensions move differently.
 
 For a slow flicker of a light or a neon title, use the same function on the
@@ -129,10 +130,11 @@ through a Transform node:
 1. Set the **Center** of the Transform at the point where the shape touches
    the ground, so that it squashes against the ground rather than around its
    middle.
-2. Animate **Scale** with its two dimensions separately (uncheck
-   **Uniform**): at the impact, for example, 1.3 in x and 0.7 in y; in the
-   air, 0.9 in x and 1.15 in y; back to 1 and 1 at rest. Keeping the
-   product of the two values close to 1 keeps the volume of the shape.
+2. Animate the x and y of **Scale** separately (click the button next to
+   **Scale** to show both fields, and leave **Uniform** unchecked): at the
+   impact, for example, 1.3 in x and 0.7 in y; in the air, 0.9 in x and 1.15
+   in y; back to 1 and 1 at rest. Keeping the product of the two values close
+   to 1 keeps the volume of the shape.
 3. Animate **Translate** for the bounce itself, or use a second Transform
    node for it, to keep the two motions apart.
 

@@ -57,9 +57,10 @@ write files (the IO plug-ins, bundled with the packages of the Natron
 developers) are not installed, failed to load, or are unchecked in
 **Edit > Preferences > Plug-ins**. Clear the plug-in cache
 (**Cache > Clear Plug-ins Load Cache**, or start Natron with
-``--clear-openfx-cache``), restart Natron, and read the console: it prints why
-a plug-in did not load. See :doc:`compositing-projects-readers` and
-:doc:`getstarted-troubleshooting`.
+``--clear-openfx-cache``), restart Natron, and read the console, which prints
+why a plug-in did not load: on Windows, **Display > Show/Hide Application
+Console**; on macOS and Linux, start Natron from a terminal. See
+:doc:`compositing-projects-readers` and :doc:`getstarted-troubleshooting`.
 
 
 My render is black, or my video does not play
@@ -74,9 +75,11 @@ My render is black, or my video does not play
   4:2:0 chroma (one color sample for 2x2 pixels), and an even width and
   height. WriteFFmpeg's **Pref. Pixel Coding** is **YUV422** by default: set
   it to **YUV420** for such files.
-- Since Natron 2.6, a render stops with an error when an input is missing,
-  instead of writing black frames: check the Progress panel and
-  **Display > Show Project Errors Log...**.
+- Since Natron 2.6, a render stops with an error when a node reports an
+  error, most often a Read node whose file is missing, instead of writing
+  black frames: check the Progress panel and
+  **Display > Show Project Errors Log...**. To render black frames where the
+  files are missing, set the Read node's **On Missing Frame** to **Black**.
 
 See :doc:`tutorials-delivery` for the formats to choose, and
 :ref:`render-failures`.

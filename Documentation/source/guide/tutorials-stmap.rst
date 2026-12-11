@@ -36,8 +36,9 @@ U and V are relative to it; the output has the format of the UV input.
 Because the UV pass is a measurement and not a picture, it must be rendered
 and stored exactly:
 
-- in a floating-point file, OpenEXR (16-bit half float is enough for images
-  up to about 2K; use 32-bit float above), not in an 8-bit format;
+- in a 32-bit floating-point OpenEXR file, not in an 8-bit format: near 1.0,
+  16-bit half float is only exact to about 1/2000, which is already a whole
+  pixel at 2K;
 - without color conversion: the values are data, not colors;
 - without filtering: if the renderer averages the samples of a pixel, the
   pixels on the edge of an object get a mix of the UV of the object and of
@@ -139,7 +140,11 @@ The graph is::
    ``A.ViewLayer.UV.U``, **G** to ``A.ViewLayer.UV.V``, **B** to ``0`` and
    **A** to ``A.ViewLayer.UV.A``: the UV pass is now in the color channels,
    where STMap reads it by default (**U Channel** is the red channel, **V
-   Channel** the green one).
+   Channel** the green one). Keep the Shuffle node: in Natron 2.6, choosing a
+   channel of another layer than **Color** in the **U Channel**, **V
+   Channel** or **Alpha Channel** menus of STMap or IDistort reads that
+   channel as a constant 1, alone or mixed with channels of the **Color**
+   layer, and gives a wrong image.
 3. Add an STMap node (**Transform > STMap**). Connect the Shuffle node to its
    **UV** input and the texture to its **Source** input. In the example, the
    texture is a :ref:`CheckerBoard <net.sf.openfx.CheckerBoardPlugin>` with a
@@ -194,8 +199,8 @@ than far ones. Two ways to fake it:
   leaves in the layer behind it (with RotoPaint's clone brush), and put each
   layer on its own :ref:`Card3D <net.sf.openfx.Card3D>` node, at a different
   distance (the **Translate** z of the card). Each Card3D has its own camera:
-  check **Enable Camera** in the first one, animate its camera, and link the
-  camera parameters of the other cards to it (see
+  check **Enable Camera** in every card, animate the camera of the first one,
+  and link the camera parameters of the other cards to it (see
   :doc:`getstarted-environment-anim`), so that all the cards see the same
   move. Merge the cards, from the farthest to the nearest. The
   :doc:`Hugin tutorial <tutorials-hugin>` uses Card3D in the same way.
