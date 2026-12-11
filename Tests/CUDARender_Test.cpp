@@ -24,7 +24,8 @@
 // render's stream is given only to a plug-in that supports streams, and the nodes of a frame share the stream of the
 // frame's device; the device is the one chosen by its UUID, and a UUID that is gone gives the default device; a sticky
 // CUDA error disables its device for the session, and the frames then render on the other device; the threads of the
-// multi-thread suite have the device's context; CUDA, OpenGL and CPU nodes in one tree.
+// multi-thread suite have the device's context; CUDA, OpenGL and CPU nodes in one tree; a re-probe that finds or loses
+// the devices changes the plug-ins offered (net.natron.test.GPUApisCUDAOnly).
 // They run on the tests' fake CUDA driver (Tests/FakeCUDA/NatronFakeCUDA.h), on any Linux or Windows machine, or with
 // NATRON_TESTS_CUDA_REAL=1 on the CUDA driver of the machine (skipped without a device; the checks that need the fake
 // driver's control are skipped then). macOS has no CUDA: not compiled there.
@@ -40,6 +41,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <list>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -52,6 +54,7 @@
 #include "Engine/GPURender.h"
 #include "Engine/Image.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/LogEntry.h"
 #include "Engine/Node.h"
 #include "Engine/Plugin.h"
 #include "Engine/Project.h"
@@ -77,6 +80,7 @@ NATRON_NAMESPACE_USING
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
 #define kGPUApisNoCUDAStream "net.natron.test.GPUApisNoCUDAStream"
+#define kGPUApisCUDAOnly "net.natron.test.GPUApisCUDAOnly"
 #define kTileFetcher "net.natron.test.TileFetcher"
 
 namespace {
@@ -214,11 +218,8 @@ class CUDAScope
 public:
     explicit CUDAScope(int fakeDevices = 2)
     {
-        // GPUApisNoCPU (CPU "false") is required by the tests that use it (noCPUOffered()): the plug-in scan offers it
-        // only if the host had one of its GPU APIs at startup, before the fake driver below (unless
-        // NATRON_TESTS_FAKE_CUDA_AT_STARTUP, fakeAtStartup())
-        _noCPUOffered = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported,
-                                                                  kNatronTestGPUApisBufferProps });
+        // GPUApisNoCPU (CPU "false") is offered once the re-probe below found the devices, whatever the host had at
+        // startup (AppManager::refreshOfferedPlugins())
         if ( !NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCUDAStream }) ) {
             return;
         }
@@ -274,10 +275,6 @@ public:
     CUDAScope& operator=(const CUDAScope&) = delete;
 
     bool ok() const { return _ok; }
-    /// whether the plug-in scan offered GPUApisNoCPU: the host had one of its GPU APIs at startup. In Tests the fake
-    /// driver is installed after the scan (before it, every other test would have a CUDA device); TestsCUDAFake installs
-    /// it at startup (NATRON_TESTS_FAKE_CUDA_AT_STARTUP), so that these tests run on any machine
-    bool noCPUOffered() const { return _noCPUOffered; }
     /// on the fake driver (its control functions can be used)
     bool isFake() const { return _fake; }
     /// the fake driver's sticky error on device (natronFakeCudaSetStickyError()); no memory check at the end
@@ -300,7 +297,6 @@ private:
     bool _ok = false;
     bool _fake = false;
     bool _stickyError = false;
-    bool _noCPUOffered = false;
 };
 } // anon namespace
 
@@ -423,7 +419,7 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
 
-    if ( !NatronTestPlugin::requireGPUOnlyTestPluginPart( kGPUApisNoCPU, cuda.noCPUOffered() ) ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPU }) ) {
         return;
     }
     NodePtr noCPU = nodes.create(kGPUApisNoCPU);
@@ -663,7 +659,7 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
 TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
 {
     CUDAScope cuda;
-    if ( !cuda.ok() || !NatronTestPlugin::requireGPUOnlyTestPlugin( kGPUApisNoCPU, cuda.noCPUOffered() ) ||
+    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kGPUApisNoCPU }) ||
          !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
         return;
     }
@@ -712,6 +708,87 @@ TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
     EXPECT_FALSE( up->hasPersistentMessage() );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
     EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with CUDA";
+}
+
+// The host doesn't offer a plug-in that can't render on the CPU and shares no GPU API with it ("A host SHOULD NOT offer
+// a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the host (on its
+// descriptor) and the plug-in", ofxGPURender.h): a re-probe that changes the host's CUDA properties changes the
+// plug-ins offered (#2688). GPUApisCUDAOnly (CPU "false", CUDA only) is offered while the host has a CUDA device: a
+// device found later offers it again, and when the last one is gone, its node stays (its renders fail) but no new node
+// is made. In Tests the scan ran without CUDA (unless the machine has a device), so the re-probe of CUDAScope offers
+// it; in TestsCUDAFake the scan had the fake devices. OpenGL "needed" (GLDrawNeeded) follows the host's OpenGL, which a
+// CUDA re-probe doesn't change.
+TEST_F(CUDARender, ReprobeChangesThePluginsOffered)
+{
+    Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kGPUApisCUDAOnly), -1, -1, false);
+    ASSERT_TRUE(plugin) << "registered, offered or not";
+    const auto hostHasCUDA = [] {
+        return NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropCudaRenderSupported });
+    };
+    const bool openGL = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported });
+    const bool glNeededOffered = NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded");
+    EXPECT_EQ( hostHasCUDA(), plugin->isOffered() ) << "at startup";
+
+    CUDAScope cuda;
+    if ( !cuda.ok() ) {
+        return;
+    }
+    if ( !cuda.isFake() ) {
+        NatronTest::skip("needs the fake CUDA driver, whose devices the test removes");
+
+        return;
+    }
+    EXPECT_TRUE( hostHasCUDA() );
+    EXPECT_TRUE( plugin->isOffered() ) << "the re-probe found the devices";
+    EXPECT_TRUE( plugin->getIsUserCreatable() ) << "listed in the plug-in menus";
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kGPUApisCUDAOnly);
+    ASSERT_TRUE(node);
+    ImagePtr image = NatronTestPlugin::renderFrame(node, 1.);
+    EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance );
+
+    // the last device is gone
+    appPTR->clearErrorLog_mt_safe();
+    fake().setDeviceCount(0);
+    EXPECT_FALSE( appPTR->reprobeGPUApi(GPUApi::CUDA) );
+    EXPECT_FALSE( hostHasCUDA() );
+    EXPECT_FALSE( plugin->isOffered() );
+    EXPECT_FALSE( plugin->getIsUserCreatable() ) << "no longer in the plug-in menus";
+    EXPECT_NE( std::string::npos, NatronTest::notOfferedReason(*plugin).find("none of its GPU APIs") ) << NatronTest::notOfferedReason(*plugin);
+    {
+        std::list<LogEntry> entries;
+        appPTR->getErrorLog_mt_safe(&entries);
+        bool logged = false;
+        for (const LogEntry& e : entries) {
+            logged = logged || ( e.message.contains( QString::fromUtf8(kGPUApisCUDAOnly) ) && e.message.contains( QString::fromUtf8("no longer offered") ) );
+        }
+        EXPECT_TRUE(logged) << "the error log says so";
+    }
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE( NatronTest::createNode(kGPUApisCUDAOnly) ) << "no new node";
+    const std::string err = testing::internal::GetCapturedStderr();
+    EXPECT_NE( std::string::npos, err.find("none of its GPU APIs") ) << err;
+    EXPECT_TRUE( node->isActivated() ) << "its node stays";
+    testing::internal::CaptureStdout();
+    image = NatronTestPlugin::renderFrame(node, 2.);
+    testing::internal::GetCapturedStdout();
+    EXPECT_FALSE(image) << "it can't render on the CPU: its render fails";
+    EXPECT_TRUE( NatronTest::isPluginAvailable(kGPUApis) ) << "a plug-in that renders on the CPU stays offered";
+    EXPECT_EQ( openGL, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") ) << "OpenGL \"needed\"";
+    EXPECT_EQ( glNeededOffered, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") );
+
+    // a device is found again
+    fake().setDeviceCount(2);
+    EXPECT_TRUE( appPTR->reprobeGPUApi(GPUApi::CUDA) );
+    cudaBackend()->setEnabledDevices({ 0 });
+    EXPECT_TRUE( plugin->isOffered() );
+    EXPECT_TRUE( plugin->getIsUserCreatable() );
+    EXPECT_TRUE( NatronTest::notOfferedReason(*plugin).empty() );
+    NodePtr again = nodes.create(kGPUApisCUDAOnly);
+    EXPECT_TRUE(again) << "offered again";
+    image = NatronTestPlugin::renderFrame(node, 3.);
+    EXPECT_NEAR( kNatronTestGPUApisCUDA, value(image, 10, 10, 0), kTolerance ) << "the node that stayed renders with CUDA again";
+    EXPECT_EQ( glNeededOffered, NatronTest::isPluginAvailable("net.natron.test.GLDrawNeeded") );
 }
 
 #endif // NATRON_HAVE_CUDA

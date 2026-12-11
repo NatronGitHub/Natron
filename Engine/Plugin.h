@@ -32,6 +32,8 @@
 #include <vector>
 #include <set>
 #include <map>
+#include <mutex>
+#include <string>
 #include <array>
 #include <list>
 #include <QString>
@@ -193,6 +195,13 @@ class Plugin
     // says so (PlaceholderNode::getMissingPluginReason(), #2290). Atomic: a node may be created on a Python thread.
     std::atomic<bool> _unlicensed;
 
+    // The host offers the OFX plug-in for new nodes (AppManager::refreshOfferedPlugins()): false when it can't render
+    // on this host, which "SHOULD NOT offer" it (OFX::Host::ImageEffect::canRenderOnHost()). Its nodes that exist stay.
+    // Both under one mutex, so that they agree: a node may be created on a Python thread.
+    mutable std::mutex _offeredMutex;
+    bool _offered = true;
+    std::string _notOfferedReason;
+
     //When the plug-in is a PyPlug, if this is set to true, the script will not be embedded into a group
     bool _toolSetScript;
     mutable bool _activated;
@@ -318,6 +327,12 @@ public:
     bool isUnlicensed() const { return _unlicensed.load(); }
 
     void setUnlicensed(bool unlicensed) { _unlicensed.store(unlicensed); }
+
+    /// whether the host offers the plug-in for new nodes (getIsUserCreatable() is false if not); if not, *reason
+    /// (if not null) says why, in English, for the messages
+    bool isOffered(std::string* reason = nullptr) const;
+    /// false if offered didn't change
+    bool setOffered(bool offered, const std::string& reason);
 
     bool getIsDeprecated() const { return _isDeprecated; }
 

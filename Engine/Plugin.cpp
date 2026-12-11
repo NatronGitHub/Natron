@@ -291,7 +291,32 @@ Plugin::getOfxDesc(ContextEnum* ctx) const
 bool
 Plugin::getIsUserCreatable() const
 {
-    return !_isInternalOnly && _activated;
+    return !_isInternalOnly && _activated && isOffered();
+}
+
+bool
+Plugin::isOffered(std::string* reason) const
+{
+    std::lock_guard<std::mutex> l(_offeredMutex);
+
+    if (reason) {
+        *reason = _notOfferedReason;
+    }
+
+    return _offered;
+}
+
+bool
+Plugin::setOffered(bool offered,
+                   const std::string& reason)
+{
+    std::lock_guard<std::mutex> l(_offeredMutex);
+    const bool changed = (_offered != offered);
+
+    _offered = offered;
+    _notOfferedReason = offered ? std::string() : reason;
+
+    return changed;
 }
 
 void

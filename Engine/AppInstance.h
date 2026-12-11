@@ -492,6 +492,9 @@ public:
 
     bool isCreatingPythonGroup() const;
 
+    /// the createInstance() of a PyPlug (not a toolset's, nor a script's) is running
+    bool isCreatingPyPlug() const;
+
     bool isCreatingNodeTree() const;
 
     /**

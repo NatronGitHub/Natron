@@ -198,6 +198,34 @@ suiteMutexFromHandle(OfxMutexHandle handle)
 }
 #endif
 
+NATRON_NAMESPACE_ANONYMOUS_ENTER
+
+// The image effect plug-in cache of the scan. HostSupport's ignores the plug-ins that can't render on the host
+// (ImageEffect::canRenderOnHost(), "A host SHOULD NOT offer a plug-in that sets this property to "false" if none of
+// these GPU APIs is supported by both the host (on its descriptor) and the plug-in", ofxGPURender.h), with the GPU
+// properties of the host at the scan. This one keeps them: Natron applies that rule itself, to the plug-ins it offers
+// for new nodes (Plugin::isOffered(), OfxHost::canOfferPlugin()), again whenever a re-probe changes these properties
+// (AppManager::reprobeGPUApi()), so that a device found later offers them again, and the nodes of a plug-in that is
+// no longer offered keep their OFX plug-in.
+class NatronImageEffectPluginCache
+    : public OFX::Host::ImageEffect::PluginCache
+{
+public:
+    explicit NatronImageEffectPluginCache(OFX::Host::ImageEffect::Host* host)
+        : OFX::Host::ImageEffect::PluginCache(host)
+    {
+    }
+
+    virtual bool pluginSupported(OFX::Host::Plugin* p,
+                                 std::string& reason) const OVERRIDE
+    {
+        // the rest of the base's check: the host's own (OfxHost::pluginSupported())
+        return OFX::Host::ImageEffect::gImageEffectHost->pluginSupported(dynamic_cast<OFX::Host::ImageEffect::ImageEffectPlugin*>(p), reason);
+    }
+};
+
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
 struct OfxHostPrivate
 {
     OFX::Host::ImageEffect::PluginCachePtr imageEffectPluginCache;
@@ -264,7 +292,7 @@ OfxHost::OfxHost()
     OFX::Host::Property::setPluginReadOnlyPolicy(OFX::Host::Property::ePluginReadOnlyWarn);
     // before the plug-in scan (loadOFXPlugins()), whose messages would otherwise only be printed
     OFX::Host::setLogHook(logHostSupportMessage, 0);
-    _imp->imageEffectPluginCache = std::make_shared<OFX::Host::ImageEffect::PluginCache>((OFX::Host::ImageEffect::Host*)this);
+    _imp->imageEffectPluginCache = std::make_shared<NatronImageEffectPluginCache>((OFX::Host::ImageEffect::Host*)this);
 }
 
 OfxHost::~OfxHost()
@@ -1315,6 +1343,18 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
         natronPlugin->setCPURenderSupported(p->getDescriptor().getProps().getStringProperty(kOfxImageEffectPropCPURenderSupported) != "false");
 
         natronPlugin->setOfxPlugin(p);
+        {
+            std::string reason;
+            if ( !canOfferPlugin(*p, &reason) ) {
+                natronPlugin->setOffered(false, reason);
+                // as HostSupport's scan said ("ignoring plugin"): its nodes still load from projects
+                // the form of the re-probe's messages (AppManager::refreshOfferedPlugins())
+                const QString id = QString::fromUtf8( openfxId.c_str() ) + QString::fromUtf8(" %1.%2").arg( p->getVersionMajor() ).arg( p->getVersionMinor() );
+                QString message = tr("%1 is not offered for new nodes: %2.").arg( id, QString::fromUtf8( reason.c_str() ) );
+                qDebug() << "Load OFX Plugins:" << message;
+                appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
+            }
+        }
 
         std::list<PluginActionShortcut> shortcuts;
         getPluginShortcuts(p->getDescriptor(), &shortcuts);
@@ -1332,6 +1372,8 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
         double evaluation = p->getDescriptor().getProps().getDoubleProperty(kTuttleOfxImageEffectPropEvaluation);
 
 
+        // every reader and writer is in the maps, offered or not: the lookups keep the offered ones
+        // (AppManager::getReaderPluginIDForFileType()), which follow the re-probes
         if (!isObsolete && ( foundReader != contexts.end() ) && (formatsCount > 0) && readersMap) {
             ///we're safe to assume that this plugin is a reader
             for (std::size_t k = 0; k < formats.size(); ++k) {
@@ -1541,6 +1583,21 @@ OfxHost::getBundleIdentifier(const std::string& binaryFilePath)
     const QRegularExpressionMatch m = re.match(contents);
 
     return m.hasMatch() ? m.captured(1).toStdString() : std::string();
+}
+
+bool
+OfxHost::canOfferPlugin(const OFX::Host::ImageEffect::ImageEffectPlugin& plugin,
+                        std::string* reason)
+{
+    std::string why;
+    // reads the host descriptor (gImageEffectHost), whose GPU properties AppManager::reprobeGPUApi() updates
+    const bool ok = OFX::Host::ImageEffect::canRenderOnHost(plugin.getDescriptor(), why);
+
+    if (reason) {
+        *reason = ok ? std::string() : why;
+    }
+
+    return ok;
 }
 
 bool

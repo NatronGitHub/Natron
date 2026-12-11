@@ -526,13 +526,33 @@ with one mechanism for all of them:
   properties ("true" when a device can render, whatever the Preferences). A
   stored device that is gone is reported in the error log, and the first
   usable device renders instead. The API's Preferences are hidden when no
-  device can render. The plug-in scan (openfx HostSupport's
-  ``ImageEffect::canRenderOnHost()``) doesn't offer a plug-in whose
+  device can render. Natron doesn't offer a plug-in whose
   ``kOfxImageEffectPropCPURenderSupported`` is "false" when the host property
   of none of its GPU APIs is "true", nor one whose OpenGL is "needed" when no
-  usable OpenGL renderer was found; it says so in the error log, and a project
-  node of that plug-in is a placeholder. A later re-probe of an API changes its
-  host properties but not the plug-ins offered, until Natron restarts.
+  usable OpenGL renderer was found (``OfxHost::canOfferPlugin()``, the rule of
+  openfx HostSupport's ``ImageEffect::canRenderOnHost()``). The plug-in scan
+  keeps such a plug-in (``NatronImageEffectPluginCache``) and registers it:
+  it is listed by ``natron.getPluginIDs()``, the Preferences and the
+  documentation, but it isn't in the plug-in menus, and a new node of it in
+  the project is refused, from the menus, Python (also a toolset, a script
+  given on the command line or ``--onload``) or a paste
+  (``Plugin::isOffered()``, ``createNodeInternal()``); the error log says so,
+  and a placeholder made for such a node gives the reason. A project that
+  loads, and a PyPlug's ``createInstance()``, keep their nodes of that
+  plug-in, and NatronRenderer loads such a project. A node of a plug-in that
+  can't render on the CPU never renders on the CPU: when none of the GPU APIs
+  it supports can render in this build, or none can render the frame, its
+  render fails with a persistent message. A node out of
+  the project (the documentation's) is made all the same. A new node gets an
+  offered version of the plug-in, if one exists, and the Read and Write nodes
+  only use the offered readers and writers of a format
+  (``AppManager::getPluginBinary()``,
+  ``AppManager::getReaderPluginIDForFileType()``). A re-probe of an API
+  (``AppManager::reprobeGPUApi()``) applies the rule again with the new host
+  properties (``AppManager::refreshOfferedPlugins()``): the error log names
+  each plug-in that is now offered or no longer, and the plug-in menus are
+  made again (``GuiApplicationManager::onOfferedPluginsChanged()``). The nodes
+  of a plug-in that is no longer offered stay.
 - **The buffer APIs** (OpenCL, Metal, CUDA: ``GPUBufferBackend``). A frame tree
   uses one device per API, chosen round-robin among the enabled devices, and
   takes a queue (or stream) from that device's unbounded pool only for its GPU

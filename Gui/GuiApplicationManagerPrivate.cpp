@@ -69,58 +69,6 @@ GuiApplicationManagerPrivate::GuiApplicationManagerPrivate(GuiApplicationManager
 {
 }
 
-void
-GuiApplicationManagerPrivate::removePluginToolButtonInternal(const PluginGroupNodePtr& n,
-                                                             const QStringList& grouping)
-{
-    assert(grouping.size() > 0);
-
-    const std::list<PluginGroupNodePtr>& children = n->getChildren();
-    for (std::list<PluginGroupNodePtr>::const_iterator it = children.begin();
-         it != children.end(); ++it) {
-        if ( (*it)->getID() == grouping[0] ) {
-            if (grouping.size() > 1) {
-                QStringList newGrouping;
-                for (int i = 1; i < grouping.size(); ++i) {
-                    newGrouping.push_back(grouping[i]);
-                }
-                removePluginToolButtonInternal(*it, newGrouping);
-                if ( (*it)->getChildren().empty() ) {
-                    n->tryRemoveChild( it->get() );
-                }
-            } else {
-                n->tryRemoveChild( it->get() );
-            }
-            break;
-        }
-    }
-}
-
-void
-GuiApplicationManagerPrivate::removePluginToolButton(const QStringList& grouping)
-{
-    assert(grouping.size() > 0);
-
-    for (std::list<PluginGroupNodePtr>::iterator it = _topLevelToolButtons.begin();
-         it != _topLevelToolButtons.end(); ++it) {
-        if ( (*it)->getID() == grouping[0] ) {
-            if (grouping.size() > 1) {
-                QStringList newGrouping;
-                for (int i = 1; i < grouping.size(); ++i) {
-                    newGrouping.push_back(grouping[i]);
-                }
-                removePluginToolButtonInternal(*it, newGrouping);
-                if ( (*it)->getChildren().empty() ) {
-                    _topLevelToolButtons.erase(it);
-                }
-            } else {
-                _topLevelToolButtons.erase(it);
-            }
-            break;
-        }
-    }
-}
-
 PluginGroupNodePtr
 GuiApplicationManagerPrivate::findPluginToolButtonInternal(const std::list<PluginGroupNodePtr>& children,
                                                            const PluginGroupNodePtr& parent,

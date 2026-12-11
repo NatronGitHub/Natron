@@ -1013,13 +1013,17 @@ GuiApplicationManager::onPluginLoaded(Plugin* plugin)
     QStringList groupingWithID = groups;
 
     groupingWithID.push_back(pluginID);
-    PluginGroupNodePtr child = findPluginToolButtonOrCreate( groupingWithID,
-                                                                             pluginLabel,
-                                                                             groupIconPath,
-                                                                             pluginIconPath,
-                                                                             plugin->getMajorVersion(),
-                                                                             plugin->getMinorVersion(),
-                                                                             plugin->getIsUserCreatable() );
+    // the menus list only the plug-ins that are user-creatable (and so offered): the others keep their shortcuts, for
+    // their nodes and for when they are offered again (onOfferedPluginsChanged())
+    if ( plugin->getIsUserCreatable() ) {
+        findPluginToolButtonOrCreate( groupingWithID,
+                                      pluginLabel,
+                                      groupIconPath,
+                                      pluginIconPath,
+                                      plugin->getMajorVersion(),
+                                      plugin->getMinorVersion(),
+                                      true );
+    }
     for (int i = 0; i < groups.size(); ++i) {
         shortcutGrouping.push_back( QLatin1Char('/') );
         shortcutGrouping.push_back(groups[i]);
@@ -1070,10 +1074,28 @@ GuiApplicationManager::onPluginLoaded(Plugin* plugin)
 } // GuiApplicationManager::onPluginLoaded
 
 void
-GuiApplicationManager::ignorePlugin(Plugin* plugin)
+GuiApplicationManager::onOfferedPluginsChanged()
 {
-    _imp->removePluginToolButton( plugin->getGrouping() );
-    _imp->removeKeybind( QString::fromUtf8(kShortcutGroupNodes), plugin->getPluginID() );
+    // the tree of the plug-in menus again, in the order of onAllPluginsLoaded() (addKeybind() keeps the existing ones)
+    _imp->_topLevelToolButtons.clear();
+    const PluginsMap& plugins = getPluginsList();
+    for (PluginsMap::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
+        for (PluginVersionsOrdered::reverse_iterator itver = it->second.rbegin(); itver != it->second.rend(); ++itver) {
+            if ( isListedPlugin(**itver) ) {
+                onPluginLoaded(*itver);
+            }
+        }
+    }
+    // and the menus of each window: the tool bar and the Node Graph's right-click menu (the Tab dialog lists the
+    // user-creatable plug-ins each time it opens)
+    const AppInstanceVec& apps = getAppInstances();
+    for (AppInstanceVec::const_iterator it = apps.begin(); it != apps.end(); ++it) {
+        GuiAppInstance* guiApp = dynamic_cast<GuiAppInstance*>( it->get() );
+        Gui* gui = guiApp ? guiApp->getGui() : 0;
+        if (gui) {
+            gui->rebuildPluginsToolButtons();
+        }
+    }
 }
 
 PluginGroupNodePtr

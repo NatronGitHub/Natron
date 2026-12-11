@@ -87,6 +87,10 @@ public:
 
     void setAction(QAction* action);
 
+    /// deletes the menu (of a group: its action goes with it) or the action (of a plug-in), which the Gui owns, when
+    /// the event loop gets back (QObject::deleteLater())
+    void deleteMenuAndActionLater();
+
     PluginGroupNodePtr getPluginToolButton() const;
 
 public Q_SLOTS:
