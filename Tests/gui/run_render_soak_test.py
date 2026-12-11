@@ -43,7 +43,11 @@ A watchdog follows the progress: the "<Write> ==> Frame: N" lines of NatronRende
 output directory. When nothing progresses for --stall-timeout seconds, it prints the backtrace of every thread
 (by sending SIGABRT to NatronRenderer under natron-lldb.sh, else by attaching lldb or gdb), saves it in the
 output directory, kills NatronRenderer, and the test fails. A run also fails if a frame is missing, or if
-NatronRenderer exits with an unexpected status.
+NatronRenderer exits with an unexpected status. When gdb is found (Windows and Linux, not under a debugger wrapper),
+NatronRenderer gets NATRON_BACKTRACE_COMMAND: on an abort (a failed assert) or a crash, and on the clip thread storage
+diagnostics, it prints the backtraces of all its threads itself (gdb attached to it), which the test shows as they come
+and saves in backtrace.txt; on Windows the abort of a failed assert ends in a fast fail, which no debugger running NatronRenderer
+would see.
 
 Options:
   --frames N         frames per Write node (default 120)
@@ -64,7 +68,8 @@ Options:
 
 Exit status: 0 on success, 77 if skipped (no OpenColorIO configuration, or the plug-ins of openfx-misc and
 openfx-io are not on OFX_PLUGIN_PATH), 1 on failure (including a graph whose project could not be saved). A stall
-prints "SOAK STALL". SOAK_HANG_FRAME=<n> makes the Python driver hang at frame n, to check the watchdog.
+prints "SOAK STALL". SOAK_HANG_FRAME=<n> makes the Python driver hang at frame n, to check the watchdog;
+SOAK_CRASH_FRAME=<n> makes NatronRenderer abort at frame n of the Python driver, to check the backtraces.
 """
 
 import argparse
@@ -72,6 +77,7 @@ import itertools
 import json
 import math
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -105,6 +111,12 @@ CONFIGS = {
     "parallel8lowram": ["nParallelRenders=8", "maxRAMPercent=1"],
 }
 DEBUGGER_TIMEOUT = 120  # seconds for a debugger to print the backtraces of a stalled NatronRenderer
+# The lines around the backtraces that NatronRenderer prints itself (NATRON_BACKTRACE_COMMAND, Engine/DebuggerBacktrace.h)
+BACKTRACE_BEGIN = "NATRON BACKTRACE BEGIN"
+BACKTRACE_END = "NATRON BACKTRACE END"
+# seconds that NatronRenderer may be silent while it prints them (gdb reads the symbols of every DLL first): not a
+# stall. At most 3 per run (Engine/DebuggerBacktrace.h), within the 900 s of RenderSoakTest in ctest
+BACKTRACE_TIMEOUT = 240
 INPUT_FRAMES = 50  # frames of the sequence that the Read node of the writers graph reads (it loops)
 # The nodes (by name prefix) of each graph whose render statistics (NatronRenderer -s) must show a cache miss at each
 # frame, in the statistics of at least one Write node: the frame was rendered, not taken from a cache. Frame-varying
@@ -117,7 +129,8 @@ BAYMAX_IDIFF_OPTS = ["-warn", "0.001", "-fail", "0.008", "-failpercent", "0.2", 
                      "-scale", "30"]
 # Lines that NatronRenderer prints when the clip thread storage of an action disappears during the action (#2124): the
 # run fails, with these lines
-TLS_DIAGNOSTICS = ("OfxClipInstance::invalidateClipTLS():", "AppTLS::cleanupTLSForThread():")
+TLS_DIAGNOSTICS = ("OfxClipInstance::invalidateClipTLS():", "AppTLS::cleanupTLSForThread():",
+                   "OfxClipInstance::setClipTLS():", "TLSHolder::getOrCreateTLSData():")
 # Run by NatronRenderer -l: on a BayMax project, and on the saved projects of the other graphs
 BAYMAX_ONLOAD = os.path.join(HERE, "render_soak_baymax_onload.py")
 GAIN_ONLOAD = os.path.join(HERE, "render_soak_gain_onload.py")
@@ -165,6 +178,7 @@ class Watchdog:
         self.lines = []
         self.last_progress = time.time()
         self.longest_gap = 0.
+        self.in_backtrace = False  # between the BACKTRACE_BEGIN and BACKTRACE_END lines
         self.lock = threading.Lock()
 
     def _read(self, stream):
@@ -176,6 +190,12 @@ class Watchdog:
                     self.lines.append(line)
                     if " ==> Frame: " in line or line.startswith("SOAK "):
                         self._progress()
+                    elif line.startswith(BACKTRACE_BEGIN) or line.startswith(BACKTRACE_END):
+                        self.in_backtrace = line.startswith(BACKTRACE_BEGIN)
+                        self._progress()
+                        sys.stdout.write(line + "\n")  # shown as they come: a ctest timeout doesn't lose them
+                    elif self.in_backtrace:
+                        sys.stdout.write(line + "\n")
 
     def output_lines(self):
         """A copy of the lines that the command printed so far."""
@@ -226,7 +246,9 @@ class Watchdog:
                     files = current
                     self._progress()
                 idle = time.time() - self.last_progress
-            if idle > self.stall_timeout:
+                # NatronRenderer printing its backtraces makes no progress
+                timeout = max(self.stall_timeout, BACKTRACE_TIMEOUT) if self.in_backtrace else self.stall_timeout
+            if idle > timeout:
                 stalled = True
                 print("SOAK STALL: no progress for %.0f s, taking the backtraces of all threads" % idle)
                 sys.stdout.flush()
@@ -236,6 +258,8 @@ class Watchdog:
             natronrunner.kill_tree(proc)
         status = proc.wait()
         reader.join(timeout=30)
+        if not reader.is_alive():  # else it is in readline() (a descendant holds the pipe), which close() would wait for
+            proc.stdout.close()
         if stalled and self.wrapped:
             # the debugger wrapper printed the backtraces in its log, with the output of NatronRenderer
             with self.lock:
@@ -259,6 +283,42 @@ def renderer_pids(proc):
         if "NatronRenderer" in os.path.basename(comm):
             ret.append(pid)
     return ret or [proc.pid]
+
+
+def backtrace_command(wrapped):
+    """NATRON_BACKTRACE_COMMAND for NatronRenderer (see the module docstring), or None.
+
+    gdb attached to NatronRenderer ("%p"), which runs it: on Windows and Linux. None under a debugger wrapper (gdb can't
+    attach to a process that is being debugged), without gdb, and on macOS (lldb would need the authorization to
+    attach to its parent; natron-lldb.sh, --debugger, prints the backtraces there). A NATRON_BACKTRACE_COMMAND of the
+    environment is kept as it is.
+    """
+    if os.environ.get("NATRON_BACKTRACE_COMMAND"):
+        return os.environ["NATRON_BACKTRACE_COMMAND"]
+    if wrapped or sys.platform == "darwin":
+        return None
+    gdb = os.environ.get("SOAK_GDB") or shutil.which("gdb")
+    if not gdb:
+        return None
+    cmd = [gdb, "-nx", "-batch", "-p", "%p", "-ex", "set pagination off", "-ex", "info threads",
+           "-ex", "thread apply all bt", "-ex", "detach"]
+    # NatronRenderer runs it with CreateProcess on Windows, with /bin/sh elsewhere
+    return subprocess.list2cmdline(cmd) if sys.platform == "win32" else " ".join(shlex.quote(c) for c in cmd)
+
+
+def backtrace_sections(lines):
+    """The lines that NatronRenderer printed from each BACKTRACE_BEGIN line to its BACKTRACE_END line (included), or to
+    the last line if it has none."""
+    ret = []
+    inside = False
+    for line in lines:
+        if line.startswith(BACKTRACE_BEGIN):
+            inside = True
+        if inside:
+            ret.append(line)
+        if line.startswith(BACKTRACE_END):
+            inside = False
+    return ret
 
 
 def debugger_command(pid):
@@ -484,7 +544,8 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
     gain = 1 + (index % 10 + 1) * 1e-6
     stats = ["-s"] if with_stats and driver == "cli" else []
     base_env = dict(SOAK_OUT=out_dir, SOAK_GRAPH=graph, SOAK_SIZE=opts.size, SOAK_INPUT=os.path.join(work, "input"),
-                    NATRON_DISK_CACHE_PATH=cache, SOAK_RUN_GAIN=repr(gain))
+                    NATRON_DISK_CACHE_PATH=cache, SOAK_RUN_GAIN=repr(gain),
+                    NATRON_BACKTRACE_COMMAND=backtrace_command(bool(wrapper)))
     if any(s.startswith("unreachableRAMPercent=") for s in CONFIGS[config]):
         base_env["NATRON_MEMORY_PRESSURE_SOURCE"] = "freeram"
     summary = {"run": index, "graph": graph, "driver": driver, "config": config, "frames": last - first + 1,
@@ -526,12 +587,17 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
         status, stalled, backtrace = watchdog.run()
         last_lines = watchdog.output_lines()
         summary["longest_gap"] = round(max(summary["longest_gap"], watchdog.longest_gap), 1)
+        # the backtraces that NatronRenderer printed itself (NATRON_BACKTRACE_COMMAND), shown as they came: saved
+        backtraces = backtrace_sections(last_lines)
         if stalled:
             summary["result"] = "STALL"
-            with open(os.path.join(run_dir, "backtrace.txt"), "w") as f:
-                f.write(backtrace)
+            with open(os.path.join(run_dir, "backtrace.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(backtraces + [backtrace]) + "\n")
             summary["details"] = "no progress for %g s; backtraces in %s" % (opts.stall_timeout, run_dir)
             break
+        if backtraces:
+            with open(os.path.join(run_dir, "backtrace.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(backtraces) + "\n")
         # looked for first: a run that then crashed shows them too, and they may be before its last lines
         diagnostics = [line for line in last_lines if any(d in line for d in TLS_DIAGNOSTICS)]
         older_natron = "SOAK no natron.quit(): no abort" in last_lines  # it can't abort: exit status 0
@@ -542,7 +608,7 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
             break
         if diagnostics:
             summary["result"] = "FAIL"
-            summary["details"] = "clip thread storage removed during an action; log: %s" % log
+            summary["details"] = "a diagnostic of the thread storage of an action; log: %s" % log
             sys.stdout.write("\n".join(diagnostics[:20]) + "\n")
             break
     summary["seconds"] = round(time.time() - start, 1)

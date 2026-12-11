@@ -24,6 +24,7 @@ set(Tests_SOURCES
     CacheHolderID_Test.cpp
     CUDARender_Test.cpp
     Curve_Test.cpp
+    DebuggerBacktrace_Test.cpp
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
     DocumentationServer_Test.cpp
@@ -527,6 +528,11 @@ if(Python3_Interpreter_FOUND)
                 --frames 60 --stall-timeout 120 --configs default,1thread,parallel2,lowram
                 --ofx-path "${NATRON_TESTS_OFX_PLUGIN_DIR}")
     set_tests_properties(RenderSoakTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    # the soak script itself, without NatronRenderer: the backtraces that NatronRenderer prints on an abort (#2189)
+    # are shown whole, and its watchdog doesn't take them for a stall
+    add_test(NAME RenderSoakScriptTest
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gui/check_render_soak_script.py)
+    set_tests_properties(RenderSoakScriptTest PROPERTIES TIMEOUT 120)
     # the same with multithreading off (noRenderThreads=-1, in which NatronRenderer crashed after a blocking render:
     # #2019, #2056), in a separate test so that a failure names it: the Python driver (renders from Python, an
     # abort and a restart) on both graphs. Not in --configs above: run N takes configuration N, and there are four

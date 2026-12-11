@@ -5,7 +5,9 @@ name: Render soak
 # several Write nodes, Natron-Tests' BayMax project, a sequential plug-in and WriteFFmpeg, renders driven from the
 # command line and from Python, an abort and a restart, and threading settings from single-threaded to 8 parallel
 # renders. When a render makes no progress for stall_timeout seconds, it saves the backtraces of all threads (gdb)
-# and fails. The logs, backtraces and summary are in the "render soak" artifacts. ctest runs a short version
+# and fails; on an abort (a failed assert) or a crash, NatronRenderer prints them itself (gdb attached to it, see
+# NATRON_BACKTRACE_COMMAND in run_render_soak_test.py). The logs, backtraces and summary are in the "render soak"
+# artifacts. ctest runs a short version
 # (RenderSoakTest, without BayMax) in every CI build.
 #
 # On demand only (it takes hours). What is soaked (natron_build):

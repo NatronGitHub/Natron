@@ -130,6 +130,7 @@
 #include "Engine/AppInstance.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CLArgs.h"
+#include "Engine/DebuggerBacktrace.h"
 #include "Engine/DiskCacheNode.h"
 #include "Engine/Dot.h"
 #include "Engine/FileSystemModel.h"
@@ -274,6 +275,9 @@ backTraceSigSegvHandler(int sig,
     char **messages = (char **)NULL;
     int i, trace_size = 0;
     ucontext_t *uc = (ucontext_t *)secret;
+
+    // all the threads, when the tests ask for it (NATRON_BACKTRACE_COMMAND); below, the crashing thread only
+    DebuggerBacktrace::printFatal(sig == SIGSEGV ? "SIGSEGV" : "signal");
 
     /* Do something useful with siginfo_t */
     if (sig == SIGSEGV) {
@@ -939,6 +943,9 @@ AppManager::loadInternal(const CLArgs& cl)
     _imp->missingPluginsAction = cl.getMissingPluginsAction();
 
     Log::instance(); //< enable logging
+
+    // the tests' NATRON_BACKTRACE_COMMAND: the backtraces of all the threads on an abort
+    DebuggerBacktrace::installFromEnvironment();
 
 # ifdef __NATRON_UNIX__
     setUpShutDownSignalNotifier();
