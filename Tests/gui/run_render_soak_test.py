@@ -728,6 +728,11 @@ def main(argv):
         print("SKIP: the writers of openfx-io need an OpenColorIO configuration: set OCIO")
         return natronrunner.SKIP
     opts.idiff_path = opts.idiff or shutil.which("idiff") or ""
+    # a package or commit from before --cache-dir (render_soak.yml package_run_id, natron_ref) rejects it: use
+    # NATRON_DISK_CACHE_PATH alone
+    natronrunner.CACHE_DIR_OPTION = natronrunner.has_cache_dir_option(wrapper + [opts.renderer])
+    if not natronrunner.CACHE_DIR_OPTION:
+        print("%s has no --cache-dir option: the runs set NATRON_DISK_CACHE_PATH only" % opts.renderer)
     work = opts.out or tempfile.mkdtemp(prefix="natron-soak-")
     os.makedirs(work, exist_ok=True)
     try:
