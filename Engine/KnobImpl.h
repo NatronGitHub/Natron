@@ -1273,7 +1273,8 @@ Knob<T>::setValue(const T & v,
                 std::lock_guard<std::recursive_mutex> k(_valueMutex);
                 _guiValues[dimension] = v;
             }
-            if ( !isValueChangesBlocked() ) {
+            // in Knob<T>::setValues(), one call after all the dimensions (KnobDimensionsChange_RAII)
+            if ( !isValueChangesBlocked() && !KnobDimensionsChange_RAII::collectQueued(this, time, view, reason) ) {
                 holder->onKnobValueChanged_public(this, reason, time, view, true);
             }
 
@@ -1380,13 +1381,15 @@ Knob<T>::setValues(const T& value0,
     bool hasChanged = false;
     assert(getDimension() == 2);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValue(value0, view, 0 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValue(value1, view, 1 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -1444,15 +1447,17 @@ Knob<T>::setValues(const T& value0,
     bool hasChanged = false;
     assert(getDimension() == 3);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValue(value0, view,  0 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValue(value1, view, 1 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValue(value2, view, 2 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -1487,17 +1492,19 @@ Knob<T>::setValues(const T& value0,
     bool hasChanged = false;
     assert(getDimension() == 4);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValue(value0, view, 0, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValue(value1, view, 1, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValue(value2, view, 2, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValue(value3, view, 3, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -1763,13 +1770,15 @@ Knob<T>::setValuesAtTime(double time,
     bool hasChanged = false;
     assert(getDimension() == 2);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValueAtTime(time, value0, view, 0 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValueAtTime(time, value1, view, 1 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -1816,15 +1825,17 @@ Knob<T>::setValuesAtTime(double time,
     bool hasChanged = false;
     assert(getDimension() == 3);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValueAtTime(time, value0, view, 0 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValueAtTime(time, value1, view, 1 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValueAtTime(time, value2, view, 2 + dimensionOffset, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -1871,17 +1882,19 @@ Knob<T>::setValuesAtTime(double time,
     bool hasChanged = false;
     assert(getDimension() == 4);
     beginChanges();
-    blockValueChanges();
+    // one change of the knob, reported with all its new values: the handler sees no half-set value, and the
+    // listeners of every dimension are refreshed
+    KnobDimensionsChange_RAII change(this);
     ret = setValueAtTime(time, value0, view, 0, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValueAtTime(time, value1, view, 1, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     ret = setValueAtTime(time, value2, view, 2, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
-    unblockValueChanges();
     ret = setValueAtTime(time, value3, view, 3, reason, &newKey, hasChanged);
     hasChanged |= (ret != eValueChangedReturnCodeNothingChanged);
     Q_UNUSED(hasChanged);
+    change.end();
     endChanges();
     if (doEditEnd) {
         effect->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
@@ -3152,10 +3165,15 @@ Knob<T>::dequeueValuesSet(bool disableEvaluation)
     ret |= !dimensionChanged.empty();
 
     if ( !disableEvaluation && !dimensionChanged.empty() ) {
+        // the dimensions set with the same reason during the render are one change of the knob
+        std::map<ValueChangedReasonEnum, std::set<int> > dimensionsByReason;
+        for (std::map<int, ValueChangedReasonEnum>::iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
+            dimensionsByReason[it->second].insert(it->first);
+        }
         beginChanges();
         double time = getCurrentTime();
-        for (std::map<int, ValueChangedReasonEnum>::iterator it = dimensionChanged.begin(); it != dimensionChanged.end(); ++it) {
-            evaluateValueChange(it->first, time, ViewIdx(0), it->second);
+        for (std::map<ValueChangedReasonEnum, std::set<int> >::iterator it = dimensionsByReason.begin(); it != dimensionsByReason.end(); ++it) {
+            evaluateValueChanges(it->second, time, ViewIdx(0), it->first);
         }
         endChanges();
     }

@@ -27,7 +27,8 @@
 // host that sent kOfxChangeUserEdited after a project load would overwrite the values saved in the project. "file" is
 // never set by the plug-in. Like AppendClip (openfx-misc) with its read-only "lastFrame", if "setDerived" is on, the
 // plug-in sets "derived" to the height of the Source RoD on any clip change of Source, and getClipPreferences gives the
-// output that frame rate: a value changed in the action after the project load must update the metadata. Like
+// output that frame rate: a value changed in the action after the project load must update the metadata. If
+// "setDerived2D" is on, it sets the 2D "derived2D" to the width and height of that RoD in one paramSetValue(). Like
 // WriteFFmpeg with its info parameters, if "setInfo" is on, the plug-in sets "info", which is neither saved
 // (kOfxParamPropPersistant = 0) nor rendered (kOfxParamPropEvaluateOnChange = 0), to the width of the Source RoD on any
 // clip change of Source. A change of "readSource" reads the RoD of Source in kOfxActionInstanceChanged, as an analysis
@@ -162,6 +163,15 @@ describeInContext(OfxImageEffectHandle effect)
         return kOfxStatFailed;
     }
     gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setDerived2D", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetInt(props, kOfxParamPropDefault, 0, 0);
+    if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble2D, "derived2D", &props) != kOfxStatOK) {
+        return kOfxStatFailed;
+    }
+    gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
+    gPropSuite->propSetDouble(props, kOfxParamPropDefault, 1, 0.);
     if (gParamSuite->paramDefine(paramSet, kOfxParamTypeBoolean, "setInfo", &props) != kOfxStatOK) {
         return kOfxStatFailed;
     }
@@ -238,6 +248,13 @@ clipChanged(OfxImageEffectHandle effect,
     // on any change of the source: the value derived from it
     if ( hasRoD && (clipName == kOfxImageEffectSimpleSourceClipName) && getSetDerived(effect, 0) ) {
         gParamSuite->paramSetValue(getParam(effect, "derived"), rod.y2 - rod.y1);
+    }
+    if ( hasRoD && (clipName == kOfxImageEffectSimpleSourceClipName) ) {
+        OfxParamHandle setDerived2D = getParam(effect, "setDerived2D");
+        int on = 0;
+        if ( setDerived2D && (gParamSuite->paramGetValue(setDerived2D, &on) == kOfxStatOK) && on ) {
+            gParamSuite->paramSetValue(getParam(effect, "derived2D"), rod.x2 - rod.x1, rod.y2 - rod.y1);
+        }
     }
 
     // on any change of the source: a display-only value derived from it

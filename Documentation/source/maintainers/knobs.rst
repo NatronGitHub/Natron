@@ -112,6 +112,14 @@ plug-in still gets one ``kOfxActionInstanceChanged`` per value. What it groups
 is the evaluation: ``evaluate`` is deferred until the outermost
 ``endChanges()``, so there is only one render.
 
+A write of several dimensions of one knob is one change, though:
+``Knob<T>::setValues()``, the OpenFX ``paramCopy``, the Python ``set(x, y)``
+of a multi-dimensional parameter and the paste of a parameter all report it
+once, after all the dimensions are set, so that the handler sees no half-set
+value and the listeners of every dimension are refreshed. They set the dimensions inside a
+``KnobDimensionsChange_RAII``, which collects the knob's changes, or call
+``KnobI::evaluateValueChanges()`` with the dimensions that changed.
+
 If the holder cannot take a new value right now, ``setValue`` queues the change
 (``_setValuesQueue``). For an effect, this happens while its node is rendering,
 except in background mode (``EffectInstance::canSetValue``, used by

@@ -4362,8 +4362,10 @@ Project::setFrameRange(int first,
                        int last)
 {
     beginChanges();
+    KnobDimensionsChange_RAII change(_imp->frameRange); // one change of the range: its handler sees both ends
     _imp->frameRange->setValue(first, ViewSpec::all(), 0);
     _imp->frameRange->setValue(last, ViewSpec::all(), 1);
+    change.end();
     endChanges();
 }
 
@@ -4373,11 +4375,7 @@ Project::recomputeFrameRangeFromReaders()
     int first = 1, last = 1;
 
     recomputeFrameRangeForAllReaders(&first, &last);
-
-    beginChanges();
-    _imp->frameRange->setValue(first, ViewSpec::all(), 0);
-    _imp->frameRange->setValue(last,  ViewSpec::all(), 1);
-    endChanges();
+    setFrameRange(first, last);
 }
 
 void

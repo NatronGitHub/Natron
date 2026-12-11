@@ -973,10 +973,13 @@ Int2DParam::set(int x,
         return;
     }
     knob->beginChanges();
+    // one change of the parameter: the callbacks see all the new values (KnobDimensionsChange_RAII)
+    KnobDimensionsChange_RAII change(knob);
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
     knob->setValue(y, ViewSpec::current(), 1);
+    change.end();
     knob->endChanges();
 }
 
@@ -991,12 +994,14 @@ Int3DParam::set(int x,
     }
 
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
     knob->setValue(y, ViewSpec::current(), 1);
     recordForUndoGroup(knob);
     knob->setValue(z, ViewSpec::current(), 2);
+    change.end();
     knob->endChanges();
 }
 
@@ -1649,6 +1654,7 @@ ColorParam::set(double r,
         return;
     }
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValue(r, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
@@ -1659,6 +1665,7 @@ ColorParam::set(double r,
         recordForUndoGroup(knob);
         knob->setValue(a, ViewSpec::current(), 3);
     }
+    change.end();
     knob->endChanges();
 }
 
@@ -1674,6 +1681,7 @@ ColorParam::set(double r,
         return;
     }
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValueAtTime(frame, r, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
@@ -1685,6 +1693,7 @@ ColorParam::set(double r,
         recordForUndoGroup(knob);
         knob->setValueAtTime(frame, a, ViewSpec::current(), 3);
     }
+    change.end();
     knob->endChanges();
 }
 

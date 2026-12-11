@@ -164,6 +164,8 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                            bool isRedo)
 {
     KnobIPtr internalKnob = _imp->knob.lock()->getKnob();
+    // the paste, and its undo, are one value change of the parameter, reported with all its pasted dimensions
+    KnobDimensionsChange_RAII change(internalKnob);
 
     switch (_imp->type) {
     case eKnobClipBoardTypeCopyAnim: {
@@ -251,6 +253,8 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
         break;
     }
     } // switch
+    // reported here, not by the destructor (see KnobDimensionsChange_RAII)
+    change.end();
 } // redo
 
 namespace {

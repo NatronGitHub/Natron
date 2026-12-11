@@ -898,6 +898,11 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
     const CurvePtr curve = from->getCurve(ViewIdx(0), 0);
     ASSERT_TRUE( bool(curve) );
     const std::string sawC("ChoiceRestore.instanceChanged.withIDs.2");
+    const auto changes = []() { // the instanceChanged actions of withIDs, whatever the value read
+        return NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.0") +
+               NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.1") +
+               NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.2");
+    };
     const auto check = [&](const char* paste) {
         EXPECT_EQ( 2, to->getValueAtTime(now) ) << paste; // c
         EXPECT_EQ( 0, to->getValueAtTime(now + 10.) ) << paste; // a
@@ -905,14 +910,20 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
         EXPECT_EQ( std::string("c"), to->getActiveEntry().id ) << paste;
     };
 
-    // Paste Animation: the curve and the options in one bracket
+    // Paste Animation, as PasteUndoCommand::copyFrom(): the curve and the options in one bracket, inside one
+    // KnobDimensionsChange_RAII, which makes the curve's change and the options' change one change
     int before = NatronTestPlugin::counter(sawC);
-    to->beginChanges();
-    to->cloneCurve(ViewSpec::all(), 0, *curve);
-    to->pasteKeyframeOptions(options, 0);
-    to->endChanges();
+    int changesBefore = changes();
+    {
+        KnobDimensionsChange_RAII change(to);
+        to->beginChanges();
+        to->cloneCurve(ViewIdx(0), 0, *curve);
+        to->pasteKeyframeOptions(options, 0);
+        to->endChanges();
+    }
     check("Paste Animation");
     EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) ); // the plug-in saw c at the current frame
+    EXPECT_EQ( changesBefore + 1, changes() ); // in one change
 
     // the editors: each keyframe, then the options
     to->removeAnimation(ViewSpec::all(), 0);
@@ -922,7 +933,9 @@ TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
     }
     ASSERT_EQ( 0, to->getValueAtTime(now) ); // the copied index: a
     before = NatronTestPlugin::counter(sawC);
+    changesBefore = changes();
     to->pasteKeyframeOptions(options, 0);
     check("editors");
     EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) );
+    EXPECT_EQ( changesBefore + 1, changes() );
 }
