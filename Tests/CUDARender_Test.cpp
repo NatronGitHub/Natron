@@ -44,6 +44,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxGPURender.h>
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
@@ -183,6 +185,15 @@ fakeUuid(int d)
     return s;
 }
 
+// NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1: Tests/wmain.cpp installed the fake driver before the plug-in scan (TestsCUDAFake)
+bool
+fakeAtStartup()
+{
+    const char* v = std::getenv("NATRON_TESTS_FAKE_CUDA_AT_STARTUP");
+
+    return v && (std::string(v) == "1");
+}
+
 bool
 realDriver()
 {
@@ -203,7 +214,12 @@ class CUDAScope
 public:
     explicit CUDAScope(int fakeDevices = 2)
     {
-        if ( !NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCPU, kGPUApisNoCUDAStream }) ) {
+        // GPUApisNoCPU (CPU "false") is required by the tests that use it (noCPUOffered()): the plug-in scan offers it
+        // only if the host had one of its GPU APIs at startup, before the fake driver below (unless
+        // NATRON_TESTS_FAKE_CUDA_AT_STARTUP, fakeAtStartup())
+        _noCPUOffered = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported,
+                                                                  kNatronTestGPUApisBufferProps });
+        if ( !NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCUDAStream }) ) {
             return;
         }
         if ( !cudaBackend() ) {
@@ -243,7 +259,11 @@ public:
             EXPECT_EQ(0, s.badCalls) << "every driver call had its context, every copy stayed in its allocation";
             EXPECT_EQ(0, s.liveAllocs) << "the sessions freed their device memory";
         }
-        if (_fake) {
+        if ( _fake && fakeAtStartup() ) {
+            // back to the fake driver of the startup (Tests/wmain.cpp), with its two devices, for the other tests
+            fake().reset();
+            appPTR->reprobeGPUApi(GPUApi::CUDA);
+        } else if (_fake) {
             // back to the machine's CUDA driver for the other tests
             setCUDAProcAddressForTests({});
             appPTR->reprobeGPUApi(GPUApi::CUDA);
@@ -254,6 +274,10 @@ public:
     CUDAScope& operator=(const CUDAScope&) = delete;
 
     bool ok() const { return _ok; }
+    /// whether the plug-in scan offered GPUApisNoCPU: the host had one of its GPU APIs at startup. In Tests the fake
+    /// driver is installed after the scan (before it, every other test would have a CUDA device); TestsCUDAFake installs
+    /// it at startup (NATRON_TESTS_FAKE_CUDA_AT_STARTUP), so that these tests run on any machine
+    bool noCPUOffered() const { return _noCPUOffered; }
     /// on the fake driver (its control functions can be used)
     bool isFake() const { return _fake; }
     /// the fake driver's sticky error on device (natronFakeCudaSetStickyError()); no memory check at the end
@@ -276,6 +300,7 @@ private:
     bool _ok = false;
     bool _fake = false;
     bool _stickyError = false;
+    bool _noCPUOffered = false;
 };
 } // anon namespace
 
@@ -398,6 +423,9 @@ TEST_F(CUDARender, FailedRenderIsRetriedWithoutCUDA)
     EXPECT_EQ( 1, counter("GPUApis.CPU") - cpu );
     EXPECT_NEAR( kNatronTestGPUApisCPU, value(image, 10, 10, 0), kTolerance ) << "rendered again on the CPU";
 
+    if ( !NatronTestPlugin::requireGPUOnlyTestPluginPart( kGPUApisNoCPU, cuda.noCPUOffered() ) ) {
+        return;
+    }
     NodePtr noCPU = nodes.create(kGPUApisNoCPU);
     ASSERT_TRUE(noCPU);
     ASSERT_TRUE( setBool(noCPU, "failCUDA", true) );
@@ -635,7 +663,8 @@ TEST_F(CUDARender, MixedTreeWithOpenGLAndCPU)
 TEST_F(CUDARender, NoCPUPluginUnderTilesAndThreadFunctions)
 {
     CUDAScope cuda;
-    if ( !cuda.ok() || !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
+    if ( !cuda.ok() || !NatronTestPlugin::requireGPUOnlyTestPlugin( kGPUApisNoCPU, cuda.noCPUOffered() ) ||
+         !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
         return;
     }
     {

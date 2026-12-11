@@ -20,7 +20,7 @@
 // GPU APIs and the levels that allow each one (chooseGPUApi()), the CPU when none is allowed or the plug-in can't
 // render on the CPU; the devices enabled from the keys stored in the Preferences (GPUDevices::enabled()), with a stored
 // device that is gone, the fallbacks, the software devices, and the keys of identical devices; the support of the
-// buffer APIs read from a plug-in's properties ("needed" the same way for OpenCL, Metal and CUDA); a queue that can't be
+// buffer APIs read from a plug-in's properties (a stray "needed" is "true" for OpenCL, Metal and CUDA); a queue that can't be
 // created, which disables its device only when the device is lost or after several failures in a row; the names
 // and values of the OpenGL settings and node parameters, which the shared settings keep; and the node checkbox of an
 // API that this build doesn't have, which a project keeps.
@@ -289,8 +289,9 @@ TEST(GPURender, SettingsNamesAndValues)
     }
 }
 
-// "needed" is GPUSupport::Needed for the three buffer APIs (so that the message of a failed render names the API the
-// plug-in needs), "true" or the other mode (OpenCL Images, Metal textures) is Yes; read whether the build has the API
+// "true" or the other mode (OpenCL Images, Metal textures) is Yes for the three buffer APIs, and so is "needed", a value
+// of kOfxImageEffectPropOpenGLRenderSupported only ("A host treats a plug-in's "needed" as "true"", ofxGPURender.h):
+// never Needed. Read whether the build has the API
 TEST(GPURender, BufferApiSupportFromProperties)
 {
     static const OFX::Host::Property::PropSpec specs[] = {
@@ -317,10 +318,10 @@ TEST(GPURender, BufferApiSupportFromProperties)
         props.setStringProperty(a.buffers, "true");
         EXPECT_EQ( GPUSupport::Yes, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
         props.setStringProperty(a.buffers, "needed");
-        EXPECT_EQ( GPUSupport::Needed, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
+        EXPECT_EQ( GPUSupport::Yes, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
         if (a.other) {
             props.setStringProperty(a.other, "true");
-            EXPECT_EQ( GPUSupport::Needed, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
+            EXPECT_EQ( GPUSupport::Yes, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
             props.setStringProperty(a.buffers, "false");
             EXPECT_EQ( GPUSupport::Yes, bufferApiSupport(a.api, props) ) << gpuApiName(a.api);
         }
@@ -328,16 +329,16 @@ TEST(GPURender, BufferApiSupportFromProperties)
     OFX::Host::Property::Set props(specs);
     props.setStringProperty(kOfxImageEffectPropCudaRenderSupported, "needed");
     EXPECT_EQ( GPUSupport::None, bufferApiSupport(GPUApi::OpenGL, props) );
-    // a plug-in that can't render on the CPU and needs OpenCL, with Metal "true" first in the order: OpenCL is the API
+    // a plug-in that can't render on the CPU and needs OpenGL, with Metal "true" first in the order: OpenGL is the API
     // the message names when neither may render
     std::array<GPUApiLevels, kGPUApiCount> levels;
     at(levels, GPUApi::Metal).plugin = GPUSupport::Yes;
-    at(levels, GPUApi::OpenCL).plugin = GPUSupport::Needed;
+    at(levels, GPUApi::OpenGL).plugin = GPUSupport::Needed;
     const GPUApiChoice choice = chooseGPUApi(levels, 0, false);
     EXPECT_FALSE(choice.api);
     EXPECT_FALSE(choice.cpu);
     ASSERT_TRUE(choice.refused);
-    EXPECT_EQ(GPUApi::OpenCL, *choice.refused);
+    EXPECT_EQ(GPUApi::OpenGL, *choice.refused);
 }
 
 namespace {
@@ -394,10 +395,12 @@ TEST(GPURender, QueueFailureDisablesTheDeviceOnlyWhenLostOrRepeated)
 // A node with a GPU API has the checkbox of each API that this build doesn't have too (CUDA on macOS, Metal on the
 // others), hidden and saved, so that a project made on another OS keeps the node's setting (the Preferences keep the
 // settings of every API on every OS too): whether this OS's plug-in declares that API (net.natron.test.GPUApis) or not
-// (net.natron.test.GPUApisNoCPUNoGL, as plug-ins built per OS often do)
+// (net.natron.test.GPUApisNoCPUNoGL, as plug-ins built per OS often do). GPUApisNoCPUNoGL can't render on the CPU: the
+// plug-in scan offers it only if the host had one of its APIs at startup (OpenCL, and Metal or CUDA), else that part
+// is skipped (TestsCUDAFake runs it on the fake CUDA driver)
 TEST(GPURender, NodeKeepsTheCheckboxOfAnApiNotBuilt)
 {
-    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis", "net.natron.test.GPUApisNoCPUNoGL" }) ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis" }) ) {
         return;
     }
 #ifdef __APPLE__
@@ -405,13 +408,20 @@ TEST(GPURender, NodeKeepsTheCheckboxOfAnApiNotBuilt)
 #else
     const GPUApi notBuilt = GPUApi::Metal;
 #endif
+    std::vector<const char*> ids = { "net.natron.test.GPUApis" };
+    if ( NatronTestPlugin::requireGPUOnlyTestPluginPart( "net.natron.test.GPUApisNoCPUNoGL",
+                                                         NatronTestPlugin::hostSupportsAnyGPUApi({ kNatronTestGPUApisBufferProps }) ) ) {
+        ids.push_back("net.natron.test.GPUApisNoCPUNoGL");
+    } else if ( HasFailure() ) {
+        return;
+    }
     ASSERT_FALSE( appPTR->getGPUBackend(notBuilt) );
     const std::string name = std::string("enable") + gpuApiName(notBuilt) + "Rendering";
     QTemporaryDir tmpDir;
     ASSERT_TRUE( tmpDir.isValid() );
     const QString dir = tmpDir.path() + QLatin1Char('/');
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    for (const char * id : { "net.natron.test.GPUApis", "net.natron.test.GPUApisNoCPUNoGL" }) {
+    for (const char * id : ids) {
         SCOPED_TRACE(id);
         const bool declares = std::string(id) == "net.natron.test.GPUApis";
         project->resetProject();

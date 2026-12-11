@@ -92,18 +92,20 @@ enum class GPUSupport
 {
     None,  ///< not supported
     Yes,   ///< supported
-    Needed ///< "needed": "a plug-in has to have [that API's] render support, without which it cannot work"
-    ///< (ofxGPURender.h). Natron still renders a plug-in that needs OpenCL, Metal or CUDA on the CPU unless it
-    ///< sets kOfxImageEffectPropCPURenderSupported to "false" (EffectInstance::canRenderOnCPU())
+    Needed ///< OpenGL only: "needed", "a plug-in has to have OpenGL support, without which it cannot work"
+    ///< (ofxGPURender.h), or "true" with kOfxImageEffectPropCPURenderSupported "false" (OpenGLBackend). The buffer
+    ///< APIs have no "needed" (a plug-in's is "true"): a plug-in that can only render with them sets the CPU to
+    ///< "false" (EffectInstance::canRenderOnCPU())
 };
 
 /**
  * @brief The support of an API whose images are buffers (OpenCL, Metal, CUDA) in the properties of a plug-in
- * descriptor or instance, whether this build has the API or not: Needed if its buffer property
+ * descriptor or instance, whether this build has the API or not: Yes if its buffer property
  * (kOfxImageEffectPropOpenCLRenderSupported, kOfxImageEffectPropMetalRenderSupported,
- * kOfxImageEffectPropCudaRenderSupported) is "needed", Yes if it is "true" or if its other mode
- * (kOfxImageEffectPropOpenCLSupported, Images; kOfxImageEffectPropMetalTextureSupported, textures) is "true", else
- * None. None for OpenGL (OfxEffectInstance::supportsOpenGLRender()).
+ * kOfxImageEffectPropCudaRenderSupported) is "true" (or "needed", which "A host treats [...] as "true"",
+ * ofxGPURender.h), or if its other mode (kOfxImageEffectPropOpenCLSupported, Images;
+ * kOfxImageEffectPropMetalTextureSupported, textures) is "true", else None; never Needed. None for OpenGL
+ * (OfxEffectInstance::supportsOpenGLRender()).
  **/
 GPUSupport bufferApiSupport(GPUApi api, const OFX::Host::Property::Set& props);
 
