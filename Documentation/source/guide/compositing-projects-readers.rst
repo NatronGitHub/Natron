@@ -180,10 +180,12 @@ more formats.
        JPEG with an HDR gain map, as written by recent phones) as its HDR
        image: linear, 16-bit float, with alpha. That image keeps the
        primaries of the file (Display P3 on most phones, sometimes
-       Rec. 2020), but ReadOIIO reads it as linear Rec. 709, without a
-       gamut conversion, unless the OCIO config has a ``lin_p3d65_scene``
-       or ``lin_rec2020_scene`` color space: a Display P3 image then
-       looks slightly desaturated.
+       Rec. 2020). ReadOIIO picks the OCIO config's matching linear
+       color space (by name, alias, role, interop ID, or OCIO's
+       built-in color space recognition). If the config has none, as
+       in the blender, natron and nuke-default configs, it reads the
+       image as linear Rec. 709 without a gamut conversion and shows a
+       warning; a Display P3 image then looks slightly desaturated.
    * - JPEG 2000
      - ``jp2``, ``j2k``
      - ReadOIIO
@@ -346,6 +348,11 @@ converts back to its **File Colorspace** using its **Input Premult**. These
 parameters are guessed from the file type, so check them with log footage and
 with files that do not follow the usual conventions (see
 :ref:`fr.inria.built-in.Read` and :ref:`fr.inria.built-in.Write`).
+ReadOIIO guesses the **File Colorspace** from the color space that the file
+declares, when the OCIO config has a matching one, and from the bit depth when
+the file declares none. If the file declares a color space that the config
+lacks, ReadOIIO reads it as the config's ``scene_linear``, or as the bit depth
+suggests, and shows a warning until you set the **File Colorspace** yourself.
 
 .. _compositing-projects-readers-patterns:
 
