@@ -1543,26 +1543,31 @@ OutputSchedulerThread::notifyFrameRendered(int frame,
         }
         //renderingIsFinished = _imp->renderFinished;
     } else {
-        nbTotalFrames = std::floor( (double)(runArgs->lastFrame - runArgs->firstFrame + 1) / runArgs->frameStep );
+        // the frames are rendered in order: the frames before this one, and this one once all its views are
+        nbTotalFrames = std::ceil( (double)(runArgs->lastFrame - runArgs->firstFrame + 1) / runArgs->frameStep );
         if (runArgs->processTimelineDirection == eRenderDirectionForward) {
             nbFramesRendered = (frame - runArgs->firstFrame) / runArgs->frameStep;
         } else {
             nbFramesRendered = (runArgs->lastFrame - frame) / runArgs->frameStep;
         }
+        if (isLastView) {
+            ++nbFramesRendered;
+        }
     } // if (policy == eSchedulingPolicyFFA) {
 
+    // nbFramesRendered, not nFramesRendered: the FFA count, read above under its mutex while the other parallel
+    // renders increment it, or the position of the frame in the Ordered policy, which doesn't count the frames
     double fractionDone = 0.;
     assert(nbTotalFrames > 0);
     if (nbTotalFrames != 0) {
-        QMutexLocker k(&_imp->renderFinishedMutex);
-        fractionDone = (double)_imp->nFramesRendered / nbTotalFrames;
+        fractionDone = (double)nbFramesRendered / nbTotalFrames;
     }
     assert(_imp->renderTimer);
     double timeSpentSinceStartSec = _imp->renderTimer->getTimeSinceCreation();
     double estimatedFps = (double)nbFramesRendered / timeSpentSinceStartSec;
     // total estimated time is: timeSpentSinceStartSec / fractionDone
     // remaining time is thus:
-    double timeRemaining = (nbTotalFrames <= 0 || _imp->nFramesRendered <= 0) ? -1. : timeSpentSinceStartSec / fractionDone - timeSpentSinceStartSec;
+    double timeRemaining = (nbTotalFrames <= 0 || nbFramesRendered <= 0) ? -1. : timeSpentSinceStartSec / fractionDone - timeSpentSinceStartSec;
 
     // If running in background, notify to the pipe that we rendered a frame
     if (isBackground) {

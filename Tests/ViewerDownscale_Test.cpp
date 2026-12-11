@@ -20,6 +20,7 @@
 // frames at one level, a coarser level (zooming out) uses the same frame at the finer level if it's already cached
 // (the node cache downscales it), without rendering the graph, and the downscaled image is the image rendered at that
 // level. The same holds for any node rendered at a render scale below 1, not only the Viewer's input.
+// Also the progress that a playback of the same headless Viewer reports (ViewerPlayback).
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -34,8 +35,13 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QThread>
 
 #include <gtest/gtest.h>
 
@@ -48,6 +54,7 @@
 #include "Engine/KnobTypes.h"
 #include "Engine/LibraryBinary.h"
 #include "Engine/Node.h"
+#include "Engine/OutputSchedulerThread.h"
 #include "Engine/Plugin.h"
 #include "Engine/OpenGLViewerI.h"
 #include "Engine/ParallelRenderArgs.h"
@@ -77,6 +84,9 @@ public:
     }
 
     double zoom = 1.;
+    // the frame range of the Viewer's timeline, which a playback plays
+    int firstFrame = 1;
+    int lastFrame = 1;
 
     virtual bool isViewerUIVisible() const OVERRIDE FINAL
     {
@@ -209,8 +219,8 @@ public:
     }
     virtual void getViewerFrameRange(int* first, int* last) const OVERRIDE FINAL
     {
-        *first = 1;
-        *last = 1;
+        *first = firstFrame;
+        *last = lastFrame;
     }
 
     virtual ViewerCompositingOperatorEnum getCompositingOperator() const OVERRIDE FINAL
@@ -389,6 +399,10 @@ public:
     }
 
     bool isValid() const { return bool(_node); }
+
+    ViewerInstance* viewer() const { return _node->isEffectViewer(); }
+
+    HeadlessViewerUI& ui() { return _ui; }
 
     // Shows the frames first-last at zoom, as the playback does
     void play(double zoom,
@@ -880,4 +894,64 @@ TEST(ViewerDownscale, DiskCacheImageAtFinerScaleIsDownscaledOnDisk)
         EXPECT_TRUE(found) << "level " << level;
     }
     appPTR->clearDiskCache();
+}
+
+// The progress that a playback reports with each frame it shows (RenderEngine::frameRendered) is the part of the
+// Viewer's frame range shown so far, up to 1 at its last frame: the Ordered scheduling of the Viewer counts the
+// frames by their position in the range, including the frame just shown
+TEST(ViewerPlayback, ProgressIsThePartOfTheRangeShown)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ASSERT_TRUE( bool(app) );
+    NatronTest::NodeScope nodes;
+    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+    ASSERT_TRUE( bool(generator) );
+    TestViewer viewer(app, generator);
+    ASSERT_TRUE( viewer.isValid() );
+    viewer.ui().firstFrame = 1;
+    viewer.ui().lastFrame = 4;
+    RenderEnginePtr engine = viewer.viewer()->getRenderEngine();
+    ASSERT_TRUE( bool(engine) );
+    const int previousMode = (int)engine->getPlaybackMode();
+    engine->setPlaybackMode( (int)ePlaybackModeOnce );
+    const SequenceTime previousTime = app->getTimeLine()->currentFrame();
+    app->getTimeLine()->seekFrame(1, false, NULL, eTimelineChangeReasonOtherSeek);
+
+    // frameRendered is emitted by the scheduler thread of the playback
+    struct Progress
+    {
+        std::mutex mutex;
+        std::map<int, double> byFrame;
+    };
+    std::shared_ptr<Progress> progress = std::make_shared<Progress>();
+    {
+        NatronTest::ConnectionGuard c( QObject::connect( engine.get(), &RenderEngine::frameRendered, [progress](int time, double fraction) {
+            std::lock_guard<std::mutex> l(progress->mutex);
+            progress->byFrame[time] = fraction;
+        } ) );
+        engine->renderFromCurrentFrame( false, std::vector<ViewIdx>( 1, ViewIdx(0) ), eRenderDirectionForward );
+        QElapsedTimer timer;
+        timer.start();
+        while ( !engine->isDoingSequentialRender() && (timer.elapsed() < 5000) ) {
+            QCoreApplication::processEvents();
+        }
+        while ( engine->isDoingSequentialRender() && (timer.elapsed() < 30000) ) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        EXPECT_FALSE( engine->isDoingSequentialRender() ) << "the playback did not end";
+        engine->stopPlayback();
+    }
+    engine->setPlaybackMode(previousMode);
+    app->getTimeLine()->seekFrame(previousTime, false, NULL, eTimelineChangeReasonOtherSeek);
+
+    std::lock_guard<std::mutex> l(progress->mutex);
+    // a playback that plays once shows every frame of the range
+    EXPECT_EQ( 4u, progress->byFrame.size() ) << "the playback didn't show the four frames";
+    for (const std::pair<const int, double>& p : progress->byFrame) {
+        EXPECT_DOUBLE_EQ(p.first / 4., p.second) << "frame " << p.first;
+    }
 }
