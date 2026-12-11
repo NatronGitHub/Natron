@@ -42,6 +42,8 @@ CLANG_DIAG_OFF(deprecated)
 #include <QThreadPool>
 CLANG_DIAG_ON(deprecated)
 
+#include "Global/MathUtils.h"
+
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
 #include "Engine/Cache.h"
@@ -1979,7 +1981,9 @@ inline double
 autoContrastValue<float>(float v,
                          const Color::Lut* srcColorSpace)
 {
-    return srcColorSpace ? srcColorSpace->fromColorSpaceFloatToLinearFloat(v) : v;
+    // a non-finite sample stays as it is, so that findAutoContrastVminVmax_generic() leaves it out: the LUT could
+    // map it to a finite value (sRGB maps -inf to 0)
+    return (srcColorSpace && MathUtils::isFinite(v)) ? srcColorSpace->fromColorSpaceFloatToLinearFloat(v) : v;
 }
 
 // The channel offsets read by the texture paths for each display mode, see scaleToTexture8bitsForPremult()
@@ -2026,7 +2030,7 @@ findAutoContrastVminVmax_generic(const ImagePtr inputImage,
                                  const RectI & rect)
 {
     // initialized so that the first min/max found replaces them (+/-infinity would be UB with -ffast-math).
-    // If rect is empty, localVmin > localVmax on return.
+    // If rect is empty or has no finite value, localVmin > localVmax on return.
     double localVmin = std::numeric_limits<double>::max();
     double localVmax = std::numeric_limits<double>::lowest();
     Image::ReadAccess acc = inputImage->getReadRights();
@@ -2062,36 +2066,37 @@ findAutoContrastVminVmax_generic(const ImagePtr inputImage,
                 g = b = r;
             }
 
-            double mini, maxi;
+            // only the finite values count (#2761): one infinite pixel would give a useless (or NaN) gain and
+            // offset for the whole image. A NaN or infinite channel drops only that channel's value (in the Y
+            // display, the whole pixel's luminance); MathUtils tests the bits, so that this still works with
+            // NATRON_FAST_MATH.
+            const auto addValue = [&](double v) {
+                if ( MathUtils::isFinite(v) ) {
+                    localVmin = std::min(localVmin, v);
+                    localVmax = std::max(localVmax, v);
+                }
+            };
             switch (channels) {
             case eDisplayChannelsRGB:
             case eDisplayChannelsMatte:
                 // Matte shows the RGB channels, with the matte over them (#1551)
-                mini = std::min(std::min(r, g), b);
-                maxi = std::max(std::max(r, g), b);
+                addValue(r);
+                addValue(g);
+                addValue(b);
                 break;
             case eDisplayChannelsY:
-                mini = 0.299 * r + 0.587 * g + 0.114 * b;
-                maxi = mini;
+                addValue(0.299 * r + 0.587 * g + 0.114 * b);
                 break;
             case eDisplayChannelsR:
             case eDisplayChannelsG:
             case eDisplayChannelsB:
             case eDisplayChannelsA:
                 // r = g = b: the selected channel
-                mini = r;
-                maxi = mini;
+                addValue(r);
                 break;
             default:
-                mini = 0.;
-                maxi = 0.;
+                addValue(0.);
                 break;
-            }
-            if (mini < localVmin) {
-                localVmin = mini;
-            }
-            if (maxi > localVmax) {
-                localVmax = maxi;
             }
 
             src_pixels += nComps;

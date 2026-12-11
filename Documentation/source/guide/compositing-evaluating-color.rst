@@ -38,7 +38,7 @@ Gain and gamma
 Auto-contrast
    For images whose values are far outside 0 to 1, such as depth or motion
    vectors, **Auto-contrast** stretches the visible range of values to the
-   display.
+   display. Infinite and NaN values are left out of that range.
 
 Channels
    Look at each channel alone (:kbd:`R`, :kbd:`G`, :kbd:`B`, :kbd:`A`,
