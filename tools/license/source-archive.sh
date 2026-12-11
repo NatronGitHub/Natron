@@ -241,10 +241,14 @@ EOF
 }
 
 collect_linux() { # collect_linux NATRON_SRC MANIFEST
-    local work
+    local work path
     work=$(mktemp -d)
     mkdir -p "$work/src"
-    (cd "$1/tools/jenkins" && env DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
+    # build-Linux-sdk.sh unsets LD_LIBRARY_PATH and then runs the python3 of PATH. In the SDK
+    # image, PATH starts with the SDK (/opt/Natron-sdk/bin), whose python3 needs LD_LIBRARY_PATH:
+    # list the sources with the PATH of an SDK build, without the SDK's directories
+    path=$(tr ':' '\n' <<< "$PATH" | grep -v '^/opt/Natron-' | paste -sd: -)
+    (cd "$1/tools/jenkins" && env PATH="$path" DOWNLOAD=1 SOURCES_LIST="$work/list.txt" WORKSPACE="$work" \
          bash include/scripts/build-Linux-sdk.sh > "$work/log.txt" 2>&1) ||
         { cat "$work/log.txt" >&2; rm -rf "$work"; die "build-Linux-sdk.sh SOURCES_LIST failed"; }
     [ -s "$work/list.txt" ] || { rm -rf "$work"; die "build-Linux-sdk.sh listed no source"; }
