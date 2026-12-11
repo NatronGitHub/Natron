@@ -114,9 +114,10 @@ is the evaluation: ``evaluate`` is deferred until the outermost
 
 A write of several dimensions of one knob is one change, though:
 ``Knob<T>::setValues()``, the OpenFX ``paramCopy``, the Python ``set(x, y)``
-of a multi-dimensional parameter and the paste of a parameter all report it
-once, after all the dimensions are set, so that the handler sees no half-set
-value and the listeners of every dimension are refreshed. They set the dimensions inside a
+of a multi-dimensional parameter, the paste of a parameter and the undo of a
+value set on several dimensions all report it once, after all the dimensions
+are set, so that the handler sees no half-set value and the listeners of every
+dimension are refreshed. They set the dimensions inside a
 ``KnobDimensionsChange_RAII``, which collects the knob's changes, or call
 ``KnobI::evaluateValueChanges()`` with the dimensions that changed.
 

@@ -3247,8 +3247,11 @@ public:
  * @brief Makes the value changes of a knob (none if nullptr) one change: while it lives, the value changes of the
  * knob made by this thread are collected, and end(), or at the latest the destructor, reports them with
  * KnobI::evaluateValueChanges(), so that the knobChanged handler sees all the new values at once. It is used by the
- * writers of several dimensions (Knob<T>::setValues(), the paste of a value). Consecutive changes with
- * the same reasons and view are merged; a change with other ones reports the changes collected before it first.
+ * writers of several dimensions (Knob<T>::setValues(), the paste and the undo of a value). Consecutive changes with
+ * the same reasons and view are merged; a change with other ones reports the changes collected before it first,
+ * unless the constructor is given the time, view and reason of the change: all the changes of the knob are then one
+ * change, reported with them (an operation that sets values and keys, whose key functions take other reasons and views,
+ * e.g. the undo of a value edit on an animated knob).
  * A change made while the knob's changes are reported (e.g. the plug-in corrects the value in its handler) is reported
  * at once. Inside another one for the same knob, it does nothing. As KnobChanges_RAII, it must be ended on the thread
  * that made it, and the reports run in the destructor (C.36, C.37). The collectors of a thread nest: they must end in
@@ -3271,6 +3274,8 @@ public:
         : KnobDimensionsChange_RAII( knob.get() )
     {
     }
+
+    KnobDimensionsChange_RAII(const KnobIPtr& knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
 
     ~KnobDimensionsChange_RAII();
 
@@ -3298,6 +3303,7 @@ private:
     KnobDimensionsChange_RAII* _previous;
     bool _ended; // end() was called: the destructor does not call it again, also if it threw
     bool _reporting;
+    bool _oneChange; // the changes are reported with the time, view and reason given to the constructor
     std::set<int> _dimensions;
     KnobHolder::ValueChanges* _recording; // the recorder of the collected changes (see reportCollected())
     bool _inSetValue; // a collected change was made inside Knob<T>::setValue()
