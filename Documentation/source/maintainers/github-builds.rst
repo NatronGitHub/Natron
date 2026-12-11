@@ -54,6 +54,10 @@ Overview
    * - *Project Python round trip* (``project_python_roundtrip.yml``)
      - Sunday 13:37 UTC; by hand
      - the Python project format against the ``.ntp``, on the packages
+   * - *ThreadSanitizer* (``tsan.yml``)
+     - Sunday 07:17 UTC; by hand
+     - ``Tests`` built with ThreadSanitizer on Linux, for data races
+       (`Other workflows`_)
    * - *Release version feed* (``release_feed.yml``)
      - a stable pre-release is turned into a release; by hand
      - ``LATEST_VERSION.txt``, an asset of that release (`The update feeds`_)
@@ -205,6 +209,10 @@ RB-2.6, one after the other (after the plug-in repositories' Saturday runs):
      - ``build_installer.yml``
      - x86_64 (UCRT64) and ARM64 (CLANGARM64), GPL only, ``natron_testing``,
        ``natron-weekly``
+   * - 07:17
+     - ``tsan.yml``
+     - ``Tests`` built with ThreadSanitizer on Linux (see
+       `Other workflows`_)
    * - 13:37
      - ``project_python_roundtrip.yml``
      - uses the packages of the runs above
@@ -918,6 +926,38 @@ Other workflows
   issue that tracks it; remove the entry when the issue is fixed. The
   ``NtpPythonRoundTripTest`` ctest runs the same check on the built-in
   projects only.
+- **ThreadSanitizer** (``tsan.yml``, weekly and by hand): on Ubuntu 24.04,
+  Natron's ``Tests`` built with gcc, ``RelWithDebInfo`` and
+  ``NATRON_SANITIZE=thread``, and run whole under Xvfb, except for the tests
+  listed in ``TSAN_EXCLUDED``, each with its reason (those too slow under
+  ThreadSanitizer, the very deep graphs, and a test that compares render
+  times), and with the large project of the weekly ``Tests`` run; the GPU
+  suites run on their own, on Mesa's software OpenGL, PoCL's CPU OpenCL and
+  the tests' fake CUDA driver, as in the ``Tests`` workflow; the overlay
+  drawing suites run on their own under Xvfb with Mesa's software OpenGL, and
+  so do, without a display, the search path suite and the deep graph suite
+  (for the runner's memory). The job fails if an excluded pattern no longer
+  matches a test, if fewer tests ran than ``Tests`` lists (without its
+  disabled tests), or if a test (or a part of one) of a run of its own
+  skipped. The summary gives the peak memory of each run. Qt 5 is not built
+  with ThreadSanitizer, so ThreadSanitizer can't see Qt's mutexes, wait
+  conditions, read-write locks, semaphores, thread ends, thread pool, futures,
+  queued signals and invoked functions: ``Global/QtThreadSanitizer.cpp``,
+  compiled into each executable of such a build, tells it about them, as the
+  ordering of a lock and an unlock only: the job finds data races, not
+  lock-order inversions of Qt's mutexes. The tests run with
+  ``ignore_noninstrumented_modules=1`` (the reports inside Qt, glibc and the
+  other libraries that aren't instrumented are ignored),
+  ``allocator_may_return_null=1`` (tests of failed allocations) and under
+  ``setarch -R`` (ThreadSanitizer refuses the randomized memory layout of the
+  runner's kernel). Any ThreadSanitizer report that ``Tests/tsan.supp``
+  doesn't suppress fails the job, as does a test failure. That file has only
+  exact suppressions of false positives, each with its reason; a real race is
+  never suppressed: the weekly run that finds it gets an issue where its cause
+  lives, then a fix. Each process writes its reports to a file of the ``tsan
+  reports`` artifact, and the job summary counts them. It never skips (apt
+  packages and the ``natron_testing`` plug-ins, none pinned) and publishes
+  nothing.
 - **Forward merge** (``forward_merge.yml``): on every push to RB-2.6, keeps
   one "Merge RB-2.6 into RB-2.7" pull request open (its head branch is RB-2.6
   itself), and opens an issue if the branches conflict; a push to RB-2.7

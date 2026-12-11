@@ -1,0 +1,28 @@
+# ThreadSanitizer suppressions of the weekly ThreadSanitizer job (.github/workflows/tsan.yml), which
+# runs Tests built with NATRON_SANITIZE=thread (all but the suites it excludes, each with its reason),
+# and fails on any report that remains outside this file. Use it with
+# TSAN_OPTIONS="suppressions=<this file> ignore_noninstrumented_modules=1 allocator_may_return_null=1"
+# (see the workflow).
+#
+# Only exact suppressions of false positives go here: each one with a comment that says why the
+# report is not a bug. A real race is never suppressed: the weekly run that finds it gets an issue
+# where its cause lives, then a fix. race_top matches only the top frame of
+# a stack, race any frame: prefer race_top.
+#
+# What is not here, because it is handled at its source:
+# - Qt 5's QMutex, QReadWriteLock, QSemaphore and QWaitCondition, which libQt5Core implements with
+#   futexes that ThreadSanitizer can't see, and the hand-offs of QThread, QThreadPool, QFuture and
+#   QtConcurrent: Global/QtThreadSanitizer.cpp tells ThreadSanitizer about them;
+# - the memory that the distribution's libraries (Qt, glibc, libstdc++, the plug-ins' libraries),
+#   which are not instrumented, read and write through the functions that ThreadSanitizer intercepts
+#   (malloc, free, memcpy, the pthread functions): ignore_noninstrumented_modules=1 ignores it, and
+#   the reports raised inside them (e.g. lock orders inside OpenImageIO).
+
+# A QtConcurrent function (map(), mapped(), blockingMap()) runs on several threads of the pool, and
+# the last of them to finish destroys its engine (ThreadEngine::asynchronousFinish(), or the caller of
+# a blocking function). libQt5Concurrent counts the running threads with an atomic barrier
+# (ThreadEngineBarrier), which is not instrumented: ThreadSanitizer doesn't see that the other threads
+# were done with the engine (their last virtual calls, shouldStartThread() and threadFunction()) when
+# it is destroyed, and reports the destructor's write of the engine's vptr.
+race_top:^QtConcurrent::ThreadEngine<*>::~ThreadEngine
+race_top:^QtConcurrent::*Kernel<*>::~

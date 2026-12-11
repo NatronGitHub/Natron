@@ -235,9 +235,15 @@ the consolidated list (several are referenced from the P0 leads in
   (or ``-DNATRON_SANITIZE=address``) — the fastest way into
   use-after-free and destruction-order bugs such as crashes when a project is
   closed, or opened and closed repeatedly.
-- **Thread sanitizer / stuck-thread backtraces.** For deadlocks and stalls,
-  run under a thread sanitizer or attach a debugger and dump all thread
-  backtraces; the suspects are the scheduler condition variables, cache-entry
+- **Thread sanitizer / stuck-thread backtraces.** For data races, configure
+  with ``-DNATRON_SANITIZE=thread`` and run the tests as the weekly
+  ThreadSanitizer job does (see :doc:`github-builds`), on Linux:
+  ``TSAN_OPTIONS="suppressions=<source>/Tests/tsan.supp
+  ignore_noninstrumented_modules=1 allocator_may_return_null=1"
+  OFX_PLUGIN_PATH=<plug-ins> OCIO=<config.ocio> setarch -R Tests/Tests
+  --gtest_filter=...``. Such a build doesn't detect lock-order inversions of
+  Qt's mutexes. For deadlocks and stalls, attach a debugger and dump all
+  thread backtraces; the suspects are the scheduler condition variables, cache-entry
   locks, and the "being rendered elsewhere" wait (see :ref:`maint-rendering`).
   Check the threads involved against the lock order of :ref:`maint-threading`.
 - **Headless reproduction.** Reproduce render bugs with ``NatronRenderer`` (no

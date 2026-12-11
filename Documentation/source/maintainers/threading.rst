@@ -648,8 +648,11 @@ Debugging
   (``ImageCacheTest.*``, ``DiskCacheTest.*``, ``ViewerCache.*``).
 - **ThreadSanitizer.** Configure a Debug or RelWithDebInfo build with
   ``-DNATRON_SANITIZE=thread`` (see :ref:`maint-building`) and run the tests
-  above: it reports data races and lock-order inversions
-  ("lock-order-inversion") even when the threads don't deadlock.
+  with the options of the weekly *ThreadSanitizer* workflow (``tsan.yml``,
+  see :doc:`github-builds`): it reports data races even when they don't
+  break a test. With Qt 5 it reports the lock-order inversions
+  ("lock-order-inversion") of the standard library's mutexes only, not those
+  of Qt's mutexes, which it sees only as an ordering.
 - **Stuck-thread backtraces.** A render that stops with the CPU near zero is
   waiting: attach a debugger and dump the backtraces of all the threads (see
   :ref:`maint-issue-triage`). The *Render soak* workflow

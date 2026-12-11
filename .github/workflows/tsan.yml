@@ -1,0 +1,216 @@
+name: ThreadSanitizer
+
+# Data races in Natron, on Linux (#2689): Tests built with NATRON_SANITIZE=thread (CMakeLists.txt;
+# RelWithDebInfo, gcc, Ninja) and run whole, except for the suites in TSAN_EXCLUDED below, each with
+# its reason. The job fails on a test failure and on any ThreadSanitizer report that Tests/tsan.supp
+# doesn't suppress: that file holds only exact suppressions of false positives, each with its reason.
+# A real race is never suppressed: the weekly run that finds it gets an issue where its cause lives,
+# then a fix. The reports (one file per process) are in the "tsan reports" artifact.
+# Ubuntu's Qt is not instrumented: Global/QtThreadSanitizer.cpp, built into the executables of a
+# ThreadSanitizer build, tells ThreadSanitizer about the locks of Qt's mutexes and its hand-offs
+# between threads, which it can't see, as an ordering only: the job finds data races, not the
+# lock-order inversions of Qt's mutexes.
+# Weekly (Sunday, after the package workflows) and by hand (workflow_dispatch). Rolling, never
+# skipped: it installs the ubuntu-24.04 apt packages and downloads the natron_testing plug-in builds,
+# none of them pinned, and publishes nothing, so it records no build key (as ci.yml).
+on:
+  workflow_dispatch:
+  schedule:
+  - cron: '17 7 * * 0'
+
+permissions:
+  contents: read
+
+# One group per event (as ci.yml, #2497): a manual run can't replace a waiting weekly run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OCIO_CONFIG_VERSION: 2.6
+  # The suites left out of the run of the whole Tests binary, each with its reason; the rest of
+  # Tests runs, so that a new test is covered:
+  # - DeepGraphRender.VeryDeep*: too slow under ThreadSanitizer (VeryDeepChain takes more than five
+  #   minutes, VeryDeepMaskChainLayers more than ten);
+  # - DeepGraphRender.RenderTimeIsLinear: a ratio of times, which ThreadSanitizer makes noise, as
+  #   OperationCost's below (77 of its limit of 80 on an 8-core host; ci.yml's Tests runs it);
+  # - TSAN_DEEP_SUITES: the other DeepGraphRender tests run on their own, for the memory: under
+  #   ThreadSanitizer they take about 5.2 GB (7.6 GB with RenderTimeIsLinear), and the rest of Tests
+  #   about 6 GB, against the runner's 16 GB (12.4 GB in one run, RenderTimeIsLinear included);
+  # - the GPU suites (TSAN_GPU_SUITES, TSAN_CUDA_SUITES): they run in runs of their own, on Mesa's
+  #   software OpenGL and PoCL's CPU OpenCL, and on the tests' fake CUDA driver, as the
+  #   TestsOpenGLSoftware, TestsOpenCLCPU and TestsCUDAFake tests of ci.yml do (Tests/CMakeLists.txt:
+  #   keep the filters and the environment the same);
+  # - TSAN_DRAW_SUITES: the drawing of overlays with OpenGL, which needs a display and a renderer that
+  #   Natron accepts: it runs on its own, under Xvfb with Mesa's software OpenGL allowed (in ci.yml,
+  #   whose Tests test doesn't allow it, it skips);
+  # - TSAN_PATH_SUITES: NatronPath, which changes the search path of the whole process, runs alone with
+  #   NATRON_TESTS_SESSION_PATH, as ci.yml's TestsNatronPath.
+  # ProjectFileFormat.LargeProject runs in the main run, with the project that ci.yml's weekly run
+  # downloads. Some tests skip themselves here as in ci.yml (the plug-ins that natron_testing doesn't
+  # have, a small volume, a comma locale), and OperationCost.ReadingAParameterIsLinear on purpose: it
+  # compares times (NATRON_TESTS_TIMED, ci.yml's TestsPerf), which ThreadSanitizer makes noise.
+  TSAN_EXCLUDED: DeepGraphRender.VeryDeep*:DeepGraphRender.RenderTimeIsLinear
+  TSAN_GPU_SUITES: >-
+    OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*:OpenCLRender.*:GPURender.*
+  TSAN_CUDA_SUITES: CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*
+  TSAN_DRAW_SUITES: OfxDrawSuite.*
+  TSAN_PATH_SUITES: NatronPath.*
+  TSAN_DEEP_SUITES: DeepGraphRender.*
+  # as in ci.yml
+  LARGE_PROJECT_URL: https://raw.githubusercontent.com/NatronGitHub/Natron-Tests/cd2f368f5d61166885d61a488d141500cbe98ba1/Spaceship/Spaceship_Natron_23.ntp
+  LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
+
+jobs:
+  tsan:
+    name: ThreadSanitizer ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash -leo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # the packages of ci.yml's unix_test, without those of the GUI tests (Xvfb only, no window manager)
+      - name: Install Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ninja-build libboost-serialization-dev libboost-system-dev libexpat1-dev libcairo2-dev \
+            qt5-qmake qtbase5-dev qtdeclarative5-dev \
+            python3-dev libshiboken2-dev libpyside2-dev python3-pyside2.qtwidgets python3-qtpy \
+            libgtest-dev \
+            libgl1-mesa-dri ocl-icd-libopencl1 pocl-opencl-icd xvfb time
+
+      - name: Download OpenColorIO-Configs, the plug-ins and the large test project
+        run: |
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q -O Spaceship_Natron_23.ntp "$LARGE_PROJECT_URL"
+          echo "$LARGE_PROJECT_SHA256  Spaceship_Natron_23.ntp" | sha256sum -c
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q "https://github.com/NatronGitHub/OpenColorIO-Configs/archive/Natron-v${OCIO_CONFIG_VERSION}.tar.gz"
+          tar xzf "Natron-v${OCIO_CONFIG_VERSION}.tar.gz"
+          mv "OpenColorIO-Configs-Natron-v${OCIO_CONFIG_VERSION}" OpenColorIO-Configs
+          mkdir Plugins && cd Plugins
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-io/releases/download/natron_testing/openfx-io-build-ubuntu_24-testing.zip
+          unzip -q openfx-io-build-ubuntu_24-testing.zip
+          wget --tries=10 --waitretry=10 --retry-on-host-error --retry-connrefused -q https://github.com/NatronGitHub/openfx-misc/releases/download/natron_testing/openfx-misc-build-rocky9-testing.zip
+          unzip -q openfx-misc-build-rocky9-testing.zip
+
+      - name: Build Tests (RelWithDebInfo, NATRON_SANITIZE=thread)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DNATRON_SANITIZE=thread
+          cmake --build build -j"$(nproc)" --target Tests
+
+      - name: Run Tests under ThreadSanitizer
+        run: |
+          mkdir tsan-reports
+          # log_path: one file per process (the tests' child processes too), so that no report is lost;
+          # exitcode=66 (the default) after a report, also without a test failure;
+          # ignore_noninstrumented_modules=1: the memory that the libraries that are not instrumented
+          # (Qt, glibc, libstdc++, Mesa, PoCL, the plug-ins' libraries) access through malloc, free, memcpy
+          # and the pthread functions is not checked (see Tests/tsan.supp);
+          # allocator_may_return_null=1: the tests of failed allocations (OfxImageMemory) get the null
+          # pointer that malloc returns, instead of an abort
+          export TSAN_OPTIONS="suppressions=$PWD/Tests/tsan.supp ignore_noninstrumented_modules=1 allocator_may_return_null=1 log_path=$PWD/tsan-reports/tsan halt_on_error=0"
+          export OFX_PLUGIN_PATH=$PWD/Plugins OCIO=$PWD/OpenColorIO-Configs/blender/config.ocio
+          export NATRON_TEST_LARGE_PROJECT=$PWD/Spaceship_Natron_23.ntp
+          # setarch -R (no address space randomization, for Tests and its children): where the kernel
+          # randomizes mmap with 32 bits (vm.mmap_rnd_bits), gcc 13's ThreadSanitizer aborts Tests at
+          # startup ("FATAL: ThreadSanitizer: unexpected memory mapping")
+          # The number of tests that Tests lists for the filter $1: the test lines of its listing only (what
+          # the start-up prints is not counted), without the DISABLED_ ones, which gtest lists but doesn't run;
+          # under a deadline, as the runs (a listing cut short gives too few, which the checks below report)
+          listed() {
+            timeout -s TERM 5m setarch -R build/Tests/Tests --gtest_list_tests --gtest_filter="$1" 2>/dev/null | awk '
+              /^[A-Za-z_][A-Za-z0-9_\/]*\.$/ || /^[A-Za-z_][A-Za-z0-9_\/]*\. / { suite = ($1 !~ /^DISABLED_/); next }
+              suite && /^  [A-Za-z_]/ && $1 !~ /^DISABLED_/ { n++ }
+              END { print n + 0 }'
+          }
+          # an excluded pattern that matches no test anymore (a renamed suite) is an error
+          IFS=: read -ra excluded <<< "$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_DRAW_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES"
+          for pattern in "${excluded[@]}"; do
+            if [ "$(listed "$pattern")" = 0 ]; then
+              echo "::error::$pattern (TSAN_EXCLUDED or a TSAN_*_SUITES) matches no test"
+              exit 1
+            fi
+          done
+          # Runs Tests with the filter $1, under a deadline of $2 minutes (below the job's, so that a deadlock
+          # still leaves the reports and the summary), in the log $3, through the command that follows (if
+          # any); fails if fewer tests ran than it lists. The summary has the peak memory of Tests (its maximum
+          # resident set size, from /usr/bin/time), against the runner's memory
+          run() {
+            local filter=$1 minutes=$2 log=$3 expected ran rss status=0
+            shift 3
+            expected=$(listed "$filter")
+            timeout -s TERM "${minutes}m" "$@" /usr/bin/time -o "$log.rss" -f %M \
+              setarch -R build/Tests/Tests --gtest_filter="$filter" 2>&1 | tee "$log" || status=$?
+            ran=$(sed -n 's/^\[==========\] \([0-9]*\) tests\{0,1\} from .* ran\..*/\1/p' "$log")
+            rss=$(tail -n 1 "$log.rss" 2>/dev/null | grep -x '[0-9][0-9]*' || true)
+            if [ -n "$rss" ]; then rss="$((rss / 1024)) MB"; else rss=unknown; fi
+            echo "$log: exit status $status$([ "$status" = 124 ] && echo ' (past the deadline)'), ${ran:-no} test(s) run of $expected, peak memory $rss" >> summary.txt
+            if [ "$status" = 0 ] && [ "${ran:-0}" != "$expected" ]; then
+              echo "::error::$log: ${ran:-no} test(s) run, $expected expected"
+              status=1
+            fi
+            return "$status"
+          }
+          # a skipped test, or a skipped part of a test (NatronTest::skipPart()), is an error in the runs of
+          # their own, which exist to run them (as NATRON_TESTS_SKIP_REGEX in Tests/CMakeLists.txt)
+          no_skip() {
+            if grep -qE '^\[  (SKIPPED|PARTIAL ) \]' "$1"; then
+              echo "::error::tests skipped in $1"
+              return 1
+            fi
+          }
+          status=0
+          # under Xvfb, as in ci.yml
+          run "-$TSAN_EXCLUDED:$TSAN_GPU_SUITES:$TSAN_CUDA_SUITES:$TSAN_DRAW_SUITES:$TSAN_PATH_SUITES:$TSAN_DEEP_SUITES" 75 tests.log \
+            xvfb-run -a -s "-screen 0 1280x1024x24" || status=$?
+          own_status=0
+          # the deep graphs, without the excluded ones
+          run "$TSAN_DEEP_SUITES-$TSAN_EXCLUDED" 15 tests-deep.log || own_status=$?
+          no_skip tests-deep.log || own_status=1
+          # the GPU suites on software renderers, without a display (EGL), with their own caches, as
+          # TestsOpenGLSoftware and TestsOpenCLCPU
+          NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_OPENCL_ALLOW_CPU_DEVICE=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
+            run "$TSAN_GPU_SUITES" 20 tests-gpu.log || own_status=$?
+          no_skip tests-gpu.log || own_status=1
+          # the CUDA suites on the fake driver, as TestsCUDAFake (NATRON_TESTS_FAKE_CUDA_AT_STARTUP: the driver
+          # installed before the plug-in scan, where Tests/wmain.cpp reads it)
+          NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
+            run "$TSAN_CUDA_SUITES" 10 tests-cuda.log || own_status=$?
+          no_skip tests-cuda.log || own_status=1
+          # the drawing suites under Xvfb, on Mesa's software OpenGL (GLX)
+          NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
+            run "$TSAN_DRAW_SUITES" 10 tests-draw.log xvfb-run -a -s "-screen 0 1280x1024x24" || own_status=$?
+          no_skip tests-draw.log || own_status=1
+          # NatronPath alone, as TestsNatronPath
+          NATRON_TESTS_SESSION_PATH=1 NATRON_TESTS_CACHE_DIR="$(mktemp -d)" \
+            run "$TSAN_PATH_SUITES" 10 tests-path.log || own_status=$?
+          no_skip tests-path.log || own_status=1
+          [ "$own_status" = 0 ] || [ "$status" != 0 ] || status=$own_status
+          echo "runner memory: $(( $(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 1024 )) MB" >> summary.txt
+          reports=$(cat tsan-reports/tsan.* 2>/dev/null | grep -c '^WARNING: ThreadSanitizer' || true)
+          {
+            echo "### ThreadSanitizer"
+            cat summary.txt
+            echo "$reports unsuppressed report(s)"
+            grep -h '^SUMMARY: ThreadSanitizer' tsan-reports/tsan.* 2>/dev/null | sort | uniq -c | sed 's/^/    /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat tsan-reports/tsan.* 2>/dev/null || true
+          if [ "$reports" != 0 ]; then
+            echo "::error::$reports ThreadSanitizer report(s) (printed above): fix the race, or add the exact suppression of a false positive to Tests/tsan.supp"
+            exit 1
+          fi
+          exit "$status"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tsan reports
+          path: tsan-reports/
+          if-no-files-found: ignore
+          retention-days: 14
