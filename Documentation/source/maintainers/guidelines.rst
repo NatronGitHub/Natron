@@ -243,9 +243,9 @@ Review the way Bjarne Stroustrup and Herb Sutter would.
   guess them.
 - **Check:** correctness; ownership and lifetimes; exception safety; thread
   safety (which data each mutex guards, lock order, waits with a predicate, the
-  GIL); interfaces (no bool soup, no out-parameters where a return value
-  works); duplication; data structures; readability (function size, nesting);
-  documentation.
+  GIL: see :ref:`maint-threading`); interfaces (no bool soup, no
+  out-parameters where a return value works); duplication; data structures;
+  readability (function size, nesting); documentation.
 - **Review the test results, not only the diff:** skips, expected failures,
   warnings, runtimes that look wrong, and every change of a golden or
   benchmark metric, each traced to the commit that explains it.

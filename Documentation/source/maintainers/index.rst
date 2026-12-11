@@ -52,6 +52,7 @@ knobs age, request pass…) that these chapters use.
     engine
     gui
     rendering
+    threading
     openfx-host
     python-bindings
     subsystems

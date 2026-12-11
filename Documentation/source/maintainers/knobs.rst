@@ -31,7 +31,8 @@ Reading a value
 
 ``Knob<T>`` keeps two copies of the values: ``_values``, read by the render
 threads, and ``_guiValues``, read by the main thread (``Knob.h``). Both are
-set together, except while a value change is queued (see below).
+set together, except while a value change is queued (see below). What each
+thread may read and change is in :ref:`maint-thread-ownership`.
 
 ``Knob<T>::getValue(dimension, view, clamp)`` (``KnobImpl.h``) returns, in
 this order of precedence:
@@ -128,7 +129,8 @@ except in background mode (``EffectInstance::canSetValue``, used by
 ``NatronRenderer``. On the main thread, a queued change still updates
 ``_guiValues``, calls ``onKnobValueChanged_public`` and emits ``valueChanged``
 right away; ``_values`` and the rest wait. The queue is applied later by
-``dequeueValuesSet``, from ``Node::dequeueActions()`` on the main thread.
+``dequeueValuesSet``, from ``Node::dequeueActions()`` on the main thread
+(see :ref:`maint-main-thread-handoff`).
 
 Links (slave and master)
 ------------------------

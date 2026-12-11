@@ -1,0 +1,659 @@
+.. _maint-threading:
+
+=================
+Threads and locks
+=================
+
+Deadlocks, lost wake-ups and changes made on the wrong thread are a recurring
+class of bugs in Natron. This chapter is the one place where the threading
+rules are stated: the threads, what each one may touch, how work moves to the
+main thread, the lock order, the Python GIL, aborts, and how to debug a stall.
+Check every change to render, scheduler, knob, cache or GPU code against it.
+
+How a frame is rendered is in :ref:`maint-rendering`; this chapter only says
+which thread does what, and which locks it holds while it does it.
+
+.. contents::
+   :local:
+   :depth: 1
+
+.. _maint-threads:
+
+The threads
+-----------
+
+.. list-table:: Natron's threads
+   :header-rows: 1
+   :widths: 26 40 34
+
+   * - Thread
+     - What it runs
+     - Where
+   * - **The main thread** (the Qt event loop; in ``NatronRenderer`` too)
+     - The project, the nodes and their knobs, the GUI and the viewers' OpenGL,
+       the OFX main-thread actions, Python scripts and callbacks, the
+       destruction of effects
+     - ``qApp->thread()``
+   * - **Output schedulers**: ``DefaultScheduler`` (writers),
+       ``ViewerDisplayScheduler`` (Viewer playback)
+     - Schedule a range of frames, start the render threads, and give the
+       rendered frames out in order: a writer's on the scheduler thread, the
+       Viewer's on the main thread (``requestExecutionOnMainThread``)
+     - ``OutputSchedulerThread`` (``OutputSchedulerThread.h``), a
+       ``GenericSchedulerThread``
+   * - **Render threads** (``RenderThreadTask``)
+     - One frame at a time (``pickFrameToRender()``):
+       ``DefaultRenderFrameRunnable`` for a writer,
+       ``ViewerRenderFrameRunnable`` for the Viewer
+     - ``OutputSchedulerThread.cpp``; ``QThread`` and ``AbortableThread``
+   * - **The current-frame scheduler**
+       (``ViewerCurrentFrameRequestScheduler``)
+     - Coalesces the Viewer's current-frame requests (scrubbing, parameter
+       edits). Each render is a ``RenderCurrentFrameFunctorRunnable`` on the
+       global thread pool, or on ``ViewerCurrentFrameRequestRendererBackup``
+       when the pool is nearly full, while painting or while tracking; on the
+       main thread when multi-threading is off
+       (``Settings::getNumberOfThreads()`` is -1)
+     - ``OutputSchedulerThread.cpp``
+   * - **Tile workers**
+     - The rectangles of an ``eRenderSafetyFullySafeFrame`` effect, in
+       parallel (``QtConcurrent::mapped``), on the CPU only (see
+       :ref:`spawned threads <maint-spawned-threads>`)
+     - ``EffectInstanceRenderRoI.cpp``; the global ``QThreadPool``
+       (``ThreadPool.h``: its threads are ``AbortableThread``\ s when Qt is
+       built with ``QT_CUSTOM_THREADPOOL``)
+   * - **OFX multi-thread suite threads**
+     - The thread functions of ``OfxHost::multiThread()``, all at the same
+       time: on threads of the global pool if free, else on ``OfxThread``\ s
+       (the last one on the calling thread), or each on a new ``OfxThread``
+       when the thread pool is off; on the CPU only. Or a single function,
+       told it is the only one, on the calling thread (see
+       :ref:`spawned threads <maint-spawned-threads>`)
+     - ``OfxHost.cpp``
+   * - **Cache threads**: ``CacheCleanerThread``, ``DeleterThread``
+     - Remove the entries of hashes that can't be produced any more; destroy
+       evicted entries away from the thread that evicted them
+     - ``Cache.h`` (see :ref:`maint-cache`)
+   * - **Autosave**
+     - ``Project::autoSave()``, through ``QtConcurrent::run``, never while a
+       node renders; the main thread first syncs the OFX private data
+       (``Project::syncOpenFXPrivateData()``)
+     - ``Project.cpp``
+   * - **Other schedulers**: ``TrackScheduler`` (tracking),
+       ``PreviewThread`` (node previews), ``HistogramCPU``,
+       ``FileGathererThread``, ``ProcessInputChannel`` (the pipe of a
+       background render process), ``GenericSchedulerThreadWatcher``
+       (waits for a scheduler on behalf of the main thread)
+     - Their own tasks; the trackers and the previews render with
+       ``renderRoI`` too, and so does the tracker overlay, which fetches the
+       marker images on the global pool (``QtConcurrent::run`` in
+       ``TrackerNodeInteract.cpp``)
+     - ``TrackerContext.h``, ``Gui/PreviewThread.h``, ``HistogramCPU.h``,
+       ``FileSystemModel.h``, ``ProcessHandler.h``,
+       ``GenericSchedulerThreadWatcher.h``
+   * - **Python**
+     - No thread of its own: Python runs on whichever thread holds the GIL
+       (scripts and callbacks on the main thread, expressions and render
+       callbacks on the render threads). The interactive prompt of the
+       background mode (``AppManager::launchPythonInterpreter()``) runs
+       ``Py_Main`` on the main thread
+     - see :ref:`maint-gil`
+
+The scheduler classes and the playback flow are described in
+:ref:`maint-scheduler-threads`. The diagram shows the hand-offs between the
+threads during Viewer playback.
+
+.. mermaid::
+   :alt: The main thread asks the RenderEngine to render a frame range. The
+         output scheduler thread starts the render threads, each of which
+         picks a frame, sets up its ParallelRenderArgs and calls renderRoI.
+         renderRoI may hand the rectangles of a fully safe frame effect to
+         tile workers of the thread pool, and an OFX plug-in may run thread
+         functions there, and waits for them. The render thread appends the
+         frame to the scheduler's buffer. The scheduler thread asks the main
+         thread to show it (requestExecutionOnMainThread) and waits until it
+         has. A parameter changed on the main thread aborts the renders
+         through AbortableRenderInfo; a value set on a node while it renders
+         is queued and applied on the main thread when the node stops
+         rendering.
+   :caption: The threads of Viewer playback and their hand-offs
+             (OutputSchedulerThread.cpp, EffectInstanceRenderRoI.cpp,
+             Node.cpp).
+
+   sequenceDiagram
+       participant M as Main thread
+       participant S as Output scheduler thread
+       participant R as Render thread (RenderThreadTask)
+       participant P as Pool threads (tiles, OFX threads)
+       M->>S: RenderEngine::renderFrameRange(): startTask()
+       S->>R: startTasks(): N render threads
+       R->>R: pickFrameToRender(), ParallelRenderArgsSetter, renderRoI()
+       opt eRenderSafetyFullySafeFrame, or OFX multiThread()
+           R->>P: QtConcurrent::mapped() / multiThread(): copy of the TLS
+           P-->>R: done (the render thread waits)
+       end
+       R->>S: appendToBuffer(frame)
+       S->>M: requestExecutionOnMainThread(): updateViewer()
+       M-->>S: done (the scheduler thread waits)
+       M--)R: a parameter changed: AbortableRenderInfo::setAborted()
+       R--)M: unsetNodeIsRendering(): mustDequeueActions (queued)
+
+.. _maint-thread-ownership:
+
+What each thread may touch
+--------------------------
+
+**The main thread owns the live state**: the project, the nodes, their inputs
+and their knobs. It creates, connects and destroys the nodes, runs the OFX
+main-thread actions and Python scripts, and draws the viewers. Effects are
+destroyed on the main thread (``GPUContextPool::EffectDeleter``): an effect
+whose last reference drops on another thread is destroyed later by
+``GPUContextPool::destroyDetached()``, from the main thread's event loop. OFX
+lists the only actions that may be called on a render thread ("The only actions
+that can be called on a render thread are..." the begin sequence render,
+render, end sequence render, is identity, get frames needed, get region of
+definition and get regions of interest actions, ``ofxThreadSafety.rst``); every
+other action is a main-thread action. Natron calls two more actions on render
+threads, on purpose: the OpenGL context attached action, when an OpenGL render
+attaches the instance to its context (``OpenGLRenderScope``), and the OpenGL
+context detached action, when a render thread detaches the deferred render
+clones (``GPUContextPool::detachDeferred()``).
+
+**Render threads read a snapshot.** Everything a render needs that may change
+during the render is captured when the render starts, in the thread-local
+:term:`ParallelRenderArgs` of each node of the tree
+(``ParallelRenderArgsSetter``): the :term:`node hash`, the time and view, the
+abort info, the render safety,
+the request pass, the frame's GPU slot. Render code reads it, never the live
+state (see :ref:`maint-renderroi-example`). Besides it, render threads read:
+
+- the knob values through ``getValue()``, which reads the render copy
+  (``_values``) on any thread but the main one, which reads ``_guiValues``
+  (see :ref:`maint-knobs`);
+- the render inputs (``Node::getInput()``); the main thread edits the GUI
+  inputs (``Node::getGuiInput()``).
+
+**What a render thread must not do**: change the graph, or destroy a node or
+an effect.
+
+**Changes while a node renders are queued.** A value set on a node while it
+renders is queued (``EffectInstance::canSetValue()``,
+``KnobHolder::isSetValueCurrentlyPossible()``; never in background mode), and
+so is a change of its inputs. When the last render of the node ends,
+``Node::unsetNodeIsRendering()`` emits ``mustDequeueActions``, and
+``Node::dequeueActions()`` applies them on the main thread: the queued values
+(``dequeueValuesSet``), the GUI inputs copied to the render inputs, the queued
+connections of a group. How a queued value is seen meanwhile is in
+:ref:`maint-knobs`. A frame render that starts meanwhile waits until the
+main thread has dequeued (``Node::setNodeIsRenderingInternal()`` waits on
+``nodeIsDequeuingCond``, under ``RenderingFlagSetter``): a render thread
+waiting for the main thread, which runs ``knobChanged`` and Python while it
+dequeues. That wait happens when a frame render starts, before it takes any
+render lock; a frame render nested in an action waits with the action's locks
+held. An abort doesn't wake it: it waits until the dequeue ends.
+
+**Setting up the render args reads the whole tree.** A
+``ParallelRenderArgsSetter`` may set up its tree lazily, when a node first
+uses its thread-local storage
+(``ParallelRenderArgsSetter::setUpPendingTree()``), which reads the inputs,
+hashes and parameters of every node of the tree: never
+get the thread-local storage of an effect while holding a lock of a node or of
+a group.
+
+.. _maint-spawned-threads:
+
+**Spawned threads** (the tile workers and the OFX thread functions):
+
+- They start with a copy of the thread-local storage of the thread that
+  started them (``AppTLS`` and ``CopiedTLS_RAII``, ``TLSHolder.h``), so that
+  they see the same render args.
+- They render on the CPU only (``OpenGLParallelWork``): only the frame's
+  thread renders with a GPU, so a GPU context is never current on two threads
+  and the result doesn't depend on the threads (see
+  :ref:`maint-gpu-contexts`).
+- They don't have the render locks nor the GPU-action state of the thread that
+  started them, which holds them and waits for the spawned threads. An
+  upstream render on a spawned thread waits as usual, for render locks and for
+  pixels.
+- No thread is spawned, and the work runs on the calling thread, while it
+  holds an OpenGL context (so that it waits for nothing) and when a plug-in
+  upstream can't render on the CPU (``upstreamNeedsGPU``: only the frame's
+  thread may render it, and there the GPU may be used); the thread functions
+  also run there with one CPU or multi-threading off. The tiles are then
+  rendered one after the other. The multi-thread suite runs a single thread
+  function, told that it is the only one (``nThreads`` 1): thread functions
+  that wait for each other would never return if they ran in turn
+  (``OfxHost::multiThread()``).
+
+.. _maint-main-thread-handoff:
+
+Moving work to the main thread
+------------------------------
+
+- **Queued signals.** A signal emitted on another thread reaches a slot of a
+  ``QObject`` of the main thread through the main thread's event loop
+  (``Qt::AutoConnection``). The knob changes go this way:
+  ``KnobHolder::endChanges()`` emits ``doEndChangesOnMainThread`` (the whole
+  of ``endChanges``) for a holder that can't handle changes on another thread
+  (``canHandleEvaluateOnChangeInOtherThread()`` false, the default of
+  ``KnobHolder``), ``doValueChangeOnMainThread`` for the action of a change
+  that came from another thread, and ``doEvaluateOnMainThread`` for the render
+  request. The widgets follow the ``KnobSignalSlotHandler`` signals the same way
+  (see :ref:`maint-gui`), and ``Node::mustDequeueActions`` runs
+  ``Node::dequeueActions()``.
+- **Effects handle changes on other threads.** ``EffectInstance`` returns true
+  from ``canHandleEvaluateOnChangeInOtherThread()``, so only the render
+  request of a change made on another thread is queued
+  (``doEvaluateOnMainThread``). **Known not to work**: a value set on another
+  thread on an effect that is not rendering (for example by a Python render
+  callback, on a node outside the tree it renders) runs the effect's
+  ``knobChanged``, and so an OFX plug-in's ``kOfxActionInstanceChanged``, on
+  that thread, although OFX lists it as a main-thread action.
+- **A scheduler thread that needs the main thread** calls
+  ``GenericSchedulerThread::requestExecutionOnMainThread()``, which emits a
+  queued signal and waits until ``executeOnMainThread()`` has run on the main
+  thread (the Viewer's ``processFrame``, the current frame's
+  ``processProducedFrame``). So the main thread must not block on a scheduler
+  thread: it waits through a ``GenericSchedulerThreadWatcher``
+  (``waitForThreadToQuitQueued_main_thread()``,
+  ``waitForAbortToCompleteQueued_main_thread()``,
+  ``RenderEngine::waitForEngineToQuit_main_thread()``), whose thread waits
+  and then signals the main thread. The ``_not_main_thread`` waits return at
+  once on the main thread. The ``_enforce_blocking`` waits do block it; they
+  are used when a node is destroyed with ``blockingDestroy``, when a project
+  is reset with ``blocking``, at exit (``Node::quitAnyProcessing_blocking()``,
+  ``abortAnyProcessing_blocking()``) and for the current-frame backup thread.
+  **Known not to work**: they can deadlock with the Viewer's schedulers. A
+  scheduler checks its state, then calls ``requestExecutionOnMainThread()``,
+  which neither a quit nor an abort wakes; if the main thread starts an
+  ``_enforce_blocking`` wait between the two, each waits for the other.
+- **Python graph edits.** The Python functions that edit the graph
+  (``app.createNode()``, ``Effect.destroy()``, ``connectInput()``,
+  ``setScriptName()``, ``setLabel()``, the selection and copy and paste of
+  ``GuiApp``, and the others that call ``raiseIfNotMainThread()``) raise a
+  ``RuntimeError`` on another thread. Their ``*Later()`` twins
+  (``Effect.destroyLater()``, ``connectInputLater()``, …) queue the edit to the
+  main thread (``runQueuedEdits()`` in ``PyNode.cpp``), which makes it once the
+  render callback that queued it has returned.
+- **Dialogs from another thread.** ``Gui::errorDialog()``,
+  ``warningDialog()``, ``informationDialog()`` and ``questionDialog()`` called
+  on another thread show the dialog on the main thread and block the calling
+  thread until it is closed (``_uiUsingMainThreadCond``, ``Gui30.cpp``): never
+  with the GIL or a render lock held. ``Node::message()`` and
+  ``Node::question()`` on a render thread only log.
+- **A closure on the main thread**: ``QMetaObject::invokeMethod(qApp, …,
+  Qt::QueuedConnection)``, as ``GPUContextPool`` does to destroy the render
+  clones that a render thread detached.
+- **Waiting on the main thread** for a thread that may need it (a save or an
+  autosave whose callback opens a dialog): serve the events while waiting,
+  without the user input (``QCoreApplication::processEvents()`` with
+  ``QEventLoop::ExcludeUserInputEvents``, in ``Project::saveProject_imp()``),
+  and without the GIL.
+
+.. _maint-lock-order:
+
+The lock order
+--------------
+
+A thread takes locks only in this order, top to bottom (`CP.21
+<https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_).
+The locks above the GIL are held across code that Natron doesn't control (the
+plug-in's actions, Python): that is why they come first. The short data
+mutexes are never held across it (`CP.22
+<https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_).
+A thread that waits for another thread (its tiles, its OFX thread functions,
+pixels being rendered elsewhere, a scheduler, the main thread) counts as
+taking every lock that thread may take. The locks of a render nest per node:
+``renderRoI`` takes the render locks of the node, then the GPU queue or
+context of its action, then calls the action, which holds the node's clip
+preferences and may lock the plug-in's own mutexes; the renders the action
+starts upstream take the locks of the upstream nodes after all of them.
+
+.. list-table:: The lock order of one node, first to last
+   :header-rows: 1
+   :widths: 24 30 46
+
+   * - Lock
+     - Where
+     - Rule
+   * - **Node render lock**
+     - ``Node::getRenderInstancesSharedMutex()`` (a ``QMutex``), taken by
+       ``renderRoI`` (``RenderLock``)
+     - Taken around the render action of an Unsafe or Instance-safe effect
+       (and of an effect without concurrent OpenGL renders, on its main
+       instance), and held for the whole action. Along the graph, from
+       downstream to upstream.
+   * - **Plug-in lock** (Unsafe plug-ins)
+     - ``Plugin::getPluginLock()`` (a ``QRecursiveMutex``, shared by all the
+       instances of the plug-in)
+     - After the node lock. Released while the thread renders upstream or
+       waits for the pixels of other threads (``UpstreamRenderLockRelease``),
+       except in an OpenGL action or upstream of one, and **taken again** when
+       that render returns, while the action holds the locks below it: the
+       one place where the order is broken (see :ref:`maint-render-locks`).
+   * - **GPU queue** (OpenCL, Metal, CUDA)
+     - ``GPUFrameResources`` (``GPURender.h``)
+     - Taken when the action starts, after the render locks. Taking one never
+       waits and nobody waits for one, so a thread that holds one follows the
+       CPU rules.
+   * - **OpenGL context**
+     - ``OpenGLActionContext``, ``GPUContextPool::acquire()``
+       (``GPUContextPool.h``)
+     - Taken when the OpenGL action starts, after the render locks (and the
+       queues of the actions it is nested in). A thread may wait for a context
+       with render locks held, and a thread that holds a context must wait for
+       nothing that may wait for a context (see :ref:`maint-gpu-locks`).
+   * - **Clip preferences** (read)
+     - ``OfxEffectInstance``'s ``preferencesLock`` (a recursive
+       ``QReadWriteLock``, one per instance)
+     - Held for reading during the actions (render, sequence render, regions
+       of interest, identity, …), on any thread; written on the main thread by
+       ``OfxEffectInstance::onMetadataRefreshed()``, which releases the GIL
+       first. A waiting writer blocks the new readers.
+   * - **The plug-in's own mutexes**
+     - The OFX multi-thread suite mutexes (``OfxHost::mutexLock()``)
+     - Locked by the plug-in in its actions. Before the GIL:
+       ``mutexLock()`` releases the GIL if the mutex is not free, and takes it
+       back once it is locked.
+   * - **The Python GIL**
+     - ``PythonGILLocker``, ``PythonGILUnlocker`` (``AppManager.h``)
+     - After every lock that is held across code that may run Python (all the
+       locks above). A thread that holds the GIL never blocks on them, nor
+       waits for another thread (see :ref:`maint-gil`).
+   * - **Short data mutexes**
+     - The knob, curve, node, cache and scheduler mutexes (below)
+     - Held only around their own data, never across user code, never while
+       taking the GIL, and never while waiting for another thread.
+
+.. mermaid::
+   :alt: The lock order of one node, first to last: its render lock; the
+         plug-in lock of an Unsafe plug-in, released around upstream renders
+         and taken again after them; the queue of OpenCL, Metal or CUDA, or
+         the OpenGL context of the action; the clip preferences, read during
+         the actions, and the plug-in's own OFX mutexes; the Python GIL; then
+         the short data mutexes. The renders that the action starts upstream
+         take the locks of the upstream nodes after all of these.
+   :caption: The lock order (EffectInstanceRenderRoI.cpp, GPUContextPool.h,
+             OfxEffectInstance.cpp, OfxHost.cpp, AppManager.h).
+
+   flowchart TD
+       N["Node render lock"] --> P["Plug-in lock (Unsafe)<br/>released around upstream renders"]
+       P --> Q["OpenCL, Metal, CUDA queue,<br/>or OpenGL context"]
+       Q --> C["Clip preferences (read)<br/>plug-in's OFX mutexes"]
+       C --> U["Upstream nodes:<br/>the same locks, in the same order"]
+       C --> GIL["Python GIL"]
+       U --> GIL
+       GIL --> D["Short data mutexes<br/>(knobs, curves, nodes, cache, schedulers)"]
+
+.. _maint-render-locks:
+
+Render locks
+~~~~~~~~~~~~
+
+These locks guard the plug-in code of the render action, not data
+(``RenderLock`` in ``EffectInstanceRenderRoI.cpp``). The render action of an
+Unsafe or Instance-safe effect (or of an effect without concurrent OpenGL
+renders, on its main instance) runs under the node's lock, so it never runs
+twice at the same time on the node. That of an Unsafe plug-in also runs under
+the plug-in's lock, taken after it. The action may render images upstream:
+``getImage`` of an image that was not rendered before the action (a frame not
+asked for in ``getFramesNeeded``, a larger region), or an identity tile.
+
+The node locks are taken from downstream to upstream and held during the whole
+action. A plug-in lock is taken last, and released while the thread renders
+upstream or waits for the pixels of other threads: the nested ``renderRoI``
+releases it (``UpstreamRenderLockRelease``) before it renders anything or
+waits for other threads, and takes it again when it returns. The locks of
+Unsafe plug-ins are shared by nodes anywhere in the graph: holding one while
+waiting upstream could deadlock two renders. The code of an Unsafe plug-in
+still never runs on two threads at once, but a render of another node of the
+plug-in may run while an action waits in ``clipGetImage``.
+
+The plug-in lock is taken back while the action still holds its clip
+preferences and any mutex that the plug-in locked across ``clipGetImage``
+(`CP.22 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_):
+Natron can't see the plug-in's own locks. **Known not to work**: an Unsafe
+plug-in that holds its own mutex across ``clipGetImage`` can deadlock two of
+its nodes, on the CPU too: one render holds the mutex and waits to take the
+plug-in lock back, the other holds the plug-in lock and waits for the mutex.
+
+The "being rendered elsewhere" wait (step 11 of
+:ref:`maint-renderroi-example`) follows the same rule: a thread waits for the
+pixels of another thread with its plug-in lock released.
+
+.. _maint-gpu-locks:
+
+GPU renders
+~~~~~~~~~~~
+
+A GPU render holds GPU resources during its action: a GPU context (or queue)
+current for the frame, and the instance's attachment to it (HostSupport's
+``Attachment``, which may make the instance wait for the renders on another
+context before it attaches it to this one). The two kinds of GPU resources
+take different places in the order:
+
+- **A context taken in the action, after the render locks** (Natron's OpenGL
+  contexts, ``OpenGLActionContext``). The context is the last render lock, so
+  the rule is: **a thread that holds a context waits for nothing that may wait
+  for a context**: no render lock, no pixels of another thread, no work of
+  another thread. A thread that waits for a context may hold render locks.
+  openfx HostSupport relies on the same rule for its contexts and attachments.
+  Inside an OpenGL render action the context can't be released (the plug-in's
+  GPU state is in it), so the images rendered upstream for that action never
+  wait (``GPURenderAction``): their render locks are only tried
+  (``RenderLock::Mode::eTryLock``) and never released, and pixels being
+  rendered by another thread are not waited for. When an upstream render would
+  have to wait, the input fetch fails (``kOfxStatErrMemory``,
+  ``GPURenderAction::refuseWait()``). The renders on the way are then neither
+  cached nor reported as failures, and the effect renders the frame again
+  without the GPU, by the same rule as an input texture that can't be
+  allocated. A plug-in that can only render on the GPU fails then. The plug-in
+  lock of an OpenGL render is never released: taking it back would wait with
+  the context held. While a thread holds a context, its tiles and its OFX
+  thread function run on it (``OpenGLFrameLease::contextOfThisThread()``, see
+  :ref:`spawned threads <maint-spawned-threads>`).
+- **A queue taken in the action, after the render locks** (the queues of
+  OpenCL, Metal and CUDA, ``GPUFrameResources``). Taking one never waits, and
+  nobody waits for one: HostSupport's sessions never wait for another thread,
+  only for GPU work (their own, or, in CUDA's ``cuMemFree``, that of the
+  device's other streams). So it needs no place in the order: the renders
+  upstream of such an action take their locks and wait for pixels as on the
+  CPU, and the plug-in lock of an Unsafe plug-in is released for them. An
+  action of a buffer API nested in an OpenGL action follows the OpenGL rule,
+  since its thread holds the context.
+
+The context comes last because a frame never holds one for its whole render:
+the frames that render on the CPU are never capped by the number of contexts,
+and an OpenGL action can wait for one with its render locks held.
+
+**Known not to work**: a thread that holds a context can still wait on a clip
+preferences lock. A render X, in the render action of an effect E that renders
+on its main instance, as most do (render clones have their own lock), holding
+E's clip preferences for reading, fetches an image upstream from an OpenGL
+node and waits for a context. The main thread refreshes E's metadata
+(``OfxEffectInstance::onMetadataRefreshed()``, after a parameter change) and
+waits for E's write lock, behind X. A render Y that holds the context X wants
+fetches E's image in its OpenGL action: E's identity or regions-of-interest
+action takes E's clip preferences for reading, which waits behind the main
+thread's write. Each of the three waits for the next.
+
+The plug-in's own locks are invisible to Natron here too: one that holds its
+own mutex across ``clipGetImage``, while another of its renders holds a
+context and wants that mutex, deadlocks, as it would with any host that
+follows HostSupport's rule.
+
+``GPUContextPool``'s own mutexes are short: ``detachMutex`` before ``mutex``,
+and neither is held while a render clone is destroyed. The waits for a context
+and the detaches of render clones (``detachDeferred()``,
+``detachDeferredClonesOf()``, ``OfxEffectInstance::dettachAllOpenGLContexts()``)
+release the GIL first: the render that holds the context may need it.
+
+Spawned threads and the plug-in lock
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Spawned threads don't have the render locks of the thread that started them
+(see :ref:`spawned threads <maint-spawned-threads>`), so the plug-in lock that
+thread holds is not released for their upstream renders. **Known not to work**:
+an Unsafe plug-in whose render action calls ``multiThread()``, with thread
+functions that fetch an image that was not rendered before the action from a
+node of the same plug-in upstream, deadlocks. The thread function waits for the
+plug-in lock, which the action's thread holds while it waits for its thread
+functions.
+
+Short data mutexes
+~~~~~~~~~~~~~~~~~~
+
+Most mutexes guard a few members and are taken last. Where two of them nest,
+the order is:
+
+- **Knobs and curves**: a knob's ``_valueMutex``, then a ``Curve``'s ``_lock``,
+  then the knob's ``_exprResMutex``, a leaf (``Knob.h``, ``CurvePrivate.h``).
+  Never two knobs' ``_valueMutex`` at once: ``Knob<T>::copyValueForType()``
+  reads the other knob's values first, then locks its own. An expression is
+  evaluated without ``_valueMutex``: it takes the GIL, and Python may read the
+  knob (``Knob<T>::getValueFromExpression()``). ``Tests/KnobLockOrder_Test.cpp``
+  stresses these orders.
+- **Nodes and groups**: a node's ``inputsMutex`` before its group's
+  ``nodesLock`` (``NodeGroup.cpp``); the input redirections are applied without
+  ``inputsMutex`` (``Node::getInputInternal()``).
+- **Images being rendered**: ``imagesBeingRenderedMutex`` is never held while
+  blocking on an ``ImageBeingRendered::lock`` (``EffectInstancePrivate.h``).
+- **The cache**: ``Cache``'s ``_lock`` before ``CacheCleanerThread``'s
+  ``_requestQueueMutex`` (``Cache.h``); in ``CacheCleanerThread`` and
+  ``DeleterThread``, ``mustQuitMutex`` before the queue's mutex.
+- **Schedulers**: ``GenericSchedulerThread``'s ``enqueuedTasksMutex``, then
+  ``abortRequestedMutex``, then ``threadStateMutex``
+  (``GenericSchedulerThread.cpp``).
+
+.. _maint-gil:
+
+Threads and the GIL
+-------------------
+
+Python runs on several threads: scripts and callbacks on the main thread,
+Python expressions and render callbacks on the render threads. Each one holds
+the Python GIL while it runs Python, through ``PythonGILLocker``
+(``Engine/AppManager.h``).
+
+- **Lock order: a lock held while running Python comes before the GIL.** Some
+  locks are held across code that may take the GIL: a render action, which may
+  evaluate a Python expression, holds the render lock of its effect, the clip
+  preferences lock (``preferencesLock``, for reading) and the OFX suite mutexes
+  it locked. A thread that holds the GIL must not block on such a lock, nor
+  wait for another thread (a render, the multi-thread suite, an OpenGL
+  context): it would deadlock with a thread that holds the lock and waits for
+  the GIL. Short locks that are never held while taking the GIL (e.g. the value
+  of a knob) are fine. Release the GIL first with ``PythonGILUnlocker``, a
+  no-op on threads that don't hold it, as in
+  ``OfxClipInstance::getInputImageInternal()``, ``OfxHost::multiThread()``,
+  ``OfxHost::mutexLock()``, ``OfxEffectInstance::onMetadataRefreshed()``,
+  ``OpenGLActionContext``, ``AppInstance::startWritersRendering()`` (and the
+  Python ``app.render()``) and
+  ``Project::quitAnyProcessingForAllNodes_blocking()``. See `CP.21
+  <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-lock>`_
+  and `CP.22
+  <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-unknown>`_.
+- No Python API may be called while a ``PythonGILUnlocker`` exists, except
+  through a ``PythonGILLocker``. Declare the unlocker before the lock it
+  protects, so that the GIL is taken again after the lock is released.
+- ``renderRoI`` releases the GIL only while it waits for an OpenGL context
+  (``OpenGLActionContext``). **Known not to work**: a render started on a
+  thread that holds the GIL waits for its render locks, its tiles and the
+  pixels of other threads with the GIL held. The entry points above release
+  it, but a render that a script starts on the main thread without going
+  through one of them (the Viewer's current frame, rendered on the main thread
+  when multi-threading is off) doesn't.
+- Tests: ``Tests/OfxInstanceChangedGIL_Test.cpp`` holds the GIL as a script does
+  while another thread needs it, with a watchdog that aborts on a deadlock;
+  ``Tests/PythonGILUnlocker_Test.cpp`` tests the unlocker.
+
+.. _maint-aborts:
+
+Aborts
+------
+
+Because feedback must be immediate, any render in flight can be **aborted**.
+
+- **The flag.** Each render request has an ``AbortableRenderInfo``
+  (``AbortableRenderInfo.h``), created where the render starts (a writer's
+  frames in ``OutputSchedulerThread.cpp``, the Viewer's with their render age
+  in ``ViewerInstancePrivate.h``, a preview in ``Node.cpp``; the render args
+  of an action get one that can't be aborted), and kept, as a weak pointer, in
+  the :term:`ParallelRenderArgs` of the tree. ``setAborted()`` sets an atomic
+  counter, and wakes the renders that wait for an OpenGL context
+  (``GPUContextPool::wake()``).
+- **Who aborts.** ``GenericSchedulerThread::abortThreadedTask()``, through
+  ``RenderEngine::abortRenderingAutoRestart()`` or
+  ``abortRenderingNoRestart()``. ``EffectInstance::abortAnyEvaluation()``
+  aborts the renders of the output nodes downstream of a node: a significant
+  knob change calls it (``onSignificantEvaluateAboutToBeCalled``), and so do
+  the input changes (``NodeInputs.cpp``). The abort doesn't wait for the
+  renders to end.
+- **Who checks it.** ``EffectInstance::aborted()``, which reads the abort info
+  of the thread (``AbortableThread::getAbortInfo()``) or, on another thread,
+  of the node's thread-local render args; for playback and renders to disk it
+  also checks ``isSequentialRenderBeingAborted()``, and a Viewer render is
+  aborted when a sequential render of its Viewer starts. ``renderRoI`` checks
+  it before and after the render action, ``waitForImageBeingRenderedElsewhere``
+  in its wait loop (every 50 ms), ``ViewerInstance::renderViewer_internal``
+  around its render, and the wait for an OpenGL context through its abort
+  callback. OFX plug-ins check it with the ``abort`` function of the image
+  effect suite (``OfxImageEffectInstance::abort()``).
+- **A render that ignores it.** If a thread registered for the render
+  (``AbortableRenderInfo::registerThreadForRender()``) still runs 5 s after
+  the abort (``NATRON_ABORT_TIMEOUT_MS``), ``onAbortTimerTimeout()`` reports
+  the node and the action it is stuck in: in the log in background mode, in a
+  dialog otherwise (not for readers and writers). When you write a
+  long-running loop in render code, check ``aborted()`` periodically: a render
+  that ignores aborts makes the whole UI feel stuck.
+
+.. _maint-threading-checklist:
+
+Checklist for a change
+----------------------
+
+- **Which thread runs it?** If it touches the project, a node, its inputs or
+  its knobs, the main thread; on a render thread, only the render args, the
+  knob values and the render inputs. Assert it
+  (``assert( QThread::currentThread() == qApp->thread() )``) where it matters.
+- **Which locks does it hold, and what does it wait for?** Check them against
+  the lock order, counting a wait for another thread as taking its locks. No
+  lock across user code (OFX actions, Python, callbacks) except the render
+  locks; no wait for another thread with the GIL, with an OpenGL context, or
+  with a short data mutex held.
+- **Waits**: on a condition variable with a predicate, in a loop (`CP.42
+  <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#rconc-wait>`_),
+  and checking ``aborted()`` if the wait is in a render.
+- **The main thread** never blocks on a thread that may need it: use the
+  queued waits, or serve the events while waiting.
+- **The GIL**: release it (``PythonGILUnlocker``) before any wait for a lock
+  in the order or for another thread.
+- **Spawned threads**: see :ref:`spawned threads <maint-spawned-threads>`.
+- **A new Python API that edits the graph** raises off the main thread
+  (``raiseIfNotMainThread()``) and gets a ``*Later()`` twin.
+- **Document each mutex** where it is declared: what it protects and where it
+  is in the order.
+
+Debugging
+---------
+
+- **Tests.** ``Tests/TestUtils.h`` has a ``Watchdog``, which aborts the test
+  binary if a test doesn't finish in 60 s, so that a deadlock fails the test
+  instead of hanging it. The race and lock tests are ``RenderThreadsTest.*``,
+  ``RenderThreadSafety.*``, ``OfxRenderLock.*`` and ``OfxRenderLockGPU.*``
+  (the render locks, and with OpenGL), ``OpenGLRenderers.*``,
+  ``OfxMultiThreadSuite.*``, ``OfxInstanceChangedGIL.*``,
+  ``OfxInstanceChangedLock.*``, ``PythonGILUnlocker.*``, ``KnobLockOrder.*``,
+  ``KnobQueuedValue.*``, ``GenericSchedulerThread.*`` and the cache tests
+  (``ImageCacheTest.*``, ``DiskCacheTest.*``, ``ViewerCache.*``).
+- **ThreadSanitizer.** Configure a Debug or RelWithDebInfo build with
+  ``-DNATRON_SANITIZE=thread`` (see :ref:`maint-building`) and run the tests
+  above: it reports data races and lock-order inversions
+  ("lock-order-inversion") even when the threads don't deadlock.
+- **Stuck-thread backtraces.** A render that stops with the CPU near zero is
+  waiting: attach a debugger and dump the backtraces of all the threads (see
+  :ref:`maint-issue-triage`). The *Render soak* workflow
+  (``render_soak.yml``, see :doc:`github-builds`) renders for hours and saves
+  the backtraces of all the threads of a render that stops making progress.
+- **The GIL.** Define ``DEBUG_PYTHON_GIL`` (``AppManager.h``) to log each
+  thread that takes or releases the GIL.

@@ -239,6 +239,7 @@ the consolidated list (several are referenced from the P0 leads in
   run under a thread sanitizer or attach a debugger and dump all thread
   backtraces; the suspects are the scheduler condition variables, cache-entry
   locks, and the "being rendered elsewhere" wait (see :ref:`maint-rendering`).
+  Check the threads involved against the lock order of :ref:`maint-threading`.
 - **Headless reproduction.** Reproduce render bugs with ``NatronRenderer`` (no
   GUI) to isolate engine issues from GUI ones and to run under sanitizers
   cleanly.
