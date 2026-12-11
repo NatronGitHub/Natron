@@ -88,8 +88,9 @@ namespace {
 bool
 canRunTest()
 {
-    return NatronTestPlugin::requireTestPlugins({ kGLDraw, kGLDrawXY, kGLDrawNeeded, kTileFetcher, kNatronTestPluginGenerator }) &&
-           NatronTest::requireOpenGLRendering();
+    // OpenGL first: the plug-in scan doesn't offer GLDrawNeeded without a usable OpenGL renderer at startup
+    return NatronTest::requireOpenGLRendering() &&
+           NatronTestPlugin::requireTestPlugins({ kGLDraw, kGLDrawXY, kGLDrawNeeded, kTileFetcher, kNatronTestPluginGenerator });
 }
 
 bool

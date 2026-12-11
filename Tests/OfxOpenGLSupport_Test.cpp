@@ -45,6 +45,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <ofxGPURender.h>
+
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
@@ -68,11 +70,19 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// OpenGL first: without a usable OpenGL renderer at startup, the plug-in scan doesn't offer GLAttachFailedNeeded
+// (HostSupport's ImageEffect::canRenderOnHost()), and the test is skipped rather than failed (TestsOpenGLSoftware runs
+// it on Linux with a software renderer)
 bool
 canRunTest(const char* pluginID,
            bool needsOpenGL)
 {
-    return NatronTestPlugin::requireTestPlugins({ pluginID }) && ( !needsOpenGL || NatronTest::requireOpenGLRendering() );
+    if (needsOpenGL) {
+        return NatronTest::requireOpenGLRendering() && NatronTestPlugin::requireTestPlugins({ pluginID });
+    }
+
+    return NatronTestPlugin::requireGPUOnlyTestPlugin( pluginID,
+                                                       NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported }) );
 }
 
 using NatronTest::createNode;

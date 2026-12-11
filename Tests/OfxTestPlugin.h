@@ -36,7 +36,9 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxGPURender.h>
 #include <ofxhBinary.h>
+#include <ofxhImageEffect.h>
 #include <ofxhParam.h>
 
 #include "Engine/AbortableRenderInfo.h"
@@ -131,6 +133,69 @@ requireTestPlugins(std::initializer_list<const char*> pluginIDs)
 
     return true;
 }
+
+// true if the host descriptor says "true" for one of these GPU render support properties
+// (kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported, ...): the descriptor that the
+// plug-in scan reads (gImageEffectHost). Natron sets them before the scan, from the devices that can render
+// (OfxHost::setProperties()); AppManager::reprobeGPUApi() updates them.
+inline bool
+hostSupportsAnyGPUApi(std::initializer_list<const char*> gpuProps)
+{
+    OFX::Host::ImageEffect::Host* host = OFX::Host::ImageEffect::gImageEffectHost;
+    if (!host) {
+        return false;
+    }
+    for (const char * p : gpuProps) {
+        const OFX::Host::Property::String* prop = host->getProperties().fetchStringProperty(p);
+        if ( prop && (prop->getValue() == "true") ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// requireTestPlugins() for a test plug-in that the plug-in scan offers only if the host has one of its GPU APIs: it
+// sets kOfxImageEffectPropCPURenderSupported to "false", or kOfxImageEffectPropOpenGLRenderSupported to "needed"
+// (HostSupport's ImageEffect::canRenderOnHost(): "A host SHOULD NOT offer a plug-in that sets this property to "false"
+// if none of these GPU APIs is supported by both the host (on its descriptor) and the plug-in", ofxGPURender.h).
+// offeredAtScan says whether the host had one at the scan: if not, the missing plug-in is skipped, not a failure.
+[[nodiscard]] inline bool
+requireGPUOnlyTestPlugin(const char* pluginID,
+                         bool offeredAtScan)
+{
+    if ( !offeredAtScan && !isAvailable(pluginID) ) {
+        NatronTest::skip(std::string("test plug-in ") + pluginID +
+                         " not offered by the plug-in scan: the host had none of its GPU APIs at startup");
+
+        return false;
+    }
+
+    return requireTestPlugins({ pluginID });
+}
+
+// requireGPUOnlyTestPlugin() for a part of a test: if the plug-in was not offered (and is missing), false after
+// NatronTest::skipPart(), and the caller skips that part only
+[[nodiscard]] inline bool
+requireGPUOnlyTestPluginPart(const char* pluginID,
+                             bool offeredAtScan)
+{
+    if ( !offeredAtScan && !isAvailable(pluginID) ) {
+        NatronTest::skipPart(std::string("test plug-in ") + pluginID +
+                             " not offered by the plug-in scan: the host had none of its GPU APIs at startup");
+
+        return false;
+    }
+
+    return requireTestPlugins({ pluginID });
+}
+
+// The buffer APIs that net.natron.test.GPUApisNoCPU and GPUApisNoCPUNoGL declare "true"
+// (Tests/OfxTestPlugin/NatronTestPluginGPUApis.cpp): OpenCL Buffers (not Images), and Metal buffers and textures or
+// CUDA, whichever this build has (the API of the other OSes is never "true" on the host). GPUApisNoCPU also declares
+// OpenGL.
+#define kNatronTestGPUApisBufferProps kOfxImageEffectPropOpenCLRenderSupported, kOfxImageEffectPropMetalRenderSupported, \
+    kOfxImageEffectPropMetalTextureSupported, kOfxImageEffectPropCudaRenderSupported
 
 #ifdef NATRON_TESTS_OFX_PLUGIN_BINARY
 // The plug-in binary, which is the library the host loaded (see counter()).

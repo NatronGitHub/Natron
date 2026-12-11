@@ -3575,11 +3575,9 @@ OfxEffectInstance::canRenderOnCPU() const
         return true;
     }
     // Natron's rule (EffectInstanceRenderRoI.cpp): the CPU unless kOfxImageEffectPropCPURenderSupported is "false" or
-    // OpenGL is "needed". A "needed" OpenCL, Metal or CUDA still allows the CPU (it is GPUSupport::Needed, so that
-    // the message of a failed render names it). The header says "a plug-in has to have [that] render support, without
-    // which it cannot work" (ofxGPURender.h), and openfx HostSupport's canRenderOnCPU() refuses the CPU then, unless
-    // the plug-in set kOfxImageEffectPropCPURenderSupported to "true" itself (NatronGitHub/openfx#418): whether
-    // Natron follows it is decision #2204.
+    // OpenGL is "needed", as openfx HostSupport's ImageEffect::canRenderOnCPU() except its exception for an OpenGL
+    // "needed" plug-in that set the CPU to "true" itself. OpenCL, Metal and CUDA have no "needed": "A host treats a
+    // plug-in's "needed" as "true"" (ofxGPURender.h, bufferApiSupport()).
     if (effectInstance()->getProps().getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") {
         return false;
     }

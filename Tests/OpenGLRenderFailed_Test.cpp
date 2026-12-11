@@ -56,11 +56,13 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// OpenGL first: without a usable OpenGL renderer at startup, the plug-in scan doesn't offer the plug-ins that can't
+// render on the CPU (HostSupport's ImageEffect::canRenderOnHost()), and the test is skipped rather than failed
 bool
 canRunTest(const char* pluginID)
 {
-    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator }) &&
-           NatronTest::requireOpenGLRendering();
+    return NatronTest::requireOpenGLRendering() &&
+           NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator });
 }
 
 // The counters of an OpenGL test plug-in, read before and after a render.

@@ -506,12 +506,13 @@ with one mechanism for all of them:
   a project made on another OS keeps it), and a device for the frame. Otherwise the next API, or
   the CPU (``chooseGPUApi()``). The CPU is refused only when
   ``kOfxImageEffectPropCPURenderSupported`` is "false" or the plug-in needs
-  OpenGL. A plug-in that sets OpenCL, Metal or CUDA to "needed" still renders
-  on the CPU when none of them can, unlike openfx HostSupport's
-  ``canRenderOnCPU()``, which refuses it unless the plug-in set
-  ``kOfxImageEffectPropCPURenderSupported`` to "true" itself; when a plug-in
-  that can't render on the CPU gets no API, the message names the one it
-  needs, else the first one it supports. A render that fails with
+  OpenGL. "needed" is a value of ``kOfxImageEffectPropOpenGLRenderSupported``
+  only: a plug-in's "needed" for OpenCL, Metal or CUDA is "true"
+  (``bufferApiSupport()``), so the plug-in still renders on the CPU when
+  none of them can; a plug-in that can only render
+  with them sets ``kOfxImageEffectPropCPURenderSupported`` to "false". When a
+  plug-in that can't render on the CPU gets no API, the message names OpenGL
+  if it needs it, else the first API it supports. A render that fails with
   an API (``kOfxStatGPURenderFailed``, ``kOfxStatGPUOutOfMemory``,
   ``kOfxStatErrMemory``, or an image that couldn't be copied to or from it)
   renders again with that API excluded (``RenderRoIArgs::excludedGPUApis``):

@@ -22,6 +22,15 @@
 
 #include "Engine/AppManager.h"
 #include "Engine/CLArgs.h"
+#include "Engine/GPURenderCUDA.h"
+
+#if defined(NATRON_HAVE_CUDA) && defined(NATRON_TESTS_FAKE_CUDA_LIBRARY)
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+#endif
 
 using namespace NATRON_NAMESPACE;
 
@@ -85,6 +94,31 @@ GTEST_API_ int main(int argc, char **argv)
     // The auto-saves that the tests write (in Project::autoSavesDir()) do not go to the user's
     // auto-saves, which a Natron started meanwhile would offer to restore.
     QStandardPaths::setTestModeEnabled(true);
+
+#if defined(NATRON_HAVE_CUDA) && defined(NATRON_TESTS_FAKE_CUDA_LIBRARY)
+    // NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1 (TestsCUDAFake, Tests/CMakeLists.txt): the CUDA backend probes the tests' fake
+    // driver (Tests/FakeCUDA/NatronFakeCUDA.h, two devices) at startup, so that the plug-in scan offers the test
+    // plug-ins that can only render with a GPU API (kOfxImageEffectPropCPURenderSupported "false") on any machine.
+    // Otherwise the CUDA tests install it after the scan (CUDARender_Test.cpp), and the other tests keep the
+    // machine's driver.
+    if (qgetenv("NATRON_TESTS_FAKE_CUDA_AT_STARTUP") == "1") {
+#ifdef _WIN32
+        HMODULE library = LoadLibraryA(NATRON_TESTS_FAKE_CUDA_LIBRARY);
+        void* getProcAddress = library ? (void*)GetProcAddress(library, "natronFakeCudaGetProcAddress") : nullptr;
+#else
+        void* library = dlopen(NATRON_TESTS_FAKE_CUDA_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+        void* getProcAddress = library ? dlsym(library, "natronFakeCudaGetProcAddress") : nullptr;
+#endif
+        if (!getProcAddress) {
+            printf("Cannot load the fake CUDA driver %s\n", NATRON_TESTS_FAKE_CUDA_LIBRARY);
+
+            return 1;
+        }
+        // the CUDA render of the test plug-in loads the same library
+        qputenv("NATRON_TEST_CUDA_LIBRARY", NATRON_TESTS_FAKE_CUDA_LIBRARY);
+        setCUDAProcAddressForTests( (void* (*)(const char*))getProcAddress );
+    }
+#endif
 
     AppManager manager;
 

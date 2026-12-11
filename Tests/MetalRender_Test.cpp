@@ -95,7 +95,8 @@ requireMetalRendering()
 bool
 canRunTest()
 {
-    return NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCPU }) && requireMetalRendering();
+    // the device first: without Metal or OpenGL at startup, the plug-in scan doesn't offer GPUApisNoCPU
+    return requireMetalRendering() && NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCPU });
 }
 
 int

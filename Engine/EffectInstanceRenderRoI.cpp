@@ -1174,9 +1174,8 @@ EffectInstance::renderRoI(const RenderRoIArgs & args,
     // or an input texture that could not be loaded): render again without OpenGL if the plug-in can render on the
     // CPU (not "needed", and kOfxImageEffectPropCPURenderSupported isn't "false"), else fail with a message. The
     // failures are those of openfx HostSupport's OpenGL::gpuFailed() (ofxhOpenGLRender.h), but the CPU rule is not
-    // its OpenGL::cpuRetryAllowed() any more: since NatronGitHub/openfx#418, that one also allows a "needed" plug-in
-    // that set kOfxImageEffectPropCPURenderSupported to "true" itself, and refuses a CUDA, Metal or OpenCL "needed",
-    // which Natron doesn't (#2204).
+    // its OpenGL::cpuRetryAllowed(), which also allows an OpenGL "needed" plug-in that set
+    // kOfxImageEffectPropCPURenderSupported to "true" itself (OfxEffectInstance::canRenderOnCPU()).
     // The same CPU retry after a failed render with another GPU API (GPURender.h): the render again without that API
     // picks the next one in the order, or the CPU, or fails with a message (chooseGPUApi()).
     const auto renderAgainWithoutGPU = [&](GPUApi failed) -> RenderRoIRetCode {

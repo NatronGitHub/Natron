@@ -73,10 +73,10 @@ GPUSupport
 bufferApiSupport(GPUApi api,
                  const OFX::Host::Property::Set& props)
 {
-    // the buffer property: "false", "true" or "needed" ("only for plug-ins, this means that a plug-in has to have
-    // [CUDA / Metal / OpenCL Buffers] render support, without which it cannot work", ofxGPURender.h; upstream main's
-    // @propdef lists the three values too). The other mode is "false" or "true". HostSupport declares all of them on
-    // every descriptor and instance, "false" by default.
+    // the buffer property: "false" or "true" (OFX 1.5.1's Valid Values). "needed" is a value of
+    // kOfxImageEffectPropOpenGLRenderSupported only: "A host treats a plug-in's "needed" as "true"" (ofxGPURender.h),
+    // and HostSupport warns once per plug-in (GPU::warnStrayNeeded()). The other mode is "false" or "true".
+    // HostSupport declares all of them on every descriptor and instance, "false" by default.
     const char* buffers = nullptr;
     const char* other = nullptr;
     switch (api) {
@@ -95,10 +95,7 @@ bufferApiSupport(GPUApi api,
         return GPUSupport::None;
     }
     const std::string b = props.getStringProperty(buffers);
-    if (b == "needed") {
-        return GPUSupport::Needed;
-    }
-    if ( (b == "true") || ( other && (props.getStringProperty(other) == "true") ) ) {
+    if ( (b == "true") || (b == "needed") || ( other && (props.getStringProperty(other) == "true") ) ) {
         return GPUSupport::Yes;
     }
 
@@ -133,8 +130,8 @@ chooseGPUApi(const std::array<GPUApiLevels, kGPUApiCount>& levels,
         ret.cpu = true;
         ret.refused.reset();
     } else if (!ret.refused) {
-        // no "needed", but no CPU render either (kOfxImageEffectPropCPURenderSupported "false"): the first API the
-        // plug-in supports is the one it was refused
+        // no OpenGL "needed", but no CPU render either (kOfxImageEffectPropCPURenderSupported "false"): the first API
+        // the plug-in supports is the one it was refused
         ret.refused = firstSupported;
     }
 

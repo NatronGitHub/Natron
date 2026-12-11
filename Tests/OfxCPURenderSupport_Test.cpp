@@ -35,6 +35,8 @@
 
 #include "Engine/OfxHost.h"
 
+#include "OfxTestPlugin.h"
+
 NATRON_NAMESPACE_USING
 
 namespace {
@@ -74,4 +76,39 @@ TEST(OfxCPURenderSupport, NoCPURender)
     EXPECT_EQ( ePluginOpenGLRenderSupportNeeded, apply(ePluginOpenGLRenderSupportNeeded, "false") );
     // no OpenGL either (e.g. a CUDA-, Metal- or OpenCL-only plug-in): Natron has no GPU API to offer
     EXPECT_EQ( ePluginOpenGLRenderSupportNone, apply(ePluginOpenGLRenderSupportNone, "false") );
+}
+
+// The plug-in scan (HostSupport's ImageEffect::canRenderOnHost()) offers a test plug-in that can't render on the CPU
+// (kOfxImageEffectPropCPURenderSupported "false", or OpenGL "needed") if, and only if, the host descriptor supports
+// one of its GPU APIs: the rule that lets the GPU tests skip such a plug-in instead of failing
+// (NatronTestPlugin::requireGPUOnlyTestPlugin()). The ones that can render on the CPU are always offered. Tests checks
+// it with the machine's devices, TestsOpenGLSoftware with a software OpenGL renderer, TestsCUDAFake with the fake CUDA
+// driver.
+TEST(OfxCPURenderSupport, ScanOffersGPUOnlyPluginsWithTheirAPIs)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis", kNatronTestPluginGPURenderFailed }) ) {
+        return;
+    }
+    const bool openGL = NatronTestPlugin::hostSupportsAnyGPUApi({ kOfxImageEffectPropOpenGLRenderSupported });
+    const bool buffers = NatronTestPlugin::hostSupportsAnyGPUApi({ kNatronTestGPUApisBufferProps });
+    const struct
+    {
+        const char* id;
+        bool offered;
+    } plugins[] = {
+        // OpenGL "true" and CPU "false"
+        { kNatronTestPluginGPUOnlyRenderFailed, openGL },
+        { kNatronTestPluginGLOnlyErrMemory, openGL },
+        { kNatronTestPluginGLOnlyTextureFailed, openGL },
+        // OpenGL "needed"
+        { "net.natron.test.GLDrawNeeded", openGL },
+        { "net.natron.test.GLAttachFailedNeeded", openGL },
+        // CPU "false", with OpenGL and the buffer APIs, or the buffer APIs only
+        { "net.natron.test.GPUApisNoCPU", openGL || buffers },
+        { "net.natron.test.GPUApisNoCPUNoGL", buffers },
+    };
+    for (const auto& p : plugins) {
+        EXPECT_EQ( p.offered, NatronTestPlugin::isAvailable(p.id) ) << p.id << " (host OpenGL " << openGL
+                                                                    << ", buffer APIs " << buffers << ")";
+    }
 }

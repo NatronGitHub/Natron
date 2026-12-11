@@ -81,7 +81,8 @@ const double kTolerance = 1e-5;
 bool
 canRunTest()
 {
-    return NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCPU }) && NatronTest::requireOpenCLRendering();
+    // the device first: without OpenCL or OpenGL at startup, the plug-in scan doesn't offer GPUApisNoCPU
+    return NatronTest::requireOpenCLRendering() && NatronTestPlugin::requireTestPlugins({ kGPUApis, kGPUApisNoCPU });
 }
 
 int

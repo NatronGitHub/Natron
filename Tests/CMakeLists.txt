@@ -246,18 +246,21 @@ set_tests_properties(Tests PROPERTIES FIXTURES_SETUP OfxPluginCache TIMEOUT 1800
     ENVIRONMENT "NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
 set_tests_properties(TestsOfxCache PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
     ENVIRONMENT "NATRON_TESTS_KEEP_OFX_CACHE=1;NATRON_TESTS_CACHE_DIR=${NATRON_TESTS_CACHE_DIR}")
+# A skipped test, or a skipped part of a test (NatronTest::skipPart(), Tests/TestUtils.h), fails the entries that exist to
+# run them (a CMake list: any match fails)
+set(NATRON_TESTS_SKIP_REGEX "\\[  SKIPPED \\];\\[  PARTIAL  \\]")
 # The tests of OpenGL renders (the render locks, #1998; the CPU retry, #1945; the contexts, #1984) on Linux, also with
 # a software renderer (Mesa's llvmpipe on CI, through EGL), which Natron doesn't use for OpenGL rendering otherwise
 # (NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER, #2083): in the Tests test they are skipped there.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME TestsOpenGLSoftware COMMAND Tests
-        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OpenGLRenderers.*")
+        "--gtest_filter=OfxRenderLockGPU.*:OpenGLRender.*:OpenGLRenderFailed.*:OfxOpenGLSupport.ContextAttach*:OfxOpenGLSupport.NeededButDisabled:OpenGLRenderers.*:OfxCPURenderSupport.*")
     # A skipped test fails it: it exists to run them. Its own caches: with a software renderer accepted, the plug-ins
     # are described with OpenGL, in another OFX plug-in cache file (OfxHost.cpp, getCacheFilePath()) than the one of
     # Tests, which TestsOfxCacheCorrupt expects alone (it scans the plug-ins itself). It still runs after Tests
     # (FIXTURES_REQUIRED), not at the same time.
     set_tests_properties(TestsOpenGLSoftware PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
-        FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
         ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opengl-software")
 endif()
 # The OpenCL render tests on a CPU OpenCL device (PoCL on the Linux CI), which Natron doesn't use for rendering otherwise
@@ -267,7 +270,7 @@ option(NATRON_TESTS_OPENCL_CPU "register TestsOpenCLCPU, the OpenCL tests on a C
 if(NATRON_TESTS_OPENCL_CPU)
     add_test(NAME TestsOpenCLCPU COMMAND Tests "--gtest_filter=OpenCLRender.*:GPURender.*")
     set_tests_properties(TestsOpenCLCPU PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
-        FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
         ENVIRONMENT "NATRON_OPENCL_ALLOW_CPU_DEVICE=1;NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-opencl-cpu")
 endif()
 # The effects deferred to the main thread are destroyed before the plug-ins are unloaded at Python exit (#2133): the
@@ -446,14 +449,23 @@ if(TARGET HostSupportCUDA)
     # the plug-in's CUDA render loads the CUDA driver, or the fake one, at run time
     target_compile_definitions(NatronTestPlugin PRIVATE NATRON_TEST_PLUGIN_CUDA)
     target_link_libraries(NatronTestPlugin PRIVATE ${CMAKE_DL_LIBS})
-    # the CUDA tests on the fake driver, which run on any machine: a skipped one fails (on Linux, where Mesa's
-    # llvmpipe gives the OpenGL node of the mixed tree a renderer)
+    # The CUDA tests on the fake driver, which run on any machine. The driver is installed before the plug-in scan
+    # (NATRON_TESTS_FAKE_CUDA_AT_STARTUP, Tests/wmain.cpp), so that the scan offers the test plug-ins that can only
+    # render with a GPU API (kOfxImageEffectPropCPURenderSupported "false"), which Tests offers only on a machine with
+    # one, and the tests that use them run; OfxCPURenderSupport checks what the scan offers. A skipped test or part
+    # fails it. On Linux, Mesa's llvmpipe gives the OpenGL node of the mixed tree a renderer; elsewhere that test, which
+    # needs OpenGL, is left out (Tests runs it). Its own caches: the plug-ins are described with CUDA there.
+    set(_natron_tests_cuda_fake_filter "CUDARender.*:GPURender.NodeKeepsTheCheckboxOfAnApiNotBuilt:OfxCPURenderSupport.*")
+    set(_natron_tests_cuda_fake_env "NATRON_TESTS_FAKE_CUDA_AT_STARTUP=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=CUDARender.*")
-        set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
-            FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
-            ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
+        list(APPEND _natron_tests_cuda_fake_env "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1")
+    else()
+        string(APPEND _natron_tests_cuda_fake_filter "-CUDARender.MixedTreeWithOpenGLAndCPU")
     endif()
+    add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=${_natron_tests_cuda_fake_filter}")
+    set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+        FAIL_REGULAR_EXPRESSION "${NATRON_TESTS_SKIP_REGEX}"
+        ENVIRONMENT "${_natron_tests_cuda_fake_env}")
 endif()
 # The same tests with NATRON_PLUGIN_PATH set to a directory with a PyPlug of the same ID and version as the bundle's:
 # that one is loaded instead (OfxBundlePyPlugs_Test.cpp)
