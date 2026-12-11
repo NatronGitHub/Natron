@@ -1436,7 +1436,7 @@ public:
         qint64 diff = (qint64)newSize - (qint64)oldSize;
 
         if (diff < 0) {
-            _memoryCacheSize = diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize + diff;
+            _memoryCacheSize = -diff > (qint64)_memoryCacheSize ? 0 : _memoryCacheSize - (std::size_t)(-diff);
         } else {
             _memoryCacheSize += diff;
         }
