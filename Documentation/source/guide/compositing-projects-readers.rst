@@ -349,10 +349,15 @@ parameters are guessed from the file type, so check them with log footage and
 with files that do not follow the usual conventions (see
 :ref:`fr.inria.built-in.Read` and :ref:`fr.inria.built-in.Write`).
 ReadOIIO guesses the **File Colorspace** from the color space that the file
-declares, when the OCIO config has a matching one, and from the bit depth when
-the file declares none. If the file declares a color space that the config
-lacks, ReadOIIO reads it as the config's ``scene_linear``, or as the bit depth
-suggests, and shows a warning until you set the **File Colorspace** yourself.
+declares (or, when it declares none, from the name of its ICC profile, for the
+common sRGB, Rec. 709 and Cineon ones), when the OCIO config has a matching
+one, and from the bit depth otherwise: sRGB for 8-bit files, Cineon log for
+10- to 16-bit Cineon and DPX files, Rec. 709 for other 10- to 16-bit integer
+files, and linear (``scene_linear``) for the others. When the config lacks
+that guess too, the **File Colorspace** stays at its default,
+``scene_linear``. When the file declares a color space (or one of these ICC
+profiles) that the config lacks, ReadOIIO also shows a warning until you set
+the **File Colorspace** yourself; a file that declares none gets no warning.
 
 .. _compositing-projects-readers-patterns:
 
