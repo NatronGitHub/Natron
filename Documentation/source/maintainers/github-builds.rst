@@ -899,8 +899,11 @@ Other workflows
   RB-2.6), or the ``linux_packages.yml`` or ``build_installer.yml`` run given
   by ``package_run_id``; ``natron_build=source`` builds ``natron_ref``
   instead (RelWithDebInfo, for backtraces with symbols), e.g. a commit before
-  a fix. ctest runs a short version without BayMax (``RenderSoakTest``, and
-  ``RenderSoakNoThreadsTest`` with multithreading off) in every CI build.
+  a fix. When every run of the first cycle of graphs, drivers and
+  configurations fails without a stall, the soak stops there; the job summary
+  gives the result. ctest runs a short version without BayMax
+  (``RenderSoakTest``, and ``RenderSoakNoThreadsTest`` with multithreading
+  off) in every CI build.
 - **Project Python round trip** (``project_python_roundtrip.yml``, weekly
   and by hand): ``Tests/gui/run_ntp_python_roundtrip_test.py`` saves each
   Natron-Tests project (BayMax and Spaceship included) and each project of
