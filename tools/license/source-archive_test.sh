@@ -1,8 +1,9 @@
 #!/bin/bash
 # Unit test of source-archive.sh without SourceForge, MacPorts or MSYS2: stub port and pacman
 # commands, made-up prefixes, file:// downloads, local git repositories and mirror listings
-# (-L). The Linux collection runs build-Linux-sdk.sh's SOURCES_LIST mode on this checkout. Run it
-# after changing source-archive.sh or the SDK's download functions.
+# (-L). The Linux collection runs build-Linux-sdk.sh's SOURCES_LIST mode on this checkout, and the
+# SDK image's build.sh (PREPARE_ONLY=1) on a copy of it. Run it after changing source-archive.sh,
+# the SDK's download functions or tools/docker/natron-sdk-rockylinux.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -376,6 +377,32 @@ if [ "$s" = 0 ] && grep -q -F "$(printf 'file\tMSYS2/three.src.tar.zst\t%s' "$(s
     pass "stage: an unpinned file on the mirror gets the mirror's sha256"
 else
     fail "stage: unpinned file on the mirror: status $s" "$(cat "$tmp/log")" "$(cat "$tmp/st8/Third_Party/Sources/Natron-$c/SOURCES-MANIFEST-windows-x86_64.txt")"
+fi
+
+# --- the Linux SDK image (tools/docker/natron-sdk-rockylinux/build.sh, PREPARE_ONLY=1, on a copy of
+# the tracked files it uses, committed): the SDK's SOURCES.txt at the root of SDK_HOME, where the
+# archive made from the image has it, the manifest, and the label, in the final stage only
+im=$tmp/image
+mkdir -p "$im"
+(cd "$root" && git ls-files -z tools/docker/natron-sdk-rockylinux tools/jenkins tools/license/source-archive.sh |
+    tar --null -T - -cf -) | tar -C "$im" -xf -
+git -C "$im" init -q
+git -C "$im" add -A
+git -C "$im" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -q -m test
+icommit=$(git -C "$im" rev-parse HEAD)
+d=$im/tools/docker/natron-sdk-rockylinux
+if PREPARE_ONLY=1 "$d/build.sh" arm64 > "$tmp/log" 2>&1 && "$d/split-stages.sh" "$d/Dockerfile" >> "$tmp/log" 2>&1; then
+    expect "image: the SDK of the archive is /opt/Natron-sdk" "$d/Dockerfile.final" "^COPY --from=intermediate /opt/Natron-sdk /opt/Natron-sdk$"
+    expect "image: SOURCES.txt at the root of the SDK" "$d/Dockerfile.final" "^COPY natron-sdk-sources/SOURCES\.txt /opt/Natron-sdk/SOURCES\.txt$"
+    expect "image: the manifest" "$d/Dockerfile.final" "^COPY natron-sdk-sources/sources\.tar\.xz /opt/Natron-sdk\.sources\.tar\.xz$"
+    expect "image: the label names the file and the folder" "$d/Dockerfile.final" \
+        "^LABEL org\.natrongithub\.sdk\.sources=\"/opt/Natron-sdk/SOURCES\.txt: .*https://sourceforge\.net/projects/natron/files/Third_Party/Sources/Natron-$icommit/\"$"
+    if grep -q natron-sdk-sources "$d"/Dockerfile.stage*; then fail "image: the sources in a stage (its cache would change with every commit)"; else pass "image: the sources in the final stage only"; fi
+    expect "image: the SDK's SOURCES.txt, of this commit and arch" "$d/natron-sdk-sources/SOURCES.txt" "^Natron's linux-sdk-aarch64 build SDK, commit $icommit:$"
+    n=$(tar -xJf "$d/natron-sdk-sources/sources.tar.xz" -O ./SOURCES-MANIFEST.txt | grep -c '^file' || true)
+    if [ "$n" -ge 100 ]; then pass "image: the manifest lists the SDK's tarballs ($n)"; else fail "image: the manifest lists $n tarballs"; fi
+else
+    fail "image: build.sh PREPARE_ONLY=1" "$(cat "$tmp/log")"
 fi
 
 # --- prune: only the folders of commits without packages; never an upstream file

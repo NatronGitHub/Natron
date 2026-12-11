@@ -10,7 +10,7 @@ See [this github issue comment](https://github.com/moby/buildkit/issues/1472#iss
 
 ## Building the Rocky Linux SDK image (amd64 and arm64)
 
-`natron-sdk-rockylinux/build.sh` builds `natrongithub/natron-sdk-rockylinux9` for one architecture, natively. Rocky Linux 9 is the baseline of the Natron 2.6 Linux binaries.
+`natron-sdk-rockylinux/build.sh` builds `natrongithub/natron-sdk-rockylinux9` for one architecture, natively. Rocky Linux 9 is the baseline of the Natron 2.6 Linux binaries. The image has the directions to its source (GPL-3.0 section 6(d)): `/opt/Natron-sdk/SOURCES.txt`, from `tools/license/source-archive.sh collect -S` at the checkout's commit, the manifest of every source as `/opt/Natron-sdk.sources.tar.xz`, and the label `org.natrongithub.sdk.sources`, which names the file and its SourceForge folder (`Documentation/source/maintainers/sdk-source-mirror.rst`).
 ```
 tools/docker/natron-sdk-rockylinux/build.sh arm64   # or amd64; default: the docker host's architecture
 DOCKER=podman tools/docker/natron-sdk-rockylinux/build.sh arm64   # with podman

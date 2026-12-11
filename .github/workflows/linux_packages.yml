@@ -4,8 +4,9 @@ name: Linux packages
 # 1. the Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux), only when its definition
 #    changed (the hash of the files that build it, linux_sdk_hash.sh) or on demand ("rebuild_sdk"), built in stages
 #    (linux_sdk_stage.yml) and pushed to ghcr.io/<owner>/natron-sdk-rockylinux9 as :<hash> and,
-#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch); on
-#    RB-2.6, its SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
+#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch), with
+#    the directions to its source, /opt/Natron-sdk/SOURCES.txt (build.sh, #2675); on RB-2.6, its
+#    SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
 # 2. the package: tools/jenkins/launchBuildMain.sh in the SDK image (CMake builds of Natron and
 #    the plug-ins, the bundled unit tests, the portable archive, whose system libraries and
 #    symbol versions build-Linux-installer.sh checks against Rocky Linux 9.0, checkBundle);
@@ -270,13 +271,15 @@ jobs:
   # docker. It also has, at its root: natron-sdk-setup.sh (tools/docker), which installs the system
   # packages of the image (natron-sdk-rpms.txt, with their versions) in a rockylinux/rockylinux:9
   # container (a rolling route: pinned jobs use the image),
-  # natron-sdk-env.sh (the environment of the image), natron-sdk.txt (hash, image, commit, run) and
-  # SOURCES.txt. Next to it on the release, the directions to its source (#2662, GPL-3.0 section
-  # 6(d)): <name>.SOURCES.txt, and <name>.sources.tar.xz with the manifest of every source
-  # (tools/license/source-archive.sh collect -S), which the maintainer stages on SourceForge
-  # (sdk-source-mirror.rst). If the archive of this hash is already there without them (published
-  # before them, or a run stopped between the uploads), they are added to it, which also moves
-  # its date (retention); the archives of other hashes are not.
+  # natron-sdk-env.sh (the environment of the image), natron-sdk.txt (hash, image, commit, label, run) and
+  # SOURCES.txt, which the image has there. Next to it on the release, the directions to its
+  # source (#2662, GPL-3.0 section 6(d)): <name>.SOURCES.txt, and <name>.sources.tar.xz with the
+  # manifest of every source, which the maintainer stages on SourceForge (sdk-source-mirror.rst):
+  # the files of the image (/opt/Natron-sdk/SOURCES.txt, /opt/Natron-sdk.sources.tar.xz), which
+  # tools/docker/natron-sdk-rockylinux/build.sh writes with tools/license/source-archive.sh
+  # collect -S (#2675), so the image, its archive and the release share one collect run. If the
+  # archive of this hash is already there without them (a run stopped between the uploads), they
+  # are added to it, which also moves its date (retention); the archives of other hashes are not.
   sdk_archive:
     needs: [sdk_check, sdk_manifest]
     if: ${{ !cancelled() && needs.sdk_manifest.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
@@ -306,8 +309,6 @@ jobs:
         sparse-checkout: |
           .github/workflows/sdk_release.sh
           tools/docker/natron-sdk-setup.sh
-          tools/jenkins
-          tools/license/source-archive.sh
         sparse-checkout-cone-mode: false
     - uses: docker/login-action@v4
       with:
@@ -326,25 +327,33 @@ jobs:
       run: |
         name=natron-sdk-linux-$ARCH-$HASH
         tool=.github/workflows/sdk_release.sh
-        # the sources of the SDK, from this checkout's SDK scripts (the files of the hash)
+        img=$IMAGE:$HASH-$DOCKER_ARCH
+        # the directions to the source of the SDK, from the image (build.sh)
         src=$RUNNER_TEMP/sources
-        tools/license/source-archive.sh collect -S -p linux -a "$ARCH" -n . -o "$src/$name.sources" -s "$src/$name.SOURCES.txt"
-        tar -C "$src/$name.sources" -cJf "$src/$name.sources.tar.xz" .
+        image_sources() {
+            docker pull -q "$img"
+            mkdir -p "$src"
+            if ! docker run --rm "$img" cat /opt/Natron-sdk/SOURCES.txt > "$src/$name.SOURCES.txt" ||
+                ! docker run --rm "$img" cat /opt/Natron-sdk.sources.tar.xz > "$src/$name.sources.tar.xz"; then
+                echo "::error::$img has no /opt/Natron-sdk/SOURCES.txt or /opt/Natron-sdk.sources.tar.xz (tools/docker/natron-sdk-rockylinux/build.sh): rebuild it (rebuild_sdk)"
+                exit 1
+            fi
+            cat "$src/$name.SOURCES.txt"
+        }
         # (rebuild_sdk: the image of this hash was rebuilt, its archive is replaced)
         if [ "$REBUILD" != true ] && "$tool" find linux-sdk "natron-sdk-linux-$ARCH-" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
             echo "$name.tar.zst is already on the linux-sdk release"
             # (the .sha256 of the .sources.tar.xz is the last file that upload sends)
             if ! gh release view linux-sdk --json assets --jq '.assets[].name' | grep -xF "$name.sources.tar.xz.sha256" > /dev/null; then
                 echo "adding the directions to its source"
+                image_sources
                 "$tool" upload linux-sdk "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
             fi
         else
-            img=$IMAGE:$HASH-$DOCKER_ARCH
-            docker pull -q "$img"
+            image_sources
             extra=$RUNNER_TEMP/sdk-extra
             mkdir -p "$extra"
             cp tools/docker/natron-sdk-setup.sh "$extra/"
-            cp "$src/$name.SOURCES.txt" "$extra/SOURCES.txt"
             # the environment of the image (ENV of build-Linux-sdk.sh's Dockerfile)
             docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$img" |
                 grep -E '^(PATH|QTDIR|LIBRARY_PATH|LD_LIBRARY_PATH|LD_RUN_PATH|CPATH|PKG_CONFIG_PATH|LLVM_INSTALL_DIR)=' |
@@ -353,8 +362,11 @@ jobs:
             # installs those versions if dnf still has them, else the current ones)
             docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
                 LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
-            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
-                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" "$(date -u '+%F %T')" \
+            # (commit: of this run; sources: the label of the image, with the commit that built it,
+            # which SOURCES.txt names)
+            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\nsources %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
+                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" \
+                "$(docker image inspect --format '{{index .Config.Labels "org.natrongithub.sdk.sources"}}' "$img")" "$(date -u '+%F %T')" \
                 "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
             cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
             wc -l "$extra/natron-sdk-rpms.txt"
