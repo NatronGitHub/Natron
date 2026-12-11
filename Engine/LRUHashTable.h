@@ -43,127 +43,125 @@
 //ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 //OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-#include <map>
+#include <cstddef>
 #include <list>
+#include <unordered_map>
 #include <utility>
-#if !defined(Q_MOC_RUN) && !defined(SBK_RUN)
-// clang-format off
-CLANG_DIAG_OFF(unknown-pragmas)
-CLANG_DIAG_OFF(redeclared-class-member)
-GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_OFF
-#include <boost/bimap/list_of.hpp>
-#include <boost/bimap/unordered_set_of.hpp>
-#include <boost/bimap.hpp>
-CLANG_DIAG_ON(redeclared-class-member)
-CLANG_DIAG_ON(unknown-pragmas)
-// clang-format on
-GCC_DIAG_UNUSED_LOCAL_TYPEDEFS_ON
-#endif
-
-#include "Engine/EngineFwd.h"
 
 
-/**@brief The LRU cache used by Natron's caches: a boost::bimap with
- * boost::unordered_set_of (hashing) for the keys and a list_of for the LRU order.
+/**@brief The LRU cache used by Natron's caches: a list of records (a key and its list of values), from the least to the
+ * most recently used, and a hash table from the keys to the records. Lookups, insertions, erasures and moves to the most
+ * recent end take constant (average) time. The iterators go from the least to the most recently used key; they stay
+ * valid until their record is erased.
  **/
 template <typename K, typename V>
-class BoostLRUHashTable
+class LRUHashTable
 {
 public:
     typedef K key_type;
     typedef std::list<V> value_type;
-    typedef boost::bimaps::bimap<boost::bimaps::unordered_set_of<key_type>, boost::bimaps::list_of<value_type> > container_type;
+    typedef std::list<std::pair<const key_type, value_type> > container_type;
+    typedef typename container_type::iterator iterator;
+    typedef typename container_type::const_iterator const_iterator;
 
-    BoostLRUHashTable()
+    // Find the record of k and make it the most recently used one; end() if there is none.
+    iterator operator()(const key_type & k)
     {
-    }
-
-    typename container_type::left_iterator operator()(const key_type & k)
-    {
-        // Attempt to find existing record
-        typename container_type::left_iterator it = _container.left.find(k);
-        if ( it != _container.left.end() ) {
-            // We do have it:
-            // Update the access record view.
-            _container.right.relocate( _container.right.end(), _container.project_right(it) );
+        typename IndexType::iterator found = _index.find(k);
+        if ( found == _index.end() ) {
+            return _records.end();
         }
+        _records.splice(_records.end(), _records, found->second);
 
-        return it;
+        return found->second;
     }
 
-    void erase(typename container_type::left_iterator it)
+    void erase(iterator it)
     {
-        _container.left.erase(it);
+        _index.erase(it->first);
+        _records.erase(it);
     }
 
-    // return end of the iterator
-    typename container_type::left_iterator end()
-    {
-        return _container.left.end();
-    }
+    iterator begin() { return _records.begin(); }
 
-    // return begin of the iterator
-    typename container_type::left_iterator begin()
-    {
-        return _container.left.begin();
-    }
+    iterator end() { return _records.end(); }
 
+    const_iterator begin() const { return _records.begin(); }
+
+    const_iterator end() const { return _records.end(); }
+
+    // Add the record (k, list) as the most recently used one, unless k already has one: that record is left unchanged.
     void insert(const key_type & k,
                 const value_type& list)
     {
-        _container.insert( typename container_type::value_type(k, list) );
+        if ( _index.find(k) == _index.end() ) {
+            append(k, list);
+        }
     }
 
+    // Append v to the values of k, and make k the most recently used key.
     void insert(const key_type & k,
                 const V & v)
     {
-        // Create a new record from the key and the value
-        // bimap's list_view defaults to inserting this at
-        // the list tail (considered most-recently-used).
-        typename container_type::left_iterator found = this->operator ()(k);
-        if ( found != _container.left.end() ) {
+        iterator found = this->operator ()(k);
+        if ( found != _records.end() ) {
             found->second.push_back(v);
         } else {
-            value_type list;
-            list.push_back(v);
-            _container.insert( typename container_type::value_type(k, list) );
+            append( k, value_type(1, v) );
         }
     }
 
     void clear()
     {
-        _container.clear();
+        _index.clear();
+        _records.clear();
     }
 
+    // Remove and return the least recently used value that nothing else references (use_count() == 1), erasing its
+    // key once it has no value left. (K(), V()) if every value is referenced elsewhere.
     std::pair<key_type, V> evict()
     {
-        typename container_type::right_iterator it = _container.right.begin();
-        while ( it != _container.right.end() ) {
-            for (typename std::list<V>::iterator it2 = it->first.begin(); it2 != it->first.end(); ++it2) {
+        for (iterator it = _records.begin(); it != _records.end(); ++it) {
+            value_type & values = it->second;
+            for (typename value_type::iterator it2 = values.begin(); it2 != values.end(); ++it2) {
                 if (it2->use_count() == 1) {
-                    std::pair<key_type, V> ret = std::make_pair(it->second, *it2);
-                    if (it->first.size() == 1) {
-                        _container.right.erase(it);
-                    } else {
-                        it->first.erase(it2);
+                    std::pair<key_type, V> ret = std::make_pair(it->first, *it2);
+                    values.erase(it2);
+                    if ( values.empty() ) {
+                        erase(it);
                     }
 
                     return ret;
                 }
             }
-            ++it;
         }
 
         return std::make_pair( key_type(), V() );
     }
 
-    unsigned int size()
+    // The number of keys
+    std::size_t size() const
     {
-        return _container.size();
+        return _records.size();
     }
 
 private:
-    container_type _container;
+    typedef std::unordered_map<key_type, iterator> IndexType;
+
+    void append(const key_type & k,
+                const value_type & list)
+    {
+        iterator it = _records.emplace(_records.end(), k, list);
+        try {
+            _index.emplace(k, it);
+        } catch (...) {
+            _records.erase(it); // keep the list and the index in sync
+            throw;
+        }
+    }
+
+    container_type _records; // least recently used first
+    IndexType _index;
 };
 
 #endif // ifndef NATRON_ENGINE_LRUCACHE_H

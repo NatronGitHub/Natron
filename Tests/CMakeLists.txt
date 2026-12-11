@@ -53,6 +53,7 @@ set(Tests_SOURCES
     KnobStringAnimation_Test.cpp
     LibTess_Test.cpp
     LoadPythonScript_Test.cpp
+    LRUHashTable_Test.cpp
     Lut_Test.cpp
     Markdown_Test.cpp
     MaskChannel_Test.cpp

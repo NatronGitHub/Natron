@@ -49,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/file.h> // flock
@@ -687,6 +688,13 @@ TEST_F(DiskCacheTest, RestoreFileRoundTrip)
     for (U64 hash : hashes) {
         createImageOnDisk( _cache, makeKey(hash), 0 );
     }
+    // A lookup makes the first entry the most recently used one: the LRU order is now hashes[1], hashes[2], hashes[0]
+    {
+        std::list<ImagePtr> found;
+        ASSERT_TRUE( _cache->get(makeKey(hashes[0]), &found) );
+    }
+    _cache->clearInMemoryPortion(false);
+    const std::vector<U64> lruOrder = { hashes[1], hashes[2], hashes[0] };
     ASSERT_TRUE( _cache->writeRestoreFile() );
     QFile file( QString::fromUtf8( _cache->getRestoreFilePath().c_str() ) );
     ASSERT_TRUE( file.open(QIODevice::ReadOnly) );
@@ -697,17 +705,27 @@ TEST_F(DiskCacheTest, RestoreFileRoundTrip)
 
     ImageCache::CacheTOC toc;
     ASSERT_EQ( eRestoreFileStatusRead, _cache->readRestoreFile(&toc) );
-    std::set<U64> readHashes;
+    std::vector<U64> readHashes;
     for (ImageCache::CacheTOC::const_iterator it = toc.begin(); it != toc.end(); ++it) {
-        readHashes.insert( it->key.getTreeVersion() );
+        readHashes.push_back( it->key.getTreeVersion() );
     }
-    EXPECT_EQ( std::set<U64>( hashes, hashes + sizeof(hashes) / sizeof(hashes[0]) ), readHashes );
+    EXPECT_EQ(lruOrder, readHashes) << "the table of contents goes from the least to the most recently used entry";
 
-    // The entries are restored from it
+    // The entries are restored from it, and keep their LRU order
     _cache.reset();
     _cache = makeCache();
     _cache->restore(toc);
     EXPECT_EQ( toc.size(), allEntries(_cache).size() );
+    {
+        ASSERT_TRUE( _cache->writeRestoreFile() );
+        ImageCache::CacheTOC restoredToc;
+        ASSERT_EQ( eRestoreFileStatusRead, _cache->readRestoreFile(&restoredToc) );
+        std::vector<U64> restoredHashes;
+        for (ImageCache::CacheTOC::const_iterator it = restoredToc.begin(); it != restoredToc.end(); ++it) {
+            restoredHashes.push_back( it->key.getTreeVersion() );
+        }
+        EXPECT_EQ(lruOrder, restoredHashes) << "a restored cache keeps the LRU order";
+    }
 
     // A cache of another version doesn't read it
     {

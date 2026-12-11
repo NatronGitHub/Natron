@@ -481,9 +481,9 @@ public:
     typedef std::list<SerializedEntry> CacheTOC;
 
 public:
-    typedef BoostLRUHashTable<hash_type, EntryTypePtr> CacheContainer;
-    typedef typename CacheContainer::container_type::left_iterator CacheIterator;
-    typedef typename CacheContainer::container_type::left_const_iterator ConstCacheIterator;
+    typedef LRUHashTable<hash_type, EntryTypePtr> CacheContainer;
+    typedef typename CacheContainer::iterator CacheIterator;
+    typedef typename CacheContainer::const_iterator ConstCacheIterator;
     static std::list<EntryTypePtr> &  getValueFromIterator(CacheIterator it)
     {
         return it->second;
@@ -1942,8 +1942,8 @@ private:
     }
 
     /// The size of the entries of the holder in the container (see removeEntriesIf() for why each entry). _lock must be
-    /// locked. The container is not const: BoostLRUHashTable has no const begin().
-    static std::size_t occupiedBy(CacheContainer& container,
+    /// locked.
+    static std::size_t occupiedBy(const CacheContainer& container,
                                   const std::string & holderID)
     {
         std::size_t occupied = 0;
