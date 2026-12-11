@@ -124,13 +124,12 @@ NodeGraph::checkForHints(bool shiftdown,
                         int nMaxInput = internalNode->getNInputs();
                         bool selectedHasInput = selectedNodeInternalNode->hasInputConnected();
                         int selectedMaxInput = selectedNodeInternalNode->getNInputs();
-                        double nPAR = internalNode->getEffectInstance()->getAspectRatio(-1);
-                        double selectedPAR = selectedNodeInternalNode->getEffectInstance()->getAspectRatio(-1);
                         double nFPS = internalNode->getEffectInstance()->getFrameRate();
                         double selectedFPS = selectedNodeInternalNode->getEffectInstance()->getFrameRate();
                         bool isValid = true;
 
-                        if ( (selectedPAR != nPAR) || (std::abs(nFPS - selectedFPS) > 0.01) ) {
+                        // different pixel aspect ratios: the drop asks what to do (NodeGraph::mouseReleaseEvent())
+                        if (std::abs(nFPS - selectedFPS) > 0.01) {
                             if (nHasInput || selectedHasInput) {
                                 isValid = false;
                             } else if ( !nHasInput && (nMaxInput == 0) && !selectedHasInput && (selectedMaxInput == 0) ) {
@@ -161,7 +160,8 @@ NodeGraph::checkForHints(bool shiftdown,
                         } else {
                             Node::CanConnectInputReturnValue ret = selectedNodeInternalNode->canConnectInput(edge->getSource()->getNode(),
                                                                                                              prefInput);
-                            if (ret != Node::eCanConnectInput_ok) {
+                            // another pixel aspect ratio: the drop asks what to do (NodeGraph::mouseReleaseEvent())
+                            if ( (ret != Node::eCanConnectInput_ok) && (ret != Node::eCanConnectInput_differentPars) ) {
                                 edge = 0;
                             }
                         }
@@ -186,6 +186,10 @@ NodeGraph::checkForHints(bool shiftdown,
                                  !selectedNodeIsReader ) {
                                 ret = Node::eCanConnectInput_ok;
                             }
+                            // another pixel aspect ratio: the drop asks what to do (NodeGraph::mouseReleaseEvent())
+                            if (ret == Node::eCanConnectInput_differentPars) {
+                                ret = Node::eCanConnectInput_ok;
+                            }
 
                             if (ret != Node::eCanConnectInput_ok) {
                                 edge = 0;
@@ -202,6 +206,10 @@ NodeGraph::checkForHints(bool shiftdown,
                                     Node::CanConnectInputReturnValue ret = selectedNodeInternalNode->canConnectInput(edgeHasSource->getNode(), prefInput);
                                     if ( (ret == Node::eCanConnectInput_inputAlreadyConnected) &&
                                          !selectedNodeIsReader ) {
+                                        ret = Node::eCanConnectInput_ok;
+                                    }
+                                    // the same for the input of the dropped node
+                                    if (ret == Node::eCanConnectInput_differentPars) {
                                         ret = Node::eCanConnectInput_ok;
                                     }
 

@@ -589,10 +589,17 @@ GuiAppInstance::createNodeGui(const NodePtr &node,
                         selectedNode.reset();
                     }
                 }
+                // a Group (a PyPlug too) is connected by onGroupCreationFinished(), once the nodes inside it give it
+                // its inputs and its output PAR; not the other NodeGroups (Write, Tracker), which get no such call
+                if ( isGroup && (node->getPluginID() == PLUGINID_NATRON_GROUP) && autoConnect && selectedNode &&
+                     graph->setCreationSelection(nodegui, selectedNode) ) {
+                    return;
+                }
                 nodegui->getDagGui()->moveNodesForIdealPosition(nodegui, selectedNode, autoConnect);
             }
         }
     }
+    graph->endNodeCreation(nodegui);
 } // createNodeGui
 
 std::string
@@ -1205,16 +1212,24 @@ GuiAppInstance::onGroupCreationFinished(const NodePtr& node,
         if (!graph) {
             throw std::logic_error("");
         }
-        NodesGuiList selectedNodes = graph->getSelectedNodes();
-        NodeGuiPtr selectedNode;
-        if ( !selectedNodes.empty() ) {
-            selectedNode = selectedNodes.front();
-            if ( dynamic_cast<BackdropGui*>( selectedNode.get() ) ) {
-                selectedNode.reset();
+        NodeGuiPtr nodeGui = std::dynamic_pointer_cast<NodeGui>(node_gui_i);
+        // the node selected when the Group was created (createNodeGui()), not the current selection, which is the
+        // Group itself after its creation
+        NodeGuiPtr selectedNode = graph->getCreationSelection(nodeGui);
+        if (!selectedNode) {
+            NodesGuiList selectedNodes = graph->getSelectedNodes();
+            if ( !selectedNodes.empty() ) {
+                selectedNode = selectedNodes.front();
+                if ( dynamic_cast<BackdropGui*>( selectedNode.get() ) ) {
+                    selectedNode.reset();
+                }
             }
         }
-        NodeGuiPtr nodeGui = std::dynamic_pointer_cast<NodeGui>(node_gui_i);
-        graph->moveNodesForIdealPosition(nodeGui, selectedNode, true);
+        // a Group selected after its creation was placed by createNodeGui()
+        if (selectedNode != nodeGui) {
+            graph->moveNodesForIdealPosition(nodeGui, selectedNode, true);
+        }
+        graph->endNodeCreation(nodeGui);
     }
  
     AppInstance::onGroupCreationFinished(node, serialization, autoConnect);
