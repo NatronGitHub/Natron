@@ -935,7 +935,7 @@ TEST_F(OfxStrChoiceParamTest, KeyframesOfMissingOptionFollowEdits)
     ASSERT_TRUE( rebuildOptions(paramHandle(other, "strAnimates"), "ab") );
     KnobChoicePtr otherKnob = std::dynamic_pointer_cast<KnobChoice>( other->getKnobByName("strAnimates") );
     ASSERT_TRUE( bool(otherKnob) );
-    otherKnob->clone(knob.get(), 10., NULL);
+    otherKnob->clone(knob.get(), 10., nullptr);
     EXPECT_EQ( IDs({ { 11., "a" }, { 15., "b" }, { 17., "c" }, { 19., "b" } }), otherKnob->getKeyframeOptionIDs()[0] );
     destroy(other);
 
