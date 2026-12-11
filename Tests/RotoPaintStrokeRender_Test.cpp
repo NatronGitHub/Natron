@@ -21,8 +21,9 @@
 // - a Smear stroke drags the colours under it along the stroke (#2396);
 // - a Clone stroke clones the frame given by its time offset, relative to the current frame or absolute (#2416);
 // - the brush: the profile of a soft dab (#2398), the last dab of a stroke whose length is a multiple of the spacing
-//   (#2419), the spacing when the pressure alters the size (#2421), and the visible portion (#2422), with the values
-//   of the reference host's renders of the same scenes, and a strong Blur stroke near the edge of the image (#2420);
+//   (#2419), the spacing when the pressure alters the size (#2421), a spacing above 1 (#2330), and the visible portion
+//   (#2422), with the values of the reference host's renders of the same scenes, and a strong Blur stroke near the
+//   edge of the image (#2420);
 //   strokes of Natron 2.5 projects keep the Natron 2.5 brush (a hidden parameter), its hard dabs included (#2510);
 // - the interactive render of a stroke on an RGB image, and a Blur stroke loaded from a project;
 // - a Clone stroke whose rotated and scaled source doesn't cover it extends the edges of the source (#2417), and a
@@ -626,6 +627,48 @@ TEST_F(RotoPaintStrokeRenderTest, LastDabOnTheEndOfTheStroke)
 
     stroke->getNatron25BrushKnob()->setValue(true);
     EXPECT_NEAR(kDark, redAt(renderAt(_rotoPaint, 1.), 90, 50), 1e-6) << "the Natron 2.5 brush";
+}
+
+// #2330: a hard stroke of size 12 from x = 20 to x = 80 with a spacing of 2: its dabs are 24 px apart, at x = 20, 44
+// and 68, with gaps between them, as in the reference host. The spacing was limited to 1 (dabs that touch), on the
+// stroke and on the node's Brush Spacing, which the properties panel edits and which a selected stroke reads.
+static void
+expectDabsTwoSizesApart(const ImagePtr& image,
+                        const char* what)
+{
+    for (int x = 20; x <= 68; x += 24) {
+        EXPECT_NEAR(1., redAt(image, x, 50), 1e-6) << what << ": a dab at x = " << x;
+        EXPECT_NEAR(kDark, redAt(image, x + 12, 50), 1e-6) << what << ": a gap at x = " << x + 12;
+    }
+}
+
+TEST_F(RotoPaintStrokeRenderTest, SpacingAboveOneLeavesGaps)
+{
+    if (!_hasPlugins) {
+        GTEST_SKIP() << "the openfx-misc plug-ins are not loaded";
+    }
+    NodePtr background = makeBackground(kDarkBackground);
+    ASSERT_TRUE( bool(background) );
+    RotoStrokeItemPtr stroke = makeStroke(background, eRotoStrokeTypeSolid, 12., line(20., 50., 80., 50.));
+    ASSERT_TRUE( bool(stroke) );
+    stroke->getBrushSpacingKnob()->setValue(2.);
+    EXPECT_EQ( 2., stroke->getBrushSpacingKnob()->getValue() );
+    expectDabsTwoSizesApart(renderAt(_rotoPaint, 1.), "the stroke's spacing");
+
+    // selected, the stroke reads the node's knob, which the properties panel edits
+    const RotoContextPtr context = _rotoPaint->getRotoContext();
+    context->select(stroke, RotoItem::eSelectionReasonSettingsPanel);
+    KnobDoublePtr nodeSpacing = std::dynamic_pointer_cast<KnobDouble>( _rotoPaint->getKnobByName("brushSpacing") );
+    ASSERT_TRUE( bool(nodeSpacing) );
+    EXPECT_EQ( 2., nodeSpacing->getValue() );
+    EXPECT_EQ( 2., stroke->getBrushSpacingKnob()->getValue() ) << "selected";
+    expectDabsTwoSizesApart(renderAt(_rotoPaint, 1.), "selected");
+    nodeSpacing->setValue(1.);
+    nodeSpacing->setValue(2.);
+    EXPECT_EQ( 2., stroke->getBrushSpacingKnob()->getValue() ) << "set on the node";
+    expectDabsTwoSizesApart(renderAt(_rotoPaint, 1.), "set on the node");
+    context->deselect(stroke, RotoItem::eSelectionReasonSettingsPanel);
+    EXPECT_EQ( 2., stroke->getBrushSpacingKnob()->getValue() ) << "deselected";
 }
 
 // #2421: a hard stroke of size 20 with the pressure on its size and opacity, from 0.2 at x = 20 to 1 at x = 80. The
