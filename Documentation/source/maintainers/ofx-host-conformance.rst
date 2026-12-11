@@ -19,7 +19,9 @@ newer OFX API version. Natron advertises OFX API 1.5
    pages, those of the rows not checked again are the audit's. On every page,
    the HostSupport line numbers are those of HostSupport 2bddf052, and image
    effects rows 6 and 8.3 and colour management row C4 describe HostSupport
-   2bddf052.
+   2bddf052. The rows of the :ref:`spec ambiguities <ofx-host-conformance-ambiguities>`, image
+   effects 4.2 and the interacts rows I19, I23 and I29 were checked again at 4ff1d0c1fc,
+   with the changes that come with these rows; their code references are by function name.
 
    Verdict counts per area, over the table rows. A row with a mixed verdict is
    counted by its first word. The image-effect page has one row without a
@@ -48,32 +50,32 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - :ref:`Parameters <ofx-host-conformance-params>`
         - 105
-        - 93
-        - 9
+        - 94
+        - 8
         - 1
         - 0
         - 0
         - 2
       * - :ref:`Image effects <ofx-host-conformance-imageeffect>`
         - 111
-        - 85
-        - 18
+        - 88
+        - 15
         - 3
         - 0
         - 4
         - 0
       * - :ref:`Interacts, GPU, colour, packaging <ofx-host-conformance-interact-gpu-packaging>`
         - 72
-        - 58
-        - 8
+        - 63
+        - 3
         - 0
         - 1
         - 5
         - 0
       * - **Total**
         - 387
-        - 318
-        - 46
+        - 327
+        - 37
         - 5
         - 1
         - 14
@@ -159,7 +161,8 @@ Remaining deviations
 
 No crash or data loss is left on RB-2.6. The deviations that remain visible to
 plug-ins, outside the spec-only ones, are listed here; the area pages give the
-details.
+details. Where the spec is ambiguous or leaves a choice, Natron's decisions are
+in :ref:`ofx-host-conformance-ambiguities`.
 
 .. list-table::
    :header-rows: 1
@@ -190,15 +193,11 @@ details.
    * - Image effects 2.1
      - A second node of a single-instance plug-in is refused; old projects
        and group moves are deliberate exceptions (PARTIAL).
-   * - Image effects 3.6
-     - The clip-preference restrictions of the contexts are not enforced
-       (PARTIAL).
-   * - Image effects 3.8, 3.11, 4.7
+   * - Image effects 3.8
      - A PAR mismatch is resampled only by a Reformat that the Node Graph
        proposes or that Python inserts, to the other inputs' PAR rather than
        the smallest of all (project loads and later upstream PAR changes keep
-       it), and a frame-rate change is not mapped to
-       the output frame range (PARTIAL).
+       it) (PARTIAL).
    * - Image effects 5.4, 5.21
      - Non-tiled input clips can get less than their RoD, and plug-ins
        without multi-resolution support get no padded inputs (PARTIAL,
@@ -212,9 +211,6 @@ details.
        Metal or CUDA render waits in clipGetImage (PARTIAL, deliberate).
    * - Interacts I16
      - An interact whose Draw fails is not ignored afterwards (MISSING).
-   * - Interacts I29
-     - kOfxParamPropInteractSizeAspect is not applied to custom parameter
-       interacts (PARTIAL).
    * - Parameters S16, S18
      - Edit blocks opened off the main thread are ignored (PARTIAL); plug-in
        writes in InstanceChanged outside an edit block are not undoable
@@ -270,3 +266,144 @@ plug-ins or projects.
   on two threads at once. Image effects 6.1.
 - PenUp and KeyUp are sent to every overlay even after one of them trapped
   the event, so that every overlay sees the release. Interacts I20.
+- SetableFrameRate is 1 and the output frame rate is honoured, but neither the
+  output frame range nor the input times are mapped: a plug-in that changes the
+  number of frames maps time itself, as the shipped readers, Deinterlace and
+  NoOp do. Image effects 3.11 and 4.7.
+- A continuous-sample clip keeps the frame rate of its input, or of the
+  project, not 0, because the writers take their frame rate from their input.
+  Image effects 4.8.
+- On project load, each saved parameter gets the default saved in the project,
+  not the plug-in's, so that the defaults set from Python or by a PyPlug
+  survive a save. Parameters L5 and P13.
+
+.. _ofx-host-conformance-ambiguities:
+
+Spec ambiguities and Natron's decisions
+---------------------------------------
+
+Where the spec is ambiguous, leaves the choice to the host, or says "should"
+where Natron does otherwise on purpose, this is what Natron does and why. The
+spec links point to the upstream ``OFX_Release_1.5.1`` tag, as on the area
+pages, which link here from these rows.
+
+- **Core L2, gotoTime.** "Any side effects of the timeline change are also
+  triggered and completed before this returns (for example instance changed
+  actions and renders if the output of the effect is being viewed)"
+  (`ofxTimeLine.h:32-46 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxTimeLine.h#L32-L46>`__). Natron takes the instance changed actions as the side effects that
+  the plug-in waits for: gotoTime waits for every instance changed action of
+  the time change, from any thread, outside the instance's action lock. It is
+  not reentrant: a gotoTime called while one is in progress returns
+  kOfxStatFailed, so it can't deadlock on itself. When it returns, getTime
+  gives the new time and every parameter has its value at that time. The
+  viewer renders are started, not waited for: the host renders when it needs
+  to.
+- **Image effects 3.6, default components in the General context.** The output
+  gets "RGBA if any of the inputs is RGBA - otherwise A if the effect has any
+  inputs - otherwise RGBA if there are no inputs" (`ofxClipPreferences.rst:165-170 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L165-L170>`__), which leaves out
+  RGB inputs. Natron gives the output the union of the components of the
+  inputs, masks aside: RGB inputs give RGB, and Alpha with a colour input gives
+  RGBA, so that neither the colour nor the alpha is lost. The NatronGitHub
+  HostSupport and Support library (``getDefaultOutputClipComponents``) do the
+  same; upstream HostSupport takes the most chromatic components instead
+  (RGB with Alpha gives RGB).
+- **Image effects 3.11 and 4.7, SetableFrameRate.** A host that sets it to 1
+  lets "a plugin ... change the output clip's frame rate in the
+  kOfxImageEffectActionGetClipPreferences action" (`ofxImageEffect.h:691-703 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L691-L703>`__), and "If a plugin
+  changes the frame rate, it is effectively changing the number of frames in
+  the output clip" (`ofxClipPreferences.rst:242-246 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxClipPreferences.rst?plain=1#L242-L246>`__). Natron advertises 1 and honours the output frame
+  rate, but maps neither the output frame range nor the input times: a plug-in
+  that changes the number of frames maps time itself. The shipped plug-ins rely
+  on this: the openfx-io readers set the frame rate of their file (the only way
+  Natron learns it), Deinterlace doubles it, and NoOp shows its "Set Frame
+  Rate" parameter only when the host says 1. A host-side mapping would apply
+  Deinterlace's own mapping a second time.
+- **Image effects 4.8, frame rate of continuous-sample clips.** "If this is set
+  to true, then the frame rate of a clip is effectively infinite, so to stop
+  arithmetic errors the frame rate should then be set to 0" (`ofxImageEffect.h:931-943 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L931-L943>`__). Natron
+  keeps the frame rate of the clip's input, or of the project: the writers take
+  their frame rate from their input, and 0 would break them. Deliberate.
+- **Image effects 6.4, HostFrameThreading = 0.** The header defines 0 as "the
+  plugin will perform any per frame SMP threading" (`ofxImageEffect.h:638-647 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxImageEffect.h#L638-L647>`__); the Reference
+  says that "the host only ever calls the render function once per frame"
+  (`ofxRendering.rst:117-119 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxRendering.rst?plain=1#L117-L119>`__). Natron reads the header: it never splits one frame across
+  threads. It may call the render action several times for one frame, one call
+  after the other, each with a partial window (the identity split during paint
+  strokes, the tiles missing from the cache, separate viewer requests), as a
+  plug-in that supports tiles accepts.
+- **Interacts I2, PixelScale on HiDPI screens.** kOfxInteractPropPixelScale is
+  "The size of a real screen pixel under the interact's canonical projection"
+  (`ofxInteract.h:50-56 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxInteract.h#L50-L56>`__), and the DrawSuite says that "The host should adjust for screen
+  density" (`ofxDrawSuite.h:119 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxDrawSuite.h#L119>`__). Natron's screen pixel is the logical pixel: PixelScale is
+  1/zoom in Qt logical pixels, so that the overlays have the same size on every
+  screen. The device pixel ratio is in the Natron extension
+  kOfxInteractPropScreenPixelRatio, which SupportExt's overlays use for their
+  line widths.
+- **Interacts I19 and I23, focus.** "An interact instance should be issued a
+  "gain focus" action before any key or pen actions are issued, and a "lose
+  focus" action when it goes" (`ofxInteracts.rst:189-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxInteracts.rst?plain=1#L189-L191>`__). The spec doesn't say what the focus
+  is. In Natron it is the keyboard focus of the viewer: of the viewer tab or one
+  of its widgets. Natron follows this rule strictly:
+
+  - Inside Natron the keyboard focus follows the mouse: hovering a viewer of an
+    active Natron window gives it the keyboard focus, unless a text field keeps
+    it (from the click that gives the field the focus until its text is
+    committed with Return, and while text is typed there). So the OpenFX
+    interacts get GainFocus first, then the pen actions of the hover. Natron's
+    windows get the keyboard focus only when the system gives it to them.
+  - An OpenFX interact gets no key or pen action while its viewer doesn't have
+    the focus or its window isn't active: no pen motion of the hover then, and
+    no key that Natron passes to a viewer without the focus (a modifier key, or
+    a key that no other panel took).
+  - A click that gives the viewer the focus sends GainFocus, then one pen
+    motion at the click position, then the pen down, so that a plug-in that
+    picks its handle on a pen motion finds it.
+
+  Natron's own overlays (Roto, Tracker), which are not OpenFX interacts, get the
+  pen motions of the hover also without the focus. An overlay that
+  appears while its viewer has the focus (its node created, activated or
+  enabled, its settings panel opened) gets GainFocus then if the viewer's
+  window is the active one; otherwise when the window is activated again. The overlays get
+  LoseFocus when the focus goes, after the pen up when it goes during a drag
+  (never in the middle of the drag), once the dialog is gone when it goes while
+  a dialog shows (also when the dialog showed during a drag, whose pen up the
+  viewer then never gets), and when their viewer is removed. A drag whose focus
+  went keeps its pen actions until its LoseFocus but gets no key action: a held
+  mouse button keeps the focus, so only a window deactivation, a dialog or a
+  programmatic focus change moves it during a drag, and only the last one can
+  bring the dragging viewer a key from elsewhere in Natron's window. Each
+  overlay has one interact for all the viewers: the LoseFocus from one viewer
+  comes before the GainFocus from the next. The overlays get the state of the
+  modifier keys with each pen action, in the Natron extension
+  kNatronOfxInteractPropKeyModifiers.
+- **Interacts I29, size of a parameter interact.** "If set to anything other
+  than 0.0, the custom interface for this parameter will be of a size with this
+  aspect ratio (x size/y size)" (`ofxParam.h:209-218 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L209-L218>`__), and "A host should attempt to set a
+  parameter's custom interface on a parameter to be this size if possible,
+  otherwise it will be of kOfxParamPropInteractSizeAspect aspect but larger than
+  kOfxParamPropInteractMinimumSize" (`ofxParam.h:231-240 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxParam.h#L231-L240>`__). Natron gives the interact its
+  preferred size when the settings panel has room for it; otherwise the
+  interact is narrower, keeps its aspect ratio (its height follows its width),
+  and never goes below its minimum size. Near the height where a scroll bar
+  appears, the aspect ratio may be off by at most the scroll bar's width, so
+  that the layout settles. With an aspect of 0, only the minimum
+  and the preferred sizes apply. With the default aspect, 1.0, a wide interact
+  that sets no aspect is square when the panel is narrower than its preferred
+  width.
+- **Parameters L5 and P13, defaults on project load.** "When an host loads a
+  set up it should do so in the following manner... 4. sets all those
+  parameters to the defaults specified by the plugin" (`ofxParameter.rst:623-633 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/Documentation/sources/Reference/ofxParameter.rst?plain=1#L623-L633>`__). Natron restores
+  the default saved in the project for each parameter it saved, so that the
+  defaults set from Python or by a PyPlug survive a save. After a plug-in
+  update that changes a default, "reset to default" in an old project gives the
+  old default. Deliberate.
+- **GPU, CPU fallback.** For a plug-in, OpenGL "true" means that "it is capable
+  of CPU based rendering in the absence of a GPU", and "needed" that it "has to
+  have OpenGL support, without which it cannot work" (`ofxGPURender.h:41-60 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L41-L60>`__);
+  CPURenderSupported "false" means that it "does not support CPU rendering"
+  (`ofxGPURender.h:153-168 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L153-L168>`__). In OpenFX 1.5.1, the CUDA, Metal and OpenCL properties take "true"
+  or "false" only. Natron never renders on the CPU a plug-in whose
+  CPURenderSupported is "false" or whose OpenGL is "needed", and a "needed" for
+  CUDA, Metal or OpenCL counts as "true". After a failed GPU render, Natron
+  renders the frame again on the CPU only when this rule allows it; otherwise
+  the render fails with a persistent message.
