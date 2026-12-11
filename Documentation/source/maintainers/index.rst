@@ -50,6 +50,7 @@ knobs age, request pass…) that these chapters use.
     :caption: Architecture
 
     engine
+    lifecycle
     gui
     rendering
     threading

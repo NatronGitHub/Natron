@@ -228,7 +228,9 @@ must leave the other linked dimensions of the same knob working:
 
 Links are saved in the project as ``MasterSerialization`` entries (node name,
 knob name, dimension; ``Engine/KnobSerialization.h``) and restored by
-``Node::restoreKnobsLinks`` once all the nodes of the project are loaded. A
+``KnobI::restoreLinks`` once all the nodes are created: by the project load on
+every knob, and by a paste or a clone through ``Node::restoreKnobsLinks`` (see
+:ref:`maint-lifecycle-load`). A
 link made with ``ignoreMasterPersistence`` is not saved; only the old
 multi-instance tracker panel makes such links (``Gui/MultiInstancePanel.cpp``). ``Tests/KnobSlave_Test.cpp`` covers
 these cases on built-in ``Dot`` nodes, without any plug-in; it checks the
@@ -265,4 +267,5 @@ Expressions and links are both listeners of the knob they read.
 (``KnobHolder::onKnobSlaved``), which is what the NodeGraph draws as an arrow
 (``Node::getKnobsLinks``). When a node is deleted, ``Node::deactivate`` goes
 through the listeners of its knobs: linked dimensions are unlinked (keeping a
-copy of the value), and expressions are marked invalid.
+copy of the value), and expressions are marked invalid (see
+:ref:`maint-lifecycle-delete`).

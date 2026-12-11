@@ -292,7 +292,8 @@ Ownership follows the rule given in :ref:`maint-design`: each parent holds its
 children through a ``shared_ptr`` (``AppManager`` its ``AppInstance`` objects,
 a ``NodeCollection`` its ``Node`` objects, a ``Node`` its ``EffectInstance``,
 a ``KnobHolder`` its knobs), and children point back to their parent with a
-``weak_ptr``.
+``weak_ptr``. How these objects are created, connected, loaded from a project
+and destroyed is in :ref:`maint-lifecycle`.
 
 .. _maint-effect-hierarchy:
 
@@ -475,7 +476,8 @@ unless noted):
    ``load()``, which creates the ``Project``, runs the Python commands given on
    the command line, and then opens the project, runs the script or starts the
    writers that the command line asks for (``AppInstance::load`` in
-   ``Engine/AppInstance.cpp``).
+   ``Engine/AppInstance.cpp``; the project load is in
+   :ref:`maint-lifecycle-load`).
 
 In background mode, ``loadInternalAfterInitGui()`` then resets the project and
 quits.
