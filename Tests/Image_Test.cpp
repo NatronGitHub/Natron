@@ -26,13 +26,17 @@
 #include "Global/Macros.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <list>
+#include <memory>
 #include <vector>
 #include <gtest/gtest.h>
 
 #include "Engine/Image.h"
+#include "Engine/ImagePlaneDesc.h"
 #include "Engine/ViewIdx.h"
 
 NATRON_NAMESPACE_USING
@@ -896,4 +900,26 @@ TEST(ImageConvertTest, OneChannelToColourColorSpace)
             ASSERT_EQ(153, p[3]) << "alpha at (" << x << "," << y << ")";
         }
     }
+}
+
+// Image::ensureBounds() with bounds that the image already contains returns at once, also while another thread reads
+// the image (holds its ReadAccess, as a downstream render does while it waits for other renders): it doesn't wait for
+// the write lock. Larger bounds grow the image once its readers are gone.
+TEST(ImageEnsureBounds, ContainedBoundsDoNotWaitForTheReaders)
+{
+    ImagePtr img = std::make_shared<Image>( ImagePlaneDesc::getRGBAComponents(), RectD(0., 0., 64., 64.), RectI(0, 0, 64, 64), 0, 1.,
+                                            eImageBitDepthFloat, eImagePremultiplicationPremultiplied, eImageFieldingOrderNone );
+    std::future<bool> contained;
+    {
+        Image::ReadAccess reading = img->getReadRights();
+        contained = std::async(std::launch::async, [img]() {
+            return img->ensureBounds( RectI(8, 8, 32, 32) );
+        });
+        // the reader goes away after the wait in any case, so that a call that waits for it still returns
+        EXPECT_EQ( std::future_status::ready, contained.wait_for( std::chrono::seconds(5) ) ) << "ensureBounds() waited for the reader";
+    }
+    EXPECT_FALSE( contained.get() );
+    EXPECT_TRUE( img->ensureBounds( RectI(-16, 0, 64, 80) ) );
+    EXPECT_TRUE( img->getBounds().contains( RectI(-16, 0, 64, 80) ) );
+    EXPECT_TRUE( img->getBounds().contains( RectI(0, 0, 64, 64) ) );
 }
