@@ -424,6 +424,16 @@ TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
     EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
 }
 
+// A shrink reported to the cache larger than its memory count leaves the count at 0, as the destruction of an entry
+// does, instead of wrapping it around
+TEST_F(ImageCacheTest, ShrinkBelowZeroStopsAtZero)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t count = _cache->getMemoryCacheSize();
+    _cache->notifyEntrySizeChanged(count + 100, 0);
+    EXPECT_EQ( (std::size_t)0, _cache->getMemoryCacheSize() );
+}
+
 // #2595: the chain from the memory pressure monitor to Natron's node cache: a warning trims the node cache to 75 % (on
 // the monitor's thread, within a poll period), and the cache grows again once the level is normal. The test empties the
 // node cache first and measures all of it
