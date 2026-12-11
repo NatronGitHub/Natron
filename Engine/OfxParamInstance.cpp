@@ -348,10 +348,13 @@ copyFrom(const OFX::Host::Param::Instance & fromParam,
     // "This copies the value of paramFrom to paramTo, including any animation it may have" (paramCopy, ofxParam.h): a
     // paramTo that doesn't animate gets the value without the keyframes (#2341)
     to->dropKeyFramesIfNotAnimating();
-    double curTime = to->getCurrentTime();
+    // one kOfxActionInstanceChanged for the copy, with all the copied values (not one per dimension, the first ones
+    // with the others not reported yet)
+    std::set<int> dimensions;
     for (int i = 0; i < nDims; ++i) {
-        to->evaluateValueChange(toStartDim + i, curTime, ViewIdx(0),  eValueChangedReasonPluginEdited);
+        dimensions.insert(toStartDim + i);
     }
+    to->evaluateValueChanges(dimensions, to->getCurrentTime(), ViewIdx(0), eValueChangedReasonPluginEdited);
     to->endChanges();
 
     return kOfxStatOK;

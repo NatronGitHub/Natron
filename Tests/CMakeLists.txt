@@ -38,6 +38,7 @@ set(Tests_SOURCES
     Image_Test.cpp
     InOrderRender_Test.cpp
     KnobDimensionRange_Test.cpp
+    KnobDimensionsChange_Test.cpp
     KnobDuplicate_Test.cpp
     KnobExpressionCache_Test.cpp
     KnobInvalidExpression_Test.cpp

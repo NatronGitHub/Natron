@@ -376,8 +376,8 @@ public:
     Param* getParam(const QString& name) const;
 
     /**
-     * @brief When called, all parameter changes will not call the callback onParamChanged and will not attempt to trigger a new render.
-     * A call to allowEvaluation() should be made to restore the state of the Effect
+     * @brief Starts a bracket that delays the renders of the parameter changes until endChanges() ends the outermost
+     * one. The callbacks (onParamChanged, an OpenFX plug-in's instance changed action) are still called at each change.
      **/
     void beginChanges();
 

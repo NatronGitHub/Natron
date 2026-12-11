@@ -513,6 +513,65 @@ TEST(OfxProjectLoad, AnimatedValueChangedAfterLoadIsLogged)
     project->resetProject();
 }
 
+// The same with the 2D "derived2D", which the plug-in sets in one paramSetValue(): the write of several dimensions is one
+// change (KnobDimensionsChange_RAII), reported after the static values are set, as each setValue() would report it, so
+// the project is still not modified and the node keeps its age.
+TEST(OfxProjectLoad, AnimatedValuesChangedAfterLoadAreLogged)
+{
+    if ( !pluginsAvailable() ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    AppInstancePtr app = appPTR->getTopLevelInstance();
+    ProjectPtr project = app->getProject();
+
+    NodePtr generator = NatronTestPlugin::createNode(kNatronTestPluginGenerator);
+    NodePtr deriving = NatronTestPlugin::createNode(kNatronTestPluginProjectLoad);
+    ASSERT_TRUE(generator && deriving);
+    const int source = inputNamed(deriving, kOfxImageEffectSimpleSourceClipName);
+    ASSERT_GE(source, 0);
+    knob<KnobBool>(deriving, "setDerived2D")->setValue(true);
+    ASSERT_TRUE( deriving->connectInput(generator, source) );
+    KnobDoublePtr derived = knob<KnobDouble>(deriving, "derived2D");
+    ASSERT_GT(derived->getValue(0), 7.);
+    ASSERT_GT(derived->getValue(1), 7.);
+    derived->setValues(7., 5., ViewSpec::all(), eValueChangedReasonNatronInternalEdited); // the static values, which the plug-in sets in the action
+    for (int i = 0; i < 2; ++i) {
+        derived->setValueAtTime(0., 7. - 2 * i, ViewSpec::all(), i);
+        derived->setValueAtTime(100., 7. - 2 * i, ViewSpec::all(), i);
+    }
+    derived.reset();
+    const std::string derivingName = deriving->getScriptName();
+    const U64 savedAge = deriving->getKnobsAge();
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, QString::fromUtf8("ProjectLoadAnimated2D.ntp"), &savedPath ) );
+    generator.reset();
+    deriving.reset();
+
+    testing::internal::CaptureStdout();
+    const bool loaded = project->loadProject( dir, QString::fromUtf8("ProjectLoadAnimated2D.ntp") );
+    const std::string output = testing::internal::GetCapturedStdout();
+    ASSERT_TRUE(loaded);
+    deriving = project->getNodeByName(derivingName);
+    ASSERT_TRUE( bool(deriving) );
+    derived = knob<KnobDouble>(deriving, "derived2D");
+    EXPECT_TRUE( derived->isAnimated(0) );
+    EXPECT_TRUE( derived->isAnimated(1) );
+    EXPECT_EQ( 7., derived->getValueAtTime(50., 0) );
+    EXPECT_EQ( 5., derived->getValueAtTime(50., 1) );
+    EXPECT_TRUE( project->isSaveUpToDate() );
+    EXPECT_EQ( std::string(), loggedLine(output, kChangedLog) ) << output;
+    const std::string line = loggedLine(output, kAnimatedLog);
+    EXPECT_NE( std::string::npos, line.find(derivingName) ) << output;
+    EXPECT_EQ( savedAge, deriving->getKnobsAge() );
+    derived.reset();
+    deriving.reset();
+
+    project->resetProject();
+}
+
 // A project whose PyPlug was updated at load is not saved by the load, which never writes the file (#2424): it is
 // modified, and the user decides, also when the plug-ins changed saved values in the actions after the load.
 // The PyPlug makes a node that derives "derived" from its Source, through the GroupInput: the action changes it only

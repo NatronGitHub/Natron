@@ -225,8 +225,16 @@ Member functions description
 
 .. method:: Effect.beginChanges()
 
-    Starts a begin/End bracket, blocking all evaluation (=renders and callback onParamChanged) that would be issued due to
-    a call to :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect.
+    Starts a begin/end bracket, which delays the renders that a call to
+    :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect would start, until
+    :func:`endChanges()<NatronEngine.Effect.endChanges>` ends the outermost bracket.
+
+    The bracket does not delay the callbacks: each change of a parameter calls the onParamChanged callback (and,
+    for an OpenFX plug-in, its instance changed action) at once, during the setValue() call, so that a script that
+    reads a parameter after setting another one sees what the callbacks did. A call that sets several dimensions
+    of one parameter, such as :func:`Double2DParam.set(x, y)<NatronEngine.Double2DParam.set>` or
+    :func:`ColorParam.set(r, g, b, a)<NatronEngine.ColorParam.set>`, is one change: the callback is called once,
+    with all the new values.
 
     Similarly all input changes will not be evaluated until endChanges() is called.
 
@@ -250,9 +258,9 @@ Member functions description
 
 .. method:: Effect.endChanges()
 
-    Ends a begin/end bracket. If the begin/end bracket recursion reaches 0 and there were calls
-    made to :func:`setValue<NatronEngine.IntParam.setValue>` this function will effectively compresss
-    all evaluations into a single one.
+    Ends a begin/end bracket. If it is the outermost bracket and there were calls
+    made to :func:`setValue<NatronEngine.IntParam.setValue>`, this function starts a single render for all
+    of them.
     See :func:`beginChanges()<NatronEngine.Effect.beginChanges>`
 
 

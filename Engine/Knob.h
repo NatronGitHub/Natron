@@ -509,6 +509,14 @@ public:
     virtual bool evaluateValueChange(int dimension, double time, ViewSpec view, Natron::ValueChangedReasonEnum reason) = 0;
 
     /**
+     * @brief Reports a change of several dimensions of this knob, already set, as one change: the knobChanged handler
+     * (an OpenFX effect's kOfxActionInstanceChanged, Python's onParamChanged) is called once, with all the new values,
+     * and the widget and the listeners (links, expressions) are refreshed for all these dimensions.
+     * @returns true if the knobChanged handler was called once for this knob
+     **/
+    virtual bool evaluateValueChanges(const std::set<int>& dimensions, double time, ViewSpec view, Natron::ValueChangedReasonEnum reason) = 0;
+
+    /**
      * @brief Copies all the values, animations and extra data the other knob might have
      * to this knob. This function calls cloneExtraData.
      * The evaluateValueChange function will not be called as a result of the clone.
@@ -1433,6 +1441,7 @@ public:
     virtual void unblockListenersNotification() OVERRIDE FINAL;
     virtual bool isListenersNotificationBlocked() const OVERRIDE FINAL WARN_UNUSED_RETURN;
     virtual bool evaluateValueChange(int dimension, double time, ViewSpec view,  Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
+    virtual bool evaluateValueChanges(const std::set<int>& dimensions, double time, ViewSpec view, Natron::ValueChangedReasonEnum reason) OVERRIDE FINAL;
 
 protected:
     // Returns true if the knobChanged handler was called
@@ -1441,6 +1450,31 @@ protected:
                                      ViewSpec view,
                                      Natron::ValueChangedReasonEnum reason,
                                      Natron::ValueChangedReasonEnum originalReason);
+
+private:
+    friend class KnobDimensionsChange_RAII;
+
+    // For KnobDimensionsChange_RAII, the recursion level of Knob<T>::setValue() (see there), which it holds up while
+    // it reports the changes that it collected inside a setValue(): the handler runs at the level at which it ran
+    // before they were collected. isInsideSetValue(): the level is not 0.
+    virtual bool isInsideSetValue() const
+    {
+        return false;
+    }
+
+    virtual void addToSetValueRecursionLevel(int /*delta*/)
+    {
+    }
+
+    // The value change of the dimensions (-1: all), after onInternalValueChanged(): one entry of the holder's
+    // changes, or the refreshes themselves without a holder. Returns true if the knobChanged handler was called.
+    bool reportValueChange(const std::set<int>& dimensions,
+                           double time,
+                           ViewSpec view,
+                           Natron::ValueChangedReasonEnum reason,
+                           Natron::ValueChangedReasonEnum originalReason);
+
+protected:
 
     virtual void onInternalValueChanged(int /*dimension*/,
                                         double /*time*/,
@@ -2301,6 +2335,19 @@ private:
         return _setValueRecursionLevel;
     }
 
+    virtual bool isInsideSetValue() const OVERRIDE FINAL
+    {
+        return get_SetValueRecursionLevel() > 0;
+    }
+
+    virtual void addToSetValueRecursionLevel(int delta) OVERRIDE FINAL
+    {
+        std::lock_guard<std::recursive_mutex> l(_setValueRecursionLevelMutex);
+
+        _setValueRecursionLevel += delta;
+        assert(_setValueRecursionLevel >= 0);
+    }
+
     void makeKeyFrame(Curve* curve, double time, ViewSpec view, const T& v, KeyFrame* key);
 
     virtual void clearExpressionsResults(int dimension) OVERRIDE FINAL
@@ -2880,8 +2927,10 @@ public:
 
 
     /**
-     * @brief Use this to bracket setValue() calls, this will actually trigger the evaluate() and instanceChanged()
-     * if needed when endChanges() is called
+     * @brief Use this to bracket setValue() calls: the evaluate() (clip preferences, render) of their changes runs once,
+     * when the outermost endChanges() is called. It does not group the knobChanged handler calls (instanceChanged):
+     * each setValue() opens and closes its own bracket, whose endChanges() calls them. To report the dimensions of one
+     * knob as one change, use KnobI::evaluateValueChanges() or KnobDimensionsChange_RAII.
      **/
     void beginChanges();
 
@@ -3192,6 +3241,75 @@ public:
 
     KnobChanges_RAII(const KnobChanges_RAII&) = delete;
     KnobChanges_RAII& operator=(const KnobChanges_RAII&) = delete;
+};
+
+/**
+ * @brief Makes the value changes of a knob (none if nullptr) one change: while it lives, the value changes of the
+ * knob made by this thread are collected, and end(), or at the latest the destructor, reports them with
+ * KnobI::evaluateValueChanges(), so that the knobChanged handler sees all the new values at once. It is used by the
+ * writers of several dimensions (Knob<T>::setValues(), the paste of a value). Consecutive changes with
+ * the same reasons and view are merged; a change with other ones reports the changes collected before it first.
+ * A change made while the knob's changes are reported (e.g. the plug-in corrects the value in its handler) is reported
+ * at once. Inside another one for the same knob, it does nothing. As KnobChanges_RAII, it must be ended on the thread
+ * that made it, and the reports run in the destructor (C.36, C.37). The collectors of a thread nest: they must end in
+ * the reverse order of their construction (LIFO), as scoped objects do. The handlers must not throw, as for
+ * KnobChanges_RAII. If one does in an explicit end(), the exception leaves the collector ended, with its knob's
+ * recursion level restored (E.6); the changes not reported yet are lost, and the writer's own beginChanges() bracket
+ * is not ended. A throw while the destructor reports terminates (the destructor is noexcept): the writers call end().
+ * The changes are reported as Knob<T>::setValue() reports them: under the KnobHolder::ValueChangesRecorder that was
+ * current when they were collected (a recorded change wins over one that setValue() does not record, e.g. the static
+ * value of an animated dimension while a project loads), and, if a change was collected inside a setValue(), with the
+ * knob's setValue() recursion level held up, so that the handler's writes to the knob push no undo command.
+ * collect() ignores isValueChangesBlocked(): a blocked change of the knob, made inside the scope, is reported unblocked
+ * at end() (the holder reads the block state when it gets the change). No caller makes one.
+ **/
+class KnobDimensionsChange_RAII
+{
+public:
+    explicit KnobDimensionsChange_RAII(KnobI* knob);
+    explicit KnobDimensionsChange_RAII(const KnobIPtr& knob)
+        : KnobDimensionsChange_RAII( knob.get() )
+    {
+    }
+
+    ~KnobDimensionsChange_RAII();
+
+    KnobDimensionsChange_RAII(const KnobDimensionsChange_RAII&) = delete;
+    KnobDimensionsChange_RAII& operator=(const KnobDimensionsChange_RAII&) = delete;
+
+    void end();
+
+    // For KnobHelper and Knob<T>: collect the value change of a dimension (KnobHelper::evaluateValueChange()), or
+    // the knobChanged handler call of a change queued while the holder can't take it (Knob<T>::setValue()), if a
+    // KnobDimensionsChange_RAII of this thread collects the changes of the knob. They return false if the caller
+    // reports the change itself.
+    static bool collect(KnobHelper* knob, int dimension, double time, ViewSpec view,
+                        ValueChangedReasonEnum reason, ValueChangedReasonEnum originalReason);
+    static bool collectQueued(KnobHelper* knob, double time, ViewSpec view, ValueChangedReasonEnum reason);
+
+private:
+    class ReportingScope;
+
+    static KnobDimensionsChange_RAII* find(const KnobHelper* knob);
+    void reportCollected();
+    void reportQueued();
+
+    KnobHelper* _knob; // null once ended normally, or if another one collects the changes of the knob
+    KnobDimensionsChange_RAII* _previous;
+    bool _ended; // end() was called: the destructor does not call it again, also if it threw
+    bool _reporting;
+    std::set<int> _dimensions;
+    KnobHolder::ValueChanges* _recording; // the recorder of the collected changes (see reportCollected())
+    bool _inSetValue; // a collected change was made inside Knob<T>::setValue()
+    double _time;
+    ViewSpec _view;
+    ValueChangedReasonEnum _reason;
+    ValueChangedReasonEnum _originalReason;
+    bool _queued;
+    double _queuedTime;
+    ViewSpec _queuedView;
+    ValueChangedReasonEnum _queuedReason;
+    KnobHolder::ValueChanges* _queuedRecording;
 };
 
 class InitializeKnobsFlag_RAII

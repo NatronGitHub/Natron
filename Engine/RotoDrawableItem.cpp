@@ -2073,6 +2073,7 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
                                  const Transform::Matrix3x3& mat)
 {
     _imp->extraMatrix->beginChanges();
+    KnobDimensionsChange_RAII change(_imp->extraMatrix); // one change of the matrix, not one per coefficient
     if (setKeyframe) {
         _imp->extraMatrix->setValueAtTime(time, mat.a, ViewSpec::all(), 0); _imp->extraMatrix->setValueAtTime(time, mat.b, ViewSpec::all(), 1); _imp->extraMatrix->setValueAtTime(time, mat.c, ViewSpec::all(), 2);
         _imp->extraMatrix->setValueAtTime(time, mat.d, ViewSpec::all(), 3); _imp->extraMatrix->setValueAtTime(time, mat.e, ViewSpec::all(), 4); _imp->extraMatrix->setValueAtTime(time, mat.f, ViewSpec::all(), 5);
@@ -2082,6 +2083,7 @@ RotoDrawableItem::setExtraMatrix(bool setKeyframe,
         _imp->extraMatrix->setValue(mat.d, ViewSpec::all(), 3); _imp->extraMatrix->setValue(mat.e, ViewSpec::all(), 4); _imp->extraMatrix->setValue(mat.f, ViewSpec::all(), 5);
         _imp->extraMatrix->setValue(mat.g, ViewSpec::all(), 6); _imp->extraMatrix->setValue(mat.h, ViewSpec::all(), 7); _imp->extraMatrix->setValue(mat.i, ViewSpec::all(), 8);
     }
+    change.end();
     _imp->extraMatrix->endChanges();
 }
 

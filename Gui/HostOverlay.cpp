@@ -64,21 +64,6 @@
 
 NATRON_NAMESPACE_ENTER
 
-// IMPORTANT NOTE:
-//
-// Do not use setValues(x,y) in the internal interact code, because it blocks the instanceChanged call
-// for the first dimension, which is then reset when the interact is closed (eg shape deselected in Roto).
-// The reason seems to be that value changes are blocked when setting the first dimension in setValues(),
-// but some of the blocked actions depend on the dimension.
-//
-// see:
-// - call to it->knob->refreshListenersAfterValueChange() in KnobHolder::endChanges()
-// - calls to dimensionChanged.insert() in Knob<T>::dequeueValuesSet()
-// Functions and variables related to blocking value changes have various names in the code:
-// - blockValueChanges valueChangeBlocked valueChangesBlocked valueChangedBlocked isValueChangedBlocked
-//
-// TODO: This is a bug, there is no reason to not use setValues().
-// OpenFX plugins are not affected, because instanceChanged does not pass the dimension information.
 namespace {
 
 // The handles change a parameter as the user does in its settings panel: eValueChangedReasonNatronGuiEdited, which
@@ -112,13 +97,14 @@ void setValueFromHandle(const KnobDoublePtr& knob, int dimension, double value)
                                                                false /*setKeyFrame: at the current time*/, v, dimension, 0.) );
 }
 
-void nonBlockingSetValues(const KnobDoublePtr& knob, const double x, const double y) {
+// Not Knob<T>::setValues(): each dimension gets the panel's reason and its own undo command (setValueFromHandle()).
+void setValuesFromHandle(const KnobDoublePtr& knob, const double x, const double y) {
     setValueFromHandle(knob, 0, x);
     setValueFromHandle(knob, 1, y);
 }
 
-inline void nonBlockingSetValues(const KnobDoublePtr& knob, const OfxPointD& point) {
-    nonBlockingSetValues(knob, point.x, point.y);
+inline void setValuesFromHandle(const KnobDoublePtr& knob, const OfxPointD& point) {
+    setValuesFromHandle(knob, point.x, point.y);
 }
 
 }  // namespace
@@ -1785,8 +1771,7 @@ PositionInteract::penMotion(double time,
         EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
         // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
-        // Do not use setValues(x,y) (see note at the top of this file).
-        nonBlockingSetValues(knob, p[0], p[1]);
+        setValuesFromHandle(knob, p[0], p[1]);
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
 
@@ -2230,18 +2215,15 @@ TransformInteract::penMotion(double time,
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         if (centerChanged) {
             KnobDoublePtr knob = _center.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, center);
+            setValuesFromHandle(knob, center);
         }
         if (translateChanged) {
             KnobDoublePtr knob = _translate.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, translate);
+            setValuesFromHandle(knob, translate);
         }
         if (scaleChanged) {
             KnobDoublePtr knob = _scale.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, scale);
+            setValuesFromHandle(knob, scale);
         }
         if (rotateChanged) {
             KnobDoublePtr knob = _rotate.lock();
@@ -2362,13 +2344,11 @@ CornerPinInteract::penMotion(double time,
         if (_useFromDrag) {
             KnobDoublePtr knob = _from[_dragging].lock();
             assert(knob);
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, from[_dragging]);
+            setValuesFromHandle(knob, from[_dragging]);
         } else {
             KnobDoublePtr knob = _to[_dragging].lock();
             assert(knob);
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, to[_dragging]);
+            setValuesFromHandle(knob, to[_dragging]);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
@@ -2435,8 +2415,7 @@ PositionInteract::penUp(double time,
             EffectInstancePtr holder = _overlay->getNode()->getNode()->getEffectInstance();
             // the plug-in's own writes in instanceChanged join the drag's undo command (see setValueFromHandle())
             holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, p[0], p[1]);
+            setValuesFromHandle(knob, p[0], p[1]);
             holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
         }
 
@@ -2468,18 +2447,15 @@ TransformInteract::penUp(double /*time*/,
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOnCreateNewCommand);
         {
             KnobDoublePtr knob = _center.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _centerDrag);
+            setValuesFromHandle(knob, _centerDrag);
         }
         {
             KnobDoublePtr knob = _translate.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _translateDrag);
+            setValuesFromHandle(knob, _translateDrag);
         }
         {
             KnobDoublePtr knob = _scale.lock();
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _scaleParamDrag);
+            setValuesFromHandle(knob, _scaleParamDrag);
         }
         {
             KnobDoublePtr knob = _rotate.lock();
@@ -2531,13 +2507,11 @@ CornerPinInteract::penUp(double /*time*/,
         if (_useFromDrag) {
             KnobDoublePtr knob = _from[_dragging].lock();
             assert(knob);
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _fromDrag[_dragging]);
+            setValuesFromHandle(knob, _fromDrag[_dragging]);
         } else {
             KnobDoublePtr knob = _to[_dragging].lock();
             assert(knob);
-            // Do not use setValues(x,y) (see note at the top of this file).
-            nonBlockingSetValues(knob, _toDrag[_dragging]);
+            setValuesFromHandle(knob, _toDrag[_dragging]);
         }
         holder->setMultipleParamsEditLevel(KnobHolder::eMultipleParamsEditOff);
     }
