@@ -13,8 +13,7 @@ Nodes and the graph
   ``NodeInputs.cpp``, ``NodeName.cpp``, ``NodeMain.cpp``, ``NodeOverlay.cpp``,
   ``NodePrivate.h``): the graph vertex. Owns inputs/outputs, name/label,
   knobs container, the ``NodeGuiI`` back-pointer, and the ``EffectInstance``.
-  Node creation goes through ``CreateNodeArgs`` and the ``AppInstance`` /
-  ``AppManager`` factory path.
+  How a node is created, connected and deleted is in :ref:`maint-lifecycle`.
 - ``NodeCollection`` and ``NodeGroup`` (``NodeGroup.cpp``): containers of nodes.
   ``NodeGroup`` is both an effect and a collection, giving Natron recursive
   sub-graphs and :term:`PyPlugs <PyPlug>`. ``GroupInput``/``GroupOutput`` are the group's I/O

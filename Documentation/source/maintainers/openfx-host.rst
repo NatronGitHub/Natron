@@ -175,19 +175,18 @@ Loading the plug-ins happens once, at startup, in ``OfxHost::loadOFXPlugins``
    node-creation menu. Readers and writers are also entered in the tables that
    map a file extension to the best reader or writer.
 
-When the user creates such a node, ``AppInstance::createNodeInternal``
-(``Engine/AppInstance.cpp``) first makes sure the plug-in is described in a
+When the user creates such a node, the plug-in is first described in a
 context: on first use, ``OfxHost::getPluginContextAndDescribe`` picks the
 context (filter, general, reader, writer, …) and calls
-``kOfxImageEffectActionDescribeInContext``. It then creates the ``Node``, and
-``Node::load`` (``Engine/NodeMain.cpp``) calls ``OfxHost::createOfxEffect``,
-which creates the ``OfxEffectInstance`` and its ``OfxImageEffectInstance``
+``kOfxImageEffectActionDescribeInContext``. ``OfxHost::createOfxEffect`` then
+creates the ``OfxEffectInstance`` and its ``OfxImageEffectInstance``
 (``OfxEffectInstance::createOfxImageEffectInstance``). ``populate()`` creates
 the OFX clip and parameter instances, and with them the Natron knobs
 (``OfxImageEffectInstance::newParam`` picks the parameter class, and so the
-knob class, for each OFX parameter type); then the
-saved values, if any, are loaded and ``kOfxActionCreateInstance``
-is called. The plug-in's inputs become the node's input arrows.
+knob class, for each OFX parameter type); the saved values, if any, are loaded
+before ``kOfxActionCreateInstance``. The plug-in's inputs become the node's
+input arrows. The whole creation, and the actions called when the inputs are
+connected and after a project load, are in :ref:`maint-lifecycle`.
 
 Readers and writers are a special case: the ``ReadNode`` and ``WriteNode``
 built-ins are thin dispatchers that, based on the file extension, embed the
