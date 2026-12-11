@@ -512,6 +512,12 @@ set(OFX_HOSTSUPPORT_OPENCL ON)
 if(APPLE)
     set(OFX_HOSTSUPPORT_METAL ON)
 endif()
+# openfx::HostSupportCUDA (target OfxHostCUDA, libs/OpenFX/HostSupport/src/cuda): CUDA devices, streams and renders
+# (#1987), on Linux and Windows; macOS has no CUDA, and nothing CUDA is built there. The CUDA driver (libcuda.so.1,
+# nvcuda.dll) is loaded at run time: no CUDA toolkit is needed.
+if(NOT APPLE)
+    set(OFX_HOSTSUPPORT_CUDA ON)
+endif()
 # openfx's HostSupport Python bindings (HostSupport/python, which needs nanobind): not used by Natron
 set(OFX_PYTHON_BINDINGS OFF)
 add_subdirectory(libs/OpenFX EXCLUDE_FROM_ALL)
@@ -522,6 +528,9 @@ add_library(HostSupportOpenGL ALIAS OfxHostOpenGL)
 add_library(HostSupportOpenCL ALIAS OfxHostOpenCL)
 if(APPLE)
     add_library(HostSupportMetal ALIAS OfxHostMetal)
+endif()
+if(OFX_HOSTSUPPORT_CUDA)
+    add_library(HostSupportCUDA ALIAS OfxHostCUDA)
 endif()
 
 # Release flavour, read by Global/Macros.h. Set after the bundled libs and

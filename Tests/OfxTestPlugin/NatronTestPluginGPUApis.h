@@ -71,7 +71,10 @@ OfxStatus natronTestGPUApisFillOpenCLOutput(const OfxPropertySuiteV1* propSuite,
 
 // set by NatronTestPluginGPUApisMetal.mm (macOS): Metal buffers, and Metal textures (textures true)
 extern OfxStatus (*natronTestGPUApisMetal)(const NatronTestGPUApisRender& render, bool textures);
-// set by the CUDA part
+// set by the CUDA part (NatronTestPluginGPUApisCUDA.cpp, Linux and Windows)
 extern NatronTestGPUApisRenderFn natronTestGPUApisCUDA;
+// called first on the thread of the multi-thread suite that fetches Source (threadedFetch), if set (by the CUDA part:
+// it records the device whose context is current on that thread)
+extern void (*natronTestGPUApisOnFetchThread)();
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_NATRONTESTPLUGINGPUAPIS_H

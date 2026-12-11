@@ -22,6 +22,7 @@ set(Tests_SOURCES
     AppTLS_Test.cpp
     CLArgs_Test.cpp
     CacheHolderID_Test.cpp
+    CUDARender_Test.cpp
     Curve_Test.cpp
     DeepGraphRender_Test.cpp
     DiskCache_Test.cpp
@@ -428,6 +429,29 @@ add_custom_command(TARGET NatronTestPlugin POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy ${_natron_test_bundle_pyplugs} "${_natron_test_bundle}/Contents/Resources/PyPlugs/"
     VERBATIM)
 add_dependencies(Tests NatronTestPlugin)
+# The fake CUDA driver (FakeCUDA/NatronFakeCUDA.h), not on macOS: a library that the Tests binary and the CUDA render of
+# the test plug-in (OfxTestPlugin/NatronTestPluginGPUApisCUDA.cpp) load by its path, NATRON_TESTS_FAKE_CUDA_LIBRARY
+if(TARGET HostSupportCUDA)
+    add_library(NatronFakeCUDA MODULE FakeCUDA/NatronFakeCUDA.cpp FakeCUDA/NatronFakeCUDA.h)
+    set_target_properties(NatronFakeCUDA PROPERTIES
+        AUTOMOC OFF
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    add_dependencies(Tests NatronFakeCUDA)
+    target_compile_definitions(Tests PRIVATE NATRON_TESTS_FAKE_CUDA_LIBRARY="$<TARGET_FILE:NatronFakeCUDA>")
+    target_include_directories(Tests PRIVATE FakeCUDA)
+    # the plug-in's CUDA render loads the CUDA driver, or the fake one, at run time
+    target_compile_definitions(NatronTestPlugin PRIVATE NATRON_TEST_PLUGIN_CUDA)
+    target_link_libraries(NatronTestPlugin PRIVATE ${CMAKE_DL_LIBS})
+    # the CUDA tests on the fake driver, which run on any machine: a skipped one fails (on Linux, where Mesa's
+    # llvmpipe gives the OpenGL node of the mixed tree a renderer)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME TestsCUDAFake COMMAND Tests "--gtest_filter=CUDARender.*")
+        set_tests_properties(TestsCUDAFake PROPERTIES FIXTURES_REQUIRED OfxPluginCache TIMEOUT 600
+            FAIL_REGULAR_EXPRESSION "\\[  SKIPPED \\]"
+            ENVIRONMENT "NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1;NATRON_TESTS_CACHE_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests-cache-cuda-fake")
+    endif()
+endif()
 # The same tests with NATRON_PLUGIN_PATH set to a directory with a PyPlug of the same ID and version as the bundle's:
 # that one is loaded instead (OfxBundlePyPlugs_Test.cpp)
 add_test(NAME TestsOfxBundlePyPlugOverride COMMAND Tests "--gtest_filter=OfxBundlePyPlugs.*")

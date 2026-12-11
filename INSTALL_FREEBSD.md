@@ -41,6 +41,8 @@ cmake --build build -j$(sysctl -n hw.ncpu)
 
 Useful options (add them to the first `cmake` command): `-DCMAKE_BUILD_TYPE=Debug` or `Release`, `-DNATRON_QT6=ON` (Qt 6 and PySide6), `-DNATRON_BUILD_TESTS=OFF` (skip the unit tests), `-DNATRON_SYSTEM_LIBS=ON` (use system copies of the libraries in `libs/`). `cmake --install build --prefix /usr/local` installs Natron.
 
+GPU rendering: OpenGL, and OpenCL with an OpenCL driver for the GPU. A CPU OpenCL driver such as PoCL (`pkg install pocl`) is not used for rendering, unless the environment variable `NATRON_OPENCL_ALLOW_CPU_DEVICE=1` is set (for tests). CUDA is built too, but it loads the NVIDIA driver's `libcuda.so.1` at run time, which NVIDIA does not ship for FreeBSD: Natron then finds no CUDA device and renders with the other APIs or on the CPU.
+
 ### Nodes
 
 Natron's nodes are contained in separate repositories. To use the default nodes, you must also build the following repositories:

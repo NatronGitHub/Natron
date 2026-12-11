@@ -23,12 +23,12 @@
 // OpenCL renders again without it, or fails if the plug-in can't render on the CPU; images go between OpenCL nodes,
 // and between OpenCL and OpenGL nodes, through host memory; an OpenCL node rendered during the action of another one
 // (nested) and a fetch on a thread of the multi-thread suite see their own OpenCL images; a node that can't render on
-// the CPU, under a node that renders in tiles, renders with OpenCL on the frame's thread; an OpenCL action waits, with
-// its queue, for an upstream render in progress on another thread, and an Unsafe plug-in's OpenCL action releases its
-// plug-in lock for the renders upstream, as on the CPU; and projects saved before the per-API node checkboxes load
-// with the same node settings. Each test checks that no OfxImage of its renders is left alive. They
-// run on any OpenCL device (Apple's on macOS, PoCL on the Linux CI with NATRON_OPENCL_ALLOW_CPU_DEVICE=1), and are
-// skipped without one.
+// the CPU, under a node that renders in tiles or fetches it from a thread function, renders with OpenCL on the frame's
+// thread; an OpenCL action waits, with its queue, for an upstream render in progress on another thread, and an
+// Unsafe plug-in's OpenCL action releases its plug-in lock for the renders upstream, as on the CPU; and projects
+// saved before the per-API node checkboxes load with the same node settings. Each test checks that no OfxImage of
+// its renders is left alive. They run on any OpenCL device (Apple's on macOS, PoCL
+// on the Linux CI with NATRON_OPENCL_ALLOW_CPU_DEVICE=1), and are skipped without one.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -70,6 +70,7 @@ NATRON_NAMESPACE_USING
 
 #define kGPUApis "net.natron.test.GPUApis"
 #define kGPUApisNoCPU "net.natron.test.GPUApisNoCPU"
+#define kGPUApisNoCPUNoGL "net.natron.test.GPUApisNoCPUNoGL"
 #define kTileFetcher "net.natron.test.TileFetcher"
 #define kRenderLockInstanceSafe "net.natron.test.RenderLockInstanceSafe"
 #define kRenderLockUnsafeCL "net.natron.test.RenderLockUnsafeCL"
@@ -392,46 +393,85 @@ TEST_F(OpenCLRender, NestedAndThreadedFetches)
     EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "pre-rendered with OpenCL";
 }
 
-// A plug-in that can't render on the CPU (GPUApisNoCPU), upstream of an effect rendered in tiles (TileFetcher, which
-// fetches its Source in its render action): only the frame's thread may render it with OpenCL, so the tiles render on
-// that thread, one after the other, and it renders with OpenCL there, without a message. With the tiles in parallel,
-// it got no OpenCL on their threads and failed with "needs OpenCL rendering, which is disabled or not available" (the
-// frame wanted no OpenGL: the plug-ins upstream that can't render on the CPU were not looked for).
+// A plug-in that can't render on the CPU, upstream of an effect rendered in tiles (TileFetcher, which fetches its
+// Source in its render action): only the frame's thread may render it with OpenCL, so the tiles render on that thread,
+// one after the other, and it renders with OpenCL there, without a message. With the tiles in parallel, it got no
+// OpenCL on their threads and failed with "needs OpenCL rendering, which is disabled or not available" (the frame
+// wanted no OpenGL: the plug-ins upstream that can't render on the CPU were not looked for). Two plug-ins:
+// GPUApisNoCPU declares OpenGL too, which makes it need OpenGL; GPUApisNoCPUNoGL declares no OpenGL, as most
+// GPU-only plug-ins (found only because it can't render on the CPU). Each tile fetches Source, and GPU results aren't
+// cached: the plug-in renders with OpenCL once per tile, which, with the first build of its program, takes a few
+// seconds on Apple's OpenCL.
 TEST_F(OpenCLRender, NoCPUPluginUnderTilesRendersOnTheFrameThread)
 {
-    if ( !canRunTest() || !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator }) ) {
+    if ( !canRunTest() ||
+         !NatronTestPlugin::requireTestPlugins({ kTileFetcher, kNatronTestPluginGenerator, kGPUApisNoCPUNoGL }) ) {
+        return;
+    }
+    OpenCLOnly prefs;
+    for (const char * id : { kGPUApisNoCPU, kGPUApisNoCPUNoGL }) {
+        SCOPED_TRACE(id);
+        const std::string label = std::string(id).substr( std::string("net.natron.test.").size() );
+        NatronTest::NodeScope nodes;
+        NodePtr generator = nodes.create(kNatronTestPluginGenerator);
+        NodePtr noCPU = nodes.create(id);
+        NodePtr tiles = nodes.create(kTileFetcher);
+        ASSERT_TRUE( connect(generator, noCPU) );
+        ASSERT_TRUE( connect(noCPU, tiles) );
+        // the middle first, cached: the rest are several rectangles, which would be tiles rendered in parallel
+        KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( tiles->getKnobByName("forceCaching") );
+        ASSERT_TRUE(forceCaching);
+        forceCaching->setValue(true);
+        NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
+        ASSERT_TRUE( noEviction.isValid() );
+        appPTR->waitForCacheThreads();
+        const RectI middle(400, 200, 600, 300);
+        ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
+        NatronTestPlugin::setCounter("TileFetcher.threads", 0);
+        const int renders = counter("TileFetcher.renders");
+        const int cl = counter(label + ".OpenCL");
+        const int cpu = counter(label + ".CPU");
+        const RectI window(0, 0, 1024, 512);
+        ImagePtr image = NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &window);
+        ASSERT_TRUE(image) << "the render failed";
+        EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
+        EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
+        EXPECT_LE( 1, counter(label + ".OpenCL") - cl );
+        EXPECT_EQ( 0, counter(label + ".CPU") - cpu );
+        EXPECT_FALSE( noCPU->hasPersistentMessage() );
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 20, 0), kTolerance );
+        EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 1000, 500, 1), kTolerance );
+    }
+}
+
+// The same plug-in fetched by a thread function of the multi-thread suite, in the OpenCL action of the node downstream
+// (threadedFetch, and lateFetch: it is not rendered before the action): the thread functions run on the frame's
+// thread, where it renders with OpenCL (nested, on its own queue). On a spawned thread it failed with a message.
+TEST_F(OpenCLRender, NoCPUPluginFetchedByAThreadFunctionRendersOnTheFrameThread)
+{
+    if ( !canRunTest() ) {
         return;
     }
     OpenCLOnly prefs;
     NatronTest::NodeScope nodes;
-    NodePtr generator = nodes.create(kNatronTestPluginGenerator);
-    NodePtr noCPU = nodes.create(kGPUApisNoCPU);
-    NodePtr tiles = nodes.create(kTileFetcher);
-    ASSERT_TRUE( connect(generator, noCPU) );
-    ASSERT_TRUE( connect(noCPU, tiles) );
-    // the middle first, cached: the rest are several rectangles, which would be tiles rendered in parallel
-    KnobBoolPtr forceCaching = std::dynamic_pointer_cast<KnobBool>( tiles->getKnobByName("forceCaching") );
-    ASSERT_TRUE(forceCaching);
-    forceCaching->setValue(true);
-    NatronTest::ScopedMemoryPressure noEviction(eMemoryPressureLevelNormal);
-    ASSERT_TRUE( noEviction.isValid() );
-    appPTR->waitForCacheThreads();
-    const RectI middle(400, 200, 600, 300);
-    ASSERT_TRUE( NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &middle) );
-    NatronTestPlugin::setCounter("TileFetcher.threads", 0);
-    const int renders = counter("TileFetcher.renders");
+    NodePtr up = nodes.create(kGPUApisNoCPU);
+    NodePtr down = nodes.create(kGPUApis);
+    ASSERT_TRUE( connect(up, down) );
+    ASSERT_TRUE( setBool(down, "threadedFetch", true) );
+    ASSERT_TRUE( setBool(down, "lateFetch", true) );
+    NatronTestPlugin::setCounter("GPUApis.fetchOnSpawnedThread", -1);
+    const int fetchFailed = counter("GPUApis.fetchFailed");
     const int cl = counter("GPUApisNoCPU.OpenCL");
-    const int cpu = counter("GPUApisNoCPU.CPU");
-    const RectI window(0, 0, 1024, 512);
-    ImagePtr image = NatronTestPlugin::renderFrame(tiles, 1., true, AbortableRenderInfoPtr(), &window);
+    const int cpu = counter("GPUApis.CPU");
+    ImagePtr image = NatronTestPlugin::renderFrame(down, 1.);
     ASSERT_TRUE(image) << "the render failed";
-    EXPECT_LE( 2, counter("TileFetcher.renders") - renders ) << "not several tiles";
-    EXPECT_EQ( 1, counter("TileFetcher.threads") ) << "the tiles were rendered on several threads";
-    EXPECT_LE( 1, counter("GPUApisNoCPU.OpenCL") - cl );
-    EXPECT_EQ( 0, counter("GPUApisNoCPU.CPU") - cpu );
-    EXPECT_FALSE( noCPU->hasPersistentMessage() );
-    EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 20, 0), kTolerance );
-    EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 1000, 500, 1), kTolerance );
+    EXPECT_EQ( 0, counter("GPUApis.fetchOnSpawnedThread") ) << "the thread function ran on a spawned thread";
+    EXPECT_EQ( 0, counter("GPUApis.fetchFailed") - fetchFailed );
+    EXPECT_EQ( 1, counter("GPUApisNoCPU.OpenCL") - cl );
+    EXPECT_EQ( 0, counter("GPUApis.CPU") - cpu );
+    EXPECT_FALSE( up->hasPersistentMessage() );
+    EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 0), kTolerance );
+    EXPECT_NEAR( kNatronTestGPUApisOpenCL, value(image, 10, 10, 3), kTolerance ) << "Source, rendered with OpenCL";
 }
 
 // An OpenCL action holds a queue, which nobody waits for: the renders upstream of it may wait, as on the CPU (only a

@@ -106,6 +106,12 @@ if(APPLE)
     target_link_libraries(NatronEngine PUBLIC HostSupportMetal)
     target_compile_definitions(NatronEngine PUBLIC NATRON_HAVE_METAL)
 endif()
+if(TARGET HostSupportCUDA)
+    # CUDA renders (GPURenderCUDA.cpp): Linux and Windows; NATRON_HAVE_CUDA is public, for the tests
+    target_link_libraries(NatronEngine PUBLIC HostSupportCUDA)
+    target_compile_definitions(NatronEngine PUBLIC NATRON_HAVE_CUDA)
+endif()
+
 if(WIN32)
     #System library is required on windows to map network share names from drive letters
     target_link_libraries(NatronEngine PRIVATE mpr)

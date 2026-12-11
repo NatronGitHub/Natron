@@ -390,3 +390,50 @@ TEST(GPURender, QueueFailureDisablesTheDeviceOnlyWhenLostOrRepeated)
     EXPECT_TRUE( backend.isDisabled(1) ) << "a lost device at once";
     EXPECT_EQ( -1, backend.nextFrameDevice() );
 }
+
+// A node with a GPU API has the checkbox of each API that this build doesn't have too (CUDA on macOS, Metal on the
+// others), hidden and saved, so that a project made on another OS keeps the node's setting (the Preferences keep the
+// settings of every API on every OS too): whether this OS's plug-in declares that API (net.natron.test.GPUApis) or not
+// (net.natron.test.GPUApisNoCPUNoGL, as plug-ins built per OS often do)
+TEST(GPURender, NodeKeepsTheCheckboxOfAnApiNotBuilt)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ "net.natron.test.GPUApis", "net.natron.test.GPUApisNoCPUNoGL" }) ) {
+        return;
+    }
+#ifdef __APPLE__
+    const GPUApi notBuilt = GPUApi::CUDA;
+#else
+    const GPUApi notBuilt = GPUApi::Metal;
+#endif
+    ASSERT_FALSE( appPTR->getGPUBackend(notBuilt) );
+    const std::string name = std::string("enable") + gpuApiName(notBuilt) + "Rendering";
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    for (const char * id : { "net.natron.test.GPUApis", "net.natron.test.GPUApisNoCPUNoGL" }) {
+        SCOPED_TRACE(id);
+        const bool declares = std::string(id) == "net.natron.test.GPUApis";
+        project->resetProject();
+        NodePtr node = NatronTest::createNode(id);
+        ASSERT_TRUE(node);
+        EXPECT_EQ( declares, node->getPlugin()->declaresGPUApi(notBuilt) );
+        EXPECT_EQ( GPUSupport::None, node->getPlugin()->getGPUSupport(notBuilt) ) << "not rendered with";
+        KnobBoolPtr checkbox = std::dynamic_pointer_cast<KnobBool>( node->getKnobByName(name) );
+        ASSERT_TRUE(checkbox) << name;
+        EXPECT_TRUE( checkbox->getIsSecret() );
+        EXPECT_TRUE( checkbox->getValue() );
+        checkbox->setValue(false);
+        const std::string script = node->getScriptName_mt_safe();
+        ASSERT_TRUE( project->saveProject_imp(dir, QString::fromUtf8("other-os.ntp"), false, false, 0, 0, eProjectFileFormatText) );
+
+        project->resetProject();
+        ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("other-os.ntp") ) );
+        NodePtr loaded = project->getNodeByName(script);
+        ASSERT_TRUE(loaded);
+        checkbox = std::dynamic_pointer_cast<KnobBool>( loaded->getKnobByName(name) );
+        ASSERT_TRUE(checkbox) << name;
+        EXPECT_FALSE( checkbox->getValue() ) << "the setting of the other OS is kept";
+    }
+    project->resetProject();
+}
