@@ -165,6 +165,18 @@ never its bugs.
   ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
 - **Reference-host parity tests allow for rounding:** they compare with a
   tolerance for rounding differences, never pixel for pixel.
+- **Every deviation from the reference host that we accept is a pair of
+  tests:** a strict test at the standard tolerance, which stays an expected
+  failure, and a twin that passes. The twin's threshold is looser, or it
+  allows a count of pixels past the standard tolerance, or both, set just
+  above the largest deviation measured on the CI platforms (it differs
+  between platforms and compilers). *Why: the strict test notices when the
+  deviation goes away, the twin notices when it grows.*
+- **A difference that is a defect of the reference host, or a difference by
+  design over the whole image, is a strict expected failure alone,** with no
+  twin: there is no deviation of ours to bound.
+- **Parity tests cover only the latest major version of each plug-in,** not
+  the obsolete ones.
 
 OpenFX specification and ABI
 ----------------------------
@@ -903,7 +915,9 @@ These rules apply to the unit and script tests of every repository (Natron's
   same behaviour (name it, by id or file:line, and its assertion). "It never
   failed" is not a reason; when unsure, keep the test.
 - **Never weaken a test:** no looser assertions, new skips or expected
-  failures, or longer timeouts; tracked expected failures stay strict. A pull
+  failures, or longer timeouts; tracked expected failures stay strict (an
+  accepted reference-host deviation also gets its passing twin:
+  `Reference host: its features, not its bugs`_). A pull
   request that removes, fuses or moves tests lists each one with its reason and
   the test that covers it now, with the test counts and run time before and
   after; the line and branch coverage of ``Engine/`` and ``Gui/`` must not
@@ -1265,3 +1279,10 @@ and the rule each one replaced, so that the rules themselves need no dates:
        id or a file, never a short sleep loop. A pull request from an
        external contributor is in the CI tier unless the maintainer allows
        the local tier for that pull request.
+       Every deviation from the reference host that we accept is a strict
+       expected failure paired with a passing twin, whose threshold, allowed
+       pixel count, or both, are set just above the largest deviation
+       measured on the CI platforms (it replaced the strict expected failure
+       alone); a defect of the reference host, or a difference by design
+       over the whole image, stays a strict expected failure alone. Parity
+       tests cover only the latest major version of each plug-in.
