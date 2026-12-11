@@ -285,7 +285,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   - the G'MIC and CImg sources, and the G'MIC parser;
   - code that handles integer widths or paths;
   - anything over about 300 lines across several components;
-  - pull requests from external contributors.
+  - pull requests from external contributors, unless the maintainer allows
+    the local tier for that pull request.
 
   The author proposes the tier, the third reviewer confirms it in the final
   reconciled review, and the maintainer may move a pull request to the other
@@ -1261,4 +1262,6 @@ and the rule each one replaced, so that the rules themselves need no dates:
        later rounds reuse its build tree. On the shared Mac, a slot needs a
        1-minute load average below 40 (it replaced below 30), and a job
        holds it 60 minutes at most. Waits use ``gh event listen``, a process
-       id or a file, never a short sleep loop.
+       id or a file, never a short sleep loop. A pull request from an
+       external contributor is in the CI tier unless the maintainer allows
+       the local tier for that pull request.
