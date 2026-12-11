@@ -1109,11 +1109,21 @@ Image::ensureBounds(const RectI& newBounds,
                     bool fillWithBlackAndTransparent,
                     bool setBitmapTo1)
 {
-    if ( getBounds().contains(newBounds) ) {
+    // newBounds may be the bounds of this image's own parameters (getOrCreateFromCacheInternal()), which another
+    // thread's ensureBounds() changes under the write lock: read it under a lock. The read lock first, so that an
+    // image already big enough doesn't wait for its readers (Image::ReadAccess, which a downstream render may hold
+    // while it waits for this thread).
+    {
+        QReadLocker k(&_entryLock);
+        if ( _bounds.contains(newBounds) ) {
+            return false;
+        }
+    }
+    QWriteLocker k(&_entryLock);
+    if ( _bounds.contains(newBounds) ) {
+        // another thread grew it meanwhile
         return false;
     }
-
-    QWriteLocker k(&_entryLock);
     RectI merge = newBounds;
     merge.merge(_bounds);
 
