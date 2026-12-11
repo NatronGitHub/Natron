@@ -403,6 +403,27 @@ TEST_F(ImageCacheTest, TrimCapsTheCacheUntilAllowGrowth)
     EXPECT_LT( cap + imageSize, _cache->getMemoryCacheSize() ) << "the cache did not grow again";
 }
 
+// #2743: a cached image that grows (Image::ensureBounds(), with a bitmap) is counted in the cache's memory with its new
+// buffer and its new bitmap, so that the cache's memory comes back to where it was when the image leaves it
+TEST_F(ImageCacheTest, GrownImageIsCountedWithItsBitmap)
+{
+    _cache->waitForDeleterThread();
+    const std::size_t baseline = _cache->getMemoryCacheSize();
+    ImagePtr image = createImage(makeKey(_holderA, 0x3000), 0);
+    ASSERT_TRUE( bool(image) );
+    image->allocateMemory();
+    ASSERT_TRUE( image->usesBitMap() );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() );
+
+    ASSERT_TRUE( image->ensureBounds( RectI(0, 0, 64, 48) ) );
+    EXPECT_EQ( baseline + image->size(), _cache->getMemoryCacheSize() ) << "the cache did not count the grown bitmap";
+
+    image.reset();
+    _cache->removeAllEntriesForHolderPublic(_holderA.get(), true);
+    _cache->waitForDeleterThread();
+    EXPECT_EQ( baseline, _cache->getMemoryCacheSize() );
+}
+
 // #2595: the chain from the memory pressure monitor to Natron's node cache: a warning trims the node cache to 75 % (on
 // the monitor's thread, within a poll period), and the cache grows again once the level is normal. The test empties the
 // node cache first and measures all of it
