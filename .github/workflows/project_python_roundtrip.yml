@@ -1,7 +1,7 @@
 name: Python project round trip
 
 # Checks that the Python project format keeps everything the .ntp keeps (#2001), on every
-# Natron-Tests project (BayMax and Spaceship included) and the projects of Tests/data, with the
+# Natron-Tests integration project (BayMax and Spaceship included) and the projects of Tests/data, with the
 # packaged Linux and Windows builds, which have the plug-ins but not Natron's test plug-ins (so
 # Tests/data/ViewParams-2.5.ntp, which needs them, is left out; ctest's NtpPythonRoundTripTest
 # checks it with them): Tests/gui/run_ntp_python_roundtrip_test.py
@@ -30,6 +30,10 @@ on:
         description: 'Optional: ID of a "Build Installer" run whose Windows x86_64 portable zip is used instead of the last successful run on RB-2.6'
         required: false
         default: ''
+      natron_tests_ref:
+        description: 'Natron-Tests branch, tag or full commit SHA (actions/checkout takes no short SHA) to test with (default master), e.g. the branch of a Natron-Tests pull request'
+        required: false
+        default: 'master'
   schedule:
   # Sunday, after linux_packages.yml (04:47) and build_installer.yml (06:17), which take a few hours
   - cron: '37 13 * * 0'
@@ -79,7 +83,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: NatronGitHub/Natron-Tests
-        ref: master
+        ref: ${{ inputs.natron_tests_ref || 'master' }}
         path: Natron-Tests
         persist-credentials: false
 
@@ -198,7 +202,7 @@ jobs:
           IFS=: read -r dir name src <<< "$p"
           zip="assets/$name.zip"
           bash Natron/tools/utils/fetch_natron_examples.sh assets "$name.zip" || true
-          if [ -f "$zip" ] && python -m zipfile -e "$zip" "Natron-Tests/$dir" && mv "Natron-Tests/$dir/$name/$src" "Natron-Tests/$dir/"; then
+          if [ -f "$zip" ] && python -m zipfile -e "$zip" "Natron-Tests/integration/$dir" && mv "Natron-Tests/integration/$dir/$name/$src" "Natron-Tests/integration/$dir/"; then
             echo "$dir: $(basename "$src") extracted"
           else
             rm -f "$zip"
@@ -217,28 +221,32 @@ jobs:
         enableCrossOsArchive: true
 
     - name: Python project round trip
-      working-directory: Natron-Tests
+      working-directory: Natron-Tests/integration
       run: |
-        # every project of Natron-Tests (not the copies in the zips), and the built-in corpus but
-        # ViewParams-2.5.ntp: it needs Natron's test plug-ins, which the packages don't have, so it
-        # could never run here (ctest's NtpPythonRoundTripTest checks it with them)
-        rm -f ../Natron-package/Tests/data/ViewParams-2.5.ntp
-        git ls-files '*.ntp' > ../projects.txt
-        echo "$(wc -l < ../projects.txt) Natron-Tests projects"
+        # every project of Natron-Tests' integration suite (not the copies in the zips; paths relative
+        # to integration/, as in the allowlist), and the built-in corpus but ViewParams-2.5.ntp: it
+        # needs Natron's test plug-ins, which the packages don't have, so it could never run here
+        # (ctest's NtpPythonRoundTripTest checks it with them)
+        rm -f ../../Natron-package/Tests/data/ViewParams-2.5.ntp
+        git ls-files '*.ntp' > ../../projects.txt
+        # none: a Natron-Tests without the integration/ layout (the zip extraction above creates the
+        # directory), which would leave only the built-in corpus to check
+        [ -s ../../projects.txt ] || { echo "::error::no project in Natron-Tests' integration/: use a Natron-Tests with the integration/ and parity/ layout"; exit 1; }
+        echo "$(wc -l < ../../projects.txt) Natron-Tests integration projects"
         status=0
         # the driver is the package's (#2537): an option added here breaks the runs on older packages
-        python ../Natron-package/Tests/gui/run_ntp_python_roundtrip_test.py "${RENDERER}" --builtin --next-to-project \
-          --jobs "${JOBS}" --report-unused --keep ../results/differences --projects-from ../projects.txt \
-          > ../results.log 2>&1 || status=$?
-        mkdir -p ../results
-        mv ../results.log ../results/roundtrip.log
+        python ../../Natron-package/Tests/gui/run_ntp_python_roundtrip_test.py "${RENDERER}" --builtin --next-to-project \
+          --jobs "${JOBS}" --report-unused --keep ../../results/differences --projects-from ../../projects.txt \
+          > ../../results.log 2>&1 || status=$?
+        mkdir -p ../../results
+        mv ../../results.log ../../results/roundtrip.log
         {
           echo "## Python project round trip (${{ matrix.os }})"
           echo '```'
-          sed -n '/^\*\*\* [0-9]* passed/,$p' ../results/roundtrip.log
+          sed -n '/^\*\*\* [0-9]* passed/,$p' ../../results/roundtrip.log
           echo '```'
         } >> "${GITHUB_STEP_SUMMARY}"
-        grep -E '^(\*\*\* [0-9]+ passed|  /|  not used|FAIL|SKIP|[0-9]+ allowlist)' ../results/roundtrip.log | sed -n '1,400p'
+        grep -E '^(\*\*\* [0-9]+ passed|  /|  not used|FAIL|SKIP|[0-9]+ allowlist)' ../../results/roundtrip.log | sed -n '1,400p'
         exit ${status}
 
     - uses: actions/upload-artifact@v7
