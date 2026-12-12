@@ -4,7 +4,9 @@ name: macOS DMG tests
 # the DMG is downloaded and mounted, Natron.app is copied out of it, Homebrew is moved away (there
 # is no MacPorts and no SDK), and tools/tart/run-natron-tests.sh runs the whole suite against the
 # copied app, with the known failures of Natron-Tests (an unexpected pass fails the job), as
-# tools/tart/natron-test.sh does in a tart VM. Called by macos_dmg.yml (the DMG it builds, for
+# tools/tart/natron-test.sh does in a tart VM, then Natron-Tests' plug-in suites
+# (plugins/*/run_tests.sh, PLUGIN_SUITES=1) on the app's bundled plug-ins: the plug-in
+# repositories' CI doesn't run them, Natron's package workflows do. Called by macos_dmg.yml (the DMG it builds, for
 # macos_x86_64.yml on the latest Intel runner and macos_arm64.yml on the latest arm64 runner),
 # macos_arm64.yml and macos_x86_64.yml (that DMG on macOS 15, with the name suffix -macos15), and
 # macos_arm64.yml (a DMG given to it, e.g. one built with tools/tart), with the DMG as an artifact
@@ -104,7 +106,14 @@ jobs:
           hidden=$HOME/hidden-from-tests; mkdir -p "$hidden"
           [ ! -e /Library/Frameworks/Python.framework ] || sudo mv /Library/Frameworks/Python.framework "$hidden/"
           [ ! -e /opt/local ] || { echo "::error::/opt/local exists"; exit 1; }
-          tools/tart/run-natron-tests.sh "$DMG" Natron-Tests "$RUNNER_TEMP/results" "$DMG_NAME"
+          # the plug-in suites too, with Natron's Tests/gui helpers of the calling run's commit (for
+          # a DMG given to macos_arm64.yml, which may come from another commit, the helpers of this
+          # one); a skipped test or a missing plug-in fails. pytest, which drives openfx-misc's
+          # suite, in a virtual environment of the system Python (not Natron's)
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/pytest"
+          "$RUNNER_TEMP/pytest/bin/python" -m pip install -q --disable-pip-version-check pytest
+          PLUGIN_SUITES=1 NATRON_COMMIT=$GITHUB_SHA PYTEST="$RUNNER_TEMP/pytest/bin/python -m pytest" \
+            tools/tart/run-natron-tests.sh "$DMG" Natron-Tests "$RUNNER_TEMP/results" "$DMG_NAME"
 
       - name: Upload the test results
         if: always()

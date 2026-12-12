@@ -14,6 +14,13 @@
 #     -n DIR      Natron-Tests checkout (default: $NATRON_TESTS_SRC, cloned if missing); the suite
 #                 is its integration/ directory
 #     -H          run on this machine, without a container
+#     -p          also run Natron-Tests' plug-in suites (plugins/*/run_tests.sh, through
+#                 tools/utils/run_plugin_suites.sh) on the archive's Natron and its bundled
+#                 plug-ins, under xvfb-run (the GUI tests need a display), after the integration
+#                 suite; NATRON_COMMIT is the Natron commit whose Tests/gui helpers they fetch.
+#                 In host mode, the caller installs Xvfb, xauth, Mesa's GL drivers, curl and
+#                 a python3 with pytest (which drives openfx-misc's suite).
+#                 PLUGIN_SUITES_TIMEOUT (seconds, default 3600) limits all the plug-in suites
 #
 # DOCKER (default: docker) can be set to podman. TEST=TestFoo or TESTCUSTOM=TestBar run a single
 # test (see runTests.sh); the results are then named <name>-partial-<test>-*.
@@ -26,6 +33,8 @@
 #   <name>-unit_tests_failures.zip    the failed tests' outputs and references
 #   <name>-tests.log                  runTests.sh's output
 #   <name>-tests-summary.txt          the counts of PASS, FAIL, KNOWN FAIL, UNEXPECTED PASS
+#   <name>-plugins-<repository>.*     with -p, each plug-in suite's results (run_plugin_suites.sh);
+#                                     a failed plug-in suite also makes the exit status 1
 set -euo pipefail
 
 DOCKER=${DOCKER:-docker}
@@ -33,18 +42,23 @@ TEST_IMAGE=${TEST_IMAGE:-rockylinux/rockylinux:9}
 NATRON_TESTS_SRC=${NATRON_TESTS_SRC:-$PWD/Natron-Tests}
 NATRON_TESTS_URL=${NATRON_TESTS_URL:-https://github.com/NatronGitHub/Natron-Tests.git}
 TEST_TIMEOUT=${TEST_TIMEOUT:-14400}   # seconds, for the whole suite
+PLUGIN_SUITES_TIMEOUT=${PLUGIN_SUITES_TIMEOUT:-3600}   # seconds, for all the plug-in suites (-p)
 OUT=
 HOST=false
-while getopts "o:n:Hh" opt; do
+PLUGINS=false
+NATRON_COMMIT=${NATRON_COMMIT:-}
+while getopts "o:n:Hph" opt; do
     case $opt in
         o) OUT=$OPTARG ;;
         n) NATRON_TESTS_SRC=$OPTARG ;;
         H) HOST=true ;;
-        *) sed -n 2,28p "$0"; exit 1 ;;
+        p) PLUGINS=true ;;
+        *) sed -n 2,37p "$0"; exit 1 ;;
     esac
 done
 shift $((OPTIND - 1))
-[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,28p "$0"; exit 1; }
+[ $# = 1 ] && [ -f "$1" ] || { sed -n 2,37p "$0"; exit 1; }
+PLUGIN_SUITES=$(cd "$(dirname "$0")/../utils" && pwd)/run_plugin_suites.sh
 ARCHIVE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 NAME=$(basename "$ARCHIVE" .tar.xz)
 NAME=${NAME%-no-installer}
@@ -55,6 +69,7 @@ if [ -n "${TEST:-}${TESTCUSTOM:-}" ]; then
     NAME="$NAME-partial-$(echo "${TEST:-}${TESTCUSTOM:-}" | tr -c 'A-Za-z0-9._\n-' _)"
 fi
 rm -f "$OUT/$NAME-tests.log" "$OUT/$NAME-tests.txt" "$OUT/$NAME-tests-summary.txt" "$OUT/$NAME-unit_tests_failures.zip"
+rm -rf "$OUT/$NAME-plugins-"*
 
 if [ ! -d "$NATRON_TESTS_SRC/.git" ]; then
     echo "*** cloning $NATRON_TESTS_URL into $NATRON_TESTS_SRC"
@@ -81,6 +96,13 @@ dnf -y -q install libgomp libglvnd-glx libglvnd-egl libglvnd-opengl \
     libXcomposite libXdamage libXtst libSM libICE libxcb alsa-lib \
     fontconfig dejavu-sans-fonts \
     findutils diffutils procps-ng xz unzip zip shadow-utils util-linux > /dev/null
+# the plug-in suites (-p): an X server for the GUI tests, with Mesa'"'"'s GL drivers (llvmpipe), and
+# curl, with which they fetch Natron'"'"'s Tests/gui helpers, and pytest, which drives some of them
+# (openfx-misc'"'"'s), with the system python3
+if [ "$PLUGINS" = true ]; then
+    dnf -y -q install xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers mesa-libGL /usr/bin/curl python3-pip > /dev/null
+    python3 -m pip install -q --disable-pip-version-check pytest
+fi
 dnf clean all > /dev/null
 useradd -m natron
 '
@@ -145,6 +167,29 @@ if [ -n "$(ls -A failed 2> /dev/null)" ]; then
     mv failed "$OUTD/$NAME-unit_tests_failures"
     (cd "$OUTD" && zip -r -q "$NAME-unit_tests_failures.zip" "$NAME-unit_tests_failures" && rm -rf "$NAME-unit_tests_failures")
 fi
+if [ "$PLUGINS" = true ]; then
+    # the plug-in suites, on the archive'"'"'s Natron and bundled plug-ins, in a display of their own;
+    # their results go to $H/plugin-results (the user may not write to $OUTD), then to $OUTD
+    mkdir -p "$H/plugin-results"
+    [ -z "$RUNAS" ] || chown "$RUNAS": "$H/plugin-results"
+    qN=$(printf %q "$NAME"); qC=$(printf %q "$NATRON_COMMIT"); qI=$(printf %q "$IN")
+    pcmd="cd $qH && env -i HOME=$qH USER=$qU LOGNAME=$qU SHELL=/bin/bash \
+        LANG=C.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin ${NATRON_COMMIT:+NATRON_COMMIT=$qC} \
+        OCIO=$qP/Resources/OpenColorIO-Configs/blender/config.ocio \
+        timeout -s TERM -k 60 $PLUGIN_SUITES_TIMEOUT xvfb-run -a -s \"-screen 0 1920x1200x24\" /bin/bash $qI/run_plugin_suites.sh \
+        $qH/Natron-Tests $qP $qP/Plugins/OFX/Natron $qH/plugin-results $qN"
+    pstatus=0
+    if [ -n "$RUNAS" ]; then
+        su "$RUNAS" -c "$pcmd"
+    else
+        bash -c "$pcmd"
+    fi || pstatus=$?
+    echo "run_plugin_suites.sh exited, status $pstatus"
+    cp -R "$H/plugin-results/." "$OUTD/"
+    # (copied as root in the container: the caller must be able to move and delete them)
+    chmod -R a+rwX "$OUTD/$NAME-plugins-"* 2> /dev/null || true
+    [ "$pstatus" = 0 ] || status=1
+fi
 exit "$status"'
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/natron-test.XXXXXX")
@@ -155,19 +200,20 @@ if [ "$HOST" = true ]; then
     mkdir "$WORK/in" "$WORK/home"
     ln -s "$ARCHIVE" "$WORK/in/archive.tar.xz"
     ln -s "$NATRON_TESTS_SRC" "$WORK/in/Natron-Tests"
+    ln -s "$PLUGIN_SUITES" "$WORK/in/run_plugin_suites.sh"
     # env -i: neither the missing-library check nor the suite sees this shell's environment
     # (e.g. a LD_LIBRARY_PATH that would hide a library missing from the archive)
     env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=C.UTF-8 NAME="$NAME" TEST_TIMEOUT="$TEST_TIMEOUT" TEST="${TEST:-}" TESTCUSTOM="${TESTCUSTOM:-}" \
-        IN="$WORK/in" OUTD="$WORK" H="$WORK/home" U="$(id -un)" RUNAS= \
+        PLUGINS="$PLUGINS" NATRON_COMMIT="$NATRON_COMMIT" PLUGIN_SUITES_TIMEOUT="$PLUGIN_SUITES_TIMEOUT" IN="$WORK/in" OUTD="$WORK" H="$WORK/home" U="$(id -un)" RUNAS= \
         bash -c "$RUN" || status=$?
     echo "*** the test run exited with status $status"
 else
     # no port is published and nothing is written outside $WORK; the archive and Natron-Tests are read-only
     # shellcheck disable=SC2086 # DOCKER may have options, e.g. "podman --connection NAME"
     $DOCKER run --rm --pull always \
-        -v "$ARCHIVE:/in/archive.tar.xz:ro" -v "$NATRON_TESTS_SRC:/in/Natron-Tests:ro" -v "$WORK:/out" \
+        -v "$ARCHIVE:/in/archive.tar.xz:ro" -v "$NATRON_TESTS_SRC:/in/Natron-Tests:ro" -v "$PLUGIN_SUITES:/in/run_plugin_suites.sh:ro" -v "$WORK:/out" \
         -e NAME="$NAME" -e TEST_TIMEOUT="$TEST_TIMEOUT" -e TEST="${TEST:-}" -e TESTCUSTOM="${TESTCUSTOM:-}" \
-        -e IN=/in -e OUTD=/out -e H=/home/natron -e U=natron -e RUNAS=natron \
+        -e PLUGINS="$PLUGINS" -e NATRON_COMMIT="$NATRON_COMMIT" -e PLUGIN_SUITES_TIMEOUT="$PLUGIN_SUITES_TIMEOUT" -e IN=/in -e OUTD=/out -e H=/home/natron -e U=natron -e RUNAS=natron \
         "$TEST_IMAGE" bash -c "$SETUP$RUN" || status=$?
     echo "*** the test container exited with status $status"
 fi
@@ -175,11 +221,14 @@ fi
 [ ! -f "$WORK/result.txt" ] || mv "$WORK/result.txt" "$OUT/$NAME-tests.txt"
 [ ! -f "$WORK/summary.txt" ] || mv "$WORK/summary.txt" "$OUT/$NAME-tests-summary.txt"
 [ ! -f "$WORK/$NAME-unit_tests_failures.zip" ] || mv "$WORK/$NAME-unit_tests_failures.zip" "$OUT/"
+for f in "$WORK/$NAME-plugins-"*; do
+    [ ! -e "$f" ] || mv "$f" "$OUT/"
+done
 
 if [ -f "$OUT/$NAME-tests.txt" ] && [ -f "$OUT/$NAME-tests-summary.txt" ]; then
     echo "*** Natron-Tests ($OUT/$NAME-tests.txt):"
     cat "$OUT/$NAME-tests-summary.txt"
-    [ "$status" = 0 ] || echo "Error: status $status (a test failed that isn't a known failure, a known failure passed, a system library is missing, or the run failed)"
+    [ "$status" = 0 ] || echo "Error: status $status (a test failed that isn't a known failure, a known failure passed, a system library is missing, a plug-in suite failed, or the run failed)"
     # also with a Natron-Tests whose runTests.sh doesn't fail on unexpected passes yet
     if grep -q '^UNEXPECTED PASS: [1-9]' "$OUT/$NAME-tests-summary.txt"; then
         echo "Error: known failures passed (UNEXPECTED PASS): remove them from Natron-Tests' integration/known_failures/"
