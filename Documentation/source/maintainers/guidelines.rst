@@ -948,6 +948,15 @@ Reviews
   (for a pull request, the final reconciled review), posted once the
   maintainer approves it;
   a pull request that needs changes goes back to draft until it is updated.
+- **A push to an external pull request thanks its contributor.**
+  Every push to a pull request from an external contributor comes with a
+  warm comment for them. It thanks them for what they contributed. It then
+  says what was removed or rewritten and why, grouped by reason (a project
+  rule, a bug, the OpenFX specification, a reference-host defect that is not
+  copied, restructured tests or documentation), what stays as they wrote it,
+  and what would be welcome from them next. It opens the cycle's final
+  reconciled review or goes just before it, and is posted once the
+  maintainer approves its text.
 
 Issues
 ------
@@ -1423,4 +1432,7 @@ and the rule each one replaced, so that the rules themselves need no dates:
        organization of the article; the text flows and needs no outside
        context. The rule applies to new articles only: existing pages are not
        converted, not even when they are rewritten. Math is written for
-       KaTeX, and diagrams and graphs in Mermaid.
+       KaTeX, and diagrams and graphs in Mermaid. Every push to an external contributor's pull request comes
+       with a warm comment that thanks them, explains what was removed or
+       rewritten and why, says what stays as they wrote it, and what would be
+       welcome next.
