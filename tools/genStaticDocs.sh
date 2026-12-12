@@ -24,14 +24,16 @@ case "$NATRON_BIN" in
 esac
 case "$NATRON_BIN" in
     /*) ;;
-    *) NATRON_BIN="$(cd "$(dirname "$NATRON_BIN")" && pwd)/$(basename "$NATRON_BIN")" ;;
+    *) NATRON_BIN="$(CDPATH= cd -- "$(dirname "$NATRON_BIN")" && pwd)/$(basename "$NATRON_BIN")" ;;
 esac
+# before anything is deleted below
+[ -x "$NATRON_BIN" ] || { echo "Error: $1 not found"; exit 1; }
 
 # The Markdown that NatronRenderer exports is converted to reStructuredText by md2rst.py (next to this
 # script), with Python 3 (PYTHON, default python3). It writes the same reStructuredText as pandoc 2.3.1,
 # which the script used before, including the grid tables that the multi-line table cells need.
 PYTHON="${PYTHON:-python3}"
-MD2RST="$(cd "$(dirname "$0")" && pwd)/md2rst.py"
+MD2RST="$(CDPATH= cd -- "$(dirname "$0")" && pwd)/md2rst.py"
 if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 6))'; then
     echo "Error: $PYTHON is not Python 3.6 or later (set PYTHON to a Python 3 interpreter)"
     exit 1
@@ -106,11 +108,16 @@ def escaped(path):
 
 
 start = os.environ['START_DIR']
-bundled = os.path.join(os.path.dirname(os.environ['NATRON_BIN']), os.pardir, 'Plugins')
-dirs = {os.path.normpath(bundled), os.path.realpath(bundled)}
+dirs = set()
+# Natron finds its bundled plug-ins next to its real executable, which a symlink may hide
+for exe in (os.environ['NATRON_BIN'], os.path.realpath(os.environ['NATRON_BIN'])):
+    bundled = os.path.join(os.path.dirname(exe), os.pardir, 'Plugins')
+    dirs.update((os.path.normpath(bundled), os.path.realpath(bundled)))
+# the export writes an OFX_PLUGIN_PATH entry as given, relative or not
 for d in os.environ.get('OFX_PLUGIN_PATH', '').split(os.pathsep):
-    d = os.path.join(start, d) if d else d
-    dirs.update((os.path.normpath(d), os.path.realpath(d)) if d else ())
+    if d:
+        full = os.path.join(start, d)
+        dirs.update((d, os.path.normpath(full), os.path.realpath(full)))
 dirs = sorted(d.rstrip('/') for d in dirs if d.strip('/'))
 # the directory starts the path: not preceded by a path character (/private/tmp/x is not /tmp/x)
 pattern = re.compile(r'(?<![\w./\\-])(?:%s)/(?:[^\s/]+/)*?([^\s/]+\\?\.ofx\\?\.bundle)'
