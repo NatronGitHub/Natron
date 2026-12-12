@@ -1,12 +1,12 @@
 name: Tests
 
 # Build configurations (matrix.config):
-# - Fast: pull requests and pushes to master and RB-*. One build per OS, CMake
+# - Fast: pull requests, merge groups and pushes to master and RB-*. One build per OS, CMake
 #   Debug (assertions, Q_ASSERT and DEBUG on) but compiled with -O1 and no -g,
 #   which compiles and links much faster than -O0 -g or -O2 -g. Linux and
 #   Windows use ccache; every run restores it, and only pushes to master and
-#   RB-* save it, so that pull requests and manual runs restore the base
-#   branch's cache but never evict it with their own.
+#   RB-* save it, so that pull requests, merge groups and manual runs restore
+#   the base branch's cache but never evict it with their own.
 # - Debug (-O0 -g) and Release
 #   (-O3 -DNDEBUG): weekly, on tags, and on workflow_dispatch unless
 #   "fast" is chosen. No compiler cache.
@@ -38,8 +38,8 @@ on:
     # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
     # Mesa version tools/license/check-bundled-licenses_test.sh checks. Never leave out a path that a
     # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
-    # licence and package script tests). A later pattern overrides an earlier one; pull_request has
-    # the same list.
+    # licence and package script tests). A later pattern overrides an earlier one. changed_files.sh has
+    # the same list, for pull requests and merge groups (changed_files_test.sh checks it).
     paths:
       - '**'
       - '!Documentation/**'
@@ -54,25 +54,18 @@ on:
       - '!.github/PULL_REQUEST_TEMPLATE.md'
       - '!tools/tart/**'
       - 'tools/tart/provision.sh'
+  # No path filter on pull requests and merge groups: a workflow that a path filter skips reports no
+  # check at all, and a required check that is never reported blocks the pull request and the merge
+  # queue. The changes job ("Changed files") skips the build jobs instead when only the paths that
+  # push leaves out changed.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
     - master
     - 'RB-*'
-    paths:
-      - '**'
-      - '!Documentation/**'
-      - '!README.md'
-      - '!INSTALL_*.md'
-      - '!BUGS.md'
-      - '!CONTRIBUTING.md'
-      - '!CODE_OF_CONDUCT.md'
-      - '!OpenColorIO-Configs-README.md'
-      - '!skills/**'
-      - '!.github/ISSUE_TEMPLATE/**'
-      - '!.github/PULL_REQUEST_TEMPLATE.md'
-      - '!tools/tart/**'
-      - 'tools/tart/provision.sh'
+  # the merge queue of the base branch (its test branches gh-readonly-queue/<base>/...)
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -80,10 +73,12 @@ permissions:
 # One group per event type and pull request (or ref): a group has at most one pending run, and GitHub
 # cancels the older pending run when a newer one arrives, even without cancel-in-progress. With the
 # event in the group, a push to RB-2.6 can no longer replace the weekly (schedule) or a manual run
-# that waits for the push run before it (#2497). Pull requests keep one group each, whose newer run
-# cancels the older one (a draft's skipped run and the "ready" run included).
+# that waits for the push run before it (#2497). A pull request's newer run cancels its older one, but
+# a draft's runs (whose jobs are all skipped) have their own -draft group, so that a push to a draft
+# can't cancel the run that "gh pr ready" starts. A merge group's ref (gh-readonly-queue/<base>/pr-N-<sha>)
+# is its own, so merge groups never cancel or replace each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -92,34 +87,39 @@ env:
   LARGE_PROJECT_SHA256: cee07bb8dc8f29d530ad798f228b4b822c1a30d7a6a2e17646b7d3dbf88d3c70
 
 jobs:
-  # The ci:skip label (local-tier pull requests, see "CI and packages" in the Maintainer Guide's Project
-  # Guidelines): no Linux and macOS jobs, and the Windows job only if the pull request changes C or C++ code (the
-  # MSVC and MinGW headers define macros, such as near, that break code which builds elsewhere), as this job
-  # finds. The jobs read the label from the event, so that a pull request without it starts its build jobs at
-  # once, without waiting for a runner for this job first. A label change starts no run (no "labeled" type), and
-  # a re-run keeps the labels of its event: label the pull request before "gh pr ready", or the label takes
-  # effect at the next push or ready_for_review (gh pr ready --undo, then gh pr ready). Pushes, tags, the weekly
-  # and manual runs skip this job, and their build jobs run as before. (As NatronGitHub/openfx-io's ci.yml.)
-  # Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased on the latest base before it is
-  # marked ready, so its earlier runs would have to be redone anyway. Marking it ready (ready_for_review) runs
-  # CI.
-  #
-  # The C or C++ code: a C, C++ or Objective-C++ source or header, a Windows resource (.rc, .manifest), a
-  # CMakeLists.txt or .cmake file (they choose the sources, flags and defines that MinGW compiles), a submodule
-  # pointer (libs/OpenFX, libs/SequenceParsing), or a file under .github (a mislabelled workflow pull request
-  # still runs a CI job). The diff is that of the merge commit that the build jobs build (refs/pull/N/merge)
-  # against its first parent, the base branch's head. cxx is false only when the diff was made and matches
-  # nothing; on any doubt (no merge commit, a failed step or job) the Windows job runs. continue-on-error: a
-  # failure here leaves cxx empty, so Windows runs, and doesn't make the run red.
+  # The changes job ("Changed files"), on pull requests that are not drafts and on merge groups, decides
+  # which build jobs run, from the files that changed (changed_files.sh):
+  # - build: false when only files that the push trigger leaves out changed (documentation, root
+  #   Markdown files, skills, templates, tools/tart): every build job is skipped.
+  # - cxx: false when no C or C++ code changed (a C, C++ or Objective-C++ source or header, a Windows
+  #   resource, a CMakeLists.txt or .cmake file, a submodule pointer, a file under .github): only read
+  #   on a pull request labelled ci:skip (the local tier, see "CI and packages" in the Maintainer
+  #   Guide's Project Guidelines), whose Linux and macOS jobs never run and whose Windows job runs only
+  #   then (the MSVC and MinGW headers define macros, such as near, that break code which builds
+  #   elsewhere).
+  # A pull request's files are those of the merge commit that the build jobs build (refs/pull/N/merge)
+  # against its first parent, the base branch's head; a merge group's, those of merge_group.head_sha
+  # against merge_group.base_sha. The ci:skip label is not read on a merge group (it may hold several
+  # pull requests): every Linux and Windows job runs unless build is false, and macOS never runs there.
+  # It fails closed: on any doubt (no merge commit, a commit that can't be fetched, a git or grep error,
+  # a failed step or job) its outputs are true or empty, and every job runs; continue-on-error keeps
+  # such a failure from making the run red. The jobs read the label from the event: a label change
+  # starts no run (no "labeled" type), and a re-run keeps the labels of its event, so label the pull
+  # request before "gh pr ready", or the label takes effect at the next push or ready_for_review (gh pr
+  # ready --undo, then gh pr ready). Pushes, tags, the weekly and manual runs skip this job, and their
+  # build jobs run as before. Draft pull requests run no CI (maintainer, 2026-11-25): a draft is rebased
+  # on the latest base before it is marked ready, so its earlier runs would have to be redone anyway.
+  # Marking it ready (ready_for_review) runs CI.
   changes:
     if: >-
-      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-      contains(github.event.pull_request.labels.*.name, 'ci:skip')
-    name: C/C++ changes (ci:skip pull requests)
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+    name: Changed files
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      build: ${{ steps.diff.outputs.build }}
       cxx: ${{ steps.diff.outputs.cxx }}
     steps:
       - name: Checkout the merge commit and its parents
@@ -129,37 +129,35 @@ jobs:
           persist-credentials: false
       - name: List the changed files
         id: diff
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          files="$RUNNER_TEMP/changed-files"
-          raw="$RUNNER_TEMP/changed-raw"
-          cxx=true
-          if git rev-parse -q --verify 'HEAD^2^{commit}' > /dev/null; then
-            git diff --name-only --no-renames -z 'HEAD^1' HEAD > "$files"
-            git diff --raw --no-renames 'HEAD^1' HEAD > "$raw"
-            { echo '### Files changed by this pull request'; echo '```'; tr '\0' '\n' < "$files"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            # files first (grep -q on a file, not a pipe, which pipefail would fail on SIGPIPE); a gitlink
-            # (mode 160000) on either side is a submodule pointer change
-            if grep -qziE '(\.(c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|h\+\+|inc|inl|ipp|tcc|tpp|m|mm|rc|manifest)|(^|/)CMakeLists\.txt|\.cmake)$' "$files"; then
-              echo "C or C++ change: the Windows job runs"
-            elif grep -qzE '(^|/)\.github/' "$files"; then
-              echo "CI file change: the Windows job runs"
-            elif grep -qE '^:(160000 [0-7]{6}|[0-7]{6} 160000) ' "$raw"; then
-              echo "Submodule pointer change: the Windows job runs"
-            else
-              echo "No C or C++ change: the Windows job is skipped"
-              cxx=false
-            fi
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # the checkout has the group's head (GITHUB_SHA); fetch its base, which it may not have
+            git fetch -q --no-tags --depth=1 origin "$BASE_SHA" || echo "::warning::cannot fetch $BASE_SHA"
+            base=$BASE_SHA
+          elif git rev-parse -q --verify 'HEAD^2^{commit}' > /dev/null; then
+            base=HEAD^1
           else
-            echo "::warning::HEAD is not a merge commit, so the pull request's changes are unknown: the Windows job runs"
+            echo "::warning::HEAD is not a merge commit, so the pull request's changes are unknown"
+            base=
           fi
-          echo "cxx=$cxx" >> "$GITHUB_OUTPUT"
+          # its output goes to GITHUB_OUTPUT only once it has all of it (both lines)
+          out=$(.github/workflows/changed_files.sh "$base" HEAD)
+          echo "$out"
+          echo "$out" >> "$GITHUB_OUTPUT"
 
   unix_test:
     timeout-minutes: 180
-    # no CI on draft pull requests, nor on those labelled ci:skip (see the changes job)
+    # no CI on draft pull requests, nor on those labelled ci:skip, nor when only files that no job reads
+    # changed (the changes job: its build is false only then, and empty when it is skipped, on pushes,
+    # tags, the weekly and manual runs, or when it fails). It needs changes, so its if starts with
+    # !cancelled(): without it, the skipped changes job would skip this job on every other event too.
+    needs: changes
     if: >-
-      github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
-      !contains(github.event.pull_request.labels.*.name, 'ci:skip'))
+      !cancelled() && needs.changes.outputs.build != 'false' &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:skip')))
     name: Test ${{ matrix.os }} Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -244,6 +242,7 @@ jobs:
           tools/jenkins/include/scripts/build-Linux-sdk_test.sh
           .github/workflows/check_natron_tests_test.sh
           .github/workflows/natron_commit_test.sh
+          .github/workflows/changed_files_test.sh
       # Since Ubuntu 26.04, apt installs the amd64v3 builds of the packages (-march=x86-64-v3) on the CPUs that
       # support them, the GitHub runners included. The amd64v3 libcairo2 1.18.4-3 rasterizes mesh patterns with
       # holes (most pixels of a patch stay empty), so the Roto feathers render transparent (RotoRenderTest,
@@ -349,7 +348,7 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-*, never from pull requests or manual runs
+        # only from pushes to master and RB-*, never from pull requests, merge groups or manual runs
         if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
@@ -391,14 +390,14 @@ jobs:
 
   win-test:
     timeout-minutes: 240
-    # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code (the changes job:
-    # its cxx is false only then, and empty when it is skipped, on every other event and pull request, or when it
-    # fails). It needs changes, so its if starts with !cancelled(): without it, the skipped changes job would skip
-    # this job on every other event too.
+    # no CI on draft pull requests, nor on those labelled ci:skip that change no C or C++ code, nor when only
+    # files that no job reads changed (the changes job: its build and cxx are false only then, and empty when
+    # it is skipped or fails). It needs changes, so its if starts with !cancelled(), as unix_test's.
     needs: changes
     if: >-
-      !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
-      needs.changes.outputs.cxx != 'false'))
+      !cancelled() && needs.changes.outputs.build != 'false' &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      (!contains(github.event.pull_request.labels.*.name, 'ci:skip') || needs.changes.outputs.cxx != 'false')))
     name: Test ${{ matrix.os }} UCRT64 Python ${{ matrix.python-version }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -520,7 +519,7 @@ jobs:
         run: ccache -s
 
       - name: Save ccache
-        # only from pushes to master and RB-*, never from pull requests or manual runs
+        # only from pushes to master and RB-*, never from pull requests, merge groups or manual runs
         if: matrix.config == 'Fast' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
@@ -578,10 +577,10 @@ jobs:
     # port list below changes).
     # macOS arm64 runners are scarce: run only once Linux and Windows have passed (so not on draft
     # pull requests, where they don't run). Merging only requires Linux and Windows; this job is
-    # informative. Weekly, it always runs, whatever the Linux and Windows results.
+    # informative. Weekly, it always runs, whatever the Linux and Windows results. Never on a merge group.
     needs: [unix_test, win-test]
     if: >-
-      !cancelled() && (github.event_name == 'schedule' ||
+      !cancelled() && github.event_name != 'merge_group' && (github.event_name == 'schedule' ||
       (needs.unix_test.result == 'success' && needs.win-test.result == 'success'))
     name: Test macos-15 arm64 MacPorts Python 3.11 ${{ matrix.config }}
     runs-on: macos-15
@@ -778,3 +777,59 @@ jobs:
       - name: Check for test failures
         if: steps.run-macos-tests.outcome == 'failure'
         run: exit 1
+
+  # The required checks of the base branch's ruleset (pull requests and the merge queue), one per OS:
+  # "Test ubuntu (required)" and "Test windows (required)", whose names don't change with the OS
+  # versions. The build jobs can't be required themselves: they are matrix jobs, and a skipped matrix
+  # job reports its check under its unexpanded name ("Test ${{ matrix.os }} ..."), so a pull request or
+  # merge group whose builds are skipped would never report the required name, and the queue would wait
+  # for it until its timeout. These jobs pass when their build job passed, or when it was skipped on
+  # purpose (only files that no job reads changed; the ci:skip label of a pull request, and for Windows
+  # no C or C++ change); anything else fails (a failed, cancelled or unexpectedly skipped build).
+  # always(), so that a cancelled run reports a failure here, not a skipped job (which counts as passed).
+  # Skipped (and so passed) on drafts, which can't be queued, and on pushes, tags, the weekly and manual
+  # runs, which no ruleset checks.
+  linux-result:
+    needs: [changes, unix_test]
+    if: >-
+      always() && (github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    name: Test ubuntu (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of the Linux job
+        env:
+          RESULT: ${{ needs.unix_test.result }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          CI_SKIP: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+        run: |
+          echo "Linux job: $RESULT (build: ${BUILD:-unknown}, ci:skip: $CI_SKIP)"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$BUILD" = false ]; then echo "Only files that no job reads changed"; exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$CI_SKIP" = true ]; then echo "ci:skip pull request"; exit 0; fi
+          echo "::error::The Linux job did not pass: $RESULT"
+          exit 1
+
+  win-result:
+    needs: [changes, win-test]
+    if: >-
+      always() && (github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft))
+    name: Test windows (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the result of the Windows job
+        env:
+          RESULT: ${{ needs.win-test.result }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          CXX: ${{ needs.changes.outputs.cxx }}
+          CI_SKIP: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:skip') }}
+        run: |
+          echo "Windows job: $RESULT (build: ${BUILD:-unknown}, cxx: ${CXX:-unknown}, ci:skip: $CI_SKIP)"
+          if [ "$RESULT" = success ]; then exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$BUILD" = false ]; then echo "Only files that no job reads changed"; exit 0; fi
+          if [ "$RESULT" = skipped ] && [ "$CI_SKIP" = true ] && [ "$CXX" = false ]; then echo "ci:skip pull request without C or C++ change"; exit 0; fi
+          echo "::error::The Windows job did not pass: $RESULT"
+          exit 1
