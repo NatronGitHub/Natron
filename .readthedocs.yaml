@@ -40,6 +40,9 @@ build:
     # @puppeteer/browsers 3 extracts the Chrome zip with the unzip command
     # when the optional yauzl module is not installed
     - unzip
+    # rsvg-convert, which converts the SVG figures to PDF for the PDF build
+    # (see Documentation/source/_ext/natron_svg.py)
+    - librsvg2-bin
   jobs:
     post_install:
       # mermaid.js (HTML), mermaid-cli (PDF, ePub) and KaTeX's style sheet

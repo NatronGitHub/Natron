@@ -495,6 +495,15 @@ or ePub build. Without sphinxcontrib-mermaid or ``node_modules``, or if
 mermaid-cli doesn't work, the diagrams are shown as source, and the build log
 says why (look for ``mermaid:``).
 
+Figures
+~~~~~~~
+
+A figure that math can't express (a plot, a pixel grid) is an SVG file in the
+``_images`` directory of its guide, next to the script that draws it, with an
+``:alt:`` text. The HTML and the ePub show it as it is; for the PDF,
+``_ext/natron_svg.py`` converts it with ``rsvg-convert`` (librsvg), or,
+without it, shows its ``:alt:`` text instead (look for ``svg:``).
+
 Two rules from ``Documentation/README-Natron-documentation.md`` are important:
 
 - **Do not hand-edit** ``index.rst``, files whose names start with ``_``, or
