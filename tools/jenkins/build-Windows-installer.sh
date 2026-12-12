@@ -119,6 +119,9 @@ fi
 
 strip_binaries() { # strip_binaries <dir>...
     local dir
+    # no LGPL library linked statically (#2366): checked before stripping, while the binaries
+    # still have their symbol tables
+    "$LICENSE_TOOLS"/check-static-lgpl.sh "$@"
     if [ "$COMPILE_TYPE" = "debug" ]; then
         return 0
     fi
@@ -182,9 +185,14 @@ installPlugin Misc
 installPlugin CImg
 installPlugin Shadertoy
 installPlugin Arena ARENA_DLL
-installPlugin GMIC GMIC_DLL
+# openfx-gmic's bundle, GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
+    installPlugin "$(basename "$b" .ofx.bundle)" GMIC_DLL
+done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
+# the one G'MIC bundle (check-plugin-bundles.sh), which Natron.iss installs (GmicBundle)
+GMIC_BUNDLE="$(basename "${TMP_PORTABLE_DIR}"/Plugins/OFX/Natron/GMIC*.ofx.bundle)"
 
 location="${TMP_PORTABLE_DIR}"
 mkdir -p "$location/docs" "$location/bin" "$location/lib" "$location/Resources" "$location/Plugins/PyPlugs"
@@ -281,6 +289,8 @@ find "${PYDIR}" -type f -name '*.pyo' -exec rm {} \;
     find . -type d -name __pycache__ -prune -exec rm -rf {} +
 )
 
+# (check-static-lgpl.sh: see strip_binaries)
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"
 if [ "$COMPILE_TYPE" != "debug" ]; then
 for dir in "${PYSIDE_PLUGIN_PATH}" "${TMP_PORTABLE_DIR}/lib/python${PYVER:-}"; do
     echo "*** stripping binaries in $dir"
@@ -300,13 +310,10 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT).
-    # The bundle's Python runs get-pip.py (ensurepip is not shipped, see python-exclude.txt).
-    fetch_get_pip
-    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP"
-    rm get-pip.py
-    # qtpy, and other useful Python packages (no psutil)
-    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}"
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones; no setuptools,
+    # wheel and psutil), at the versions and with the sha256 of sdk-common.sh and common.sh.
+    # The bundle's Python installs pip from its wheel (ensurepip is not shipped, see python-exclude.txt).
+    bundle_python_packages "${NATRON_PYTHON}" -- "$PYTHON_PACKAGING_REQUIREMENT" "${BUNDLED_PYTHON_REQUIREMENTS[@]}"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true
@@ -372,6 +379,20 @@ echo "Done"
 
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Contents/"${OFX_ARCHDIR}"
+# The corresponding source of the package (#2366): no LGPL library linked statically (each tree
+# was checked before stripping, in strip_binaries; this covers the files copied after), then
+# SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
+# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources (bin/mesa's
+# opengl32.dll, Mesa and LLVM from natron-windows-mesa.tar.xz, is under the MIT and Apache 2.0
+# licences: no source needed)
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
+source_archive_git=()
+for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
+    if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
+done
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p windows -a "$MSYSTEM_CARCH" -n "$TMP_PATH/Natron" \
+    -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
+    -x '^opengl32\.dll$' "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
@@ -417,7 +438,7 @@ NATRON_ISS_LICENSE="${TMP_PATH}/Natron-Setup-LICENSE.txt"
     echo
     cat "${TMP_PORTABLE_DIR}/docs/LICENSE-GPL-3.0.txt"
 } > "${NATRON_ISS_LICENSE}"
-(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/DNatronLicense=$(cygpath -w "${NATRON_ISS_LICENSE}")" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
+(cd "${NATRON_ISS_DIR}" && MSYS2_ARG_CONV_EXCL='*' "${ISCC_BIN}" /Q "/DNatronArch=${NATRON_ISS_ARCH}" "/DNatronSource=$(cygpath -w "${TMP_PORTABLE_DIR}")" "/DNatronLicense=$(cygpath -w "${NATRON_ISS_LICENSE}")" "/DGmicBundle=${GMIC_BUNDLE}" "/O$(cygpath -w "${BUILD_ARCHIVE_DIRECTORY}")" "/F${INSTALLER_BASENAME}-Setup" Natron.iss)
 if [ ! -f "${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe" ]; then
     echo "Error: ISCC did not make ${BUILD_ARCHIVE_DIRECTORY}/${INSTALLER_BASENAME}-Setup.exe"
     exit 1

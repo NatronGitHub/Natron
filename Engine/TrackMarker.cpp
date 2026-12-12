@@ -97,7 +97,9 @@ struct TrackMarkerPrivate
     std::string trackScriptName, trackLabel;
     KnobBoolWPtr enabled;
 
-    // Only used by the TrackScheduler thread
+    // The TrackScheduler thread starts and ends the tracking, and the main thread adds the keyframes set meanwhile
+    // (onCenterKeyframeSet()): protected by trackingMutex
+    mutable QMutex trackingMutex;
     int trackingStartedCount;
     std::list<double> keyframesAddedWhileTracking;
 
@@ -123,9 +125,18 @@ struct TrackMarkerPrivate
         , trackScriptName()
         , trackLabel()
         , enabled()
+        , trackingMutex()
         , trackingStartedCount(0)
         , keyframesAddedWhileTracking()
     {
+    }
+
+    // whether the TrackScheduler thread is tracking the marker
+    bool isTracking() const
+    {
+        QMutexLocker k(&trackingMutex);
+
+        return trackingStartedCount != 0;
     }
 };
 
@@ -990,15 +1001,18 @@ TrackMarker::onCenterKeyframeSet(double time,
                                  int /*reason*/,
                                  bool added)
 {
-    if (!_imp->trackingStartedCount) {
-        if (added) {
-            getContext()->s_keyframeSetOnTrackCenter(shared_from_this(), time);
-        }
-    } else {
-        if (added) {
+    if (!added) {
+        return;
+    }
+    {
+        QMutexLocker k(&_imp->trackingMutex);
+        if (_imp->trackingStartedCount) {
             _imp->keyframesAddedWhileTracking.push_back(time);
+
+            return;
         }
     }
+    getContext()->s_keyframeSetOnTrackCenter(shared_from_this(), time);
 }
 
 void
@@ -1050,7 +1064,7 @@ TrackMarker::onCenterKnobValueChanged(ViewSpec /*view*/,
                                       int dimension,
                                       int reason)
 {
-    if (!_imp->trackingStartedCount) {
+    if ( !_imp->isTracking() ) {
         getContext()->s_centerKnobValueChanged(shared_from_this(), dimension, reason);
     }
 }
@@ -1068,7 +1082,7 @@ TrackMarker::onErrorKnobValueChanged(ViewSpec /*view*/,
                                      int dimension,
                                      int reason)
 {
-    if (!_imp->trackingStartedCount) {
+    if ( !_imp->isTracking() ) {
         getContext()->s_errorKnobValueChanged(shared_from_this(), dimension, reason);
     }
 }
@@ -1109,6 +1123,8 @@ TrackMarker::onSearchTopRightKnobValueChanged(ViewSpec /*view*/,
 void
 TrackMarker::notifyTrackingStarted()
 {
+    QMutexLocker k(&_imp->trackingMutex);
+
     ++_imp->trackingStartedCount;
     _imp->keyframesAddedWhileTracking.clear();
 }
@@ -1116,21 +1132,26 @@ TrackMarker::notifyTrackingStarted()
 void
 TrackMarker::notifyTrackingEnded()
 {
-    if (_imp->trackingStartedCount) {
-        --_imp->trackingStartedCount;
+    std::list<double> keyframesAdded;
+    {
+        QMutexLocker k(&_imp->trackingMutex);
+        if (_imp->trackingStartedCount) {
+            --_imp->trackingStartedCount;
+        }
+        if (_imp->trackingStartedCount) {
+            return;
+        }
+        keyframesAdded.swap(_imp->keyframesAddedWhileTracking);
     }
 
     // Refresh knobs once finished
-    if (!_imp->trackingStartedCount) {
-        TrackMarkerPtr marker = shared_from_this();
-        getContext()->s_errorKnobValueChanged(marker, 0, eValueChangedReasonNatronInternalEdited);
-        for (int i = 0; i < 2; ++i) {
-            getContext()->s_centerKnobValueChanged(marker, i, eValueChangedReasonNatronInternalEdited);
-        }
-        if (!_imp->keyframesAddedWhileTracking.empty()) {
-            getContext()->s_multipleKeyframesSetOnTrackCenter(marker, _imp->keyframesAddedWhileTracking);
-            _imp->keyframesAddedWhileTracking.clear();
-        }
+    TrackMarkerPtr marker = shared_from_this();
+    getContext()->s_errorKnobValueChanged(marker, 0, eValueChangedReasonNatronInternalEdited);
+    for (int i = 0; i < 2; ++i) {
+        getContext()->s_centerKnobValueChanged(marker, i, eValueChangedReasonNatronInternalEdited);
+    }
+    if ( !keyframesAdded.empty() ) {
+        getContext()->s_multipleKeyframesSetOnTrackCenter(marker, keyframesAdded);
     }
 }
 

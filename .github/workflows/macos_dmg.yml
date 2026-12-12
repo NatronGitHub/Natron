@@ -270,11 +270,20 @@ jobs:
           .github/workflows/macos_sdk.sh download "$SDK" "$SDK_RUN_ID" "$RUNNER_TEMP/sdk"
       - name: Publish it on the macos-sdk release
         run: |
-          mv "$RUNNER_TEMP/sdk/natron-sdk.tar.zst" "$RUNNER_TEMP/sdk/$SDK.tar.zst"
+          d=$RUNNER_TEMP/sdk
+          mv "$d/natron-sdk.tar.zst" "$d/$SDK.tar.zst"
+          # the directions to its source, next to it (#2663, GPL-3.0 section 6(d)): <name>.SOURCES.txt
+          # and <name>.sources.tar.xz, written where it was provisioned (macos_sdk.sh sources)
+          if [ ! -s "$d/sdk-sources/SOURCES.txt" ] || [ ! -s "$d/sdk-sources/sources.tar.xz" ]; then
+            echo "::error::the artifact $SDK has no sdk-sources (macos_sdk.sh sources): the SDK is not published without them"
+            exit 1
+          fi
+          mv "$d/sdk-sources/SOURCES.txt" "$d/$SDK.SOURCES.txt"
+          mv "$d/sdk-sources/sources.tar.xz" "$d/$SDK.sources.tar.xz"
           .github/workflows/sdk_release.sh upload -t "Natron macOS SDKs" \
             -N "The MacPorts SDKs of the macOS DMGs of RB-2.6 (/opt/local, OSMesa and LLVM), one per architecture and SDK key, kept 30 days (the two newest of each architecture are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-            macos-sdk "$RUNNER_TEMP/sdk/$SDK.tar.zst"
-          rm -f "$RUNNER_TEMP/sdk/$SDK.tar.zst"
+            macos-sdk "$d/$SDK.tar.zst" "$d/$SDK.SOURCES.txt" "$d/$SDK.sources.tar.xz"
+          rm -f "$d/$SDK.tar.zst"
           .github/workflows/sdk_release.sh prune macos-sdk "natron-sdk-macos-$ARCH-"
 
   test:

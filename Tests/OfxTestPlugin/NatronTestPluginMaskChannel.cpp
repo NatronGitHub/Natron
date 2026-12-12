@@ -16,7 +16,7 @@
  * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
  * ***** END LICENSE BLOCK ***** */
 
-// The mask channel menu of a node (Tests/MaskChannel_Test.cpp, #1685). They render nothing.
+// The mask channel menu of a node (Tests/MaskChannel_Test.cpp, #1685). They write a black output image.
 // - net.natron.test.AlphaGenerator: a generator whose output is alpha-only;
 // - net.natron.test.Masked: a filter (Source, Output) with an optional Mask input (kOfxImageClipPropIsMask).
 
@@ -57,7 +57,8 @@ defineClip(OfxImageEffectHandle effect,
 OfxStatus
 maskChannelPluginMain(bool isGenerator,
                       const char* action,
-                      OfxImageEffectHandle effect)
+                      OfxImageEffectHandle effect,
+                      OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         if (!gHost) {
@@ -98,7 +99,7 @@ maskChannelPluginMain(bool isGenerator,
         return stat;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -107,19 +108,19 @@ maskChannelPluginMain(bool isGenerator,
 OfxStatus
 alphaGeneratorMain(const char* action,
                    const void* handle,
-                   OfxPropertySetHandle /*inArgs*/,
+                   OfxPropertySetHandle inArgs,
                    OfxPropertySetHandle /*outArgs*/)
 {
-    return maskChannelPluginMain(true, action, (OfxImageEffectHandle)handle);
+    return maskChannelPluginMain(true, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
 maskedMain(const char* action,
            const void* handle,
-           OfxPropertySetHandle /*inArgs*/,
+           OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
-    return maskChannelPluginMain(false, action, (OfxImageEffectHandle)handle);
+    return maskChannelPluginMain(false, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 void

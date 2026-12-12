@@ -36,7 +36,9 @@
 
 #include <gtest/gtest.h>
 
+#include <ofxGPURender.h>
 #include <ofxhBinary.h>
+#include <ofxhImageEffect.h>
 #include <ofxhParam.h>
 
 #include "Engine/AbortableRenderInfo.h"
@@ -46,6 +48,7 @@
 #include "Engine/EffectInstance.h"
 #include "Engine/Image.h"
 #include "Engine/Node.h"
+#include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxImageEffectInstance.h"
 #include "Engine/OutputEffectInstance.h"
@@ -92,7 +95,7 @@
 namespace NatronTestPlugin {
 using NatronTest::createNode;
 
-// true if the host loaded the test plug-in
+// true if the host loaded the test plug-in and offers it for new nodes (Plugin::isOffered())
 inline bool
 isAvailable(const char* pluginID)
 {
@@ -107,7 +110,18 @@ reportMissing(const char* pluginID)
 {
 #ifdef NATRON_TESTS_OFX_PLUGIN_DIR
     if ( QDir( QString::fromUtf8(NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle") ).exists() ) {
-        ADD_FAILURE() << "test plug-in " << pluginID << " not loaded from " NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle";
+        std::string notOfferedReason;
+        NATRON_NAMESPACE::Plugin* plugin = 0;
+        try {
+            plugin = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8(pluginID), -1, -1, false);
+        } catch (...) {
+            plugin = 0;
+        }
+        if ( plugin && !plugin->isOffered(&notOfferedReason) ) {
+            ADD_FAILURE() << "test plug-in " << pluginID << " loaded, but not offered: " << notOfferedReason;
+        } else {
+            ADD_FAILURE() << "test plug-in " << pluginID << " not loaded from " NATRON_TESTS_OFX_PLUGIN_DIR "/NatronTestPlugin.ofx.bundle";
+        }
 
         return;
     }
@@ -130,6 +144,70 @@ requireTestPlugins(std::initializer_list<const char*> pluginIDs)
 
     return true;
 }
+
+// true if the host descriptor says "true" for one of these GPU render support properties
+// (kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported, ...): the descriptor that the
+// plug-in scan reads (gImageEffectHost). Natron sets them before the scan, from the devices that can render
+// (OfxHost::setProperties()); AppManager::reprobeGPUApi() updates them, and the plug-ins offered.
+inline bool
+hostSupportsAnyGPUApi(std::initializer_list<const char*> gpuProps)
+{
+    OFX::Host::ImageEffect::Host* host = OFX::Host::ImageEffect::gImageEffectHost;
+    if (!host) {
+        return false;
+    }
+    for (const char * p : gpuProps) {
+        const OFX::Host::Property::String* prop = host->getProperties().fetchStringProperty(p);
+        if ( prop && (prop->getValue() == "true") ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// requireTestPlugins() for a test plug-in that the host offers only if it has one of its GPU APIs: it sets
+// kOfxImageEffectPropCPURenderSupported to "false", or kOfxImageEffectPropOpenGLRenderSupported to "needed"
+// (OfxHost::canOfferPlugin(), HostSupport's ImageEffect::canRenderOnHost(): "A host SHOULD NOT offer a plug-in that
+// sets this property to "false" if none of these GPU APIs is supported by both the host (on its descriptor) and the
+// plug-in", ofxGPURender.h). hostHasItsApis says whether the host has one: if not, the plug-in that isn't offered is
+// skipped, not a failure.
+[[nodiscard]] inline bool
+requireGPUOnlyTestPlugin(const char* pluginID,
+                         bool hostHasItsApis)
+{
+    if ( !hostHasItsApis && !isAvailable(pluginID) ) {
+        NatronTest::skip(std::string("test plug-in ") + pluginID +
+                         " not offered: the host has none of its GPU APIs");
+
+        return false;
+    }
+
+    return requireTestPlugins({ pluginID });
+}
+
+// requireGPUOnlyTestPlugin() for a part of a test: if the plug-in is not offered, false after NatronTest::skipPart(),
+// and the caller skips that part only
+[[nodiscard]] inline bool
+requireGPUOnlyTestPluginPart(const char* pluginID,
+                             bool hostHasItsApis)
+{
+    if ( !hostHasItsApis && !isAvailable(pluginID) ) {
+        NatronTest::skipPart(std::string("test plug-in ") + pluginID +
+                             " not offered: the host has none of its GPU APIs");
+
+        return false;
+    }
+
+    return requireTestPlugins({ pluginID });
+}
+
+// The buffer APIs that net.natron.test.GPUApisNoCPU and GPUApisNoCPUNoGL declare "true"
+// (Tests/OfxTestPlugin/NatronTestPluginGPUApis.cpp): OpenCL Buffers (not Images), and Metal buffers and textures or
+// CUDA, whichever this build has (the API of the other OSes is never "true" on the host). GPUApisNoCPU also declares
+// OpenGL.
+#define kNatronTestGPUApisBufferProps kOfxImageEffectPropOpenCLRenderSupported, kOfxImageEffectPropMetalRenderSupported, \
+    kOfxImageEffectPropMetalTextureSupported, kOfxImageEffectPropCudaRenderSupported
 
 #ifdef NATRON_TESTS_OFX_PLUGIN_BINARY
 // The plug-in binary, which is the library the host loaded (see counter()).
@@ -290,8 +368,9 @@ protected:
 // abortInfo, if not null, is the abort info of the render, which a test may abort; otherwise the render
 // can't be aborted. window, if not null, is the region to render (pixels), instead of the whole region of
 // definition. requestPass false renders without a request pass, as an analysis render (like the tracker's,
-// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. Returns the
-// rendered image, or a null image if the render failed.
+// TrackerFrameAccessor), where each effect computes its inputs' regions of interest as it renders. isFrameRender true
+// renders as a render thread's frame (ParallelRenderArgsSetter): its OpenGL actions may wait for a context. Returns
+// the rendered image, or a null image if the render failed.
 inline NATRON_NAMESPACE::ImagePtr
 renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             double time,
@@ -299,7 +378,8 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
             NATRON_NAMESPACE::AbortableRenderInfoPtr abortInfo = NATRON_NAMESPACE::AbortableRenderInfoPtr(),
             const NATRON_NAMESPACE::RectI* window = nullptr,
             int viewIndex = 0,
-            bool requestPass = true)
+            bool requestPass = true,
+            bool isFrameRender = false)
 {
     NATRON_NAMESPACE_USING
     EffectInstancePtr effect = node->getEffectInstance();
@@ -328,7 +408,9 @@ renderFrame(const NATRON_NAMESPACE::NodePtr& node,
                                               NodePtr(), // rotoPaint node
                                               !requestPass, // isAnalysis
                                               false, // isDraft
-                                              RenderStatsPtr() );
+                                              RenderStatsPtr(),
+                                              FrameOrderRenderPtr(),
+                                              isFrameRender );
     if (requestPass) {
         FrameRequestMap request;
         stat = EffectInstance::computeRequestPass(time, view, mipmapLevel, rod, node, request);
@@ -382,6 +464,31 @@ renderSequence(const NATRON_NAMESPACE::NodePtr& output,
         output->getApp()->startWritersRendering(false, works);
     }
 }
+
+/**
+ * @brief The fixture of the GPU render tests, failures included: when a test ends, no OfxImage nor OfxTexture of its
+ * renders is left (OfxImageCommon::liveCount() is back to its value when it started). One that is left holds a lock
+ * of its image, and the next write to that image (a render of that cache entry) would wait for it forever, far from
+ * the cause: a reference to a host image that HostSupport, a GPU session or Natron didn't release.
+ **/
+class NoImageLeftTest
+    : public ::testing::Test
+{
+protected:
+    void SetUp() OVERRIDE
+    {
+        _liveImages = NATRON_NAMESPACE::OfxImageCommon::liveCount();
+    }
+
+    void TearDown() OVERRIDE
+    {
+        EXPECT_EQ( _liveImages, NATRON_NAMESPACE::OfxImageCommon::liveCount() )
+                << "an OfxImage or OfxTexture of the test's renders is still alive: its image stays locked";
+    }
+
+private:
+    int _liveImages = 0;
+};
 } // namespace NatronTestPlugin
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_H

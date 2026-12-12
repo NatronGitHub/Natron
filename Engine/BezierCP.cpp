@@ -929,6 +929,9 @@ BezierCP::clone(const BezierCP & other)
         _imp->guiRightX = other._imp->rightX;
         _imp->guiRightY = other._imp->rightY;
     }
+    // the copies of the point (Bezier::save() and load(), Bezier::clone()) keep its broken tangents: they were
+    // realigned after a save, a load or a copy of the shape
+    _imp->broken = other._imp->broken;
 }
 
 bool

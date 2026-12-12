@@ -44,10 +44,13 @@
 #include <QtCore/QMetaObject>
 #include <QtCore/QString>
 
+#include <ofxGPURender.h>
+
 #include "Global/FloatingPointExceptions.h"
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/MemoryInfo.h"
 #include "Engine/Settings.h"
 
 #ifdef _WIN32
@@ -198,17 +201,21 @@ void
 logOpenGLMessage(OFX::Host::LogLevel level,
                  const std::string& message)
 {
+    // HostSupportOpenGL's messages start with "OpenGL: ", Natron's don't: one prefix for both (#2202)
+    const std::string prefix("OpenGL: ");
+    const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
+
     switch (level) {
     case OFX::Host::LogLevel::Error:
     case OFX::Host::LogLevel::Warning:
         if (appPTR) {
-            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
+            appPTR->writeToErrorLog_mt_safe( QString::fromUtf8("OpenGL"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
         }
-        std::cerr << "OpenGL: " << message << std::endl;
+        std::cerr << prefix << text << std::endl;
         break;
     case OFX::Host::LogLevel::Info:
     case OFX::Host::LogLevel::Debug:
-        qDebug() << "OpenGL:" << message.c_str();
+        qDebug() << "OpenGL:" << text.c_str();
         break;
     }
 }
@@ -426,10 +433,15 @@ GPUContextPool::acquire(const void* key,
         if ( _imp->devices.empty() ) {
             return nullptr;
         }
-        const std::size_t n = _imp->devices.size();
-        const std::size_t first = _imp->next++ % n;
-        for (std::size_t i = 0; i < n; ++i) {
-            order.push_back( _imp->devices[(first + i) % n] );
+        if ( (*device >= 0) && ( std::find(_imp->devices.begin(), _imp->devices.end(), *device) != _imp->devices.end() ) ) {
+            // the frame's device
+            order.push_back(*device);
+        } else {
+            const std::size_t n = _imp->devices.size();
+            const std::size_t first = _imp->next++ % n;
+            for (std::size_t i = 0; i < n; ++i) {
+                order.push_back( _imp->devices[(first + i) % n] );
+            }
         }
     }
     // one device per frame tree: preferably one with a free context, the frames spread across the devices
@@ -452,6 +464,28 @@ GPUContextPool::acquire(const void* key,
     }
 
     return context;
+}
+
+int
+GPUContextPool::maxTextureSize(int device) const
+{
+    std::lock_guard<std::mutex> k(_imp->mutex);
+    const std::vector<OpenGLRendererInfo>& r = _imp->renderers;
+    int ret = 0;
+    const auto consider = [&r, &ret](int d) {
+        if ( (d >= 0) && ( d < (int)r.size() ) && ( (ret == 0) || (r[d].maxTextureSize < ret) ) ) {
+            ret = r[d].maxTextureSize;
+        }
+    };
+    if (device >= 0) {
+        consider(device);
+    } else {
+        for (int d : _imp->devices) {
+            consider(d);
+        }
+    }
+
+    return ret;
 }
 
 void
@@ -751,50 +785,24 @@ GPUContextPool::clear()
 }
 
 thread_local OpenGLFrameLease* OpenGLFrameLease::tCurrent = nullptr;
+thread_local OpenGLActionContext::Held OpenGLActionContext::tHeld;
 
 OpenGLFrameLease::OpenGLFrameLease(bool needed,
                                    bool isFrameRender,
                                    const AbortableRenderInfoPtr& abortInfo)
-    : _owner( std::this_thread::get_id() )
+    : _abortInfo(abortInfo)
+    , _owner( std::this_thread::get_id() )
     , _previous(tCurrent)
 {
-    if (_previous && _previous->_context) {
-        // a frame render nested on this thread (e.g. in an action of an outer render): the outer frame's context
-        _context = _previous->_context;
+    _wanted = needed && appPTR && appPTR->getGPUContextPool() && appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+    // Only the render of a frame by a render thread may wait for a context in its OpenGL actions: never the main
+    // thread (the render args of actions, of a preview, of a project load), and never a frame render nested in another
+    // one of this thread (in an action of an outer render)
+    const bool mainThread = qApp && ( QThread::currentThread() == qApp->thread() );
+    _mayWait = _wanted && isFrameRender && !_previous && !mainThread;
+    if (_previous) {
+        // nested: the outer frame's device
         _device = _previous->_device;
-    } else if ( needed && appPTR && appPTR->getGPUContextPool() && appPTR->getCurrentSettings()->isOpenGLRenderingEnabled() ) {
-        GPUContextPool* pool = appPTR->getGPUContextPool();
-        // First in the lock order (#1984, option A): only the render of a frame by a render thread waits for a
-        // context, never one with a render lock held (asserted in debug builds; release builds don't wait then),
-        // and never the main thread (the render args of actions, of a preview, of a project load): they take a free
-        // context or render on the CPU.
-        const bool lockHeld = EffectInstance::isRenderLockHeldByThisThread();
-        assert( _previous || !isFrameRender || !lockHeld );
-        const bool mainThread = qApp && ( QThread::currentThread() == qApp->thread() );
-        // nested in a frame that took no context (it needed none): a free context only, the outer frame may hold
-        // locks
-        const bool wait = !_previous && isFrameRender && !lockHeld && !mainThread;
-        if (wait) {
-            // without the GIL: the renders that hold the contexts may need it (a Python expression)
-            PythonGILUnlocker gilUnlocker;
-            AbortableRenderInfoWPtr weakAbort = abortInfo;
-            _context = pool->acquire( this, &_device, true, [weakAbort]() {
-                AbortableRenderInfoPtr a = weakAbort.lock();
-
-                return a && a->isAborted();
-            } );
-        } else {
-            _context = pool->acquire(this, &_device, false);
-        }
-        _acquired = (_context != nullptr);
-        // only a waiting top-level lease detaches (it holds no render lock, CP.21); the others leave the clones
-        // to the next one
-        if (_acquired && wait) {
-            // the render clones waiting to be detached from this context: this thread holds no context, and no other
-            // thread uses this one (GPUContextPool::deferDetach()). noexcept: the lease is released by the destructor
-            // only if this constructor returns.
-            pool->detachDeferred(_context);
-        }
     }
     tCurrent = this; // last: no thread-local state if the constructor throws
 }
@@ -803,8 +811,99 @@ OpenGLFrameLease::~OpenGLFrameLease()
 {
     assert(tCurrent == this);
     tCurrent = _previous;
-    if (_acquired) {
-        appPTR->getGPUContextPool()->release(this, _device);
+    if (_previous) {
+        // the outer frame keeps the device that this one chose
+        _previous->_device = _device;
+        _previous->_usedContext = _previous->_usedContext || _usedContext;
+
+        return;
+    }
+    // The render clones waiting to be detached from a context of the frame's device (GPUContextPool::deferDetach()):
+    // at the end of a top-level frame render of a render thread (one that may wait, never the main thread, which
+    // deferred them) that rendered with OpenGL, this thread holds no context nor render lock, so it takes a free one
+    // and detaches them (their Detached action runs here, CP.21). The others wait for the next frame.
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+    if ( _mayWait && _usedContext && pool && !OpenGLActionContext::tHeld.context && !EffectInstance::isRenderLockHeldByThisThread() ) {
+        int device = _device;
+        GL::Context* context = pool->acquire(this, &device, false);
+        if (context) {
+            pool->detachDeferred(context);
+            pool->release(this, device);
+        }
+    }
+}
+
+bool
+OpenGLFrameLease::mayUseOpenGLOnThisThread() const
+{
+    // the frame's thread only, and never in a parallel work, which may run on it (a tile of QtConcurrent): the
+    // threads that render a frame's tiles never take a context, nor make it current on two threads (#1927)
+    return _wanted && (std::this_thread::get_id() == _owner) && !OpenGLParallelWork::isRunning();
+}
+
+int
+OpenGLFrameLease::maxTextureSize() const
+{
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+
+    return pool ? pool->maxTextureSize(_device) : 0;
+}
+
+OpenGLActionContext::OpenGLActionContext(const OpenGLFrameLease& lease)
+{
+    if ( !lease.mayUseOpenGLOnThisThread() ) {
+        return;
+    }
+    if (tHeld.count > 0) {
+        // an action nested in an OpenGL action of this thread (or in a frame render nested in one): its context
+        ++tHeld.count;
+        _counted = true;
+
+        return;
+    }
+    GPUContextPool* pool = appPTR ? appPTR->getGPUContextPool() : nullptr;
+    if (!pool) {
+        return;
+    }
+    int device = lease._device;
+    GL::Context* context = nullptr;
+    if (lease._mayWait) {
+        // after the action's render locks: the thread waits with them held, and no context (the threads that hold one
+        // wait for nothing, so they release it). Without the GIL: the renders that hold the contexts may need it (a
+        // Python expression).
+        PythonGILUnlocker gilUnlocker;
+        AbortableRenderInfoWPtr weakAbort = lease._abortInfo;
+        context = pool->acquire( &lease, &device, true, [weakAbort]() {
+            AbortableRenderInfoPtr a = weakAbort.lock();
+
+            return a && a->isAborted();
+        } );
+    } else {
+        context = pool->acquire(&lease, &device, false);
+    }
+    if (!context) {
+        return;
+    }
+    lease._device = device;
+    lease._usedContext = true;
+    tHeld.context = context;
+    tHeld.device = device;
+    tHeld.key = &lease;
+    tHeld.count = 1;
+    _counted = true;
+}
+
+OpenGLActionContext::~OpenGLActionContext()
+{
+    if (!_counted) {
+        return;
+    }
+    assert(tHeld.count > 0);
+    if (--tHeld.count == 0) {
+        const int device = tHeld.device;
+        const void* key = tHeld.key;
+        tHeld = Held();
+        appPTR->getGPUContextPool()->release(key, device);
     }
 }
 
@@ -833,7 +932,7 @@ OpenGLFrameLease::neededRenderGotNoContext()
 GL::Context*
 OpenGLFrameLease::contextOfThisThread()
 {
-    return tCurrent ? tCurrent->_context : nullptr;
+    return OpenGLActionContext::tHeld.context;
 }
 
 thread_local int OpenGLParallelWork::tDepth = 0;
@@ -852,16 +951,14 @@ MainThreadOpenGLGuard::~MainThreadOpenGLGuard()
     }
 }
 
-GL::Context*
-OpenGLFrameLease::contextForThisThread() const
+GPUFrameResources*
+OpenGLFrameLease::gpuResourcesForThisThread() const
 {
-    // the frame's thread only, and never in a parallel work, which may run on it (a tile of QtConcurrent): the
-    // threads that render a frame's tiles never wait for its context, nor make it current on two threads (#1927)
     if ( (std::this_thread::get_id() != _owner) || OpenGLParallelWork::isRunning() ) {
         return nullptr;
     }
 
-    return _context;
+    return &_gpuResources;
 }
 
 thread_local OpenGLRenderScope* OpenGLRenderScope::tCurrent = nullptr;
@@ -992,6 +1089,110 @@ OpenGLRenderScope*
 OpenGLRenderScope::current()
 {
     return tCurrent;
+}
+
+OpenGLBackend::OpenGLBackend(GPUContextPool* pool)
+    : GPUApiBackend(GPUApi::OpenGL)
+    , _pool(pool)
+{
+}
+
+namespace {
+std::string
+openGLDetails(const OpenGLRendererInfo& r)
+{
+    const QString maxMemoryString = (r.maxMemBytes <= 0) ? QCoreApplication::translate("Settings", "Unknown") : printAsRAM(r.maxMemBytes);
+    const auto tr = [](const char* s) { return QCoreApplication::translate("Settings", s); };
+    const QString text = QString::fromUtf8("<p><h2>") +
+                         tr("OpenGL Renderer Infos:") +
+                         QString::fromUtf8("</h2></p><p><b>") +
+                         tr("Vendor:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.vendorName.c_str() ) ) +
+                         tr("Renderer:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.rendererName.c_str() ) ) +
+                         tr("OpenGL Version:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glVersionString.c_str() ) ) +
+                         tr("GLSL Version:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg( QString::fromUtf8( r.glslVersionString.c_str() ) ) +
+                         tr("Max. Memory:") +
+                         QString::fromUtf8("</b> %1</p><p><b>").arg(maxMemoryString) +
+                         tr("Max. Texture Size (px):") +
+                         QString::fromUtf8("</b> %1</p>").arg(r.maxTextureSize);
+
+    return text.toStdString();
+}
+} // anon namespace
+
+bool
+OpenGLBackend::probe(std::string* why)
+{
+    const bool ok = _pool->probe(why);
+    std::vector<GPUDeviceInfo> devices;
+    for (const OpenGLRendererInfo& r : _pool->renderers()) {
+        GPUDeviceInfo d;
+        d.key = r.key();
+        d.label = r.label();
+        d.details = openGLDetails(r);
+        d.software = r.software;
+        d.memBytes = r.maxMemBytes;
+        devices.push_back(d);
+    }
+    setDevices(devices);
+
+    return ok;
+}
+
+bool
+OpenGLBackend::matchesByFallback(const GPUDeviceInfo& device,
+                                 const std::string& key) const
+{
+    // the same renderer of the backend with another id: "backend:<id>:name"
+    const std::size_t c1 = key.find(':');
+    const std::size_t c2 = (c1 == std::string::npos) ? std::string::npos : key.find(':', c1 + 1);
+    if (c2 != std::string::npos) {
+        const std::size_t d1 = device.key.find(':');
+        const std::size_t d2 = (d1 == std::string::npos) ? std::string::npos : device.key.find(':', d1 + 1);
+        if ( (d2 != std::string::npos) && (device.key.substr(0, d1) == key.substr(0, c1)) &&
+             (device.key.substr(d2 + 1) == key.substr(c2 + 1)) ) {
+            return true;
+        }
+    }
+
+    // Natron 2.5's choice: the label of the renderer
+    return device.label == key;
+}
+
+bool
+OpenGLBackend::softwareAllowed() const
+{
+    return OpenGLRenderers::softwareAllowed();
+}
+
+void
+OpenGLBackend::setEnabledDevices(const std::vector<int>& enabled)
+{
+    GPUApiBackend::setEnabledDevices(enabled);
+    const int maxContexts = (appPTR && appPTR->getCurrentSettings()) ? appPTR->getCurrentSettings()->getMaxOpenGLContexts() : 1;
+    _pool->setDevices(enabled, maxContexts);
+}
+
+GPUSupport
+OpenGLBackend::descriptorSupport(const OFX::Host::Property::Set& props) const
+{
+    const std::string& str = props.getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
+    if (str == "needed") {
+        return GPUSupport::Needed;
+    } else if (str == "true") {
+        return (props.getStringProperty(kOfxImageEffectPropCPURenderSupported) == "false") ? GPUSupport::Needed : GPUSupport::Yes;
+    }
+
+    return GPUSupport::None;
+}
+
+GPUSupport
+OpenGLBackend::pluginSupport(const OFX::Host::ImageEffect::Instance& effect) const
+{
+    return descriptorSupport( effect.getProps() );
 }
 
 NATRON_NAMESPACE_EXIT

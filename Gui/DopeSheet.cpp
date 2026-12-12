@@ -890,9 +890,18 @@ DopeSheet::copySelectedKeys()
     for (DopeSheetKeyPtrList::const_iterator it = selectedKeyframes.begin();
          it != selectedKeyframes.end();
          ++it) {
-        DopeSheetKeyPtr selectedKey = (*it);
-
-        _imp->keyframesClipboard.push_back(*selectedKey);
+        DopeSheetKey key = *(*it);
+        // the option of a keyframe of a choice param (the row of a knob of several dimensions: its first one)
+        const DSKnobPtr context = key.context.lock();
+        const KnobChoice* isChoice = context ? dynamic_cast<const KnobChoice*>( context->getInternalKnob().get() ) : NULL;
+        if (isChoice) {
+            const KnobChoice::KeyframeOptions options = isChoice->copyKeyframeOptions( std::max(0, context->getDimension()) );
+            const KnobChoice::KeyframeOptions::const_iterator option = options.find( key.key.getTime() );
+            if ( option != options.end() ) {
+                key.option = option->second;
+            }
+        }
+        _imp->keyframesClipboard.push_back(key);
     }
 }
 

@@ -235,8 +235,9 @@ jobs:
           list "${INSTALLER_DIR}" > ${OUT}/files-new.txt
           diff ${OUT}/files-baseline.txt ${OUT}/files-new.txt > ${OUT}/files.diff || true
           # DLL sets (bin/ and plug-in bundles), with the version numbers of the names replaced
-          # by N (avcodec-58.dll and avcodec-62.dll are the same library)
-          dlls() { (cd "$1" && find bin Plugins/OFX -iname '*.dll' | grep -v -E '^bin/[^/]+/' | sed -e 's@^Plugins/OFX/Natron/\([^/]*\)/Contents/[^/]*/@\1/@' | tr 'A-Z' 'a-z' | sed -E 's/\.cp3[0-9]+-mingw[a-z0-9_]*\.dll$/.cpN.dll/; s/python3\.[0-9]+/python3.N/; s/icu(dt|in|uc)[0-9]+/icu\1N/; s/([-_])[0-9]+([._][0-9]+)*(-x64|-arm64)?\.dll$/\1N\3.dll/' | sort -u); }
+          # by N (avcodec-58.dll and avcodec-62.dll are the same library), and the G'MIC bundle as
+          # gmic.ofx.bundle (GMIC4.ofx.bundle: G'MIC's major version in its name)
+          dlls() { (cd "$1" && find bin Plugins/OFX -iname '*.dll' | grep -v -E '^bin/[^/]+/' | sed -e 's@^Plugins/OFX/Natron/\([^/]*\)/Contents/[^/]*/@\1/@' | tr 'A-Z' 'a-z' | sed -E 's@^gmic[0-9]*\.ofx\.bundle/@gmic.ofx.bundle/@; s/\.cp3[0-9]+-mingw[a-z0-9_]*\.dll$/.cpN.dll/; s/python3\.[0-9]+/python3.N/; s/icu(dt|in|uc)[0-9]+/icu\1N/; s/([-_])[0-9]+([._][0-9]+)*(-x64|-arm64)?\.dll$/\1N\3.dll/' | sort -u); }
           dlls "${BASELINE_DIR}" > ${OUT}/dlls-baseline-normalized.txt
           dlls "${INSTALLER_DIR}" > ${OUT}/dlls-new-normalized.txt
           diff ${OUT}/dlls-baseline-normalized.txt ${OUT}/dlls-new-normalized.txt > ${OUT}/dlls.diff || true
@@ -343,10 +344,12 @@ jobs:
           if [ -d "${INSTALLER_DIR}/Plugins/PySide6" ]; then PYSIDE=PySide6; else PYSIDE=PySide2; fi
           if [ -e "${APP}" ]; then echo "::error::${APP} already exists"; exit 1; fi
           errors=0
+          # the G'MIC bundle, GMIC<G'MIC major>.ofx.bundle: {#GmicBundle} in Natron.iss
+          GMIC_BUNDLE=$(basename "${INSTALLER_DIR}"/Plugins/OFX/Natron/GMIC*.ofx.bundle)
           # every path of the portable tree that a Source: of Natron.iss names ("{#Src}\<path>\*" or
           # "{#Src}\<path>"), and the ones without skipifsourcedoesntexist
-          sources() { grep '^Source: "{#Src}\\' "$ISS" | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g'; }
-          required_sources() { grep '^Source: "{#Src}\\' "$ISS" | grep -v skipifsourcedoesntexist | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g'; }
+          sources() { grep '^Source: "{#Src}\\' "$ISS" | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g' -e "s/{#GmicBundle}/${GMIC_BUNDLE}/g"; }
+          required_sources() { grep '^Source: "{#Src}\\' "$ISS" | grep -v skipifsourcedoesntexist | sed -e 's/^Source: "{#Src}\\\([^"]*\)".*/\1/' -e 's/\\\*$//' -e 's/\\/\//g' -e "s/{#GmicBundle}/${GMIC_BUNDLE}/g"; }
           # the entries of the portable tree that no Source: covers (they would not be installed)
           for e in $(cd "${INSTALLER_DIR}" && find . Plugins Plugins/OFX/Natron Resources -mindepth 1 -maxdepth 1 | sed -e 's@^\./@@' | sort -u); do
             covered=0
@@ -413,15 +416,27 @@ jobs:
           check_installed
           if [ ! -e "${APP}/bin/keep.dll" ]; then echo "::error::installing into a folder that was not a Natron installation deleted its bin/keep.dll"; errors=1; fi
           rm -f "${APP}/bin/keep.dll"
-          # upgrade: a stale DLL (as left by an older version) must be removed by [InstallDelete];
-          # the user's own files (a pip console script in bin/, an OFX plug-in next to Natron's)
-          # must stay
+          # upgrade: a stale DLL (as left by an older version) and the G'MIC bundles of older versions
+          # (GMIC.ofx.bundle, and GMIC3.ofx.bundle for a previous G'MIC major) must be removed by
+          # [InstallDelete]; the user's own files (a pip console script in bin/, an OFX plug-in next
+          # to Natron's) must stay
           touch "${APP}/bin/natron-stale-test-1.dll" "${APP}/bin/natron-user-test.exe"
+          OLD_GMICS=""
+          for g in GMIC GMIC3; do
+            if [ "${GMIC_BUNDLE}" != "$g.ofx.bundle" ]; then
+              mkdir -p "${APP}/Plugins/OFX/Natron/$g.ofx.bundle/Contents/Win64"
+              touch "${APP}/Plugins/OFX/Natron/$g.ofx.bundle/Contents/Win64/$g.ofx"
+              OLD_GMICS="${OLD_GMICS} $g.ofx.bundle"
+            fi
+          done
           mkdir -p "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle"
           touch "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle/keep"
           setup setup-2.log || exit 1
           check_installed
           if [ -e "${APP}/bin/natron-stale-test-1.dll" ]; then echo "::error::the upgrade left a stale DLL in bin/"; errors=1; fi
+          for g in ${OLD_GMICS}; do
+            if [ -e "${APP}/Plugins/OFX/Natron/$g" ]; then echo "::error::the upgrade left the old $g"; errors=1; fi
+          done
           for f in bin/natron-user-test.exe Plugins/OFX/Natron/UserTest.ofx.bundle/keep; do
             if [ ! -e "${APP}/$f" ]; then echo "::error::the upgrade deleted the user's $f"; errors=1; fi
           done
@@ -514,6 +529,7 @@ jobs:
         id: natron_tests
         timeout-minutes: 150
         run: |
+          [ -d /c/nd ] || { echo "::error::no portable zip to test: the win-installer job of ${{ matrix.msystem }} did not upload it"; exit 1; }
           ZIP=$(find /c/nd -maxdepth 2 -type f -name 'Natron-*.zip')
           if [ "$(echo "${ZIP}" | grep -c .)" != 1 ]; then echo "::error::not exactly one zip in the artifact:"; echo "${ZIP}"; exit 1; fi
           NAME=$(basename "${ZIP}" .zip)
@@ -721,6 +737,8 @@ jobs:
             .github/workflows/attach_to_prerelease.sh
             .github/workflows/sdk_release.sh
             .github/workflows/publish_weekly.sh
+            .github/workflows/version_feed.sh
+            Global/Macros.h
             tools/MINGW-packages/windows_pacman_repo_version.txt
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8

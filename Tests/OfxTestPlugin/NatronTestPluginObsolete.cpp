@@ -42,7 +42,8 @@ OfxStatus
 obsoletePluginMain(const char* label,
                    const char* obsoleteProperty,
                    const char* action,
-                   OfxImageEffectHandle effect)
+                   OfxImageEffectHandle effect,
+                   OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         if (!gHost) {
@@ -79,7 +80,7 @@ obsoletePluginMain(const char* label,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -88,19 +89,19 @@ obsoletePluginMain(const char* label,
 OfxStatus
 obsoleteMain(const char* action,
              const void* handle,
-             OfxPropertySetHandle /*inArgs*/,
+             OfxPropertySetHandle inArgs,
              OfxPropertySetHandle /*outArgs*/)
 {
-    return obsoletePluginMain("Obsolete", kOfxImageEffectPluginPropObsolete, action, (OfxImageEffectHandle)handle);
+    return obsoletePluginMain("Obsolete", kOfxImageEffectPluginPropObsolete, action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 OfxStatus
 natronDeprecatedMain(const char* action,
                      const void* handle,
-                     OfxPropertySetHandle /*inArgs*/,
+                     OfxPropertySetHandle inArgs,
                      OfxPropertySetHandle /*outArgs*/)
 {
-    return obsoletePluginMain("NatronDeprecated", "NatronOfxImageEffectPropDeprecated", action, (OfxImageEffectHandle)handle);
+    return obsoletePluginMain("NatronDeprecated", "NatronOfxImageEffectPropDeprecated", action, (OfxImageEffectHandle)handle, inArgs);
 }
 
 void

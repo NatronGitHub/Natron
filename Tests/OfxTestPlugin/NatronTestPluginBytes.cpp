@@ -212,9 +212,11 @@ getRegionOfDefinition(OfxPropertySetHandle outArgs)
     return kOfxStatOK;
 }
 
-// read "bytes" during the render (the tests don't look at the images)
+// read "bytes" during the render (the tests don't look at the images, but Node::makePreviewImage() does: the output
+// is written)
 OfxStatus
-render(OfxImageEffectHandle effect)
+render(OfxImageEffectHandle effect,
+       OfxPropertySetHandle inArgs)
 {
     OfxParamSetHandle paramSet;
     OfxParamHandle bytes;
@@ -243,7 +245,7 @@ render(OfxImageEffectHandle effect)
     natronTestIncrementCounter("Bytes.render");
     std::fprintf(stderr, "net.natron.test.Bytes render: %d bytes, checksum %d\n", (int)value.length, checksum);
 
-    return kOfxStatOK;
+    return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
 }
 
 OfxStatus
@@ -277,7 +279,7 @@ bytesPluginMain(const char* action,
         return getRegionOfDefinition(outArgs);
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return render(effect);
+        return render(effect, inArgs);
     }
 
     return kOfxStatReplyDefault;

@@ -160,7 +160,17 @@ public:
     /// next load. It also avoids loading every new or changed binary twice at startup.
     virtual bool keepPluginsLoadedAfterScan() const OVERRIDE { return true; }
 
+    /// All of them: the scan keeps the plug-ins that can't render on this host, which Natron doesn't offer (see
+    /// canOfferPlugin())
     virtual bool pluginSupported(OFX::Host::ImageEffect::ImageEffectPlugin *plugin, std::string &reason) const OVERRIDE;
+
+    /// Whether Natron offers the plug-in for new nodes (Plugin::isOffered()): HostSupport's rule of the plug-in scan,
+    /// ImageEffect::canRenderOnHost(), with the GPU properties that the host descriptor has now. False, with the reason,
+    /// for a plug-in with kOfxImageEffectPropCPURenderSupported "false" that shares no GPU API with the host ("A host
+    /// SHOULD NOT offer a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the
+    /// host (on its descriptor) and the plug-in", ofxGPURender.h), and for one whose OpenGL is "needed" when the host's
+    /// isn't "true". Main thread, while the host properties don't change.
+    static bool canOfferPlugin(const OFX::Host::ImageEffect::ImageEffectPlugin& plugin, std::string* reason);
 
     /// OFX 1.5 DrawSuite: Natron's overlay interacts implement the DrawSuite hooks (see
     /// OfxDrawSuiteGL), so fetchSuite(kOfxDrawSuite, 1) succeeds, and a plug-in that registers
@@ -219,6 +229,9 @@ public:
     /// @see OfxImageEffectOpenGLRenderSuiteV1.flushResources()
     virtual OfxStatus flushOpenGLResources() const OVERRIDE;
 #endif
+    /// OfxOpenCLProgramSuiteV1, while OpenCL can render (GPURenderOpenCL.h)
+    virtual bool supportsOpenCLProgramSuite() const OVERRIDE;
+    virtual OfxStatus compileOpenCLProgram(const char* pszProgramSource, int fOptional, void* pResult) OVERRIDE;
 
     virtual OFX::Host::Memory::Instance* newMemoryInstance(size_t nBytes) OVERRIDE FINAL WARN_UNUSED_RETURN;
     AbstractOfxEffectInstancePtr createOfxEffect(NodePtr node,
@@ -310,9 +323,9 @@ private:
        the OFX plugin cache. (called by the destructor) */
     void writeOFXCache();
 
-    /// the effect whose action runs on this thread has a plug-in that needs OpenGL upstream in its frame
-    /// (ParallelRenderArgs::upstreamNeedsOpenGL): multiThread() runs one thread function, on this thread (#1927, #2131)
-    bool callerUpstreamNeedsOpenGL() const;
+    /// the effect whose action runs on this thread has a plug-in that can't render on the CPU upstream in its frame
+    /// (ParallelRenderArgs::upstreamNeedsGPU): multiThread() runs one thread function, on this thread (#1927, #2131)
+    bool callerUpstreamNeedsGPU() const;
 
     // get the virtuals for viewport size, pixel scale, background colour
     const std::string &getStringProperty(const std::string &name, int n) const OFX_EXCEPTION_SPEC OVERRIDE;

@@ -1,0 +1,58 @@
+--- src/cmake/modules/FindWebP.cmake	1970-01-01 01:00:00
++++ src/cmake/modules/FindWebP.cmake	2026-12-10 22:30:10
+@@ -0,0 +1,55 @@
++# Module to find WebP when it has no exported CMake config (Natron)
++#
++# Copyright Contributors to the OpenImageIO project.
++# SPDX-License-Identifier: Apache-2.0
++# https://github.com/AcademySoftwareFoundation/OpenImageIO
++#
++# WebP installs its CMake config (WebPConfig.cmake) only when it is built
++# with CMake; an autotools build (MacPorts' webp, Natron's Linux SDK) only
++# installs pkg-config files. This module tries the config first, then falls
++# back to pkg-config and the libraries, and defines the targets that the WebP
++# plugin links: WebP::webp, WebP::webpdemux and WebP::libwebpmux.
++#
++# It defines WebP_FOUND and WebP_VERSION (from libwebp.pc).
++
++find_package (WebP CONFIG QUIET)
++
++if (NOT TARGET WebP::webp)
++    find_package (PkgConfig QUIET)
++    if (PKG_CONFIG_FOUND)
++        pkg_check_modules (PC_WEBP QUIET libwebp)
++    endif ()
++
++    find_path (WEBP_INCLUDE_DIR webp/encode.h
++               HINTS ${PC_WEBP_INCLUDEDIR} ${PC_WEBP_INCLUDE_DIRS})
++    foreach (_lib webp webpdemux webpmux)
++        string (TOUPPER ${_lib} _LIB)
++        find_library (${_LIB}_LIBRARY ${_lib}
++                      HINTS ${PC_WEBP_LIBDIR} ${PC_WEBP_LIBRARY_DIRS})
++    endforeach ()
++    if (PC_WEBP_VERSION)
++        set (WebP_VERSION ${PC_WEBP_VERSION})
++    endif ()
++
++    include (FindPackageHandleStandardArgs)
++    find_package_handle_standard_args (WebP
++        REQUIRED_VARS WEBP_INCLUDE_DIR WEBP_LIBRARY WEBPDEMUX_LIBRARY
++                      WEBPMUX_LIBRARY
++        VERSION_VAR   WebP_VERSION)
++
++    if (WebP_FOUND)
++        foreach (_tgt webp webpdemux libwebpmux)
++            string (REGEX REPLACE "^lib" "" _lib ${_tgt})
++            string (TOUPPER ${_lib} _LIB)
++            if (NOT TARGET WebP::${_tgt})
++                add_library (WebP::${_tgt} UNKNOWN IMPORTED)
++                set_target_properties (WebP::${_tgt} PROPERTIES
++                    IMPORTED_LOCATION "${${_LIB}_LIBRARY}"
++                    INTERFACE_INCLUDE_DIRECTORIES "${WEBP_INCLUDE_DIR}")
++            endif ()
++        endforeach ()
++    endif ()
++
++    mark_as_advanced (WEBP_INCLUDE_DIR WEBP_LIBRARY WEBPDEMUX_LIBRARY
++                      WEBPMUX_LIBRARY)
++endif ()

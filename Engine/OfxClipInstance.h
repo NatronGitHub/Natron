@@ -90,6 +90,9 @@ public:
     ///    - kOfxBitDepthFloat
     const std::string &getUnmappedBitDepth() const OVERRIDE FINAL WARN_UNUSED_RETURN;
 
+    /// The depth that the clip preferences gave the clip, kOfxBitDepthNone for an unconnected input clip
+    virtual const std::string &getPixelDepth() const OVERRIDE FINAL WARN_UNUSED_RETURN;
+
     /// Get the Raw Unmapped Components from the host
     ///
     /// \returns
@@ -303,6 +306,9 @@ private:
         //////////////////////////////////////////////////////////////
         /// Valid only throughought a render action
         std::list<RenderActionDataPtr> renderData;
+        // the native thread (DebuggerBacktrace::nativeThreadId()) that pushed the first level of the stacks above: an
+        // action of another one on this storage means that two threads share it (#2124)
+        unsigned long long setByNativeThread = 0;
         //////////////////////////////////////////////////////////////
         //////////////////////////////////////////////////////////////
 
@@ -325,6 +331,7 @@ private:
             : view(other.view)
             , mipmapLevel(other.mipmapLevel)
             , renderData()
+            , setByNativeThread(other.setByNativeThread)
             , componentsPresent(other.componentsPresent)
             , unmappedComponents(other.unmappedComponents)
         {
@@ -383,6 +390,11 @@ public:
 
     const std::string& getComponentsString() const;
     NATRON_NAMESPACE::ImagePtr getInternalImage() const;
+
+    /// The OfxImage and OfxTexture objects alive, in the whole process. Each one holds a lock of its image (its
+    /// access), so one that outlives its render (a reference that HostSupport or a GPU session didn't release) leaves
+    /// the image locked: the tests check that the count is back to its value after their renders.
+    static int liveCount();
 
 private:
 

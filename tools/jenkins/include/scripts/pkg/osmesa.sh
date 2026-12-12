@@ -35,6 +35,7 @@ if download_step; then
     download "$OSMESA_SITE" "$OSMESA_TAR" "$OSMESA_SHA256"
     download "$OSMESA_GLU_SITE" "$OSMESA_GLU_TAR" "$OSMESA_GLU_SHA256"
     download "$OSMESA_LLVM_SITE" "$OSMESA_LLVM_TAR" "$OSMESA_LLVM_SHA256"
+    sources_list_git "$OSMESA_INSTALL_GIT" "$OSMESA_INSTALL_COMMIT"
 fi
 if build_step && { force_build || { [ "${REBUILD_OSMESA:-}" = "1" ]; }; }; then
     rm -rf "$SDK_HOME/osmesa" || true

@@ -93,15 +93,28 @@ def tree_children(index):
     return [model.index(row, 0, index).data() for row in range(model.rowCount(index))]
 
 
-def test_plugin_counter(name):
-    """A counter of the test plug-in (see Tests/OfxTestPlugin/NatronTestPlugin.cpp), e.g. "Generator.render"."""
+def _test_plugin_library():
+    """The test plug-in library that Natron loaded (same counters); skips the test if it is not known."""
     path = os.environ.get("NATRON_TESTS_OFX_PLUGIN_BINARY")
     if not path or not os.path.exists(path):
         NatronGuiTest.skip("NATRON_TESTS_OFX_PLUGIN_BINARY is not set")
-    lib = ctypes.CDLL(path)  # the library that Natron loaded: same counters
+    return ctypes.CDLL(path)
+
+
+def test_plugin_counter(name):
+    """A counter of the test plug-in (see Tests/OfxTestPlugin/NatronTestPlugin.cpp), e.g. "Generator.render"."""
+    lib = _test_plugin_library()
     lib.NatronTestPluginGetCounter.restype = ctypes.c_int
     lib.NatronTestPluginGetCounter.argtypes = [ctypes.c_char_p]
     return lib.NatronTestPluginGetCounter(name.encode("utf-8"))
+
+
+def set_test_plugin_counter(name, value):
+    """Sets a counter of the test plug-in (see test_plugin_counter()), e.g. to 0 before counting."""
+    lib = _test_plugin_library()
+    lib.NatronTestPluginSetCounter.restype = None
+    lib.NatronTestPluginSetCounter.argtypes = [ctypes.c_char_p, ctypes.c_int]
+    lib.NatronTestPluginSetCounter(name.encode("utf-8"), value)
 
 
 def wait_idle(timeout=30.0):
@@ -193,6 +206,27 @@ def roto_items(context):
     getChildren() gives ItemBase objects.
     """
     return [context.getItemByName(i.getScriptName()) for i in context.getBaseLayer().getChildren()]
+
+
+def roto_tool():
+    """The label of the current Roto/RotoPaint tool (e.g. "Ellipse Tool"): the action of the viewer's tool button
+    that is down, or None."""
+    for w in all_widgets():
+        if w.metaObject().className() == "Natron::ViewerToolButton" and w.isVisible() and w.isDown():
+            return w.defaultAction().text()
+    return None
+
+
+def select_roto_tool(key, label, viewer="Viewer1"):
+    """Presses the key of a tool button of the Roto/RotoPaint viewer toolbar (e.g. V for the shape tools) until
+    the tool labelled label is the current one (a key goes to the last tool used of its button, then to the next
+    one)."""
+    for _ in range(8):
+        if roto_tool() == label:
+            return
+        NatronGuiTest.sendKey(viewer, key)
+        wait_idle()
+    check(roto_tool() == label, "%s does not select the %s: %r" % (key, label, roto_tool()))
 
 
 def srgb8(linear):

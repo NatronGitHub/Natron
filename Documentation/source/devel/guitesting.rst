@@ -444,6 +444,17 @@ synthetic Qt events to the widgets; the real mouse cursor and the keyboard are n
    separated by commas. As for a real key press, a key that the target does not handle itself
    triggers the matching shortcut of the window's menus, e.g. *Edit > Undo*.
 
+.. function:: keyEvent(target, type, key, modifiers='')
+
+   Send one key press (*type* ``"press"``) or key release (``"release"``) of *key* to *target* (as for
+   :func:`sendKey`), without the shortcuts: e.g. a modifier key held during pen events, which the Roto
+   overlay counts from its key events (the Ctrl and Shift modifiers of the ellipse and rectangle tools, Ctrl
+   for the clone offset). *key* is a single key in the portable text of ``QKeySequence``, or ``"Shift"``,
+   ``"Ctrl"``, ``"Alt"`` or ``"Meta"`` for a modifier key; *modifiers* (as for :func:`penEvent`) are the
+   modifiers already held. The press of a modifier key has its own modifier, its release no longer has it,
+   as the window system reports them. Pass the held modifiers to the pen events too, e.g.
+   ``drag(..., modifiers="Ctrl")``.
+
 .. function:: getEdgeLine(node, inputNb)
 
    Return the arrow of the input *inputNb* of *node* (its fully qualified name, e.g. ``"Group1.Blur1"``), or its
@@ -611,6 +622,11 @@ state, the project and the displayed pixels (``Tests/gui``):
   the in and out points and the Bounce mode, a keyframe seek and parameter changes during a playback.
 - ``test_viewer_display_options``: the checkerboard, clip to format (its button and Shift+C).
 - ``test_viewer_overlay_info``: the overlays of the nodes whose settings panel is open, hidden parameters, O.
+- ``test_viewer_layer_full_frame``: the layer menu (a layer of a Shuffle, then the colour layer again), and Full
+  Frame: zoomed in, the viewer renders what it shows, with Full Frame the rest of the image, which a pan then shows
+  without rendering again (without Full Frame, the same pan renders).
+- ``test_viewer_return_key`` (interactive): Return swaps the inputs A and B while the viewer has the keyboard
+  focus.
 - ``test_roto_shapes``: a Bezier drawn point by point and closed, a point drag, select all and delete, the ellipse
   and the rectangle, each with undo and redo, and the rendered shapes.
 - ``test_roto_points``: the tangents of a point made by a drag, the Add, Remove, Cusp and Smooth Points tools, with
@@ -618,13 +634,24 @@ state, the project and the displayed pixels (``Tests/gui``):
 - ``test_rotopaint_strokes``: a brush stroke (its points and paint), Pencil points and the eraser, with undo and
   redo.
 - ``test_rotopaint_smear``: a Smear stroke across an edge, which drags the dark side into the bright one.
+- ``test_roto_shape_modifiers``: the Ellipse and Rectangle tools with Ctrl (from the centre), Shift (a circle or
+  a square) and both, the keys held during the drag, each shape with undo and redo.
+- ``test_roto_feather``: the Feather parameter of the selected shape, a feather point dragged with the Select
+  Feather Points tool (Q), Remove Feather (Shift+E), each with undo and redo and the rendered soft edge.
+- ``test_roto_shape_keyframes``: the keyframe of a new shape, the keyframes added (with auto-keying) by a drag, a
+  transform, Add Points and Smooth Points at another frame, and the interpolation between them, the keyframes on
+  the timeline, the Add Keyframe and Remove Keyframe buttons of the viewer, the Remove keyframe and Clear animation
+  buttons of the Roto panel, the deletion of the shape's keyframes in the Curve Editor and their paste onto
+  themselves, each with undo and redo and the rendered shape of each frame.
+- ``test_rotopaint_clone``: the Clone tool (C), the clone offset set by a drag with Ctrl held, a stroke that
+  paints the source there, with undo and redo.
 - ``test_tracker_track_point``: a track added with Add Track (undo and redo) and tracked to the next frame (C).
 - ``test_tracker_transform_handles``: the Tracker's transform and corner-pin handles, each drag one undo step and a
   user edit for ``onParamChanged``.
 
-Not covered yet: the Return key (it swaps A and B only while the viewer has the keyboard focus, which synthetic
-events don't give), the layer menu, Full frame; the Roto feather, the Ctrl and Shift modifiers of the ellipse and
-rectangle tools, shape keyframes; the RotoPaint clone brush.
+``test_viewer_return_key`` needs the real keyboard focus (Return swaps A and B only while the viewer has it, which
+synthetic events don't give): it is an interactive test (see :func:`requireInteractive`), which the Linux CI job
+runs.
 
 Coverage: Curve Editor, Dope Sheet, timeline and undo stacks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

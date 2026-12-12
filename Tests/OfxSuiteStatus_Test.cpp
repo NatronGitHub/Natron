@@ -65,6 +65,8 @@
 #include "Engine/Node.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/OfxHost.h"
+#include "Engine/PlaceholderNode.h"
+#include "Engine/Plugin.h"
 #include "Engine/Project.h"
 #include "Engine/TimeLine.h"
 #include "Engine/Transform.h"
@@ -616,6 +618,38 @@ TEST(OfxActionStatus, UnlicensedMessage)
         const std::string output = testing::internal::GetCapturedStderr();
         EXPECT_FALSE( bool(node) );
         EXPECT_NE( std::string::npos, output.find(kUnlicensed) ) << output;
+    }
+}
+
+// Regression test for #2290 (https://github.com/NatronGitHub/Natron/issues/2290): a node that can't be created because
+// its plug-in is not licensed (kOfxStatUnlicensed from kOfxActionCreateInstance) gets the missing-plug-ins reason "not
+// licensed" (in the project-load error and the placeholder), not "could not be created (see the error log)", so that
+// the user installs a licence rather than the plug-in. Once the plug-in is licensed, the reason is the generic one.
+TEST(OfxActionStatus, UnlicensedMissingPluginReason)
+{
+    if ( !canRunActionStatusTest() ) {
+        return;
+    }
+    const Plugin* plugin = appPTR->getPluginBinary(QString::fromUtf8(kNatronTestPluginActionStatus), -1, -1, false);
+    ASSERT_TRUE(plugin);
+    const int major = plugin->getMajorVersion();
+    const int minor = plugin->getMinorVersion();
+    {
+        NatronTest::NodeScope nodes;
+        CounterScope status("ActionStatus.status.createInstance", kOfxStatUnlicensed);
+        testing::internal::CaptureStderr();
+        NodePtr node = nodes.create(kNatronTestPluginActionStatus);
+        testing::internal::GetCapturedStderr();
+        EXPECT_FALSE( bool(node) );
+        const QString reason = PlaceholderNode::getMissingPluginReason(kNatronTestPluginActionStatus, major, minor);
+        EXPECT_TRUE( reason.contains( QString::fromUtf8("is not licensed") ) ) << reason.toStdString();
+    }
+    {
+        NatronTest::NodeScope nodes;
+        NodePtr node = nodes.create(kNatronTestPluginActionStatus);
+        EXPECT_TRUE( bool(node) );
+        const QString reason = PlaceholderNode::getMissingPluginReason(kNatronTestPluginActionStatus, major, minor);
+        EXPECT_FALSE( reason.contains( QString::fromUtf8("licensed") ) ) << reason.toStdString();
     }
 }
 

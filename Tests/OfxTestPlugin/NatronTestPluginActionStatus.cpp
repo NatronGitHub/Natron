@@ -23,7 +23,7 @@
 // - "render": kOfxImageEffectActionRender. It counts its calls ("ActionStatus.render"). If the counter
 //   "ActionStatus.render.waitForAbort" is set, it first counts "ActionStatus.render.waiting" and waits
 //   (at most 10 s) until abort() returns 1, as a plug-in that stops a render the host aborted does, and
-//   counts "ActionStatus.render.aborted" if it did. It doesn't write the output image.
+//   counts "ActionStatus.render.aborted" if it did. If its status is kOfxStatOK, it writes a black output image.
 // - "rodScaleOne" and "rodOtherScale": kOfxImageEffectActionGetRegionOfDefinition at a render scale of 1,
 //   and at another scale. It counts its calls ("ActionStatus.rod.scaleOne", "ActionStatus.rod.otherScale").
 //   When the status is kOfxStatOK, it sets the region of definition: (0, 0, kSize, kSize) with kSize 8 at
@@ -95,7 +95,8 @@ waitForAbort(OfxImageEffectHandle effect)
 }
 
 OfxStatus
-render(OfxImageEffectHandle effect)
+render(OfxImageEffectHandle effect,
+       OfxPropertySetHandle inArgs)
 {
     natronTestIncrementCounter("ActionStatus.render");
     if (natronTestGetCounter("ActionStatus.render.waitForAbort") != 0) {
@@ -105,7 +106,9 @@ render(OfxImageEffectHandle effect)
         }
     }
 
-    return chosenStatus("render");
+    const OfxStatus stat = chosenStatus("render");
+
+    return (stat == kOfxStatOK) ? natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f) : stat;
 }
 
 OfxStatus
@@ -189,7 +192,7 @@ actionStatusMain(const char* action,
         return getTransform(outArgs);
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return render(effect);
+        return render(effect, inArgs);
     }
     if ( (std::strcmp(action, kOfxActionCreateInstance) == 0) ||
          (std::strcmp(action, kOfxImageEffectActionBeginSequenceRender) == 0) ) {

@@ -43,7 +43,11 @@ A watchdog follows the progress: the "<Write> ==> Frame: N" lines of NatronRende
 output directory. When nothing progresses for --stall-timeout seconds, it prints the backtrace of every thread
 (by sending SIGABRT to NatronRenderer under natron-lldb.sh, else by attaching lldb or gdb), saves it in the
 output directory, kills NatronRenderer, and the test fails. A run also fails if a frame is missing, or if
-NatronRenderer exits with an unexpected status.
+NatronRenderer exits with an unexpected status. When gdb is found (Windows and Linux, not under a debugger wrapper),
+NatronRenderer gets NATRON_BACKTRACE_COMMAND: on an abort (a failed assert) or a crash, and on the clip thread storage
+diagnostics, it prints the backtraces of all its threads itself (gdb attached to it), which the test shows as they come
+and saves in backtrace.txt; on Windows the abort of a failed assert ends in a fast fail, which no debugger running NatronRenderer
+would see.
 
 Options:
   --frames N         frames per Write node (default 120)
@@ -61,10 +65,15 @@ Options:
   --idiff PATH       idiff, to compare the first frame of each BayMax configuration with its reference (default:
                      idiff on PATH; no comparison without it)
   --debugger         run NatronRenderer under natron-lldb.sh (or set NATRON_TEST_WRAPPER, see natronrunner.py)
+  --job-summary FILE add the result to FILE, a GitHub Actions job summary (render_soak.yml: $GITHUB_STEP_SUMMARY)
 
 Exit status: 0 on success, 77 if skipped (no OpenColorIO configuration, or the plug-ins of openfx-misc and
 openfx-io are not on OFX_PLUGIN_PATH), 1 on failure (including a graph whose project could not be saved). A stall
-prints "SOAK STALL". SOAK_HANG_FRAME=<n> makes the Python driver hang at frame n, to check the watchdog.
+prints "SOAK STALL". When every run of the first full cycle of (graph, driver, configuration), and at least 3 runs,
+failed without a stall (a broken setup, or a failure that repeats in every run), the soak stops there and prints
+"SOAK STOPPED". With --job-summary, the result is also added to that file. SOAK_HANG_FRAME=<n> makes the Python
+driver hang at frame n, to check the watchdog; SOAK_CRASH_FRAME=<n> makes NatronRenderer abort at frame n of the
+Python driver, to check the backtraces.
 """
 
 import argparse
@@ -72,6 +81,7 @@ import itertools
 import json
 import math
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -87,7 +97,9 @@ GRAPH_SCRIPT = os.path.join(HERE, "render_soak_graph.py")
 ABORT_STATUS = 3  # natron.quit() status of an aborted render (render_soak_graph.py)
 # threading configurations: name -> --setting commands. Single-threaded and the "parallel renders" values that
 # the reports of #248 mention (1, 2, 4, 8), the thread pool off, and the RAM settings of the cache
-# (maxRAMPercent: the cache evicts images all the time; unreachableRAMPercent: "System RAM to keep free").
+# (maxRAMPercent: the cache evicts images all the time; unreachableRAMPercent: "System RAM to keep free", the
+# free-RAM rule of the memory pressure monitor, which these configurations force on every system with
+# NATRON_MEMORY_PRESSURE_SOURCE=freeram: elsewhere it applies only between the system's memory pressure signals).
 CONFIGS = {
     "default": [],
     "1thread": ["noRenderThreads=1"],
@@ -103,19 +115,32 @@ CONFIGS = {
     "parallel8lowram": ["nParallelRenders=8", "maxRAMPercent=1"],
 }
 DEBUGGER_TIMEOUT = 120  # seconds for a debugger to print the backtraces of a stalled NatronRenderer
+# The lines around the backtraces that NatronRenderer prints itself (NATRON_BACKTRACE_COMMAND, Engine/DebuggerBacktrace.h)
+BACKTRACE_BEGIN = "NATRON BACKTRACE BEGIN"
+BACKTRACE_END = "NATRON BACKTRACE END"
+# seconds that NatronRenderer may be silent while it prints them (gdb reads the symbols of every DLL first): not a
+# stall. At most 3 per run (Engine/DebuggerBacktrace.h), within the 900 s of RenderSoakTest in ctest
+BACKTRACE_TIMEOUT = 240
 INPUT_FRAMES = 50  # frames of the sequence that the Read node of the writers graph reads (it loops)
 # The nodes (by name prefix) of each graph whose render statistics (NatronRenderer -s) must show a cache miss at each
 # frame, in the statistics of at least one Write node: the frame was rendered, not taken from a cache. Frame-varying
 # nodes; in BayMax, the misses of all the SoakRunGain nodes are added up: the one before the Write node misses at every
 # frame (the ones after the Read nodes don't, when the image is a still or the branch is switched off at that frame).
 PROBES = {"writers": "Grade", "sequential": "Grade", "baymax": "SoakRunGain"}
+# When every run of the first full cycle of (graph, driver, configuration) failed without a stall, the soak stops
+# (#2737): its setup is broken, or the same failure repeats in every run, and the runs until the deadline would only
+# fail the same way
+MIN_SETUP_FAILURE_RUNS = 3
+SETUP_FAILURE = ("SOAK STOPPED: every one of the %d runs of the first cycle of graphs, drivers and configurations "
+                 "failed, none by a stall (a broken setup, or a failure in every run: see the failures above)")
 # Natron-Tests' BayMax project: its configurations, as runTests.sh reads them, and the idiff options it uses for BayMax
 BAYMAX_CONFS = ("conf", "conf2", "conf3", "conf4")
 BAYMAX_IDIFF_OPTS = ["-warn", "0.001", "-fail", "0.008", "-failpercent", "0.2", "-hardfail", "0.08", "-abs",
                      "-scale", "30"]
 # Lines that NatronRenderer prints when the clip thread storage of an action disappears during the action (#2124): the
 # run fails, with these lines
-TLS_DIAGNOSTICS = ("OfxClipInstance::invalidateClipTLS():", "AppTLS::cleanupTLSForThread():")
+TLS_DIAGNOSTICS = ("OfxClipInstance::invalidateClipTLS():", "AppTLS::cleanupTLSForThread():",
+                   "OfxClipInstance::setClipTLS():", "TLSHolder::getOrCreateTLSData():")
 # Run by NatronRenderer -l: on a BayMax project, and on the saved projects of the other graphs
 BAYMAX_ONLOAD = os.path.join(HERE, "render_soak_baymax_onload.py")
 GAIN_ONLOAD = os.path.join(HERE, "render_soak_gain_onload.py")
@@ -143,6 +168,8 @@ def parse_args(argv):
     parser.add_argument("--idiff", default="",
                         help="idiff, to compare frames of BayMax with the references (default: on PATH)")
     parser.add_argument("--debugger", action="store_true")
+    parser.add_argument("--job-summary", default="",
+                        help="add the result to this file (render_soak.yml: the job summary, $GITHUB_STEP_SUMMARY)")
     opts = parser.parse_args(argv)
     unknown = [c for c in opts.configs.split(",") if c not in CONFIGS]
     if unknown:
@@ -163,6 +190,7 @@ class Watchdog:
         self.lines = []
         self.last_progress = time.time()
         self.longest_gap = 0.
+        self.in_backtrace = False  # between the BACKTRACE_BEGIN and BACKTRACE_END lines
         self.lock = threading.Lock()
 
     def _read(self, stream):
@@ -174,6 +202,12 @@ class Watchdog:
                     self.lines.append(line)
                     if " ==> Frame: " in line or line.startswith("SOAK "):
                         self._progress()
+                    elif line.startswith(BACKTRACE_BEGIN) or line.startswith(BACKTRACE_END):
+                        self.in_backtrace = line.startswith(BACKTRACE_BEGIN)
+                        self._progress()
+                        sys.stdout.write(line + "\n")  # shown as they come: a ctest timeout doesn't lose them
+                    elif self.in_backtrace:
+                        sys.stdout.write(line + "\n")
 
     def output_lines(self):
         """A copy of the lines that the command printed so far."""
@@ -224,7 +258,9 @@ class Watchdog:
                     files = current
                     self._progress()
                 idle = time.time() - self.last_progress
-            if idle > self.stall_timeout:
+                # NatronRenderer printing its backtraces makes no progress
+                timeout = max(self.stall_timeout, BACKTRACE_TIMEOUT) if self.in_backtrace else self.stall_timeout
+            if idle > timeout:
                 stalled = True
                 print("SOAK STALL: no progress for %.0f s, taking the backtraces of all threads" % idle)
                 sys.stdout.flush()
@@ -234,6 +270,8 @@ class Watchdog:
             natronrunner.kill_tree(proc)
         status = proc.wait()
         reader.join(timeout=30)
+        if not reader.is_alive():  # else it is in readline() (a descendant holds the pipe), which close() would wait for
+            proc.stdout.close()
         if stalled and self.wrapped:
             # the debugger wrapper printed the backtraces in its log, with the output of NatronRenderer
             with self.lock:
@@ -257,6 +295,42 @@ def renderer_pids(proc):
         if "NatronRenderer" in os.path.basename(comm):
             ret.append(pid)
     return ret or [proc.pid]
+
+
+def backtrace_command(wrapped):
+    """NATRON_BACKTRACE_COMMAND for NatronRenderer (see the module docstring), or None.
+
+    gdb attached to NatronRenderer ("%p"), which runs it: on Windows and Linux. None under a debugger wrapper (gdb can't
+    attach to a process that is being debugged), without gdb, and on macOS (lldb would need the authorization to
+    attach to its parent; natron-lldb.sh, --debugger, prints the backtraces there). A NATRON_BACKTRACE_COMMAND of the
+    environment is kept as it is.
+    """
+    if os.environ.get("NATRON_BACKTRACE_COMMAND"):
+        return os.environ["NATRON_BACKTRACE_COMMAND"]
+    if wrapped or sys.platform == "darwin":
+        return None
+    gdb = os.environ.get("SOAK_GDB") or shutil.which("gdb")
+    if not gdb:
+        return None
+    cmd = [gdb, "-nx", "-batch", "-p", "%p", "-ex", "set pagination off", "-ex", "info threads",
+           "-ex", "thread apply all bt", "-ex", "detach"]
+    # NatronRenderer runs it with CreateProcess on Windows, with /bin/sh elsewhere
+    return subprocess.list2cmdline(cmd) if sys.platform == "win32" else " ".join(shlex.quote(c) for c in cmd)
+
+
+def backtrace_sections(lines):
+    """The lines that NatronRenderer printed from each BACKTRACE_BEGIN line to its BACKTRACE_END line (included), or to
+    the last line if it has none."""
+    ret = []
+    inside = False
+    for line in lines:
+        if line.startswith(BACKTRACE_BEGIN):
+            inside = True
+        if inside:
+            ret.append(line)
+        if line.startswith(BACKTRACE_END):
+            inside = False
+    return ret
 
 
 def debugger_command(pid):
@@ -482,7 +556,10 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
     gain = 1 + (index % 10 + 1) * 1e-6
     stats = ["-s"] if with_stats and driver == "cli" else []
     base_env = dict(SOAK_OUT=out_dir, SOAK_GRAPH=graph, SOAK_SIZE=opts.size, SOAK_INPUT=os.path.join(work, "input"),
-                    NATRON_DISK_CACHE_PATH=cache, SOAK_RUN_GAIN=repr(gain))
+                    NATRON_DISK_CACHE_PATH=cache, SOAK_RUN_GAIN=repr(gain),
+                    NATRON_BACKTRACE_COMMAND=backtrace_command(bool(wrapper)))
+    if any(s.startswith("unreachableRAMPercent=") for s in CONFIGS[config]):
+        base_env["NATRON_MEMORY_PRESSURE_SOURCE"] = "freeram"
     summary = {"run": index, "graph": graph, "driver": driver, "config": config, "frames": last - first + 1,
                # BayMax: its configurations render frames first..last once in all
                "writers": 1 if graph == "baymax" else len(writers), "stats": bool(stats), "result": "ok",
@@ -522,12 +599,17 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
         status, stalled, backtrace = watchdog.run()
         last_lines = watchdog.output_lines()
         summary["longest_gap"] = round(max(summary["longest_gap"], watchdog.longest_gap), 1)
+        # the backtraces that NatronRenderer printed itself (NATRON_BACKTRACE_COMMAND), shown as they came: saved
+        backtraces = backtrace_sections(last_lines)
         if stalled:
             summary["result"] = "STALL"
-            with open(os.path.join(run_dir, "backtrace.txt"), "w") as f:
-                f.write(backtrace)
+            with open(os.path.join(run_dir, "backtrace.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(backtraces + [backtrace]) + "\n")
             summary["details"] = "no progress for %g s; backtraces in %s" % (opts.stall_timeout, run_dir)
             break
+        if backtraces:
+            with open(os.path.join(run_dir, "backtrace.txt"), "w", encoding="utf-8") as f:
+                f.write("\n".join(backtraces) + "\n")
         # looked for first: a run that then crashed shows them too, and they may be before its last lines
         diagnostics = [line for line in last_lines if any(d in line for d in TLS_DIAGNOSTICS)]
         older_natron = "SOAK no natron.quit(): no abort" in last_lines  # it can't abort: exit status 0
@@ -538,7 +620,7 @@ def one_run(index, renderer, wrapper, work, graph, setup, driver, config, opts, 
             break
         if diagnostics:
             summary["result"] = "FAIL"
-            summary["details"] = "clip thread storage removed during an action; log: %s" % log
+            summary["details"] = "a diagnostic of the thread storage of an action; log: %s" % log
             sys.stdout.write("\n".join(diagnostics[:20]) + "\n")
             break
     summary["seconds"] = round(time.time() - start, 1)
@@ -621,6 +703,8 @@ def run_soak(renderer, wrapper, work, opts):
     runs = opts.runs or len(combos)
     deadline = time.time() + opts.duration if opts.duration else None
     summaries = []
+    first_cycle = first_cycle_runs(len(combos), len(configs))
+    setup_failed = False
     while True:
         index = len(summaries)
         more = index < runs if deadline is None else time.time() < deadline
@@ -634,6 +718,9 @@ def run_soak(renderer, wrapper, work, opts):
         with_stats = (index // len(combos)) % 2 == 0  # every other run of each (graph, driver)
         summaries.append(one_run(index, renderer, wrapper, work, graph, setups[graph], driver, config, opts,
                                  with_stats))
+        if len(summaries) == first_cycle and all_failed_without_stall(summaries):
+            setup_failed = True
+            break
     with open(os.path.join(work, "summary.json"), "w") as f:
         json.dump(summaries, f, indent=1)
     failed = [s for s in summaries if s["result"] != "ok"]
@@ -644,7 +731,36 @@ def run_soak(renderer, wrapper, work, opts):
              sum(s["seconds"] for s in summaries), max(s["longest_gap"] for s in summaries)))
     for s in failed:
         print("  run %(run)d %(graph)s %(driver)s %(config)s: %(result)s %(details)s" % s)
+    if setup_failed:
+        print(SETUP_FAILURE % len(summaries))
+    if opts.job_summary:
+        write_job_summary(opts.job_summary, summaries, setup_failed)
     return 1 if failed else 0
+
+
+def first_cycle_runs(combos, configs):
+    """The number of runs of the first full cycle: every (graph, driver) with every configuration (see run_soak()),
+    and at least MIN_SETUP_FAILURE_RUNS, so that one random failure of a soak of one combination doesn't stop it."""
+    return max(combos * configs, MIN_SETUP_FAILURE_RUNS)
+
+
+def all_failed_without_stall(summaries):
+    """Whether every run failed, and none by a stall (#2737): the soak can't run at all (e.g. NatronRenderer rejects
+    an option, a plug-in is missing, the graph is broken), or the same failure repeats in every run, and more runs
+    would only fail the same way."""
+    return bool(summaries) and all(s["result"] == "FAIL" for s in summaries)
+
+
+def write_job_summary(path, summaries, setup_failed):
+    """Appends the result of the soak to path, the job summary of a GitHub Actions job (--job-summary)."""
+    failed = [s for s in summaries if s["result"] != "ok"]
+    stalls = sum(s["result"] == "STALL" for s in failed)
+    if setup_failed:
+        line = SETUP_FAILURE % len(summaries)
+    else:
+        line = "Soak: %d runs, %d failed (%d stalls)" % (len(summaries), len(failed), stalls)
+    with open(path, "a") as f:
+        f.write(line + "\n")
 
 
 def main(argv):
@@ -658,6 +774,11 @@ def main(argv):
         print("SKIP: the writers of openfx-io need an OpenColorIO configuration: set OCIO")
         return natronrunner.SKIP
     opts.idiff_path = opts.idiff or shutil.which("idiff") or ""
+    # a package or commit from before --cache-dir (render_soak.yml package_run_id, natron_ref) rejects it: use
+    # NATRON_DISK_CACHE_PATH alone
+    natronrunner.CACHE_DIR_OPTION = natronrunner.has_cache_dir_option(wrapper + [opts.renderer])
+    if not natronrunner.CACHE_DIR_OPTION:
+        print("%s has no --cache-dir option: the runs set NATRON_DISK_CACHE_PATH only" % opts.renderer)
     work = opts.out or tempfile.mkdtemp(prefix="natron-soak-")
     os.makedirs(work, exist_ok=True)
     try:

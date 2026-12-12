@@ -162,7 +162,7 @@ Member functions description
     :rtype: :class:`float`
 
 
-    Signed noise w/ range -1 to 1 formed with original perlin noise at location (C2 interpolant)
+    Signed noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7, formed with original perlin noise at location (C2 interpolant)
 
 
 .. method:: ExprUtils.vnoise(p)
@@ -184,7 +184,7 @@ Member functions description
     :param p: :class:`ColorTuple<NatronEngine.ColorTuple>`
     :rtype: :class:`float`
 
-    4D signed noise w/ range -1 to 1 formed with original perlin noise at location (C2 interpolant)
+    4D signed noise, mostly between -0.5 and 0.5 and at most about -0.7 to 0.7, formed with original perlin noise at location (C2 interpolant)
 
 .. method:: ExprUtils.vnoise4(p)
 

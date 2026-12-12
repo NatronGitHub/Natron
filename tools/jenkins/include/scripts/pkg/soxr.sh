@@ -19,8 +19,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/soxr.pc" ] |
     mkdir tmp_build
     pushd tmp_build
     cmake .. -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF"  -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DBUILD_TESTS=no -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE"
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     rm -rf "soxr-${SOXR_VERSION}-Source"

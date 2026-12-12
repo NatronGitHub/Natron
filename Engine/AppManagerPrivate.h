@@ -55,7 +55,9 @@
 #include "Engine/FrameEntry.h"
 #include "Engine/Image.h"
 #include "Engine/GPUContextPool.h"
+#include "Engine/GPURender.h"
 #include "Engine/GenericSchedulerThreadWatcher.h"
+#include "Engine/MemoryPressure.h"
 #include "Engine/TLSHolder.h"
 
 #include "Engine/EngineFwd.h"
@@ -98,6 +100,7 @@ public:
     ImageCachePtr _nodeCache; //< Images cache
     ImageCachePtr _diskCache; //< Images disk cache (used by DiskCache nodes)
     FrameEntryCachePtr _viewerCache; //< Viewer textures cache
+    std::unique_ptr<MemoryPressureMonitor> memoryPressureMonitor; //< trims _nodeCache when the system is short of memory
     // The cache IDs of the live nodes of all the projects, and those of the destroyed nodes that no node may get,
     // protected by cacheIDsMutex (see AppManager::reserveCacheID())
     QMutex cacheIDsMutex;
@@ -220,6 +223,8 @@ public:
     AppManager::OpenGLContextSaver openGLContextSaver;
 
     std::unique_ptr<GPUContextPool> renderingContextPool;
+    /// the GPU APIs of this build (GPURender.h), by GPUApi; OpenGL's is renderingContextPool's
+    std::array<std::unique_ptr<GPUApiBackend>, 4> gpuBackends;
     std::unique_ptr<QCoreApplication> _qApp;
 
 public:
@@ -255,10 +260,14 @@ public:
 
     /// lists the OpenGL renderers and checks the rendering requirements (once, at startup, before the plug-in scan)
     void probeOpenGLRendering();
+    void probeGPUApis();
 
     void tearDownGL();
 
     void setViewerCacheTileSize();
+
+    // creates memoryPressureMonitor, once _nodeCache exists, and starts its thread
+    void startMemoryPressureMonitor();
 
     void handleCommandLineArgs(int argc, char** argv);
     void handleCommandLineArgsW(int argc, wchar_t** argv);

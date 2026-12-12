@@ -63,6 +63,9 @@ struct PasteUndoCommandPrivate
     int targetDimension;
     KnobSerializationPtr originalSerialization;
     KnobIPtr fromKnob;
+    RotoItemKnobStates itemStates; // the selected Roto items that kept their own value before the paste
+    ChoiceKeyframeOptionStates options; // the missing options that the keyframes kept before the paste
+    ChoiceActiveEntryState activeEntry; // the active entry of a menu before the paste
 
     PasteUndoCommandPrivate()
         : knob()
@@ -70,6 +73,9 @@ struct PasteUndoCommandPrivate
         , fromDimension(-1)
         , targetDimension(-1)
         , originalSerialization()
+        , itemStates()
+        , options()
+        , activeEntry()
     {
         originalSerialization = std::make_shared<KnobSerialization>();
     }
@@ -140,11 +146,22 @@ void
 PasteUndoCommand::undo()
 {
     copyFrom(_imp->originalSerialization->getKnob(), false);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _imp->itemStates.restore();
+    // the keyframes get back the missing options that they kept
+    _imp->options.restore();
+    // a menu gets back its active entry, which the value set back (Paste Value) or the copy of the recorded knob, which
+    // has no options (Paste Link), replaced: a menu that was never set stays so, a set one keeps its option (#2744)
+    _imp->activeEntry.restore();
 } // undo
 
 void
 PasteUndoCommand::redo()
 {
+    // the selected Roto items that keep their own value, which the paste replaces (#2533)
+    _imp->itemStates.record( _imp->knob.lock()->getKnob() );
+    _imp->options.record( _imp->knob.lock()->getKnob() );
+    _imp->activeEntry.record( _imp->knob.lock()->getKnob() );
     copyFrom(_imp->fromKnob, true);
 } // undo
 
@@ -153,22 +170,33 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
                            bool isRedo)
 {
     KnobIPtr internalKnob = _imp->knob.lock()->getKnob();
+    // the paste, and its undo, are one value change of the parameter, reported with all its pasted dimensions
+    KnobDimensionsChange_RAII change(internalKnob);
 
     switch (_imp->type) {
     case eKnobClipBoardTypeCopyAnim: {
+        // The keyframes of a choice param get the options of the copied keyframes, by ID, if the param has them, and
+        // the options that the copied param keeps while they are missing (KnobChoice::copyKeyframeOptions()); the
+        // others keep their indices. The undo gives back the target's (undo()). Read before the copy, which may be to
+        // the same param.
+        KnobChoice* toChoice = dynamic_cast<KnobChoice*>( internalKnob.get() );
+        KnobChoice* fromChoice = (isRedo && toChoice) ? dynamic_cast<KnobChoice*>( serializedKnob.get() ) : NULL;
+        std::vector<KnobChoice::KeyframeOptions> fromOptions;
+        for (int i = 0; fromChoice && i < fromChoice->getDimension(); ++i) {
+            fromOptions.push_back( fromChoice->copyKeyframeOptions(i) );
+        }
         internalKnob->beginChanges();
         for (int i = 0; i < internalKnob->getDimension(); ++i) {
             if ( ( _imp->targetDimension == -1) || ( i == _imp->targetDimension) ) {
-                CurvePtr fromCurve;
-                if ( ( i == _imp->targetDimension) && ( _imp->fromDimension != -1) ) {
-                    fromCurve = serializedKnob->getCurve(ViewIdx(0), _imp->fromDimension);
-                } else {
-                    fromCurve = serializedKnob->getCurve(ViewIdx(0), i);
-                }
+                const int fromDimension = ( ( i == _imp->targetDimension) && ( _imp->fromDimension != -1) ) ? _imp->fromDimension : i;
+                CurvePtr fromCurve = serializedKnob->getCurve(ViewIdx(0), fromDimension);
                 if (!fromCurve) {
                     continue;
                 }
                 internalKnob->cloneCurve(ViewIdx(0), i, *fromCurve);
+                if ( fromDimension < (int)fromOptions.size() ) {
+                    toChoice->pasteKeyframeOptions(fromOptions[fromDimension], i);
+                }
             }
         }
         internalKnob->endChanges();
@@ -231,6 +259,8 @@ PasteUndoCommand::copyFrom(const KnobIPtr& serializedKnob,
         break;
     }
     } // switch
+    // reported here, not by the destructor (see KnobDimensionsChange_RAII)
+    change.end();
 } // redo
 
 namespace {
@@ -443,12 +473,21 @@ MultipleKnobEditsUndoCommand::undo()
     if (holder) {
         holder->endChanges();
     }
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 } // MultipleKnobEditsUndoCommand::undo
 
 void
 MultipleKnobEditsUndoCommand::redo()
 {
     assert( !knobs.empty() );
+    // the selected Roto items that keep their own value, which the edit replaces (#2533)
+    for (ParamsMap::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
+        const KnobGuiPtr knobUI = it->first.lock();
+        if (knobUI) {
+            _itemStates.record( knobUI->getKnob() );
+        }
+    }
     KnobHolder* holder = knobs.begin()->first.lock()->getKnob()->getHolder();
     if (holder) {
         holder->beginChanges();
@@ -657,6 +696,8 @@ MultipleKnobEditsUndoCommand::mergeWith(const QUndoCommand *command)
     }
 
     //qDebug() << "mergeWith succeeded";
+    _itemStates.append(knobCommand->_itemStates);
+
     return true;
 }
 
@@ -735,6 +776,8 @@ RestoreDefaultsCommand::undo()
         }
     }
     app->addMultipleKeyframeIndicatorsAdded(times, true);
+    // the selected Roto items that kept their own value get it back (#2533)
+    _itemStates.restore();
 
     holder->incrHashAndEvaluate(true, true);
     if ( app ) {
@@ -763,6 +806,8 @@ RestoreDefaultsCommand::redo()
             continue;
         }
         knobs.push_back(itKnob);
+        // the selected Roto items that keep their own value, which the reset replaces (#2533)
+        _itemStates.record(itKnob);
         if ( itKnob->getHolder() && itKnob->getHolder()->getApp() ) {
             int dim = itKnob->getDimension();
             for (int i = 0; i < dim; ++i) {

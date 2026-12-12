@@ -195,8 +195,10 @@ else
     echo "APPLNtrn" > "${package}/Contents/PkgInfo"
 fi
 
-for bin in IO Misc CImg Arena GMIC Shadertoy Extra Magick OCL; do
-    ofx_binary="${package}/Contents/Plugins/OFX/Natron/${bin}.ofx.bundle/Contents/MacOS/${bin}.ofx"
+# every plug-in bundle (GMIC<G'MIC major>.ofx.bundle among them: GMIC4.ofx.bundle, #2671)
+for bundle in "${package}/Contents/Plugins/OFX/Natron"/*.ofx.bundle; do
+    bin="$(basename "$bundle" .ofx.bundle)"
+    ofx_binary="${bundle}/Contents/MacOS/${bin}.ofx"
 
     #Strip binary
     if [ -x "$ofx_binary" ] && [ "$COMPILE_TYPE" != "debug" ]; then
@@ -1026,6 +1028,18 @@ done
 
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${package}/Contents/Frameworks" "${package}/Contents/Plugins/OFX/Natron/"*.ofx.bundle/Contents/Libraries
+# The corresponding source of the package (#2366): no LGPL library linked statically (checked
+# before the binaries are stripped below; the plug-ins' strip above is for Universal i386
+# builds only), then SOURCES.txt (where the source is, on SourceForge) and the manifest of every source, which the
+# maintainer's "tools/license/source-archive.sh stage" reads to upload the sources
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${package}"
+source_archive_git=()
+for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
+    if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
+done
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p macos -a "$(uname -m)" -n "$TMP_PATH/Natron" \
+    -o "${package}/Contents/Resources/sources" -s "${package}/Contents/Resources/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"} \
+    "${package}/Contents"
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
@@ -1090,14 +1104,13 @@ if [ -x "${NATRON_PYTHON}" ]; then
     #"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" "${package}/Contents/Frameworks/Python.framework" "${DYNLOAD}/"*.so
     echo "*** Installing pip"
     pushd "${PYDIR}/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT)
-    fetch_get_pip
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones), at the versions
+    # and with the sha256 of sdk-common.sh and common.sh, installed by the SDK's Python into the
+    # bundle's site-packages
     PYTHON_PATH="$SDK_HOME/lib/python${PYVER}"
-    #"${CODESIGN}" "${CODE_SIGN_OPTS[@]}" get-pip.py
-    "${PY_EXE}" get-pip.py "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}" --target "${PYDIR}/site-packages"
-    rm get-pip.py
-    # qtpy, and other useful Python packages
-    "${PY_EXE}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}" "$BUNDLED_PYTHON_PSUTIL" --upgrade --target "${PYDIR}/site-packages"
+    bundle_python_packages "${PY_EXE}" --upgrade --target "${PYDIR}/site-packages" -- \
+        "${PYTHON_SETUPTOOLS_REQUIREMENTS[@]}" "$PYTHON_PACKAGING_REQUIREMENT" \
+        "${BUNDLED_PYTHON_REQUIREMENTS[@]}" "$BUNDLED_PYTHON_PSUTIL"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${PY_EXE}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true

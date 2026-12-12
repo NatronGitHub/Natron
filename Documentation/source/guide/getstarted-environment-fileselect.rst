@@ -13,8 +13,8 @@ Opening and saving projects
 
 *Open Project...* shows the three kinds of project files: ``.ntp`` files
 (binary or text) and ``.py`` projects saved as Python scripts. *Save Project
-As..* has a *File format* menu: *Binary*, *Text (Natron 2.5 compatible)* or
-*Python script*. It starts with the format of the project, or, for a new
+As..* has a *File format* menu: *Binary*, *Text (XML)* or *Python
+script*. It starts with the format of the project, or, for a new
 project, with the one set by the *Save projects as binary by default*
 preference. The extension of the chosen format (``.ntp`` or ``.py``) is added
 to the file name. See :doc:`compositing-projects-saving` for the formats.

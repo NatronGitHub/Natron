@@ -151,27 +151,65 @@ RotoSmear::isIdentity(double time,
 // drags the colours under it by about half its brush size.
 static const double kSmearDrag = 0.5;
 
-// Paints one dot of the smear, centred at center (in pixels): under the mask of the dot, the image moves by offset
+// The mask of one dot of the smear, centred at center (in pixels), into mask (by rows from the bottom one); returns its
+// bounds in the image. It is the dab of the other strokes, of that radius, hardness and opacity (#2469), or, for the
+// strokes of a Natron 2.5 project, natron25Dot, the dot of Natron 2.5 ((brush size + 1) pixels wide, centred at half
+// the brush size).
+static RectI
+renderSmearDotMask(const double radius,
+                   const double hardness,
+                   const double opacity,
+                   const Point& center,
+                   const CairoImageWrapper* natron25Dot,
+                   const RectI& imageBounds,
+                   std::vector<float>* mask)
+{
+    RectI dotBounds;
+
+    if (natron25Dot) {
+        const int maskWidth = cairo_image_surface_get_width(natron25Dot->cairoImg);
+        const int maskHeight = cairo_image_surface_get_height(natron25Dot->cairoImg);
+        const int maskStride = cairo_image_surface_get_stride(natron25Dot->cairoImg);
+        const unsigned char* maskData = cairo_image_surface_get_data(natron25Dot->cairoImg);
+        const int x1 = static_cast<int>( std::floor(center.x - (maskWidth - 1) / 2. + 0.5) );
+        const int y1 = static_cast<int>( std::floor(center.y - (maskHeight - 1) / 2. + 0.5) );
+        dotBounds = RectI(x1, y1, x1 + maskWidth, y1 + maskHeight).intersect(imageBounds);
+        mask->assign(static_cast<std::size_t>( dotBounds.width() ) * dotBounds.height(), 0.f);
+        for (int y = dotBounds.y1; y < dotBounds.y2; ++y) {
+            for (int x = dotBounds.x1; x < dotBounds.x2; ++x) {
+                (*mask)[static_cast<std::size_t>(y - dotBounds.y1) * dotBounds.width() + (x - dotBounds.x1)] =
+                    Image::convertPixelDepth<unsigned char, float>(maskData[(y - y1) * maskStride + (x - x1)]);
+            }
+        }
+    } else {
+        dotBounds = RectI( static_cast<int>( std::floor(center.x - radius) ) - 1,
+                           static_cast<int>( std::floor(center.y - radius) ) - 1,
+                           static_cast<int>( std::ceil(center.x + radius) ) + 1,
+                           static_cast<int>( std::ceil(center.y + radius) ) + 1 ).intersect(imageBounds);
+        mask->assign(static_cast<std::size_t>( dotBounds.width() ) * dotBounds.height(), 0.f);
+        if ( !dotBounds.isNull() ) {
+            RotoContext::renderBrushDab(radius, hardness, opacity, center, dotBounds, mask);
+        }
+    }
+
+    return dotBounds;
+}
+
+// Paints one dot of the smear: under mask (of bounds dotBounds, see renderSmearDotMask()), the image moves by offset
 // (in pixels, sampled bilinearly: the offset is a fraction of a pixel for the usual brush spacings, #2396).
 static void
-renderSmearDot(const unsigned char* maskData,
-               const int maskStride,
-               const int maskWidth,
-               const int maskHeight,
-               const Point& center,
+renderSmearDot(const std::vector<float>& mask,
+               const RectI& dotBounds,
                const Point& offset,
                const int nComps,
                const ImagePtr& outputImage)
 {
-    // the mask is (brush size + 1) pixels wide, the dot centred at half the brush size
-    const int x1 = static_cast<int>( std::floor(center.x - (maskWidth - 1) / 2. + 0.5) );
-    const int y1 = static_cast<int>( std::floor(center.y - (maskHeight - 1) / 2. + 0.5) );
     const RectI imageBounds = outputImage->getBounds();
-    const RectI dotBounds = RectI(x1, y1, x1 + maskWidth, y1 + maskHeight).intersect(imageBounds);
 
     if ( dotBounds.isNull() ) {
         return;
     }
+    const int maskWidth = dotBounds.width();
     // a copy of the image under the dot before it moves, one more pixel around for the interpolation
     const RectI srcBounds = RectI( static_cast<int>( std::floor(dotBounds.x1 - offset.x) ) - 1,
                                    static_cast<int>( std::floor(dotBounds.y1 - offset.y) ) - 1,
@@ -197,14 +235,14 @@ renderSmearDot(const unsigned char* maskData,
     };
 
     for (int y = dotBounds.y1; y < dotBounds.y2; ++y) {
-        const unsigned char* maskRow = maskData + (y - y1) * maskStride;
+        const float* maskRow = &mask[static_cast<std::size_t>(y - dotBounds.y1) * maskWidth];
         float* dstPixels = reinterpret_cast<float*>( wacc.pixelAt(dotBounds.x1, y) );
         assert(dstPixels);
         const double sy = y - offset.y;
         const int sy0 = static_cast<int>( std::floor(sy) );
         const float fy = static_cast<float>(sy - sy0);
         for (int x = dotBounds.x1; x < dotBounds.x2; ++x, dstPixels += nComps) {
-            const float maskScale = Image::convertPixelDepth<unsigned char, float>(maskRow[x - x1]);
+            const float maskScale = maskRow[x - dotBounds.x1];
             if (maskScale <= 0.f) {
                 continue;
             }
@@ -287,16 +325,14 @@ RotoSmear::render(const RenderActionArgs& args)
     // it); both are recorded for the next call to render while the smear is being painted
     std::pair<Point, double> prev, cur;
     bool bgInitialized = false;
-    CairoImageWrapper imgWrapper;
-    if ( !RotoContext::allocateAndRenderSingleDotStroke(brushSizePixel, brushHardness, opacity, imgWrapper) ) {
+    const double brushRadius = brushSizePixel / 2.;
+    // the Smear strokes of a Natron 2.5 project keep the dot of Natron 2.5, as the other strokes keep its dab (#2469)
+    CairoImageWrapper natron25Dot;
+    const bool natron25Brush = stroke->getNatron25BrushKnob()->getValueAtTime(args.time);
+    if ( natron25Brush && !RotoContext::allocateAndRenderSingleDotStroke(brushSizePixel, brushHardness, opacity, natron25Dot) ) {
         return eStatusFailed;
     }
-
-
-    int maskWidth = cairo_image_surface_get_width(imgWrapper.cairoImg);
-    int maskHeight = cairo_image_surface_get_height(imgWrapper.cairoImg);
-    int maskStride = cairo_image_surface_get_stride(imgWrapper.cairoImg);
-    unsigned char* maskData = cairo_image_surface_get_data(imgWrapper.cairoImg);
+    std::vector<float> dotMask;
 
     for (std::list<std::list<std::pair<Point, double> > >::const_iterator itStroke = strokes.begin(); itStroke != strokes.end(); ++itStroke) {
         int firstPoint = (int)std::floor( (itStroke->size() * writeOnStart) );
@@ -410,7 +446,10 @@ RotoSmear::render(const RenderActionArgs& args)
                     offset.x *= maxOffset / offsetLength;
                     offset.y *= maxOffset / offsetLength;
                 }
-                renderSmearDot(maskData, maskStride, maskWidth, maskHeight, renderPoint.first, offset, nComps, plane->second);
+                const RectI dotBounds = renderSmearDotMask(brushRadius, brushHardness, opacity, renderPoint.first,
+                                                           natron25Brush ? &natron25Dot : nullptr,
+                                                           plane->second->getBounds(), &dotMask);
+                renderSmearDot(dotMask, dotBounds, offset, nComps, plane->second);
                 prev = renderPoint;
                 cur = renderPoint;
                 distToNext = 0;

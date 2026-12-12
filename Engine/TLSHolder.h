@@ -91,6 +91,13 @@ protected:
 
 
 /**
+ * @brief The calling thread, for the diagnostics of its thread-local storage (#2124): its QThread (the key of the
+ * storage), the name of the QThread, the id that the debuggers show (two threads with one QThread would share a
+ * storage), and whether it is the main thread.
+ **/
+std::string currentThreadDescription();
+
+/**
  * @brief Stores globally to the application any thread-local storage object so that it gets
  * destroyed when all threads are shutdown.
  **/
@@ -182,6 +189,12 @@ public:
 
     std::shared_ptr<T> getTLSData() const;
     std::shared_ptr<T> getOrCreateTLSData() const;
+
+    /**
+     * @brief The part of getOrCreateTLSData() after its lookup found no data for this thread: inserts new data, or, if
+     * the thread has data (the lookup missed it), returns that and reports it. Public for its test.
+     **/
+    std::shared_ptr<T> createTLSDataAfterMiss() const;
 
 private:
 

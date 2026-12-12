@@ -19,7 +19,7 @@ project settings from its script name, or ``None`` if there is none::
 The script names of the project settings, by tab of the panel:
 
 - *Settings*: ``projectPaths``, ``outputFormat``, ``newFormat``, ``autoPreviews``, ``frameRange``,
-  ``lockRange``, ``frameRate``, ``gpuRendering``, ``natron25AlphaToColor``;
+  ``lockRange``, ``frameRate``, ``gpuRendering``;
 - *Views*: ``viewsList``, ``setupForStereo``;
 - *Layers*: ``defaultLayers``, which is not available from Python (``getProjectParam()`` returns
   ``None``): add a layer with ``app.addProjectLayer()`` instead (see :ref:`projectSettings-layers`);
@@ -28,6 +28,11 @@ The script names of the project settings, by tab of the panel:
   ``creationDate``, ``lastSaveDate``, ``comments``;
 - *Python*: the project callbacks, ``afterProjectLoad``, ``beforeProjectSave``,
   ``beforeProjectClose``, ``afterNodeCreated`` and ``beforeNodeRemoval`` (see :ref:`callbacks`).
+
+The hidden setting ``natron25AlphaToColor`` (:ref:`Natron 2.5 Alpha to Color <project-natron25-alpha-to-color>`)
+is not in the panel. It is on in a project saved by Natron 2.5 or earlier, and off in a new project;
+a script turns it on with ``app.getProjectParam("natron25AlphaToColor").set(True)``, and the project
+saves it while it is on.
 
 The tooltip of each parameter in the panel shows its script name. The project settings are also
 declared as attributes of the project, e.g. ``app.frameRange``.

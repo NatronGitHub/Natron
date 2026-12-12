@@ -5,7 +5,9 @@ pkgbase=mingw-w64-natron_${_realname}
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
 # The same version as Natron's macOS build (tools/MacPorts/graphics/openimageio).
 # Built against natron_libraw-gpl3 (in its private prefix), with JPEG XL (#980) and without FFmpeg.
-pkgver=3.1.17.0
+# The same optional formats as macOS and Linux: GIF, WebP, HTJ2K (OpenJPH), Ultra HDR JPEG
+# (libultrahdr), and no TBB.
+pkgver=3.2.3.0
 pkgrel=3
 pkgdesc="A library for reading and writing images, including classes, utilities, and applications (mingw-w64)"
 arch=('any')
@@ -28,11 +30,16 @@ depends=("${MINGW_PACKAGE_PREFIX}-boost"
          "${MINGW_PACKAGE_PREFIX}-libpng"
          "${MINGW_PACKAGE_PREFIX}-natron_libraw-gpl3>=0.22.3"
          "${MINGW_PACKAGE_PREFIX}-libtiff"
+         # Ultra HDR JPEG (a JPEG with an HDR gain map); Natron's libultrahdr, without OpenGL ES
+         # (mingw-w64-libultrahdr, which replaces MSYS2's)
+         "${MINGW_PACKAGE_PREFIX}-libultrahdr"
          "${MINGW_PACKAGE_PREFIX}-libwebp"
          "${MINGW_PACKAGE_PREFIX}-opencolorio"
          "${MINGW_PACKAGE_PREFIX}-openexr"
          "${MINGW_PACKAGE_PREFIX}-imath"
          "${MINGW_PACKAGE_PREFIX}-openjpeg2"
+         # HTJ2K (.j2c): OpenJPH, otherwise OpenJPEG decodes it
+         "${MINGW_PACKAGE_PREFIX}-openjph"
          "${MINGW_PACKAGE_PREFIX}-zlib"
          # with OIIO_INTERNALIZE_FMT=OFF, the public headers include <fmt/format.h>
          # and OpenImageIOConfig.cmake calls find_dependency(fmt)
@@ -47,14 +54,26 @@ options=('strip' 'buildflags' '!debug')
 source=(https://github.com/AcademySoftwareFoundation/OpenImageIO/archive/v${pkgver}/${_realname}-${pkgver}.tar.gz
         0000-workaround-ansidecl-h-PTR-define-conflict.patch
         0002-mingw-putenv.patch
-        0003-mingw-no-msvc-manifest-flag.patch
         oiio-3.1-invalidatespec.patch
+        oiio-3.2.3-jpeg2000-miplevels.patch
+        oiio-3.2.3-jpeg2000-small-write.patch
+        oiio-3.2.3-oiiotool-croptofull-miplevels.patch
+        oiio-3.2.3-jpeg-ioproxy-reopen.patch
+        oiio-3.2.3-jpeg-reducedresolutions.patch
+        oiio-3.2.3-raw-reducedresolutions.patch
+        oiio-3.2.3-jpeg-uhdr-colorspace.patch
        )
-sha256sums=('92a26c0af4ffc6676d72d9dfe0e991eb45fdf3192abee3d0855a24d6c721b013'
+sha256sums=('c6d1211d3869852032eaaffe9a22f964ff2fe0feeee6b93b115dfb57c50a816e'
             '9e4e21333676268a91c0f4e7676aeab7658e5f748e7e5cfe43a92f0fd7931229'
             'a03bcafded0808f9894d26b55a2bf26e69ce0676bf73d8a512ec1546de16ca34'
-            '3c96f69cc8c1317ecc0cac1f61b727142dda982c0a0f8b1d69e0241b48ccac19'
             '91085ca7ff87e6427751d5b5ee48bc92a8c555925fc7077935d32f530c9472c8'
+            '11175a254bfbc6a8c28424dccf1052abfb47f388dafe49e08c258a5ae05d6c1c'
+            '2db5246cb30cdc1d32807342cfada4180391a5f518516054fd2c85b673dcf993'
+            '0d62e57ce791196b853779615fa9dcaf4582f596218691facd249e8d655e40c9'
+            '34ae54d250e6fee0eecf3eb39c326f91f7c2283b85714934849475ff07684343'
+            '601dfd08aacd6e477ab732466a15e914c671ee7041f8449b0183ae22748e3466'
+            'a5eb047fb29fd11d55ec7f7e48a94c73b92a6efe0a2220601d489120f78ddf45'
+            '6c5b185c0dfe5f000aa784c2eb8f06235c26f8585f96ec8996550a8b1779ee18'
            )
 
 # Helper macros to help make tasks easier #
@@ -68,14 +87,27 @@ apply_patch_with_msg() {
 
 prepare() {
   cd ${srcdir}/OpenImageIO-${pkgver}
-  # MinGW fixes: 0000 and 0002 from MSYS2's openimageio; 0003 passes the
-  # MSVC-only /MANIFEST:NO link flag only to MSVC (OIIO 3.1 passes it to MinGW's ld too)
+  # MinGW fixes from MSYS2's openimageio (OIIO 3.2 already passes /MANIFEST:NO to MSVC only)
   apply_patch_with_msg \
     0000-workaround-ansidecl-h-PTR-define-conflict.patch \
-    0002-mingw-putenv.patch \
-    0003-mingw-no-msvc-manifest-flag.patch
+    0002-mingw-putenv.patch
   # Natron: do not clear subimages in invalidate_spec() (thread safety), as on macOS
   patch -Nbp0 -i "${srcdir}/oiio-3.1-invalidatespec.patch"
+  # Natron: the JPEG 2000 reader exposes every resolution as a MIP level when the caller
+  # asks for them (open hint oiio:ReducedResolutions), as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-miplevels.patch"
+  # Natron: the JPEG 2000 writer writes images under 32 pixels and reports encoder failures, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg2000-small-write.patch"
+  # Natron: oiiotool keeps the MIP levels when it crops an image to its display window, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-oiiotool-croptofull-miplevels.patch"
+  # Natron: the JPEG reader keeps the caller's IOProxy when it reopens the file, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-ioproxy-reopen.patch"
+  # Natron: the JPEG reader exposes its 1/2, 1/4 and 1/8 scales as MIP levels on request, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-reducedresolutions.patch"
+  # Natron: the RAW reader exposes LibRaw's half-size processing as MIP level 1 on request, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-raw-reducedresolutions.patch"
+  # Natron: an Ultra HDR JPEG decoded to linear half-float gets a linear color space, as on macOS
+  patch -Nbp0 -i "${srcdir}/oiio-3.2.3-jpeg-uhdr-colorspace.patch"
 }
 
 build() {
@@ -109,8 +141,11 @@ build() {
     -DBUILD_TESTING=OFF \
     -DSTOP_ON_WARNING=OFF \
     -DUSE_GIF=ON \
+    -DUSE_WEBP=ON \
+    -DUSE_LIBUHDR=ON \
     -DUSE_HEIF=ON \
     -DUSE_OPENJPEG=ON \
+    -DUSE_OPENJPH=ON \
     -DUSE_LIBRAW=ON \
     -DUSE_NUKE=OFF \
     -DLibRaw_ROOT="${MINGW_PREFIX}/libraw-gpl3" \
@@ -121,7 +156,7 @@ build() {
     -DUSE_PTEX=OFF \
     -DUSE_DICOM=OFF \
     -DUSE_JXL=ON \
-    -DOpenImageIO_REQUIRED_DEPS=JXL \
+    -DOpenImageIO_REQUIRED_DEPS="JXL;openjph;libuhdr;WebP;GIF" \
     -DUSE_OPENVDB=OFF \
     -DUSE_TBB=OFF \
     -DCMAKE_SHARED_LINKER_FLAGS=" -Wl,--export-all-symbols -Wl,--enable-auto-import " \

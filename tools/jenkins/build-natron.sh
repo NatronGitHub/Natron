@@ -215,8 +215,16 @@ case "$NATRON_BUILD_CONFIG" in
         fi
         CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG="$NATRON_BUILD_CONFIG" -DNATRON_BUILD_NUMBER="$NATRON_BUILD_NUMBER")
         ;;
-    SNAPSHOT|STABLE)
-        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG="$NATRON_BUILD_CONFIG")
+    SNAPSHOT)
+        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG=SNAPSHOT)
+        # its date (CURRENT_DATE is YYYYMMDDHHMM, common.sh), that the update check compares with the latest
+        # weekly build's (LATEST_WEEKLY-<os>-<arch>.txt: the date of the weekly run, never later than this one)
+        if [[ ${CURRENT_DATE:-} =~ ^[0-9]{8} ]]; then
+            CMAKE_FLAGS+=(-DNATRON_BUILD_DATE="${CURRENT_DATE:0:8}")
+        fi
+        ;;
+    STABLE)
+        CMAKE_FLAGS+=(-DNATRON_BUILD_CONFIG=STABLE)
         ;;
     CUSTOM)
         if [ -z "${NATRON_CUSTOM_BUILD_USER_NAME:-}" ]; then
@@ -242,11 +250,12 @@ if [ "$PKGOS" = "OSX" ]; then
     )
 fi
 
-if command -v ninja >/dev/null 2>&1; then
-    CMAKE_FLAGS+=(-G Ninja)
-elif [ "$PKGOS" = "Windows" ]; then
-    CMAKE_FLAGS+=(-G "MSYS Makefiles")
+# every CMake build uses Ninja (the SDKs, MacPorts and MSYS2 provide it)
+if ! command -v ninja >/dev/null 2>&1; then
+    echo "Error: ninja not found in PATH"
+    exit 1
 fi
+CMAKE_FLAGS+=(-G Ninja)
 
 # Extra cmake flags passed from the command line (split on spaces, no globbing)
 read -r -a CMAKE_FLAGS_EXTRA <<< "${NATRON_EXTRA_CMAKE_FLAGS:-}"
@@ -320,17 +329,18 @@ fi
 if [ "$PKGOS" = "Linux" ]; then
     rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
     ln -sf "$SDK_HOME"/lib .
-    # Note: Several suppression files can be passed to valgrind.
-    # There is an automatic tool to generate libc/libstdc++/Qt
-    # suppressions at https://github.com/AlekSi/valgrind-suppressions
     # run_with_backtrace (common.sh): a hung test prints the backtraces of all threads (#2137)
     if [ "${ARCH:-$(uname -m)}" = aarch64 ]; then
         # valgrind is about 10 times slower on aarch64 than on x86_64: the suite doesn't fit in
         # the time limit (the x86_64 build runs it under valgrind)
         run_with_backtrace 1800 env LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" "${TEST_BINARY_TO_RUN}"
     else
-        # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh)
-        run_with_backtrace 1800 env GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TEST_BINARY_TO_RUN}"
+        # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
+        # the suite took 21 min under valgrind on a GitHub x86_64 runner on 2026-12-06, 30 min on 2026-12-09
+        # NATRON_VALGRIND (common.sh): fails on any error outside the suppressions
+        status=0
+        run_with_backtrace 3600 env "${NATRON_VALGRIND_ENV[@]}" GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" LD_LIBRARY_PATH="$SDK_HOME/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib:$QTDIR/lib" "${NATRON_VALGRIND[@]}" "${TEST_BINARY_TO_RUN}" || status=$?
+        valgrind_status "$status"
     fi
     rm -f lib || true
     # ITS NOT POSSIBLE TO RUN THE WIN TESTS HERE, DO IT IN THE INSTALLER SCRIPT

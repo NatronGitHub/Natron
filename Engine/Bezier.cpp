@@ -1008,15 +1008,6 @@ Bezier::Bezier(const RotoContextPtr& ctx,
 {
 }
 
-Bezier::Bezier(const Bezier & other,
-               const RotoLayerPtr& parent)
-    : RotoDrawableItem( other.getContext(), other.getScriptName(), other.getParentLayer(), false )
-    , _imp( new BezierPrivate(false) )
-{
-    clone(&other);
-    setParentLayer(parent);
-}
-
 bool
 Bezier::isOpenBezier() const
 {
@@ -2237,6 +2228,45 @@ Bezier::setPointAtIndex(bool feather,
                         double ry)
 {
     setPointAtIndexInternal(true, true, true, feather, false, index, time, x, y, lx, ly, rx, ry);
+}
+
+void
+Bezier::setPointBroken(bool feather,
+                       int index,
+                       bool broken)
+{
+    ///only called on the main-thread
+    assert( QThread::currentThread() == qApp->thread() );
+    {
+        // the render threads read the state with itemMutex held (evaluateAtTime_DeCasteljau_internal()), which is
+        // not recursive: walk the points here instead of calling get*PointAtIndex()
+        QMutexLocker l(&itemMutex);
+        const BezierCPs& points = feather ? _imp->featherPoints : _imp->points;
+        if ( (index < 0) || ( index >= (int)points.size() ) ) {
+            throw std::invalid_argument("Bezier::setPointBroken: Index out of range.");
+        }
+        BezierCPs::const_iterator it = points.begin();
+        std::advance(it, index);
+        if ( (*it)->getBroken() == broken ) {
+            return;
+        }
+        (*it)->setBroken(broken);
+    }
+    // the shape changes: its renders are not valid any more
+    incrementNodesAge();
+}
+
+bool
+Bezier::isPointBroken(bool feather,
+                      int index) const
+{
+    const BezierCPPtr point = feather ? getFeatherPointAtIndex(index) : getControlPointAtIndex(index);
+
+    if (!point) {
+        throw std::invalid_argument("Bezier::isPointBroken: Index out of range.");
+    }
+
+    return point->getBroken();
 }
 
 void

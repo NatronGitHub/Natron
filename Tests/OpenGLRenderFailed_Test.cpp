@@ -56,11 +56,13 @@
 NATRON_NAMESPACE_USING
 
 namespace {
+// OpenGL first: without a usable OpenGL renderer at startup, the plug-in scan doesn't offer the plug-ins that can't
+// render on the CPU (HostSupport's ImageEffect::canRenderOnHost()), and the test is skipped rather than failed
 bool
 canRunTest(const char* pluginID)
 {
-    return NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator }) &&
-           NatronTest::requireOpenGLRendering();
+    return NatronTest::requireOpenGLRendering() &&
+           NatronTestPlugin::requireTestPlugins({ pluginID, kNatronTestPluginGenerator });
 }
 
 // The counters of an OpenGL test plug-in, read before and after a render.
@@ -126,8 +128,14 @@ isCPURender(const ImagePtr& image)
     return p && (p[0] == 1.f) && (p[1] == 1.f) && (p[2] == 1.f) && (p[3] == 1.f);
 }
 }
+// the tests of the suite check that no OfxImage of their renders is left (NoImageLeftTest)
+class OpenGLRenderFailed
+    : public NatronTestPlugin::NoImageLeftTest
+{
+};
 
-TEST(OpenGLRenderFailed, RetriedOnTheCPU)
+
+TEST_F(OpenGLRenderFailed, RetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGPURenderFailed) ) {
         return;
@@ -152,7 +160,7 @@ TEST(OpenGLRenderFailed, RetriedOnTheCPU)
     }
 }
 
-TEST(OpenGLRenderFailed, NoCPURenderIsAnError)
+TEST_F(OpenGLRenderFailed, NoCPURenderIsAnError)
 {
     if ( !canRunTest(kNatronTestPluginGPUOnlyRenderFailed) ) {
         return;
@@ -174,7 +182,7 @@ TEST(OpenGLRenderFailed, NoCPURenderIsAnError)
 }
 
 // kOfxStatErrMemory from the OpenGL render: the frame is rendered again on the CPU.
-TEST(OpenGLRenderFailed, ErrMemoryRetriedOnTheCPU)
+TEST_F(OpenGLRenderFailed, ErrMemoryRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLErrMemory) ) {
         return;
@@ -194,7 +202,7 @@ TEST(OpenGLRenderFailed, ErrMemoryRetriedOnTheCPU)
 }
 
 // kOfxStatErrMemory from the OpenGL render of a plug-in that can't render on the CPU: the render fails.
-TEST(OpenGLRenderFailed, ErrMemoryNoCPURenderIsAnError)
+TEST_F(OpenGLRenderFailed, ErrMemoryNoCPURenderIsAnError)
 {
     if ( !canRunTest(kNatronTestPluginGLOnlyErrMemory) ) {
         return;
@@ -216,7 +224,7 @@ TEST(OpenGLRenderFailed, ErrMemoryNoCPURenderIsAnError)
 // An input too large for a texture, asked for in getRegionsOfInterest: Natron can't load it before the OpenGL
 // render, and renders the frame on the CPU, instead of giving the plug-in no texture or a broken one (which made
 // it render a black frame).
-TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
+TEST_F(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLTextureFailed) ) {
         return;
@@ -242,7 +250,7 @@ TEST(OpenGLRenderFailed, InputTextureFailedRetriedOnTheCPU)
 // renders the input during the action: clipLoadTexture fails with kOfxStatErrMemory (openfx HostSupport's
 // RenderSession: a texture larger than GL_MAX_TEXTURE_SIZE is out of OpenGL memory, NatronGitHub/openfx#430), and the
 // frame is rendered again on the CPU, although the plug-in ignores the failure and returns kOfxStatOK.
-TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
+TEST_F(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
 {
     if ( !canRunTest(kNatronTestPluginGLTextureFailedInRender) ) {
         return;
@@ -267,7 +275,7 @@ TEST(OpenGLRenderFailed, InputTextureFailedInRenderRetriedOnTheCPU)
 }
 
 // An input too large for a texture, for a plug-in that can't render on the CPU: the render fails.
-TEST(OpenGLRenderFailed, InputTextureFailedNoCPURenderIsAnError)
+TEST_F(OpenGLRenderFailed, InputTextureFailedNoCPURenderIsAnError)
 {
     if ( !canRunTest(kNatronTestPluginGLOnlyTextureFailed) ) {
         return;

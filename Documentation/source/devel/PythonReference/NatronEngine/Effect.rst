@@ -21,6 +21,7 @@ Functions
 - def :meth:`canConnectInput<NatronEngine.Effect.canConnectInput>` (inputNumber, node)
 - def :meth:`connectInput<NatronEngine.Effect.connectInput>` (inputNumber, input)
 - def :meth:`connectInputLater<NatronEngine.Effect.connectInputLater>` (inputNumber, input)
+- def :meth:`connectInputWithReformat<NatronEngine.Effect.connectInputWithReformat>` (inputNumber, input)
 - def :meth:`destroy<NatronEngine.Effect.destroy>` ([autoReconnect=true])
 - def :meth:`destroyLater<NatronEngine.Effect.destroyLater>` ([autoReconnect=true])
 - def :meth:`disconnectInput<NatronEngine.Effect.disconnectInput>` (inputNumber)
@@ -225,8 +226,16 @@ Member functions description
 
 .. method:: Effect.beginChanges()
 
-    Starts a begin/End bracket, blocking all evaluation (=renders and callback onParamChanged) that would be issued due to
-    a call to :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect.
+    Starts a begin/end bracket, which delays the renders that a call to
+    :func:`setValue<NatronEngine.IntParam.setValue>` on any parameter of the Effect would start, until
+    :func:`endChanges()<NatronEngine.Effect.endChanges>` ends the outermost bracket.
+
+    The bracket does not delay the callbacks: each change of a parameter calls the onParamChanged callback (and,
+    for an OpenFX plug-in, its instance changed action) at once, during the setValue() call, so that a script that
+    reads a parameter after setting another one sees what the callbacks did. A call that sets several dimensions
+    of one parameter, such as :func:`Double2DParam.set(x, y)<NatronEngine.Double2DParam.set>` or
+    :func:`ColorParam.set(r, g, b, a)<NatronEngine.ColorParam.set>`, is one change: the callback is called once,
+    with all the new values.
 
     Similarly all input changes will not be evaluated until endChanges() is called.
 
@@ -250,9 +259,9 @@ Member functions description
 
 .. method:: Effect.endChanges()
 
-    Ends a begin/end bracket. If the begin/end bracket recursion reaches 0 and there were calls
-    made to :func:`setValue<NatronEngine.IntParam.setValue>` this function will effectively compresss
-    all evaluations into a single one.
+    Ends a begin/end bracket. If it is the outermost bracket and there were calls
+    made to :func:`setValue<NatronEngine.IntParam.setValue>`, this function starts a single render for all
+    of them.
     See :func:`beginChanges()<NatronEngine.Effect.beginChanges>`
 
 
@@ -276,6 +285,10 @@ Effect. This function could return False for one of the following reasons:
     * The *node* cannot have any node connected to it (such as a BackDrop or an Output)
     * This Effect or the given *node* is a child of another node (for trackers only)
     * Connecting *node* would create a cycle in the graph implying that it would create infinite recursions
+    * This Effect does not support inputs with different pixel aspect ratios, and the pixel aspect ratio of *node*
+      differs from the one of its other connected inputs (see
+      :func:`connectInputWithReformat()<NatronEngine.Effect.connectInputWithReformat>`), except while a project or
+      PyPlug script runs
 
 
 .. method:: Effect.connectInput(inputNumber, input)
@@ -288,6 +301,45 @@ Effect. This function could return False for one of the following reasons:
 Connects *input* to the given *inputNumber* of this Effect.
 This function calls internally :func:`canConnectInput()<NatronEngine.Effect.canConnectInput>`
 to determine if a connection is possible.
+
+If this Effect does not support inputs with different pixel aspect ratios (most plug-ins with several inputs, such
+as Merge), and the pixel aspect ratio of *input* differs from the one of its other connected inputs, it raises
+:class:`ValueError`, with a message that names both nodes and their pixel aspect ratios, and connects nothing: the
+result would be wrong, since Natron does not resample the images itself. Insert a Reformat node that resamples
+*input* with :func:`connectInputWithReformat()<NatronEngine.Effect.connectInputWithReformat>`, or catch the error.
+It raises only if the connection is possible otherwise: for the other reasons of
+:func:`canConnectInput()<NatronEngine.Effect.canConnectInput>` (an input that is already connected, a cycle...), it
+returns False. While a project or PyPlug script runs (loading a Python project, creating a PyPlug), the inputs are
+connected as they were saved, without this check: the pixel aspect ratios of the nodes are only known once the whole
+graph is created, and a node whose inputs then differ shows a warning in the Node Graph.
+
+
+.. method:: Effect.connectInputWithReformat(inputNumber, input)
+
+
+    :param inputNumber: :class:`int`
+    :param input: :class:`Effect<NatronEngine.Effect>`
+    :rtype: :class:`Effect<NatronEngine.Effect>`
+
+As :func:`connectInput()<NatronEngine.Effect.connectInput>`, but if this Effect does not support inputs with
+different pixel aspect ratios and the pixel aspect ratio of *input* differs from the one of its other connected
+inputs, it creates a Reformat node (openfx-misc's ``net.sf.openfx.Reformat``) that resamples *input* to that pixel
+aspect ratio (the smallest one, if the other inputs already differ), keeping its displayed size and what lies outside
+of its format, connects *input* to it and it to *inputNumber*, and returns it. *input* is resampled even if its pixel
+aspect ratio is the smaller one, which loses some of its resolution. The image keeps its place if its format starts at
+(0, 0); otherwise, it is moved so that its format starts there. The Reformat is placed between the two nodes, and its
+label says what it does (e.g. "Reformat1 (PAR 2 to 1)"). When no Reformat is needed, it connects *input* directly and
+returns None.
+
+It raises :class:`ValueError` if the connection is not possible (see
+:func:`canConnectInput()<NatronEngine.Effect.canConnectInput>`; no node is created then), and
+:class:`RuntimeError` if a Reformat is needed and the plug-in is not available. In an undo group
+(:func:`App.beginUndoGroup()<NatronEngine.App.beginUndoGroup>`), undo removes the Reformat and the connection.
+Example::
+
+    reformat = merge.connectInputWithReformat(1, anamorphicRead)
+    if reformat is not None:
+        print("inserted " + reformat.getScriptName())
 
 
 

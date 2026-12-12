@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "Engine/EngineFwd.h"
+#include "Engine/RotoContext.h"
 #include "Engine/UndoCommand.h"
 
 NATRON_NAMESPACE_ENTER
@@ -113,6 +114,7 @@ private:
     {
         KnobIWPtr knob;
         KnobState before, after;
+        RotoItemKnobStates items; // the selected Roto items that kept their own value of knob before the group (#2533)
     };
 
     static bool getKnobState(const KnobIPtr& knob, KnobState* state);

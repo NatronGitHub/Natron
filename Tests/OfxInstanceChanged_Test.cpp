@@ -311,3 +311,78 @@ TEST_F(OfxInstanceChangedTest, PythonSetExpression)
         }
     }
 }
+
+// A write of several dimensions of one parameter is one change (#2637): the plug-in gets one kOfxActionInstanceChanged
+// for it, in one bracket, and the Python "After param changed" callback runs once and reads all the new values. Before,
+// paramCopy and the Python set() of an Int2D, Int3D or Color parameter reported every dimension, the first ones with
+// the next dimensions not set yet. Double2D and Double3D set() went through Knob<T>::setValues() and were already one
+// call; they are here for the parity of the Python API.
+TEST_F(OfxInstanceChangedTest, MultiDimensionWriteIsOneChange)
+{
+    if ( skipped() ) {
+        return;
+    }
+    std::string error;
+    ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                     "natronTestChanges = []\n"
+                     "def natronTestRecordChange(thisParam, thisNode, thisGroup, app, userEdited):\n"
+                     "    natronTestChanges.append((thisParam.getScriptName(),\n"
+                     "                              tuple(thisParam.getValue(i) for i in range(thisParam.getNumDimensions()))))\n",
+                     &error, 0) ) << error;
+    KnobStringPtr callback = std::dynamic_pointer_cast<KnobString>( _node->getKnobByName("onParamChanged") );
+    ASSERT_TRUE( bool(callback) );
+    callback->setValue( std::string("natronTestRecordChange") );
+
+    const std::string node = _node->getApp()->getAppIDString() + '.' + _node->getFullyQualifiedName();
+    // each case: its id, the parameter that changes, the Python script that changes it (or empty for a paramCopy
+    // from <prefix>From, set first with the script `from`), and the values that the callback must read
+    struct Case
+    {
+        const char* id;
+        const char* param;
+        std::string from;   // paramCopy: the Python script that sets <prefix>From
+        std::string script; // Python set(): the script
+        const char* values;
+    };
+    const Case cases[] = {
+        { "paramCopy double2D", "double2DTo", node + ".double2DFrom.set(1.5, 2.5)", "", "(1.5, 2.5)" },
+        { "paramCopy int2D", "int2DTo", node + ".int2DFrom.set(3, 4)", "", "(3, 4)" },
+        { "paramCopy double3D", "double3DTo", node + ".double3DFrom.set(1.5, 2.5, 3.5)", "", "(1.5, 2.5, 3.5)" },
+        { "paramCopy int3D", "int3DTo", node + ".int3DFrom.set(3, 4, 5)", "", "(3, 4, 5)" },
+        { "paramCopy rgb", "rgbTo", node + ".rgbFrom.set(0.25, 0.5, 0.75, 1.)", "", "(0.25, 0.5, 0.75)" },
+        { "paramCopy rgba", "rgbaTo", node + ".rgbaFrom.set(0.25, 0.5, 0.75, 0.125)", "", "(0.25, 0.5, 0.75, 0.125)" },
+        { "Python Int2DParam.set", "int2DTo", "", node + ".int2DTo.set(6, 7)", "(6, 7)" },
+        { "Python Int3DParam.set", "int3DTo", "", node + ".int3DTo.set(6, 7, 8)", "(6, 7, 8)" },
+        { "Python Double2DParam.set", "double2DTo", "", node + ".double2DTo.set(6.5, 7.5)", "(6.5, 7.5)" },
+        { "Python Double3DParam.set", "double3DTo", "", node + ".double3DTo.set(6.5, 7.5, 8.5)", "(6.5, 7.5, 8.5)" },
+        { "Python ColorParam.set rgb", "rgbTo", "", node + ".rgbTo.set(0.5, 0.25, 0.125, 1.)", "(0.5, 0.25, 0.125)" },
+        { "Python ColorParam.set rgba", "rgbaTo", "", node + ".rgbaTo.set(0.5, 0.25, 0.125, 0.75)", "(0.5, 0.25, 0.125, 0.75)" },
+        { "Python ColorParam.set rgba at a frame", "rgbaTo", "", node + ".rgbaTo.set(0.75, 0.5, 0.25, 0.125, 1)", "(0.75, 0.5, 0.25, 0.125)" },
+    };
+    for (const Case& c : cases) {
+        const std::string param = c.param;
+        if ( !c.from.empty() ) {
+            ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(c.from + '\n', &error, 0) ) << c.id << ": " << error;
+        }
+        ASSERT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript("del natronTestChanges[:]\n", &error, 0) ) << error;
+        resetCounters();
+        const int ic = NatronTestPlugin::counter("Params.instanceChanged." + param);
+        if ( !c.from.empty() ) {
+            std::string prefix = param.substr(0, param.size() - 2); // without "To"
+            OFX::Host::Param::Instance* to = NatronTestPlugin::ofxParam(_node, param);
+            OFX::Host::Param::Instance* from = NatronTestPlugin::ofxParam(_node, prefix + "From");
+            ASSERT_TRUE(to && from) << c.id;
+            EXPECT_EQ( kOfxStatOK, NatronTestPlugin::parameterSuite()->paramCopy(to->getHandle(), from->getHandle(), 0., NULL) ) << c.id;
+        } else {
+            EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(c.script + '\n', &error, 0) ) << c.id << ": " << error;
+        }
+        EXPECT_EQ( ic + 1, NatronTestPlugin::counter("Params.instanceChanged." + param) ) << c.id;
+        EXPECT_EQ( 1, delta("Params.instanceChanged") ) << c.id;
+        EXPECT_EQ( 1, delta("Params.begin") ) << c.id;
+        EXPECT_TRUE( NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::interpretPythonScript(
+                         std::string("assert natronTestChanges == [('") + param + "', " + c.values + ")], natronTestChanges\n",
+                         &error, 0) ) << c.id << ": " << error;
+        expectNoError();
+    }
+    callback->setValue( std::string() );
+}

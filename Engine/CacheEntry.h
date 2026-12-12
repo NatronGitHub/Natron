@@ -39,6 +39,7 @@
 #endif
 #include <sstream> // stringstream
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 #ifdef __NATRON_WIN32__
@@ -729,6 +730,7 @@ public:
         , _data()
         , _cache()
         , _entryLock(QReadWriteLock::Recursive)
+        , _dataSize(0)
         , _removeBackingFileBeforeDestruction(false)
         , _backingFileRemoved(false)
     {
@@ -748,6 +750,7 @@ public:
         , _data()
         , _cache(cache)
         , _entryLock(QReadWriteLock::Recursive)
+        , _dataSize(0)
         , _removeBackingFileBeforeDestruction(false)
         , _backingFileRemoved(false)
     {
@@ -808,6 +811,7 @@ public:
                 return;
             }
             allocate();
+            dataSizeChanged();
             onMemoryAllocated(false);
             // May differ from storageInfo.mode: if the file could not be created, the data is in RAM
             storage = _data.getStorageMode();
@@ -833,6 +837,7 @@ public:
             QWriteLocker k(&_entryLock);
 
             restoreBufferFromFile(filePath, dataOffset);
+            dataSizeChanged();
 
             onMemoryAllocated(true);
         }
@@ -853,6 +858,15 @@ public:
      **/
     virtual void onMemoryAllocated(bool /*diskRestoration*/)
     {
+    }
+
+    /**
+     * @brief Whether the data of the entry is complete, so that it can be saved to be restored in another session
+     * (Cache::save()). A restored entry is complete (see Image::onMemoryAllocated()).
+     **/
+    virtual bool isComplete() const
+    {
+        return true;
     }
 
     const KeyType & getKey() const OVERRIDE FINAL
@@ -914,6 +928,7 @@ public:
         {
             QWriteLocker k(&_entryLock);
             _data.reOpenFileMapping();
+            dataSizeChanged();
         }
         if (_cache) {
             _cache->notifyEntryStorageChanged( eStorageModeDisk, eStorageModeRAM, getTime(), sizeForCacheAccounting(eStorageModeDisk) );
@@ -934,6 +949,7 @@ public:
             QWriteLocker k(&_entryLock);
             dataAllocated = _data.isAllocated();
             _data.deallocate();
+            dataSizeChanged();
         }
 
         if (_cache && dataAllocated) {
@@ -966,14 +982,7 @@ public:
      **/
     size_t dataSize() const
     {
-        bool got = _entryLock.tryLockForRead();
-        std::size_t r = _data.size();
-
-        if (got) {
-            _entryLock.unlock();
-        }
-
-        return r;
+        return _dataSize.load();
     }
 
     std::size_t getOffsetInFile() const
@@ -1023,6 +1032,7 @@ public:
             _backingFileRemoved = true;
             isAlloc = _data.isAllocated();
             hasRemovedFile = _data.removeAnyBackingFile();
+            dataSizeChanged();
         }
 
         if (hasRemovedFile) {
@@ -1078,12 +1088,21 @@ protected:
         size_t oldSize = size();
 
         _data.swap(other._data);
+        dataSizeChanged();
+        other.dataSizeChanged();
         if (_cache) {
             _cache->notifyEntrySizeChanged( oldSize, size() );
         }
     }
 
 private:
+
+    // to be called under the write lock, after each change of _data, or before the entry is shared (the other side of
+    // a swapBuffer(), which only its caller sees)
+    void dataSizeChanged() const
+    {
+        _dataSize.store( _data.size() );
+    }
 
     /**
      * @brief The size of the entry as counted by the cache in its memory and disk sizes, for data stored in the given storage.
@@ -1201,6 +1220,10 @@ protected:
     Buffer<DataType> _data;
     const CacheAPI* _cache;
     mutable QReadWriteLock _entryLock;
+    // The size of _data in bytes, set under the write lock wherever _data changes, so that dataSize() reads it without
+    // a lock: the cache reads it while other threads change _data, and the thread that holds the write lock (e.g.
+    // swapBuffer()) can't take the read lock, even with QReadWriteLock::Recursive
+    mutable std::atomic<std::size_t> _dataSize;
     bool _removeBackingFileBeforeDestruction;
     mutable bool _backingFileRemoved; // protected by _entryLock
 };

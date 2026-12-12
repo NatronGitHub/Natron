@@ -13,8 +13,7 @@ Nodes and the graph
   ``NodeInputs.cpp``, ``NodeName.cpp``, ``NodeMain.cpp``, ``NodeOverlay.cpp``,
   ``NodePrivate.h``): the graph vertex. Owns inputs/outputs, name/label,
   knobs container, the ``NodeGuiI`` back-pointer, and the ``EffectInstance``.
-  Node creation goes through ``CreateNodeArgs`` and the ``AppInstance`` /
-  ``AppManager`` factory path.
+  How a node is created, connected and deleted is in :ref:`maint-lifecycle`.
 - ``NodeCollection`` and ``NodeGroup`` (``NodeGroup.cpp``): containers of nodes.
   ``NodeGroup`` is both an effect and a collection, giving Natron recursive
   sub-graphs and :term:`PyPlugs <PyPlug>`. ``GroupInput``/``GroupOutput`` are the group's I/O
@@ -69,8 +68,12 @@ Knobs are Natron's animated, expression-driven parameters. The hierarchy is:
 - ``StringAnimationManager`` animates string values (``AnimatingKnobStringHelper``).
   The curve value of a string keyframe is the id of its string in a table of
   interned strings, which is only valid inside one Natron process. Projects store
-  the strings by time (``StringsAnimation``) and the keyframe indices as curve values,
-  which is the format older versions such as 2.5 read.
+  the string of each keyframe at its exact time, one map per dimension
+  (``KeyframeStrings``, the element in which a Choice saves the option ID of each
+  keyframe), and the keyframe indices as curve values. Projects of older versions,
+  such as 2.5, have the strings of the first dimension by integer time
+  (``StringsAnimation``): a keyframe at a fractional time gets the string saved at
+  the integer part of its time.
   Never expose or persist the ids: ``Curve::getValueAt()`` and
   ``Curve::getKeyFramesForDisplay_mt_safe()`` return keyframe indices for string curves.
 
@@ -80,7 +83,8 @@ How values, animation, links and expressions interact is explained in
 Rendering, scheduling and caching
 ---------------------------------
 
-Covered in depth in :ref:`maint-rendering`. Key files: ``EffectInstanceRenderRoI.cpp``,
+Covered in depth in :ref:`maint-rendering`; the threads and the lock order
+are in :ref:`maint-threading`. Key files: ``EffectInstanceRenderRoI.cpp``,
 ``ParallelRenderArgs.*``, ``OutputSchedulerThread.*``, ``GenericSchedulerThread.*``,
 ``ThreadPool.*``, ``AbortableRenderInfo.*``, ``RenderStats.*``, and the cache
 (``Cache.h``, ``CacheEntry.h``, ``LRUHashTable.h``, ``MemoryFile.*``,
@@ -141,8 +145,8 @@ Application services
 - ``GPUContextPool`` (``GPUContextPool.h``): the off-screen OpenGL contexts
   of the renders. The contexts themselves are openfx HostSupport's
   (``ofxhOpenGLContext.h``). The pool lists the renderers and the devices of
-  the Preferences, and gives a frame render its context and an instance its
-  OpenGL render; see :ref:`maint-gpu-contexts`.
+  the Preferences, and gives an OpenGL render action its context and an
+  instance its OpenGL render; see :ref:`maint-gpu-contexts`.
 
 The Python API
 --------------

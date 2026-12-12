@@ -216,7 +216,8 @@ void scaleToTexture32bits(const RectI& roi,
 /// The range of the values shown by the viewer in the given display channels, before the gain and offset are
 /// applied, as the texture paths compute them: 8/16-bit values in [0,1], the colour channels converted to linear
 /// with srcColorSpace, and alpha (A display: channel alphaChannelIndex) never converted with a LUT.
-/// If rect is empty, min > max on return.
+/// Only the finite values count: a NaN or infinite channel is left out of the range.
+/// If rect is empty or has no finite value, min > max on return.
 MinMaxVal findAutoContrastVminVmax(const ImagePtr inputImage,
                                    const Color::Lut* srcColorSpace,
                                    DisplayChannelsEnum channels,

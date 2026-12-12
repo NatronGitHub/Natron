@@ -2,10 +2,11 @@ name: Linux packages
 
 # Linux portable archives, x86_64 and aarch64 (#1498, #1654, #1655):
 # 1. the Rocky Linux 9 SDK image (tools/docker/natron-sdk-rockylinux), only when its definition
-#    changed (the hash of the files below) or on demand ("rebuild_sdk"), built in stages
+#    changed (the hash of the files that build it, linux_sdk_hash.sh) or on demand ("rebuild_sdk"), built in stages
 #    (linux_sdk_stage.yml) and pushed to ghcr.io/<owner>/natron-sdk-rockylinux9 as :<hash> and,
-#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch); on
-#    RB-2.6, its SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
+#    on the default branch, :latest (multi-arch; :<hash>-amd64 and :<hash>-arm64 per arch), with
+#    the directions to its source, /opt/Natron-sdk/SOURCES.txt (build.sh, #2675); on RB-2.6, its
+#    SDK_HOME is also published as an archive on the linux-sdk release (sdk_archive);
 # 2. the package: tools/jenkins/launchBuildMain.sh in the SDK image (CMake builds of Natron and
 #    the plug-ins, the bundled unit tests, the portable archive, whose system libraries and
 #    symbol versions build-Linux-installer.sh checks against Rocky Linux 9.0, checkBundle);
@@ -26,7 +27,8 @@ name: Linux packages
 # key. The plug-ins are built from their moving branches (Global/plugin-branches.sh): a weekly run
 # builds nothing only if its build key (build_key: the commits of Natron, the plug-ins,
 # osmesa-install and Natron-Tests, and the SDK hash) is the one of the latest natron-weekly
-# build. GPL only (no COMMERCIAL build, see tools/jenkins/README.md).
+# build; its test and test_latest jobs still run, on that natron-weekly build (#2164). GPL
+# only (no COMMERCIAL build, see tools/jenkins/README.md).
 on:
   workflow_dispatch:
     inputs:
@@ -61,8 +63,10 @@ jobs:
   # and the sources at their commits (Natron, the plug-ins of Global/plugin-branches.sh,
   # osmesa-install, Natron-Tests). So a weekly run whose key equals the one recorded with the
   # latest natron-weekly build of each arch builds and publishes nothing (sdk_release.sh
-  # unchanged), and says so in its summary; manual and tag runs always build. (test_latest's
-  # runner image and apt packages roll, but they only test the pinned archive.) The key and its
+  # unchanged), and says so in its summary; manual and tag runs always build. Only package (and
+  # the SDK jobs) are pinned: test (the rockylinux/rockylinux:9 image and dnf) and test_latest
+  # (the runner image and apt) roll, so on such a week they still run, on that natron-weekly
+  # build of each arch (weekly_<arch>), and a failure fails the run (#2164). The key and its
   # inputs are the build-key artifact, which natron_testing publishes with the packages. A tag
   # run's key is never published (only RB-2.6's weekly and manual runs publish one); on a release
   # tag, it has the commits of the plug-ins' Natron-<version> tags, which the build uses.
@@ -71,7 +75,10 @@ jobs:
     outputs:
       key: ${{ steps.key.outputs.key }}
       skip: ${{ steps.key.outputs.skip }}
-      skip_tests: ${{ steps.key.outputs.skip_tests }}
+      # the natron-weekly build of each arch whose key matched (also set for an arch that matched
+      # when the other one didn't; only used when skip is true)
+      weekly_x86_64: ${{ steps.key.outputs.weekly_x86_64 }}
+      weekly_aarch64: ${{ steps.key.outputs.weekly_aarch64 }}
       sdk_hash: ${{ steps.key.outputs.sdk_hash }}
       io_commit: ${{ steps.key.outputs.io_commit }}
       misc_commit: ${{ steps.key.outputs.misc_commit }}
@@ -90,12 +97,8 @@ jobs:
         EVENT: ${{ github.event_name }}
         NATRON_TESTS_REF: ${{ inputs.natron_tests_ref || 'master' }}
       run: |
-        # the SDK definition: the files that the SDK build uses (the package job runs the
-        # tools/jenkins scripts of its own checkout, not the copies in the image)
-        sdk_hash=$(git ls-tree -r HEAD -- tools/jenkins/include/scripts/build-Linux-sdk.sh \
-            tools/jenkins/include/scripts/pkg tools/jenkins/include/patches \
-            tools/jenkins/common.sh tools/jenkins/compiler-common.sh tools/docker/natron-sdk-rockylinux |
-            sha256sum | cut -c1-16)
+        # the SDK definition: the files that the SDK build uses (linux_sdk_hash.sh)
+        sdk_hash=$(.github/workflows/linux_sdk_hash.sh)
         tool=.github/workflows/sdk_release.sh
         mkdir -p build-key
         # the inputs (natron_key_inputs.sh), then the key
@@ -117,18 +120,21 @@ jobs:
             skip=true unchanged=''
             for arch in x86_64 aarch64; do
                 # "unchanged since <date> (<key>): <build> on natron-weekly"
-                u=$("$tool" unchanged -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-Linux-$arch-" "$key") || skip=false
+                if u=$("$tool" unchanged -u '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+' natron-weekly "Natron-$GITHUB_REF_NAME-Linux-$arch-" "$key"); then
+                    # the build that the tests then test
+                    b=${u##*): }; echo "weekly_$arch=${b% on natron-weekly}" >> "$GITHUB_OUTPUT"
+                else
+                    skip=false
+                fi
                 echo "$u"; unchanged="$unchanged$u"$'\n'
             done
         fi
         if [ "$skip" = true ]; then
-            { echo "### $(head -1 <<< "$unchanged" | sed "s|): .*|)|"): nothing built or published"
+            { echo "### $(head -1 <<< "$unchanged" | sed "s|): .*|)|"): nothing built or published, the tests run on these builds"
               echo "The build key is the one of the latest natron-weekly builds of both archs:"
               echo; echo '```'; echo "$unchanged"; cat build-key/build-inputs.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         fi
-        # skip_tests: whether the tests skip too on an unchanged week (#2164): "skip_tests=false" makes
-        # test and test_latest run on the natron_testing archives instead
-        { echo "key=$key"; echo "skip=$skip"; echo "skip_tests=$skip"; echo "sdk_hash=$sdk_hash"; } >> "$GITHUB_OUTPUT"
+        { echo "key=$key"; echo "skip=$skip"; echo "sdk_hash=$sdk_hash"; } >> "$GITHUB_OUTPUT"
     - uses: actions/upload-artifact@v7
       with:
         name: build-key
@@ -274,7 +280,15 @@ jobs:
   # docker. It also has, at its root: natron-sdk-setup.sh (tools/docker), which installs the system
   # packages of the image (natron-sdk-rpms.txt, with their versions) in a rockylinux/rockylinux:9
   # container (a rolling route: pinned jobs use the image),
-  # natron-sdk-env.sh (the environment of the image) and natron-sdk.txt (hash, image, commit, run).
+  # natron-sdk-env.sh (the environment of the image), natron-sdk.txt (hash, image, commit, label, run) and
+  # SOURCES.txt, which the image has there. Next to it on the release, the directions to its
+  # source (#2662, GPL-3.0 section 6(d)): <name>.SOURCES.txt, and <name>.sources.tar.xz with the
+  # manifest of every source, which the maintainer stages on SourceForge (sdk-source-mirror.rst):
+  # the files of the image (/opt/Natron-sdk/SOURCES.txt, /opt/Natron-sdk.sources.tar.xz), which
+  # tools/docker/natron-sdk-rockylinux/build.sh writes with tools/license/source-archive.sh
+  # collect -S (#2675), so the image, its archive and the release share one collect run. If the
+  # archive of this hash is already there without them (a run stopped between the uploads), they
+  # are added to it, which also moves its date (retention); the archives of other hashes are not.
   sdk_archive:
     needs: [sdk_check, sdk_manifest]
     if: ${{ !cancelled() && needs.sdk_manifest.result == 'success' && github.ref == 'refs/heads/RB-2.6' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
@@ -322,12 +336,30 @@ jobs:
       run: |
         name=natron-sdk-linux-$ARCH-$HASH
         tool=.github/workflows/sdk_release.sh
+        img=$IMAGE:$HASH-$DOCKER_ARCH
+        # the directions to the source of the SDK, from the image (build.sh)
+        src=$RUNNER_TEMP/sources
+        image_sources() {
+            docker pull -q "$img"
+            mkdir -p "$src"
+            if ! docker run --rm "$img" cat /opt/Natron-sdk/SOURCES.txt > "$src/$name.SOURCES.txt" ||
+                ! docker run --rm "$img" cat /opt/Natron-sdk.sources.tar.xz > "$src/$name.sources.tar.xz"; then
+                echo "::error::$img has no /opt/Natron-sdk/SOURCES.txt or /opt/Natron-sdk.sources.tar.xz (tools/docker/natron-sdk-rockylinux/build.sh): rebuild it (rebuild_sdk)"
+                exit 1
+            fi
+            cat "$src/$name.SOURCES.txt"
+        }
         # (rebuild_sdk: the image of this hash was rebuilt, its archive is replaced)
         if [ "$REBUILD" != true ] && "$tool" find linux-sdk "natron-sdk-linux-$ARCH-" | awk '{print $2}' | grep -xF "$name" > /dev/null; then
             echo "$name.tar.zst is already on the linux-sdk release"
+            # (the .sha256 of the .sources.tar.xz is the last file that upload sends)
+            if ! gh release view linux-sdk --json assets --jq '.assets[].name' | grep -xF "$name.sources.tar.xz.sha256" > /dev/null; then
+                echo "adding the directions to its source"
+                image_sources
+                "$tool" upload linux-sdk "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
+            fi
         else
-            img=$IMAGE:$HASH-$DOCKER_ARCH
-            docker pull -q "$img"
+            image_sources
             extra=$RUNNER_TEMP/sdk-extra
             mkdir -p "$extra"
             cp tools/docker/natron-sdk-setup.sh "$extra/"
@@ -339,8 +371,11 @@ jobs:
             # installs those versions if dnf still has them, else the current ones)
             docker run --rm "$img" rpm -qa --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey ' |
                 LC_ALL=C sort -u > "$extra/natron-sdk-rpms.txt"
-            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
-                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" "$(date -u '+%F %T')" \
+            # (commit: of this run; sources: the label of the image, with the commit that built it,
+            # which SOURCES.txt names)
+            printf 'hash %s\nimage %s\ndigest %s\ncommit %s\nsources %s\ndate %s\nrun %s/%s/actions/runs/%s\n' "$HASH" "$img" \
+                "$(docker image inspect --format '{{index .RepoDigests 0}}' "$img")" "$GITHUB_SHA" \
+                "$(docker image inspect --format '{{index .Config.Labels "org.natrongithub.sdk.sources"}}' "$img")" "$(date -u '+%F %T')" \
                 "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$extra/natron-sdk.txt"
             cat "$extra/natron-sdk-env.sh" "$extra/natron-sdk.txt"
             wc -l "$extra/natron-sdk-rpms.txt"
@@ -351,7 +386,7 @@ jobs:
             df -h "$RUNNER_TEMP"
             "$tool" upload -t "Natron Linux SDKs" \
                 -N "The Rocky Linux 9 SDKs of the Linux packages of RB-2.6 (SDK_HOME, /opt/Natron-sdk, of the image ghcr.io/natrongithub/natron-sdk-rockylinux9:<hash>), one per arch and SDK hash, kept 30 days (the two newest of each arch are always kept). Not releases. See \"The SDK releases\" in Documentation/source/maintainers/github-builds.rst." \
-                linux-sdk "$RUNNER_TEMP/$name.tar.zst"
+                linux-sdk "$RUNNER_TEMP/$name.tar.zst" "$src/$name.SOURCES.txt" "$src/$name.sources.tar.xz"
             rm -f "$RUNNER_TEMP/$name.tar.zst"
         fi
         "$tool" prune linux-sdk "natron-sdk-linux-$ARCH-"
@@ -452,9 +487,9 @@ jobs:
 
   test:
     needs: [build_key, package]
-    # each arch whose archive was built, even if the other one failed; on an unchanged week,
-    # the natron_testing archive if build_key says skip_tests=false (#2164)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || (needs.build_key.outputs.skip == 'true' && needs.build_key.outputs.skip_tests != 'true')) }}
+    # each arch whose archive was built, even if the other one failed; on an unchanged week
+    # (package skipped), the natron-weekly build of that key (#2164)
+    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }}
     timeout-minutes: 345
     strategy:
@@ -484,20 +519,21 @@ jobs:
         name: Natron-Linux-${{ matrix.arch }}
         path: dist
     - &get_published_archive
-      name: The natron_testing archive (unchanged week)
+      name: The natron-weekly archive of the build key (unchanged week)
       if: needs.package.result == 'skipped'
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         ARCH: ${{ matrix.arch }}
-      # Not used yet (skip_tests=$skip, #2164). Before switching it on, check what the later steps
-      # need: natron-test.sh names the results after the archive (here the stable name, not the
-      # build's), and test_latest's JPEG XL step looks for the archive's *-no-installer directory,
-      # which the assert below checks.
+        BUILD: ${{ needs.build_key.outputs[format('weekly_{0}', matrix.arch)] }}
+      # dist/<build>.tar.xz (checked against its .sha256): natron-test.sh names the results after
+      # it, and test_latest's JPEG XL step needs its *-no-installer directory
       run: |
-        gh release download natron_testing -D dist -p "Natron-$GITHUB_REF_NAME-Linux-$ARCH.tar.xz"
-        top=$(tar -tJf dist/*.tar.xz 2> /dev/null | head -1 || true)
-        case $top in *-no-installer/*) ;; *) echo "::error::the natron_testing archive has no *-no-installer directory ($top)"; exit 1 ;; esac
+        [ -n "$BUILD" ] || { echo "::error::build_key gave no natron-weekly build for $ARCH"; exit 1; }
+        .github/workflows/sdk_release.sh download natron-weekly "$BUILD.tar.xz" dist
+        top=$(tar -tJf "dist/$BUILD.tar.xz" 2> /dev/null | head -1 || true)
+        case $top in *-no-installer/*) ;; *) echo "::error::$BUILD.tar.xz has no *-no-installer directory ($top)"; exit 1 ;; esac
+        echo "Unchanged build key: testing $BUILD from natron-weekly (nothing is republished)" | tee -a "$GITHUB_STEP_SUMMARY"
     - name: Run Natron-Tests in a clean Rocky Linux 9 container
       run: |
         echo "Natron-Tests: $(git -C Natron-Tests log -1 --format='%h %cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -518,7 +554,7 @@ jobs:
   test_latest:
     needs: [build_key, package]
     # (as test)
-    if: ${{ !cancelled() && (needs.package.result != 'skipped' || (needs.build_key.outputs.skip == 'true' && needs.build_key.outputs.skip_tests != 'true')) }}
+    if: ${{ !cancelled() && (needs.package.result != 'skipped' || needs.build_key.outputs.skip == 'true') }}
     name: Natron-Tests ${{ matrix.arch }} on ${{ matrix.runner }}
     timeout-minutes: 345
     strategy:
@@ -650,6 +686,8 @@ jobs:
           .github/workflows/attach_to_prerelease.sh
           .github/workflows/sdk_release.sh
           .github/workflows/publish_weekly.sh
+          .github/workflows/version_feed.sh
+          Global/Macros.h
         sparse-checkout-cone-mode: false
     - uses: actions/download-artifact@v8
       with:

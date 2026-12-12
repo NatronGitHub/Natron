@@ -17,7 +17,8 @@
  * ***** END LICENSE BLOCK ***** */
 
 // net.natron.test.ParamRoD (Tests/ExpressionDepsRenderArgs_Test.cpp): a generator whose region of definition is
-// (0, 0, size, size), where size is its "size" parameter at the time of the action. It counts:
+// (0, 0, size, size), where size is its "size" parameter at the time of the action, or (0, 0, size, height) when its
+// "height" parameter isn't 0 (Tests/MetalRender_Test.cpp: a wide image of a few rows). It counts:
 // - "ParamRoD.rod.<size>": the size read by kOfxImageEffectActionGetRegionOfDefinition;
 // - "ParamRoD.render.<size>": the size read by kOfxImageEffectActionRender;
 // - "ParamRoD.renderWidth.<width>": the width of the render window.
@@ -51,18 +52,27 @@ count(const char* name,
 }
 
 bool
-getSize(OfxImageEffectHandle effect,
-        OfxPropertySetHandle inArgs,
-        double* size)
+getParam(OfxImageEffectHandle effect,
+         OfxPropertySetHandle inArgs,
+         const char* name,
+         double* value)
 {
     OfxParamSetHandle paramSet = 0;
     OfxParamHandle param = 0;
     double time = 0.;
 
     return (gEffectSuite->getParamSet(effect, &paramSet) == kOfxStatOK) &&
-           (gParamSuite->paramGetHandle(paramSet, "size", &param, 0) == kOfxStatOK) &&
+           (gParamSuite->paramGetHandle(paramSet, name, &param, 0) == kOfxStatOK) &&
            (gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time) == kOfxStatOK) &&
-           (gParamSuite->paramGetValueAtTime(param, time, size) == kOfxStatOK);
+           (gParamSuite->paramGetValueAtTime(param, time, value) == kOfxStatOK);
+}
+
+bool
+getSize(OfxImageEffectHandle effect,
+        OfxPropertySetHandle inArgs,
+        double* size)
+{
+    return getParam(effect, inArgs, "size", size);
 }
 
 OfxStatus
@@ -110,6 +120,10 @@ paramRoDMain(const char* action,
             return kOfxStatFailed;
         }
         gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 16.);
+        if (gParamSuite->paramDefine(paramSet, kOfxParamTypeDouble, "height", &props) != kOfxStatOK) {
+            return kOfxStatFailed;
+        }
+        gPropSuite->propSetDouble(props, kOfxParamPropDefault, 0, 0.);
 
         return kOfxStatOK;
     }
@@ -119,7 +133,11 @@ paramRoDMain(const char* action,
             return kOfxStatFailed;
         }
         count("rod", size);
-        double rod[4] = { 0., 0., size, size };
+        double height = 0.;
+        if ( !getParam(effect, inArgs, "height", &height) || (height <= 0.) ) {
+            height = size;
+        }
+        double rod[4] = { 0., 0., size, height };
         gPropSuite->propSetDoubleN(outArgs, kOfxImageEffectPropRegionOfDefinition, 4, rod);
 
         return kOfxStatOK;

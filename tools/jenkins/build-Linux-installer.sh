@@ -69,7 +69,9 @@ export LD_LIBRARY_PATH
 #   vendor ICDs (libamdocl*, libigdrcl, libintelocl, libMesaOpenCL, libRusticlOpenCL, libpocl):
 #   the OpenCL ICD loader only opens the ICDs named in /etc/OpenCL/vendors/*.icd. The ICD loader
 #   itself, libOpenCL.so.1, is not a system library (a default EL9 or Ubuntu install doesn't
-#   have it): it is bundled if a bundled file needs it;
+#   have it): it is bundled if a bundled file needs it. Also the runtimes that FFmpeg's hardware
+#   encoders load (dlopen) from the GPU drivers: libcuda and libnvidia-encode (NVENC),
+#   libamfrt64 (AMF), and Intel's libmfx-gen and libmfxhw64, which the bundled libvpl loads (QSV);
 # - the desktop libraries, which every Linux desktop has and which must match the system's
 #   display server and sound system: the X11 client libraries (libX11, libX11-xcb, libXext,
 #   libXrender, libXau, libXdmcp, libXi, libXfixes, ... i.e. libX*), the core libxcb, libSM,
@@ -83,11 +85,12 @@ export LD_LIBRARY_PATH
 #   sound server. The other libX* libraries stay system libraries too (every X11 desktop has
 #   them), and the other xcb libraries are bundled instead (see BUNDLED_DESKTOP_LIBS_RE).
 # INSTALL_LINUX.md lists them ("Runtime requirements of the Linux binaries"). The OpenGL, DRM, udev,
-# SELinux and GPU driver libraries are the same as in openfx's Support/include/linuxCheckBundle.sh.
+# SELinux and GPU driver libraries are the same as in openfx's Support/include/linuxCheckBundle.sh,
+# apart from the hardware encoders' libamfrt64, libmfx-gen and libmfxhw64, which only FFmpeg loads.
 # Unlike there, libcrypt is not a system library: Debian and Ubuntu don't have libcrypt.so.2, so a
 # bundled file must not need it (Python's crypt module is left out, see INSTALL_LINUX.md).
 # A library in this list that would be bundled is an error.
-SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-dri2|xcb-dri3|SM|ICE|asound)\.so(\..*)?)$'
+SYSTEM_LIBS_RE='^(ld-linux.*|lib(c|m|mvec|dl|pthread|rt|resolv|util|anl|thread_db|nsl|nss_.*|BrokenLocale|c_malloc_debug|stdc\+\+|gcc_s|gomp|atomic|GL|EGL|GLX|GLdispatch|OpenGL|GLESv1_CM|GLESv2|drm|drm_.*|gbm|glapi|udev|selinux|cuda|nvidia-.*|nvcuvid|amfrt64|mfx-gen|mfxhw64|amdocl.*|igdrcl|intelocl|MesaOpenCL|RusticlOpenCL|pocl|X[A-Za-z0-9]*|X11-xcb|xcb|xcb-dri2|xcb-dri3|SM|ICE|asound)\.so(\..*)?)$'
 
 # Highest symbol versions defined by the system libraries of Rocky Linux 9.0 (glibc 2.34;
 # libstdc++, libgcc_s and libgomp from GCC 11), on x86_64 and aarch64. A bundled binary
@@ -454,9 +457,16 @@ bundleDesktopLibs "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
 #cp "${SDK_HOME}/share/fontconfig/conf.avail"/* "${TMP_PORTABLE_DIR}/Resources/etc/fonts/conf.d/"
 #$GSED -i "s#${SDK_HOME}/#/#;/conf.d/d" "${TMP_PORTABLE_DIR}/Resources/etc/fonts/fonts.conf"
 
-# strip binaries
+# No LGPL library linked statically (#2366): check each tree before stripping it, while the
+# binaries still have their symbol tables
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}/bin" "${TMP_PORTABLE_DIR}/lib"
+
+# strip binaries, but not Tests, which is removed after its run: DebuggerBacktrace's test checks
+# that gdb shows the frames of the test's own functions
 if [ "$COMPILE_TYPE" != "debug" ]; then
-    strip -s "${TMP_PORTABLE_DIR}/bin"/* &>/dev/null || true
+    for f in "${TMP_PORTABLE_DIR}/bin"/*; do
+        [ "${f##*/}" = Tests ] || strip -s "$f" &>/dev/null || true
+    done
     strip -s "${TMP_PORTABLE_DIR}/lib"/* &>/dev/null || true
     strip -s "${TMP_PORTABLE_DIR}/bin"/*/* &>/dev/null || true
 fi
@@ -471,9 +481,8 @@ if [ -d "${TMP_PORTABLE_DIR}/lib/python${PYVER}" ]; then
     rm -rf "${TMP_PORTABLE_DIR}/lib/python${PYVER}"
 fi
 
-# The whitelist of python site-packages:
-#python_site_packages=(easy_install.py easy_install.pyc pip pkg_resources PySide README setuptools wheel shiboken.so)
-# Note that pip and dependencies were already installed by get-pip.py
+# The allowlist of python site-packages:
+# (pip and the other Python packages are installed later, by bundle_python_packages)
 # The PySide packages go to Plugins/ (which Natron adds to sys.path, see
 # Global/PythonUtils.cpp), with a symbolic link in site-packages.
 python_site_packages=(PySide2 shiboken2)
@@ -538,7 +547,11 @@ done
 # a "No such file or directory" error for each of them), and a real rm failure must stop the build
 (cd "${TMP_PORTABLE_DIR}" ; find . -type d -name __pycache__ -prune -exec rm -rf {} +)
 
-# Strip pyside and python depends
+# Strip pyside and python depends (check-static-lgpl.sh: see above)
+for p in "${pyside_packages[@]}"; do
+    "$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}/Plugins/$p"
+done
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"/lib/python*
 if [ "${COMPILE_TYPE}" != "debug" ]; then
     for p in "${pyside_packages[@]}"; do
         strip -s "${TMP_PORTABLE_DIR}/Plugins/$p"/* &>/dev/null || true
@@ -564,12 +577,10 @@ NATRON_PYTHON="${TMP_PORTABLE_DIR}/bin/natron-python"
 # Install pip
 if [ -x "${NATRON_PYTHON}" ]; then
     pushd "$PYDIR/../.."
-    # pip and the Python packages that Natron ships, at the versions of common.sh (GET_PIP_COMMIT)
-    fetch_get_pip
-    "${NATRON_PYTHON}" get-pip.py "$GET_PIP_PIP" "${GET_PIP_SETUPTOOLS[@]}"
-    rm get-pip.py
-    # qtpy, and other useful Python packages
-    "${NATRON_PYTHON}" -m pip install "${BUNDLED_PYTHON_PACKAGES[@]}" "$BUNDLED_PYTHON_PSUTIL"
+    # pip and the Python packages that Natron ships (qtpy, and other useful ones), at the versions
+    # and with the sha256 of sdk-common.sh and common.sh
+    bundle_python_packages "${NATRON_PYTHON}" -- "${PYTHON_SETUPTOOLS_REQUIREMENTS[@]}" "$PYTHON_PACKAGING_REQUIREMENT" \
+        "${BUNDLED_PYTHON_REQUIREMENTS[@]}" "$BUNDLED_PYTHON_PSUTIL"
     # Run extra user provided pip install scripts
     if [ -f "${EXTRA_PYTHON_MODULES_SCRIPT:-}" ]; then
         "${NATRON_PYTHON}" "$EXTRA_PYTHON_MODULES_SCRIPT" || true
@@ -665,7 +676,8 @@ function installPlugin() {
         popd
     fi
 
-    # Strip binary
+    # Strip binary (check-static-lgpl.sh: see above)
+    "$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle"
     if [ "$COMPILE_TYPE" != "debug" ]; then
         find "${TMP_BINARIES_PATH}/OFX/Plugins/${OFX_BINARY}.ofx.bundle" -type f \( -iname '*.so' -o -iname '*.ofx' \) -exec strip -s {} \; &>/dev/null
     fi
@@ -683,7 +695,10 @@ installPlugin "CImg" "$ALL_NATRON_LIBS"
 installPlugin "Shadertoy" "$ALL_NATRON_LIBS"
 installPlugin "Arena" "$ALL_NATRON_LIBS"
 installPlugin "ArenaCL" "$ALL_NATRON_LIBS"
-installPlugin "GMIC" "$ALL_NATRON_LIBS"
+# openfx-gmic's bundle, GMIC<G'MIC major>.ofx.bundle (GMIC4.ofx.bundle, #2671)
+for b in "${TMP_BINARIES_PATH}"/OFX/Plugins/GMIC*.ofx.bundle; do
+    installPlugin "$(basename "$b" .ofx.bundle)" "$ALL_NATRON_LIBS"
+done
 # installPlugin skips a missing bundle: the package must have them all (#2281)
 "$CWD"/check-plugin-bundles.sh "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron"
 
@@ -697,6 +712,17 @@ checkBundle "${TMP_PORTABLE_DIR}"
 natron_qt_check_libs "${TMP_PORTABLE_DIR}/lib"
 # every bundled library has a licence entry (#2228)
 "$CWD"/check-licenses.sh "$TMP_PATH/Natron" "${TMP_PORTABLE_DIR}/lib" "${TMP_PORTABLE_DIR}/Plugins/OFX/Natron/"*.ofx.bundle/Libraries
+# The corresponding source of the package (#2366): no LGPL library linked statically (each tree
+# was checked before stripping; this covers the files copied after), then SOURCES.txt (where the
+# source is, on SourceForge) and the manifest of every source, which the maintainer's
+# "tools/license/source-archive.sh stage" reads to upload the sources
+"$LICENSE_TOOLS"/check-static-lgpl.sh "${TMP_PORTABLE_DIR}"
+source_archive_git=()
+for d in "$TMP_PATH"/openfx-io "$TMP_PATH"/openfx-misc "$TMP_PATH"/openfx-arena "$TMP_PATH"/openfx-gmic; do
+    if [ -d "$d/.git" ]; then source_archive_git+=(-g "$d"); fi
+done
+env NATRON_VERSION="${NATRON_VERSION_STRING:-}" "$LICENSE_TOOLS"/source-archive.sh collect -p linux -a "$ARCH" -n "$TMP_PATH/Natron" \
+    -o "${TMP_PORTABLE_DIR}/docs/sources" -s "${TMP_PORTABLE_DIR}/SOURCES.txt" ${source_archive_git[@]+"${source_archive_git[@]}"}
 # GPL packages: the bundled LibRaw has both GPL demosaic packs (AMaZE included), as the licence
 # notices say
 if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
@@ -723,8 +749,12 @@ rm -rf "$HOME/.cache/INRIA/Natron"* &> /dev/null || true
 # be put in the archive with the tree (#1923). run_with_backtrace (common.sh): a hung test prints the
 # backtraces of all threads (#2137).
 if command -v valgrind > /dev/null 2>&1 && [ "${ARCH:-$(uname -m)}" != aarch64 ]; then
-    # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh)
-    run_with_backtrace 1800 env PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen valgrind --tool=memcheck --suppressions="$INC_PATH/natron/valgrind-python${PYV}.supp" "${TMP_PORTABLE_DIR}/bin/Tests"
+    # without the tests that are too slow under valgrind (NATRON_VALGRIND_GTEST_FILTER, common.sh);
+    # the suite took 21 min under valgrind on a GitHub x86_64 runner on 2026-12-06, 30 min on 2026-12-09
+    # NATRON_VALGRIND (common.sh): fails on any error outside the suppressions
+    status=0
+    run_with_backtrace 3600 env "${NATRON_VALGRIND_ENV[@]}" PYTHONDONTWRITEBYTECODE=1 GTEST_FILTER="$NATRON_VALGRIND_GTEST_FILTER" QT_QPA_PLATFORM=offscreen "${NATRON_VALGRIND[@]}" "${TMP_PORTABLE_DIR}/bin/Tests" || status=$?
+    valgrind_status "$status"
 else
     # without valgrind
     echo "Warning: valgrind not found, or aarch64: running the bundled unit tests without it"

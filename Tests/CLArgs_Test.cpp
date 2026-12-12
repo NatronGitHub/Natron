@@ -161,3 +161,29 @@ TEST(CLArgs, MissingPluginsOption)
         EXPECT_TRUE( bool( cl.getError() ) ) << choice;
     }
 }
+
+// -w and -i take the fully qualified name of a node inside a group (Group1.Read1): -i refused the dot
+// (https://github.com/NatronGitHub/Natron/issues/2246), -w accepts it since #840. A name with another invalid
+// character, or starting with a digit, is still refused.
+TEST(CLArgs, NodeInsideGroupNames)
+{
+    {
+        const char* const args[] = { "-i", "Group1.Read1", "/tmp/plate.####.exr", "-w", "Group1.Write1", "project.ntp", 0 };
+        CLArgs cl(makeArgs(args), true);
+        EXPECT_FALSE( bool( cl.getError() ) );
+        const std::list<CLArgs::ReaderArg>& readers = cl.getReaderArgs();
+        ASSERT_EQ( 1u, readers.size() );
+        EXPECT_EQ( QString::fromUtf8("Group1.Read1"), readers.front().name );
+        EXPECT_EQ( QString::fromUtf8("/tmp/plate.####.exr"), readers.front().filename );
+        const std::list<CLArgs::WriterArg>& writers = cl.getWriterArgs();
+        ASSERT_EQ( 1u, writers.size() );
+        EXPECT_EQ( QString::fromUtf8("Group1.Write1"), writers.front().name );
+    }
+    for (const char* option : { "-i", "-w" }) {
+        for (const char* name : { "Group1-Read1", "1Read" }) {
+            const char* const args[] = { option, name, "/tmp/plate.####.exr", "project.ntp", 0 };
+            CLArgs cl(makeArgs(args), true);
+            EXPECT_TRUE( bool( cl.getError() ) ) << option << ' ' << name;
+        }
+    }
+}

@@ -611,8 +611,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - L2
      - `ofxTimeLine.h:32-46 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxTimeLine.h#L32-L46>`__ gotoTime "moves the timeline… Any side effects of the timeline change are also triggered and completed before this returns (… instance changed actions and renders…)"; ErrValue "the time was an illegal value"; time in the effect's temporal coordinates (double)
      - MUST
-     - ``OfxImageEffectInstance::timeLineGotoTime`` (Engine/OfxImageEffectInstance.cpp:1353-1373) goes to the nearest frame. A time that has no frame (NaN, infinite or out of the int range) gives kOfxStatErrValue (in Natron and in HostSupport). The renders that the seek triggers are asynchronous: they are not completed when it returns.
-     - PARTIAL (the renders are asynchronous)
+     - ``OfxImageEffectInstance::timeLineGotoTime`` (Engine/OfxImageEffectInstance.cpp:1366-1574) goes to the nearest frame. A time that has no frame (NaN, infinite or out of the int range) gives kOfxStatErrValue (in Natron and in HostSupport). gotoTime returns once the instance changed actions of the time change have run (kOfxChangeTime, which Natron sends to the file parameters of the nodes whose settings panel is open, and to none in NatronRenderer) and the parameters are refreshed at the new time. getTime then gives the new time, and the values read without a time are those at the new time, also in the rest of the instance changed action that called gotoTime, and for a decoder or encoder inside a Read or Write node (``EffectInstance::updateThreadLocalRenderTime``, Engine/EffectInstance.cpp:4968-4985). The calling instance's own kOfxChangeTime actions follow its action. The renders are only started. On the main thread, the timeline moves at once; on another thread, the main thread moves it while gotoTime waits, outside the actions of the instance. gotoTime returns kOfxStatFailed, and the timeline does not move, while another gotoTime is in progress (it is not reentrant), in a thread function of the multithread suite (on any thread) and in a render-thread action of the instance (which must not wait for the main thread: it may be waiting for them), and when the main thread does not start the change within 2 seconds (it is waiting, maybe for the caller).
+     - OK by decision (the renders are started, not waited for: the host renders when it needs to)
    * - L3
      - `ofxTimeLine.h:49-61 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxTimeLine.h#L49-L61>`__ getTimeBounds
      - MUST
@@ -699,18 +699,16 @@ Spec-only
 
 4. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
 
-5. **L2:** ``gotoTime`` goes to the nearest frame and returns kOfxStatErrValue for a time that has no frame, but the renders that the seek triggers are asynchronous: they are not completed when it returns (Engine/OfxImageEffectInstance.cpp:1353-1373).
+5. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
 
-6. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
+6. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
 
-7. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
+7. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
 
-8. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
+8. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
 
-9. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
+9. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3354, 3368). This affects debug builds only.
 
-10. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3354, 3368). This affects debug builds only.
-
-11. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
+10. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
 
 NEXT items met: InstanceChanged after project load, and after a paste, a clone, a PyPlug, a toolset or a Python project, with kOfxTypeClip, for each input clip with an input node, with kOfxChangePluginEdited, as the kOfxActionInstanceChanged doc of openfx main says (its kOfxActionCreateInstance doc still says kOfxChangeUserEdited; see A9).

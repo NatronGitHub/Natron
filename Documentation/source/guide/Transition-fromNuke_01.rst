@@ -71,7 +71,8 @@ What's not in Natron
   :ref:`Card3D <net.sf.openfx.Card3D>` node places one image on a card seen by
   its own camera (see :doc:`tutorials-hugin` for an example). Natron is good
   at compositing 3D renders from other software, for example multi-layer EXR
-  files from Blender.
+  files from Blender, and at retexturing them with their UV pass (see
+  :doc:`tutorials-stmap`).
 - **Optical flow:** there is no optical-flow retiming or motion vector
   generation like Kronos or OFlow. Retime and FrameBlend only blend frames.
 - **Deep compositing** is not supported.

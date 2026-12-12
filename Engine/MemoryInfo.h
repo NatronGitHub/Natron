@@ -53,8 +53,23 @@ U64 getSystemTotalRAM_conditionnally();
 QString printAsRAM(U64 bytes);
 
 // the physical memory that is free or that the system can reclaim for programs, in bytes: it includes the file cache
-// (Linux: MemAvailable, macOS: the inactive pages, Windows: the standby list)
+// (Linux: MemAvailable, macOS: what memory_pressure reports as free, see machAvailablePages(), Windows: the standby
+// list)
 std::size_t getAmountFreePhysicalRAM();
+
+// page counts of the macOS kernel, as vm_stat prints them: free is host_statistics64(HOST_VM_INFO64)'s free_count
+// minus its speculative_count, which free_count includes
+struct MachVMPageCounts
+{
+    U64 free = 0;
+    U64 active = 0;
+    U64 inactive = 0;
+    U64 speculative = 0;
+};
+
+// the pages that the macOS kernel counts as available (neither wired nor compressed): kern.memorystatus_level, the
+// free percentage of memory_pressure, is 100 times this over the RAM pages
+U64 machAvailablePages(const MachVMPageCounts& pages);
 
 // the memory that the kernel can give to programs without swapping, in bytes, read from the text of Linux's
 // /proc/meminfo (its MemAvailable line, Linux 3.14+), or none if the text doesn't have it

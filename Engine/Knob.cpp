@@ -682,6 +682,11 @@ KnobHelper::setHolder(KnobHolder* holder)
     _imp->holder = holder;
 }
 
+namespace {
+// the expressions that this thread is evaluating, of any knob (KnobHelper::isEvaluatingExpression())
+thread_local int tlsExpressionDepth = 0;
+} // anonymous namespace
+
 void
 KnobHelper::incrementExpressionRecursionLevel() const
 {
@@ -689,6 +694,7 @@ KnobHelper::incrementExpressionRecursionLevel() const
 
     assert(tls);
     ++tls->expressionRecursionLevel;
+    ++tlsExpressionDepth;
 }
 
 void
@@ -699,6 +705,14 @@ KnobHelper::decrementExpressionRecursionLevel() const
     assert(tls);
     assert(tls->expressionRecursionLevel > 0);
     --tls->expressionRecursionLevel;
+    assert(tlsExpressionDepth > 0);
+    --tlsExpressionDepth;
+}
+
+bool
+KnobHelper::isEvaluatingExpression()
+{
+    return tlsExpressionDepth > 0;
 }
 
 int
@@ -1178,6 +1192,7 @@ KnobHelper::moveValueAtTimeInternal(bool useGuiCurve,
         assert(guiCurve);
         guiCurve->moveKeyFrameValueAndTime(time, dt, dv, 0);
     }
+    keyframeMoved_virtual(dimension, time, *newKey);
 
 
     if (_signalSlotHandler) {
@@ -1325,6 +1340,7 @@ KnobHelper::transformValueAtTimeInternal(bool useGuiCurve,
         }
     }
 
+    keyframeMoved_virtual(dimension, time, *newKey);
 
     if (_signalSlotHandler) {
         _signalSlotHandler->s_keyFrameMoved(view, dimension, time, p.x);
@@ -1390,8 +1406,9 @@ KnobHelper::cloneCurve(ViewSpec view,
         _signalSlotHandler->s_animationAboutToBeRemoved(view, dimension);
         _signalSlotHandler->s_animationRemoved(view, dimension);
     }
-    animationRemoved_virtual(dimension);
     thisCurve->clone(curve);
+    // (not animationRemoved_virtual(): the keyframes are replaced, and those that are the same keep their data)
+    keyframesCloned_virtual(dimension, curve);
     if (!useGuiCurve) {
         evaluateValueChange(dimension, getCurrentTime(), view,  eValueChangedReasonNatronInternalEdited);
         guiCurveCloneInternalCurve(eCurveChangeReasonInternal, view, dimension, eValueChangedReasonNatronInternalEdited);
@@ -1902,29 +1919,49 @@ KnobHelper::evaluateValueChangeInternal(int dimension,
                                         ValueChangedReasonEnum reason,
                                         ValueChangedReasonEnum originalReason)
 {
+    onInternalValueChanged(dimension, time, view);
+    if ( KnobDimensionsChange_RAII::collect(this, dimension, time, view, reason, originalReason) ) {
+        return false;
+    }
+
+    std::set<int> dimensions;
+    dimensions.insert(dimension);
+
+    return reportValueChange(dimensions, time, view, reason, originalReason);
+}
+
+bool
+KnobHelper::reportValueChange(const std::set<int>& dimensions,
+                              double time,
+                              ViewSpec view,
+                              ValueChangedReasonEnum reason,
+                              ValueChangedReasonEnum originalReason)
+{
+    assert( !dimensions.empty() );
     AppInstancePtr app;
 
     if (_imp->holder) {
         app = _imp->holder->getApp();
     }
-    KnobGuiIPtr hasGui = getKnobGuiPointer();
     bool refreshWidget = !app || hasAnimation() || time == app->getTimeLine()->currentFrame();
 
+    bool ret = false;
     /// For eValueChangedReasonTimeChanged we never call the instanceChangedAction and evaluate otherwise it would just throttle
     /// the application responsiveness
-    onInternalValueChanged(dimension, time, view);
-
-    bool ret = false;
     if ( ( (originalReason != eValueChangedReasonTimeChanged) || evaluateValueChangeOnTimeChange() ) && _imp->holder ) {
+        // one bracket: the holder merges the dimensions into one change of the knob (appendValueChange())
         _imp->holder->beginChanges();
         KnobIPtr thisShared = shared_from_this();
         assert(thisShared);
-        _imp->holder->appendValueChange(thisShared, dimension, refreshWidget, time, view, originalReason, reason);
+        for (std::set<int>::const_iterator it = dimensions.begin(); it != dimensions.end(); ++it) {
+            _imp->holder->appendValueChange(thisShared, *it, refreshWidget, time, view, originalReason, reason);
+        }
         ret |= _imp->holder->endChanges();
     }
 
 
     if (!_imp->holder) {
+        const int dimension = (dimensions.size() == 1) ? *dimensions.begin() : -1;
         computeHasModifications();
         if (refreshWidget && _signalSlotHandler) {
             _signalSlotHandler->s_valueChanged(view, dimension, (int)reason);
@@ -1936,7 +1973,7 @@ KnobHelper::evaluateValueChangeInternal(int dimension,
     }
 
     return ret;
-}
+} // KnobHelper::reportValueChange
 
 bool
 KnobHelper::evaluateValueChange(int dimension,
@@ -1945,6 +1982,252 @@ KnobHelper::evaluateValueChange(int dimension,
                                 ValueChangedReasonEnum reason)
 {
     return evaluateValueChangeInternal(dimension, time, view, reason, reason);
+}
+
+bool
+KnobHelper::evaluateValueChanges(const std::set<int>& dimensions,
+                                 double time,
+                                 ViewSpec view,
+                                 ValueChangedReasonEnum reason)
+{
+    if ( dimensions.empty() ) {
+        return false;
+    }
+    bool collected = false;
+    for (std::set<int>::const_iterator it = dimensions.begin(); it != dimensions.end(); ++it) {
+        onInternalValueChanged(*it, time, view);
+        // all or none: the same KnobDimensionsChange_RAII collects them
+        collected = KnobDimensionsChange_RAII::collect(this, *it, time, view, reason, reason);
+    }
+    if (collected) {
+        return false;
+    }
+
+    return reportValueChange(dimensions, time, view, reason, reason);
+}
+
+// The innermost KnobDimensionsChange_RAII of this thread (they nest as the scopes that make them)
+static thread_local KnobDimensionsChange_RAII* gDimensionsChange = 0;
+
+static bool
+sameViewSpec(ViewSpec a,
+             ViewSpec b)
+{
+    if ( a.isViewIdx() && b.isViewIdx() ) {
+        return a.value() == b.value();
+    }
+
+    return ( a.isAll() && b.isAll() ) || ( a.isCurrent() && b.isCurrent() );
+}
+
+KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(KnobI* knob)
+    : _knob( dynamic_cast<KnobHelper*>(knob) )
+    , _previous(gDimensionsChange)
+    , _ended(false)
+    , _reporting(false)
+    , _oneChange(false)
+    , _dimensions()
+    , _recording(0)
+    , _inSetValue(false)
+    , _time(0.)
+    , _view()
+    , _reason(eValueChangedReasonNatronInternalEdited)
+    , _originalReason(eValueChangedReasonNatronInternalEdited)
+    , _queued(false)
+    , _queuedTime(0.)
+    , _queuedView()
+    , _queuedReason(eValueChangedReasonNatronInternalEdited)
+    , _queuedRecording(0)
+{
+    if ( _knob && find(_knob) ) {
+        // the outer one collects the changes of the knob
+        _knob = 0;
+    }
+    if (_knob) {
+        gDimensionsChange = this;
+    }
+}
+
+KnobDimensionsChange_RAII::KnobDimensionsChange_RAII(const KnobIPtr& knob,
+                                                     double time,
+                                                     ViewSpec view,
+                                                     ValueChangedReasonEnum reason)
+    : KnobDimensionsChange_RAII( knob.get() )
+{
+    if (_knob) {
+        _oneChange = true;
+        _time = _queuedTime = time;
+        _view = _queuedView = view;
+        _reason = _originalReason = _queuedReason = reason;
+    }
+}
+
+KnobDimensionsChange_RAII::~KnobDimensionsChange_RAII()
+{
+    end();
+}
+
+void
+KnobDimensionsChange_RAII::end()
+{
+    if (!_knob || _ended) {
+        return;
+    }
+    // ended now: if a report throws, the destructor does not end it a second time
+    _ended = true;
+    // LIFO (see the class comment): an inner collector ended after this one would be left in the chain
+    assert(gDimensionsChange == this);
+    gDimensionsChange = _previous;
+    // from now on, the changes of the knob (e.g. made by its handler) are reported at once
+    reportCollected();
+    reportQueued();
+    _knob = 0;
+}
+
+// While the collector reports: the changes of its knob are reported at once, and the knob's setValue() recursion level
+// is held up if asked. Restored also if a handler throws (E.6, E.19).
+class KnobDimensionsChange_RAII::ReportingScope
+{
+    KnobDimensionsChange_RAII* const _c;
+    const bool _insideSetValue;
+
+public:
+    ReportingScope(KnobDimensionsChange_RAII* c,
+                   bool insideSetValue)
+        : _c(c)
+        , _insideSetValue(insideSetValue)
+    {
+        _c->_reporting = true;
+        if (_insideSetValue) {
+            _c->_knob->addToSetValueRecursionLevel(1);
+        }
+    }
+
+    ~ReportingScope()
+    {
+        if (_insideSetValue) {
+            _c->_knob->addToSetValueRecursionLevel(-1);
+        }
+        _c->_reporting = false;
+    }
+
+    ReportingScope(const ReportingScope&) = delete;
+    ReportingScope& operator=(const ReportingScope&) = delete;
+};
+
+KnobDimensionsChange_RAII*
+KnobDimensionsChange_RAII::find(const KnobHelper* knob)
+{
+    KnobDimensionsChange_RAII* c = gDimensionsChange;
+
+    while ( c && (c->_knob != knob) ) {
+        c = c->_previous;
+    }
+    if (c && c->_reporting) {
+        return 0;
+    }
+
+    return c;
+}
+
+bool
+KnobDimensionsChange_RAII::collect(KnobHelper* knob,
+                                   int dimension,
+                                   double time,
+                                   ViewSpec view,
+                                   ValueChangedReasonEnum reason,
+                                   ValueChangedReasonEnum originalReason)
+{
+    KnobDimensionsChange_RAII* c = find(knob);
+
+    if (!c) {
+        return false;
+    }
+    if ( !c->_oneChange && !c->_dimensions.empty() &&
+         ( (c->_reason != reason) || (c->_originalReason != originalReason) || !sameViewSpec(c->_view, view) ) ) {
+        c->reportCollected();
+    }
+    // as setValue() would have reported it (see the class comment)
+    KnobHolder::ValueChanges* recording = KnobHolder::ValueChangesRecorder::current();
+    if ( c->_dimensions.empty() || !c->_recording ) {
+        c->_recording = recording;
+    }
+    if ( knob->isInsideSetValue() ) {
+        c->_inSetValue = true;
+    }
+    c->_dimensions.insert(dimension);
+    if (c->_oneChange) {
+        return true;
+    }
+    c->_time = time;
+    c->_view = view;
+    c->_reason = reason;
+    c->_originalReason = originalReason;
+
+    return true;
+}
+
+bool
+KnobDimensionsChange_RAII::collectQueued(KnobHelper* knob,
+                                         double time,
+                                         ViewSpec view,
+                                         ValueChangedReasonEnum reason)
+{
+    KnobDimensionsChange_RAII* c = find(knob);
+
+    if (!c) {
+        return false;
+    }
+    if ( !c->_oneChange && c->_queued && ( (c->_queuedReason != reason) || !sameViewSpec(c->_queuedView, view) ) ) {
+        c->reportQueued();
+    }
+    KnobHolder::ValueChanges* recording = KnobHolder::ValueChangesRecorder::current();
+    if ( !c->_queued || !c->_queuedRecording ) {
+        c->_queuedRecording = recording;
+    }
+    c->_queued = true;
+    if (c->_oneChange) {
+        return true;
+    }
+    c->_queuedTime = time;
+    c->_queuedView = view;
+    c->_queuedReason = reason;
+
+    return true;
+}
+
+void
+KnobDimensionsChange_RAII::reportCollected()
+{
+    if ( _dimensions.empty() ) {
+        return;
+    }
+    std::set<int> dimensions;
+    dimensions.swap(_dimensions);
+    const bool inSetValue = _inSetValue;
+    _inSetValue = false;
+    // as Knob<T>::setValue() reports a change: under its recorder, and inside the setValue() recursion level
+    KnobHolder::ValueChangesRecorder recorder(_recording);
+    _recording = 0;
+    ReportingScope reporting(this, inSetValue);
+    _knob->reportValueChange(dimensions, _time, _view, _reason, _originalReason);
+}
+
+void
+KnobDimensionsChange_RAII::reportQueued()
+{
+    if (!_queued) {
+        return;
+    }
+    _queued = false;
+    KnobHolder* holder = _knob->getHolder();
+    // as Knob<T>::setValue() does for each queued change
+    KnobHolder::ValueChangesRecorder recorder(_queuedRecording);
+    _queuedRecording = 0;
+    if ( holder && !_knob->isValueChangesBlocked() ) {
+        ReportingScope reporting(this, false);
+        holder->onKnobValueChanged_public(_knob, _queuedReason, _queuedTime, _queuedView, true);
+    }
 }
 
 void
@@ -6876,24 +7159,27 @@ AnimatingKnobStringHelper::setCustomInterpolation(customParamInterpolationV1Entr
 }
 
 void
-AnimatingKnobStringHelper::loadAnimation(const std::map<int, std::string> & keyframes)
+AnimatingKnobStringHelper::loadAnimation(const KeyframeStrings& keyframes)
 {
-    // Projects store the string of each keyframe by time (see saveAnimation()). The values of the keyframes in
-    // the curve are indices in this list, which were wrong in projects saved by older versions if a keyframe was
-    // added before or removed between existing keyframes (issue #1290): ignore them.
+    // Projects store the string of each keyframe by time (see saveAnimation()). The values of the keyframes in the
+    // curve are indices, which were wrong in projects saved by older versions if a keyframe was added before or removed
+    // between existing keyframes (issue #1290): ignore them.
     for (int dim = 0; dim < getDimension(); ++dim) {
         CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
         if ( !curve || (curve->getKeyFramesCount() == 0) ) {
             continue;
         }
+        const std::map<double, std::string> empty;
+        const std::map<double, std::string>& strings = ( dim < (int)keyframes.size() ) ? keyframes[dim] : empty;
         KeyFrameSet keys = curve->getKeyFrames_mt_safe();
         KeyFrameSet newKeys;
         for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
             std::string v;
-            if ( !keyframes.empty() ) {
-                // The times are saved as integers: use the last saved time at or before the keyframe time.
-                std::map<int, std::string>::const_iterator found = keyframes.upper_bound( (int)it->getTime() );
-                if ( found != keyframes.begin() ) {
+            if ( !strings.empty() ) {
+                // the string saved at the time of the keyframe; a file edited by hand may not have it: the last saved
+                // time before, as older projects have it (loadLegacyAnimation())
+                std::map<double, std::string>::const_iterator found = strings.upper_bound( it->getTime() );
+                if ( found != strings.begin() ) {
                     --found;
                 }
                 v = found->second;
@@ -6907,21 +7193,46 @@ AnimatingKnobStringHelper::loadAnimation(const std::map<int, std::string> & keyf
 }
 
 void
-AnimatingKnobStringHelper::saveAnimation(std::map<int, std::string>* keyframes) const
+AnimatingKnobStringHelper::loadLegacyAnimation(const std::map<int, std::string> & keyframes)
 {
-    CurvePtr curve = getCurve(ViewIdx(0), 0, true /*byPassMaster*/);
-
-    if (!curve) {
-        return;
+    // The times were saved as integers, of the first dimension only: each keyframe of each dimension gets the string of
+    // the last saved time at or before its time (if several keyframes had the same integer part, only the first one
+    // was saved).
+    KeyframeStrings strings( getDimension() );
+    for (int dim = 0; dim < getDimension() && !keyframes.empty(); ++dim) {
+        CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
+        if (!curve) {
+            continue;
+        }
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            std::map<int, std::string>::const_iterator found = keyframes.upper_bound( (int)it->getTime() );
+            if ( found != keyframes.begin() ) {
+                --found;
+            }
+            strings[dim][it->getTime()] = found->second;
+        }
     }
-    KeyFrameSet keys = curve->getKeyFrames_mt_safe();
-    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
-        std::string v;
-        stringFromKeyFrameValue(it->getValue(), &v);
-        // The project format stores integer times, as before: keyframes at fractional times are truncated, and
-        // if several keyframes have the same integer part, only the first one is saved. loadAnimation() gives
-        // the others the string of the last saved time at or before their time.
-        keyframes->insert( std::make_pair( (int)it->getTime(), v ) );
+    loadAnimation(strings);
+}
+
+void
+AnimatingKnobStringHelper::saveAnimation(KeyframeStrings* keyframes) const
+{
+    keyframes->clear();
+    for (int dim = 0; dim < getDimension(); ++dim) {
+        CurvePtr curve = getCurve(ViewIdx(0), dim, true /*byPassMaster*/);
+        if ( !curve || (curve->getKeyFramesCount() == 0) ) {
+            continue;
+        }
+        keyframes->resize( getDimension() );
+        const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+        for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+            std::string v;
+            stringFromKeyFrameValue(it->getValue(), &v);
+            // the exact time: older projects saved it as an integer (loadLegacyAnimation())
+            (*keyframes)[dim][it->getTime()] = v;
+        }
     }
 }
 

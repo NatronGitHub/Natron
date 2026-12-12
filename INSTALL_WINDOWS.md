@@ -13,8 +13,8 @@ The [SDK instructions](tools/MINGW-packages/README.md) set up the environment fo
 
 MSYS2 is a rolling distribution, so the Windows build sometimes breaks with no change in Natron. [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md) describes the known cases ("Toolchain drift") and how to rebuild and publish the Natron package repository ("The package repository"). In short:
 
-- Qt 5 and Qt 6 are installed side by side (Qt5's qmake is now `qmake-qt5`). `tools/jenkins/common.sh` finds the Qt prefix through `qmake-qt5`, and `launchBuildMain.sh` stops early if Qt 5's CMake files (`lib/cmake/Qt5/Qt5ConfigVersion.cmake`) aren't there.
-- Natron's `natron_ffmpeg-gpl2` (FFmpeg 9.0.2, GPL 2.0 or later) uses MSYS2's `libx264` (`libx264-165.dll`), the same one MSYS2's `libheif` uses: there is only one x264. It is bundled in GPL builds only. COMMERCIAL builds use `natron_ffmpeg-lgpl` (the same FFmpeg without the GPL libraries) and bundle `natron_libheif-lgpl`'s `libheif.dll` (MSYS2's libheif without x264 and x265) instead of MSYS2's, as well as `natron_libtiff-lgpl`'s `libtiff-6.dll` (MSYS2's libtiff without JBIG-KIT, which is GPL) and no `libjbig`, and `build-Windows-installer.sh` fails if `tools/jenkins/check-commercial-bundle.sh` finds a GPL component in them.
+- Qt 5 and Qt 6 are installed side by side (Qt5's qmake is now `qmake-qt5`). `tools/jenkins/common.sh` finds the Qt prefix through Qt's CMake files (`lib/cmake/Qt5/Qt5Config.cmake`), and `launchBuildMain.sh` stops early if Qt 5's CMake files (`lib/cmake/Qt5/Qt5ConfigVersion.cmake`) aren't there.
+- Natron's `natron_ffmpeg-gpl2` (FFmpeg 9.1, GPL 2.0 or later) uses MSYS2's `libx264` (`libx264-165.dll`), the same one MSYS2's `libheif` uses: there is only one x264. It is bundled in GPL builds only. Both FFmpeg packages have the hardware video encoders: Media Foundation (`h264_mf`, `hevc_mf`, `av1_mf`), and on x86-64 also NVIDIA NVENC (NVIDIA driver 570 or later), AMD AMF and Intel QSV, built with MSYS2's `ffnvcodec-headers`, `amf-headers` and `libvpl`. NVENC and AMF load the GPU driver's DLL when they are used, and `libvpl-2.dll`, which is bundled, loads Intel's runtime: an encoder whose driver is missing fails when the render opens it. COMMERCIAL builds use `natron_ffmpeg-lgpl` (the same FFmpeg without the GPL libraries) and bundle `natron_libheif-lgpl`'s `libheif.dll` (MSYS2's libheif without x264 and x265) instead of MSYS2's, as well as `natron_libtiff-lgpl`'s `libtiff-6.dll` (MSYS2's libtiff without JBIG-KIT, which is GPL) and no `libjbig`, and `build-Windows-installer.sh` fails if `tools/jenkins/check-commercial-bundle.sh` finds a GPL component in them.
 - The packages bundle `libpyside2`/`libshiboken2` for Qt5 and `libpyside6`/`libshiboken6` for Qt6.
 - The bundled Python standard library is listed in `tools/jenkins/zip-python-mingw.sh`. Modules removed from the stdlib (e.g. `lib2to3` and `msilib` in Python 3.13) are skipped, and modules that became packages (`pathlib` and `sysconfig` in 3.13, `string` in 3.14) must be listed there.
 - Natron's package repository is built in MSYS2 UCRT64 and contains only what MSYS2 doesn't provide in the form Natron needs (see "Which packages Natron builds" in [tools/MINGW-packages/README.md](tools/MINGW-packages/README.md)). The Breakpad tools are no longer built: releases ship no crash reporter.
@@ -83,7 +83,7 @@ Natron is built with CMake and Ninja, in an MSYS2 **UCRT64** shell. The Windows 
 (shiboken6 needs clang and llvm-tools too.) Then, from the Natron source directory:
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
-    cmake --build build
+    cmake --build build -j$(nproc)
 
 Useful options (add them to the first `cmake` command): `-DCMAKE_BUILD_TYPE=Debug` or `Release`, `-DNATRON_QT6=ON` (Qt 6 and PySide6, built as C++20; Qt 5 builds are C++17), `-DNATRON_BUILD_TESTS=OFF` (skip the unit tests), `-DNATRON_SYSTEM_LIBS=ON` (use system copies of the libraries in `libs/`).
 

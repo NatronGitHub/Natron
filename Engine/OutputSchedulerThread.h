@@ -316,7 +316,18 @@ public:
      **/
     double getDesiredFPS() const;
 
-    void runCallbackWithVariables(const QString& callback);
+    /**
+     * @brief Runs a Python render callback of the output node. Throws if it fails. Returns false, without running it, if
+     * the node was deleted during the render: deactivate() removes its Python variable before the render stops, and the
+     * render is then aborted (#2524).
+     **/
+    bool runCallbackWithVariables(const QString& callback);
+
+    /**
+     * @brief A render callback failed: the render fails, or is aborted if the output node was deleted meanwhile (its
+     * Python variable went away while the callback ran, #2524)
+     **/
+    void notifyCallbackFailure(const std::string& errorMessage);
 
 private Q_SLOTS:
 

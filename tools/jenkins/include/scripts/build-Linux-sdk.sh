@@ -31,6 +31,9 @@
 # LAST_STEP=step_name : Only build until this step (be careful, as dependent packages are not rebuilt).
 # FORCE_BUILD=1 : Force build, even if up-to-date. If LAST_STEP is specified, only force-build this step.
 # DOWNLOAD=1 : build nothing, just download the sources
+# SOURCES_LIST=file (with DOWNLOAD=1): download nothing, append to file the list of the sources
+#   instead, for tools/license/source-archive.sh: one line per source, tab-separated,
+#   "file <name> <sha256 or -> <URLs>" (a tarball) or "git <name> <URL> <commit>"
 #
 # Only available when GEN_DOCKERFILE, LIST_STEPS and LAST_STEPS are not set:
 #
@@ -55,9 +58,6 @@ esac
 #############################
 # Package-specific switches #
 #############################
-# WITH_MARIADB=true|false build MariaDB/MySQL as well as the corresponding Qt SQL plug-in
-WITH_MARIADB="${WITH_MARIADB:-true}"
-
 # GCC_TOOLSET=N gcc-toolset version used on Rocky Linux 9 (default: 14, i.e. GCC 14.2,
 # as in the VFX Reference Platform CY2026/CY2027)
 GCC_TOOLSET="${GCC_TOOLSET:-14}"
@@ -79,7 +79,36 @@ if [ "${DOWNLOAD:-}" = "1" ] && [ -z "${GEN_DOCKERFILE+x}" ]; then
         exit 1
     fi
 fi
-source common.sh
+# the settings shared with the Natron build scripts (not common.sh, which only they use: the SDK
+# image is rebuilt when sdk-common.sh changes, see .github/workflows/linux_sdk_hash.sh)
+source sdk-common.sh
+
+# The search paths of the build: only the SDK's prefixes, whatever the calling environment had
+# (also what common.sh sets for the Natron build). The SDK installs some packages apart: Qt
+# (qt5), OSMesa (osmesa), and FFmpeg and LibRaw in two variants each, of which the LGPL one is
+# found (ffmpeg-lgpl, libraw-lgpl; the steps that need the GPL one put it first, as in
+# pkg/openimageio.sh). PYTHON_HOME is the prefix of the python3 on the calling PATH (the
+# system one, until pkg/python3.sh sets it to the SDK).
+unset LD_LIBRARY_PATH LD_RUN_PATH DYLD_LIBRARY_PATH LIBRARY_PATH CPATH PKG_CONFIG_PATH
+QTDIR="$SDK_HOME/qt5"
+if [ "${NATRON_LICENSE:-}" = "GPL" ]; then
+    FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-gpl2"
+    LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-gpl3"
+else
+    FFMPEG_PATH="$CUSTOM_BUILDS_PATH/ffmpeg-lgpl"
+    LIBRAW_PATH="$CUSTOM_BUILDS_PATH/libraw-lgpl"
+fi
+OSMESA_PATH="$SDK_HOME/osmesa"
+PYTHON_HOME=
+if type -P python3 > /dev/null; then
+    PYTHON_HOME="$(python3 -c "import sys; print(sys.prefix)")"
+fi
+PATH="$SDK_HOME/bin:$QTDIR/bin:$FFMPEG_PATH/bin:$LIBRAW_PATH/bin:$PATH"
+LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
+LD_LIBRARY_PATH="$SDK_HOME/lib:$QTDIR/lib:$FFMPEG_PATH/lib:$LIBRAW_PATH/lib"
+PKG_CONFIG_PATH="$SDK_HOME/lib/pkgconfig:$SDK_HOME/share/pkgconfig:$SDK_HOME/libdata/pkgconfig:$FFMPEG_PATH/lib/pkgconfig:$LIBRAW_PATH/lib/pkgconfig:$OSMESA_PATH/lib/pkgconfig:${PYTHON_HOME:+$PYTHON_HOME/lib/pkgconfig:}$QTDIR/lib/pkgconfig"
+BOOST_ROOT="$SDK_HOME"
+export QTDIR PATH LIBRARY_PATH LD_LIBRARY_PATH PKG_CONFIG_PATH BOOST_ROOT
 
 mirrordists=()
 mirrordistsurls=()
@@ -114,9 +143,7 @@ EOF
     COMPILE_TYPE=release \\
     NATRON_DEV_STATUS=RC \\
     NATRON_CUSTOM_BUILD_USER_NAME= \\
-    NATRON_BUILD_SYSTEM=cmake \\
     NATRON_EXTRA_CMAKE_FLAGS= \\
-    NATRON_EXTRA_QMAKE_FLAGS= \\
     BUILD_NAME=natron_github_RB2 \\
     DISABLE_PORTABLE_ARCHIVE= \\
     BITS= \\
@@ -165,7 +192,7 @@ RUN ${DTSYUM}\\
     yum -y install gcc gcc-c++ ${YUM_PKGS} && \\
     yum clean all
 COPY include/patches/ include/patches/
-COPY include/scripts/build-Linux-sdk.sh common.sh compiler-common.sh ./
+COPY include/scripts/build-Linux-sdk.sh sdk-common.sh ./
 ENV WORKSPACE=/home
 EOF
 
@@ -389,6 +416,10 @@ function fetch_checked() {
 # same file. The Natron mirror ($THIRD_PARTY_SRC_URL, on SourceForge) is tried last: a
 # SourceForge outage, or a file removed from SourceForge, must not break the SDK build.
 function download_urls() {
+    if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
+        printf 'file\t%s\t%s\t%s\n' "$1" "${2:--}" "${*:3}" >> "$SOURCES_LIST"
+        return 0
+    fi
     if dobuild || [ "${DOWNLOAD:-}" = "1" ]; then
         local package=$1
         local sha256=${2:-}
@@ -444,6 +475,15 @@ function download_github() {
 # see https://stackoverflow.com/a/43136160/2607517
 # $1: git repo
 # $2: commit SHA1
+# sources_list_git URL COMMIT: the SOURCES_LIST line of a git source (see SOURCES_LIST above), from
+# the download_step of the packages that clone one (their sources are a commit, not a tarball)
+function sources_list_git() {
+    if [ "${DOWNLOAD:-}" = "1" ] && [ -n "${SOURCES_LIST:-}" ]; then
+        local repo=${1##*/}
+        printf 'git\t%s\t%s\t%s\n' "${repo%.git}" "$1" "$2" >> "$SOURCES_LIST"
+    fi
+}
+
 function git_clone_commit() {
     if dobuild; then
         local repo=${1##*/}
@@ -663,13 +703,18 @@ checkpoint
 build readline
 build libffi
 build curl
+build ninja # (with the system python3; for the CMake builds below, and meson)
+# The CMake builds use Ninja: the pkg scripts build and install with "cmake --build" and
+# "cmake --install", which work with any generator (cmake.sh's bootstrap and osmesa-install's LLVM
+# build choose Unix Makefiles themselves).
+export CMAKE_GENERATOR=Ninja
 build libarchive # (for cmake)
 #build libuv # (for cmake but we use the one bundled with cmake)
 build cmake
 build libzip # (requires cmake)
 #build berkeleydb # (optional for python3)
 build sqlite # (required for the QtSql SQLite module, optional for python3)
-build pcre2 # (required by glib and mariadb)
+build pcre2 # (required by glib)
 
 checkpoint
 
@@ -677,18 +722,10 @@ build git # (requires curl)
 
 checkpoint
 
-if $WITH_MARIADB; then
-    build mariadb # (for the Qt mariadb plugin)
-fi
-build postgresql # (for the Qt postgresql plugin)
-
-checkpoint
-
 build python3
 
 checkpoint
 
-build ninja # (requires python3, required for building glib > 2.59.0)
 build meson # (requires python3, required for building glib > 2.59.0)
 
 checkpoint
@@ -764,6 +801,8 @@ build webp # (for OIIO)
 build brotli # (for libjxl)
 build highway # (for libjxl)
 build libjxl # (JPEG XL, for OIIO)
+build openjph # (HTJ2K, for OIIO)
+build libultrahdr # (Ultra HDR JPEG, for OIIO)
 build openimageio
 build seexpr211 # (SeExpr 2.11, for openfx-io's SeExpr plug-ins)
 #build eigen
@@ -792,6 +831,9 @@ build xvid
 build soxr
 build openh264 # (for ffmpeg)
 build snappy # (for ffmpeg)
+build nv-codec-headers # (for ffmpeg's NVENC encoders)
+build amf-headers # (for ffmpeg's AMF encoders)
+build libvpl # (for ffmpeg's QSV encoders)
 checkpoint
 build ffmpeg
 
@@ -860,6 +902,7 @@ $DOCKER_ENV
 ${DOCKER_ENV_TOOLSET:-}
 
 COPY \\
+    sdk-common.sh \\
     common.sh \\
     compiler-common.sh \\
     launchBuildMain.sh \\

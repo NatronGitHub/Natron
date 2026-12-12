@@ -35,6 +35,7 @@
 #include <memory> // owner_less
 #include <set>
 #include <cassert>
+#include <optional>
 #include <stdexcept>
 #include <sstream> // stringstream
 
@@ -49,6 +50,7 @@
 #include <QFileInfo>
 #include <QEventLoop>
 #include <QSettings>
+#include <QSysInfo>
 #include <QThread>
 #include <QTimer>
 #include <QNetworkReply>
@@ -90,6 +92,8 @@ CLANG_DIAG_ON(unknown-pragmas)
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/WriteNode.h"
+
+#include "Global/GitVersion.h" // GIT_COMMIT
 
 NATRON_NAMESPACE_ENTER
 
@@ -184,6 +188,7 @@ public:
 
     //When a pyplug is created
     int _creatingGroup;
+    int _creatingPyPlug; // the createInstance() of a PyPlug (not of a toolset) is running: isCreatingPyPlug()
     // True when a pyplug is being created internally without being shown to the user
     bool _creatingInternalNode;
     bool quitPending; // see AppInstance::setQuitPending()
@@ -235,6 +240,7 @@ public:
         , _projectCreatedWithLowerCaseIDs(false)
         , creatingGroupMutex()
         , _creatingGroup(0)
+        , _creatingPyPlug(0)
         , _creatingInternalNode(false)
         , quitPending(false)
         , _creatingNodeQueue()
@@ -615,18 +621,110 @@ AppInstance::computeHashAfterNodeTreeCreation(const NodePtr& node)
 void
 AppInstance::checkForNewVersion() const
 {
-    checkForNewVersion(QString::fromUtf8(NATRON_LATEST_VERSION_URL), updateCheckTimeoutMs);
+    // the latest stable release; a snapshot is also told about a newer weekly build of its platform
+    QStringList urls( QString::fromUtf8(NATRON_LATEST_VERSION_URL) );
+    const QString weeklyUrl = VersionFeed::weeklyFeedUrl( VersionFeed::weeklyPlatform() );
+    if ( ( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) &&
+         !weeklyUrl.isEmpty() ) {
+        urls.push_back(weeklyUrl);
+    }
+    showNewVersionDialog( findNewVersion(urls, updateCheckTimeoutMs, VersionFeed::runningBuild()) );
+}
+
+void
+AppInstance::showNewVersionDialog(const VersionFeed& update) const
+{
+    if ( !update.isValid() ) {
+        return;
+    }
+
+    const bool snapshot = update.devStatus == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT);
+    QString latest = update.devStatus;
+    if (snapshot && update.buildDate > 0) {
+        latest += QChar::fromLatin1(' ') + QString::number(update.buildDate);
+    }
+    // the weekly builds are on natron_testing under stable names (and dated on natron-weekly)
+    const QString site = snapshot ? QString::fromUtf8("github.com/NatronGitHub/Natron/releases/tag/natron_testing") :
+                         QString::fromUtf8("natrongithub.github.io");
+    const QString url = snapshot ? QString::fromUtf8("https://") + site :
+                        QString::fromUtf8("https://natrongithub.github.io/#download");
+    const QString link = QString::fromUtf8("<a href=\"%1\">%2</a>").arg(url, site);
+    const QString popen = QString::fromUtf8("<p>");
+    const QString pclose = QString::fromUtf8("</p>");
+    QString text =  popen
+                   + tr("Updates for %1 are now available for download.")
+                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                   + pclose
+                   + popen
+                   + tr("You are currently using %1 version %2 - %3.")
+                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                   .arg( QString::fromUtf8(NATRON_VERSION_STRING) )
+                   .arg( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) )
+                   + pclose
+                   + popen
+                   + tr("The latest version of %1 is version %4 - %5.")
+                   .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
+                   .arg(update.softwareVersion)
+                   .arg(latest)
+                   + pclose
+                   + popen
+                   + tr("You can download it from %1.")
+                   .arg(link)
+                   + pclose;
+    Dialogs::informationDialog( tr("New version").toStdString(), text.toStdString(), true );
+}
+
+VersionFeed
+AppInstance::findNewVersion(const QStringList& urls,
+                            int timeoutMs,
+                            const VersionFeed& running) const
+{
+    VersionFeed newest;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    for (const QString& url : urls) {
+        // one wait of timeoutMs at most in all: without network, the launch waits once
+        const qint64 left = timeoutMs - elapsed.elapsed();
+        if (left <= 0) {
+            break;
+        }
+        VersionFeed feed;
+        downloadVersionFeed(url, static_cast<int>(left), &feed);
+        if ( feed.isNewerThan(running) && ( !newest.isValid() || feed.isNewerThan(newest) ) ) {
+            newest = feed;
+        }
+    }
+
+    return newest;
 }
 
 bool
 AppInstance::checkForNewVersion(const QString& url,
                                 int timeoutMs) const
 {
+    VersionFeed feed;
+    const bool answered = downloadVersionFeed(url, timeoutMs, &feed);
+    if ( feed.isNewerThan( VersionFeed::runningBuild() ) ) {
+        showNewVersionDialog(feed);
+    }
+
+    return answered;
+}
+
+bool
+AppInstance::downloadVersionFeed(const QString& url,
+                                 int timeoutMs,
+                                 VersionFeed* feed) const
+{
     // deleted at the end of the check, with its reply
     std::unique_ptr<FileDownloader> downloader = std::make_unique<FileDownloader>(QUrl(url), false);
     QNetworkReply* reply = downloader->getReply();
 
-    QObject::connect( downloader.get(), SIGNAL(downloaded()), this, SLOT(newVersionCheckDownloaded()) );
+    // read while the downloader lives; disconnected below (its context is this app)
+    FileDownloader* const d = downloader.get();
+    QObject::connect(d, &FileDownloader::downloaded, this, [d, feed]() {
+        *feed = VersionFeed::parse( d->downloadedData() );
+    });
 
     if ( !reply->isFinished() ) {
         // make the call blocking, for timeoutMs at most: without an answer (no network, a server or a firewall that
@@ -652,69 +750,48 @@ AppInstance::checkForNewVersion(const QString& url,
     return answered;
 }
 
-//return -1 if a < b, 0 if a == b and 1 if a > b
-//Returns -2 if not understood
-static
-int
-compareDevStatus(const QString& a,
-                 const QString& b)
-{
-    if ( ( a == QString::fromUtf8(NATRON_DEVELOPMENT_DEVEL) ) || ( a == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) ) {
-        //Do not try updates when update available is a dev build
-        return -1;
-    } else if ( ( b == QString::fromUtf8(NATRON_DEVELOPMENT_DEVEL) ) || ( b == QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) ) {
-        //This is a dev build, do not try updates
-        return -1;
-    } else if ( a == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA) ) {
-        if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA) ) {
-            return 0;
-        } else {
-            return -1;
-        }
-    } else if ( a == QString::fromUtf8(NATRON_DEVELOPMENT_BETA) ) {
-        if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA) ) {
-            return 1;
-        } else if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_BETA) ) {
-            return 0;
-        } else {
-            return -1;
-        }
-    } else if ( a == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_CANDIDATE) ) {
-        if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA) ) {
-            return 1;
-        } else if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_BETA) ) {
-            return 1;
-        } else if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_CANDIDATE) ) {
-            return 0;
-        } else {
-            return -1;
-        }
-    } else if ( a == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_STABLE) ) {
-        if ( b == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_STABLE) ) {
-            return 0;
-        } else {
-            return 1;
-        }
-    }
-    assert(false);
+NATRON_NAMESPACE_ANONYMOUS_ENTER
 
-    return -2;
+// the order of the release statuses of a version: 0 for the others (Devel, Snapshot, unknown)
+int
+releaseStatusRank(const QString& status)
+{
+    if ( status == QString::fromUtf8(NATRON_DEVELOPMENT_ALPHA) ) {
+        return 1;
+    } else if ( status == QString::fromUtf8(NATRON_DEVELOPMENT_BETA) ) {
+        return 2;
+    } else if ( status == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_CANDIDATE) ) {
+        return 3;
+    } else if ( status == QString::fromUtf8(NATRON_DEVELOPMENT_RELEASE_STABLE) ) {
+        return 4;
+    }
+
+    return 0;
 }
 
-void
-AppInstance::newVersionCheckDownloaded()
+NATRON_NAMESPACE_ANONYMOUS_EXIT
+
+VersionFeed
+VersionFeed::parse(const QByteArray& bytes)
 {
-    FileDownloader* downloader = qobject_cast<FileDownloader*>( sender() );
-
-    assert(downloader);
-
     QString extractedFileVersionStr, extractedSoftwareVersionStr, extractedDevStatusStr, extractedBuildNumberStr;
+    QString extractedBuildDateStr, extractedCommitStr;
     QString fileVersionTag( QString::fromUtf8("File version: ") );
     QString softwareVersionTag( QString::fromUtf8("Software version: ") );
     QString devStatusTag( QString::fromUtf8("Development status: ") );
     QString buildNumberTag( QString::fromUtf8("Build number: ") );
-    QString data( QString::fromUtf8( downloader->downloadedData() ) );
+    QString buildDateTag( QString::fromUtf8("Build date: ") );
+    QString commitTag( QString::fromUtf8("Git commit: ") );
+    QString data( QString::fromUtf8(bytes) );
     QTextStream ts(&data);
+    // the value after the tag, up to the first space
+    auto extract = [](const QString& line, const QString& tag, QString* value) {
+        int i = tag.size();
+        while ( i < line.size() && !line.at(i).isSpace() ) {
+            value->push_back( line.at(i) );
+            ++i;
+        }
+    };
 
     while ( !ts.atEnd() ) {
         QString line = ts.readLine();
@@ -723,96 +800,154 @@ AppInstance::newVersionCheckDownloaded()
         }
 
         if ( line.startsWith(fileVersionTag) ) {
-            int i = fileVersionTag.size();
-            while ( i < line.size() && !line.at(i).isSpace() ) {
-                extractedFileVersionStr.push_back( line.at(i) );
-                ++i;
-            }
+            extract(line, fileVersionTag, &extractedFileVersionStr);
         } else if ( line.startsWith(softwareVersionTag) ) {
-            int i = softwareVersionTag.size();
-            while ( i < line.size() && !line.at(i).isSpace() ) {
-                extractedSoftwareVersionStr.push_back( line.at(i) );
-                ++i;
-            }
+            extract(line, softwareVersionTag, &extractedSoftwareVersionStr);
         } else if ( line.startsWith(devStatusTag) ) {
-            int i = devStatusTag.size();
-            while ( i < line.size() && !line.at(i).isSpace() ) {
-                extractedDevStatusStr.push_back( line.at(i) );
-                ++i;
-            }
+            extract(line, devStatusTag, &extractedDevStatusStr);
         } else if ( line.startsWith(buildNumberTag) ) {
-            int i = buildNumberTag.size();
-            while ( i < line.size() && !line.at(i).isSpace() ) {
-                extractedBuildNumberStr.push_back( line.at(i) );
-                ++i;
-            }
+            extract(line, buildNumberTag, &extractedBuildNumberStr);
+        } else if ( line.startsWith(buildDateTag) ) {
+            extract(line, buildDateTag, &extractedBuildDateStr);
+        } else if ( line.startsWith(commitTag) ) {
+            extract(line, commitTag, &extractedCommitStr);
         }
     }
-    // checkForNewVersion() deletes the downloader
 
+    VersionFeed feed;
     if ( extractedFileVersionStr.isEmpty() || (extractedFileVersionStr.toInt() < NATRON_LAST_VERSION_FILE_VERSION) ) {
         //The file cannot be decoded here
-        return;
+        return feed;
     }
-
 
     QStringList versionDigits = extractedSoftwareVersionStr.split( QChar::fromLatin1('.') );
 
     ///we only understand 3 digits formed version numbers
     if (versionDigits.size() != 3) {
-        return;
+        return feed;
     }
 
-
-    int buildNumber = extractedBuildNumberStr.toInt();
-    int major = versionDigits[0].toInt();
-    int minor = versionDigits[1].toInt();
-    int revision = versionDigits[2].toInt();
-    const QString currentDevStatus = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS);
-    int devStatCompare = compareDevStatus(extractedDevStatusStr, currentDevStatus);
-    int versionEncoded = NATRON_VERSION_ENCODE(major, minor, revision);
-    bool hasUpdate = false;
-
-    if ( (versionEncoded > NATRON_VERSION_ENCODED) ||
-         ( ( versionEncoded == NATRON_VERSION_ENCODED) &&
-           ( ( devStatCompare > 0) || ( ( devStatCompare == 0) && ( buildNumber > NATRON_BUILD_NUMBER) ) ) ) ) {
-        if (devStatCompare == 0) {
-            if ( ( buildNumber > NATRON_BUILD_NUMBER) && ( versionEncoded == NATRON_VERSION_ENCODED) ) {
-                hasUpdate = true;
-            } else if (versionEncoded > NATRON_VERSION_ENCODED) {
-                hasUpdate = true;
-            }
-        } else {
-            hasUpdate = true;
+    int digits[3];
+    for (int i = 0; i < 3; ++i) {
+        bool ok = false;
+        digits[i] = versionDigits[i].toInt(&ok);
+        if ( !ok || (digits[i] < 0) ) {
+            return feed;
         }
     }
-    if (hasUpdate) {
-        const QString popen = QString::fromUtf8("<p>");
-        const QString pclose = QString::fromUtf8("</p>");
-        QString text =  popen
-               + tr("Updates for %1 are now available for download.")
-               .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-               + pclose
-               + popen
-               + tr("You are currently using %1 version %2 - %3.")
-               .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-               .arg( QString::fromUtf8(NATRON_VERSION_STRING) )
-               .arg( QString::fromUtf8(NATRON_DEVELOPMENT_STATUS) )
-               + pclose
-               + popen
-               + tr("The latest version of %1 is version %4 - %5.")
-               .arg( QString::fromUtf8(NATRON_APPLICATION_NAME) )
-               .arg(extractedSoftwareVersionStr)
-               .arg(extractedDevStatusStr)
-               + pclose
-               + popen
-               + tr("You can download it from %1.")
-               .arg( QString::fromUtf8("<a href=\"https://natrongithub.github.io/#download\">"
-                                       "natrongithub.github.io</a>") )
-               + pclose;
-        Dialogs::informationDialog( tr("New version").toStdString(), text.toStdString(), true );
+    // the dialog shows the status: only the known ones
+    if ( (releaseStatusRank(extractedDevStatusStr) == 0) &&
+         ( extractedDevStatusStr != QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT) ) ) {
+        return feed;
     }
-} // AppInstance::newVersionCheckDownloaded
+
+    feed.softwareVersion = extractedSoftwareVersionStr;
+    feed.versionEncoded = NATRON_VERSION_ENCODE(digits[0], digits[1], digits[2]);
+    feed.devStatus = extractedDevStatusStr;
+    feed.buildNumber = extractedBuildNumberStr.toInt();
+    feed.buildDate = extractedBuildDateStr.toInt(); // 0 if missing or not a number
+    feed.commit = extractedCommitStr;
+
+    return feed;
+}
+
+VersionFeed
+VersionFeed::runningBuild()
+{
+    VersionFeed feed;
+    feed.softwareVersion = QString::fromUtf8(NATRON_VERSION_STRING);
+    feed.versionEncoded = NATRON_VERSION_ENCODED;
+    feed.devStatus = QString::fromUtf8(NATRON_DEVELOPMENT_STATUS);
+    feed.buildNumber = NATRON_BUILD_NUMBER;
+#ifdef NATRON_BUILD_DATE
+    feed.buildDate = NATRON_BUILD_DATE; // CMake's NATRON_BUILD_DATE (YYYYMMDD), set by the snapshot builds
+#endif
+    feed.commit = QString::fromUtf8(GIT_COMMIT);
+
+    return feed;
+}
+
+QString
+VersionFeed::weeklyPlatform(const QString& os,
+                            const QString& cpu)
+{
+    if ( ( os != QString::fromUtf8("Linux") ) && ( os != QString::fromUtf8("macOS") ) &&
+         ( os != QString::fromUtf8("Windows") ) ) {
+        return QString();
+    }
+    if ( cpu == QString::fromUtf8("x86_64") ) {
+        return os + QString::fromUtf8("-x86_64");
+    } else if ( cpu == QString::fromUtf8("arm64") ) {
+        // the Linux packages name it as uname -m does
+        return os + ( os == QString::fromUtf8("Linux") ? QString::fromUtf8("-aarch64") : QString::fromUtf8("-arm64") );
+    }
+
+    return QString();
+}
+
+QString
+VersionFeed::weeklyPlatform()
+{
+#if defined(Q_OS_MACOS)
+    const QString os = QString::fromUtf8("macOS");
+#elif defined(Q_OS_WIN)
+    const QString os = QString::fromUtf8("Windows");
+#elif defined(Q_OS_LINUX)
+    const QString os = QString::fromUtf8("Linux");
+#else
+    const QString os; // no weekly package
+#endif
+
+    return weeklyPlatform( os, QSysInfo::buildCpuArchitecture() );
+}
+
+QString
+VersionFeed::weeklyFeedUrl(const QString& platform)
+{
+    if ( platform.isEmpty() ) {
+        return QString();
+    }
+
+    return QString::fromUtf8(NATRON_WEEKLY_FEEDS_URL "LATEST_WEEKLY-") + platform + QString::fromUtf8(".txt");
+}
+
+bool
+VersionFeed::isNewerThan(const VersionFeed& other) const
+{
+    if ( !isValid() || !other.isValid() ) {
+        return false;
+    }
+    if (versionEncoded != other.versionEncoded) {
+        return versionEncoded > other.versionEncoded;
+    }
+    const QString snapshotStatus = QString::fromUtf8(NATRON_DEVELOPMENT_SNAPSHOT);
+    const bool snapshot = devStatus == snapshotStatus;
+    const bool otherSnapshot = other.devStatus == snapshotStatus;
+    if (snapshot || otherSnapshot) {
+        // a snapshot, and a snapshot or a release of the same version: the later one
+        if ( !commit.isEmpty() && (commit == other.commit) ) {
+            return false;
+        }
+        if ( (buildDate > 0) && (other.buildDate > 0) ) {
+            return buildDate > other.buildDate;
+        }
+
+        // without both dates, only a release is newer than a snapshot of its version
+        return !snapshot && otherSnapshot && releaseStatusRank(devStatus) > 0;
+    }
+    const int rank = releaseStatusRank(devStatus);
+    const int otherRank = releaseStatusRank(other.devStatus);
+    if ( (rank == 0) || (otherRank == 0) ) {
+        // Devel, or not understood
+        return false;
+    }
+    if (rank != otherRank) {
+        return rank > otherRank;
+    }
+
+    // RC 2 after RC 1 (a release and its feed have the build number 0)
+    return buildNumber > other.buildNumber;
+}
 
 void
 AppInstance::getWritersWorkForCL(const CLArgs& cl,
@@ -1526,6 +1661,11 @@ AppInstance::createNodeFromPythonModule(Plugin* plugin,
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews(shared_from_this(), group);
     {
         FlagIncrementer fs(&_imp->_creatingGroup, &_imp->creatingGroupMutex);
+        // the PyPlug's own nodes, not those of a toolset (createNodeInternal())
+        std::optional<FlagIncrementer> pyPlugFlag;
+        if (!istoolsetScript) {
+            pyPlugFlag.emplace(&_imp->_creatingPyPlug, &_imp->creatingGroupMutex);
+        }
         if (_imp->_creatingGroup == 1) {
             bool createGui = !args.getProperty<bool>(kCreateNodeArgsPropNoNodeGUI) && !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject);
             _imp->_creatingInternalNode = !createGui;
@@ -1895,7 +2035,11 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
 #endif
 
     try {
-        plugin = appPTR->getPluginBinary(findId, versionMajor, versionMinor, _imp->_projectCreatedWithLowerCaseIDs && serialization);
+        // a project's node (.ntp, or the script of a Python project) keeps its major version with its highest minor,
+        // offered or not (Plugin::isOffered())
+        const bool offeredFirst = !( ( serialization && getProject()->isLoadingProject() ) ||
+                                     getProject()->isRunningPythonProjectScript() );
+        plugin = appPTR->getPluginBinary(findId, versionMajor, versionMinor, _imp->_projectCreatedWithLowerCaseIDs && serialization, offeredFirst);
     } catch (const std::exception & e1) {
         ///Ok try with the old Ids we had in Natron prior to 1.0
         try {
@@ -1915,8 +2059,34 @@ AppInstance::createNodeInternal(CreateNodeArgs& args)
         return node;
     }
 
+    // A plug-in that the host doesn't offer (it can't render on this host, Plugin::isOffered()) gets no new node in the
+    // project, even from Python (a toolset, a script given on the command line or --onload), or a paste. The nodes that
+    // a project (.ntp, or the script of a Python project) or a PyPlug brings keep their plug-in: as the nodes that exist
+    // when it stops being offered (AppManager::refreshOfferedPlugins()), their renders fail with an error.
+    // A node out of the project is no new node of the user's: the documentation's, or the decoder that a Read node
+    // chose among the offered ones (AppManager::getReaderPluginIDForFileType()).
+    std::string notOfferedReason;
+    const bool offered = plugin->isOffered(&notOfferedReason);
+    if ( !offered &&
+         !getProject()->isLoadingProject() &&
+         !getProject()->isRunningPythonProjectScript() &&
+         !isCreatingPyPlug() &&
+         !args.getProperty<bool>(kCreateNodeArgsPropOutOfProject) ) {
+        const QString message = tr("Cannot create a node of %1: %2.")
+                                .arg( argsPluginID, QString::fromUtf8( notOfferedReason.c_str() ) );
+        if (!isSilentCreation) {
+            Dialogs::errorDialog( tr("Plugin error").toStdString(), message.toStdString(), false );
+        } else {
+            std::cerr << message.toStdString() << std::endl;
+        }
+
+        return node;
+    }
+
     bool allowUserCreatablePlugins = args.getProperty<bool>(kCreateNodeArgsPropAllowNonUserCreatablePlugins);
-    if ( !plugin->getIsUserCreatable() && !allowUserCreatablePlugins ) {
+    // not offered: decided above
+    const bool userCreatable = offered ? plugin->getIsUserCreatable() : ( !plugin->getIsForInternalUseOnly() && plugin->isActivated() );
+    if ( !userCreatable && !allowUserCreatablePlugins ) {
         //The plug-in should not be instantiable by the user
         qDebug() << "Attempt to create" << argsPluginID << "which is not user creatable";
 
@@ -3326,6 +3496,14 @@ AppInstance::isCreatingPythonGroup() const
     QMutexLocker k(&_imp->creatingGroupMutex);
 
     return _imp->_creatingGroup;
+}
+
+bool
+AppInstance::isCreatingPyPlug() const
+{
+    QMutexLocker k(&_imp->creatingGroupMutex);
+
+    return _imp->_creatingPyPlug > 0;
 }
 
 void

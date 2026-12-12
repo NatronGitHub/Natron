@@ -215,6 +215,18 @@ parseMemAvailable(const std::string& procMeminfo)
     return std::nullopt;
 }
 
+U64
+machAvailablePages(const MachVMPageCounts& pages)
+{
+    // The kernel's AVAILABLE_NON_COMPRESSED_MEMORY (xnu osfmk/vm/vm_page.h): on macOS, VM_CHECK_MEMORYSTATUS stores it
+    // as memorystatus_available_pages, from which vm_pressure_response() (osfmk/vm/vm_pageout.c) computes
+    // kern.memorystatus_level, the "System-wide memory free percentage" of memory_pressure, and the pressure levels
+    // (warning below VM_PAGE_COMPRESSOR_COMPACT_THRESHOLD). The purgeable pages are already among the active and
+    // inactive ones; the free and inactive pages alone left out the active pages that the kernel compresses before
+    // it reports any pressure.
+    return pages.active + pages.inactive + pages.free + pages.speculative;
+}
+
 std::size_t
 getAmountFreePhysicalRAM()
 {
@@ -283,7 +295,13 @@ getAmountFreePhysicalRAM()
         count = HOST_VM_INFO64_COUNT;
         if (host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm_stat, &count) == KERN_SUCCESS &&
             host_page_size(host, &page_size) == KERN_SUCCESS) {
-            ullAvailPhys = (vm_stat.free_count + vm_stat.inactive_count) * (unsigned long long)page_size;
+            MachVMPageCounts pages;
+            // vm_stat's "Pages free": host_statistics64's free_count includes the speculative pages
+            pages.free = vm_stat.free_count - std::min(vm_stat.free_count, vm_stat.speculative_count);
+            pages.active = vm_stat.active_count;
+            pages.inactive = vm_stat.inactive_count;
+            pages.speculative = vm_stat.speculative_count;
+            ullAvailPhys = machAvailablePages(pages) * (unsigned long long)page_size;
         }
 #endif
         if (!total) {

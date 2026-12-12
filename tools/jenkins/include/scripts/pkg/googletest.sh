@@ -21,8 +21,8 @@ if build_step && { force_build || { [ ! -s "$SDK_HOME/lib/pkgconfig/gtest.pc" ] 
     cmake .. -DCMAKE_INSTALL_PREFIX="$SDK_HOME" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_C_FLAGS="$BF" -DCMAKE_CXX_FLAGS="$BF" \
           -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
           -DBUILD_GMOCK=OFF -DINSTALL_GTEST=ON
-    make -j${MKJOBS}
-    make install
+    cmake --build . -j"${MKJOBS}"
+    cmake --install .
     popd
     popd
     rm -rf "googletest-${GOOGLETEST_VERSION}"

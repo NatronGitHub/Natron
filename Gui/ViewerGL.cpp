@@ -279,6 +279,9 @@ ViewerGL::paintGL()
     }
     glCheckError();
     _imp->viewerTab->clearDrawnOverlays();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
 
     // query the keyboard modifiers once per paint, not once per overlay draw action
     struct PaintKeyboardModifiersSetter

@@ -48,6 +48,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/EffectInstance.h"
 #include "Engine/NodeGroup.h"
+#include "Engine/PixelAspectReformat.h"
 #include "Engine/Project.h"
 #include "Engine/PyAppInstance.h"
 #include "Engine/PyRoto.h"
@@ -672,6 +673,18 @@ Effect::getMaxInputCount() const
     return getInternalNode()->getNInputs();
 }
 
+// A project or PyPlug script is running (a .py project load, a PyPlug creation), or a node tree is created: its
+// connections are made as they were saved, without checking the pixel aspect ratios (Effect.connectInput()). The
+// PARs are those of the nodes' creation until the tree is refreshed, which sets the node's own PAR warning
+// (Node::eStreamWarningPixelAspectRatio) for inputs with different PARs.
+static bool
+isLoadingGraph(const NodePtr& node)
+{
+    const AppInstancePtr app = node ? node->getApp() : AppInstancePtr();
+
+    return app && ( app->isCreatingNodeTree() || app->isCreatingPythonGroup() || app->getProject()->isLoadingProject() );
+}
+
 bool
 Effect::canConnectInput(int inputNumber,
                         const Effect* node) const
@@ -692,9 +705,10 @@ Effect::canConnectInput(int inputNumber,
     }
     Node::CanConnectInputReturnValue ret = getInternalNode()->canConnectInput(node->getInternalNode(), inputNumber);
 
+    // different pixel aspect ratios: connectInput() raises ValueError, except in a load
     return ret == Node::eCanConnectInput_ok ||
            ret == Node::eCanConnectInput_differentFPS ||
-           ret == Node::eCanConnectInput_differentPars;
+           ( ret == Node::eCanConnectInput_differentPars && isLoadingGraph( getInternalNode() ) );
 }
 
 bool
@@ -711,6 +725,19 @@ Effect::connectInput(int inputNumber,
     if ( input && raiseIfEffectDeleted(input) ) {
         return false;
     }
+    // an input whose pixel aspect ratio differs from the other inputs', on a node that doesn't support it:
+    // ValueError, unless a project or PyPlug script is running (it connects as saved). Only if the connection is
+    // possible otherwise: an input that is already connected, or a cycle, returns False.
+    if ( input && input->getInternalNode() && !isLoadingGraph( getInternalNode() ) &&
+         ( getInternalNode()->canConnectInput(input->getInternalNode(), inputNumber) == Node::eCanConnectInput_differentPars ) ) {
+        double inputPAR = 0., targetPAR = 0.;
+        ignore_result( PixelAspectReformat::getMismatch(*getInternalNode(), input->getInternalNode(), inputNumber, &inputPAR, &targetPAR) );
+        const QString message = PixelAspectReformat::mismatchMessage(*getInternalNode(), *input->getInternalNode(), inputPAR, targetPAR) +
+                                QString::fromUtf8(" Use Effect.connectInputWithReformat() to insert a Reformat that resamples it.");
+        PyErr_SetString( PyExc_ValueError, message.toStdString().c_str() );
+
+        return false;
+    }
     if ( canConnectInput(inputNumber, input) ) {
         recordInputsForUndoGroup();
 
@@ -718,6 +745,62 @@ Effect::connectInput(int inputNumber,
     } else {
         return false;
     }
+}
+
+Effect*
+Effect::connectInputWithReformat(int inputNumber,
+                                 const Effect* input)
+{
+    // the renders read the graph (#2515)
+    if ( raiseIfNotMainThread("Effect.connectInputWithReformat()") ) {
+        return NULL;
+    }
+    if ( raiseIfEffectDeleted(this) ) {
+        return NULL;
+    }
+    if (!input) {
+        PyErr_SetString(PyExc_ValueError, "Effect.connectInputWithReformat(): the input is None");
+
+        return NULL;
+    }
+    if ( raiseIfEffectDeleted(input) ) {
+        return NULL;
+    }
+    const NodePtr node = getInternalNode();
+    const NodePtr inputNode = input->getInternalNode();
+    const auto cannotConnect = [&]() {
+        PyErr_SetString( PyExc_ValueError, QString::fromUtf8("Effect.connectInputWithReformat(): %1 cannot be connected to input %2 of %3")
+                         .arg( QString::fromUtf8( inputNode->getScriptName_mt_safe().c_str() ) )
+                         .arg(inputNumber)
+                         .arg( QString::fromUtf8( node->getScriptName_mt_safe().c_str() ) ).toStdString().c_str() );
+    };
+    const bool parMismatch = PixelAspectReformat::getMismatch(*node, inputNode, inputNumber, NULL, NULL);
+    if ( parMismatch && !PixelAspectReformat::isAvailable() ) {
+        PyErr_SetString(PyExc_RuntimeError, "Effect.connectInputWithReformat(): the Reformat plug-in ("
+                        PLUGINID_OFX_REFORMAT ", from openfx-misc) is not available");
+
+        return NULL;
+    }
+    if ( !parMismatch && !canConnectInput(inputNumber, input) ) {
+        cannotConnect();
+
+        return NULL;
+    }
+    recordInputsForUndoGroup();
+    bool ok;
+    const NodePtr reformat = PixelAspectReformat::connectWithReformat(node, inputNumber, inputNode, &ok);
+    if (!ok) {
+        cannotConnect();
+
+        return NULL;
+    }
+    if (!reformat) {
+        return NULL; // connected directly: None
+    }
+    // undoable in an undo group (App.beginUndoGroup()), as App.createNode()
+    node->getApp()->recordNodeCreatedForUndoGroup(reformat);
+
+    return new Effect(reformat);
 }
 
 void

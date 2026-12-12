@@ -496,9 +496,11 @@ private:
  * @brief OFX 1.5 StrChoice params (kOfxParamTypeStrChoice): a KnobChoice whose entry IDs are the enums
  * (kOfxParamPropChoiceEnum) and whose labels are the options (kOfxParamPropChoiceOption). The value is the
  * enum of the selected option: the project saves it (the option string of the KnobChoice) and finds it again
- * by exact match, else the default (KnobChoice::eOptionRestorationExactIDOrDefault). They don't animate
- * (kOfxParamHostPropSupportsStrChoiceAnimation is 0): keyframes would hold option indices, which change
- * when the plug-in reorders its options.
+ * by exact match, else the default (KnobChoice::eOptionRestorationExactIDOrDefault). They animate if the
+ * plug-in asks for it (kOfxParamHostPropSupportsStrChoiceAnimation is 1), with step interpolation: the keyframes
+ * of the knob hold option indices, and the project saves the enum of each one, which it finds again as the
+ * value (KnobChoice::restoreKeyframeOptions()); the keyframes follow their enums when the plug-in changes the
+ * options of an instance (KnobChoice::populateChoices()).
  **/
 struct OfxStrChoiceInstancePrivate;
 class OfxStrChoiceInstance
@@ -514,7 +516,7 @@ public:
     virtual OfxStatus get(OfxTime time, std::string &) OVERRIDE FINAL;
     /// kOfxStatErrValue if the value is not one of the enums
     virtual OfxStatus set(const char*) OVERRIDE FINAL;
-    /// as set(const char*): StrChoice params don't animate
+    /// a keyframe at time; kOfxStatErrValue if the value is not one of the enums
     virtual OfxStatus set(OfxTime time, const char*) OVERRIDE FINAL;
 
     /// implementation of var args function
@@ -546,6 +548,13 @@ public:
     /// overridden from StrChoiceInstance: also kOfxParamPropChoiceOrder (setDisplayOrder())
     virtual void notify(const std::string &name, bool single, int num) OFX_EXCEPTION_SPEC OVERRIDE FINAL;
 
+    ///keyframes support
+    virtual OfxStatus getNumKeys(unsigned int &nKeys) const OVERRIDE FINAL;
+    virtual OfxStatus getKeyTime(int nth, OfxTime & time) const OVERRIDE FINAL;
+    virtual OfxStatus getKeyIndex(OfxTime time, int direction, int & index) const OVERRIDE FINAL;
+    virtual OfxStatus deleteKey(OfxTime time) OVERRIDE FINAL;
+    virtual OfxStatus deleteAllKeys() OVERRIDE FINAL;
+    /// paramCopy: the enums of the value and of the keyframes (kOfxStatErrValue if this param doesn't have one of them)
     virtual OfxStatus copyFrom(const OFX::Host::Param::Instance &instance, OfxTime offset, const OfxRangeD* range) OVERRIDE FINAL;
     virtual KnobIPtr getKnob() const OVERRIDE FINAL;
     virtual OFX::Host::Param::Instance* getOfxParam() OVERRIDE FINAL { return this; }

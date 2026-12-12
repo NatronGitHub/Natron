@@ -31,6 +31,7 @@
 #include <list>
 #include <set>
 #include <string>
+#include <vector>
 
 // clang-format off
 CLANG_DIAG_OFF(deprecated-declarations)
@@ -95,6 +96,8 @@ class RotoContext
     : public QObject
     , public std::enable_shared_from_this<RotoContext>
 {
+    friend class RotoItemKnobStates;
+
     Q_OBJECT
 
     struct MakeSharedEnabler;
@@ -163,6 +166,25 @@ public:
      **/
     void addLayer(const RotoLayerPtr & layer);
 
+    /**
+     * @brief A copy of item (a shape, a stroke, or a layer and its items), named name, its parent layer parent (if not
+     * null, else that of item), not inserted in it. The nodes of a shape or a stroke are made first, then it gets the
+     * values of item, which its nodes get: made after, they had the defaults (#2490, #2493, #2494). The paste and the
+     * duplicate of the panel, and RotoLayer::clone(), make their copies with it.
+     **/
+    static RotoItemPtr makeItemCopy(const RotoItemPtr& item, const std::string& name, const RotoLayerPtr& parent);
+
+    // Whether item is in the context and no other item there is named name
+    bool isOnlyItemNamed(const RotoItem* item, const std::string& name) const;
+
+    // The name of a copy of item: "<name>_copy", or "<name>_copy_<i>" if that one is taken, in the context or in given
+    // (the names given to the copies made together, not inserted yet), which gets it
+    std::string getItemCopyName(const RotoItemPtr& item, std::set<std::string>* given = nullptr) const;
+
+    // Gives copy (made by makeItemCopy() with the names of the originals, not inserted yet) and the items in it the
+    // names of copies (getItemCopyName()), as the panel's paste and duplicate of a layer do
+    void setItemCopyNames(const RotoItemPtr& copy, std::set<std::string>* given = nullptr) const;
+
 
     /**
      * @brief Make a new bezier curve and append it into the currently selected layer.
@@ -202,6 +224,8 @@ public:
     /**
      * @brief Returns a bezier curves nearby the point (x,y) and the parametric value
      * which would be used to find the exact Bezier point lying on the curve.
+     * A selected curve comes first. *index, *t and *feather (whether the point is on the feather) are those of
+     * the curve returned; with no curve nearby, it returns null, *index is -1, *t is 0 and *feather is false.
      **/
     BezierPtr isNearbyBezier(double x, double y, double acceptance, int* index, double* t, bool *feather) const;
 
@@ -423,7 +447,19 @@ public:
                      double time,
                      bool originatedFromMainThread);
 
+    // Whether the link of knob to master is one that the selection makes: a parameter of a selected item follows the
+    // parameter of its Roto node of the same name (selectInternal()). Those links are the selection's to make and to
+    // remove: an undo group neither records nor restores them (#2533).
+    static bool isSelectionLink(const KnobIPtr& knob, const KnobIPtr& master);
+
+    // Draws the dot of the Natron 2.5 strokes, (brush size + 1) pixels wide, centred at half the brush size, into a new
+    // A8 cairo image: the Smear strokes of a Natron 2.5 project keep it (#2469).
     static bool allocateAndRenderSingleDotStroke(int brushSizePixel, double brushHardness, double alpha, CairoImageWrapper& wrapper);
+
+    // Draws one dab of the brush that the strokes use (#2398), of that radius and hardness, at center into alpha
+    // (bounds.width() x bounds.height() values, by rows from the bottom one): the largest of opacity times the dab and
+    // alpha is kept.
+    static void renderBrushDab(double radius, double hardness, double opacity, const Point& center, const RectI& bounds, std::vector<float>* alpha);
 
 Q_SIGNALS:
 
@@ -507,6 +543,70 @@ private:
 
     std::unique_ptr<RotoContextPrivate> _imp;
 };
+
+/**
+ * @brief The own values of the selected items of a Roto node that the undoable edits of its parameters replace (#2533).
+ * An edit of a parameter of a Roto node gives its value to every selected item, also to those that kept their own
+ * value, and links them to it (see RotoContext::selectInternal() and linkPanelItemsTo()). An undo command records each
+ * parameter that it edits with record(), before its first edit, and calls restore() after it sets them back: the
+ * selected items that kept their own value get it back. The links that the user or a script made stay as they are.
+ **/
+class RotoItemKnobStates
+{
+public:
+    /// Records the parameters of the selected items that keep their own value of nodeKnob, a parameter of a Roto node,
+    /// unless nodeKnob is already recorded. Nothing for another parameter.
+    void record(const KnobIPtr& nodeKnob);
+
+    /// Adds the records of other for the parameters that this one has not recorded (an undo command merged into this one)
+    void append(const RotoItemKnobStates& other);
+
+    /// Gives each recorded parameter its own value back, and removes its link to the node's parameter
+    void restore() const;
+
+private:
+    struct Record
+    {
+        KnobIWPtr itemKnob;
+        KnobIPtr copy; // the value and the animation of itemKnob before the edit
+    };
+
+    std::list<std::pair<KnobIWPtr, std::list<Record> > > _records; // by parameter of the node
+};
+
+// The points and the keyframes of shapes, to put them back: the undo of a change of their keyframes (a removed
+// keyframe takes the positions of the points at that time with it).
+class BezierShapeStates
+{
+public:
+    /// Records the control and feather points of curve and its keyframe times, unless curve is already recorded
+    void record(const BezierPtr& curve);
+
+    /// Gives each recorded shape its keyframes and its points back; the caller evaluates the change (evaluate())
+    void restore() const;
+
+    /// Tells the Roto contexts of the recorded shapes that they changed, once per context
+    void evaluate() const;
+
+    bool empty() const
+    {
+        return _records.empty();
+    }
+
+    /// Keeps in before and after only the shapes whose keyframe times differ between them
+    static void keepChangedKeyframes(BezierShapeStates* before, BezierShapeStates* after);
+
+private:
+    struct Record
+    {
+        BezierPtr curve;
+        std::list<BezierCPPtr> points, featherPoints; // copies
+        std::set<double> keyframes;
+    };
+
+    std::list<Record> _records;
+};
+
 
 NATRON_NAMESPACE_EXIT
 

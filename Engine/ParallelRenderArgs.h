@@ -133,12 +133,14 @@ public:
     ///Various stats local to the render of a frame
     RenderStatsPtr stats;
 
-    ///The OpenGL context of the render of this frame (owned by its ParallelRenderArgsSetter), nullptr if none
+    ///The OpenGL slot of the render of this frame (owned by its ParallelRenderArgsSetter): its OpenGL actions take
+    ///their context from it (OpenGLActionContext). nullptr if none
     const OpenGLFrameLease* openGLLease;
 
-    ///A plug-in that needs OpenGL is upstream of this node in the frame: the node renders its tiles and the thread
-    ///functions of its plug-in on the frame's thread, one after the other (OpenGLParallelWork, #1927)
-    bool upstreamNeedsOpenGL;
+    ///A plug-in that can't render on the CPU (it needs OpenGL, or another GPU API: EffectInstance::canRenderOnCPU())
+    ///is upstream of this node in the frame: the node renders its tiles and the thread functions of its plug-in on the
+    ///frame's thread, one after the other, where the GPU APIs may render (OpenGLParallelWork, #1927)
+    bool upstreamNeedsGPU;
 
     ///The texture index of the viewer being rendered, only useful for abortable renders
     int textureIndex;
@@ -332,7 +334,7 @@ class ParallelRenderArgsSetter
 {
 protected:
 
-    /// the OpenGL context of the frame (declared first: released after the thread-local storage is reset)
+    /// the OpenGL slot of the frame (declared first: destroyed after the thread-local storage is reset)
     std::unique_ptr<OpenGLFrameLease> _openGLLease;
 
     /// the project's conversion of alpha-only images to color when the render started (ParallelRenderArgs::alphaToColor)
@@ -350,6 +352,9 @@ public:
 private:
 
     NodesList nodes;
+    // the effects whose render args this setter pushed, popped by the destructor: an effect lives on while the render
+    // holds it, also once Node::destroyNode() has removed it from its node
+    std::list<EffectInstancePtr> _effectsWithArgs;
 
     // The arguments of the constructor, to set up the tree later (eTreeSetupWhenUsed)
     double _time;
@@ -395,12 +400,12 @@ public:
      * We do this because TLS is needed to know the correct frame, view at which the frame is evaluated (i.e rendered)
      * even in nodes that do not belong in the tree. The reason why is because the nodes in the tree may have parameters
      * relying on other nodes that do not belong in the tree through expressions.
-     * isFrameRender: the render of a frame by a render thread (a render on disk, the viewer's), which may wait for an
-     * OpenGL context (OpenGLFrameLease). The other render args (actions, previews, analysis) never wait for one: they
-     * take a free context or render on the CPU.
+     * isFrameRender: the render of a frame by a render thread (a render on disk, the viewer's), whose OpenGL actions may wait
+     * for an OpenGL context (OpenGLFrameLease). The other render args (actions, previews, analysis) never wait for one:
+     * they take a free context or render on the CPU.
      * With eTreeSetupWhenUsed, only treeRoot gets its render args at once (unless it has internal nodes or children
      * with render args of their own: a Roto or RotoPaint node, a multi-instance node, which set up the tree at once).
-     * The other nodes get the same render args as with eTreeSetupNow, and the OpenGL context of the frame is taken, as
+     * The other nodes get the same render args as with eTreeSetupNow, and the OpenGL slot of the frame is made, as
      * soon as this thread uses the thread-local storage of another effect, renders, asks about the OpenGL context or
      * the OFX threads, spawns threads or creates another setter. An action of treeRoot that does not look upstream
      * (most "input changed" actions) then costs O(1) instead of O(size of the tree) (#1845). Such a setter must be
@@ -456,11 +461,11 @@ public:
 private:
 
     // Give node its render args; visitsCount is the number of connections through which the tree reaches it.
-    // openGLNeededUpstream: whether a plug-in that needs OpenGL is upstream of each node already visited, nullptr
-    // without an OpenGL context (then no node has one upstream)
-    void setUpNode(const NodePtr& node, int visitsCount, std::map<const Node*, bool>* openGLNeededUpstream);
+    // gpuNeededUpstream: whether a plug-in that can't render on the CPU is upstream of each node already visited,
+    // nullptr for the root of a setter created with eTreeSetupWhenUsed (setUpTree() completes it)
+    void setUpNode(const NodePtr& node, int visitsCount, std::map<const Node*, bool>* gpuNeededUpstream);
 
-    // Take the OpenGL context of the frame if the tree needs one, and give the render args to the nodes of the tree
+    // Make the OpenGL slot of the frame (OpenGLFrameLease: no context), and give the render args to the nodes of the tree
     // that do not have them yet
     void setUpTree();
 

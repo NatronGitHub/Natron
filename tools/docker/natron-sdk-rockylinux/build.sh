@@ -12,6 +12,9 @@
 # PREPARE_ONLY=1 only prepares the build context (the scripts and the Dockerfile, in this
 # directory), without building: .github/workflows/linux_packages.yml builds it in stages
 # (see split-stages.sh).
+# The image gets the directions to its source: /opt/Natron-sdk/SOURCES.txt and the manifest
+# /opt/Natron-sdk.sources.tar.xz (tools/license/source-archive.sh collect -S, at the commit of
+# this checkout, which must be a git checkout), and the label org.natrongithub.sdk.sources.
 # Nothing is pushed: the commands to publish the image are printed at the end.
 set -e
 cd "$(dirname "$0")"
@@ -41,6 +44,23 @@ LABEL="natrongithub/natron-sdk-rockylinux${ROCKY}"
 # The Dockerfile is the same for all architectures: the base image is multi-arch,
 # and the build scripts take the architecture from uname -m.
 env GEN_DOCKERFILE=1 ../../jenkins/include/scripts/build-Linux-sdk.sh > Dockerfile
+# The directions to the source of the SDK (GPL-3.0 section 6(d)), from one collect -S run: the
+# SOURCES.txt at the root of SDK_HOME, where the SDK archive (linux_packages.yml, sdk_archive,
+# which makes it from this image) has it; the manifest that the maintainer stages on SourceForge
+# (sdk-source-mirror.rst) as /opt/Natron-sdk.sources.tar.xz, which sdk_archive publishes with the
+# archive; and the label org.natrongithub.sdk.sources, which names the file and the folder.
+case "$PLATFORM_ARCH" in amd64) SDK_ARCH=x86_64 ;; *) SDK_ARCH=aarch64 ;; esac
+rm -rf natron-sdk-sources
+../../license/source-archive.sh collect -S -p linux -a "$SDK_ARCH" -n ../../.. \
+    -o natron-sdk-sources/sources -s natron-sdk-sources/SOURCES.txt
+tar -C natron-sdk-sources/sources -cJf natron-sdk-sources/sources.tar.xz .
+rm -rf natron-sdk-sources/sources
+SOURCES_URL="$(grep -o 'https://sourceforge\.net/[^ ]*/Natron-[0-9a-f]*/' natron-sdk-sources/SOURCES.txt)"
+cat >> Dockerfile <<EOF
+COPY natron-sdk-sources/SOURCES.txt /opt/Natron-sdk/SOURCES.txt
+COPY natron-sdk-sources/sources.tar.xz /opt/Natron-sdk.sources.tar.xz
+LABEL org.natrongithub.sdk.sources="/opt/Natron-sdk/SOURCES.txt: where to get the source code, $SOURCES_URL"
+EOF
 if [ "${PREPARE_ONLY:-}" = 1 ]; then
     echo "Build context and Dockerfile ready in $(pwd)"
     exit 0

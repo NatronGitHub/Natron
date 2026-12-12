@@ -39,6 +39,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -56,6 +57,7 @@
 #include "Engine/AppManager.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/KnobTypes.h"
+#include "Engine/MemoryPressure.h"
 #include "Engine/Node.h"
 #include "Engine/GPUContextPool.h"
 #include "Engine/Plugin.h"
@@ -116,6 +118,17 @@ growsLinearly(unsigned long long smallCount,
     return testing::AssertionSuccess();
 }
 
+// why the host doesn't offer the plug-in for new nodes; empty if it does
+inline std::string
+notOfferedReason(const NATRON_NAMESPACE::Plugin& plugin)
+{
+    std::string reason;
+
+    plugin.isOffered(&reason);
+
+    return reason;
+}
+
 // true if the host loaded a plug-in with that ID (any version)
 inline bool
 isPluginAvailable(const std::string& pluginID)
@@ -123,7 +136,9 @@ isPluginAvailable(const std::string& pluginID)
     try {
         NATRON_NAMESPACE::Plugin* p = NATRON_NAMESPACE::appPTR->getPluginBinary(QString::fromUtf8( pluginID.c_str() ), -1, -1, false);
 
-        return p && p->getLibraryBinary();
+        // offered too: a plug-in that can't render on this host is registered, but makes no new node
+        // (Plugin::isOffered())
+        return p && p->getLibraryBinary() && p->isOffered();
     } catch (...) {
         return false;
     }
@@ -296,6 +311,42 @@ writeFile(const QString& path,
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && (file.write(contents) == contents.size());
 }
 
+#ifdef KNOB_SERIALIZATION_VERSION
+// (for the tests that include Engine/KnobSerialization.h first)
+// xml (a saved node or project) as a version without the option IDs of the keyframes saved it (RB-2.6 before them,
+// KnobSerialization 15; Natron 2.5 is 14): the keyframe strings ("KeyframeStrings") of the Choice params are empty,
+// which loads them as those versions do (KnobChoice::restoreKeyframeOptions()). The files of those versions have no
+// such element, and save the strings of the String params in another one ("StringsAnimation", with class information):
+// the tests of the older readers load files that these versions saved (Tests/data/StringAnimation-*.ntp).
+inline std::string
+withoutKeyframeIDs(std::string xml)
+{
+    const std::string start("<KeyframeStrings>"), end("</KeyframeStrings>"), choiceType("<Type>Choice</Type>");
+    const std::string empty("<count>0</count><item_version>0</item_version>");
+    int choices = 0;
+    for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos + 1)) {
+        // the type of the param, before its values
+        const std::size_t type = xml.rfind("<Type>", pos);
+        if ( (type == std::string::npos) || (xml.compare(type, choiceType.size(), choiceType) != 0) ) {
+            continue;
+        }
+        const std::size_t e = xml.find(end, pos);
+        if (e == std::string::npos) {
+            ADD_FAILURE() << "unterminated " << start;
+
+            return xml;
+        }
+        xml.replace( pos + start.size(), e - pos - start.size(), empty );
+        ++choices;
+    }
+    if (choices == 0) {
+        ADD_FAILURE() << "no Choice param";
+    }
+
+    return xml;
+}
+#endif // KNOB_SERIALIZATION_VERSION
+
 // false, and the test is skipped, if OpenGL rendering can't be enabled: no OpenGL renderer that can render. The
 // software renderers (e.g. Mesa's llvmpipe on the Linux CI) are refused unless NATRON_OPENGL_ALLOW_SOFTWARE_RENDERER=1
 // (OpenGLRenderers::softwareAllowed(), #2083): then the "OpenGL Rendering" preference is hidden and
@@ -313,15 +364,38 @@ requireOpenGLRendering()
     return true;
 }
 
-// Sets OpenGL rendering (Preferences/GPU Rendering) for the lifetime of the object.
+// false, and the test is skipped, if OpenCL rendering can't be used: no OpenCL device that can render. The CPU devices
+// (e.g. PoCL on the Linux CI) are refused unless NATRON_OPENCL_ALLOW_CPU_DEVICE=1 is set before the tests start.
+[[nodiscard]] inline bool
+requireOpenCLRendering()
+{
+    const NATRON_NAMESPACE::GPUApiBackend* backend = NATRON_NAMESPACE::appPTR->getGPUBackend(NATRON_NAMESPACE::GPUApi::OpenCL);
+    if (!backend) {
+        skip("this build has no OpenCL rendering");
+
+        return false;
+    }
+    if ( !backend->hasUsableDevice() ) {
+        skip( backend->devices().empty() ? "no OpenCL device" :
+              "no OpenCL GPU (NATRON_OPENCL_ALLOW_CPU_DEVICE=1 allows the CPU devices)" );
+
+        return false;
+    }
+
+    return true;
+}
+
+// Sets the rendering of a GPU API (Preferences/GPU Rendering, enable<API>Rendering: OpenGL by default) for the
+// lifetime of the object.
 // Changing that setting deletes the OpenFX plug-in load cache (Settings::onKnobValueChanged() calls
 // AppManager::clearPluginsLoadedCache()). The cache files are saved first and written back afterwards:
 // the TestsOfxCache test (Tests/CMakeLists.txt) runs on the cache written by the full Tests run.
-class ScopedOpenGLRendering
+class ScopedGPURendering
 {
 public:
-    explicit ScopedOpenGLRendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled)
-        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("enableOpenGLRendering").get() ) )
+    explicit ScopedGPURendering(NATRON_NAMESPACE::Settings::EnableOpenGLEnum value = NATRON_NAMESPACE::Settings::eEnableOpenGLEnabled,
+                                const char* knobName = "enableOpenGLRendering")
+        : _knob( dynamic_cast<NATRON_NAMESPACE::KnobChoice*>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName(knobName).get() ) )
         , _savedValue(0)
         , _ofxCacheFiles()
     {
@@ -339,10 +413,10 @@ public:
         }
     }
 
-    ScopedOpenGLRendering(const ScopedOpenGLRendering&) = delete;
-    ScopedOpenGLRendering& operator=(const ScopedOpenGLRendering&) = delete;
+    ScopedGPURendering(const ScopedGPURendering&) = delete;
+    ScopedGPURendering& operator=(const ScopedGPURendering&) = delete;
 
-    ~ScopedOpenGLRendering()
+    ~ScopedGPURendering()
     {
         if (!_knob) {
             return;
@@ -350,7 +424,7 @@ public:
         try {
             _knob->setValue(_savedValue);
         } catch (const std::exception& e) {
-            ADD_FAILURE() << "restoring the OpenGL rendering preference: " << e.what();
+            ADD_FAILURE() << "restoring the GPU rendering preference: " << e.what();
         }
         if ( _ofxCacheFiles.empty() ) {
             return;
@@ -381,41 +455,60 @@ private:
     std::map<QString, QByteArray> _ofxCacheFiles;
 };
 
-// Sets the preference "System RAM to keep free (% of total RAM)" for the lifetime of the object. Before it creates an
-// image, the cache evicts the images not in use while the free RAM is below that part of the total RAM
-// (AppManager::checkCacheFreeMemoryIsGoodEnough()). A test that depends on what the cache keeps sets it, so that it
-// does not depend on how much RAM the machine has free: at 0 %, nothing is evicted for that reason; at 90 %, the cache
-// evicts before each new image, unless the machine has more than 90 % of its RAM free.
-class ScopedRAMToKeepFree
+typedef ScopedGPURendering ScopedOpenGLRendering;
+
+// Makes the memory pressure monitor of the node cache (MemoryPressureMonitor) see the given level for the lifetime of the
+// object, instead of the system's: it trims the cache when the system is short of memory. A test that depends on what
+// the cache keeps sees no pressure, so that it does not depend on how much memory the machine has free.
+class ScopedMemoryPressure
 {
 public:
-    explicit ScopedRAMToKeepFree(int percent)
-        : _knob( std::dynamic_pointer_cast<NATRON_NAMESPACE::KnobInt>( NATRON_NAMESPACE::appPTR->getCurrentSettings()->getKnobByName("unreachableRAMPercent") ) )
-        , _old( _knob ? _knob->getValue() : 0 )
+    explicit ScopedMemoryPressure(NATRON_NAMESPACE::MemoryPressureLevelEnum level)
+        : _previous( NATRON_NAMESPACE::appPTR->setMemoryPressureSource( std::make_unique<Source>(level) ) )
     {
-        if (_knob) {
-            _knob->setValue(percent);
+    }
+
+    ScopedMemoryPressure(const ScopedMemoryPressure&) = delete;
+    ScopedMemoryPressure& operator=(const ScopedMemoryPressure&) = delete;
+
+    ~ScopedMemoryPressure()
+    {
+        if (_previous) {
+            NATRON_NAMESPACE::appPTR->setMemoryPressureSource( std::move(_previous) );
         }
     }
 
-    ScopedRAMToKeepFree(const ScopedRAMToKeepFree&) = delete;
-    ScopedRAMToKeepFree& operator=(const ScopedRAMToKeepFree&) = delete;
-
-    ~ScopedRAMToKeepFree()
-    {
-        if (_knob) {
-            _knob->setValue(_old);
-        }
-    }
-
+    // false if the node cache has no monitor (the caches are not created)
     bool isValid() const
     {
-        return bool(_knob);
+        return bool(_previous);
     }
 
 private:
-    const NATRON_NAMESPACE::KnobIntPtr _knob;
-    const int _old;
+    class Source
+        : public NATRON_NAMESPACE::MemoryPressureSource
+    {
+    public:
+        explicit Source(NATRON_NAMESPACE::MemoryPressureLevelEnum level)
+            : _level(level)
+        {
+        }
+
+        virtual NATRON_NAMESPACE::MemoryPressureLevelEnum currentLevel() OVERRIDE FINAL
+        {
+            return _level;
+        }
+
+        virtual const char* name() const OVERRIDE FINAL
+        {
+            return "test";
+        }
+
+    private:
+        const NATRON_NAMESPACE::MemoryPressureLevelEnum _level;
+    };
+
+    std::unique_ptr<NATRON_NAMESPACE::MemoryPressureSource> _previous;
 };
 
 // If the threads deadlock, nothing else can report it: abort after a while.

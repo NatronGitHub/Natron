@@ -43,7 +43,7 @@ const OfxParameterSuiteV1* gParamSuite = 0;
 OfxStatus
 pluginMain(const char* action,
            const void* handle,
-           OfxPropertySetHandle /*inArgs*/,
+           OfxPropertySetHandle inArgs,
            OfxPropertySetHandle /*outArgs*/)
 {
     OfxImageEffectHandle effect = (OfxImageEffectHandle)handle;
@@ -96,7 +96,7 @@ pluginMain(const char* action,
         return kOfxStatOK;
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

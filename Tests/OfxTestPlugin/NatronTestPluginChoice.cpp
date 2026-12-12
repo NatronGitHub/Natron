@@ -32,30 +32,40 @@
 // net.natron.test.ChoiceRestore (Tests/OfxChoiceRestore_Test.cpp): how a project restores a Choice param (#1876).
 // Params:
 // - noIDs: options B, C, D, without option IDs (no kOfxParamPropChoiceEnum), as a plug-in that doesn't use Natron's
-//   extension: restored by the saved index;
-// - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID;
+//   extension: restored by the saved index; it animates (kOfxParamPropAnimates = 1);
+// - withIDs: options A, B, C with the IDs a, b, c (kOfxParamPropChoiceEnum): restored by the saved ID; it animates;
 // - dynamic: options A, B when described, which the instance replaces by X, Y, Z when it is created, as a menu built
 //   from the inputs: its options are not fixed;
 // - fromInput: options A, B when described, which the instance replaces by X, Y, Z when its Source clip changes and has
 //   an image (a non-empty region of definition), as a menu built from the inputs, which a project only connects after
-//   it has loaded the values.
+//   it has loaded the values;
+// - fromInputReordered: as fromInput, with the options Y, X when described, and it animates: the options that it had
+//   when the project was saved are not those of the describe, which has some of them at other indices.
+// Counters ("ChoiceRestore.*"): instanceChanged.withIDs.<index> (the value of "withIDs" at the time of the change, which
+// instanceChanged read).
 //
 // net.natron.test.StrChoice (Tests/OfxStrChoiceParam_Test.cpp): OFX 1.5 StrChoice params
 // (kOfxParamTypeStrChoice). Params:
 // - str: enums red, green, blue, alpha, options Red, Green, Blue, Alpha, default blue, order 0, 20, 10, 30
 //   (displayed as Red, Blue, Green, Alpha);
 // - strNoDefault: enums first, second, options First, Second, no default (the first option);
-// - strAnimates: enums a, b, with kOfxParamPropAnimates = 1;
+// - strAnimates: enums a, b, c, options Option A, Option B, Option C, default b, with kOfxParamPropAnimates = 1;
+// - strCascading: enums red.dark, red.light, blue, options Red/Dark, Red/Light, Blue, cascading
+//   (kNatronOfxParamPropChoiceCascading), with the tooltips (kOfxParamPropChoiceLabelOption) A dark red, A light red
+//   and none;
 // - strLong: enums an.enum.longer.than.the.short.string.buffer.one and ...two, options Long one, Long two (longer than
 //   the short-string buffer of std::string, so a replaced string gets another buffer).
 // Counters ("StrChoice.*"): defined / defineFailed (paramDefine of the StrChoice params), instanceChanged
-// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed.
+// (of "str") and value.<enum> (the value of "str" that instanceChanged read), getFailed, instanceChanged.strAnimates,
+// restoresChoiceAsStrChoice.<value> / .missing (kNatronOfxParamHostPropRestoresChoiceAsStrChoice, read at the describe),
+// cascadingSet / cascadingFailed (the status of propSet for the cascading and tooltip properties of strCascading).
 
 #include <cstring>
 #include <string>
 
 #include <ofxCore.h>
 #include <ofxImageEffect.h>
+#include <ofxNatron.h>
 #include <ofxParam.h>
 #include <ofxProperty.h>
 
@@ -247,10 +257,20 @@ describeInContextStrChoice(OfxImageEffectHandle effect)
                                       "an.enum.longer.than.the.short.string.buffer.two" };
     const char* const longOptions[] = { "Long one", "Long two" };
     defineStrChoice(paramSet, "strLong", longEnums, longOptions, 2);
-    const char* const animatesEnums[] = { "a", "b" };
-    props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesEnums, 2);
+    // (HostSupport declares these properties on StrChoice params)
+    const char* const cascadingEnums[] = { "red.dark", "red.light", "blue" };
+    const char* const cascadingOptions[] = { "Red/Dark", "Red/Light", "Blue" };
+    props = defineStrChoice(paramSet, "strCascading", cascadingEnums, cascadingOptions, 3);
+    const char* const tooltips[] = { "A dark red", "A light red", "" };
+    const bool cascadingSet = props && (gPropSuite->propSetInt(props, kNatronOfxParamPropChoiceCascading, 0, 1) == kOfxStatOK) &&
+                              (gPropSuite->propSetStringN(props, kOfxParamPropChoiceLabelOption, 3, tooltips) == kOfxStatOK);
+    natronTestIncrementCounter(cascadingSet ? "StrChoice.cascadingSet" : "StrChoice.cascadingFailed");
+    const char* const animatesEnums[] = { "a", "b", "c" };
+    const char* const animatesOptions[] = { "Option A", "Option B", "Option C" };
+    props = defineStrChoice(paramSet, "strAnimates", animatesEnums, animatesOptions, 3);
     if (props) {
         gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1);
+        gPropSuite->propSetString(props, kOfxParamPropDefault, 0, "b");
     }
 
     return kOfxStatOK;
@@ -263,8 +283,15 @@ instanceChangedStrChoice(OfxImageEffectHandle effect,
 {
     const char* name = 0;
 
-    if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) ||
-         (std::strcmp(name, "str") != 0) ) {
+    if ( !inArgs || (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) != kOfxStatOK) || !name ) {
+        return kOfxStatReplyDefault;
+    }
+    if (std::strcmp(name, "strAnimates") == 0) {
+        natronTestIncrementCounter("StrChoice.instanceChanged.strAnimates");
+
+        return kOfxStatOK;
+    }
+    if (std::strcmp(name, "str") != 0) {
         return kOfxStatReplyDefault;
     }
     natronTestIncrementCounter("StrChoice.instanceChanged");
@@ -295,6 +322,14 @@ strChoicePluginMain(const char* action,
         return loadSuites();
     }
     if (std::strcmp(action, kOfxActionDescribe) == 0) {
+        // whether the host loads a Choice param of a project into this plug-in's StrChoice params
+        int restores = -1;
+        if (gPropSuite->propGetInt(gHost->host, kNatronOfxParamHostPropRestoresChoiceAsStrChoice, 0, &restores) != kOfxStatOK) {
+            natronTestIncrementCounter("StrChoice.restoresChoiceAsStrChoice.missing");
+        } else {
+            natronTestIncrementCounter( std::string("StrChoice.restoresChoiceAsStrChoice.") + std::to_string(restores) );
+        }
+
         return describe(effect, "StrChoiceTest");
     }
     if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
@@ -320,13 +355,14 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
         return stat;
     }
     const char* const noIDs[] = { "B", "C", "D" };
-    if ( !defineChoice(paramSet, "noIDs", noIDs, 3, 0, 0) ) {
+    OfxPropertySetHandle props = defineChoice(paramSet, "noIDs", noIDs, 3, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     const char* const withIDs[] = { "A", "B", "C" };
     const char* const ids[] = { "a", "b", "c" };
-    OfxPropertySetHandle props = defineChoice(paramSet, "withIDs", withIDs, 3, 0, 0);
-    if (!props) {
+    props = defineChoice(paramSet, "withIDs", withIDs, 3, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
     for (int i = 0; i < 3; ++i) {
@@ -336,6 +372,11 @@ describeInContextChoiceRestore(OfxImageEffectHandle effect)
     }
     const char* const dynamic[] = { "A", "B" };
     if ( !defineChoice(paramSet, "dynamic", dynamic, 2, 0, 0) || !defineChoice(paramSet, "fromInput", dynamic, 2, 0, 0) ) {
+        return kOfxStatFailed;
+    }
+    const char* const reordered[] = { "Y", "X" };
+    props = defineChoice(paramSet, "fromInputReordered", reordered, 2, 0, 0);
+    if ( !props || (gPropSuite->propSetInt(props, kOfxParamPropAnimates, 0, 1) != kOfxStatOK) ) {
         return kOfxStatFailed;
     }
 
@@ -368,7 +409,26 @@ setInstanceOptions(OfxImageEffectHandle effect,
     return kOfxStatOK;
 }
 
-// a change of the Source clip, which has an image: the options of "fromInput" follow it
+// a change of "withIDs": count its value at the time of the change
+OfxStatus
+instanceChangedWithIDs(OfxImageEffectHandle effect,
+                       double time)
+{
+    OfxParamSetHandle paramSet;
+    OfxParamHandle param;
+    int value = -1;
+    if ( (gEffectSuite->getParamSet(effect, &paramSet) != kOfxStatOK) ||
+         (gParamSuite->paramGetHandle(paramSet, "withIDs", &param, 0) != kOfxStatOK) ||
+         (gParamSuite->paramGetValueAtTime(param, time, &value) != kOfxStatOK) ) {
+        return kOfxStatFailed;
+    }
+    natronTestIncrementCounter( "ChoiceRestore.instanceChanged.withIDs." + std::to_string(value) );
+
+    return kOfxStatOK;
+}
+
+// a change of the Source clip, which has an image: the options of "fromInput" and "fromInputReordered" follow it; a
+// change of "withIDs" is counted
 OfxStatus
 instanceChangedChoiceRestore(OfxImageEffectHandle effect,
                              OfxPropertySetHandle inArgs)
@@ -376,6 +436,15 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
     const char* type = 0;
     const char* name = 0;
     double time = 0.;
+    if ( inArgs &&
+         (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) == kOfxStatOK) && type &&
+         (std::strcmp(type, kOfxTypeParameter) == 0) &&
+         (gPropSuite->propGetString(inArgs, kOfxPropName, 0, &name) == kOfxStatOK) && name &&
+         (std::strcmp(name, "withIDs") == 0) ) {
+        gPropSuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+
+        return instanceChangedWithIDs(effect, time);
+    }
     if ( !inArgs ||
          (gPropSuite->propGetString(inArgs, kOfxPropType, 0, &type) != kOfxStatOK) || !type ||
          (std::strcmp(type, kOfxTypeClip) != 0) ||
@@ -391,7 +460,9 @@ instanceChangedChoiceRestore(OfxImageEffectHandle effect,
         return kOfxStatOK;
     }
 
-    return setInstanceOptions(effect, "fromInput");
+    const OfxStatus stat = setInstanceOptions(effect, "fromInput");
+
+    return (stat == kOfxStatOK) ? setInstanceOptions(effect, "fromInputReordered") : stat;
 }
 
 OfxStatus

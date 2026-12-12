@@ -1,0 +1,376 @@
+/* ***** BEGIN LICENSE BLOCK *****
+ * This file is part of Natron <https://natrongithub.github.io/>,
+ * (C) 2018-2027 The Natron developers
+ *
+ * Natron is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * Natron is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with Natron.  If not, see <http://www.gnu.org/licenses/gpl-2.0.html>
+ * ***** END LICENSE BLOCK ***** */
+
+// The backtraces of all the threads that a test run asks for with NATRON_BACKTRACE_COMMAND (DebuggerBacktrace): the
+// command that a debugger would be is a shell command here, which writes its process id to a file. A failed assert()
+// on Windows ended in a fast fail with no backtrace at all (https://github.com/NatronGitHub/Natron/issues/2189).
+// The handlers are installed in death-test children only, so that this test process keeps the default ones.
+
+// ***** BEGIN PYTHON BLOCK *****
+// from <https://docs.python.org/3/c-api/intro.html#include-files>:
+// "Since Python may define some pre-processor definitions which affect the standard headers on some systems, you must include Python.h before any standard headers are included."
+#include <Python.h>
+// ***** END PYTHON BLOCK *****
+
+#include "Global/Macros.h"
+
+#include <cstdlib>
+#include <memory>
+#include <csignal>
+#include <cstdio>
+#include <string>
+#include <thread>
+
+#include <gtest/gtest.h>
+
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QTemporaryDir>
+
+#include "Engine/DebuggerBacktrace.h"
+#include "Global/PythonUtils.h"
+
+NATRON_NAMESPACE_USING
+
+namespace {
+// The death tests run in a new process ("threadsafe"), not in a fork() of this one, which has threads
+class ThreadsafeDeathTests
+{
+public:
+    ThreadsafeDeathTests()
+        : _style( GTEST_FLAG_GET(death_test_style) )
+    {
+        GTEST_FLAG_SET(death_test_style, "threadsafe");
+    }
+
+    ~ThreadsafeDeathTests()
+    {
+        GTEST_FLAG_SET(death_test_style, _style);
+    }
+
+private:
+    const std::string _style;
+};
+
+// A command that appends "%p" (the process id) as a line to path
+std::string
+appendPidCommand(const QString& path)
+{
+#ifdef _WIN32
+    // (a space before ">>": cmd.exe would read "4>>" as a redirection of handle 4)
+    return "cmd /c echo %p >> \"" + QDir::toNativeSeparators(path).toStdString() + "\"";
+#else
+    return "echo %p >> '" + path.toStdString() + "'";
+#endif
+}
+
+// A file that the command of a death test writes, the same in the parent and in the child: a "threadsafe" death test
+// runs the test again in the child, up to the death statement, which would make a temporary directory of its own. The
+// parent gives the path to the child in the environment variable.
+class SharedFile
+{
+public:
+    SharedFile(const char* variable,
+               const char* name)
+        : _variable(variable)
+    {
+        const QByteArray inherited = qgetenv(variable);
+
+        if ( !inherited.isEmpty() ) { // the child
+            _path = QString::fromUtf8(inherited);
+        } else {
+            _dir.reset(new QTemporaryDir); // in the parent only: the child exits without removing it
+            if ( _dir->isValid() ) {
+                _path = _dir->filePath( QString::fromUtf8(name) );
+                qputenv( variable, _path.toUtf8() );
+            }
+        }
+    }
+
+    ~SharedFile()
+    {
+        qunsetenv(_variable);
+    }
+
+    SharedFile(const SharedFile&) = delete;
+    SharedFile& operator=(const SharedFile&) = delete;
+
+    const QString& path() const
+    {
+        return _path;
+    }
+
+private:
+    const char* _variable;
+    std::unique_ptr<QTemporaryDir> _dir;
+    QString _path;
+};
+
+// gdb on PATH, as the CI jobs of Linux and Windows have it, or empty
+QString
+findGdb()
+{
+    return QStandardPaths::findExecutable( QString::fromUtf8("gdb") );
+}
+
+// The gdb command of run_render_soak_test.py without "info threads", with gdb's output in logPath (a death test only
+// reads stderr): a change to one is not tested by the other. Except on Windows, where the command runs with no shell,
+// gdb's errors go to logPath.err: a gdb that can't start would only leave an empty log.
+std::string
+gdbCommand(const QString& gdb,
+           const QString& logPath)
+{
+    const std::string log = QDir::fromNativeSeparators(logPath).toStdString();
+    std::string command = "\"" + QDir::toNativeSeparators(gdb).toStdString() + "\" -nx -batch -p %p"
+                          " -ex \"set pagination off\" -ex \"set logging file " + log + "\""
+                          " -ex \"set logging redirect on\" -ex \"set logging enabled on\""
+                          " -ex \"thread apply all bt\" -ex detach";
+#ifndef _WIN32
+    command += " 2> '" + log + ".err'";
+#endif
+
+    return command;
+}
+
+// A frame line of gdb ("#3  0x... in __GI_abort () ...") that has function in its name
+bool
+hasFrameOf(const QString& gdbOutput,
+           const char* function)
+{
+    const QRegularExpression frame( QString::fromUtf8("^#[0-9]+ .*%1").arg( QString::fromUtf8(function) ),
+                                    QRegularExpression::MultilineOption );
+
+    return frame.match(gdbOutput).hasMatch();
+}
+
+QString
+contentsOf(const QString& path)
+{
+    QFile f(path);
+
+    return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8( f.readAll() ) : QString();
+}
+
+// What a failed check of gdb's output prints: the output, and gdb's errors (gdbCommand())
+std::string
+gdbOutputAndErrors(const QString& output,
+                   const QString& logPath)
+{
+    return output.toStdString() + "\ngdb's errors:\n" + contentsOf( logPath + QString::fromUtf8(".err") ).toStdString();
+}
+
+// print() more times than allowed, then printFatal() twice; then exits with status 0
+void
+printTooMuch()
+{
+    for (int i = 0; i < DebuggerBacktrace::kMaxBacktraces + 2; ++i) {
+        DebuggerBacktrace::print("a test");
+    }
+    DebuggerBacktrace::printFatal("a fatal test");
+    DebuggerBacktrace::printFatal("a fatal test");
+    std::exit(0);
+}
+
+// Aborts on a thread of its own (renders abort on other threads than the main one)
+void
+abortOnAThread()
+{
+    std::thread thread([]() {
+        std::abort();
+    });
+    thread.join();
+}
+
+#ifdef _WIN32
+// Crashes (a write to a null pointer) on a thread of its own, out of gtest's exception handling
+void
+crashOnAThread()
+{
+    std::thread thread([]() {
+        volatile int* null = nullptr;
+        *null = 1;
+    });
+    thread.join();
+}
+#endif
+
+QStringList
+linesOf(const QString& path)
+{
+    QFile f(path);
+
+    if ( !f.open(QIODevice::ReadOnly | QIODevice::Text) ) {
+        return QStringList();
+    }
+
+    return QString::fromUtf8( f.readAll() ).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+} // anon namespace
+
+TEST(DebuggerBacktrace, ExpandCommand)
+{
+    EXPECT_EQ( "gdb -p 1234 -batch", DebuggerBacktrace::expandCommand("gdb -p %p -batch", 1234) );
+    EXPECT_EQ( "1234 1234", DebuggerBacktrace::expandCommand("%p %p", 1234) );
+    EXPECT_EQ( "%p 100% %", DebuggerBacktrace::expandCommand("%%p 100%% %", 1234) );
+    EXPECT_EQ( "", DebuggerBacktrace::expandCommand("", 1234) );
+}
+
+// print() runs the command between its two lines, at most kMaxBacktraces - 1 times, and printFatal() once more
+TEST(DebuggerBacktrace, PrintRunsTheCommand)
+{
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile pidFile("NATRON_TEST_BACKTRACE_PID_FILE", "pid.txt");
+    const QString& path = pidFile.path();
+    ASSERT_FALSE( path.isEmpty() );
+    const std::string command = appendPidCommand(path);
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install(command);
+        printTooMuch();
+    }, testing::ExitedWithCode(0), "NATRON BACKTRACE END .exit status 0." );
+    const QStringList lines = linesOf(path);
+    ASSERT_EQ( DebuggerBacktrace::kMaxBacktraces, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
+    bool isNumber = false;
+    EXPECT_GT( lines[0].trimmed().toLongLong(&isNumber), 0 ) << lines[0].toStdString(); // the pid of the child
+    EXPECT_TRUE(isNumber) << lines[0].toStdString();
+}
+
+// An abort (as a failed assert()) runs the command first, then the process aborts
+TEST(DebuggerBacktrace, AbortRunsTheCommand)
+{
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile pidFile("NATRON_TEST_BACKTRACE_PID_FILE", "pid.txt");
+    const QString& path = pidFile.path();
+    ASSERT_FALSE( path.isEmpty() );
+    const std::string command = appendPidCommand(path);
+#ifdef _WIN32
+    // the UCRT's abort() ends in a fast fail (exit status 0xC0000409), not a signal
+    EXPECT_DEATH( {
+        DebuggerBacktrace::install(command);
+        std::abort();
+    }, "NATRON BACKTRACE BEGIN: SIGABRT" );
+#else
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install(command);
+        std::abort();
+    }, testing::KilledBySignal(SIGABRT), "NATRON BACKTRACE BEGIN: SIGABRT" );
+#endif
+    EXPECT_EQ( 1, linesOf(path).size() );
+}
+
+#ifndef _WIN32
+// A SIGABRT on the thread that is in print() (a corrupted process aborts there too) doesn't deadlock: the command,
+// which sends it while print() waits for it, still ends, print() returns, and the process aborts later. The signal goes
+// to the printing thread when it is the only one able to take it; on another thread, it waits for print() and prints.
+TEST(DebuggerBacktrace, AbortDuringPrintDoesNotDeadlock)
+{
+    const ThreadsafeDeathTests threadsafe;
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install("kill -ABRT %p; sleep 1");
+        DebuggerBacktrace::print("a test");
+        std::fprintf(stderr, "print() returned\n");
+        std::abort();
+    }, testing::KilledBySignal(SIGABRT), "NATRON BACKTRACE BEGIN: a test(.|\n)*print\\(\\) returned" );
+}
+#endif
+
+#ifndef _WIN32
+// The command has PYTHONPATH without the directories of the bundled Python, also in a death test, which the parent
+// started with the PYTHONPATH that it set up, and with the directories of the user, quoted: the Python of the gdb of
+// Rocky Linux 9 (3.9) does not start with the standard library that Natron's Linux packages bundle (3.11)
+TEST(DebuggerBacktrace, TheCommandHasNoBundledPythonPath)
+{
+    std::string expected;
+    if ( !NATRON_NAMESPACE::NATRON_PYTHON_NAMESPACE::pythonPathWithoutBundledPython(&expected) ) {
+        GTEST_SKIP() << "setupPythonEnv() did not change PYTHONPATH";
+    }
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile pathFile("NATRON_TEST_BACKTRACE_PYTHONPATH_FILE", "pythonpath.txt");
+    const QString& path = pathFile.path();
+    ASSERT_FALSE( path.isEmpty() );
+    // a directory of the user, before the bundled ones of this process (the child drops those)
+    const std::string userDir = "/tmp/it's a dir";
+    const QByteArray pythonPath = qgetenv("PYTHONPATH");
+    qputenv( "PYTHONPATH", QByteArray(userDir.c_str()) + ':' + pythonPath );
+    const std::string command = "printf '%s\\n' \"${PYTHONPATH-(unset)}\" >> '" + path.toStdString() + "'";
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install(command);
+        DebuggerBacktrace::print("a test");
+        std::exit(0);
+    }, testing::ExitedWithCode(0), "NATRON BACKTRACE END .exit status 0." );
+    qputenv("PYTHONPATH", pythonPath);
+    const QStringList lines = linesOf(path);
+    ASSERT_EQ( 1, lines.size() ) << lines.join( QString::fromUtf8(", ") ).toStdString();
+    EXPECT_EQ( expected.empty() ? userDir : userDir + ':' + expected, lines[0].toStdString() );
+}
+#endif
+
+// With the gdb command of the soak test: gdb attaches to the process that aborts on a thread (on Linux, with ptrace_scope
+// 1 too), prints the frames of that thread, and the process still aborts
+TEST(DebuggerBacktrace, GdbPrintsTheBacktraceOfAnAbort)
+{
+    const QString gdb = findGdb();
+    if ( gdb.isEmpty() ) {
+        GTEST_SKIP() << "no gdb on PATH (the Linux and Windows CI jobs have one)";
+    }
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile logFile("NATRON_TEST_BACKTRACE_GDB_LOG", "gdb.txt");
+    ASSERT_FALSE( logFile.path().isEmpty() );
+    const std::string command = gdbCommand( gdb, logFile.path() );
+    EXPECT_DEATH( {
+        DebuggerBacktrace::install(command);
+        abortOnAThread();
+    }, "NATRON BACKTRACE BEGIN: SIGABRT" );
+    const QString output = contentsOf( logFile.path() );
+    EXPECT_TRUE( hasFrameOf(output, "abort") ) << gdbOutputAndErrors( output, logFile.path() );
+    EXPECT_TRUE( hasFrameOf(output, "abortOnAThread") || output.contains( QString::fromUtf8("operator()") ) )
+            << gdbOutputAndErrors( output, logFile.path() );
+}
+
+#ifdef _WIN32
+// A crash on a thread other than the one that called install(): the unhandled-exception filter is process-wide (the
+// UCRT's SIGSEGV handlers are per thread)
+TEST(DebuggerBacktrace, GdbPrintsTheBacktraceOfACrashOnAThread)
+{
+    const QString gdb = findGdb();
+    if ( gdb.isEmpty() ) {
+        GTEST_SKIP() << "no gdb on PATH (the Windows CI job has one)";
+    }
+    const ThreadsafeDeathTests threadsafe;
+    const SharedFile logFile("NATRON_TEST_BACKTRACE_GDB_LOG", "gdb.txt");
+    ASSERT_FALSE( logFile.path().isEmpty() );
+    const std::string command = gdbCommand( gdb, logFile.path() );
+    EXPECT_DEATH( {
+        DebuggerBacktrace::install(command);
+        crashOnAThread();
+    }, "NATRON BACKTRACE BEGIN: unhandled exception 0xc0000005" );
+    const QString output = contentsOf( logFile.path() );
+    EXPECT_TRUE( hasFrameOf(output, "unhandledExceptionFilter") || hasFrameOf(output, "crashOnAThread") ) << output.toStdString();
+}
+#endif
+
+// Without a command, nothing is printed
+TEST(DebuggerBacktrace, NoCommandDoesNothing)
+{
+    const ThreadsafeDeathTests threadsafe;
+    EXPECT_EXIT( {
+        DebuggerBacktrace::install("");
+        std::exit( (DebuggerBacktrace::print("a test") || DebuggerBacktrace::printFatal("a test")) ? 1 : 0 );
+    }, testing::ExitedWithCode(0), "" );
+}

@@ -18,8 +18,7 @@ of `Qt <https://www.qt.io/>`_, and understand the basics of image processing and
 OpenGL. You do **not** need prior knowledge of the OpenFX standard — it is
 introduced where needed.
 
-Your first week
----------------
+.. rubric:: Your first week
 
 A reading path for a new maintainer, from the big picture to one concrete
 change:
@@ -50,8 +49,10 @@ knobs age, request pass…) that these chapters use.
     :caption: Architecture
 
     engine
+    lifecycle
     gui
     rendering
+    threading
     openfx-host
     python-bindings
     subsystems
@@ -79,4 +80,5 @@ knobs age, request pass…) that these chapters use.
 
     ofx-host-conformance
     todo
+    planned-features
     issue-triage

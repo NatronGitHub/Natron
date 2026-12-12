@@ -83,7 +83,7 @@ public Q_SLOTS:
     void onItemEnabledCheckBoxChecked(bool);
     void onRSEnabledCheckBoxChecked(bool);
     void onMTEnabledCheckBoxChecked(bool);
-    void onGLEnabledCheckBoxChecked(bool);
+    void onGPUEnabledCheckBoxChecked(bool);
 
     void filterPlugins(const QString & txt);
 

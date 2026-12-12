@@ -147,6 +147,18 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
 
     ProjectPtr proj = getGui()->getApp()->getProject();
 
+    // The connections of the created node to the nodes below it are made once it has its position (a Reformat that
+    // one of them inserts goes between the nodes): the node below, its input, and whether that input is replaced
+    // (otherwise connectNodes()). A Reformat goes into the undo command of the node's creation.
+    struct AutoConnection
+    {
+        NodePtr output;
+        int inputNb;
+        bool replace;
+    };
+    std::vector<AutoConnection> autoConnections;
+    AddMultipleNodesCommand* creationCommand = (_imp->_createdNode.lock() == node) ? _imp->_creationCommand : NULL;
+
 
     ///default
     QPointF position;
@@ -195,8 +207,7 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
 
             int selectedInput = selectedNodeInternal->getPreferredInputForConnection();
             if (selectedInput != -1) {
-                bool ok = proj->connectNodes(selectedInput, createdNodeInternal, selectedNodeInternal, true);
-                Q_UNUSED(ok);
+                autoConnections.push_back( AutoConnection{selectedNodeInternal, selectedInput, false} );
             }
         } else {
             //ViewerInstance* isSelectedViewer = selectedNodeInternal->isEffectViewer();
@@ -217,8 +228,7 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
 
             int index = selectedNodeInternal->getPreferredInputForConnection();
             if (index != -1) {
-                bool ok = proj->connectNodes(index, createdNodeInternal, selectedNodeInternal, true);
-                Q_UNUSED(ok);
+                autoConnections.push_back( AutoConnection{selectedNodeInternal, index, false} );
             }
             //} // if (isSelectedViewer) {*/
         } // if (nbConnectedInput == 0) {
@@ -280,7 +290,7 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
                             continue;
                         }
 
-                        ignore_result( it->first->replaceInput(createdNodeInternal, it->second) );
+                        autoConnections.push_back( AutoConnection{it->first, it->second, true} );
 //                        bool ok = proj->disconnectNodes(selectedNodeInternal.get(), it->first);
 //                        if (ok) {
 //                            ignore_result(proj->connectNodes(it->second, createdNodeInternal, it->first));
@@ -312,6 +322,19 @@ NodeGraph::moveNodesForIdealPosition(const NodeGuiPtr &node,
     position = node->mapFromScene(position);
     position = node->mapToParent(position);
     node->setPosition( position.x(), position.y() );
+
+    for (const AutoConnection& c : autoConnections) {
+        // another pixel aspect ratio than the other inputs of that node: asks, as a connection made by hand
+        NodeGuiPtr outputGui = std::dynamic_pointer_cast<NodeGui>( c.output->getNodeGui() );
+        if ( outputGui && connectAutomatically(outputGui, c.inputNb, node, creationCommand) ) {
+            continue;
+        }
+        if (c.replace) {
+            ignore_result( c.output->replaceInput(createdNodeInternal, c.inputNb) );
+        } else {
+            ignore_result( proj->connectNodes(c.inputNb, createdNodeInternal, c.output, true) );
+        }
+    }
 } // moveNodesForIdealPosition
 
 NATRON_NAMESPACE_EXIT

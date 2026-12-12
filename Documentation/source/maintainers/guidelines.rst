@@ -70,6 +70,16 @@ Build system: CMake replaces qmake
 
 - **Everything is built with CMake**: every build, CI job and
   installer script, for Natron and the plug-ins.
+- **Every CMake build uses Ninja:** CI, weekly runs, releases, and the
+  documented and local builds. Configure with ``-G Ninja`` (on macOS,
+  MacPorts' ``/opt/local/bin/ninja``) and build with
+  ``cmake --build <dir> -j<N>``: the number of cores in the ``INSTALL_*.md``
+  files (``-j$(nproc)`` on Linux, ``-j$(sysctl -n hw.ncpu)`` on macOS and
+  FreeBSD), ``-j4`` on the `shared build machine`_. CMake builds no longer use
+  MacPorts' ``gmake``. CMake can't switch the generator of a build directory,
+  so an old Unix Makefiles build directory is configured again in a new
+  directory. The IDE generators (Xcode, Visual Studio) are only documented
+  alternatives.
 - **Natron has no qmake build** (decided 2026-12-01):
   no ``*.pro`` or ``*.pri`` file, and the release scripts in ``tools/jenkins``
   have no qmake path. A new source or test file goes into ``CMakeLists.txt``
@@ -139,6 +149,38 @@ Code (plug-ins)
   constants: they aren't standard C++, and MSVC needs ``_USE_MATH_DEFINES``
   for them.
 
+.. _maint-reference-host-parity:
+
+Reference host: its features, not its bugs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Where a plug-in matches a reference-host node, it reproduces its features,
+never its bugs.
+
+- **No option or code path that reproduces a defect** of the reference host.
+- **No bit-exact parity code:** no ``-ffp-contract=off``, no ``volatile``
+  variables or split statements to stop fused multiply-adds, no float-only
+  arithmetic to land on the reference's ties.
+- **Production builds keep all their optimizations, but never**
+  ``-ffast-math``: the handling of NaNs and infinities relies on its absence.
+- **Reference-host parity tests allow for rounding:** they compare with a
+  tolerance for rounding differences, never pixel for pixel.
+- **Every known difference from the reference host is a pair of tests,** a
+  defect of the reference host included: a strict test at the standard
+  tolerance, which stays an expected failure, and a twin that passes. The
+  twin's threshold is looser, or it allows a count of pixels past the
+  standard tolerance, or both, set just above the largest deviation
+  measured on the CI platforms (it differs between platforms and
+  compilers); or the twin is a case on a region that leaves out the
+  deviation. *Why: the strict test notices when the deviation goes away,
+  the twin notices when it grows, and a known difference doesn't hide a
+  regression in the rest of the output.*
+- **Only a case whose compared pixels all fail is a strict expected failure
+  alone,** and its note says that every pixel fails. A case that Natron
+  can't set up, because it lacks the feature, has no twin either.
+- **Parity tests cover only the latest major version of each plug-in,** not
+  the obsolete ones.
+
 OpenFX specification and ABI
 ----------------------------
 
@@ -204,9 +246,9 @@ Review the way Bjarne Stroustrup and Herb Sutter would.
   guess them.
 - **Check:** correctness; ownership and lifetimes; exception safety; thread
   safety (which data each mutex guards, lock order, waits with a predicate, the
-  GIL); interfaces (no bool soup, no out-parameters where a return value
-  works); duplication; data structures; readability (function size, nesting);
-  documentation.
+  GIL: see :ref:`maint-threading`); interfaces (no bool soup, no
+  out-parameters where a return value works); duplication; data structures;
+  readability (function size, nesting); documentation.
 - **Review the test results, not only the diff:** skips, expected failures,
   warnings, runtimes that look wrong, and every change of a golden or
   benchmark metric, each traced to the commit that explains it.
@@ -241,19 +283,58 @@ CI and packages
 
 The workflows are described in :doc:`github-builds`; the rules are:
 
-- **Exactly three full builds with tests per pull request:** macOS 15 arm64
-  (the system Xcode clang and MacPorts libraries), one Linux target (Ubuntu
-  24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
+- **Two tiers of pull requests.** A pull request in the **local tier** is
+  tested locally, plus a Linux build and test on the shared EC2 hosts (see
+  `Shared build machine`_), and skips the pull-request CI: it carries the
+  ``ci:skip`` label. The local tier is documentation, tests, scripts, and
+  small fixes to a single plug-in. The **CI tier** runs the full
+  pull-request CI below. It is everything else, and every change on this
+  list, even when it is also a test, a script or a small fix:
+
+  - build, CMake, workflow, SDK or packaging files (a test that only adds
+    its file to an existing CMake list stays in the local tier);
+  - shared code: the openfx public API and HostSupport, SupportExt,
+    openfx-io's IOSupport, and submodule bumps;
+  - Natron's Engine and Python API;
+  - openfx-io's FFmpeg code;
+  - the G'MIC and CImg sources, and the G'MIC parser;
+  - code that handles integer widths or paths;
+  - anything over about 300 lines across several components;
+  - pull requests from external contributors, unless the maintainer allows
+    the local tier for that pull request.
+
+  The author proposes the tier, the third reviewer confirms it in the final
+  reconciled review, and the maintainer may move a pull request to the other
+  tier. Every C or C++ change (sources or headers) keeps at least the
+  Windows jobs, in either tier: on a local-tier pull request, the
+  ``ci:skip`` label skips the Linux and macOS jobs, and the Windows jobs
+  still run when it changes a C or C++ file. *Why: the MSVC and MinGW
+  headers define macros, such as* ``near``, *that break code which builds
+  everywhere else.* Each repository adds the ``ci:skip`` check to its
+  workflows in its next workflow pull request; until then, its local-tier
+  pull requests run the full CI, which must then be green too.
+- **The weekly runs are the safety net** for the local tier: a weekly failure
+  traced to a local-tier pull request becomes an issue, and that kind of
+  change moves to the CI tier.
+- **Exactly three full builds with tests per CI-tier pull request:** macOS 15
+  arm64 (the system Xcode clang and MacPorts libraries), one Linux target
+  (Ubuntu 24.04 today) and one Windows target (MSYS2 UCRT64 for Natron).
 - **macOS is informative.** macOS runners are scarce: the macOS job runs only
   after Linux and Windows pass, and it is never a required check. Don't re-run
   a macOS job that was cancelled or got no runner (the package runs'
   exception: `Runner shortages`_ below).
 - **Green CI means Linux and Windows passed**, judged by the latest run of each
-  job. A Windows job that didn't run for lack of a runner counts as green if
-  Linux passed: still queued after 3 hours, or cancelled or timed out before
-  its first build step (within 2 minutes of starting). A job cancelled because
-  a newer run superseded it (``concurrency``) doesn't count: judge the newer
-  run. A job that ran and failed is red.
+  job, or by the run before a rebase that touches none of the pull request's
+  files (see `Pull requests`_). For a local-tier pull request, green means its
+  local and EC2 Linux results, recorded in the final reconciled review (the
+  commands, their results and the sha they ran on), and its Windows jobs for a
+  C or C++ change; these results, too, still count after a rebase that touches
+  none of its files. A Windows job that didn't run for lack of a runner counts
+  as green if Linux passed (for the local tier, its EC2 Linux run): still
+  queued after 3 hours, or cancelled or timed out before its first build step
+  (within 2 minutes of starting). A job cancelled because a newer run
+  superseded it (``concurrency``) doesn't count: judge the newer run. A job
+  that ran and failed is red.
 - **In the package workflows (weekly, on demand, pre-release tags), the macOS
   DMGs are also tested on macOS 15,** besides the latest runner: that test
   blocks publishing when it runs and fails (known failures excepted), but not
@@ -264,7 +345,8 @@ The workflows are described in :doc:`github-builds`; the rules are:
   where CI lacks them, the GUI tests, plug-ins or Natron-Tests it touches);
   for a docs-only change, build the docs. On RB-2.6 that is a Qt 5 build; Qt 6
   is checked through RB-2.7. The full suite on every platform is GitHub CI's
-  job. Push a test together with its fix, not before it.
+  job for CI-tier pull requests; the weekly runs cover the local tier. Push a
+  test together with its fix, not before it.
 - **Everything else is weekly, never nightly,** or run by hand: extra C++
   standards, Qt 6, Debug builds, other compilers and OS versions, and the
   packages. When a weekly run builds, and what it keeps, is in
@@ -272,10 +354,12 @@ The workflows are described in :doc:`github-builds`; the rules are:
 - **Dispatch the weekly-only jobs when they matter:** when a pull request
   changes what only a weekly or package workflow builds, run that workflow by
   hand on its branch. Never dispatch a run on a commit that already has one.
-- **Watching a run:** one watcher per run, polling at most every 5 minutes,
-  and every wait has a deadline (``timeout``). Wait on a process id or a file,
-  never on ``pgrep -f`` with a pattern that also matches the waiting shell
-  itself.
+- **Watching a run:** one watcher per run, and every wait has a deadline
+  (``timeout``). Wait with ``gh event listen`` (a preview command, only on
+  accounts enabled for event subscriptions), or else on a process id or a
+  file; never with a short sleep loop, and never on ``pgrep -f`` with a
+  pattern that also matches the waiting shell itself. Polls are at least 5
+  minutes apart.
 - **Workflow hygiene:** ``paths-ignore`` for documentation, ``concurrency``
   with ``cancel-in-progress`` for pull requests, read-only ``permissions``, one
   dependency cache per OS. Workflow artifacts (not published on a release)
@@ -396,11 +480,15 @@ Xcode.
   summary then says "unchanged since <date> (<key>)", and the published
   ``-build-inputs.txt`` lists the inputs.
 - **Rolling jobs rebuild every week,** even with an unchanged key, so that
-  toolchain drift shows up within a week. Today almost every plug-in job is
-  rolling. In Natron, the ``package`` job of the Linux packages (Rocky Linux 9
-  SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
-  packages (dnf, apt); what they do in a week when the ``package`` job skips
-  is not decided yet, and for now they skip too. The
+  toolchain drift shows up within a week. Rolling test jobs still run on a
+  week whose pinned build skips, on the latest published build that matched
+  the key. Today almost every plug-in job is rolling. In Natron, the
+  ``package`` job of the Linux packages (Rocky Linux 9 SDK image) may skip. Its ``test`` and ``test_latest`` jobs install rolling
+  packages (dnf, apt), so they still run every week: when the ``package`` job
+  skips, they test the latest published package of each architecture that
+  matched the key. They catch the operating system and library updates
+  that break the existing package without a change in Natron. A failure
+  fails the run and gets an issue as usual, and nothing is republished. The
   Windows packages (MSYS2) always rebuild, and so do the macOS packages (the
   runner's Xcode and image), unless the job pins its Xcode and runner
   image.
@@ -465,6 +553,57 @@ merge rewrites the commit ids), and bump the pin when the script changes, as
 they bump a submodule. They never copy it (see `Build
 system: CMake replaces qmake`_).
 
+.. _maint-guidelines-releases:
+
+Releases
+--------
+
+Tagging and publishing are described in :doc:`github-builds` (:ref:`its
+Releases section <maint-github-releases>`). A stable release also needs
+these steps, in several repositories, in this order:
+
+1. **Tag the plug-in repositories** ``Natron-X.Y.Z``, as for a pre-release.
+2. **Regenerate Natron's plug-in documentation pages** with
+   ``tools/genStaticDocs.sh`` (see :doc:`contributing`), from a build with the
+   plug-ins at their ``Natron-X.Y.Z`` tags (the last rc build, if the
+   plug-ins haven't changed since), and commit them, so that the Natron tag
+   documents the plug-ins it releases.
+3. **Tag Natron** ``vX.Y.Z``.
+4. **Commit the new baseline** of openfx-misc, openfx-io and openfx-arena, in
+   one small pull request per repository, with the release tag fetched::
+
+       .github/tools/released-versions.py > tests/released-versions.txt
+
+   The generator reads the majors from the sources at the ``Natron-X.Y.Z``
+   tag, without building them.
+
+**The plug-in major check.** A saved project records each node's major, and
+a major that no release has shipped can still change in place, so a plug-in
+gets at most one new major per release cycle (when it needs one: see "Saved
+projects" in `Differences between the repositories`_).
+
+- No plug-in's major may be more than 1 above its highest major in the
+  previous release.
+- A plug-in that the previous release didn't ship must be at major 1.
+- Only the bundles that the release shipped count: a plug-in of a bundle that
+  it didn't ship (a test bundle, an optional one) is a new plug-in.
+
+The tests of openfx-misc, openfx-io and openfx-arena check the plug-ins that
+their built bundles register against their baseline: openfx-misc in
+``.github/tools/smoketest.sh``, openfx-io in the ctest test ``io-majors``,
+openfx-arena in ``regression_plugin_majors``. Each violation is printed with
+the identifier, the major found and the allowed major, and the check fails.
+When the history has a ``Natron-X.Y.Z`` tag newer than the baseline's
+``# release`` line, the check also prints a warning, not a failure, that the
+baseline must be regenerated; a clone without tags prints nothing.
+
+- openfx-gmic: every plug-in's version is the major.minor of the G'MIC it is
+  built with (4.1 for G'MIC 4.1.1, ``GMICVER`` in ``gmic_sources.txt``), so
+  only a new G'MIC major is a new plug-in major. Its describe test
+  (``.github/workflows/describe_plugins.sh``, which runs
+  ``check_versions.sh``) fails on any other version; there is no baseline.
+- openfx ships no plug-ins and has no baseline.
+
 Pull requests
 -------------
 
@@ -491,21 +630,37 @@ The process, for every pull request, code or documentation:
    more.
    *Why: a "ready" run started seconds after a push is cancelled by the
    push's skipped draft run.* If CI fails, the pull request goes back to
-   draft (step 5).
+   draft (step 5). A local-tier pull request (see `CI and packages`_) gets
+   the ``ci:skip`` label before it is marked ready; its local tests and its
+   Linux run on the EC2 hosts take the place of CI, except for the Windows
+   jobs of a C or C++ change. Without a C or C++ change, no real run is
+   expected, and the check above doesn't apply.
    Never rebase the RB-2.6 to RB-2.7 forward merge.
-4. **CI passes:** the maintainer reviews it. **Only after the maintainer's
-   approval** is it merged: an approval that names the pull request (or a
-   listed set of them), given by the maintainer directly; an approval relayed
-   by someone else doesn't count. A condition ("merge when CI passes") is
-   fine, for the pull requests it names. It is merged only when the reviewers
-   say "merge" on the final head, every finding they raised is fixed or
-   answered, CI passes on that head, and it is rebased on the latest base
-   branch. A pull request that changes after the approval needs the
+4. **CI passes** (for a local-tier pull request, its local and EC2 results; see
+   `CI and packages`_): the maintainer reviews it. **Only after the
+   maintainer's approval** is it merged: an approval that names the pull
+   request (or a listed set of them), given by the maintainer directly; an
+   approval relayed by someone else doesn't count. A condition ("merge when CI
+   passes") is fine, for the pull requests it names. It is merged only when the
+   reviewers say "merge" on the final head, every finding they raised is fixed
+   or answered, CI passes on that head, and it is rebased on the latest base
+   branch. A rebase that touches none of its files needs no new CI run: none of
+   the base's new commits changes a file of the pull request (``git diff
+   --name-only <old base> <new base>`` shares no file with it), so every commit
+   is "=" in ``git range-diff``. The push of that rebase may start a run, but
+   the reviewers judge green from the run before the rebase (or, for the local
+   tier, from the local and EC2 results before it), and the final reconciled
+   review says so. The merge doesn't wait for that new run, but if it fails
+   before the merge, it counts (step 5). Approved, green pull requests that
+   share no file are merged one after another in the same way, each rebased on
+   the merge before it without a CI re-run; each still needs the maintainer's
+   approval. A pull request that changes after the approval needs the
    reviewers' re-check, not a new approval. Only the person coordinating the
-   reviews merges. Never enable auto-merge; the administrator override is
-   used only for the approving review that the maintainer's own account can't
-   give (GitHub doesn't let an author approve their own pull request).
-5. **CI fails:** put it back to draft, fix it, and go back to step 2.
+   reviews merges. Never enable auto-merge; the administrator override is used
+   only for the approving review that the maintainer's own account can't give
+   (GitHub doesn't let an author approve their own pull request).
+5. **CI fails** (or, in the local tier, a local or EC2 test): put it back to
+   draft, fix it, and go back to step 2.
 
 Merge methods (Natron): squash a pull request that fixes one issue; rebase (one
 commit per issue) a pull request that fixes several; a merge commit for the
@@ -767,7 +922,9 @@ These rules apply to the unit and script tests of every repository (Natron's
   same behaviour (name it, by id or file:line, and its assertion). "It never
   failed" is not a reason; when unsure, keep the test.
 - **Never weaken a test:** no looser assertions, new skips or expected
-  failures, or longer timeouts; tracked expected failures stay strict. A pull
+  failures, or longer timeouts; tracked expected failures stay strict (a
+  known reference-host difference also gets its passing twin:
+  `Reference host: its features, not its bugs`_). A pull
   request that removes, fuses or moves tests lists each one with its reason and
   the test that covers it now, with the test counts and run time before and
   after; the line and branch coverage of ``Engine/`` and ``Gui/`` must not
@@ -839,15 +996,40 @@ Shared build machine
 --------------------
 
 These rules hold on any machine that several people or jobs build on at the
-same time, such as the maintainer's macOS build Mac.
+same time, such as the maintainer's macOS build Mac and the two shared Linux
+hosts on EC2.
 
-- **Heavy jobs take a build slot.** Every configure, build, long test run or
-  SDK build takes one of the two slots of the machine's build-slot script,
-  and releases it when it ends; each builds with ``-j4`` at most. A job takes
-  a slot only while the load average is below 30, at least 20% of the memory
-  is free and the disk has at least 30 GB free (50 GB for the second slot);
-  otherwise it waits. The container SDK image build may run beside the two
-  slots. *Why: overload has crashed the machine, and every job on it, twice.*
+- **Builds and tests that don't need macOS go to the EC2 Linux hosts** when
+  one of them is free (no other job on it, see below): ``ec2-small`` (4
+  cores) or ``ec2-med`` (8 cores). The Mac takes them only when both are
+  busy; reference-host checks stay on the Mac.
+- **The EC2 hosts are shared with other projects.** Check them first
+  (``tmux ls``, ``uptime`` and ``nvidia-smi``), run each job with ``nice
+  19`` in a tmux session named ``<session name>-<label>``, so that
+  ``tmux ls`` shows whose it is, and build through ccache where it is
+  installed (``ec2-med``): ``-DCMAKE_C_COMPILER_LAUNCHER=ccache
+  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache``.
+- **Heavy jobs take a build slot** on the Mac. Every configure, build, long
+  test run or SDK build takes one of the two slots of the machine's
+  build-slot script, and releases it when it ends; each builds with ``-j4``
+  at most. A job takes a slot only while the 1-minute load average is below
+  40, at least 20% of the memory is free and the disk has at least 30 GB free
+  (50 GB for the second slot); otherwise it waits. A job holds a slot for 60
+  minutes at most: past that, the script frees its slot for the next job, so
+  split a longer job into steps that each take the slot again
+  (``build-slot.sh status`` flags the holders past 45 minutes). The
+  container SDK image build may run beside the two slots. *Why: overload has
+  crashed the machine, and every job on it, twice.*
+- **Reuse a pull request's build tree.** Its later review rounds build
+  incrementally in the same worktree and build directory, instead of a new
+  one each time.
+- **Every slot job shows its session.** ``build-slot.sh status`` shows each
+  job that holds or waits for a slot with its label and the session it
+  belongs to, recorded when the job asks for a slot. A detached job started
+  with a cleared environment (``env -i``) sets
+  ``BUILD_SLOT_SESSION=<session name>``; otherwise status shows ``?`` for it.
+  *Why: when the slots are busy for hours, everyone must be able to see whose
+  jobs hold them.*
 - **One heavy job without a slot per session.** Besides the slots and the
   container SDK image build, each session may run one heavy job that takes no
   slot at a time: a reference-host render, a virtual machine, or a single test
@@ -858,9 +1040,9 @@ same time, such as the maintainer's macOS build Mac.
   a missing port stops and asks.
 - **Build and run under** ``/tmp``: build trees and test binaries go into the
   shared scratch directory under ``/tmp``, one ``mktemp -d`` directory per
-  job, never into ``~/Documents`` or a worktree there. *Why: macOS asks for
-  the privacy (TCC) permission of every new binary that touches*
-  ``~/Documents``.
+  job or pull request, never into ``~/Documents`` or a worktree there.
+  *Why: macOS asks for the privacy (TCC) permission of every new binary that
+  touches* ``~/Documents``.
 - **Clean only your own scratch entries,** and only those untouched for 12
   hours, not open by any process, and holding no uncommitted or unpushed git
   work. Never delete the whole scratch directory, and never touch the
@@ -888,11 +1070,11 @@ same time, such as the maintainer's macOS build Mac.
   in the host's safe mode (no third-party plug-ins), with an empty home
   directory and a timeout. A GUI run (for screenshots) needs the
   maintainer's agreement, like any GUI launch above. It takes no build slot,
-  but waits while the load average is above 30. The non-commercial reference
-  host refuses third-party OpenFX plug-ins, so only its built-in nodes can be
-  compared. Public text about these checks, their results or a decision
-  based on them (issues, pull requests, comments, the documentation) says
-  "the reference host", never its name.
+  but waits while the 1-minute load average is above 30. The non-commercial
+  reference host refuses third-party OpenFX plug-ins, so only its built-in
+  nodes can be compared. Public text about these checks, their results or a
+  decision based on them (issues, pull requests, comments, the
+  documentation) says "the reference host", never its name.
 
 Differences between the repositories
 ------------------------------------
@@ -928,9 +1110,10 @@ Differences between the repositories
        ``HostSupport/python/src``, or says why not in a ``Bindings:`` line.
    * - Saved projects
      - The plug-ins: a plug-in gets a new **major** version only if its current
-       major shipped in Natron 2.5.0 and the change either is incompatible (a
-       project saved with it could no longer be loaded: a parameter removed,
-       renamed or retyped, choice options reordered) and the behaviour differs,
+       major shipped in the previous release (Natron 2.5.0 today) and the
+       change either is incompatible (a project saved with it could no longer
+       be loaded: a parameter removed, renamed or retyped, choice options
+       reordered) and the behaviour differs,
        or changes the default of a parameter or a legitimate behaviour that
        saved projects rely on (Natron saves only the values that differ from
        the defaults, so an old project that never touched that parameter
@@ -940,7 +1123,8 @@ Differences between the repositories
        behaviour, new choice options at the end) gets a **minor** bump, and so
        does a plain bug fix, even when it changes renders. New choice options
        go at the end: Nuke and Resolve restore a choice by its index, Natron by
-       its option id.
+       its option id. openfx-gmic is the exception: its plug-in version is
+       G'MIC's major.minor (see `Releases`_).
        openfx-supportext: a fix that changes plausible output of existing
        projects keeps the old behaviour behind a flag that the plug-in enables
        for its old version (crash, NaN and garbage fixes excepted). Library
@@ -1074,3 +1258,44 @@ and the rule each one replaced, so that the rules themselves need no dates:
        user-facing files at each repository's root (README, ``INSTALL*``,
        CONTRIBUTING, BUGS); not the changelog, the code of conduct or the
        maintainer notes under ``tools/``.
+   * - 2026-12-10
+     - The plug-in major check: no plug-in's major more than 1 above the
+       previous release, a plug-in that the previous release didn't ship at
+       major 1, only the bundles that release shipped counted; the baseline
+       of openfx-misc, openfx-io and openfx-arena is regenerated after each
+       release. openfx-gmic's plug-in version is G'MIC's major.minor, with
+       no baseline.
+       The plug-ins reproduce the reference host's features, never its bugs:
+       no bit-exact parity code, no ``-ffast-math``, parity tests with
+       tolerances. Every CMake build uses Ninja (it replaced Unix
+       Makefiles, and CMake builds no longer use MacPorts' ``gmake``).
+   * - 2026-12-11
+     - Two tiers of pull requests: the local tier (documentation, tests,
+       scripts, small single-plug-in fixes) is tested locally and on the EC2
+       Linux hosts and skips the pull-request CI (``ci:skip``), except for
+       the Windows jobs of a C or C++ change; the CI tier keeps the full CI
+       (it replaced the full CI on every pull request). The weekly runs are
+       the local tier's safety net. A rebase that touches none of a pull
+       request's files needs no new CI run, and approved, green pull
+       requests that share no file merge one after another without a CI
+       re-run (it replaced a CI run after every rebase). Builds and tests
+       that don't need macOS go to the EC2 hosts first, and a pull request's
+       later rounds reuse its build tree. On the shared Mac, a slot needs a
+       1-minute load average below 40 (it replaced below 30), and a job
+       holds it 60 minutes at most. Waits use ``gh event listen``, a process
+       id or a file, never a short sleep loop. A pull request from an
+       external contributor is in the CI tier unless the maintainer allows
+       the local tier for that pull request. Rolling test jobs still run on
+       a week whose pinned build skips, on the latest published build that
+       matched the key, as the Linux packages' tests do (it replaced
+       skipping them along with the package).
+       Every known difference from the reference host, a defect of the
+       reference host included, is a strict expected failure paired with a
+       passing twin: a threshold, an allowed pixel count, or both, set just
+       above the largest deviation measured on the CI platforms, or a case on
+       a region that leaves out the deviation (it replaced the strict expected
+       failure alone, kept until then for a defect of the reference host and
+       for a difference by design over the whole image). Only a case whose
+       compared pixels all fail is a strict expected failure alone, and a case
+       that Natron can't set up has no twin. Parity tests cover only the
+       latest major version of each plug-in.

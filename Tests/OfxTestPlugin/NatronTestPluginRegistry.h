@@ -56,10 +56,17 @@ void natronTestSetCounter(const std::string& name, int value);
 // e.g. natronTestExchangeCounter(name, 0) != 0 is true for only one of the threads that test-and-clear it
 int natronTestExchangeCounter(const std::string& name, int value);
 
-// fill the render window of the output image (RGBA float) with value, in the CPU render action whose
-// arguments are inArgs, with the suites of the calling plug-in. A plug-in whose render action leaves its output
-// unwritten makes the host read uninitialised memory (#2571).
+// fill the render window of the output image with value, in the CPU render action whose arguments are inArgs,
+// with the suites of the calling plug-in: RGBA, RGB or Alpha, float, short or byte (value in [0, 1] for the
+// integer depths), kOfxStatErrUnsupported for other components or depths. Every render action of the bundle writes
+// its output, if only through this: a plug-in whose render action leaves its output unwritten makes the host read
+// uninitialised memory (#2571; the NaN check, the previews, a downstream node), which the valgrind run of the
+// Linux packages reports as an error.
 OfxStatus natronTestFillOutput(const OfxPropertySuiteV1* propSuite, const OfxImageEffectSuiteV1* effectSuite,
                                OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, float value);
+
+// the same, with value in red, green and blue and alpha in alpha (Alpha images: alpha)
+OfxStatus natronTestFillOutput(const OfxPropertySuiteV1* propSuite, const OfxImageEffectSuiteV1* effectSuite,
+                               OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, float value, float alpha);
 
 #endif // NATRON_TESTS_OFXTESTPLUGIN_NATRONTESTPLUGINREGISTRY_H

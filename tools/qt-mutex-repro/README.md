@@ -55,7 +55,7 @@ On arm64 it turns `cas` into `casl` and `casa`.
 c++ -std=c++17 -O2 qmutex_lost_wakeup.cpp $(pkg-config --cflags --libs Qt5Core) -o qmutex_lost_wakeup
 c++ -std=c++17 -O2 qmutex_lost_wakeup.cpp $(pkg-config --cflags --libs Qt6Core) -o qmutex_lost_wakeup
 # or
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/qt && cmake --build build
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/path/to/qt && cmake --build build
 
 ./qmutex_lost_wakeup [--seconds N] [--pairs P] [--stall S] [--recursive]
 ```

@@ -46,8 +46,10 @@ CLANG_DIAG_ON(uninitialized)
 #include "Engine/TimeLine.h"
 #include "Engine/Curve.h"
 #include "Engine/Knob.h"
+#include "Engine/KnobTypes.h"
 #include "Engine/Node.h"
 #include "Engine/EffectInstance.h"
+#include "Engine/RotoContext.h"
 #include "Engine/ViewIdx.h"
 
 #include "Gui/KnobGui.h"
@@ -87,6 +89,7 @@ public:
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
         , _time(0.)
+        , _itemStates()
     {
         _oldValue.push_back(oldValue);
         _newValue.push_back(newValue);
@@ -111,6 +114,7 @@ public:
         , _refreshGuiFirstTime(refreshGui)
         , _firstRedoCalled(false)
         , _time(0.)
+        , _itemStates()
     {
     }
 
@@ -135,28 +139,21 @@ private:
         // If the knob has several UI (one in the viewer and one in the settings panel) refreshUI
         bool refreshUI = holder ? holder->isInViewerUIKnob(knob) : false;
 
+        const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
+        const double time = ( holder && holder->getApp() ) ? holder->getApp()->getTimeLine()->currentFrame() : 0.;
+
         knob->beginChanges();
+        // one value change for all the dimensions, reported with all the old values, as setValue() reports it: the key
+        // functions below take other reasons and views, which would make it several changes
+        KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
-
-        typename std::list<T>::iterator next = _oldValue.end();
-        if ( next != _oldValue.end() ) {
-            ++next;
-        }
 
         for (typename std::list<T>::iterator it = _oldValue.begin(); it != _oldValue.end(); ++it) {
             int dimension = _dimension == -1 ? i : _dimension;
 
-            if ( ( it == _oldValue.begin() ) && (_oldValue.size() > 1) ) {
-                knob->blockValueChanges();
-            }
 
-            if ( ( next == _oldValue.end() ) && (_oldValue.size() > 1) ) {
-                knob->unblockValueChanges();
-            }
-
-
-            knobUI->setValue(dimension, *it, NULL, refreshUI, !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited);
+            knobUI->setValue(dimension, *it, NULL, refreshUI, reason);
 
             if ( knob->getHolder()->getApp() ) {
                 if (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) {
@@ -176,16 +173,19 @@ private:
                 }
             }
 
-            if ( next != _oldValue.end() ) {
-                ++next;
-            }
             ++i;
         }
+        // a menu gets back its active entry, which setValue() replaced with the option of the value: a menu that was
+        // never set stays so (#2744)
+        _choiceEntry.restore();
 
         ///This will refresh all dimensions
         knobUI->onInternalValueChanged(ViewSpec::all(), -1, eValueChangedReasonNatronGuiEdited);
 
+        change.end();
         knob->endChanges();
+        // the selected Roto items that kept their own value get it back (#2533)
+        _itemStates.restore();
         if (modifiedKeyFrame) {
             knobUI->getGui()->getCurveEditor()->getCurveWidget()->refreshSelectedKeysAndUpdate();
         }
@@ -222,24 +222,23 @@ private:
             time = _time;
         } else {
             _time = time;
+            // the selected Roto items that keep their own value, which the edit replaces (#2533)
+            _itemStates.record(knob);
+            _choiceEntry.record(knob);
         }
 
         assert( (int)_oldValue.size() == knob->getDimension() || _dimension != -1 );
 
         bool modifiedKeyFrames = false;
 
+        const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
+
         knob->beginChanges();
+        // as in undo()
+        KnobDimensionsChange_RAII change(knob, time, ViewSpec::current(), reason);
         int i = 0;
-        typename std::list<T>::iterator next = _newValue.end();
-        if ( next != _newValue.end() ) {
-            ++next;
-        }
         for (typename std::list<T>::iterator it = _newValue.begin(); it != _newValue.end(); ++it) {
             int dimension = _dimension == -1 ? i : _dimension;
-
-            if ( ( it == _newValue.begin() ) && (_newValue.size() > 1) ) {
-                knob->blockValueChanges();
-            }
 
             // find out if there's already an existing keyframe before calling setValue: in the curve that the GUI shows,
             // which also has the keys set during a render (Knob<T>::setValue() queues them)
@@ -252,11 +251,6 @@ private:
                 Q_UNUSED(found); // we don't care if it existed or not
             }
 
-            if ( ( next == _newValue.end() ) && (_newValue.size() > 1) ) {
-                knob->unblockValueChanges();
-            }
-
-            const ValueChangedReasonEnum reason = !refreshUI ? eValueChangedReasonUserEdited : eValueChangedReasonNatronGuiEdited;
             if ( _firstRedoCalled &&
                  ( (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeAdded) ||
                    (_valueChangedReturnCode[i] == KnobHelper::eValueChangedReturnCodeKeyframeModified) ) ) {
@@ -274,9 +268,6 @@ private:
                 _merge = false;
             }
             ++i;
-            if ( next != _newValue.end() ) {
-                ++next;
-            }
         }
 
 
@@ -286,6 +277,7 @@ private:
         }
 
 
+        change.end();
         knob->endChanges();
 
         if (modifiedKeyFrames) {
@@ -347,6 +339,8 @@ private:
     bool _refreshGuiFirstTime;
     bool _firstRedoCalled;
     double _time; // the time of the change: the current time at the first redo
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the change
+    ChoiceActiveEntryState _choiceEntry; // the active entry of a menu before the change
 };
 
 
@@ -376,6 +370,7 @@ private:
     bool firstRedoCalled;
     ValueChangedReasonEnum _reason;
     unsigned int _overlayGesture; // the overlay drag that made this edit, 0 if none (see beginOverlayGesture())
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the edit
 
 public:
 
@@ -456,6 +451,7 @@ private:
     int _targetDim;
     std::list<KnobIWPtr> _knobs;
     std::list<KnobIPtr> _clones;  // owned by this
+    RotoItemKnobStates _itemStates; // the selected Roto items that kept their own value before the reset
 };
 
 class SetExpressionCommand

@@ -7,7 +7,7 @@ Natron binaries include components from the following libraries:
 * libshiboken (LGPL 3.0, or GPL 2.0 or 3.0) https://wiki.qt.io/Qt_for_Python
 * Qt (LGPL 3.0, or GPL 2.0 or 3.0) https://doc.qt.io/qt-5/licensing.html
 * Boost (Boost Software License) http://www.boost.org/users/license.html
-* Cairo (LGPL 2.1) http://cairographics.org/
+* Cairo (LGPL 2.1 or MPL 1.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) http://cairographics.org/
 * GLAD (MIT) http://glad.dav1d.de/
 * GLFW (libpng/zlib license) http://www.glfw.org/
 * openfx (Modified BSD) https://github.com/ofxa/openfx
@@ -28,7 +28,7 @@ Natron binaries include components from the following libraries:
 
 ## openfx-misc
 
-* Mesa (MIT) http://www.mesa3d.org (OSMesa and its GLU, linked statically into Shadertoy; GLU is under the SGI Free Software License B, see libtess)
+* Mesa (MIT; a few files under the BSD 2-Clause and 3-Clause licenses, the Boost Software License 1.0 and the Apache License 2.0) https://www.mesa3d.org (OSMesa and its GLU, linked statically into Shadertoy; GLU is under the SGI Free Software License B, see libtess)
 * LLVM (Apache 2.0 with LLVM Exceptions) https://llvm.org (linked statically into Shadertoy, used by Mesa's llvmpipe driver)
 * TinyThread++ (libpng/zlib License) http://tinythreadpp.bitsnbites.eu/
 * CImg (CeCILL-C, LGPL-like) http://cimg.eu/
@@ -51,7 +51,7 @@ Natron binaries include components from the following libraries:
 * libspeex (3-clause BSD) http://www.speex.org/ (used by openfx-io via FFmpeg)
 * libopus (3-clause BSD) http://opus-codec.org/ (used by openfx-io via FFmpeg)
 * libmodplug (Public Domain) http://modplug-xmms.sourceforge.net/ (used by openfx-io via FFmpeg) 
-* libmp3lame (LGPL 2.1) http://lame.sourceforge.net/ (used by openfx-io via FFmpeg) 
+* libmp3lame (LGPL 2.0 or later) http://lame.sourceforge.net/ (used by openfx-io via FFmpeg) 
 * openh264 (BSD) http://www.openh264.org/ (used by openfx-io via FFmpeg)
 * Snappy (3-clause BSD) https://github.com/google/snappy (used by openfx-io via FFmpeg)
 * libaom (2-clause BSD, with the Alliance for Open Media Patent License 1.0) https://aomedia.googlesource.com/aom/ (used by openfx-io via FFmpeg and libheif)
@@ -61,13 +61,16 @@ Natron binaries include components from the following libraries:
 * libvpx (3-clause BSD, with a patent grant) https://chromium.googlesource.com/webm/libvpx (used by openfx-io via FFmpeg)
 * Xvid (GPL 2.0 or later) https://www.xvid.com (used by openfx-io via FFmpeg)
 * libsoxr (LGPL 2.1 or later) https://sourceforge.net/projects/soxr/ (used by openfx-io via FFmpeg)
+* libvpl (MIT) https://github.com/intel/libvpl (used by openfx-io via FFmpeg, for the Intel Quick Sync Video encoders; Linux and Windows binaries)
+* nv-codec-headers (MIT) https://github.com/FFmpeg/nv-codec-headers (compiled into FFmpeg, for the NVIDIA NVENC encoders; Linux and Windows binaries)
+* AMF (MIT) https://github.com/GPUOpen-LibrariesAndSDKs/AMF (its headers, compiled into FFmpeg, for the AMD AMF encoders; Linux and Windows binaries)
 
 ### Image formats
 
 * OpenEXR (Modified BSD) https://openexr.com/en/latest/license.html (used by openfx-io directly and via OpenImageIO)
 * Imath (Modified BSD) https://github.com/AcademySoftwareFoundation/Imath (used by openfx-io via OpenEXR, OpenImageIO and OpenColorIO)
 * libdeflate (MIT) https://github.com/ebiggers/libdeflate (used by openfx-io via OpenEXR)
-* OpenJPH (2-clause BSD) https://github.com/aous72/OpenJPH (used by openfx-io via OpenEXR)
+* OpenJPH (2-clause BSD) https://github.com/aous72/OpenJPH (used by openfx-io via OpenEXR and OpenImageIO)
 * libtiff (Modified BSD) http://www.remotesensing.org/libtiff (used by openfx-io via OpenImageIO) 
 * LERC (Apache 2.0) https://github.com/Esri/lerc (used by openfx-io via libtiff)
 * JBIG-KIT (GPL 2.0 or later) https://www.cl.cam.ac.uk/~mgk25/jbigkit/ (Windows GPL builds only, used by libtiff; COMMERCIAL builds use a libtiff without it)
@@ -78,6 +81,7 @@ Natron binaries include components from the following libraries:
 * libjxl (Modified BSD, with a patent grant) https://github.com/libjxl/libjxl (used by openfx-io via OpenImageIO)
 * Highway (Apache 2.0 or Modified BSD) https://github.com/google/highway (used by openfx-io via libjxl)
 * Brotli (MIT) https://github.com/google/brotli (used by openfx-io via libjxl)
+* libultrahdr (MIT and Apache 2.0, with Adobe's gain map licence notice and the BSD-3-Clause modp_b64) https://github.com/google/libultrahdr (used by openfx-io via OpenImageIO)
 * HDF5 (Modified BSD) https://www.hdfgroup.org/HDF5 (used by openfx-io via OpenImageIO) 
 * Field3D (Modified BSD) https://github.com/imageworks/Field3D (used by openfx-io via OpenImageIO) 
 * GIFLIB (X Consortium-like licence) http://giflib.sourceforge.net (used by openfx-io via OpenImageIO) 
@@ -87,18 +91,17 @@ Natron binaries include components from the following libraries:
 * libde265 (LGPL 3.0) https://github.com/strukturag/libde265 (used by openfx-io via libheif)
 * kvazaar (3-clause BSD) https://github.com/ultravideo/kvazaar (used by openfx-io via libheif)
 * Crypto++ (Boost Software License) https://cryptopp.com (used by openfx-io via kvazaar, Windows binaries)
-* oneTBB (Apache 2.0) https://github.com/uxlfoundation/oneTBB (used by openfx-io via OpenImageIO)
 
 ## openfx-arena
 
 * ImageMagick (Apache 2.0 with attribution clause) http://www.imagemagick.org/script/license.php
 * fontconfig (Modified BSD) http://www.freedesktop.org/wiki/Software/fontconfig/
-* Pango (LGPL 2.1) http://www.pango.org/
+* Pango (LGPL 2.0 or later) http://www.pango.org/
 * Little CMS (MIT) http://www.littlecms.com/
-* librsvg (LGPL 2.1) http://live.gnome.org/LibRsvg
+* librsvg (LGPL 2.1 or later) http://live.gnome.org/LibRsvg
 * libzip (BSD) http://www.nih.at/libzip/
 * lodepng (zlib) http://lodev.org/lodepng/
-* Cairo (LGPL 2.1) http://cairographics.org/
+* Cairo (LGPL 2.1 or MPL 1.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) http://cairographics.org/
 * librevenge (MPL 2.0) https://sourceforge.net/p/libwpd/librevenge/
 * libcdr (MPL 2.0) https://github.com/LibreOffice/libcdr
 * libxml (MIT) http://www.xmlsoft.org/
@@ -121,7 +124,7 @@ Natron binaries include components from the following libraries:
 * SoX (libsox: LGPL 2.1 or later, but GPL 2.0 or later when linked with GPL libraries such as libmad and libid3tag, as here) https://sourceforge.net/projects/sox/ (used by openfx-arena's AudioCurve plug-in)
 * libsndfile (LGPL 2.1 or later) https://libsndfile.github.io/libsndfile/ (used by openfx-arena via SoX)
 * FLAC (3-clause BSD) https://xiph.org/flac/ (used by openfx-arena via SoX and libsndfile)
-* mpg123 (LGPL 2.1) https://www.mpg123.de (used by openfx-arena via SoX, libsndfile and libmp3lame)
+* mpg123 (LGPL 2.1; these binaries convey it under the GPL 3.0, as LGPL 2.1 section 3 allows) https://www.mpg123.de (used by openfx-arena via SoX, libsndfile and libmp3lame)
 * libmad (GPL 2.0 or later) https://www.underbit.com/products/mad/ (used by openfx-arena via SoX)
 * libid3tag (GPL 2.0 or later) https://codeberg.org/tenacityteam/libid3tag (used by openfx-arena via SoX)
 * TwoLAME (LGPL 2.1 or later) https://www.twolame.org (used by openfx-arena via SoX)
@@ -147,20 +150,20 @@ Natron binaries include components from the following libraries:
 * Pixman (MIT) http://www.pixman.org/ (used by Natron and openfx-arena via Cairo)
 * libmng (libpng/zlib License) http://www.libpng.org/pub/mng/ (used by Qt)
 * OpenSSL 3 (Apache 2.0) https://www.openssl.org (used by Qt and Python). The Apache 2.0 license is compatible with the GPL 3.0 but not with the GPL 2.0 only: since Natron and the openfx-io, openfx-misc and openfx-arena plug-ins are GPL 2.0 or later, the binaries that include OpenSSL 3 are distributed under the GPL 3.0.
-* gdk_pixbuf (LGPL 2.1) https://developer.gnome.org/gdk-pixbuf/stable/ (used by openfx-arena via librsvg)
+* gdk_pixbuf (LGPL 2.0 or later) https://developer.gnome.org/gdk-pixbuf/stable/ (used by openfx-arena via librsvg)
 * Little CMS (MIT) http://www.littlecms.com/ (used by Qt and openfx-io via libmng and LibRaw)
-* GLib (LGPL 2.1) http://www.gtk.org (used by Qt and openfx-arena via harfbuzz, Pango, librsvg)
+* GLib (LGPL 2.1 or later) http://www.gtk.org (used by Qt and openfx-arena via harfbuzz, Pango, librsvg)
 * HarfBuzz (MIT) http://www.freedesktop.org/wiki/Software/HarfBuzz/ (used by Qt and openfx-arena via Pango)
 * libffi (MIT) https://sourceware.org/libffi/ (used Python and openfx-arena via GLib)
 * ICU (MIT) http://www.icu-project.org/ (used by Boost and openfx-arena via libcdr)
-* Graphite (LGPL 2.1) http://graphite.sil.org (used by openfx-arena via HarfBuzz)
+* Graphite (MIT, MPL 2.0, LGPL 2.1 or later, or GPL 2.0 or later) http://graphite.sil.org (used by openfx-arena via HarfBuzz)
 * libedit (BSD) http://thrysoee.dk/editline/ (used by Python) 
 * SQLite (Public Domain) https://www.sqlite.org/ (used by Python)
 * bzip2 (Modified BSD) http://www.bzip.org (used by Natron, openfx-io and openfx-arena via FreeType and FFmpeg) 
 * liblzma (Public Domain) http://tukaani.org/xz/ (used by openfx-io and openfx-arena via FFmpeg and libxml) 
 * zlib (libpng/zlib License) http://www.zlib.net/
-* libiconv (LGPL 2.1) https://www.gnu.org/software/libiconv/
-* libintl (LGPL 2.1) https://www.gnu.org/software/gettext/
+* libiconv (LGPL 2.1 or later) https://www.gnu.org/software/libiconv/
+* libintl (LGPL 2.1 or later) https://www.gnu.org/software/gettext/
 * ncurses (MIT-style X11 license) https://invisible-island.net/ncurses/ (used by Python via the readline and curses modules)
 * GNU Readline (GPL 3.0 or later) https://tiswww.case.edu/php/chet/readline/rltop.html (used by Python via the readline module, Linux binaries)
 * double-conversion (3-clause BSD) https://github.com/google/double-conversion (used by Qt)

@@ -56,6 +56,7 @@
 #include "Engine/AbortableRenderInfo.h"
 #include "Engine/AppInstance.h"
 #include "Engine/AppManager.h"
+#include "Engine/GPURender.h"
 #include "Engine/Backdrop.h"
 #include "Engine/CreateNodeArgs.h"
 #include "Engine/DiskCacheNode.h"
@@ -80,6 +81,7 @@
 #include "Engine/NodeGuiI.h"
 #include "Engine/NodeGuiSerialization.h"
 #include "Engine/NodeSerialization.h"
+#include "Engine/OfxClipInstance.h"
 #include "Engine/OfxEffectInstance.h"
 #include "Engine/ProjectSerialization.h"
 #include "Engine/OfxHost.h"
@@ -357,11 +359,20 @@ Node::setCurrentOpenGLRenderSupport(PluginOpenGLRenderSupport support)
 PluginOpenGLRenderSupport
 Node::getCurrentOpenGLRenderSupport() const
 {
-
+    // An OpenGL "needed" plug-in that may render on the CPU (it set kOfxImageEffectPropCPURenderSupported to "true"
+    // itself: openfx HostSupport's ImageEffect::canRenderOnCPU(), OfxEffectInstance::canRenderOnCPU()) renders as an
+    // OpenGL "true" one: with OpenGL when the checks below allow it, else on the CPU.
+    bool neededWithCPU = false;
     if (_imp->plugin) {
-        PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
-        if (pluginProp != ePluginOpenGLRenderSupportYes) {
+        const PluginOpenGLRenderSupport pluginProp = _imp->plugin->getPluginOpenGLRenderSupport();
+        neededWithCPU = (pluginProp == ePluginOpenGLRenderSupportNeeded) && _imp->effect && _imp->effect->canRenderOnCPU();
+        if ( (pluginProp != ePluginOpenGLRenderSupportYes) && !neededWithCPU ) {
+            // (a plug-in that needs OpenGL fails in renderRoI when the checks below don't allow it, with the reason)
             return pluginProp;
+        }
+        // the plug-in's OpenGL switch in Preferences > Plug-ins
+        if ( !_imp->plugin->isOpenGLEnabled() ) {
+            return ePluginOpenGLRenderSupportNone;
         }
     }
 
@@ -373,21 +384,56 @@ Node::getCurrentOpenGLRenderSupport() const
         return ePluginOpenGLRenderSupportNone;
     }
 
-    // Ok still turned on, check the value of the opengl support knob in the Node page
-    KnobChoicePtr openglSupportKnob = _imp->openglRenderingEnabledKnob.lock();
-    if (openglSupportKnob) {
-        int index = openglSupportKnob->getValue();
-        if (index == 1) {
-            return ePluginOpenGLRenderSupportNone;
-        } else if (index == 2 && getApp()->isBackground()) {
-            return ePluginOpenGLRenderSupportNone;
-        }
+    // Ok still turned on, check the value of the GPU support knob in the Node page, and its OpenGL checkbox
+    if ( !isGPUApiAllowedByNode(GPUApi::OpenGL) ) {
+        return ePluginOpenGLRenderSupportNone;
     }
 
     // Descriptor returned that it supported OpenGL, let's see if it turned off/on in the instance the OpenGL rendering
     QMutexLocker k(&_imp->pluginsPropMutex);
 
-    return _imp->currentSupportOpenGLRender;
+    return ( neededWithCPU && (_imp->currentSupportOpenGLRender == ePluginOpenGLRenderSupportNeeded) ) ?
+           ePluginOpenGLRenderSupportYes : _imp->currentSupportOpenGLRender;
+}
+
+bool
+Node::isGPUApiAllowedByNode(GPUApi api) const
+{
+    // enableGPURendering: Enabled / Disabled / Disabled if background
+    KnobChoicePtr gpuKnob = _imp->openglRenderingEnabledKnob.lock();
+    if (gpuKnob) {
+        const int index = gpuKnob->getValue();
+        if ( (index == 1) || ( (index == 2) && getApp()->isBackground() ) ) {
+            return false;
+        }
+    }
+    // the API's checkbox (none: the plug-in has a parameter of that name, or doesn't declare the API)
+    KnobBoolPtr apiKnob = _imp->gpuApiKnobs[static_cast<int>(api)].lock();
+
+    return !apiKnob || apiKnob->getValue();
+}
+
+GPUApiLevels
+Node::getGPUApiLevels(GPUApi api) const
+{
+    GPUApiLevels l;
+    if (!_imp->plugin) {
+        return l;
+    }
+    if (api == GPUApi::OpenGL) {
+        // (getCurrentOpenGLRenderSupport() checks the project and the node)
+        const PluginOpenGLRenderSupport s = getCurrentOpenGLRenderSupport();
+        l.plugin = (s == ePluginOpenGLRenderSupportNeeded) ? GPUSupport::Needed : (s == ePluginOpenGLRenderSupportYes) ? GPUSupport::Yes : GPUSupport::None;
+    } else if ( _imp->plugin->getGPUSupport(api) != GPUSupport::None ) {
+        // the instance's support, which kOfxActionInstanceChanged may change
+        l.plugin = _imp->effect ? _imp->effect->supportsGPURender(api) : GPUSupport::None;
+    }
+    l.preferences = appPTR->getCurrentSettings()->isGPURenderingEnabled(api);
+    l.pluginSetting = _imp->plugin->isGPUApiEnabled(api);
+    l.project = getApp() && getApp()->getProject()->isGPURenderingEnabledInProject();
+    l.node = isGPUApiAllowedByNode(api);
+
+    return l;
 }
 
 bool
@@ -436,9 +482,10 @@ Node::getOpenGLRenderUnavailableMessage() const
 SequentialPreferenceEnum
 Node::getCurrentSequentialRenderSupport() const
 {
+    EffectInstancePtr effect = getEffectInstance();
     // Not cached in refreshDynamicProperties(): an OFX plug-in may set kOfxImageEffectInstancePropSequentialRender on
     // its instance in any action, and OfxEffectInstance::getSequentialPreference() reads it.
-    return _imp->effect ? _imp->effect->getSequentialPreference() : eSequentialPreferenceNotSequential;
+    return effect ? effect->getSequentialPreference() : eSequentialPreferenceNotSequential;
 }
 
 void
@@ -479,8 +526,9 @@ Node::refreshDynamicProperties()
     PluginOpenGLRenderSupport pluginGLSupport = ePluginOpenGLRenderSupportNone;
     if (_imp->plugin) {
         pluginGLSupport = _imp->plugin->getPluginOpenGLRenderSupport();
-        if (_imp->plugin->isOpenGLEnabled() && pluginGLSupport == ePluginOpenGLRenderSupportYes) {
-            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance
+        if (pluginGLSupport == ePluginOpenGLRenderSupportYes) {
+            // Ok the plug-in supports OpenGL, figure out now if can be turned on/off by the instance (the plug-in's
+            // OpenGL switch in the Preferences is checked by getCurrentOpenGLRenderSupport(), as it may change)
             pluginGLSupport = _imp->effect->supportsOpenGLRender();
         }
     }
@@ -522,7 +570,10 @@ Node::prepareForNextPaintStrokeRender()
         QMutexLocker k(&_imp->lastStrokeMovementMutex);
         _imp->strokeBitmapCleared = false;
     }
-    _imp->effect->clearActionsCache();
+    EffectInstancePtr effect = getEffectInstance();
+    if (effect) {
+        effect->clearActionsCache();
+    }
 }
 
 void
@@ -533,7 +584,10 @@ Node::setLastPaintStrokeDataNoRotopaint()
         _imp->strokeBitmapCleared = false;
         _imp->duringPaintStrokeCreation = true;
     }
-    _imp->effect->setDuringPaintStrokeCreationThreadLocal(true);
+    EffectInstancePtr effect = getEffectInstance();
+    if (effect) {
+        effect->setDuringPaintStrokeCreationThreadLocal(true);
+    }
 }
 
 void
@@ -555,7 +609,8 @@ void
 Node::getPaintStrokeRoD(double time,
                         RectD* bbox) const
 {
-    bool duringPaintStroke = _imp->effect->isDuringPaintStrokeCreationThreadLocal();
+    EffectInstancePtr effect = getEffectInstance();
+    bool duringPaintStroke = effect && effect->isDuringPaintStrokeCreationThreadLocal();
     QMutexLocker k(&_imp->lastStrokeMovementMutex);
 
     if (duringPaintStroke) {
@@ -1089,7 +1144,8 @@ Node::removeAllImagesFromCacheWithMatchingIDAndDifferentKey(U64 nodeHashKey)
     }
     appPTR->removeAllImagesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
     appPTR->removeAllImagesFromDiskCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
-    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    ViewerInstance* isViewer = dynamic_cast<ViewerInstance*>( effect.get() );
     if (isViewer) {
         //Also remove from viewer cache
         appPTR->removeAllTexturesFromCacheWithMatchingIDAndDifferentKey(this, nodeHashKey);
@@ -1368,7 +1424,7 @@ Node::loadKnob(const KnobIPtr & knob,
                         filterKnobChoiceOptionCompat(getPluginID(), pluginMajorVersion, pluginMinorVersion, projectInfos.vMajor, projectInfos.vMinor, projectInfos.vRev, (*it)->getName(), &optionID);
                         id = isChoice->choiceRestorationId(choiceSerialized, optionID);
                     }
-                    isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings);
+                    isChoice->choiceRestoration(choiceSerialized, optionID, id, choiceData->_dimensionChoiceStrings, choiceData->_keyframeChoiceStrings);
                     //if (id >= 0) {
                     //    choiceData->_choiceString = isChoice->getEntry(id).id;
                     //}
@@ -1905,8 +1961,14 @@ Node::makeInfoForInput(int inputNumber) const
         input = _imp->effect;
     }
 
+    // An unconnected input of an OFX effect still has the properties that the plug-in reads from its clip (#121)
+    OfxClipInstance* unconnectedClip = 0;
     if (!input) {
-        return "";
+        OfxEffectInstance* isOfx = dynamic_cast<OfxEffectInstance*>( _imp->effect.get() );
+        unconnectedClip = isOfx ? isOfx->getClipCorrespondingToInput(inputNumber) : 0;
+        if (!unconnectedClip) {
+            return "";
+        }
     }
 
 
@@ -1920,6 +1982,28 @@ Node::makeInfoForInput(int inputNumber) const
             inputName = tr("Output");
         }
         ss << "<b><font color=\"orange\">" << tr("%1:").arg(inputName).toStdString() << "</font></b><br />";
+    }
+    if (unconnectedClip) {
+        ss << "<font color=#c8c8c8>" << tr("not connected").toStdString() << "</font><br />";
+        ss << "<b>" << tr("Components:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getComponents()
+           << " (" << tr("unmapped: %1").arg( QString::fromUtf8( unconnectedClip->getUnmappedComponents().c_str() ) ).toStdString() << ")</font><br />";
+        ss << "<b>" << tr("BitDepth:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getPixelDepth()
+           << " (" << tr("unmapped: %1").arg( QString::fromUtf8( unconnectedClip->getUnmappedBitDepth().c_str() ) ).toStdString() << ")</font><br />";
+        ss << "<b>" << tr("Alpha premultiplication:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getPremult() << "</font><br />";
+        // read without the clip preferences lock that setAspectRatio() takes: a stale value is harmless in this panel
+        ss << "<b>" << tr("Pixel aspect ratio:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getAspectRatio() << "</font><br />";
+        ss << "<b>" << tr("Field order:").toStdString() << "</b> <font color=#c8c8c8>" << unconnectedClip->getFieldOrder() << "</font><br />";
+        ss << "<b>" << tr("Continuous samples:").toStdString() << "</b> <font color=#c8c8c8>"
+           << ( unconnectedClip->getContinuousSamples() ? tr("yes") : tr("no") ).toStdString() << "</font><br />";
+        ss << "<b>" << tr("Frame rate:").toStdString() << "</b> <font color=#c8c8c8>" << tr("%1fps").arg( unconnectedClip->getFrameRate() ).toStdString()
+           << " (" << tr("unmapped: %1fps").arg( unconnectedClip->getUnmappedFrameRate() ).toStdString() << ")</font><br />";
+        double first = 1., last = 1., unmappedFirst = 1., unmappedLast = 1.;
+        unconnectedClip->getFrameRange(first, last);
+        unconnectedClip->getUnmappedFrameRange(unmappedFirst, unmappedLast);
+        ss << "<b>" << tr("Frame range:").toStdString() << "</b> <font color=#c8c8c8>" << first << " - " << last
+           << " (" << tr("unmapped: %1 - %2").arg(unmappedFirst).arg(unmappedLast).toStdString() << ")</font><br />";
+
+        return ss.str();
     }
     { // image format
         ss << "<b>" << tr("Layers:").toStdString() << "</b> <font color=#c8c8c8>";
@@ -2170,11 +2254,32 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
     settingsPage->addKnob(enableLifetimeNodeKnob);
     _imp->enableLifeTimeKnob = enableLifetimeNodeKnob;
 
-    PluginOpenGLRenderSupport glSupport = ePluginOpenGLRenderSupportNone;
-    if (_imp->plugin && _imp->plugin->isOpenGLEnabled()) {
-        glSupport = _imp->plugin->getPluginOpenGLRenderSupport();
+    // The GPU APIs the plug-in supports (GPURender.h): the node-level choice (enableGPURendering, as in Natron 2.5), and
+    // one checkbox per API below it. When the node has any, each buffer API that this build doesn't have (CUDA on macOS,
+    // Metal elsewhere) has its checkbox too, hidden, whether this OS's plug-in binary declares it or not (plug-ins often
+    // declare an API only where they have it), as the Preferences keep the settings of every API on every OS: a
+    // project saved on another OS keeps the node's setting.
+    std::vector<GPUApi> nodeGPUApis;
+    bool anyBuiltGPUApi = false;
+    if (_imp->plugin) {
+        for (GPUApi api : gpuApis()) {
+            if ( _imp->plugin->declaresGPUApi(api) && ( (api != GPUApi::OpenGL) || _imp->plugin->isOpenGLEnabled() ) ) {
+                nodeGPUApis.push_back(api);
+                anyBuiltGPUApi = anyBuiltGPUApi || (api == GPUApi::OpenGL) || appPTR->getGPUBackend(api);
+            }
+        }
     }
-    if (glSupport != ePluginOpenGLRenderSupportNone) {
+    if ( !nodeGPUApis.empty() ) {
+        std::vector<GPUApi> withUnbuilt;
+        for (GPUApi api : gpuApis()) {
+            const bool declared = std::find(nodeGPUApis.begin(), nodeGPUApis.end(), api) != nodeGPUApis.end();
+            if ( declared || ( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) ) ) {
+                withUnbuilt.push_back(api);
+            }
+        }
+        nodeGPUApis.swap(withUnbuilt);
+    }
+    if ( !nodeGPUApis.empty() ) {
         KnobChoicePtr openglRenderingKnob = AppManager::createKnob<KnobChoice>(_imp->effect.get(), tr("GPU Rendering"), 1, false);
         assert(openglRenderingKnob);
         openglRenderingKnob->setAnimationEnabled(false);
@@ -2189,8 +2294,30 @@ Node::createNodePage(const KnobPagePtr& settingsPage)
 
         openglRenderingKnob->setName("enableGPURendering");
         openglRenderingKnob->setHintToolTip( tr("Select when to activate GPU rendering for this node. Note that if the GPU Rendering parameter in the Project settings is set to disabled then GPU rendering will not be activated regardless of that value.") );
+        // (hidden if none of the APIs is in this build)
+        openglRenderingKnob->setSecret(!anyBuiltGPUApi);
         settingsPage->addKnob(openglRenderingKnob);
         _imp->openglRenderingEnabledKnob = openglRenderingKnob;
+
+        for (GPUApi api : nodeGPUApis) {
+            const std::string name = std::string("enable") + gpuApiName(api) + "Rendering";
+            if ( _imp->effect->getKnobByName(name) ) {
+                // a parameter of the plug-in has that name: no checkbox, the API is allowed (enableGPURendering)
+                qDebug() << getScriptName_mt_safe().c_str() << ": the plug-in has a parameter named" << name.c_str() << "- no checkbox for" << gpuApiName(api);
+                continue;
+            }
+            KnobBoolPtr apiKnob = AppManager::createKnob<KnobBool>( _imp->effect.get(), QString::fromUtf8( gpuApiName(api) ), 1, false );
+            apiKnob->setName(name);
+            apiKnob->setAnimationEnabled(false);
+            apiKnob->setDefaultValue(true);
+            apiKnob->setHintToolTip( tr("Allow %1 rendering for this node, when GPU Rendering, the Preferences and the project allow it. "
+                                        "A node uses the first allowed API in the order Metal, CUDA, OpenCL, OpenGL, else the CPU.")
+                                     .arg( QString::fromUtf8( gpuApiName(api) ) ) );
+            // not in this build: kept for the projects of the other OSes, hidden
+            apiKnob->setSecret( (api != GPUApi::OpenGL) && !appPTR->getGPUBackend(api) );
+            settingsPage->addKnob(apiKnob);
+            _imp->gpuApiKnobs[static_cast<int>(api)] = apiKnob;
+        }
     }
 
 
@@ -3001,8 +3128,15 @@ Node::setEffect(const EffectInstancePtr& effect)
 {
     ////Only called by the main-thread
     assert( QThread::currentThread() == qApp->thread() );
-    _imp->effect = effect;
-    _imp->effect->initializeData();
+    EffectInstancePtr previous = effect;
+    {
+        QMutexLocker k(&_imp->effectMutex);
+        previous.swap(_imp->effect);
+    }
+    // the previous effect (none from the only caller, OfxHost) is released here, outside the lock: its destructor may
+    // call getEffectInstance()
+    previous.reset();
+    effect->initializeData();
 
 
 #ifdef NATRON_ENABLE_IO_META_NODES
@@ -3026,7 +3160,9 @@ Node::setEffect(const EffectInstancePtr& effect)
 EffectInstancePtr
 Node::getEffectInstance() const
 {
-    ///Thread safe as it never changes
+    // a render thread may read it while the main thread destroys the node (Node::destroyNode())
+    QMutexLocker k(&_imp->effectMutex);
+
     return _imp->effect;
 }
 
@@ -3121,7 +3257,12 @@ Node::getMinorVersion() const
 void
 Node::clearLastRenderedImage()
 {
-    _imp->effect->clearLastRenderedImage();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return;
+    }
+
+    effect->clearLastRenderedImage();
 }
 
 /*After this call this node still knows the link to the old inputs/outputs
@@ -3573,13 +3714,13 @@ Node::activate(const std::list<NodePtr> & outputsToRestore,
 KnobIPtr
 Node::getKnobByName(const std::string & name) const
 {
-    ///MT-safe, never changes
     assert(_imp->knobsInitialized);
-    if (!_imp->effect) {
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
         return KnobIPtr();
     }
 
-    return _imp->effect->getKnobByName(name);
+    return effect->getKnobByName(name);
 }
 
 NATRON_NAMESPACE_ANONYMOUS_ENTER
@@ -3895,21 +4036,34 @@ Node::makePreviewImage(SequenceTime time,
 bool
 Node::isInputNode() const
 {
-    ///MT-safe, never changes
-    return _imp->effect->isGenerator() && ! _imp->effect->isFilter();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isGenerator() && !effect->isFilter();
 }
 
 bool
 Node::isOutputNode() const
-{   ///MT-safe, never changes
-    return _imp->effect->isOutput();
+{
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isOutput();
 }
 
 bool
 Node::isOpenFXNode() const
 {
-    ///MT-safe, never changes
-    return _imp->effect->isOpenFX();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isOpenFX();
 }
 
 bool
@@ -3927,19 +4081,22 @@ Node::isRotoNode() const
 bool
 Node::isRotoPaintingNode() const
 {
-    return _imp->effect ? _imp->effect->isRotoPaintNode() : false;
+    EffectInstancePtr effect = getEffectInstance();
+    return effect ? effect->isRotoPaintNode() : false;
 }
 
 ViewerInstance*
 Node::isEffectViewer() const
 {
-    return dynamic_cast<ViewerInstance*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    return dynamic_cast<ViewerInstance*>( effect.get() );
 }
 
 NodeGroup*
 Node::isEffectGroup() const
 {
-    return dynamic_cast<NodeGroup*>( _imp->effect.get() );
+    EffectInstancePtr effect = getEffectInstance();
+    return dynamic_cast<NodeGroup*>( effect.get() );
 }
 
 RotoContextPtr
@@ -3972,8 +4129,14 @@ Node::getRotoAge() const
 const KnobsVec &
 Node::getKnobs() const
 {
-    ///MT-safe from EffectInstance::getKnobs()
-    return _imp->effect->getKnobs();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        static const KnobsVec noKnobs;
+
+        return noKnobs;
+    }
+
+    return effect->getKnobs();
 }
 
 void
@@ -4160,10 +4323,12 @@ Node::getPyPlugMajorVersion() const
 bool
 Node::makePreviewByDefault() const
 {
-    ///MT-safe, never changes
-    assert(_imp->effect);
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
 
-    return _imp->effect->makePreviewByDefault();
+    return effect->makePreviewByDefault();
 }
 
 void
@@ -4196,22 +4361,25 @@ Node::isPreviewEnabled() const
 bool
 Node::aborted() const
 {
-    ///MT-safe from EffectInstance
-    assert(_imp->effect);
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return true;
+    }
 
-    return _imp->effect->aborted();
+    return effect->aborted();
 }
 
 bool
 Node::message(MessageTypeEnum type,
               const std::string & content) const
 {
+    EffectInstancePtr effect = getEffectInstance();
     if (type == eMessageTypeQuestion) {
         return question(content) == eStandardButtonYes;
     }
 
     ///If the node was aborted, don't transmit any message because we could cause a deadlock
-    if ( _imp->effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently)) {
+    if ( !effect || effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently)) {
         std::cerr << getScriptName_mt_safe() << " message: " << content << std::endl;
         return false;
     }
@@ -4269,11 +4437,12 @@ Node::message(MessageTypeEnum type,
 StandardButtonEnum
 Node::question(const std::string & content) const
 {
+    EffectInstancePtr effect = getEffectInstance();
     // Only the user may answer: whenever nobody is asked, return eStandardButtonNoButton, never a reply
     // (OFX: "It is an error to post a question message if the plugin is not in an interactive session").
 
     ///If the node was aborted, don't transmit any message because we could cause a deadlock
-    if ( _imp->effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently) ) {
+    if ( !effect || effect->aborted() || (!_imp->nodeCreated && _imp->wasCreatedSilently) ) {
         std::cerr << getScriptName_mt_safe() << " question (not asked): " << content << std::endl;
 
         return eStandardButtonNoButton;
@@ -4880,7 +5049,9 @@ Node::findClosestSupportedComponents(int inputNb,
         }
     }
 
-    return findClosestInList( comp, comps, _imp->effect->isMultiPlanar() );
+    EffectInstancePtr effect = getEffectInstance();
+
+    return findClosestInList( comp, comps, effect ? effect->isMultiPlanar() : false );
 }
 
 int
@@ -5510,6 +5681,15 @@ Node::onEffectKnobValueChanged(KnobI* what,
                 break;
         }
         ssinfo << "</font>";
+        for (GPUApi api : gpuApis()) {
+            if ( (api == GPUApi::OpenGL) || !_imp->plugin || (_imp->plugin->getGPUSupport(api) == GPUSupport::None) ) {
+                continue;
+            }
+            ssinfo << "<br /><b>" << tr("%1 Rendering Support:").arg( QString::fromUtf8( gpuApiName(api) ) ).toStdString()
+                   << "</b>: <font color=#c8c8c8>"
+                   << ( (_imp->effect && _imp->effect->supportsGPURender(api) != GPUSupport::None) ? tr("Yes") : tr("No") ).toStdString()
+                   << "</font>";
+        }
         _imp->nodeInfos.lock()->setValue( ssinfo.str() );
     } else if ( what == _imp->openglRenderingEnabledKnob.lock().get() ) {
          // Do nothing. Knob value will be checked in getCurrentOpenGLRenderSupport() calls.
@@ -5589,6 +5769,11 @@ Node::onOpenGLEnabledKnobChangedOnProject(bool activated)
         // This makes it so you can't change node level GPU
         // rendering state if the project has GPU rendering disabled.
         k->setAllDimensionsEnabled(activated);
+    }
+    for (const KnobBoolWPtr& w : _imp->gpuApiKnobs) {
+        if ( KnobBoolPtr apiKnob = w.lock() ) {
+            apiKnob->setAllDimensionsEnabled(activated);
+        }
     }
 }
 
@@ -5956,7 +6141,11 @@ Node::isNodeDisabled() const
 
     int lifeTimeFirst, lifeTimeEnd;
     bool lifeTimeEnabled = isLifetimeActivated(&lifeTimeFirst, &lifeTimeEnd);
-    double curFrame = _imp->effect->getCurrentTime();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return thisDisabled;
+    }
+    double curFrame = effect->getCurrentTime();
     bool enabled = ( !lifeTimeEnabled || (curFrame >= lifeTimeFirst && curFrame <= lifeTimeEnd) ) && !thisDisabled;
 
     return !enabled;
@@ -6078,7 +6267,12 @@ Node::getNodeExtraLabel() const
 bool
 Node::isTrackerNodePlugin() const
 {
-    return _imp->effect->isTrackerNodePlugin();
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
+    return effect->isTrackerNodePlugin();
 }
 
 bool
@@ -6432,6 +6626,11 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
      * - The node does not support tiles
      */
 
+    EffectInstancePtr effect = getEffectInstance();
+    if (!effect) {
+        return false;
+    }
+
     std::list<const Node*> outputs;
     addIdentityNodesDownstream(this, time, view, &outputs);
     std::size_t sz = outputs.size();
@@ -6471,17 +6670,17 @@ Node::shouldCacheOutput(bool isFrameVaryingOrAnimated,
                 //that output node, hence requesting this node a lot. Cache it.
                 return true;
             }
-            if ( _imp->effect->doesTemporalClipAccess() ) {
+            if ( effect->doesTemporalClipAccess() ) {
                 //Very heavy to compute since many frames are fetched upstream. Cache it.
                 return true;
             }
-            if ( !_imp->effect->supportsTiles() ) {
+            if ( !effect->supportsTiles() ) {
                 //No tiles, image is going to be produced fully, cache it to prevent multiple access
 
                 //with different RoIs
                 return true;
             }
-            if (_imp->effect->getRecursionLevel() > 0) {
+            if (effect->getRecursionLevel() > 0) {
                 //We are in a call from getImage() and the image needs to be computed, so likely in an
 
                 //analysis pass. Cache it because the image is likely to get asked for severla times.

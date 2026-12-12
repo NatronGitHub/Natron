@@ -90,13 +90,17 @@ natron_repo_add_package() {
 NATRON_REPO_OVERRIDES="
 freetype
 qt5-base
+libultrahdr
 "
 # Overrides whose fix must not be lost: if MSYS2's package is not older than
 # Natron's, natron_repo_install_overrides fails instead of keeping MSYS2's, until
 # someone has checked that MSYS2's has the fix (and deleted the Natron package).
 # qt5-base: without the QMutex fix of #1453, a render thread can hang on ARM64 (#1451).
+# libultrahdr: MSYS2's is built with OpenGL ES, and would bring ANGLE's libEGL.dll and
+# libGLESv2.dll into the installers; MSYS2 won't change that, so rebase Natron's instead.
 NATRON_REPO_OVERRIDES_REQUIRED="
 qt5-base
+libultrahdr
 "
 
 natron_repo_install_overrides() {

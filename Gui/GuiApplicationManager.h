@@ -233,7 +233,7 @@ private:
     virtual void initBuiltinPythonModules() OVERRIDE FINAL;
 
     void onPluginLoaded(Plugin* plugin) OVERRIDE;
-    virtual void ignorePlugin(Plugin* plugin) OVERRIDE FINAL;
+    virtual void onOfferedPluginsChanged() OVERRIDE FINAL;
     virtual void onAllPluginsLoaded() OVERRIDE FINAL;
     virtual void loadBuiltinNodePlugins(IOPluginsMap* readersMap,
                                         IOPluginsMap* writersMap) OVERRIDE;

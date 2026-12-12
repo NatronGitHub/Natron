@@ -3238,6 +3238,9 @@ DopeSheetView::paintGL()
 
 
     glCheckError();
+    if ( !glFramebufferIsComplete() ) {
+        return;
+    }
 
     if (_imp->zoomContext.factor() <= 0) {
         return;

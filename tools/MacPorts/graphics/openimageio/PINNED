@@ -1,0 +1,2 @@
+ahead
+OpenImageIO 3.2.3.0 (upstream 3.1.17.0) with the Natron patches (JPEG 2000 MIP levels and small-image writes, oiiotool MIP-level crop, JPEG IOProxy reopen, JPEG and RAW MIP levels, WebP found without its CMake config, Ultra HDR JPEG read as linear) and Natron's optional formats (GIF, WebP, HTJ2K, Ultra HDR JPEG; no TBB); unpin when upstream reaches 3.2.3.0, keeping the Natron patches and formats

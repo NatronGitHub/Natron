@@ -24,6 +24,8 @@ Functions
 - def :meth:`getOptions<NatronEngine.ChoiceParam.getOptions>` ()
 - def :meth:`getValue<NatronEngine.ChoiceParam.getValue>` ([dimension=0])
 - def :meth:`getValueAtTime<NatronEngine.ChoiceParam.getValueAtTime>` (time[, dimension=0])
+- def :meth:`getValueID<NatronEngine.ChoiceParam.getValueID>` ([dimension=0])
+- def :meth:`getValueIDAtTime<NatronEngine.ChoiceParam.getValueIDAtTime>` (time[, dimension=0])
 - def :meth:`restoreDefaultValue<NatronEngine.ChoiceParam.restoreDefaultValue>` ([dimension=0])
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x)
 - def :meth:`set<NatronEngine.ChoiceParam.set>` (x, frame)
@@ -32,7 +34,9 @@ Functions
 - def :meth:`setDefaultValue<NatronEngine.ChoiceParam.setDefaultValue>` (label)
 - def :meth:`setOptions<NatronEngine.ChoiceParam.setOptions>` (options)
 - def :meth:`setValue<NatronEngine.ChoiceParam.setValue>` (value[, dimension=0])
+- def :meth:`setValue<NatronEngine.ChoiceParam.setValue>` (option)
 - def :meth:`setValueAtTime<NatronEngine.ChoiceParam.setValueAtTime>` (value, time[, dimension=0])
+- def :meth:`setValueAtTime<NatronEngine.ChoiceParam.setValueAtTime>` (option, time[, dimension=0])
 
 .. _choice.details:
 
@@ -48,6 +52,29 @@ You can also set them all at once using the :func:`setOptions(options)<NatronEng
 
 The value held internally is a 0-based index corresponding to an entry of the menu.
 the choice parameter behaves much like an :doc:`IntParam`.
+
+Each option also has a string that identifies it, its ID, which :func:`getOption(index)<NatronEngine.ChoiceParam.getOption>`
+returns, and which a project saves with the value and with each keyframe. When the project is loaded, and when the
+options change, the value and each keyframe get the option of their ID, wherever it is in the menu now. An ID that is
+not an option gets it when it appears, e.g. a layer of an input that is connected later; meanwhile the value or the
+keyframe keeps its index, or, for :ref:`StrChoice parameters<choice.strchoice>`, has the default. The menus of
+OpenFX plug-ins whose options have no IDs keep the saved index of the value and of each keyframe, whatever the text
+of its option now. :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` returns the ID of the value.
+
+.. _choice.strchoice:
+
+The StrChoice parameters of OpenFX plug-ins (OFX 1.5) have an option ID as their value: a new version of the plug-in
+may reorder its options, so the index of an option may change. Use the forms that take and return the option ID:
+:func:`getValueID()<NatronEngine.ChoiceParam.getValueID>`,
+:func:`getValueIDAtTime(time)<NatronEngine.ChoiceParam.getValueIDAtTime>`,
+:func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` and
+:func:`setValueAtTime(option, time)<NatronEngine.ChoiceParam.setValueAtTime>`. The functions that return the index
+(:func:`get()<NatronEngine.ChoiceParam.get>`, :func:`getValue()<NatronEngine.ChoiceParam.getValue>` and
+:func:`getValueAtTime()<NatronEngine.ChoiceParam.getValueAtTime>`) still work, but are deprecated for StrChoice
+parameters: they issue a :class:`FutureWarning`, which Python shows once for each line that calls them, in the main
+script (the Script Editor, or a script run by NatronRenderer) as in other modules (PyPlugs, callbacks). An expression
+that reads a StrChoice parameter gets the index, without a warning.
+A StrChoice parameter animates if its plug-in lets it, with steps from one keyframe to the next.
 
 .. _choice.views:
 
@@ -89,6 +116,10 @@ hovers the entry with the mouse.
 
 Get the value of the parameter at the given *frame*.
 
+.. deprecated:: 2.6
+   For StrChoice parameters: use :func:`getValueIDAtTime(frame)<NatronEngine.ChoiceParam.getValueIDAtTime>` (see
+   :ref:`StrChoice parameters<choice.strchoice>`).
+
 
 
 
@@ -99,6 +130,10 @@ Get the value of the parameter at the given *frame*.
     :rtype: :class:`int`
 
 Get the value of the parameter at the current timeline's time.
+
+.. deprecated:: 2.6
+   For StrChoice parameters: use :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` (see
+   :ref:`StrChoice parameters<choice.strchoice>`).
 
 
 
@@ -144,6 +179,10 @@ Returns a sequence of string with all menu entries from top to bottom.
 
 Same as :func:`get()<NatronEngine.ChoiceParam.get>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
 
+.. deprecated:: 2.6
+   For StrChoice parameters: use :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>` (see
+   :ref:`StrChoice parameters<choice.strchoice>`).
+
 
 
 
@@ -155,6 +194,37 @@ Same as :func:`get()<NatronEngine.ChoiceParam.get>`, in the given *dimension* (s
     :rtype: :class:`int`
 
 Same as :func:`get(frame)<NatronEngine.ChoiceParam.get>`, in the given *dimension* (see :ref:`view parameters<choice.views>`).
+
+.. deprecated:: 2.6
+   For StrChoice parameters: use :func:`getValueIDAtTime(time)<NatronEngine.ChoiceParam.getValueIDAtTime>` (see
+   :ref:`StrChoice parameters<choice.strchoice>`).
+
+
+
+.. method:: ChoiceParam.getValueID([dimension=0])
+
+
+    :param dimension: :class:`int`
+    :rtype: :class:`str`
+
+Returns the ID of the option of the value (:func:`getOption()<NatronEngine.ChoiceParam.getOption>` of
+:func:`getValue()<NatronEngine.ChoiceParam.getValue>`), in the given *dimension*, or an empty string if the value is
+not an option. For a StrChoice parameter, this is its value (see :ref:`StrChoice parameters<choice.strchoice>`).
+
+.. versionadded:: 2.6
+
+
+
+.. method:: ChoiceParam.getValueIDAtTime(time[, dimension=0])
+
+
+    :param time: :class:`float`
+    :param dimension: :class:`int`
+    :rtype: :class:`str`
+
+Same as :func:`getValueID()<NatronEngine.ChoiceParam.getValueID>`, at the given *time*.
+
+.. versionadded:: 2.6
 
 
 
@@ -206,7 +276,9 @@ a layer of an input that is connected later, as when an *.ntp* project is loaded
 
 For the StrChoice parameters of OpenFX plug-ins (OFX 1.5), whose options are identified by a string
 (:func:`getOption()<NatronEngine.ChoiceParam.getOption>`), *label* must be that string exactly,
-case included; a label or a string that is not an option leaves the value unchanged.
+case included; a label or a string that is not an option leaves the value unchanged. This is how a Python project
+file restores the value. :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` also takes the label of an
+option.
 
 For the :ref:`view parameters<choice.views>`, *label* is the name of a view, and *dimension* chooses the menu (1
 for the second menu of a view pair).
@@ -262,6 +334,22 @@ Same as :func:`set<NatronEngine.ChoiceParam.setValue>`, in the given *dimension*
 
 
 
+.. method:: ChoiceParam.setValue(option)
+    :noindex:
+
+
+    :param option: :class:`str`
+
+Set the value to the given *option*. For a StrChoice parameter, *option* is an option ID, or else a label, exactly,
+case included: the recommended way to set a StrChoice parameter (see :ref:`StrChoice parameters<choice.strchoice>`).
+An option that the parameter doesn't have leaves the value unchanged, with a warning. For other choice parameters,
+the same as :func:`set(label)<NatronEngine.ChoiceParam.set>`.
+
+.. versionchanged:: 2.6
+   StrChoice parameters take an option ID or a label.
+
+
+
 
 .. method:: ChoiceParam.setValueAtTime(value, time[, dimension=0])
 
@@ -274,5 +362,19 @@ Same as :func:`set(time)<NatronEngine.ChoiceParam.set`
 
 
 
+.. method:: ChoiceParam.setValueAtTime(option, time[, dimension=0])
+    :noindex:
 
 
+    :param option: :class:`str`
+    :param time: :class:`float`
+    :param dimension: :class:`int`
+
+Set a new keyframe with the given *option* at the given *time*, in the given *dimension*. The *option* is an option ID
+or a label, as :func:`setValue(option)<NatronEngine.ChoiceParam.setValue>` takes it (an exact match for a StrChoice
+parameter, see :ref:`StrChoice parameters<choice.strchoice>`, else as :func:`set(label)<NatronEngine.ChoiceParam.set>`
+compares it); an option that the parameter doesn't have sets no keyframe, with a warning. While a PyPlug or a Python
+project file creates its nodes, an option that a StrChoice parameter doesn't have gives a keyframe on the default,
+with a warning, which gets the option if the plug-in adds it, as in an *.ntp* project.
+
+.. versionadded:: 2.6

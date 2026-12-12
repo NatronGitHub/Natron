@@ -32,6 +32,8 @@
 #include "Global/Macros.h"
 
 #include <cstring>
+#include <list>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -378,6 +380,38 @@ fromInputOf(const NodePtr& node)
 {
     return node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInput") ) : KnobChoicePtr();
 }
+
+// the number of log entries whose message contains message
+int
+logCount(const std::string& message)
+{
+    std::list<LogEntry> entries;
+    appPTR->getErrorLog_mt_safe(&entries);
+    int n = 0;
+    for (const LogEntry& e : entries) {
+        if ( e.message.contains( QString::fromUtf8( message.c_str() ) ) ) {
+            ++n;
+        }
+    }
+
+    return n;
+}
+
+// replace the first occurrence of from by to, which must be there
+std::string
+replaceFirst(std::string s,
+             const std::string& from,
+             const std::string& to)
+{
+    const std::size_t pos = s.find(from);
+    if (pos == std::string::npos) {
+        ADD_FAILURE() << "no " << from;
+
+        return s;
+    }
+
+    return s.replace(pos, from.size(), to);
+}
 } // anonymous namespace
 
 // A menu without option IDs whose options the plug-in builds from its input, when it gets an image: a project restores
@@ -452,4 +486,456 @@ TEST(OfxChoiceRestore, MenuRebuiltFromItsInputDuringTheLoadFindsTheSavedOption)
         EXPECT_EQ( std::string("Y"), knob->getActiveEntry().id );
     }
 
+}
+
+// Regression test: the keyframes of a menu without option IDs whose options the plug-in builds from its input. A project
+// saves their indices among the options that the menu had then (X, Y, Z: Y at the frame 0, X at the frame 10), and
+// loads them before it connects the inputs, among the options of the describe (Y, X), where those indices are other
+// options. The keyframes keep their indices until the load has finished: the options that the plug-in sets when the
+// input is connected are those of the save ("the host should only store the index", ofxParameter.rst, Choice
+// parameters). Before the fix, they followed the options at their indices in the describe (X at the frame 0, Y at the
+// frame 10). The same for a file without the option IDs of the keyframes (Natron 2.5) and for one with them. A
+// keyframe whose saved index is not an option of the describe (Z, at the frame 20) keeps it too, without a warning;
+// if the options that the plug-in sets don't have its saved option either (W), it gets the default when the load has
+// finished, with a warning, as a removed option does.
+TEST(OfxChoiceRestore, KeyframesOfMenuRebuiltFromItsInputDuringTheLoad)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kNatronTestPluginChoiceRestore, kNatronTestPluginGenerator }) ) {
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    std::string nodeName;
+    {
+        NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+        NodePtr generator = NatronTest::createNode(kNatronTestPluginGenerator);
+        ASSERT_TRUE(node && generator);
+        nodeName = node->getScriptName_mt_safe();
+        ASSERT_TRUE( node->connectInput(generator, 0) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInputReordered") );
+        ASSERT_TRUE( bool(knob) );
+        ASSERT_EQ( 3, knob->getNumEntries() );
+        knob->setValueAtTime(0., 1, ViewSpec::all(), 0); // Y
+        knob->setValueAtTime(10., 0, ViewSpec::all(), 0); // X
+        knob->setValueAtTime(20., 2, ViewSpec::all(), 0); // Z
+    }
+    const QString name = QString::fromUtf8("FromInputKeyframes.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    const QByteArray saved = NatronTest::readFile(dir + name);
+    ASSERT_FALSE( saved.isEmpty() );
+    const std::string older = NatronTest::withoutKeyframeIDs( saved.toStdString() );
+    const std::size_t param = saved.toStdString().find("<Name>fromInputReordered</Name>");
+    ASSERT_NE(std::string::npos, param);
+    const std::string removed = saved.toStdString().substr(0, param) +
+                                replaceFirst(saved.toStdString().substr(param), "<second>Z</second>", "<second>W</second>");
+
+    struct Case
+    {
+        const char* name;
+        std::string file;
+        const char* atFrame20;
+        int warnings;
+    };
+    const Case cases[] = {
+        { "with the option IDs of the keyframes", saved.toStdString(), "Z", 0 },
+        { "an older file, without them", older, "Z", 0 },
+        { "an option that the plug-in doesn't set", removed, "W", 1 },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        ASSERT_TRUE( NatronTest::writeFile( dir + name, QByteArray( c.file.c_str(), (int)c.file.size() ) ) );
+        appPTR->clearErrorLog_mt_safe();
+        ASSERT_TRUE( project->loadProject(dir, name) );
+        NodePtr node = project->getNodeByName(nodeName);
+        ASSERT_TRUE( bool(node) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInputReordered") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( 3, knob->getNumEntries() );
+        EXPECT_EQ( 3, knob->getKeyFramesCount(ViewIdx(0), 0) );
+        EXPECT_EQ( 1, knob->getValueAtTime(0.) );
+        EXPECT_EQ( 0, knob->getValueAtTime(10.) );
+        // Z, or the default (X) for W, which the keyframe keeps
+        EXPECT_EQ( c.warnings ? 0 : 2, knob->getValueAtTime(20.) );
+        // after the load, the keyframes have the IDs of their options
+        const std::map<double, std::string> ids = { { 0., "Y" }, { 10., "X" }, { 20., c.atFrame20 } };
+        ASSERT_EQ( 1u, knob->getKeyframeOptionIDs().size() );
+        EXPECT_EQ( ids, knob->getKeyframeOptionIDs()[0] );
+        EXPECT_EQ( c.warnings, logCount("of the keyframe at frame") );
+        if (c.warnings) {
+            EXPECT_EQ( 1, logCount("the option \"W\" of the keyframe at frame 20 does not exist") );
+        }
+    }
+}
+
+namespace {
+// the saved option IDs of the keyframes of the param name of a loaded node
+KnobChoice::KeyframeOptionIDs
+savedKeyframeIDs(const NodeSerializationPtr& node,
+                 const std::string& name)
+{
+    for (NodeSerialization::KnobValues::const_iterator it = node->getKnobsValues().begin(); it != node->getKnobsValues().end(); ++it) {
+        const ChoiceExtraData* data = dynamic_cast<const ChoiceExtraData*>( (*it)->getExtraData() );
+        if ( ( (*it)->getName() == name ) && data ) {
+            return data->_keyframeChoiceStrings;
+        }
+    }
+
+    return KnobChoice::KeyframeOptionIDs();
+}
+
+// the param name of node, with the keyframes c at the frame 1 and a at the frame 5 (withIDs: the options A, B, C of
+// IDs a, b, c), or the options at the indices 2 and 0
+KnobChoicePtr
+keyframed(const NodePtr& node,
+          const std::string& name)
+{
+    KnobChoicePtr knob = node ? std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName(name) ) : KnobChoicePtr();
+    if (knob) {
+        knob->setValueAtTime(1., 2, ViewSpec::all(), 0);
+        knob->setValueAtTime(5., 0, ViewSpec::all(), 0);
+    }
+
+    return knob;
+}
+} // anonymous namespace
+
+// A project saves the option ID of each keyframe of a Choice param ("KeyframeStrings") next to its index curve,
+// which it keeps (the keyframe values stay option indices, as OFX's Choice params have them): a save and a load give
+// the same keyframes, with step interpolation. Regression test: the option IDs have no class information (Boost's
+// class_id, tracking_level and version attributes, which only the first object of a class has), so that the other
+// params read the same when the element of one is removed from the text (as the tests make the projects of older
+// versions). Before the fix, a project whose first option IDs were removed was read with the version of another
+// class, which Boost 1.84 and later refuse ("class version").
+TEST(OfxChoiceRestore, KeyframesRoundTrip)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    ASSERT_TRUE( bool( keyframed(node, "withIDs") ) );
+    const std::string xml = saveNode(node);
+    EXPECT_NE( std::string::npos, xml.find("<KeyframeStrings>") );
+    const std::string start("<KeyframeStrings");
+    for (std::size_t pos = xml.find(start); pos != std::string::npos; pos = xml.find(start, pos + 1)) {
+        const std::size_t end = xml.find("</KeyframeStrings>", pos);
+        ASSERT_NE(std::string::npos, end);
+        const std::string element = xml.substr(pos, end - pos);
+        EXPECT_EQ( std::string::npos, element.find("class_id") ) << element;
+        EXPECT_EQ( std::string::npos, element.find("version=") ) << element;
+    }
+    NodeSerializationPtr loaded = loadNode(xml);
+    const KnobChoice::KeyframeOptionIDs ids = savedKeyframeIDs(loaded, "withIDs");
+    ASSERT_EQ( 1u, ids.size() );
+    const std::map<double, std::string> expected = { { 1., "c" }, { 5., "a" } };
+    EXPECT_EQ(expected, ids[0]);
+    // the params that have no keyframes save none
+    EXPECT_TRUE( savedKeyframeIDs(loaded, "noIDs").empty() );
+
+    NodePtr restored = nodes.add( createNode(loaded) );
+    KnobChoicePtr knob = restored ? std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("withIDs") ) : KnobChoicePtr();
+    ASSERT_TRUE( bool(knob) );
+    EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+    const std::pair<double, int> values[] = { { 0., 2 }, { 1., 2 }, { 3., 2 }, { 5., 0 }, { 10., 0 } };
+    for (const std::pair<double, int>& v : values) {
+        EXPECT_EQ( v.second, knob->getValueAtTime(v.first) ) << "frame " << v.first;
+    }
+}
+
+// The keyframes of a Choice param get the options of their saved IDs, wherever they are now: the project was saved by
+// a version of the plug-in whose options were C, A, B (the keyframes at the indices 0 and 1). A keyframe whose option
+// the plug-in removed gets the default, with a warning in the log. A menu without option IDs keeps its saved indices,
+// as its static value does ("the host should only store the index", ofxParameter.rst).
+TEST(OfxChoiceRestore, KeyframesFollowTheirOptionIDs)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    KnobChoicePtr original = keyframed(node, "withIDs");
+    ASSERT_TRUE( bool(original) && bool( keyframed(node, "noIDs") ) );
+    const std::string label = original->getLabel();
+    original.reset();
+    const std::string xml = saveNode(node);
+
+    struct Case
+    {
+        const char* name;
+        std::string xml;
+        int atFrame1, atFrame5;
+        const char* warning;
+    };
+    // (after the name of withIDs, the first "a" is the saved ID of its keyframe at the frame 5)
+    const std::size_t withIDs = xml.find("<Name>withIDs</Name>");
+    ASSERT_NE(std::string::npos, withIDs);
+    const std::string removed = xml.substr(0, withIDs) + replaceFirst(xml.substr(withIDs), "<second>a</second>", "<second>removedInV2</second>");
+    const Case cases[] = {
+        { "reordered options", xml, 2, 0, nullptr },
+        { "removed option", removed, 2, 0, "the option \"removedInV2\" of the keyframe at frame 5 does not exist, using the default \"A\"" },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        NodeSerializationPtr loaded = loadNode(c.xml);
+        // the indices of the options C, A, B, and of a menu without IDs whose texts changed
+        for (const char * name : { "withIDs", "noIDs" }) {
+            KnobChoicePtr saved = savedChoice(loaded, name);
+            ASSERT_TRUE( bool(saved) ) << name;
+            saved->setValueAtTime(1., 0, ViewSpec::all(), 0);
+            saved->setValueAtTime(5., 1, ViewSpec::all(), 0);
+        }
+        appPTR->clearErrorLog_mt_safe();
+        NodePtr restored = nodes.add( createNode(loaded) );
+        ASSERT_TRUE( bool(restored) );
+        KnobChoicePtr knob = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("withIDs") );
+        ASSERT_TRUE( bool(knob) );
+        EXPECT_EQ( c.atFrame1, knob->getValueAtTime(1.) );
+        EXPECT_EQ( c.atFrame5, knob->getValueAtTime(5.) );
+        EXPECT_EQ( 2, knob->getKeyFramesCount(ViewIdx(0), 0) );
+        KnobChoicePtr noIDs = std::dynamic_pointer_cast<KnobChoice>( restored->getKnobByName("noIDs") );
+        ASSERT_TRUE( bool(noIDs) );
+        EXPECT_EQ( 0, noIDs->getValueAtTime(1.) );
+        EXPECT_EQ( 1, noIDs->getValueAtTime(5.) );
+        if (c.warning) {
+            EXPECT_EQ( 1, logCount("Warning: parameter \"" + label + "\" (withIDs): " + c.warning) );
+        }
+        EXPECT_EQ( c.warning ? 1 : 0, logCount("of the keyframe at frame") );
+    }
+}
+
+// Keyframes copied from a Choice param in the Curve Editor or the Dope Sheet and pasted at other times onto another one
+// (CurveWidget::pasteKeyFramesFromClipBoardToSelectedCurve(), DSPasteKeysCommand): the clipboard has the option of each
+// keyframe (copyKeyframeOptions()), the paste sets the keyframes with their indices, then gives them their options
+// (pasteKeyframeOptions()), as Paste Animation does. Each keyframe gets its option where the other menu has it (another
+// order), keeps the option that the copied param kept while it was missing, and keeps its index if the menu doesn't
+// have its option. Before, the editors pasted the indices only: the keyframes got the options at those indices.
+TEST(OfxChoiceRestore, PastedKeysKeepTheirOptions)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr from = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("copyFrom"), 1);
+    KnobChoicePtr to = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("pasteTo"), 1);
+    const std::vector<ChoiceOption> entries = {
+        ChoiceOption("a"), ChoiceOption("b"), ChoiceOption("c"), ChoiceOption("d"), ChoiceOption("e")
+    };
+    from->populateChoices(entries);
+    from->setValueAtTime(0., 0, ViewSpec::all(), 0); // a
+    from->setValueAtTime(5., 3, ViewSpec::all(), 0); // d, missing below
+    from->setValueAtTime(10., 1, ViewSpec::all(), 0); // b
+    from->setValueAtTime(15., 2, ViewSpec::all(), 0); // c
+    from->setValueAtTime(20., 4, ViewSpec::all(), 0); // e, which the other menu doesn't have
+    from->populateChoices( { entries[0], entries[1], entries[2], entries[4] } ); // d is kept by the keyframe at 5
+    ASSERT_EQ( 3, from->getValueAtTime(5.) ); // (it keeps its index meanwhile: eOptionRestorationMatch)
+    ASSERT_EQ( 3, from->getValueAtTime(20.) ); // e moved to the index 3: the keyframe follows it
+    to->populateChoices( { ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+
+    // copy, then paste 100 frames later
+    const KnobChoice::KeyframeOptions copied = from->copyKeyframeOptions(0);
+    ASSERT_EQ( 5u, copied.size() );
+    EXPECT_TRUE( copied.at(5.).missing );
+    EXPECT_EQ( std::string("d"), copied.at(5.).id );
+    EXPECT_FALSE( copied.at(10.).missing );
+    const KeyFrameSet keys = from->getCurve(ViewIdx(0), 0)->getKeyFrames_mt_safe();
+    KnobChoice::KeyframeOptions pasted;
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        KeyFrame k(*it);
+        k.setTime(it->getTime() + 100.);
+        ASSERT_TRUE( to->setKeyFrame(k, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited) );
+        pasted[k.getTime()] = copied.at( it->getTime() );
+    }
+    to->pasteKeyframeOptions(pasted, 0);
+    EXPECT_EQ( 1, to->getValueAtTime(100.) ); // a
+    EXPECT_EQ( 2, to->getValueAtTime(110.) ); // b
+    EXPECT_EQ( 0, to->getValueAtTime(115.) ); // c
+    EXPECT_EQ( 3, to->getValueAtTime(120.) ); // e: no such option, the index
+    const std::map<double, std::string> ids = { { 100., "a" }, { 105., "d" }, { 110., "b" }, { 115., "c" }, { 120., "" } };
+    ASSERT_EQ( 1u, to->getKeyframeOptionIDs().size() );
+    EXPECT_EQ( ids, to->getKeyframeOptionIDs()[0] );
+    // the kept option comes with the options
+    to->populateChoices( { ChoiceOption("d"), ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+    EXPECT_EQ( 0, to->getValueAtTime(105.) ); // d
+    EXPECT_EQ( 2, to->getValueAtTime(100.) ); // a
+
+    // a StrChoice param: a kept option that it doesn't have gives the default (OfxStrChoiceInstance::copyFrom() too)
+    KnobChoicePtr str = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("pasteToStr"), 1);
+    str->setOptionRestoration(KnobChoice::eOptionRestorationExactIDOrDefault);
+    str->populateChoices( { ChoiceOption("b"), ChoiceOption("a") } );
+    str->setDefaultValue(1);
+    KnobChoice::KeyframeOptions one;
+    KeyFrame k(0., 3.); // the index of d in from
+    ASSERT_TRUE( str->setKeyFrame(k, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited) );
+    one[0.] = copied.at(5.);
+    str->pasteKeyframeOptions(one, 0);
+    EXPECT_EQ( 1, str->getValueAtTime(0.) ); // the default, a
+    EXPECT_EQ( std::string("d"), str->getKeyframeOptionIDs()[0].at(0.) );
+    str->populateChoices( { ChoiceOption("b"), ChoiceOption("a"), ChoiceOption("d") } );
+    EXPECT_EQ( 2, str->getValueAtTime(0.) );
+}
+
+// Paste Animation from a Choice param onto another one whose option IDs differ (PasteUndoCommand: copyKeyframeOptions(),
+// cloneCurve(), then pasteKeyframeOptions()). The keyframes get the options of the copied keyframes that
+// the param has, wherever they are in its menu, and the options that the copied param keeps while they are missing.
+// The others keep their indices, also after a save and a load, without a warning: before the fix, the param kept the
+// IDs of the other menu as missing options, so that the load gave those keyframes the default.
+TEST(OfxChoiceRestore, PastedKeyframesOfAnotherMenu)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    QTemporaryDir tmpDir;
+    ASSERT_TRUE( tmpDir.isValid() );
+    const NatronTest::ProjectResetScope resetProject; // destroyed before tmpDir
+    const QString dir = tmpDir.path() + QLatin1Char('/');
+    ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+    project->resetProject();
+    NodePtr node = NatronTest::createNode(kNatronTestPluginChoiceRestore);
+    ASSERT_TRUE( bool(node) );
+    const std::string nodeName = node->getScriptName_mt_safe();
+    const auto paste = [](const KnobChoicePtr & from, const KnobChoicePtr & to) {
+        const CurvePtr curve = from->getCurve(ViewIdx(0), 0);
+        ASSERT_TRUE( bool(curve) );
+        const KnobChoice::KeyframeOptions options = from->copyKeyframeOptions(0);
+        to->cloneCurve(ViewSpec::all(), 0, *curve);
+        to->pasteKeyframeOptions(options, 0);
+    };
+
+    // options with the same IDs, in another order; a kept option that the param doesn't have stays kept
+    {
+        // (on another node, which the project doesn't save)
+        NatronTest::NodeScope nodes;
+        NodePtr other = nodes.create(kNatronTestPluginChoiceRestore);
+        ASSERT_TRUE( bool(other) );
+        KnobChoicePtr from = AppManager::createKnob<KnobChoice>(other->getEffectInstance().get(), std::string("pasteFrom"), 1);
+        KnobChoicePtr to = AppManager::createKnob<KnobChoice>(other->getEffectInstance().get(), std::string("pasteTo"), 1);
+        ASSERT_EQ(KnobChoice::eOptionRestorationMatch, to->getOptionRestoration());
+        std::vector<ChoiceOption> entries = { ChoiceOption("a"), ChoiceOption("b"), ChoiceOption("c"), ChoiceOption("d") };
+        from->populateChoices(entries);
+        from->setValueAtTime(0., 0, ViewSpec::all(), 0); // a
+        from->setValueAtTime(5., 3, ViewSpec::all(), 0); // d
+        from->setValueAtTime(10., 1, ViewSpec::all(), 0); // b
+        from->populateChoices( std::vector<ChoiceOption>( entries.begin(), entries.begin() + 3 ) ); // d is kept
+        to->populateChoices( { ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+        paste(from, to);
+        EXPECT_EQ( 1, to->getValueAtTime(0.) );
+        EXPECT_EQ( 2, to->getValueAtTime(10.) );
+        const std::map<double, std::string> ids = { { 0., "a" }, { 5., "d" }, { 10., "b" } };
+        ASSERT_EQ( 1u, to->getKeyframeOptionIDs().size() );
+        EXPECT_EQ( ids, to->getKeyframeOptionIDs()[0] );
+        to->populateChoices( { ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b"), ChoiceOption("d") } );
+        EXPECT_EQ( 3, to->getValueAtTime(5.) );
+    }
+
+    // options with other IDs (Y, X onto a, b, c): the indices, which the project saves with the IDs of this menu
+    KnobChoicePtr from = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("fromInputReordered") );
+    KnobChoicePtr to = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+    ASSERT_TRUE( from && to );
+    from->setValueAtTime(0., 0, ViewSpec::all(), 0); // Y
+    from->setValueAtTime(10., 1, ViewSpec::all(), 0); // X
+    paste(from, to);
+    const std::map<double, std::string> ids = { { 0., "a" }, { 10., "b" } };
+    ASSERT_EQ( 1u, to->getKeyframeOptionIDs().size() );
+    EXPECT_EQ( ids, to->getKeyframeOptionIDs()[0] );
+    from.reset();
+    to.reset();
+    node.reset();
+    const QString name = QString::fromUtf8("PastedKeyframes.ntp");
+    QString savedPath;
+    ASSERT_TRUE( project->saveProject( dir, name, &savedPath, eProjectFileFormatText ) );
+    appPTR->clearErrorLog_mt_safe();
+    ASSERT_TRUE( project->loadProject(dir, name) );
+    node = project->getNodeByName(nodeName);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr loaded = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") );
+    ASSERT_TRUE( bool(loaded) );
+    EXPECT_EQ( 2, loaded->getKeyFramesCount(ViewIdx(0), 0) );
+    EXPECT_EQ( 0, loaded->getValueAtTime(0.) );
+    EXPECT_EQ( 1, loaded->getValueAtTime(10.) );
+    EXPECT_EQ( 0, logCount("of the keyframe at frame") );
+}
+
+// The keyframes pasted onto a menu that has their options in another order get their options after the curve
+// (pasteKeyframeOptions(), which Paste Animation and the Curve Editor and Dope Sheet pastes call): that is an edit, not a
+// restoration. The plug-in gets a change with the final options, also when the paste sets the curve in the same bracket
+// (Paste Animation: before the fix, the options' silent change replaced the curve's, so the plug-in, the callbacks and
+// the expressions got none) or each keyframe in its own (the editors: before, the plug-in got only the copied indices),
+// and the menu shows the option at the current frame (before, the option at the copied index).
+TEST(OfxChoiceRestore, PastedKeyframeOptionsChangeTheParam)
+{
+    if ( !NatronTestPlugin::isAvailable(kNatronTestPluginChoiceRestore) ) {
+        NatronTestPlugin::reportMissing(kNatronTestPluginChoiceRestore);
+
+        return;
+    }
+    NatronTest::NodeScope nodes;
+    NodePtr node = nodes.create(kNatronTestPluginChoiceRestore);
+    ASSERT_TRUE( bool(node) );
+    KnobChoicePtr to = std::dynamic_pointer_cast<KnobChoice>( node->getKnobByName("withIDs") ); // a, b, c
+    ASSERT_TRUE( bool(to) );
+    KnobChoicePtr from = AppManager::createKnob<KnobChoice>(node->getEffectInstance().get(), std::string("pasteFrom"), 1);
+    from->populateChoices( { ChoiceOption("c"), ChoiceOption("a"), ChoiceOption("b") } );
+    const double now = to->getCurrentTime();
+    from->setValueAtTime(now, 0, ViewSpec::all(), 0); // c
+    from->setValueAtTime(now + 10., 1, ViewSpec::all(), 0); // a
+    from->setValueAtTime(now + 20., 2, ViewSpec::all(), 0); // b
+    const KnobChoice::KeyframeOptions options = from->copyKeyframeOptions(0);
+    const CurvePtr curve = from->getCurve(ViewIdx(0), 0);
+    ASSERT_TRUE( bool(curve) );
+    const std::string sawC("ChoiceRestore.instanceChanged.withIDs.2");
+    const auto changes = []() { // the instanceChanged actions of withIDs, whatever the value read
+        return NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.0") +
+               NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.1") +
+               NatronTestPlugin::counter("ChoiceRestore.instanceChanged.withIDs.2");
+    };
+    const auto check = [&](const char* paste) {
+        EXPECT_EQ( 2, to->getValueAtTime(now) ) << paste; // c
+        EXPECT_EQ( 0, to->getValueAtTime(now + 10.) ) << paste; // a
+        EXPECT_EQ( 1, to->getValueAtTime(now + 20.) ) << paste; // b
+        EXPECT_EQ( std::string("c"), to->getActiveEntry().id ) << paste;
+    };
+
+    // Paste Animation, as PasteUndoCommand::copyFrom(): the curve and the options in one bracket, inside one
+    // KnobDimensionsChange_RAII, which makes the curve's change and the options' change one change
+    int before = NatronTestPlugin::counter(sawC);
+    int changesBefore = changes();
+    {
+        KnobDimensionsChange_RAII change(to);
+        to->beginChanges();
+        to->cloneCurve(ViewIdx(0), 0, *curve);
+        to->pasteKeyframeOptions(options, 0);
+        to->endChanges();
+    }
+    check("Paste Animation");
+    EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) ); // the plug-in saw c at the current frame
+    EXPECT_EQ( changesBefore + 1, changes() ); // in one change
+
+    // the editors: each keyframe, then the options
+    to->removeAnimation(ViewSpec::all(), 0);
+    const KeyFrameSet keys = curve->getKeyFrames_mt_safe();
+    for (KeyFrameSet::const_iterator it = keys.begin(); it != keys.end(); ++it) {
+        ASSERT_TRUE( to->setKeyFrame(*it, ViewSpec::all(), 0, eValueChangedReasonNatronGuiEdited) );
+    }
+    ASSERT_EQ( 0, to->getValueAtTime(now) ); // the copied index: a
+    before = NatronTestPlugin::counter(sawC);
+    changesBefore = changes();
+    to->pasteKeyframeOptions(options, 0);
+    check("editors");
+    EXPECT_EQ( before + 1, NatronTestPlugin::counter(sawC) );
+    EXPECT_EQ( changesBefore + 1, changes() );
 }

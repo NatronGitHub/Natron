@@ -12,7 +12,7 @@
 ^libpyside2                                                        ; PySide ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libshiboken2                                                      ; libshiboken ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libboost_                                                         ; Boost ; LICENSE-Boost.txt
-^libcairo                                                          ; Cairo ; LICENSE-LGPL-2.1.txt
+^libcairo                                                          ; Cairo ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
 ^libomp|^libc\+\+|^libunwind                                       ; LLVM runtimes ; LICENSE-LLVM.txt
 ^libmd4c                                                           ; md4c ; LICENSE-md4c.txt
 
@@ -37,6 +37,7 @@
 ^libSvtAv1                                                         ; SVT-AV1 ; LICENSE-SVT-AV1.txt
 ^librav1e                                                          ; rav1e ; LICENSE-rav1e.txt
 ^libvpx                                                            ; libvpx ; LICENSE-libvpx.txt
+^libvpl[.-]                                                        ; libvpl ; LICENSE-libvpl.txt
 ^(lib)?xvidcore                                                    ; Xvid ; LICENSE-GPL-2.0.txt
 # (no libzvbi: its GPL-2.0-only parts can't be combined with the LGPL-3 libheif, so no package
 # may bundle it, and an unlisted library fails the check)
@@ -53,6 +54,7 @@
 ^libopenjp2                                                        ; openjpeg ; LICENSE-openjpeg.txt
 ^lib(webp|sharpyuv)                                                ; webp ; LICENSE-webp.txt
 ^libjxl                                                            ; libjxl ; LICENSE-libjxl.txt
+^libuhdr                                                           ; libultrahdr ; LICENSE-libultrahdr.txt
 ^libhwy                                                            ; Highway ; LICENSE-Apache-2.0.txt
 ^libbrotli                                                         ; Brotli ; LICENSE-Brotli.txt
 ^libgif                                                            ; GIFLIB ; LICENSE-GIFLIB.txt
@@ -62,7 +64,6 @@
 ^libde265                                                          ; libde265 ; LICENSE-LGPL-3.0.txt LICENSE-GPL-3.0.txt
 ^libkvazaar                                                        ; kvazaar ; LICENSE-kvazaar.txt
 ^libcryptopp                                                       ; Crypto++ ; LICENSE-Boost.txt
-^libtbb                                                            ; oneTBB ; LICENSE-Apache-2.0.txt
 
 # openfx-arena
 ^libMagick                                                         ; ImageMagick ; LICENSE-ImageMagick.txt
@@ -93,7 +94,7 @@
 ^libsox                                                            ; SoX ; LICENSE-LGPL-2.1.txt LICENSE-GPL-2.0.txt
 ^libsndfile                                                        ; libsndfile ; LICENSE-LGPL-2.1.txt
 ^libFLAC                                                           ; FLAC ; LICENSE-FLAC.txt
-^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt
+^libmpg123                                                         ; mpg123 ; LICENSE-LGPL-2.1.txt LICENSE-GPL-3.0.txt
 ^libmad                                                            ; libmad ; LICENSE-GPL-2.0.txt
 ^libid3tag                                                         ; libid3tag ; LICENSE-GPL-2.0.txt
 ^libtwolame                                                        ; TwoLAME ; LICENSE-LGPL-2.1.txt

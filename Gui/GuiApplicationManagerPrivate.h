@@ -97,8 +97,6 @@ struct GuiApplicationManagerPrivate
 
     void createLinkMultCursor();
 
-    void removePluginToolButtonInternal(const PluginGroupNodePtr& n, const QStringList& grouping);
-    void removePluginToolButton(const QStringList& grouping);
 
     void addStandardKeybind(const std::string & grouping, const std::string & id,
                             const std::string & description, QKeySequence::StandardKey key,

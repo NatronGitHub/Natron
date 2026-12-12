@@ -101,6 +101,13 @@ public:
     virtual void undo();
     virtual void redo();
 
+    // a node created after the command was done (e.g. a Reformat inserted by an automatic connection), which it
+    // removes and restores with the others
+    void addNode(const NodeGuiPtr& node)
+    {
+        _nodes.push_back(node);
+    }
+
 private:
 
     std::list<NodeGuiWPtr> _nodes;

@@ -51,6 +51,7 @@ CLANG_DIAG_ON(uninitialized)
 
 NATRON_NAMESPACE_ENTER
 
+class AddMultipleNodesCommand;
 class NodeGraphPrivate;
 
 class NodeGraph
@@ -156,6 +157,37 @@ public:
     void moveNodesForIdealPosition(const NodeGuiPtr &n,
                                    const NodeGuiPtr& selected,
                                    bool autoConnect);
+
+    /**
+     * @brief An automatic connection of input to the input inputNb of output, when a node is created with another
+     * one selected. If output doesn't support inputs with different pixel aspect ratios and the PAR of input differs
+     * from its other inputs', asks as for a connection made by hand ("Insert a Reformat", "Connect anyway",
+     * "Cancel"), makes the connection asked for (replacing the input), and returns true. input is the created node:
+     * it stays selected, and the Reformat is added to creationCommand (if not null), the undo command of its
+     * creation, so that it is removed and restored with it (one undo step). Returns false otherwise: the caller
+     * connects as usual.
+     **/
+    bool connectAutomatically(const NodeGuiPtr& output,
+                              int inputNb,
+                              const NodeGuiPtr& input,
+                              AddMultipleNodesCommand* creationCommand);
+
+    /**
+     * @brief The end of the creation of node: the undo command that createNodeGUI() pushed for it no longer gets
+     * the Reformats of its automatic connections (see moveNodesForIdealPosition()). Nothing if node is not the node
+     * created last with an undo command.
+     **/
+    void endNodeCreation(const NodeGuiPtr& node);
+
+    /**
+     * @brief The automatic connection of a Group waits until the nodes inside it are created, which gives it its
+     * inputs and its output PAR: the node that was selected when it was created is kept until then. Returns false
+     * (nothing kept) if node is not the node created last with an undo command.
+     **/
+    bool setCreationSelection(const NodeGuiPtr& node,
+                              const NodeGuiPtr& selected);
+    // the node kept by setCreationSelection() for node (null if none)
+    NodeGuiPtr getCreationSelection(const NodeGuiPtr& node) const;
 
     void copyNodes(const NodesGuiList& nodes, NodeClipBoard& clipboard);
 

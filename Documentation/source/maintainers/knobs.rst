@@ -31,7 +31,8 @@ Reading a value
 
 ``Knob<T>`` keeps two copies of the values: ``_values``, read by the render
 threads, and ``_guiValues``, read by the main thread (``Knob.h``). Both are
-set together, except while a value change is queued (see below).
+set together, except while a value change is queued (see below). What each
+thread may read and change is in :ref:`maint-thread-ownership`.
 
 ``Knob<T>::getValue(dimension, view, clamp)`` (``KnobImpl.h``) returns, in
 this order of precedence:
@@ -112,6 +113,15 @@ plug-in still gets one ``kOfxActionInstanceChanged`` per value. What it groups
 is the evaluation: ``evaluate`` is deferred until the outermost
 ``endChanges()``, so there is only one render.
 
+A write of several dimensions of one knob is one change, though:
+``Knob<T>::setValues()``, the OpenFX ``paramCopy``, the Python ``set(x, y)``
+of a multi-dimensional parameter, the paste of a parameter and the undo of a
+value set on several dimensions all report it once, after all the dimensions
+are set, so that the handler sees no half-set value and the listeners of every
+dimension are refreshed. They set the dimensions inside a
+``KnobDimensionsChange_RAII``, which collects the knob's changes, or call
+``KnobI::evaluateValueChanges()`` with the dimensions that changed.
+
 If the holder cannot take a new value right now, ``setValue`` queues the change
 (``_setValuesQueue``). For an effect, this happens while its node is rendering,
 except in background mode (``EffectInstance::canSetValue``, used by
@@ -119,7 +129,8 @@ except in background mode (``EffectInstance::canSetValue``, used by
 ``NatronRenderer``. On the main thread, a queued change still updates
 ``_guiValues``, calls ``onKnobValueChanged_public`` and emits ``valueChanged``
 right away; ``_values`` and the rest wait. The queue is applied later by
-``dequeueValuesSet``, from ``Node::dequeueActions()`` on the main thread.
+``dequeueValuesSet``, from ``Node::dequeueActions()`` on the main thread
+(see :ref:`maint-main-thread-handoff`).
 
 Links (slave and master)
 ------------------------
@@ -217,7 +228,9 @@ must leave the other linked dimensions of the same knob working:
 
 Links are saved in the project as ``MasterSerialization`` entries (node name,
 knob name, dimension; ``Engine/KnobSerialization.h``) and restored by
-``Node::restoreKnobsLinks`` once all the nodes of the project are loaded. A
+``KnobI::restoreLinks`` once all the nodes are created: by the project load on
+every knob, and by a paste or a clone through ``Node::restoreKnobsLinks`` (see
+:ref:`maint-lifecycle-load`). A
 link made with ``ignoreMasterPersistence`` is not saved; only the old
 multi-instance tracker panel makes such links (``Gui/MultiInstancePanel.cpp``). ``Tests/KnobSlave_Test.cpp`` covers
 these cases on built-in ``Dot`` nodes, without any plug-in; it checks the
@@ -254,4 +267,5 @@ Expressions and links are both listeners of the knob they read.
 (``KnobHolder::onKnobSlaved``), which is what the NodeGraph draws as an arrow
 (``Node::getKnobsLinks``). When a node is deleted, ``Node::deactivate`` goes
 through the listeners of its knobs: linked dimensions are unlinked (keeping a
-copy of the value), and expressions are marked invalid.
+copy of the value), and expressions are marked invalid (see
+:ref:`maint-lifecycle-delete`).

@@ -209,7 +209,8 @@ public:
         _inputs = inputs;
     }
 
-    // the inputs of a file of Natron 1, replaced by setInputs() (see NodeCollection::setViewerWithoutGui())
+    // the inputs of a file of Natron 1, replaced by setInputs() (see NodeCollection::addViewerWithoutGui() and
+    // NodeCollection::setViewerWithoutGui())
     void clearOldInputs()
     {
         _oldInputs.clear();

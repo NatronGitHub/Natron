@@ -1,0 +1,54 @@
+diff --git src/jpeg.imageio/jpeg_pvt.h src/jpeg.imageio/jpeg_pvt.h
+index 4a61bae..889e1f1 100644
+--- src/jpeg.imageio/jpeg_pvt.h
++++ src/jpeg.imageio/jpeg_pvt.h
+@@ -105,6 +105,7 @@ private:
+     jvirt_barray_ptr* m_coeffs;
+     std::vector<unsigned char> m_cmyk_buf;  // For CMYK translation
+     std::unique_ptr<ImageSpec> m_config;    // Saved copy of configuration spec
++    Filesystem::IOProxy* m_caller_io;       // The caller's proxy, if any
+     bool m_is_uhdr;                         // Is interpreted as Ultra HDR image
+ #if defined(USE_UHDR)
+     uhdr_codec_private_t* m_uhdr_dec;
+@@ -122,6 +123,7 @@ private:
+         m_decomp_create = false;
+         m_coeffs        = NULL;
+         m_jerr.jpginput = this;
++        m_caller_io     = nullptr;
+         ioproxy_clear();
+         m_config.reset();
+         m_is_uhdr = false;
+diff --git src/jpeg.imageio/jpeginput.cpp src/jpeg.imageio/jpeginput.cpp
+index 4257fcb..7fffdd5 100644
+--- src/jpeg.imageio/jpeginput.cpp
++++ src/jpeg.imageio/jpeginput.cpp
+@@ -205,6 +205,9 @@ JpgInput::open(const std::string& name, ImageSpec& newspec)
+ {
+     m_filename = name;
+ 
++    // Remember the proxy that the caller gave, if any, to read it again
++    // when reopening the file: close() forgets it.
++    m_caller_io = ioproxy();
+     if (!ioproxy_use_or_open(name))
+         return false;
+     // If an IOProxy was passed, it had better be a File or a
+@@ -717,8 +720,17 @@ JpgInput::read_native_scanlines(int subimage, int miplevel, int ybegin,
+         if (m_config)
+             configsave = *m_config;
+         ImageSpec dummyspec;
+-        int subimage = current_subimage();
+-        if (!close() || !open(m_filename, dummyspec, configsave)
++        int subimage                   = current_subimage();
++        Filesystem::IOProxy* caller_io = m_caller_io;
++        if (!close())
++            return false;
++        // Read the caller's proxy again, from its start: libjpeg reads a
++        // file proxy from its current position.
++        if (caller_io) {
++            caller_io->seek(0);
++            set_ioproxy(caller_io);
++        }
++        if (!open(m_filename, dummyspec, configsave)
+             || !seek_subimage(subimage, 0))
+             return false;  // Somehow, the re-open failed
+         OIIO_DASSERT(m_next_scanline == 0 && current_subimage() == subimage);

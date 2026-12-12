@@ -11,8 +11,11 @@ Tutorials
    tutorials-imagesequence
    tutorials-hsvtool
    tutorials-ffmpeg
+   tutorials-delivery
    tutorials-hugin
    tutorials-svgworkflow
    tutorials-keying
+   tutorials-stmap
+   tutorials-motiongraphics
    tutorials-tracking
    tutorials-evaluating-script-structure

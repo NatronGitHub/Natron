@@ -382,7 +382,8 @@ Using a shape as a mask
 -----------------------
 
 To use a Roto shape as a mask for another node, connect the Roto node to the
-**Mask** input of that node, or merge it as shown in `Roto (Mask)`_. See also
+**Mask** input of that node, or merge it as shown in `Roto (Mask)`_. To
+combine a shape with a keyed matte, see :doc:`tutorials-keying-luminance`. See also
 :doc:`compositing-merge` and :doc:`compositing-channels`.
 
 .. note:: Natron 2.6 does not render motion blur on Roto shapes, and it has

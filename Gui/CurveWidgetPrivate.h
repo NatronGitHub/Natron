@@ -163,8 +163,15 @@ public:
     bool _mustSetDragOrientation;
     QPoint _mouseDragOrientation; ///used to drag a key frame in only 1 direction (horizontal or vertical)
     ///the value is either (1,0) or (0,1)
-    std::vector<KeyFrame > _keyFramesClipBoard;
-    std::vector<bool> _keyFramesClipBoardIsString; // for each keyframe of _keyFramesClipBoard
+    struct ClipBoardKeyFrame
+    {
+        KeyFrame key;
+        bool isString = false; // a string keyframe can only be pasted to string curves (see StringAnimationManager)
+        // the option of a keyframe of a choice param, which the pasted keyframe gets by ID
+        // (KnobChoice::pasteKeyframeOptions())
+        KnobChoice::KeyframeOption option;
+    };
+    std::vector<ClipBoardKeyFrame> _keyFramesClipBoard;
     QRectF _selectionRectangle;
     QPointF _dragStartPoint;
     bool _drawSelectedKeyFramesBbox;

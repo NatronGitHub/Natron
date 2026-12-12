@@ -973,10 +973,13 @@ Int2DParam::set(int x,
         return;
     }
     knob->beginChanges();
+    // one change of the parameter: the callbacks see all the new values (KnobDimensionsChange_RAII)
+    KnobDimensionsChange_RAII change(knob);
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
     knob->setValue(y, ViewSpec::current(), 1);
+    change.end();
     knob->endChanges();
 }
 
@@ -991,12 +994,14 @@ Int3DParam::set(int x,
     }
 
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValue(x, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
     knob->setValue(y, ViewSpec::current(), 1);
     recordForUndoGroup(knob);
     knob->setValue(z, ViewSpec::current(), 2);
+    change.end();
     knob->endChanges();
 }
 
@@ -1649,6 +1654,7 @@ ColorParam::set(double r,
         return;
     }
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValue(r, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
@@ -1659,6 +1665,7 @@ ColorParam::set(double r,
         recordForUndoGroup(knob);
         knob->setValue(a, ViewSpec::current(), 3);
     }
+    change.end();
     knob->endChanges();
 }
 
@@ -1674,6 +1681,7 @@ ColorParam::set(double r,
         return;
     }
     knob->beginChanges();
+    KnobDimensionsChange_RAII change(knob); // one change of the parameter
     recordForUndoGroup(knob);
     knob->setValueAtTime(frame, r, ViewSpec::current(), 0);
     recordForUndoGroup(knob);
@@ -1685,6 +1693,7 @@ ColorParam::set(double r,
         recordForUndoGroup(knob);
         knob->setValueAtTime(frame, a, ViewSpec::current(), 3);
     }
+    change.end();
     knob->endChanges();
 }
 
@@ -1862,6 +1871,28 @@ ColorParam::addAsDependencyOf(int fromExprDimension,
 }
 
 //////////////// ChoiceParam
+
+// A StrChoice param (OFX 1.5) has an option ID as its value, which a plug-in may move to another index in a new
+// version: function, which returns the index, is deprecated for it (it is the API of Natron 2.5, so it stays), with a
+// FutureWarning, which Python shows once per calling line by default, in PyPlugs and callbacks too (a
+// DeprecationWarning is only shown in __main__: the Script Editor, a script run by NatronRenderer). Expressions keep
+// reading the index without one.
+static void
+warnIndexOfStrChoice(const KnobChoicePtr& knob,
+                     const char* function)
+{
+    // (C++ callers, e.g. the tests, don't hold the GIL)
+    if ( !knob || (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) ||
+         KnobHelper::isEvaluatingExpression() || !PyGILState_Check() ) {
+        return;
+    }
+    const std::string message = std::string("ChoiceParam.") + function + "() returns the index of the option of the StrChoice "
+                                            "parameter " + knob->getName() + ", which may change when the plug-in changes its options: "
+                                            "use getValueID() or getValueIDAtTime(), which return the option ID";
+    // an error if the warnings are errors (python -W error): the calling Python code gets it
+    ignore_result( PyErr_WarnEx(PyExc_FutureWarning, message.c_str(), 1) );
+}
+
 ChoiceParam::ChoiceParam(const KnobChoicePtr& knob)
     : AnimatedParam( std::dynamic_pointer_cast<KnobI>(knob) )
     , _choiceKnob(knob)
@@ -1879,6 +1910,7 @@ ChoiceParam::get() const
     if (!knob) {
         return 0;
     }
+    warnIndexOfStrChoice(knob, "get");
     return knob->getValue(0);
 }
 
@@ -1889,6 +1921,7 @@ ChoiceParam::get(double frame) const
     if (!knob) {
         return 0;
     }
+    warnIndexOfStrChoice(knob, "get");
     return knob->getValueAtTime(frame, 0);
 }
 
@@ -1966,6 +1999,7 @@ ChoiceParam::getValue(int dimension) const
     if (!knob) {
         return 0;
     }
+    warnIndexOfStrChoice(knob, "getValue");
     return knob->getValue(dimension);
 }
 
@@ -1981,10 +2015,63 @@ ChoiceParam::setValue(int value,
     knob->setValue(value, ViewSpec::current(), dimension);
 }
 
-void
-ChoiceParam::setValue(const QString& label)
+int
+ChoiceParam::optionIndex(const KnobChoicePtr& knob,
+                         const QString& option)
 {
-    set(label);
+    const std::string s = option.toStdString();
+    const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe();
+
+    if (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+        return KnobChoice::choiceMatch(s, entries, 0);
+    }
+    // a StrChoice param: the option ID, else the label (which may change in another version of the plug-in), exactly
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].id == s) {
+            return (int)i;
+        }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].label == s) {
+            return (int)i;
+        }
+    }
+
+    return -1;
+}
+
+void
+ChoiceParam::warnUnknownOption(const KnobChoicePtr& knob,
+                               const QString& option)
+{
+    // naming the value, as set() does
+    const int value = knob->getValue();
+    const std::vector<ChoiceOption> entries = knob->getEntries_mt_safe(); // (one read: getEntry() throws)
+    const ChoiceOption used = ( (value >= 0) && ( value < (int)entries.size() ) ) ? entries[value] : ChoiceOption();
+
+    knob->warnMissingOption(option.toStdString(), KnobChoice::eMissingOptionUnchanged, used);
+}
+
+void
+ChoiceParam::setValue(const QString& option)
+{
+    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
+    if (!knob) {
+        return;
+    }
+    if (knob->getOptionRestoration() != KnobChoice::eOptionRestorationExactIDOrDefault) {
+        set(option);
+
+        return;
+    }
+    const int index = optionIndex(knob, option);
+    if (index < 0) {
+        warnUnknownOption(knob, option);
+
+        return;
+    }
+    recordForUndoGroup(knob);
+    knob->setValue(index, ViewSpec::current(), 0);
 }
 
 int
@@ -1995,7 +2082,62 @@ ChoiceParam::getValueAtTime(double time,
     if (!knob) {
         return 0;
     }
+    warnIndexOfStrChoice(knob, "getValueAtTime");
     return knob->getValueAtTime(time, dimension);
+}
+
+void
+ChoiceParam::setValueAtTime(const QString& option,
+                            double time,
+                            int dimension)
+{
+    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return;
+    }
+    const int index = optionIndex(knob, option);
+    if (index < 0) {
+        // the parameters of a Roto shape (Bezier.getCompositingOperatorParam()) have no holder
+        KnobHolder* holder = knob->getHolder();
+        AppInstancePtr app = holder ? holder->getApp() : AppInstancePtr();
+        if ( app && (knob->getOptionRestoration() == KnobChoice::eOptionRestorationExactIDOrDefault) &&
+             ( app->isCreatingPythonGroup() || app->getProject()->keepsKeysOfNonAnimatingKnobs() ) ) {
+            // A PyPlug or a Python project file, with an option that the plug-in removed: the keyframe gets the default
+            // and keeps the option, as in a .ntp project (KnobChoice::restoreKeyframeOptions())
+            recordForUndoGroup(knob);
+            knob->setKeyframeOfMissingOption( time, dimension, option.toStdString() );
+
+            return;
+        }
+        warnUnknownOption(knob, option);
+
+        return;
+    }
+    recordForUndoGroup(knob);
+    knob->setValueAtTime(time, index, ViewSpec::current(), dimension);
+}
+
+QString
+ChoiceParam::getValueID(int dimension) const
+{
+    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return QString();
+    }
+
+    return QString::fromUtf8( knob->getEntryID_mt_safe( knob->getValue(dimension) ).c_str() );
+}
+
+QString
+ChoiceParam::getValueIDAtTime(double time,
+                              int dimension) const
+{
+    KnobChoicePtr knob = knobOrRaise( _choiceKnob.lock() );
+    if ( !hasDimension(knob, dimension) ) {
+        return QString();
+    }
+
+    return QString::fromUtf8( knob->getEntryID_mt_safe( knob->getValueAtTime(time, dimension) ).c_str() );
 }
 
 void

@@ -54,6 +54,7 @@
 #define kComponentsGeneral "net.natron.test.ComponentsGeneral"
 #define kComponentsTransition "net.natron.test.ComponentsTransition"
 #define kComponentsPaint "net.natron.test.ComponentsPaint"
+#define kComponentsGenerator "net.natron.test.ComponentsGenerator"
 #define kComponentsGeneralMask "net.natron.test.ComponentsGeneralMask"
 #define kComponentsGeneralMaskFirst "net.natron.test.ComponentsGeneralMaskFirst"
 #define kDepthByte "net.natron.test.DepthByte" // a filter with an 8-bit RGBA output (NatronTestPluginDepth.cpp)
@@ -149,7 +150,7 @@ void
 forgetSeen(const char* plugin,
            const std::string& clipName)
 {
-    for (const char* what : { "connected", "components", "unmapped" }) {
+    for (const char* what : { "connected", "components", "unmapped", "depth", "unmappedDepth" }) {
         NatronTestPlugin::setCounter(std::string(plugin) + "." + clipName + "." + what, -2);
     }
 }
@@ -293,6 +294,55 @@ TEST(OfxClipComponents, UnconnectedInputHasNoComponents)
     ASSERT_TRUE(extra);
     EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageEffectPropComponents) );
     EXPECT_EQ( std::string(kOfxImageComponentNone), extra->getProps().getStringProperty(kOfxImageClipPropUnmappedComponents) );
+}
+
+// An unconnected input clip, also an optional one, has the depth "kOfxBitDepthNone (implying a clip is unconnected)"
+// (kOfxImageEffectPropPixelDepth and kOfxImageClipPropUnmappedPixelDepth, ofxImageEffect.h), also after it was
+// disconnected, as for the components (#2473). It had the clip preferences' depth, and the deepest depth that the
+// plug-in supports as its unmapped depth. A connected one has its input's depth.
+TEST(OfxClipComponents, UnconnectedInputHasNoDepth)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsGeneral, kComponentsRGB, kComponentsAlpha }) ) {
+        return;
+    }
+    const char* const plugin = "ComponentsGeneral";
+    NatronTest::NodeScope nodes;
+    NodePtr rgb = nodes.create(kComponentsRGB);
+    NodePtr alpha = nodes.create(kComponentsAlpha);
+    NodePtr node = nodes.create(kComponentsGeneral);
+    ASSERT_TRUE(rgb && alpha && node);
+    forgetSeen(plugin, kOfxImageEffectSimpleSourceClipName);
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( connectClip(rgb, node, kOfxImageEffectSimpleSourceClipName) );
+
+    // what the plug-in reads in its clip preferences action
+    EXPECT_EQ( 32, seen(plugin, kOfxImageEffectSimpleSourceClipName, "depth") );
+    EXPECT_EQ( 32, seen(plugin, kOfxImageEffectSimpleSourceClipName, "unmappedDepth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmappedDepth") );
+
+    // connected, then disconnected
+    ASSERT_TRUE( connectClip(alpha, node, "Extra") );
+    EXPECT_EQ( 32, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 32, seen(plugin, "Extra", "unmappedDepth") );
+    forgetSeen(plugin, "Extra");
+    ASSERT_TRUE( NodeCollection::disconnectNodes(alpha, node) );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "depth") );
+    EXPECT_EQ( 0, seen(plugin, "Extra", "unmappedDepth") );
+
+    // and outside the actions
+    OfxEffectInstance* effect = dynamic_cast<OfxEffectInstance*>( node->getEffectInstance().get() );
+    ASSERT_TRUE( effect && effect->effectInstance() );
+    OFX::Host::ImageEffect::ClipInstance* extra = effect->effectInstance()->getClip("Extra");
+    ASSERT_TRUE(extra);
+    EXPECT_EQ( std::string(kOfxBitDepthNone), extra->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
+    EXPECT_EQ( std::string(kOfxBitDepthNone), extra->getProps().getStringProperty(kOfxImageClipPropUnmappedPixelDepth) );
+    // the output and the connected input keep theirs
+    OFX::Host::ImageEffect::ClipInstance* source = effect->effectInstance()->getClip(kOfxImageEffectSimpleSourceClipName);
+    OFX::Host::ImageEffect::ClipInstance* output = effect->effectInstance()->getClip(kOfxImageEffectOutputClipName);
+    ASSERT_TRUE(source && output);
+    EXPECT_EQ( std::string(kOfxBitDepthFloat), source->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
+    EXPECT_EQ( std::string(kOfxBitDepthFloat), output->getProps().getStringProperty(kOfxImageEffectPropPixelDepth) );
 }
 
 // A plug-in that gives Output the components of an input that is unconnected, i.e. kOfxImageComponentNone, which is
@@ -454,11 +504,12 @@ namespace {
 class RequestScope
 {
 public:
-    // plugin: its ID, net.natron.test.<name>
-    explicit RequestScope(const std::string& plugin)
+    // plugin: its ID, net.natron.test.<name>; request: the requested PAR (NatronTestPluginComponents.cpp), 1 for 2
+    explicit RequestScope(const std::string& plugin,
+                          int request = 1)
         : _counter(plugin.substr(plugin.rfind('.') + 1) + ".request")
     {
-        NatronTestPlugin::setCounter(_counter, 1);
+        NatronTestPlugin::setCounter(_counter, request);
     }
 
     RequestScope(const RequestScope&) = delete;
@@ -473,14 +524,14 @@ private:
     std::string _counter;
 };
 
-// the last warning of the log about the pixel preferences that the plug-in may not change, empty if none
+// the last warning of the log about the clip preferences that the host ignored, empty if none
 std::string
-lastPixelPreferencesWarning()
+lastClipPreferencesWarning()
 {
     std::list<LogEntry> entries;
     appPTR->getErrorLog_mt_safe(&entries);
     for (std::list<LogEntry>::const_reverse_iterator it = entries.rbegin(); it != entries.rend(); ++it) {
-        if ( it->message.contains( QString::fromUtf8("cannot change any of the pixel preferences") ) ) {
+        if ( it->message.contains( QString::fromUtf8(kOfxImageEffectActionGetClipPreferences " in ") ) ) {
             return it->message.toStdString();
         }
     }
@@ -493,21 +544,22 @@ lastPixelPreferencesWarning()
 // clips" (ofxImageEffectContexts.rst), which are "the depth of a clip's pixels", "the components of a clip's pixels" and
 // "the pixel aspect ratio of a clip" (ofxClipPreferences.rst): the host ignores the plug-in's requests on Output and the
 // mandated inputs, with a warning that names them, as HostSupport does (https://github.com/NatronGitHub/openfx/issues/488).
-// "Optional input clips do not have any context specific restrictions on plugin set preferences": Extra gets the
-// requests. Natron applied them all. In the Filter context, the plug-in's depth and PAR requests are applied, with no
-// warning. The plug-ins support multiple clip depths and PARs, so that the requests are otherwise allowed. (Natron
-// doesn't instantiate the Retimer context.)
+// In the Filter and Generator contexts, "mandated input clips cannot have their component types remapped, nor can the
+// output" (ofxClipPreferences.rst): the host ignores the component requests on Output and Source, with a warning, and
+// applies the depth and PAR requests (#2530; Natron applied the component requests). "Optional input clips do not have
+// any context specific restrictions on plugin set preferences": Extra gets the requests. The plug-ins support multiple
+// clip depths and PARs, so that the requests are otherwise allowed. (Natron doesn't instantiate the Retimer context.)
 TEST(OfxClipComponents, PluginCannotChangeThePixelPreferences)
 {
-    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsPaint, kComponentsTransition, kComponentsFilter, kComponentsRGB,
-                                                 kComponentsAlpha }) ) {
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsPaint, kComponentsTransition, kComponentsFilter, kComponentsGenerator,
+                                                 kComponentsRGB, kComponentsAlpha }) ) {
         return;
     }
     struct Clip
     {
         const char* name;
         const char* input; // the plug-in connected to it
-        int components; // its clip preferences (0: not checked)
+        int components; // its clip preferences
         ImageBitDepthEnum depth;
         double par;
     };
@@ -515,39 +567,49 @@ TEST(OfxClipComponents, PluginCannotChangeThePixelPreferences)
     {
         const char* plugin;
         std::vector<Clip> clips; // the inputs, then Output
-        bool warning; // a warning names the requests on Output and the first input, and not those on Extra
+        std::vector<std::string> ignored; // the requests that the warning names
+        bool componentsOnly; // and it names no depth or PAR
     };
     const ImageBitDepthEnum f = eImageBitDepthFloat;
     const ImageBitDepthEnum b = eImageBitDepthByte;
+    const std::string alpha = " OfxImageComponentAlpha;";
+    const std::string byte = " OfxBitDepthByte;";
+    const std::string par2 = " 2;";
+    const std::string comps = "OfxImageClipPropComponents_";
+    const std::string depth = "OfxImageClipPropDepth_";
+    const std::string par = "OfxImageClipPropPAR_";
     const Case cases[] = {
         { kComponentsPaint, {
               { kOfxImageEffectSimpleSourceClipName, kComponentsRGB, 3, f, 1. },
               { "Brush", kComponentsAlpha, 1, f, 1. },
               { "Extra", kComponentsRGB, 1, b, 2. },
               { kOfxImageEffectOutputClipName, 0, 3, f, 1. },
-          }, true },
+          }, { comps + "Output" + alpha, depth + "Output" + byte, par + "Output" + par2,
+               comps + "Source" + alpha, depth + "Source" + byte, par + "Source" + par2 }, false },
         { kComponentsTransition, {
               { kOfxImageEffectTransitionSourceFromClipName, kComponentsRGB, 4, f, 1. },
               { kOfxImageEffectTransitionSourceToClipName, kComponentsAlpha, 4, f, 1. },
               { "Extra", kComponentsRGB, 1, b, 2. },
               { kOfxImageEffectOutputClipName, 0, 4, f, 1. },
-          }, true },
-        // Filter: the components of Source and Output are not checked. "In all contexts, except for the general
-        // context, mandated input clips cannot have their component types remapped, nor can the output"
-        // (ofxClipPreferences.rst), but Natron, like HostSupport, applies the plug-in's requests there.
+          }, { comps + "Output" + alpha, depth + "Output" + byte, par + "Output" + par2,
+               comps + "SourceFrom" + alpha, depth + "SourceFrom" + byte, par + "SourceFrom" + par2 }, false },
         { kComponentsFilter, {
-              { kOfxImageEffectSimpleSourceClipName, kComponentsRGB, 0, b, 2. },
+              { kOfxImageEffectSimpleSourceClipName, kComponentsRGB, 3, b, 2. },
               { "Extra", kComponentsRGB, 1, b, 2. },
-              { kOfxImageEffectOutputClipName, 0, 0, b, 2. },
-          }, false },
+              { kOfxImageEffectOutputClipName, 0, 3, b, 2. },
+          }, { comps + "Output" + alpha, comps + "Source" + alpha }, true },
+        { kComponentsGenerator, {
+              { kOfxImageEffectOutputClipName, 0, 4, b, 2. },
+          }, { comps + "Output" + alpha }, true },
     };
     for (const Case& c : cases) {
         SCOPED_TRACE(c.plugin);
         RequestScope request(c.plugin);
+        // the Generator has no input: its last clip preferences action is the one of its creation
+        appPTR->clearErrorLog_mt_safe();
         NatronTest::NodeScope nodes;
         NodePtr node = nodes.create(c.plugin);
         ASSERT_TRUE(node);
-        appPTR->clearErrorLog_mt_safe();
         for (const Clip& clip : c.clips) {
             if (clip.input) {
                 NodePtr input = nodes.create(clip.input);
@@ -557,27 +619,71 @@ TEST(OfxClipComponents, PluginCannotChangeThePixelPreferences)
         }
         for (const Clip& clip : c.clips) {
             SCOPED_TRACE(clip.name);
-            if (clip.components) {
-                EXPECT_EQ( clip.components, clipComponents(node, clip.name) );
-            }
+            EXPECT_EQ( clip.components, clipComponents(node, clip.name) );
             EXPECT_EQ( clip.depth, clipDepth(node, clip.name) );
             EXPECT_EQ( clip.par, clipPAR(node, clip.name) );
         }
 
-        const std::string warning = lastPixelPreferencesWarning();
-        if (c.warning) {
-            const std::string first = c.clips.front().name;
-            const std::vector<std::string> requests = {
-                "OfxImageClipPropComponents_Output OfxImageComponentAlpha;", "OfxImageClipPropDepth_Output OfxBitDepthByte;",
-                "OfxImageClipPropPAR_Output 2;", "OfxImageClipPropComponents_" + first + " OfxImageComponentAlpha;",
-                "OfxImageClipPropDepth_" + first + " OfxBitDepthByte;", "OfxImageClipPropPAR_" + first + " 2;",
-            };
-            for (const std::string& ignored : requests) {
+        const std::string warning = lastClipPreferencesWarning();
+        for (const std::string& ignored : c.ignored) {
+            EXPECT_NE( std::string::npos, warning.find(ignored) ) << ignored << " in: " << warning;
+        }
+        if (c.componentsOnly) {
+            EXPECT_EQ( std::string::npos, warning.find(depth) ) << warning;
+            EXPECT_EQ( std::string::npos, warning.find(par) ) << warning;
+        }
+        EXPECT_EQ( std::string::npos, warning.find("_Extra") ) << warning;
+    }
+}
+
+// The pixel aspect ratio of a clip "must be set to a positive non zero double value" (ofxImageEffect.h): the host
+// rejects a zero, negative, infinite or NaN request and keeps its own value, as HostSupport does for the output, with a
+// warning (#2530). Natron replaced it with 1 (Format::validPixelAspectRatio()), which loses the PAR of an anamorphic
+// input. The Source of the filter has the PAR 2 (a ComponentsGenerator that requests it), and the host gives the
+// unconnected Extra and the Output that PAR too; a NaN request makes the action fail (HostSupport's property suite
+// refuses it), and the defaults stay.
+TEST(OfxClipComponents, InvalidPixelAspectRatioIsIgnored)
+{
+    if ( !NatronTestPlugin::requireTestPlugins({ kComponentsFilter, kComponentsGenerator }) ) {
+        return;
+    }
+    const struct
+    {
+        int request; // NatronTestPluginComponents.cpp
+        const char* value; // as the warning prints it, NULL: no warning
+    } cases[] = {
+        { 2, "0" }, { 3, "-1" }, { 4, "inf" }, { 5, 0 },
+    };
+    RequestScope anamorphic(kComponentsGenerator, 1);
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.request);
+        RequestScope request(kComponentsFilter, c.request);
+        NatronTest::NodeScope nodes;
+        NodePtr input = nodes.create(kComponentsGenerator);
+        ASSERT_TRUE(input);
+        ASSERT_EQ( 2., clipPAR(input, kOfxImageEffectOutputClipName) );
+        NodePtr node = nodes.create(kComponentsFilter);
+        ASSERT_TRUE(node);
+        appPTR->clearErrorLog_mt_safe();
+        ASSERT_TRUE( connectClip(input, node, kOfxImageEffectSimpleSourceClipName) );
+        const std::string warning = lastClipPreferencesWarning();
+        const struct
+        {
+            const char* clip;
+            double par; // the host's
+        } clips[] = {
+            { kOfxImageEffectSimpleSourceClipName, 2. }, { "Extra", 2. }, { kOfxImageEffectOutputClipName, 2. },
+        };
+        for (const auto& clip : clips) {
+            SCOPED_TRACE(clip.clip);
+            EXPECT_EQ( clip.par, clipPAR(node, clip.clip) );
+            if (c.value) {
+                const std::string ignored = std::string("OfxImageClipPropPAR_") + clip.clip + " " + c.value + ";";
                 EXPECT_NE( std::string::npos, warning.find(ignored) ) << ignored << " in: " << warning;
             }
-            EXPECT_EQ( std::string::npos, warning.find("_Extra") ) << warning;
-        } else {
-            EXPECT_EQ( std::string(), warning );
+        }
+        if (c.value) {
+            EXPECT_NE( std::string::npos, warning.find("must be set to a positive non zero double value") ) << warning;
         }
     }
 }

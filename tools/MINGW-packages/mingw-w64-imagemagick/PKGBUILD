@@ -13,14 +13,20 @@
 # pkg-config (pkgconf); build() checks that all seven are enabled (#1864).
 # MSYS2's own imagemagick is a Q16, shared, modules build, which openfx-arena
 # can't link statically.
+# random-secret-key-64bit.patch: a seed (SetRandomSecretKey(), Magick::SetRandomSeed()) is
+# hashed as 64 bits, as on Linux and macOS: ImageMagick hashes the bytes of an unsigned long,
+# which has 32 bits on Windows, so the same seed gave other random numbers there (openfx-arena's
+# Texture and Sketch, #1634). The key is zero-extended, so this holds for seeds that fit in
+# 32 bits unsigned: Sketch's seed at a negative frame wraps to a 64-bit value on the other
+# systems and still differs on Windows.
 
-_basever=7.1.2-36
+_basever=7.1.2-37
 pkgver=${_basever//-/.}
 
 _realname=imagemagick
 pkgbase="mingw-w64-natron_${_realname}"
 pkgname="${MINGW_PACKAGE_PREFIX}-natron_${_realname}"
-pkgrel=3
+pkgrel=1
 pkgdesc="An image viewing/manipulation program, static Q32 HDRI build for openfx-arena (mingw-w64)"
 arch=('any')
 mingw_arch=('ucrt64' 'clangarm64')
@@ -42,8 +48,15 @@ depends=(
 conflicts=("${MINGW_PACKAGE_PREFIX}-${_realname}")
 options=('strip' '!debug' 'libtool' 'staticlibs')
 
-source=("https://github.com/ImageMagick/ImageMagick/releases/download/${_basever}/ImageMagick-${_basever}.tar.xz")
-sha256sums=('410cab5ed416329290e77cbd7833a76502671ea25a42d1cfe010f9067b27c2d6')
+source=("https://github.com/ImageMagick/ImageMagick/releases/download/${_basever}/ImageMagick-${_basever}.tar.xz"
+        random-secret-key-64bit.patch)
+sha256sums=('c90991757eaff744e6a03be56a6ecbce5d72447f009b1e2e742edaabfab4137f'
+            '57da9b7c50a24bb4a53b97fdd42aacc0d9962bd10faa6d230a04a46dfd03b021')
+
+prepare() {
+  cd "${srcdir}/ImageMagick-${_basever}"
+  patch -p1 -i "${srcdir}/random-secret-key-64bit.patch"
+}
 
 build() {
   export lt_cv_deplibs_check_method='pass_all'

@@ -229,8 +229,8 @@ lockPluginMain(bool isReader,
     }
 
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        // the tests don't render
-        return kOfxStatOK;
+        // the tests don't render, but write the output if the host does
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;

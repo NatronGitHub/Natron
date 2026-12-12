@@ -256,7 +256,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G1
      - `ofxGPURender.h:41-59 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L41-L59>`__ kOfxImageEffectPropOpenGLRenderSupported, host descriptor RO; plug-in default "false"; V1.4 instance may switch
      - MUST / DEFAULT
-     - Host: ``OfxHost::setProperties()`` sets "true" only if the startup probe found an OpenGL renderer, before the plug-in scan, so a plug-in that needs OpenGL can refuse in describe, as the spec asks; the plug-in cache has one file per value (``getCacheFilePath()``). It doesn't depend on the preferences: with OpenGL rendering disabled there, a "needed" plug-in says at render why it can't render (``Node::getOpenGLRenderUnavailableMessage``). Plug-in default "false" (HS); the instance value is read at render time (``OfxEffectInstance::supportsOpenGLRender``).
+     - Host: ``OfxHost::setProperties()`` sets "true" only if the startup probe found an OpenGL renderer, before the plug-in scan, so a plug-in that needs OpenGL can refuse in describe, as the spec asks, and the plug-in scan doesn't offer an OpenGL "needed" plug-in when it is "false" (HostSupport's ``ImageEffect::canRenderOnHost()``); the plug-in cache has one file per value (``getCacheFilePath()``). It doesn't depend on the preferences: with OpenGL rendering disabled there, a "needed" plug-in says at render why it can't render (``Node::getOpenGLRenderUnavailableMessage``). Plug-in default "false" (HS); the instance value is read at render time (``OfxEffectInstance::supportsOpenGLRender``).
      - OK
    * - G2
      - `ofxGPURender.h:63-87 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L63-L87>`__ kOfxOpenGLPropPixelDepth: "the host will try to provide buffers/textures in one of the supported formats"
@@ -276,12 +276,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G5
      - `ofxGPURender.h:153-167 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L153-L167>`__ kOfxImageEffectPropCPURenderSupported (1.5.1), host RO, default "true"
      - DEFAULT
-     - Host "true", plug-in default "true" (ofxhIE:175,5536). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``, OfxHost.cpp:423-436). With CPU "false" and OpenGL "false" (CUDA/Metal/OpenCL-only plug-in), Natron still renders it on the CPU.
-     - PARTIAL
+     - Host "true", plug-in default "true" (ofxhIE:175,5536). A plug-in with CPU "false" and OpenGL "true" is treated as GL-needed (``OfxHost::applyCPURenderSupport``). A plug-in whose OpenGL is "needed" and that set CPU to "true" itself renders as one whose OpenGL is "true": on the CPU when OpenGL is off in the plug-in's switch in Preferences > Plug-ins, in the project or on the node, after a failed context attach, and again after a failed OpenGL render (HostSupport's ``ImageEffect::canRenderOnCPU()``, ``OfxEffectInstance::canRenderOnCPU()``, ``Node::getCurrentOpenGLRenderSupport()``, which also applies the plug-in's switch to a plug-in whose OpenGL is "true"); the spec doesn't define this pair of values, and HostSupport departs from the spec here, with a warning; with the default, it may not render on the CPU. A plug-in with CPU "false" is offered only while the host property of one of its GPU APIs is "true", from the plug-in scan on and again after each re-probe of a GPU API, which rebuilds the plug-in menus ("A host SHOULD NOT offer a plug-in that sets this property to "false" if none of these GPU APIs is supported by both the host (on its descriptor) and the plug-in", NatronGitHub/openfx's ofxGPURender.h; HostSupport's ``ImageEffect::canRenderOnHost()``, applied by ``OfxHost::canOfferPlugin()``; its existing nodes, and those of a project that loads or of a PyPlug, stay), and never rendered on the CPU (``EffectInstance::canRenderOnCPU``): it renders with the first GPU API it supports that can render the frame, else the render fails with a persistent message, also when none of the GPU APIs it supports can render in this build (``chooseGPUApi``, ``renderRoI``); tests ``Tests/OpenCLRender_Test.cpp`` (GPUApisNoCPU), ``CUDARender.ReprobeChangesThePluginsOffered`` and ``OfxCPURenderSupport.ProjectNodeOfAPluginNotOfferedFailsToRender``.
+     - OK
    * - G6
      - `ofxGPURender.h:171-191 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L171-L191>`__ "If a plug-in returns kOfxStatGLRenderFailed, the host should retry the render with OpenGL rendering disabled"; GLOutOfMemory: "may ... free resources on the GPU and retry"
      - SHOULD / MAY
-     - In an OpenGL render, ``OfxEffectInstance::render`` maps kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory and kOfxStatErrMemory (the status of a failed clipLoadTexture, G7) to eStatusOutOfMemory, and ``renderRoI`` renders the frame again without OpenGL if the plug-in can render on the CPU, else fails with a persistent message; test ``Tests/OpenGLRenderFailed_Test.cpp``. GPUOutOfMemory goes straight to the CPU: the GPU resources are not freed for an OpenGL retry, which the spec allows ("may").
+     - In an OpenGL render, ``OfxEffectInstance::render`` maps kOfxStatGPURenderFailed, kOfxStatGPUOutOfMemory and kOfxStatErrMemory (the status of a failed clipLoadTexture, G7) to eStatusOutOfMemory, and ``renderRoI`` renders the frame again without OpenGL if the plug-in can render on the CPU (HostSupport's ``OpenGL::cpuRetryAllowed()`` rule, ``ImageEffect::canRenderOnCPU()``: also a plug-in whose OpenGL is "needed" when it set kOfxImageEffectPropCPURenderSupported to "true" itself, not with the default), else fails with a persistent message; tests ``Tests/OpenGLRenderFailed_Test.cpp`` and ``OfxOpenGLSupport.ContextAttachFailedNeededWithCPU``. GPUOutOfMemory goes straight to the CPU: the GPU resources are not freed for an OpenGL retry, which the spec allows ("may").
      - OK
    * - G7
      - `ofxGPURender.h:199-282 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L199-L282>`__ clipLoadTexture: format honoured, Output clip binds the render target (may be done before Render), region clipped to RoD / default RoI; returns Failed (black), ErrBadHandle, ErrMemory
@@ -316,23 +316,23 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - G13
      - `ofxGPURender.h:546-617 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L546-L617>`__ CUDA: host descriptor kOfxImageEffectPropCudaRenderSupported / CudaStreamSupported RO, "false" when unsupported; CudaEnabled MAY; CudaStream "will only be set if the host and plug-in both support CUDA streams"
      - DEFAULT / MUST
-     - Host "false" for both (ofxhIE:5507-5508; Natron never sets them). CudaEnabled = 0 in render args. HostSupport adds kOfxImageEffectPropCudaStream to the inArgs only in a CUDA ``GPURenderScope`` with a stream, when the host and the plug-in both support streams (``cudaStreamsSupported()``); Natron has no CUDA renders, so it is never set.
+     - On Linux and Windows, the host sets both to "true" once a CUDA device can render, else "false" (``CUDABackend::setHostProperties``, Engine/GPURenderCUDA.cpp); on macOS, which has no CUDA, they stay "false" (ofxhIE:5507-5508). CudaEnabled is 1 only in a CUDA render (HostSupport's ``GPURenderScope`` with ``API::CUDA``), 0 otherwise. HostSupport adds kOfxImageEffectPropCudaStream, the frame's stream, to the inArgs only when the plug-in supports streams too (``cudaStreamsSupported()``); a plug-in without streams gets none and waits for its own work. Tests ``Tests/CUDARender_Test.cpp`` (fake driver ``Tests/FakeCUDA``).
      - OK
    * - G14
      - `ofxGPURender.h:626-676 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L626-L676>`__ Metal: host kOfxImageEffectPropMetalRenderSupported "false"; MetalEnabled MAY
      - DEFAULT
-     - Host "false" (ofxhIE:5509); MetalEnabled 0, MetalCommandQueue NULL declared in inArgs (ofxhIE:1692,1694). kOfxImageEffectPropMetalTextureSupported (ofxhIE:176,5537) is NEXT.
+     - macOS with a Metal device: host "true" for kOfxImageEffectPropMetalRenderSupported and for kOfxImageEffectPropMetalTextureSupported (upstream main, after 1.5.1), whatever the Preferences (``GPURenderMetal.cpp``, ``setHostProperties()``); otherwise "false" (ofxhIE:5509). MetalEnabled or MetalTextureEnabled is 1, and MetalCommandQueue the render's queue, only in a Metal render (HostSupport's Metal ``RenderSession``, a ``GPURenderScope``); else 0 and NULL (ofxhIE:1692,1694).
      - OK
    * - G15
      - `ofxGPURender.h:684-766 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L684-L766>`__ OpenCL: host kOfxImageEffectPropOpenCLRenderSupported (Buffers) / kOfxImageEffectPropOpenCLSupported (Images) "false"; OpenCLEnabled; OpenCLImage
      - DEFAULT
-     - Host "false" for both (ofxhIE:5506,5538); OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows).
+     - Host "true" for each when an OpenCL device can render, images only if a usable device supports them, else "false" (``OpenCLBackend::setHostProperties``, ``Engine/GPURenderOpenCL.cpp``). In an OpenCL render, OpenCLEnabled = 1 and kOfxImageEffectPropOpenCLCommandQueue is the render's queue (ofxhIE:788-789, HostSupport's OpenCL ``GPURenderScope``), and clipGetImage gives OpenCL buffers, or OpenCL Images to a plug-in that supports only those; otherwise OpenCLEnabled = 0 (note: the header's valid-values text at :725-729 is inverted, "0 ... SHOULD use"; the overview :824 says 0 = must not use, which Natron follows). Test ``Tests/OpenCLRender_Test.cpp``.
      - OK
    * - G16
      - `ofxGPURender.h:769-784 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxGPURender.h#L769-L784>`__ OfxOpenCLProgramSuiteV1 "optional suite the host can provide"
      - MAY
-     - fetchSuite returns NULL unless ``supportsOpenCLProgramSuite()`` (ofxhIE:5689-5694); Natron doesn't override.
-     - OK (N/A)
+     - fetchSuite returns the suite while an OpenCL device can render (``OfxHost::supportsOpenCLProgramSuite``); ``compileProgram`` builds the program for the device of the calling thread's OpenCL render, with the binaries cached per user (``OfxHost::compileOpenCLProgram``, ``Engine/GPURenderOpenCL.cpp``); test ``Tests/OpenCLRender_Test.cpp``.
+     - OK
 
 5. ofxColour.h (Natron advertises no colour management)
 -------------------------------------------------------
@@ -474,7 +474,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - K17
      - Plug-in cache (host-specific, not in the spec)
      - —
-     - Cache file per user and Natron version, with a separate ``_nogl`` file when no OpenGL renderer was found (``getCacheFilePath()``); cache version ``NatronOFXCachev3-`` followed by a SHA-1 of the host name (``OfxHost::getPluginCacheVersion``); entries checked against mtime/size. The host properties don't depend on the preferences except the host name, whose hash is in the cache version, so the cached descriptors stay valid (``OfxHost::setProperties``, ``getPluginCacheVersion``).
+     - Cache file per user and Natron version, with a separate ``_nogl`` file when no OpenGL renderer was found, and a ``_gpu-<apis>`` suffix naming the other GPU APIs that have a device, e.g. ``_gpu-metal-opencl`` (``getCacheFilePath()``, ``gpuApisCacheSuffix()``); cache version ``NatronOFXCachev3-`` followed by a SHA-1 of the host name (``OfxHost::getPluginCacheVersion``); entries checked against mtime/size. The host properties don't depend on the preferences except the host name, whose hash is in the cache version, so the cached descriptors stay valid (``OfxHost::setProperties``, ``getPluginCacheVersion``).
      - OK
 
 Problems (MISSING / WRONG / PARTIAL), by severity
@@ -496,11 +496,9 @@ Spec-only
 
 5. **I1 PARTIAL: kOfxInteractPropSlaveToParam** is read once after createInstance for overlays and never for param interacts.
 
-6. **G5 PARTIAL: a plug-in with kOfxImageEffectPropCPURenderSupported "false" and no OpenGL** (CUDA/Metal/OpenCL only) is still rendered on the CPU (OfxHost.cpp:423-436).
+6. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3861-3868); Natron offers kOfxInteractPropScreenPixelRatio as an extension.
 
-7. **I2 PARTIAL (low, ambiguous): kOfxInteractPropPixelScale is per logical pixel**, not per "real screen pixel" on HiDPI screens (ViewerGL.cpp:3861-3868); Natron offers kOfxInteractPropScreenPixelRatio as an extension.
-
-8. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
+7. **K14 PARTIAL (low): duplicate-version path ranking uses the last matching string prefix** of the plug-in path list (ofxhAPI:690-704).
 
 NEXT items met: kOfxImageEffectPropMetalTextureSupported, Win-arm64ec folder, kOfxInteractPropKeyModifiers (OFX 1.6, under ``#ifdef``), the interact cursor extension (a Natron extension).
 

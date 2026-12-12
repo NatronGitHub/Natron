@@ -5,6 +5,7 @@
         <file alias="LICENSE.txt">../LICENSE.txt</file>
         <file alias="LICENSE_SHORT.txt">../LICENSE_SHORT.txt</file>
         <file alias="LICENSE-README.md">../tools/license/components/README.md</file>
+        <file alias="LICENSE-AMF.txt">../tools/license/components/LICENSE-AMF.txt</file>
         <file alias="LICENSE-Apache-2.0.txt">../tools/license/components/LICENSE-Apache-2.0.txt</file>
         <file alias="LICENSE-Boost.txt">../tools/license/components/LICENSE-Boost.txt</file>
         <file alias="LICENSE-Brotli.txt">../tools/license/components/LICENSE-Brotli.txt</file>
@@ -72,8 +73,10 @@
         <file alias="LICENSE-libtess.txt">../tools/license/components/LICENSE-libtess.txt</file>
         <file alias="LICENSE-libtheora.txt">../tools/license/components/LICENSE-libtheora.txt</file>
         <file alias="LICENSE-libtiff.txt">../tools/license/components/LICENSE-libtiff.txt</file>
+        <file alias="LICENSE-libultrahdr.txt">../tools/license/components/LICENSE-libultrahdr.txt</file>
         <file alias="LICENSE-libuuid.txt">../tools/license/components/LICENSE-libuuid.txt</file>
         <file alias="LICENSE-libvorbis.txt">../tools/license/components/LICENSE-libvorbis.txt</file>
+        <file alias="LICENSE-libvpl.txt">../tools/license/components/LICENSE-libvpl.txt</file>
         <file alias="LICENSE-libvpx.txt">../tools/license/components/LICENSE-libvpx.txt</file>
         <file alias="LICENSE-libxml.txt">../tools/license/components/LICENSE-libxml.txt</file>
         <file alias="LICENSE-libxml2.txt">../tools/license/components/LICENSE-libxml2.txt</file>
@@ -85,6 +88,7 @@
         <file alias="LICENSE-nghttp2.txt">../tools/license/components/LICENSE-nghttp2.txt</file>
         <file alias="LICENSE-nghttp3.txt">../tools/license/components/LICENSE-nghttp3.txt</file>
         <file alias="LICENSE-ngtcp2.txt">../tools/license/components/LICENSE-ngtcp2.txt</file>
+        <file alias="LICENSE-nv-codec-headers.txt">../tools/license/components/LICENSE-nv-codec-headers.txt</file>
         <file alias="LICENSE-opencore-amr.txt">../tools/license/components/LICENSE-opencore-amr.txt</file>
         <file alias="LICENSE-openfx.txt">../tools/license/components/LICENSE-openfx.txt</file>
         <file alias="LICENSE-openh264.txt">../tools/license/components/LICENSE-openh264.txt</file>

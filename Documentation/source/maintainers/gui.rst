@@ -124,7 +124,7 @@ An Engine change reaching a widget
   came from another thread is queued again (``doValueChangeOnMainThread``). A
   node that can (``canHandleEvaluateOnChangeInOtherThread``) runs the action
   on that thread, but its render request is always queued to the main thread
-  (``doEvaluateOnMainThread``).
+  (``doEvaluateOnMainThread``; see :ref:`maint-main-thread-handoff`).
 - ``KnobGui::initialize`` connects the knob's ``KnobSignalSlotHandler``
   signals to the ``KnobGui`` slots: ``valueChanged`` to
   ``onInternalValueChanged``, which updates the widget (``updateGuiInternal``)

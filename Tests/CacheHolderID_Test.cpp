@@ -172,6 +172,9 @@ TEST_F(CacheHolderID, CleanupOfDestroyedNodeKeepsEntriesOfNewNodeWithSameName)
     ASSERT_EQ( scriptName, node->getScriptName() );
     EXPECT_NE( destroyedCacheID, node->getCacheID() );
 
+    // No trim of the node cache, whatever memory the machine has free (MemoryPressureMonitor)
+    NatronTest::ScopedMemoryPressure noPressure(eMemoryPressureLevelNormal);
+    ASSERT_TRUE( noPressure.isValid() );
     // The hash of the node: a request queued for a change of its hash can't remove the entries
     const U64 nodeHash = node->getHashValue();
     const ImageKey imageKey(node.get(), nodeHash, false, 0., ViewIdx(0), 1., false, false);
@@ -192,8 +195,6 @@ TEST_F(CacheHolderID, CleanupOfDestroyedNodeKeepsEntriesOfNewNodeWithSameName)
         ASSERT_TRUE( bool(texture) );
         texture->allocateMemory();
     }
-    // The node cache last: creating an entry in any cache evicts entries of the node cache while the free RAM of the
-    // system is below the "System RAM to keep free" preference (AppManager::checkCacheFreeMemoryIsGoodEnough())
     {
         ImagePtr image;
         ASSERT_FALSE( appPTR->getImageOrCreate(imageKey, makeImageParams(), &image) );

@@ -1062,9 +1062,62 @@ TEST(ProjectFileFormat, Natron25Project)
     project->resetProject();
 }
 
-// The enabled state of the GPU Rendering project parameter comes from the OpenGL Rendering preference of this
-// computer: it is not saved, and the state that an older Natron saved (the 2.5 project has it disabled) is not
-// restored (#2005).
+// The projects of Natron 2.5 (KnobSerialization 14) and of RB-2.6 before the keyframe strings (15) save the strings of
+// the keyframes of a String param by integer time ("StringsAnimation", Tests/data/StringAnimation.py): they load with
+// their strings, the keyframe at 12.5 included, whose string was saved at 12, and the keyframe at 3, inserted between
+// the others (#1290: its curve value is wrong in the 2.5 file). Saved again, then loaded, they keep them, at the exact
+// times ("KeyframeStrings").
+TEST(ProjectFileFormat, OlderStringAnimation)
+{
+    if ( dataDir().isEmpty() ) {
+        NatronTest::skip("Tests/data not found");
+
+        return;
+    }
+    const std::pair<double, const char*> values[] = {
+        { 0., "a" }, { 1., "a" }, { 2., "a" }, { 3., "d" }, { 4.5, "d" }, { 5., "b" }, { 12., "b" }, { 12.5, "c <&>" },
+        { 20., "c <&>" }
+    };
+    struct Case
+    {
+        const char* file;
+        const char* node;
+    };
+    const Case cases[] = { { "StringAnimation-2.5.ntp", "Group1" }, { "StringAnimation-2.6.ntp", "Dot1" } };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.file);
+        QTemporaryDir tmpDir;
+        ASSERT_TRUE( tmpDir.isValid() );
+        const QString dir = tmpDir.path() + QLatin1Char('/');
+        const QString file = QString::fromUtf8(c.file);
+        ASSERT_TRUE( copyData(file, dir) );
+        ASSERT_TRUE( readFile(dir + file).contains("<StringsAnimation") );
+        ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
+        for (int pass = 0; pass < 2; ++pass) {
+            SCOPED_TRACE(pass ? "saved again" : "as saved");
+            ASSERT_TRUE( project->loadProject( dir, pass ? QString::fromUtf8("again.ntp") : file ) );
+            NodePtr node = project->getNodeByName(c.node);
+            ASSERT_TRUE( bool(node) );
+            KnobStringPtr knob = std::dynamic_pointer_cast<KnobString>( node->getKnobByName("myString") );
+            ASSERT_TRUE( bool(knob) );
+            EXPECT_EQ( 4, knob->getKeyFramesCount(ViewIdx(0), 0) );
+            for (const auto& v : values) {
+                EXPECT_EQ( std::string(v.second), knob->getValueAtTime(v.first, 0) ) << "frame " << v.first;
+            }
+            if (!pass) {
+                ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("again.ntp"), eProjectFileFormatText) );
+                const QByteArray again = readFile( dir + QString::fromUtf8("again.ntp") );
+                EXPECT_FALSE( again.contains("StringsAnimation") );
+                EXPECT_TRUE( again.contains("<KeyframeStrings>") );
+            }
+        }
+        project->resetProject();
+    }
+}
+
+// The enabled state of the GPU Rendering project parameter comes from the GPU rendering preferences of this
+// computer (enabled if any GPU API is): it is not saved, and the state that an older Natron saved (the 2.5
+// project has it disabled) is not restored (#2005).
 TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
 {
     if ( dataDir().isEmpty() ) {
@@ -1078,19 +1131,19 @@ TEST(ProjectFileFormat, GPURenderingStateIsNotSaved)
     ASSERT_TRUE( copyData(QString::fromUtf8("ProjectFileFormat-2.5.ntp"), dir) );
     ASSERT_TRUE( readFile( dir + QString::fromUtf8("ProjectFileFormat-2.5.ntp") ).contains("<Name>gpuRendering</Name>") );
     ProjectPtr project = appPTR->getTopLevelInstance()->getProject();
-    const bool openGLRendering = appPTR->getCurrentSettings()->isOpenGLRenderingEnabled();
+    const bool gpuRenderingEnabled = appPTR->getCurrentSettings()->isAnyGPURenderingEnabled();
 
     ASSERT_TRUE( project->loadProject( dir, QString::fromUtf8("ProjectFileFormat-2.5.ntp") ) );
     KnobIPtr gpuRendering = project->getKnobByName("gpuRendering");
     ASSERT_TRUE(gpuRendering);
-    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_EQ( gpuRenderingEnabled, gpuRendering->isEnabled(0) );
     EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
     ASSERT_TRUE( saveCopy(project, dir, QString::fromUtf8("text.ntp"), eProjectFileFormatText) );
     EXPECT_FALSE( readFile( dir + QString::fromUtf8("text.ntp") ).contains("<Name>gpuRendering</Name>") );
 
     // and in a new project
     project->resetProject();
-    EXPECT_EQ( openGLRendering, gpuRendering->isEnabled(0) );
+    EXPECT_EQ( gpuRenderingEnabled, gpuRendering->isEnabled(0) );
     EXPECT_FALSE( gpuRendering->hasModificationsForSerialization() );
 }
 

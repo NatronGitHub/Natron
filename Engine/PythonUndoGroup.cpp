@@ -62,6 +62,18 @@ PythonUndoGroupCommand::~PythonUndoGroupCommand()
     }
 }
 
+namespace {
+// The link of the dimension of knob, unless the selection makes it (the undo group neither records nor restores those)
+std::pair<int, KnobIPtr>
+linkOf(const KnobIPtr& knob,
+       int dimension)
+{
+    const std::pair<int, KnobIPtr> master = knob->getMaster(dimension);
+
+    return RotoContext::isSelectionLink(knob, master.second) ? std::make_pair( -1, KnobIPtr() ) : master;
+}
+}
+
 bool
 PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
                                      KnobState* state)
@@ -77,7 +89,7 @@ PythonUndoGroupCommand::getKnobState(const KnobIPtr& knob,
     for (int i = 0; i < nDims; ++i) {
         state->expressions[i] = knob->getExpression(i);
         state->expressionsHaveRet[i] = knob->isExpressionUsingRetVariable(i);
-        std::pair<int, KnobIPtr> master = knob->getMaster(i);
+        const std::pair<int, KnobIPtr> master = linkOf(knob, i);
         state->masters[i] = std::make_pair( master.first, KnobIWPtr(master.second) );
         // The copy keeps the values and the animation; the expressions are recorded above, and set back on the
         // knob itself (setKnobState()). The copy has no holder: setExpression() can't make the function of the
@@ -123,8 +135,9 @@ PythonUndoGroupCommand::sameKnobState(const KnobState& a,
                                       const KnobState& b)
 {
     for (std::size_t i = 0; i < a.expressions.size() && i < b.expressions.size(); ++i) {
-        if ( (a.expressions[i] != b.expressions[i]) || (a.masters[i].first != b.masters[i].first) ||
-             (a.masters[i].second.lock() != b.masters[i].second.lock()) ) {
+        const KnobIPtr masterA = a.masters[i].second.lock();
+        if ( (a.expressions[i] != b.expressions[i]) || ( masterA != b.masters[i].second.lock() ) ||
+             ( masterA && (a.masters[i].first != b.masters[i].first) ) ) {
             return false;
         }
     }
@@ -153,9 +166,9 @@ PythonUndoGroupCommand::setKnobState(const KnobIPtr& knob,
     // the links first: a slave gets its master's values
     const int nDims = std::min( knob->getDimension(), (int)state.masters.size() );
     for (int i = 0; i < nDims; ++i) {
-        std::pair<int, KnobIPtr> current = knob->getMaster(i);
+        const std::pair<int, KnobIPtr> current = linkOf(knob, i);
         KnobIPtr master = state.masters[i].second.lock();
-        if ( (current.second == master) && (current.first == state.masters[i].first) ) {
+        if ( (current.second == master) && ( !master || (current.first == state.masters[i].first) ) ) {
             continue;
         }
         if (current.second) {
@@ -193,11 +206,13 @@ PythonUndoGroupCommand::recordKnob(const KnobIPtr& knob,
     // the later commands that changed the knob, before this change: this one takes their records, and the state
     // before the first of them
     std::optional<KnobState> before;
+    RotoItemKnobStates items;
     for (const std::shared_ptr<PythonUndoGroupCommand>& command : later) {
         for (auto it = command->_knobs.begin(); it != command->_knobs.end(); ++it) {
             if (it->knob.lock() == knob) {
                 if (!before) {
                     before = it->before;
+                    items = it->items;
                 }
                 command->_knobs.erase(it);
                 command->_recordedKnobs.erase( knob.get() );
@@ -212,10 +227,12 @@ PythonUndoGroupCommand::recordKnob(const KnobIPtr& knob,
     r.knob = knob;
     if (before) {
         r.before = *before;
+        r.items = items;
         _knobs.push_back(r);
 
         return;
     }
+    r.items.record(knob);
     if ( !getKnobState(knob, &r.before) ) {
         // a knob without values (button, separator, page...), or a type that cannot be copied
         qDebug() << "Undo group: the changes of" << knob->getName().c_str() << "(" << knob->typeName().c_str() << ") are not recorded";
@@ -398,6 +415,10 @@ PythonUndoGroupCommand::restoreKnobs(bool after)
             continue;
         }
         setKnobState(knob, state);
+        if (!after) {
+            // the selected Roto items that kept their own value get it back
+            it->items.restore();
+        }
         if ( knob->getHolder() ) {
             holders.insert( knob->getHolder() );
         }

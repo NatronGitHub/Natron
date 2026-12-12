@@ -171,7 +171,9 @@ readValue(OfxImageEffectHandle effect,
 }
 
 OfxStatus
-commonAction(const char* action)
+commonAction(const char* action,
+             OfxImageEffectHandle effect,
+             OfxPropertySetHandle inArgs)
 {
     if (std::strcmp(action, kOfxActionLoad) == 0) {
         return onLoad();
@@ -180,8 +182,8 @@ commonAction(const char* action)
         return onUnload();
     }
     if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-        // the tests don't look at the images
-        return kOfxStatOK;
+        // the tests don't look at the images, but the host does
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
 
     return kOfxStatReplyDefault;
@@ -236,7 +238,7 @@ sourcePluginMain(const char* action,
         }
         natronTestIncrementCounter("GILWait.sourceRender");
 
-        return kOfxStatOK;
+        return natronTestFillOutput(gPropSuite, gEffectSuite, effect, inArgs, 0.f);
     }
     if (std::strcmp(action, kOfxImageEffectActionGetClipPreferences) == 0) {
         // the host runs it after it has set the clip preferences
@@ -245,7 +247,7 @@ sourcePluginMain(const char* action,
         return kOfxStatReplyDefault;
     }
 
-    return commonAction(action);
+    return commonAction(action, effect, inArgs);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -331,7 +333,7 @@ analysisPluginMain(const char* action,
         return kOfxStatOK;
     }
 
-    return commonAction(action);
+    return commonAction(action, effect, inArgs);
 }
 
 void
