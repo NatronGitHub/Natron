@@ -15,10 +15,10 @@ details with a slight halo, and Impulse for ID passes, whose values must not
 be mixed. **Downscale Filtering** sets how a shrunk image is averaged: keep
 the default, Exact, and pick Feline for perspectives and strong skews. Turn
 **Black outside** on to get a transparent, antialiased border. To remove the
-halos of the sharp filters, turn **Deringing** on in the new major versions
-of Transform and TransformMasked, and **Clamp** in the other nodes and
-versions; in those new versions, Clamp sets the negative values to 0, for
-mattes and images that must not go negative.
+halos of the sharp filters, turn **Deringing** on in version 2 of Transform
+and TransformMasked (the version a new node uses), and **Clamp** in the other
+nodes and in version 1. In version 2, Clamp instead sets the negative values
+to 0, for mattes and images that must not go negative.
 
 Summary
 #######
@@ -31,7 +31,9 @@ the sharpest. The interpolating ones give back the source unchanged where the
 image moves by whole pixels. The sharp ones give some pixels negative weights:
 near a hard edge they overshoot, which shows as a halo (this is called
 ringing). Mitchell, Parzen and Notch are not interpolating: they blur
-slightly, even where nothing moves.
+slightly, even where the image moves by whole pixels. Where the node doesn't
+transform the image at all, the source passes through, unless Clamp is on in a
+node that has no Deringing.
 
 **Downscale filtering.** Where the transform shrinks the image, one output
 pixel covers many source pixels; the area it covers in the source is its
@@ -50,12 +52,12 @@ output grows to contain the fade. Without it, the edge pixels repeat beyond
 the edges, which stay hard; Extend Edges then also fills the area of the
 source with these repeated pixels.
 
-**Clamp and Deringing.** In most nodes, Clamp limits the result of the
-sharp filters to the range of the source pixels they read, so that a halo
-can't go beyond the values on either side of an edge. The new major versions
-of Transform and TransformMasked split this in two: Clamp sets the negative
-output values to 0, and Deringing limits the halos of the sharp filters to
-the range of the nearby source values.
+**Clamp and Deringing.** In version 1 of Transform and TransformMasked and in
+the other nodes, Clamp limits the result of the sharp filters to the range of
+the source pixels they read, so that a halo can't go beyond the values on
+either side of an edge. Version 2 of Transform and TransformMasked splits this
+in two: Clamp sets the negative output values to 0, and Deringing limits the
+halos of the sharp filters to the range of the nearby source values.
 
 Introduction
 ############
@@ -148,6 +150,10 @@ overshoots, which shows as a dark or bright halo, and it can give values below
 0 or above 1. A filter that is not interpolating **blurs**, even where nothing
 moves. The tooltips of the Filter menu mark the filters that can overshoot
 with (*), and the ones that change the image even without movement with (+).
+Where the node doesn't transform the image at all (the identity, without
+motion blur), the source passes through unfiltered, whatever the filter,
+unless Clamp is on in a node that has no Deringing (see `Clamp and
+Deringing`_).
 
 .. list-table::
    :header-rows: 1
@@ -518,25 +524,27 @@ rendered in two passes. Impulse and Box render as with Supersampling.
 Rows
 ~~~~
 
-**What it does.** Rows filters along each output row first, then across it.
-The filter across is centred on the row's line in the source, not on the
-sample, so a rotated image is not softened across its rows: it stays sharper
-than with any other option, even where nothing is scaled down. That makes
-Rows, apart from None with Box, the only option that changes an image that
-is not shrunk. Where the image is shrunk along the output rows, Rows filters
-well; where a rotated image is shrunk along the output columns, or rotated and
-scaled down uniformly, it filters too little and aliases. Its kernels widen
-up to a downscale of 64, as Exact's do (Feline stops at 16). Use it to match
-renders made with compositing applications that filter along the output rows,
-or to keep the look of a project made there.
+**What it does.** Rows filters along each output row, in two steps: in each
+source column that the row's line crosses, it filters across the row first,
+then it sums these column results along the row. The filter across is centred
+on the row's line in the source, not on the sample, so a rotated image is not
+softened across its rows: it stays sharper than with any other option, even
+where nothing is scaled down. That makes Rows, apart from None with Box, the
+only option that changes an image that is not shrunk. Where the image is
+shrunk along the output rows, Rows filters well; where a rotated image is
+shrunk along the output columns, or rotated and scaled down uniformly, it
+filters too little and aliases. Its kernels widen up to a downscale of 64, as
+Exact's do (Feline stops at 16). Use it to match renders made with compositing
+applications that filter along the output rows, or to keep the look of a
+project made there.
 
 .. figure:: _images/compositing-transform-filtering-rows.svg
    :alt: A sheared ellipse whose long axis follows the output row's line in
          the source, close to the footprint.
    :width: 308px
 
-   Rows filters along the output row's line (the straight line), then, in
-   each source column, across it.
+   In each source column, Rows filters across the output row's line (the
+   straight line), then it sums these results along the line.
 
 **The maths.** If :math:`|J_{xx}| \ge |J_{yx}|`, the output row's line
 follows the source rows:
@@ -562,7 +570,9 @@ Rows reads its kernels from tables of 64 entries per source pixel, which
 moves each tap by up to half an entry, as the applications it matches do.
 Impulse takes the nearest pixel along the row, then, in its column, the
 nearest pixel on the line; Box is the same as with the other options. Rows is
-always rendered per pixel, never in two passes.
+always rendered per pixel, never in the two-pass render of the other options:
+its two steps, across the row and then along it, are done for each output
+pixel.
 
 Edges
 #####
@@ -639,57 +649,54 @@ The sharp filters (those marked (*): Keys, Simon, Rifman, Mitchell, Lanczos4,
 Lanczos6 and Sinc4) overshoot near hard edges: they give values below 0 and
 above 1, and halos around the edges. What limits this depends on the version
 of the node. Version 2 of Transform and TransformMasked, the version a new
-node uses, has two checkboxes, **Clamp** and **Deringing**, which do
-different things. Version 1 of Transform and TransformMasked, which the
-projects made with Natron 2.5 keep, and the other nodes of this page have
+node uses, has two checkboxes, **Clamp** and **Deringing**, which do different
+things. The other nodes of this page, and version 1 of Transform and
+TransformMasked (which projects made with Natron 2.5 and earlier keep), have
 only Clamp, which limits the overshoot.
 
 Clamp in version 1 and in the other nodes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Clamp** clamps the result of each stage of a filter marked (*) to the range
-of the source pixels near the sample: with the plain filter, the 2 × 2
-nearest pixels; with Exact (where the image is shrunk) and Rows, every pixel
-the kernel reads; with Feline, the 2 × 2 nearest values of each probe's
-blurred source. A halo can then not go beyond the values on either side of
-the edge. Use it on mattes and on images that must not become negative. It
-is off by default.
+of the source pixels near the sample: with the plain filter, the 2 × 2 nearest
+pixels; with Exact (where the image is shrunk) and Rows, every pixel the
+kernel reads; with Feline, the 2 × 2 nearest values of each probe's blurred
+source; with Supersampling, the 2 × 2 nearest pixels of its centre sample, the
+only one that uses the chosen filter. A halo can then not go beyond the values
+on either side of the edge. Use it on mattes and on images that must not
+become negative. It is off by default.
 
-Clamp in the new major versions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Clamp in version 2
+~~~~~~~~~~~~~~~~~~
 
 In version 2 of Transform and TransformMasked, **Clamp** sets the negative
 output values to 0, with every filter, before the mask and Mix. Values above 0
 are kept, the overshoot above 1 of the sharp filters included. With Downscale
-Filtering Rows, Clamp also sets to 0 the negative results of the first
-filtering pass, across the output row, before the pass along it; the other
-options set only the output to 0, so where that first pass goes below 0, Rows
-gives a different result. Where the transform is the identity (without motion
-blur, and with the same pixel aspect ratio in and out), the source passes
-through, whatever the filter and Deringing, and Clamp only sets its negative
-values to 0; the older Clamp filters there. Use it on mattes and on images
-that must not become negative. It is off by default.
+Filtering Rows, Clamp also sets to 0 the negative results of the first step of
+Rows (across the output row), so Rows can differ from the other options there.
+Where the transform is the identity (no motion blur, the same pixel aspect
+ratio in and out), the source passes through unfiltered, whatever the filter
+and Deringing, and Clamp only sets its negative values to 0 (in version 1,
+Clamp makes the node filter the image even there). Use it on mattes and on
+images that must not become negative. It is off by default.
 
 Deringing
 ~~~~~~~~~
 
 **Deringing**, next to Clamp in version 2 of Transform and TransformMasked,
-limits the ringing of the filters marked (*) to the range of the nearby source
-values, one filtering pass at a time. With the plain filter, the interpolation
-along the source row is limited to the 2 values nearest the sample in that
-row, then the interpolation along the column to the 2 row results nearest it,
-so the result stays within the 2 × 2 nearest pixels. With Exact, where the
-image is shrunk, each pass is limited to all the values it read: the sum along
-each source row to the pixels it read in that row, then the sum of these row
-results to their range. Rows filters across the output row, then along it,
-each pass limited to all the values it read. With Feline, each probe is
-limited as with the plain filter, on the blurred source, and with
-Supersampling, its centre sample. As each pass is limited on its own,
-Deringing lets less ringing through than the older Clamp with Exact and Rows;
-elsewhere, it limits the ringing as the older Clamp does. The other filters
-can't overshoot, and Deringing doesn't change them. Source values outside 0 to
-1 are kept: a negative source stays negative unless Clamp is on too. With both
-on, each pass is limited first, then Clamp sets the negative values to zero.
+removes the halos of the filters marked (*): turn it on when a sharp filter
+leaves dark or bright fringes along hard edges. It limits each filtering pass,
+along the source rows and then along the columns, to the range of the nearby
+values: with the plain filter, the 2 values nearest the sample, so the result
+stays within the range of the 2 × 2 nearest pixels, as with the Clamp of
+version 1. Feline limits each probe the same way, on its blurred source, and
+Supersampling its centre sample. With Exact where the image is shrunk, each
+pass is limited to all the values it read; Rows limits its step across the
+output row to the pixels it read, then its step along the row to those
+results. Both let less ringing through than the Clamp of version 1. The other
+filters can't overshoot, and Deringing doesn't change them. Source values
+outside 0 to 1 are kept: for a matte, turn Clamp on too, which then sets the
+negative values to 0 after Deringing (with Rows, also between its two steps).
 Deringing is off by default.
 
 See also
