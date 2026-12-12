@@ -2682,6 +2682,12 @@ parseTokenFrom(int fromDim,
         }
     }
 
+    // A call that leaves out its last argument, the dimension, as in getValueAtTime(frame - 1), reads the dimension 0:
+    // the default of getValueAtTime(), getDerivativeAtTime() and getIntegrateFromTimeToTime() in Python, and the only
+    // dimension of a parameter whose getValueAtTime() has no dimension argument (BooleanParam, StringParam)
+    if ( !returnsTuple && (dimensionParamPos > 0) && ( (int)params.size() == dimensionParamPos ) ) {
+        params.push_back("0");
+    }
 
     //The get() function does not always returns a tuple
     if ( params.empty() ) {
