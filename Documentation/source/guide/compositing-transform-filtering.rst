@@ -32,8 +32,8 @@ image moves by whole pixels. The sharp ones give some pixels negative weights:
 near a hard edge they overshoot, which shows as a halo (this is called
 ringing). Mitchell, Parzen and Notch are not interpolating: they blur
 slightly, even where the image moves by whole pixels. Where the node doesn't
-transform the image at all, the source passes through, unless Clamp is on in a
-node that has no Deringing.
+transform the image at all, the source passes through, unless Clamp is on in
+version 1 of Transform and TransformMasked or in another transform node.
 
 **Downscale filtering.** Where the transform shrinks the image, one output
 pixel covers many source pixels; the area it covers in the source is its
@@ -147,13 +147,13 @@ other integers: it gives back a source pixel's value at its centre, so an
 image that is only moved by whole pixels is not changed. A filter whose kernel
 has **negative lobes** sharpens, and it **rings**: near a sharp edge it
 overshoots, which shows as a dark or bright halo, and it can give values below
-0 or above 1. A filter that is not interpolating **blurs**, even where nothing
-moves. The tooltips of the Filter menu mark the filters that can overshoot
-with (*), and the ones that change the image even without movement with (+).
-Where the node doesn't transform the image at all (the identity, without
-motion blur), the source passes through unfiltered, whatever the filter,
-unless Clamp is on in a node that has no Deringing (see `Clamp and
-Deringing`_).
+0 or above 1. A filter that is not interpolating **blurs**, even where the
+image moves by whole pixels. The tooltips of the Filter menu mark the filters
+that can overshoot with (*), and the ones that change the image even without
+movement with (+). Where the node doesn't transform the image at all (the
+identity, without motion blur), the source passes through unfiltered, whatever
+the filter, unless Clamp is on in version 1 of Transform and TransformMasked
+or in another transform node (see `Clamp and Deringing`_).
 
 .. list-table::
    :header-rows: 1
@@ -685,19 +685,19 @@ Deringing
 
 **Deringing**, next to Clamp in version 2 of Transform and TransformMasked,
 removes the halos of the filters marked (*): turn it on when a sharp filter
-leaves dark or bright fringes along hard edges. It limits each filtering pass,
-along the source rows and then along the columns, to the range of the nearby
-values: with the plain filter, the 2 values nearest the sample, so the result
-stays within the range of the 2 × 2 nearest pixels, as with the Clamp of
-version 1. Feline limits each probe the same way, on its blurred source, and
-Supersampling its centre sample. With Exact where the image is shrunk, each
-pass is limited to all the values it read; Rows limits its step across the
-output row to the pixels it read, then its step along the row to those
-results. Both let less ringing through than the Clamp of version 1. The other
-filters can't overshoot, and Deringing doesn't change them. Source values
-outside 0 to 1 are kept: for a matte, turn Clamp on too, which then sets the
-negative values to 0 after Deringing (with Rows, also between its two steps).
-Deringing is off by default.
+leaves dark or bright fringes along hard edges. It limits each filtering pass
+(along the source rows, then along the columns; Rows has its own two steps,
+below) to the range of the nearby values: with the plain filter, the 2 values
+nearest the sample, so the result stays within the range of the 2 × 2 nearest
+pixels, as with the Clamp of version 1. Feline limits each probe the same way,
+on its blurred source, and Supersampling its centre sample. With Exact where
+the image is shrunk, each pass is limited to all the values it read; Rows
+limits its step across the output row to the pixels it read, then its step
+along the row to those results. Both let less ringing through than the Clamp
+of version 1. The other filters can't overshoot, and Deringing doesn't change
+them. Source values outside 0 to 1 are kept: for a matte, turn Clamp on too,
+which then sets the negative values to 0 after Deringing (with Rows, also
+between its two steps). Deringing is off by default.
 
 See also
 ########
