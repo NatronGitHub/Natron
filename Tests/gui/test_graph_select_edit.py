@@ -121,6 +121,7 @@ def rename_dialog(node, label, hide_deactivates):
     dialog.finished.connect(lambda result: _finished.append(result))
     field = dialog.findChild(QtWidgets.QLineEdit)
     check(field is not None and field.text() == label, "the rename field: %r" % (field and field.text()))
+    check(field.selectedText() == label, "the rename field opens with %r selected, not its name" % field.selectedText())
     return field
 
 
@@ -140,8 +141,7 @@ for hide_deactivates in (False, True):
     what = " (the hide deactivates the dialog)" if hide_deactivates else ""
     field = rename_dialog(d, label, hide_deactivates)
     new_label = "Renamed" + ("2" if hide_deactivates else "")
-    field.selectAll()
-    type_text(field, new_label)  # replaces the selected text
+    type_text(field, new_label)  # replaces the selected name
     check(field.text() == new_label, "typed name: %r" % field.text())
     index = undo_index("NodeGraph")
     press_key(field, "Return")  # the field ignores Return: the dialog gets it

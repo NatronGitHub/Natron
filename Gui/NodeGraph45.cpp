@@ -503,6 +503,7 @@ EditNodeNameDialog::EditNodeNameDialog(const NodeGuiPtr& node,
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     _imp->field = new LineEdit(this);
     _imp->field->setText( QString::fromUtf8( node->getNode()->getLabel().c_str() ) );
+    _imp->field->selectAll(); // typing replaces the name
     mainLayout->addWidget(_imp->field);
 }
 
