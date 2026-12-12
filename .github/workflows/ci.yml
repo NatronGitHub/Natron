@@ -32,15 +32,47 @@ on:
     - 'RB-*'
     tags:
     - 'v*'
-    paths-ignore:
-      - 'Documentation/**'
+    # Only the changes that a job builds or runs start a run (tags always do: GitHub applies no path
+    # filter to tag pushes). Left out: the documentation (Read the Docs builds it, no job reads it), the
+    # root Markdown files (not CHANGELOG.md, which Gui/GuiResources.qrc compiles in), the agent skills,
+    # the issue and pull-request templates, and tools/tart (macOS VM builds) except provision.sh, whose
+    # Mesa version tools/license/check-bundled-licenses_test.sh checks. Never leave out a path that a
+    # step reads (tools/MacPorts: the macOS job; tools/docker, tools/jenkins, tools/MINGW-packages: the
+    # licence and package script tests). A later pattern overrides an earlier one; pull_request has
+    # the same list.
+    paths:
+      - '**'
+      - '!Documentation/**'
+      - '!README.md'
+      - '!INSTALL_*.md'
+      - '!BUGS.md'
+      - '!CONTRIBUTING.md'
+      - '!CODE_OF_CONDUCT.md'
+      - '!OpenColorIO-Configs-README.md'
+      - '!skills/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!tools/tart/**'
+      - 'tools/tart/provision.sh'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
     - master
     - 'RB-*'
-    paths-ignore:
-      - 'Documentation/**'
+    paths:
+      - '**'
+      - '!Documentation/**'
+      - '!README.md'
+      - '!INSTALL_*.md'
+      - '!BUGS.md'
+      - '!CONTRIBUTING.md'
+      - '!CODE_OF_CONDUCT.md'
+      - '!OpenColorIO-Configs-README.md'
+      - '!skills/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - '!.github/PULL_REQUEST_TEMPLATE.md'
+      - '!tools/tart/**'
+      - 'tools/tart/provision.sh'
 
 permissions:
   contents: read
