@@ -33,6 +33,8 @@ extensions = [
     'natron_mermaid',
     # math: KaTeX (sphinxcontrib.katex) in the HTML if installed, else MathJax
     'natron_katex',
+    # SVG figures in the PDF: converted by rsvg-convert if installed, else their text
+    'natron_svg',
     # the OpenFX documentation (see below)
     'natron_openfx',
 ]
