@@ -307,12 +307,16 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
         }
         std::list<std::pair<NodeSerializationPtr, NodePtr> > newNodesMap;
         std::list<std::pair<std::string, NodeGuiPtr> > newNodes;
+        // the serializations of newNodes, in the same order: a child that createNode() refused (a single-instance
+        // OpenFX plug-in) has no node (#2702)
+        std::list<NodeSerializationPtr> newNodesSerializations;
         std::list<NodeGuiSerializationPtr>::const_iterator itUi = nodesUi.begin();
         for (std::list<NodeSerializationPtr>::const_iterator it = nodes.begin(); it != nodes.end(); ++it) {
             NodeGuiSerializationPtr guiS = nodesUi.empty() ?  NodeGuiSerializationPtr() : *itUi;
             NodeGuiPtr newChild = pasteNode(*it, guiS, QPointF(0, 0), collection, parentName, clone, oldNewScriptNamesMapping);
             if (newChild) {
                 newNodes.push_back( std::make_pair( (*it)->getNodeScriptName(), newChild ) );
+                newNodesSerializations.push_back(*it);
                 if ( (*it)->getNodeScriptName() != newChild->getNode()->getScriptName() ) {
                     (*oldNewScriptNamesMapping)[(*it)->getNodeScriptName()] = newChild->getNode()->getScriptName();
                 }
@@ -323,7 +327,7 @@ NodeGraphPrivate::pasteNode(const NodeSerializationPtr & internalSerialization,
                 ++itUi;
             }
         }
-        restoreConnections(nodes, newNodes, *oldNewScriptNamesMapping);
+        restoreConnections(newNodesSerializations, newNodes, *oldNewScriptNamesMapping);
 
         //Restore links once all children are created for alias knobs/expressions
         for (std::list<std::pair<NodeSerializationPtr, NodePtr> > ::iterator it = newNodesMap.begin(); it != newNodesMap.end(); ++it) {
