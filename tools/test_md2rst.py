@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import md2rst  # noqa: E402  (next to this file)
@@ -127,15 +128,24 @@ class ConvertTest(unittest.TestCase):
                 self.assertEqual(md2rst.convert(md), expected)
 
     def test_main_writes_lf(self):
-        """The output file has LF line ends on every platform."""
+        """main() opens the output with newline='\\n', so that it has LF line ends on Windows too."""
+        real_open = open
+        modes = []
+
+        def recording_open(file, mode='r', *args, **kwargs):
+            modes.append((mode, kwargs.get('newline')))
+            return real_open(file, mode, *args, **kwargs)
+
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, 'in.md')
             dst = os.path.join(tmp, 'out.rst')
             with open(src, 'w', encoding='utf-8') as f:
                 f.write('- a\n- b\n')
-            self.assertEqual(md2rst.main(['md2rst.py', src, dst]), 0)
+            with mock.patch('builtins.open', recording_open):
+                self.assertEqual(md2rst.main(['md2rst.py', src, dst]), 0)
             with open(dst, 'rb') as f:
                 self.assertEqual(f.read(), b'-  a\n-  b\n')
+        self.assertIn(('w', '\n'), modes)
 
 
 if __name__ == '__main__':
