@@ -27,7 +27,8 @@
 // - #2143: the part of a cached tile that the rendered image does not cover is transparent black, not stale data;
 // - #2188: while painting, the texture of the last render is reused only for the same frame, view, mipmap level and
 //   texture depth;
-// - #2209: the render that reuses it draws into a copy: the main thread may still be uploading the last one.
+// - #2209: the render that reuses it draws into a copy: the main thread may still be uploading the last one;
+// - #2761: autocontrast counts only the finite values, channel by channel.
 
 // ***** BEGIN PYTHON BLOCK *****
 // from <https://docs.python.org/3/c-api/intro.html#include-files>:
@@ -41,6 +42,7 @@
 #include <cmath> // pow
 #include <cstdlib> // malloc
 #include <cstring> // memset
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -107,6 +109,29 @@ setPixel8(const ImagePtr& img,
         FAIL();
     }
 }
+
+// sets the RGBA channels of pixel (x, y) of a float RGBA image
+void
+setPixelFloat(const ImagePtr& img,
+              int x,
+              int y,
+              float r,
+              float g,
+              float b,
+              float a)
+{
+    Image::WriteAccess acc = img->getWriteRights();
+    float* p = (float*)acc.pixelAt(x, y);
+
+    ASSERT_TRUE(p != NULL);
+    p[0] = r;
+    p[1] = g;
+    p[2] = b;
+    p[3] = a;
+}
+
+const float kInf = std::numeric_limits<float>::infinity();
+const float kNaN = std::numeric_limits<float>::quiet_NaN();
 
 // an RGBA image: r = g = b = 32 + x (an 8-bit ramp), alpha = 255 - x
 ImagePtr
@@ -516,6 +541,70 @@ TEST(ViewerTexture, AutoContrastGainOffset)
     go = autoContrastGainOffset( MinMaxVal() );
     EXPECT_DOUBLE_EQ( 1., go.gain );
     EXPECT_DOUBLE_EQ( 0., go.offset );
+}
+
+// #2761: autocontrast counts only the finite values. One infinite pixel made the gain 0 (+inf: every pixel black)
+// or the offset NaN (-inf: the whole image NaN); a NaN in red dropped the whole pixel from the RGB range, a NaN in
+// green or blue only that channel.
+TEST(ViewerTexture, AutoContrastIgnoresNonFinite)
+{
+    const Color::Lut* luts[] = { NULL, ViewerInstance::lutFromColorspace(eViewerColorSpaceSRGB) };
+    const DisplayChannelsEnum channels[] = { eDisplayChannelsRGB, eDisplayChannelsY, eDisplayChannelsR, eDisplayChannelsA, eDisplayChannelsMatte };
+    const int nChannels = sizeof(channels) / sizeof(channels[0]);
+    const RectI rect(0, 0, kW, kH);
+
+    // a float ramp with one +inf, one -inf and one NaN pixel (every channel) has the range of the ramp: row 1 still
+    // has the values of the pixels of row 0 that are replaced
+    for (int l = 0; l < 2; ++l) {
+        for (int c = 0; c < nChannels; ++c) {
+            const int alphaIndex = (channels[c] == eDisplayChannelsA) ? 3 : -1;
+            const MinMaxVal ref = findAutoContrastVminVmax(makeRamp(eImageBitDepthFloat), luts[l], channels[c], alphaIndex, rect);
+            ImagePtr img = makeRamp(eImageBitDepthFloat);
+            setPixelFloat(img, 0, 0, kInf, kInf, kInf, kInf);
+            setPixelFloat(img, kW / 2, 0, -kInf, -kInf, -kInf, -kInf);
+            setPixelFloat(img, kW - 1, 0, kNaN, kNaN, kNaN, kNaN);
+            const MinMaxVal range = findAutoContrastVminVmax(img, luts[l], channels[c], alphaIndex, rect);
+            EXPECT_DOUBLE_EQ(range.min, ref.min) << "lut " << l << " channels " << channels[c];
+            EXPECT_DOUBLE_EQ(range.max, ref.max) << "lut " << l << " channels " << channels[c];
+            const AutoContrastGainOffset go = autoContrastGainOffset(range);
+            EXPECT_NEAR(0., ref.min * go.gain + go.offset, 1e-12) << "lut " << l << " channels " << channels[c];
+            EXPECT_NEAR(1., ref.max * go.gain + go.offset, 1e-12) << "lut " << l << " channels " << channels[c];
+        }
+    }
+
+    // a NaN in R, in G or in B drops only that channel: the other two give the range [-1, 2] of the image
+    const DisplayChannelsEnum rgbChannels[] = { eDisplayChannelsRGB, eDisplayChannelsMatte };
+    for (int k = 0; k < 3; ++k) {
+        float v[3];
+        v[(k + 1) % 3] = 2.f;
+        v[(k + 2) % 3] = -1.f;
+        v[k] = kNaN;
+        ImagePtr img = makeRamp(eImageBitDepthFloat);
+        setPixelFloat(img, 5, 0, v[0], v[1], v[2], 1.f);
+        for (int c = 0; c < 2; ++c) {
+            const MinMaxVal range = findAutoContrastVminVmax(img, NULL, rgbChannels[c], -1, rect);
+            EXPECT_DOUBLE_EQ(-1., range.min) << "NaN in channel " << k << " channels " << rgbChannels[c];
+            EXPECT_DOUBLE_EQ(2., range.max) << "NaN in channel " << k << " channels " << rgbChannels[c];
+        }
+    }
+
+    // no finite value: gain 1 and offset 0, as for an empty RoI
+    ImagePtr img = makeImage(eImageBitDepthFloat);
+    const float nonFinite[] = { kInf, -kInf, kNaN };
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            const float f = nonFinite[(x + y) % 3];
+            setPixelFloat(img, x, y, f, nonFinite[(x + y + 1) % 3], nonFinite[(x + y + 2) % 3], f);
+        }
+    }
+    for (int l = 0; l < 2; ++l) {
+        for (int c = 0; c < nChannels; ++c) {
+            const int alphaIndex = (channels[c] == eDisplayChannelsA) ? 3 : -1;
+            const AutoContrastGainOffset go = autoContrastGainOffset( findAutoContrastVminVmax(img, luts[l], channels[c], alphaIndex, rect) );
+            EXPECT_EQ(1., go.gain) << "lut " << l << " channels " << channels[c];
+            EXPECT_EQ(0., go.offset) << "lut " << l << " channels " << channels[c];
+        }
+    }
 }
 
 // #2188: while painting, the viewer reuses the texture of its last render only if it shows the same image, in a texture
