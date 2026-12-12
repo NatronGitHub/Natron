@@ -394,6 +394,12 @@ public:
 
     NodeGuiPtr getNode() const;
 
+    /**
+     * @brief The undo command of the rename typed in the accepted dialog, to push, or none for no rename: the name
+     * unchanged or empty, or a Python keyword (after an error dialog).
+     **/
+    std::unique_ptr<QUndoCommand> createRenameCommand() const;
+
     virtual void done(int r) OVERRIDE FINAL;
 
 private:

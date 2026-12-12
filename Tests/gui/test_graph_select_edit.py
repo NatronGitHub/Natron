@@ -1,8 +1,9 @@
 # Node Graph (#2316, https://github.com/NatronGitHub/Natron/issues/2316): selecting nodes (click, Shift+click,
-# rubber band, Ctrl+A, upstream/downstream with the arrow keys), moving them with the mouse, renaming (N, then Return,
-# Escape or a click elsewhere, also where the dialog's hide deactivates it: #2789,
+# rubber band, Ctrl+A, upstream/downstream with the arrow keys), moving them with the mouse, renaming (N, then Return
+# or a click elsewhere, which rename, or Escape, which cancels, also where the dialog's hide deactivates it: #2789,
 # https://github.com/NatronGitHub/Natron/issues/2789),
-# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit.
+# disabling (D), deleting (Backspace) and rearranging (L) them, with the undo and redo of each edit. A name erased
+# renames nothing and adds no undo step.
 import os
 
 import NatronGuiTest
@@ -116,7 +117,8 @@ def rename_dialog(node, label, hide_deactivates):
     if hide_deactivates:
         _kept.append(HideDeactivates())
         dialog.installEventFilter(_kept[-1])
-    # the dialog is accepted or rejected once: its handler runs once (the hide of a closed dialog doesn't close it again)
+    # the dialog is accepted or rejected once: its handler runs once (the hide of a closed dialog doesn't close it
+    # again)
     _finished[:] = []
     dialog.finished.connect(lambda result: _finished.append(result))
     field = dialog.findChild(QtWidgets.QLineEdit)
@@ -156,29 +158,77 @@ for hide_deactivates in (False, True):
     check(d.getLabel() == new_label, "redo did not rename %s again%s: %r" % (label, what, d.getLabel()))
     label = new_label
 # Escape cancels the rename: the name and the undo history stay
-undo_text = undo_action_text()
 field = rename_dialog(d, label, True)
-field.selectAll()
-type_text(field, "Cancelled")
+type_text(field, "Cancelled")  # replaces the selected name
+index = undo_index("NodeGraph")
 press_key(field, "Escape")
 wait_idle()
 check_closed_once("Escape")
 check(d.getLabel() == label, "Escape in the rename dialog renamed D: %r" % d.getLabel())
-check(undo_action_text() == undo_text, "Escape in the rename dialog added the undo step %r" % undo_action_text())
-# a click elsewhere, which deactivates the dialog, cancels the rename too
+check(undo_index("NodeGraph") == index, "Escape in the rename dialog: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
+
+
+def click_elsewhere(dialog):
+    """What a click in another window does to the rename dialog: it deactivates it."""
+    if NO_FOCUS:
+        # no window is active: send the activation change that the click makes
+        QtWidgets.QApplication.sendEvent(dialog, QtCore.QEvent(QtCore.QEvent.ActivationChange))
+    else:
+        dialog.parentWidget().window().activateWindow()
+    wait_until(lambda: not rename_dialogs(), 5.0)
+
+
+# a click elsewhere, which deactivates the dialog, commits the typed name, with one undo step, as Return does
 field = rename_dialog(d, label, True)
-field.selectAll()
 type_text(field, "Elsewhere")
-dialog = rename_dialogs()[0]
-if NO_FOCUS:
-    # no window is active: send the activation change that the click makes
-    QtWidgets.QApplication.sendEvent(dialog, QtCore.QEvent(QtCore.QEvent.ActivationChange))
-else:
-    dialog.parentWidget().window().activateWindow()
-wait_until(lambda: not rename_dialogs(), 5.0)
+index = undo_index("NodeGraph")
+click_elsewhere(rename_dialogs()[0])
 check_closed_once("a click elsewhere")
-check(d.getLabel() == label, "a click elsewhere renamed D: %r" % d.getLabel())
-check(undo_action_text() == undo_text, "a click elsewhere added the undo step %r" % undo_action_text())
+check(d.getLabel() == "Elsewhere", "a click elsewhere did not rename D: %r" % d.getLabel())
+check(undo_index("NodeGraph") == index + 1, "a click elsewhere in the rename dialog: the undo index went from %d to %d"
+      % (index, undo_index("NodeGraph")))
+undo()
+check(d.getLabel() == label, "undo of the rename by a click elsewhere: %r" % d.getLabel())
+redo()
+label = "Elsewhere"
+# with nothing typed, a click elsewhere, or Return, adds no undo step
+for close in ("click", "Return"):
+    field = rename_dialog(d, label, True)
+    index = undo_index("NodeGraph")
+    if close == "click":
+        click_elsewhere(rename_dialogs()[0])
+    else:
+        press_key(field, "Return")
+        wait_idle()
+    check_closed_once("%s with the name unchanged" % close)
+    # the index, not the text of Edit > Undo: the last step is already a "Rename node"
+    check(d.getLabel() == label and undo_index("NodeGraph") == index,
+          "%s with the name unchanged: the label %r, the undo index went from %d to %d"
+          % (close, d.getLabel(), index, undo_index("NodeGraph")))
+# the name erased (Backspace on the selected name, or spaces typed over it): a click elsewhere, or Return, renames
+# nothing and adds no undo step, without an error dialog
+for close, typed in (("click", None), ("Return", None), ("click", "  ")):
+    what = "%s with the name %s" % (close, "erased" if typed is None else "replaced by spaces")
+    field = rename_dialog(d, label, True)
+    if typed is None:
+        press_key(field, "Backspace")
+    else:
+        type_text(field, typed)
+    check(field.text().strip() == "", "%s: the field shows %r" % (what, field.text()))
+    index = undo_index("NodeGraph")
+    NatronGuiTest.clearDialogLog()
+    if close == "click":
+        click_elsewhere(rename_dialogs()[0])
+    else:
+        press_key(field, "Return")
+        wait_idle()
+    check_closed_once(what)
+    check(d.getLabel() == label and d.getScriptName() == label, "%s renamed D: label %r, script name %r"
+          % (what, d.getLabel(), d.getScriptName()))
+    check(undo_index("NodeGraph") == index, "%s: the undo index went from %d to %d"
+          % (what, index, undo_index("NodeGraph")))
+    check(NatronGuiTest.getDialogLog() == [], "%s showed %r" % (what, NatronGuiTest.getDialogLog()))
 
 # D disables the selected nodes; undo enables them again (Dots have no "disable" parameter)
 g1 = app.createNode(GENERATOR)
