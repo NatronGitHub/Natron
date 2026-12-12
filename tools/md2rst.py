@@ -10,9 +10,16 @@ code blocks, emphasis, code, links, images, smart quotes and dashes). It reads M
 pandoc's Markdown reader does, and writes reST the way pandoc 2.3.1's reST writer does.
 
 It also reads, as pandoc does, TeX math ($...$, written as :math: roles or math directives),
-subscripts (~x~), superscripts (^x^) and strikeout (~~x~~). Not supported, their characters kept
-as they are: footnotes, citations, raw TeX, definition lists, block quotes, and the simple,
-multiline and grid tables of the Markdown input (pipe tables are supported).
+subscripts (~x~), superscripts (^x^), strikeout (~~x~~) and horizontal rules.
+
+Where pandoc 2.3.1 wrote invalid or wrong reST, the output differs: every backslash in the text is
+escaped, and *_|` are also escaped inside a word next to a non-alphanumeric character (see
+escape_string); block-level HTML is written as a raw HTML block (pandoc made a <div> a container).
+
+Not supported, their characters kept as they are: footnotes, citations, raw TeX, definition lists,
+block quotes, implicit figures (an image alone in a paragraph stays an inline image), and the
+simple, multiline and grid tables of the Markdown input (pipe tables are supported). Brackets or
+emphasis nested hundreds deep exceed Python's recursion limit.
 
 Usage: md2rst.py input.md output.rst
 """
@@ -29,10 +36,7 @@ sec. Sen. Sep. Sept. Sgt. Sr. St. vol. vs.""".split())
 
 NBSP = '\u00a0'
 CODE_BLANK = '\x00'  # an empty line inside a code block (not a collapsible blank line)
-
-
-def is_alnum(c):
-    return c.isalnum()
+MATH_END = '\x01'  # the end of a display math directive, inside a paragraph
 
 
 def is_hs_space(c):
@@ -88,10 +92,6 @@ def trim_inlines(lst):
     while j > i and lst[j - 1][0] in sp:
         j -= 1
     return lst[i:j]
-
-
-class Fail(Exception):
-    pass
 
 
 ENTITY_RE = re.compile(r'&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);')
@@ -150,7 +150,7 @@ class InlineParser:
         self.last_str_pos, self.quote_ctx, self.allow_links = st
 
     # -- entry points
-    def inlines(self, pos=0, end=None):
+    def inlines(self, pos=0):
         """many inline, up to the end (or until the parser fails)."""
         out = []
         while pos < self.n:
@@ -199,7 +199,7 @@ class InlineParser:
         p = pos
         while p < self.n:
             c = self.s[p]
-            if is_alnum(c):
+            if c.isalnum():
                 p += 1
             elif c == '.' and self.at(p + 1) != '.':
                 p += 1
@@ -214,7 +214,7 @@ class InlineParser:
             r = self.p_whitespace(p)
             if r is None:
                 r = self.p_endline(p)
-            if r is not None and is_alnum(self.at(r[1])):
+            if r is not None and self.at(r[1]).isalnum():
                 ils = r[0]
                 if ils == [('Space',)]:
                     return [('Str', result), ('Str', NBSP)], r[1]
@@ -291,7 +291,7 @@ class InlineParser:
     def ender(self, c, k, pos):
         if not self.s.startswith(c * k, pos):
             return None
-        if c == '_' and is_alnum(self.at(pos + k)):
+        if c == '_' and self.at(pos + k).isalnum():
             return None
         return pos + k
 
@@ -379,7 +379,6 @@ class InlineParser:
                 continue
             # try (string [c,c] >> notFollowedBy (ender c 1) >> two c mempty)
             if self.s.startswith(c * 2, pos) and self.ender(c, 1, pos + 2) is None:
-                st = self.save()
                 r = self.two(c, [], pos + 2)
                 for x in r[0]:
                     meld(contents, x)
@@ -400,7 +399,7 @@ class InlineParser:
             if p >= self.n:
                 return None
             c = self.s[p]
-            if c == '\\' and p + 1 < self.n and not is_alnum(self.s[p + 1]):
+            if c == '\\' and p + 1 < self.n and not self.s[p + 1].isalnum():
                 p += 2
                 continue
             if c == '`':
@@ -476,7 +475,7 @@ class InlineParser:
                     p = q
                 elif c == ')':
                     break
-                elif c == '\\' and p + 1 < self.n and not is_alnum(self.s[p + 1]):
+                elif c == '\\' and p + 1 < self.n and not self.s[p + 1].isalnum():
                     chunks.append(self.s[p + 1])
                     p += 2
                 else:
@@ -671,7 +670,7 @@ class InlineParser:
         if self.at(pos) != '\\':
             return None
         c = self.at(pos + 1)
-        if c == '' or is_alnum(c):
+        if c == '' or c.isalnum():
             return None
         return [('Str', NBSP if c == ' ' else c)], pos + 2
 
@@ -702,15 +701,18 @@ class InlineParser:
         old = self.quote_ctx
         self.quote_ctx = 'D'
         contents = []
+        first = True  # pandoc's many1Till: an empty "" stays text
         while True:
-            e = self.quote_char(p, '"”\u0094', ('quot', '#8221', '#148', '#34', 'rdquo'))
-            if e is not None:
-                self.quote_ctx = old
-                return [('Quoted', 'D', contents)], e
+            if not first:
+                e = self.quote_char(p, '"”\u0094', ('quot', '#8221', '#148', '#34', 'rdquo'))
+                if e is not None:
+                    self.quote_ctx = old
+                    return [('Quoted', 'D', contents)], e
             r = self.inline(p)
             if r is None:
                 self.quote_ctx = old
                 return None
+            first = False
             for x in r[0]:
                 meld(contents, x)
             p = r[1]
@@ -728,7 +730,7 @@ class InlineParser:
         while True:
             if not first:
                 e = self.quote_char(p, "'’\u0092", ('#8217', '#146', '#39', 'rsquo'))
-                if e is not None and not is_alnum(self.at(e)):
+                if e is not None and not self.at(e).isalnum():
                     self.quote_ctx = old
                     return [('Quoted', 'S', contents)], e
             r = self.inline(p)
@@ -789,6 +791,13 @@ LIST_BULLET_RE = re.compile(r'^( {0,3})([-*+])([ \t]+|$)')
 LIST_ORDERED_RE = re.compile(r'^( {0,3})([0-9]+)([.)])([ \t]+|$)')
 ATX_RE = re.compile(r'^(#{1,6})([ \t]+(.*?))?[ \t]*$')
 FENCE_RE = re.compile(r'^( {0,3})(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$')
+HTML_BLOCK_RE = re.compile(r'^ {0,3}</?([A-Za-z][A-Za-z0-9]*)[\s/>]')
+# pandoc's blockHtmlTags
+HTML_BLOCK_TAGS = set('''address article aside blockquote body button canvas caption center col colgroup dd
+details dir div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr
+html iframe isindex legend li link map menu meta nav noframes noscript object ol optgroup option p pre
+progress script section source style table tbody td textarea tfoot th thead title tr ul video'''.split())
+HRULE_RE = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
 PIPE_SEP_CELL_RE = re.compile(r'^[ \t]*:?-+:?[ \t]*$')
 
 
@@ -840,7 +849,7 @@ def split_pipe_row(row):
             if m:
                 i = m.end()
                 continue
-        if c == '\\' and i + 1 < n and not is_alnum(s[i + 1]):
+        if c == '\\' and i + 1 < n and not s[i + 1].isalnum():
             i += 2
             continue
         if c == '|':
@@ -931,6 +940,15 @@ class BlockParser:
                 blocks.append(('RawBlock', 'html', '\n'.join(text).strip(' \t\n')))
                 i = j + 1
                 continue
+            # block-level HTML: passed through, up to the next blank line
+            m = HTML_BLOCK_RE.match(line)
+            if m and m.group(1).lower() in HTML_BLOCK_TAGS:
+                j = i
+                while j < n and not is_blank(lines[j]):
+                    j += 1
+                blocks.append(('RawBlock', 'html', '\n'.join(lines[i:j]).strip(' \t\n')))
+                i = j
+                continue
             # ATX header
             m = ATX_RE.match(line)
             if m and line.startswith('#'):
@@ -955,7 +973,7 @@ class BlockParser:
                     i = j
                     continue
             # indented code block
-            if expand_tabs(line).startswith('    ') and not in_list:
+            if expand_tabs(line).startswith('    '):
                 j = i
                 body = []
                 while j < n and (expand_tabs(lines[j]).startswith('    ') or is_blank(lines[j])):
@@ -966,6 +984,11 @@ class BlockParser:
                     j -= 1
                 blocks.append(('CodeBlock', None, '\n'.join(body)))
                 i = j
+                continue
+            # horizontal rule (before lists: "* * *" and "- - -" are rules)
+            if HRULE_RE.match(line):
+                blocks.append(('HorizontalRule',))
+                i += 1
                 continue
             # lists
             lm = list_marker(line)
@@ -984,7 +1007,12 @@ class BlockParser:
                 para.append(lines[j])
                 j += 1
             text = '\n'.join(para)
-            blocks.append(('Para', parse_inlines(text)))
+            # pandoc's para: a Para if a blank line or a fence follows, else a Plain (only in a list
+            # item, where the raw text can end without a blank line)
+            para_kind = 'Para'
+            if in_list and not (j < n and (is_blank(lines[j]) or FENCE_RE.match(lines[j]))):
+                para_kind = 'Plain'
+            blocks.append((para_kind, parse_inlines(text)))
             i = j
         return blocks
 
@@ -1012,15 +1040,23 @@ class BlockParser:
         heads, _ = split_pipe_row(head)
         seps, _ = split_pipe_row(lines[j])
         ncols = len(seps)
+
+        def pad(cells):
+            # as many cells as the separator line has columns (pandoc pads or cuts a row)
+            return cells[:ncols] + [''] * (ncols - len(cells))
+
         j += 1
         rows = []
         while j < n and not is_blank(lines[j]) and '|' in lines[j]:
             row, j = read_row(j)
-            cells, open_pipe = split_pipe_row(row)
-            rows.append(cells[:ncols])
-        heads = heads[:ncols]
-        to_cell = lambda c: ([('Plain', parse_inlines(c))] if parse_inlines(c) else [])
-        return j, ('Table', [to_cell(c) for c in heads], [[to_cell(c) for c in r] for r in rows])
+            cells, _ = split_pipe_row(row)
+            rows.append(pad(cells))
+
+        def to_cell(text):
+            inlines = parse_inlines(text)
+            return [('Plain', inlines)] if inlines else []
+
+        return j, ('Table', [to_cell(c) for c in pad(heads)], [[to_cell(c) for c in r] for r in rows])
 
     def header(self, level, text):
         inlines = parse_inlines(text)
@@ -1043,7 +1079,6 @@ class BlockParser:
         kind, delim, _, start = lm
         n = len(lines)
         items = []
-        loose = False
         j = i
         while j < n:
             m = list_marker(lines[j])
@@ -1053,7 +1088,6 @@ class BlockParser:
             first = lines[j][width:] if len(lines[j]) >= width else ''
             body = [first]
             j += 1
-            blank_inside = False
             while j < n:
                 ln = lines[j]
                 if is_blank(ln):
@@ -1063,7 +1097,6 @@ class BlockParser:
                         k += 1
                     if k < n and len(expand_tabs(lines[k])) - len(expand_tabs(lines[k]).lstrip(' ')) >= width:
                         body.extend([''] * (k - j))
-                        blank_inside = True
                         j = k
                         continue
                     break
@@ -1073,22 +1106,20 @@ class BlockParser:
                     break
                 body.append(exp[min(ind, width):] if ind >= width else exp.lstrip(' '))
                 j += 1
-            # blank lines between this item and the next one
+            # the blank lines after the item belong to it (pandoc's rawListItem)
             k = j
             while k < n and is_blank(lines[k]):
                 k += 1
+            body.extend([''] * (k - j))
             nxt = list_marker(lines[k]) if k < n else None
             if k > j and nxt and nxt[0] == kind and nxt[1] == delim:
-                loose = True
                 j = k
-            items.append((body, blank_inside))
-        parsed = []
-        for body, blank_inside in items:
-            bl = self.parse(body, in_list=True)
-            parsed.append(bl)
-        if not loose:
-            parsed = [[('Plain', b[1]) if b[0] == 'Para' else b for b in bl] for bl in parsed]
-            # an item with several paragraphs (blank lines inside) keeps them
+            items.append(body)
+        parsed = [self.parse(body, in_list=True) for body in items]
+        # pandoc's compactify: the last item's final Para becomes a Plain if it is the only Para
+        if parsed and parsed[-1] and parsed[-1][-1][0] == 'Para' \
+                and sum(b[0] == 'Para' for bl in parsed for b in bl) == 1:
+            parsed[-1][-1] = ('Plain', parsed[-1][-1][1])
         if kind == 'bullet':
             return j, ('BulletList', parsed)
         return j, ('OrderedList', start, delim, parsed)
@@ -1101,17 +1132,17 @@ class BlockParser:
 def escape_string(s):
     """Escape reST markup characters in a Str.
 
-    pandoc 2.3.1 escapes them only as the first or last character of the Str. Inside the Str, `*`_|
-    are also escaped next to a character that is not alphanumeric, where reST would read them as
-    the start or end of inline markup: "(|x|)", "Exif:*)", "[*10000]" or "Juan_Gris_-_Portrait"
-    are not valid reST otherwise. Between two alphanumerics ("Size*max", "num_cores") they stay.
+    pandoc 2.3.1 escapes \\`*_| only as the first or last character of the Str, which leaves invalid
+    or wrong reST. Here a backslash is always escaped (reST would take it as an escape), and `*_|
+    inside the Str are escaped next to a character that is not alphanumeric, where reST would read
+    them as the start or end of inline markup ("(|x|)", "Exif:*)", "[*10000]",
+    "Juan_Gris_-_Portrait"). Between two alphanumerics ("Size*max", "num_cores") they stay.
     """
     out = []
     n = len(s)
     for i, c in enumerate(s):
-        if c in '\\`*_|' and (i == 0 or i == n - 1):
-            out.append('\\')
-        elif c in '`*_|' and not (s[i - 1].isalnum() and s[i + 1].isalnum()):
+        if c == '\\' or (c in '`*_|' and (i == 0 or i == n - 1
+                                        or not (s[i - 1].isalnum() and s[i + 1].isalnum()))):
             out.append('\\')
         out.append(c)
     return ''.join(out)
@@ -1122,6 +1153,7 @@ COMPLEX = STYLES + ('Link', 'Image', 'Code', 'Math')
 
 
 def ok_after_complex(y):
+    """Whether y can follow a complex inline without an escaped space (pandoc's okAfterComplex)."""
     t = y[0]
     if t in ('Space', 'SoftBreak', 'LineBreak'):
         return True
@@ -1132,6 +1164,7 @@ def ok_after_complex(y):
 
 
 def ok_before_complex(x):
+    """Whether x can precede a complex inline without an escaped space (pandoc's okBeforeComplex)."""
     t = x[0]
     if t in ('Space', 'SoftBreak', 'LineBreak'):
         return True
@@ -1182,6 +1215,7 @@ def strip_space(lst):
 
 
 def flatten(outer):
+    """Lift inlines nested in a styled inline out of it, as reST can't nest them (pandoc's flatten)."""
     contents = children(outer)
     if not contents:
         return [outer]
@@ -1223,6 +1257,7 @@ def has_contents(x):
 
 
 def transform_inlines(lst):
+    """Insert escaped spaces around complex inlines and flatten nesting (pandoc's transformInlines)."""
     out = []
     for x in lst:
         for y in flatten(x):
@@ -1272,14 +1307,18 @@ def walk_transform(lst):
 
 class Writer:
     def __init__(self):
-        self.images = []   # (label inlines, url, attrs)
+        self.images = []   # (label inlines, url, attrs, link target or None)
 
     def inlines(self, lst):
         text = self.write_inlines(walk_transform(lst))
         # a line break is pandoc's cr: a new line, unless the line is empty (no blank lines)
         if '.. math::' not in text:
             text = re.sub(r' *\n[ \n]*', '\n', text).lstrip('\n')
-        return text
+        else:
+            # text that follows display math starts with an escaped space, as in pandoc, so that
+            # it is not read as the directive's content
+            text = re.sub(MATH_END + r' +(?=[^ \n])', r'\\ ', text).lstrip('\n')
+        return text.replace(MATH_END, '')
 
     def write_inlines(self, lst):
         out = []
@@ -1311,8 +1350,8 @@ class Writer:
             if x[1] == 'I':
                 return ':math:`' + x[2] + '`'
             if '\n' in x[2]:
-                return '\n\n.. math::\n\n' + '\n'.join('   ' + l for l in x[2].split('\n')) + '\n\n'
-            return '\n\n.. math:: ' + x[2] + '\n\n'
+                return '\n\n.. math::\n\n' + '\n'.join('   ' + line for line in x[2].split('\n')) + '\n\n' + MATH_END
+            return '\n\n.. math:: ' + x[2] + '\n\n' + MATH_END
         if t == 'Code':
             s = x[1].strip(' \t\n')
             if '`' in s:
@@ -1332,33 +1371,34 @@ class Writer:
                 if src == escape_uri(s) or (src.startswith('mailto:') and src == escape_uri('mailto:' + s)):
                     return src[len('mailto:'):] if src.startswith('mailto:') else src
             if len(label) == 1 and label[0][0] == 'Image':
-                return '|' + self.register_image(label[0]) + '|'
+                return '|' + self.register_image(label[0], src) + '|'
             return '`' + self.write_inlines(strip_space(label)) + ' <' + src + '>`__'
         if t == 'Image':
             return '|' + self.register_image(x) + '|'
         return ''
 
-    def register_image(self, img):
+    def register_image(self, img, target=None):
+        """Return the substitution label of an image (pandoc's registerImage)."""
         _, alt, src, attrs = img
-        for lab, s, a in self.images:
-            if lab == alt and s == src and a == attrs:
+        for lab, s, a, t in self.images:
+            if lab == alt and s == src and a == attrs and t == target:
                 return self.inlines(alt)
         if not alt or alt == [('Str', '')]:
             alt = [('Str', 'image%d' % len(self.images))]
-        self.images.append((alt, src, attrs))
+        self.images.append((alt, src, attrs, target))
         return self.inlines(alt)
 
     # -- blocks: each returns a list of lines, with None for a (collapsible) blank line
-    def blocks(self, blocks, top=False):
+    def blocks(self, blocks):
         out = []
         for b in blocks:
-            out.extend(self.block(b, top))
+            out.extend(self.block(b))
         return out
 
-    def block(self, b, top):
+    def block(self, b):
         t = b[0]
         if t == 'Plain':
-            return [l.rstrip(' ') for l in self.inlines(b[1]).split('\n')]
+            return [line.rstrip(' ') for line in self.inlines(b[1]).split('\n')]
         if t == 'Para':
             inl = b[1]
             if any(x[0] == 'LineBreak' for x in inl):
@@ -1376,7 +1416,7 @@ class Writer:
                     lines.append(('| ' + sub[0]).rstrip())
                     lines.extend(('  ' + s).rstrip() for s in sub[1:])
                 return lines + [None]
-            return [l.rstrip(' ') for l in self.inlines(inl).split('\n')] + [None]
+            return [line.rstrip(' ') for line in self.inlines(inl).split('\n')] + [None]
         if t == 'Header':
             _, level, ident, inl = b
             contents = self.inlines(inl)
@@ -1387,13 +1427,15 @@ class Writer:
             ch = "=-~^'"[level - 1] if level <= 5 else ' '
             return lines + [contents, ch * text_width(contents), None]
         if t == 'RawBlock':
-            return [None, '.. raw:: ' + b[1], None] + ['   ' + l if l else '' for l in b[2].split('\n')] + [None]
+            return [None, '.. raw:: ' + b[1], None] + ['   ' + line if line else '' for line in b[2].split('\n')] + [None]
         if t == 'CodeBlock':
             lang = b[1]
             head = '.. code:: ' + lang if lang else '::'
-            return [head, None] + [('   ' + l) if l.strip(' ') else CODE_BLANK for l in b[2].split('\n')] + [None]
+            return [head, None] + [('   ' + line) if line.strip(' ') else CODE_BLANK for line in b[2].split('\n')] + [None]
         if t == 'Table':
             return self.grid_table(b[1], b[2]) + [None]
+        if t == 'HorizontalRule':
+            return [None, '--------------', None]
         if t == 'BulletList':
             items = [self.list_item('-  ', 3, item) for item in b[1]]
             return [None] + chomp(sum(items, [])) + [None]
@@ -1410,19 +1452,19 @@ class Writer:
         lines = self.blocks(item)
         lines = collapse(lines)
         out = []
-        for k, l in enumerate(lines):
+        for k, line in enumerate(lines):
             if k == 0:
-                out.append((marker + (l or '')).rstrip() if l is not None else marker.rstrip())
-            elif l is None:
+                out.append((marker + (line or '')).rstrip() if line is not None else marker.rstrip())
+            elif line is None:
                 out.append(None)
             else:
-                out.append((' ' * ind + l) if l else '')
+                out.append((' ' * ind + line) if line else '')
         return out
 
     def cell_lines(self, cell):
         lines = chomp(self.blocks(cell))
-        lines = [l for l in collapse(lines)]
-        return [('' if l is None else l) for l in lines]
+        lines = [line for line in collapse(lines)]
+        return [('' if line is None else line) for line in lines]
 
     def grid_table(self, headers, rows):
         raw_headers = [self.cell_lines(c) for c in headers]
@@ -1433,8 +1475,8 @@ class Writer:
             w = 0
             for r in [raw_headers] + raw_rows:
                 if k < len(r):
-                    for l in r[k]:
-                        w = max(w, text_width(l))
+                    for line in r[k]:
+                        w = max(w, text_width(line))
             widths.append(w)
 
         def make_row(cells):
@@ -1444,8 +1486,8 @@ class Writer:
             for li in range(h):
                 parts = []
                 for w, c in cells:
-                    l = c[li] if li < len(c) else ''
-                    parts.append(l + ' ' * (w - text_width(l)))
+                    cell_line = c[li] if li < len(c) else ''
+                    parts.append(cell_line + ' ' * (w - text_width(cell_line)))
                 line = '| ' + ' | '.join(parts) + ' |'
                 out.append(line)
             return out
@@ -1465,9 +1507,9 @@ class Writer:
         return out
 
     def document(self, blocks):
-        body = collapse(self.blocks(blocks, top=True))
+        body = collapse(self.blocks(blocks))
         pics = []
-        for lab, src, attrs in self.images:
+        for lab, src, attrs, target in self.images:
             pics.append('.. |' + self.inlines(lab) + '| image:: ' + src)
             w = attrs.get('width') if attrs else None
             if w:
@@ -1475,6 +1517,8 @@ class Writer:
             h = attrs.get('height') if attrs else None
             if h and not h.endswith('%'):
                 pics.append('   :height: ' + show_dim(h))
+            if target is not None:
+                pics.append('   :target: ' + target)
         lines = body
         if pics:
             lines = chomp(lines) + [None] + pics
@@ -1484,7 +1528,7 @@ class Writer:
             lines.pop(0)
         while lines and lines[-1] is None:
             lines.pop()
-        return '\n'.join('' if l is None else l.rstrip(' ').replace(CODE_BLANK, '') for l in lines) + '\n'
+        return '\n'.join('' if line is None else line.rstrip(' ').replace(CODE_BLANK, '') for line in lines) + '\n'
 
 
 def show_dim(v):
@@ -1527,16 +1571,16 @@ def chomp_lines(lines):
 def collapse(lines):
     """Merge consecutive blank lines (None) into one."""
     out = []
-    for l in lines:
-        if l is None and out and out[-1] is None:
+    for line in lines:
+        if line is None and out and out[-1] is None:
             continue
-        out.append(l)
+        out.append(line)
     return out
 
 
 def convert(md):
     md = md.replace('\r\n', '\n').replace('\r', '\n')
-    lines = md.split('\n')
+    lines = md.split('\n') + ['', '']  # pandoc reads the input with "\n\n" appended
     blocks = BlockParser().parse(lines)
     return Writer().document(blocks)
 
@@ -1548,7 +1592,7 @@ def main(argv):
     with open(argv[1], encoding='utf-8') as f:
         md = f.read()
     rst = convert(md)
-    with open(argv[2], 'w', encoding='utf-8') as f:
+    with open(argv[2], 'w', encoding='utf-8', newline='\n') as f:
         f.write(rst)
     return 0
 

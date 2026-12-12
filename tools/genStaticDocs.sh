@@ -34,7 +34,9 @@ fi
 
 if [ -d "$DOC_FOLDER/source" ]; then
     # the glob must stay outside the quotes, or stale node group pages are kept
-    rm -rf "$DOC_FOLDER"/source/_group*.rst "$DOC_FOLDER/source/_nodes.rst" "$DOC_FOLDER/source/_prefs.rst" "$DOC_FOLDER/source/plugins" || true
+    # _prefs.rst is kept: the export writes this machine's values into it (thread count, RAM, cache
+    # location, GPU devices), so it is not regenerated until the export writes neutral ones (#2801)
+    rm -rf "$DOC_FOLDER"/source/_group*.rst "$DOC_FOLDER/source/_nodes.rst" "$DOC_FOLDER/source/plugins" || true
 fi
 
 if [ ! -d "$TMP_FOLDER" ]; then
@@ -67,6 +69,36 @@ pushd "$TMP_FOLDER"
 for i in *.md; do
     "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
 done
+# A plug-in that names its own bundle (Shadertoy's presets directory) writes the path of this
+# build's plug-ins: write the path of the macOS application instead, as the committed pages do.
+# This is done on the Markdown, before the tables are laid out. Each OFX_PLUGIN_PATH directory is
+# matched literally (with Natron's Markdown escapes), up to the .ofx.bundle that follows it.
+if [ -n "${OFX_PLUGIN_PATH:-}" ]; then
+    "$PYTHON" - plugins/*.md <<'EOF_PATHS'
+import os
+import re
+import sys
+
+APP_PLUGINS = r'/Applications/Natron\.app/Contents/Plugins/OFX/Natron/'
+
+
+def escaped(path):
+    """A pattern for path as Natron's Markdown export writes it (punctuation may be escaped)."""
+    return ''.join((r'\\?' if not c.isalnum() and c != '/' else '') + re.escape(c) for c in path)
+
+
+dirs = [d.rstrip('/') for d in os.environ['OFX_PLUGIN_PATH'].split(os.pathsep) if d.strip('/')]
+pattern = re.compile(r'(?:%s)/(?:[^\s/]+/)*?([^\s/]+\\?\.ofx\\?\.bundle)'
+                     % '|'.join(escaped(d) for d in dirs))
+for name in sys.argv[1:]:
+    with open(name, encoding='utf-8') as f:
+        text = f.read()
+    new = pattern.sub(lambda m: APP_PLUGINS + m.group(1), text)
+    if new != text:
+        with open(name, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(new)
+EOF_PATHS
+fi
 for i in plugins/*.md; do
     "$PYTHON" "$MD2RST" "$i" "$(echo "$i"|$SED 's/\.md$/.rst/')"
     PLUG="$(echo "$i"|$SED 's/.md//;s#plugins/##')"
@@ -84,6 +116,7 @@ done
 popd
 
 for y in "$TMP_FOLDER"/*.rst; do
+    [ "$(basename "$y")" = "_prefs.rst" ] && continue
     cp "$y" "$DOC_FOLDER/source" || exit 1
 done
 for z in "$TMP_FOLDER"/plugins/*.rst; do
