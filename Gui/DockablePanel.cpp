@@ -51,6 +51,7 @@ GCC_DIAG_UNUSED_PRIVATE_FIELD_ON
 #include "Engine/NodeGroup.h"
 #include "Engine/NodeGuiI.h"
 #include "Engine/Plugin.h"
+#include "Engine/Project.h"
 #include "Engine/ReadNode.h"
 #include "Engine/Settings.h"
 #include "Engine/Utils.h" // convertFromPlainText
@@ -784,11 +785,17 @@ DockablePanel::onRestoreDefaultsButtonClicked()
         multiPanel->clearSelection();
     } else {
         const std::vector<KnobIPtr> & knobs = _imp->_holder->getKnobs();
+        // the hidden project settings tell where the project comes from (Natron 2.5 Alpha to Color, set when a project
+        // of Natron 2.5 opens), not a choice of the user: Restore Defaults keeps them (#2777)
+        const bool isProject = dynamic_cast<Project*>(_imp->_holder) != 0;
         for (std::vector<KnobIPtr>::const_iterator it = knobs.begin(); it != knobs.end(); ++it) {
             KnobButton* isBtn = dynamic_cast<KnobButton*>( it->get() );
             KnobPage* isPage = dynamic_cast<KnobPage*>( it->get() );
             KnobGroup* isGroup = dynamic_cast<KnobGroup*>( it->get() );
             KnobSeparator* isSeparator = dynamic_cast<KnobSeparator*>( it->get() );
+            if ( isProject && (*it)->getDefaultIsSecret() ) {
+                continue;
+            }
             if ( !isBtn && !isPage && !isGroup && !isSeparator && ( (*it)->getName() != kUserLabelKnobName ) ) {
                 knobsList.push_back(*it);
             }
