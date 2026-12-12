@@ -309,6 +309,8 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
     // the clones are computed when this function returns. refreshPreviews is declared before createNodeTree.
     RefreshPreviewsOfCreatedNodes_RAII refreshPreviews( getGui()->getApp(), _imp->group.lock() );
     {
+        // as when pasting, a clone that fails tells no one (#1100)
+        InputsConnectedInNodeTree_RAII inputsConnected( getGui()->getApp().get() );
         CreatingNodeTreeFlag_RAII createNodeTree( getGui()->getApp() );
         for (NodesGuiList::iterator it = nodesToCopy.begin(); it != nodesToCopy.end(); ++it) {
             NodeSerializationPtr  internalSerialization( new NodeSerialization( (*it)->getNode() ) );
@@ -316,6 +318,10 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
             (*it)->serialize( guiSerialization.get() );
             NodeGuiPtr clone = _imp->pasteNode(internalSerialization, guiSerialization, offset,
                                                _imp->group.lock(), std::string(), true, &oldNewScriptNamesMapping);
+            if (!clone) {
+                // createNode() refused the clone (a single-instance OpenFX plug-in) or failed, and said why (#2702)
+                continue;
+            }
 
             newNodes.push_back( std::make_pair(internalSerialization->getNodeScriptName(), clone) );
             newNodesList.push_back(clone);
@@ -323,7 +329,10 @@ NodeGraph::cloneSelectedNodes(const QPointF& scenePos)
 
             oldNewScriptNamesMapping[internalSerialization->getNodeScriptName()] = clone->getNode()->getScriptName();
         }
-
+        if ( newNodesList.empty() ) {
+            return;
+        }
+        inputsConnected.keep(); // told by forceComputeInputDependentDataOnAllTrees() below
 
         assert( serializations.size() == newNodes.size() );
         ///restore connections
