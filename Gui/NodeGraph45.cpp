@@ -482,7 +482,7 @@ struct EditNodeNameDialogPrivate
 {
     LineEdit* field;
     NodeGuiPtr node;
-    bool done; // accepted or rejected: its hide deactivates it, which must not reject it
+    bool done; // accepted or rejected: its hide deactivates it, which must not accept or reject it again
 
     EditNodeNameDialogPrivate(const NodeGuiPtr& node)
         : field(0)
@@ -522,10 +522,11 @@ void
 EditNodeNameDialog::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::ActivationChange) {
-        // a click elsewhere cancels the rename, but not the deactivation by the hide of an accepted dialog, which
-        // would reject it before its accepted() (the rename was lost)
+        // anything that deactivates the dialog (a click elsewhere, another application, a dialog that opens) commits
+        // the typed name, as Return does; not the deactivation by the hide of a dialog already accepted or
+        // rejected, which would run its handler again
         if ( !_imp->done && !isActiveWindow() ) {
-            reject();
+            accept();
 
             return;
         }
@@ -557,6 +558,25 @@ EditNodeNameDialog::getNode() const
     return _imp->node;
 }
 
+std::unique_ptr<QUndoCommand>
+EditNodeNameDialog::createRenameCommand() const
+{
+    const QString newName = getTypedName();
+    const QString oldName = QString::fromUtf8( _imp->node->getNode()->getLabel().c_str() );
+
+    // nothing typed, or the name erased (anything that deactivates the dialog commits it): no rename, no undo step
+    if ( (newName == oldName) || newName.trimmed().isEmpty() ) {
+        return std::unique_ptr<QUndoCommand>();
+    }
+    if ( NATRON_PYTHON_NAMESPACE::isKeyword( newName.toStdString() ) ) {
+        Dialogs::errorDialog(_imp->node->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
+
+        return std::unique_ptr<QUndoCommand>();
+    }
+
+    return std::unique_ptr<QUndoCommand>( new RenameNodeUndoRedoCommand(_imp->node, oldName, newName) );
+}
+
 void
 NodeGraph::onNodeNameEditDialogFinished()
 {
@@ -565,12 +585,9 @@ NodeGraph::onNodeNameEditDialogFinished()
     if (dialog) {
         QDialog::DialogCode code =  (QDialog::DialogCode)dialog->result();
         if (code == QDialog::Accepted) {
-            QString newName = dialog->getTypedName();
-            if ( NATRON_PYTHON_NAMESPACE::isKeyword(newName.toStdString()) ) {
-                Dialogs::errorDialog(dialog->getNode()->getNode()->getLabel(), newName.toStdString() + " is a Python keyword");
-            } else {
-                QString oldName = QString::fromUtf8( dialog->getNode()->getNode()->getLabel().c_str() );
-                pushUndoCommand( new RenameNodeUndoRedoCommand(dialog->getNode(), oldName, newName) );
+            std::unique_ptr<QUndoCommand> command = dialog->createRenameCommand();
+            if (command) {
+                pushUndoCommand( command.release() );
             }
         }
         dialog->deleteLater();
