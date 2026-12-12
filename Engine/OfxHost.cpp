@@ -153,7 +153,8 @@ logHostSupportMessage(OFX::Host::LogLevel level,
         if ( app && ( (level == OFX::Host::LogLevel::Error) || (level == OFX::Host::LogLevel::Warning) ) ) {
             const std::string prefix("OFX: ");
             const std::string text = (message.compare(0, prefix.size(), prefix) == 0) ? message.substr( prefix.size() ) : message;
-            app->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ) );
+            app->writeToErrorLog_mt_safe( QString::fromUtf8("OpenFX"), QDateTime::currentDateTime(), QString::fromUtf8( text.c_str() ),
+                                          false, LogEntry::LogEntryColor(), true /*printed*/ );
         }
     } catch (...) {
         // nothing else can be done with the message
@@ -698,6 +699,7 @@ OfxHost::vmessage(const char* msgtype,
     std::string message = StrUtils::vformat(format, args);
     std::string type(msgtype);
 
+    // the log, which in background mode, where nothing shows it, also prints them (writeToErrorLog_mt_safe())
     if (type == kOfxMessageLog) {
         appPTR->writeToErrorLog_mt_safe( tr("Plug-in"), QDateTime::currentDateTime(), QString::fromUtf8( message.c_str() ) );
     } else if ( (type == kOfxMessageFatal) || (type == kOfxMessageError) ) {
@@ -722,10 +724,8 @@ OfxHost::vmessage(const char* msgtype,
         if ( appPTR->isBackground() || ( QThread::currentThread() != qApp->thread() ) || !appPTR->getTopLevelInstance() ) {
             // as Node::question(): say which question was not asked
             const QString notAsked = QString::fromUtf8("Question not asked (nobody can answer it): %1").arg( QString::fromUtf8( message.c_str() ) );
+            // (printed on stderr too in background mode, by writeToErrorLog_mt_safe())
             appPTR->writeToErrorLog_mt_safe( QString::fromUtf8(NATRON_APPLICATION_NAME), QDateTime::currentDateTime(), notAsked );
-            if ( appPTR->isBackground() ) {
-                std::cerr << notAsked.toStdString() << std::endl;
-            }
 
             return kOfxStatFailed;
         }
@@ -1182,7 +1182,6 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 pluginCache->readCache(ifs);
                 qDebug() << "Load OFX Plugins: reading cache file... done!";
             } catch (const std::exception& e) {
-                qDebug() << "Load OFX Plugins: reading cache file... failed!";
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(),
                                                  tr("Failure to read OpenFX plug-ins cache: %1").arg( QString::fromUtf8( e.what() ) ) );
             }
@@ -1226,7 +1225,6 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 QString message = tr("%1 is not loaded: none of its contexts (%2) is supported.")
                                   .arg( QString::fromUtf8( p->getIdentifier().c_str() ) )
                                   .arg( pluginContexts.join( QString::fromUtf8(", ") ) );
-                qDebug() << "Load OFX Plugins:" << message;
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
             }
             continue;
@@ -1350,8 +1348,7 @@ OfxHost::loadOFXPlugins(IOPluginsMap* readersMap,
                 // as HostSupport's scan said ("ignoring plugin"): its nodes still load from projects
                 // the form of the re-probe's messages (AppManager::refreshOfferedPlugins())
                 const QString id = QString::fromUtf8( openfxId.c_str() ) + QString::fromUtf8(" %1.%2").arg( p->getVersionMajor() ).arg( p->getVersionMinor() );
-                QString message = tr("%1 is not offered for new nodes: %2.").arg( id, QString::fromUtf8( reason.c_str() ) );
-                qDebug() << "Load OFX Plugins:" << message;
+                const QString message = tr("%1 is not offered for new nodes: %2.").arg( id, QString::fromUtf8( reason.c_str() ) );
                 appPTR->writeToErrorLog_mt_safe( QLatin1String("OpenFX"), QDateTime::currentDateTime(), message );
             }
         }

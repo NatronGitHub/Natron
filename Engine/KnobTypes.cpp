@@ -1814,7 +1814,7 @@ KnobChoice::reportWarning(const QString& message) const
 
     // printed, e.g. by NatronRenderer, and in the log, as reportKnobSerializationWarning() does
     std::cerr << node.toStdString() << ": " << message.toStdString() << std::endl;
-    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message );
+    appPTR->writeToErrorLog_mt_safe( node, QDateTime::currentDateTime(), message, false, LogEntry::LogEntryColor(), true /*printed*/ );
 }
 
 KnobChoice::KeyframeOptionIDs

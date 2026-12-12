@@ -273,7 +273,8 @@ reportKnobSerializationWarning(const std::string& knobName,
     std::cerr << knobName << ": Warning: " << message << std::endl;
     if (appPTR) {
         appPTR->writeToErrorLog_mt_safe( QString::fromUtf8( knobName.c_str() ), QDateTime::currentDateTime(),
-                                         QString::fromUtf8( ( "Warning: " + message ).c_str() ) );
+                                         QString::fromUtf8( ( "Warning: " + message ).c_str() ), false, LogEntry::LogEntryColor(),
+                                         true /*printed*/ );
     }
 }
 
