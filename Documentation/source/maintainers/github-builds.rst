@@ -863,15 +863,21 @@ Natron-Tests
 suites. ``integration/`` is the render regression suite: ``runTests.sh``,
 run from that directory, renders each test project with ``NatronRenderer``
 and compares the result with its reference images. ``parity/`` has the
-comparisons with reference hosts (``parity/common/``: the shared tools;
-``parity/nuke/<repository>/`` and ``parity/resolve/<repository>/``: each
-repository's tests), which need a reference host and run locally, not in CI
-(the checks against stored reference-host renders stay in ``integration/``);
-its ``README.md`` gives their rules. The package workflows run the
-integration suite on the packaged Natron, with its bundled plug-ins, from
-Natron-Tests' ``master`` (``natron_tests_ref`` selects another branch, tag or
-commit; a branch whose workflows still run the suite from the repository root
-uses the ``pre-reorg`` tag, the last commit with the old layout):
+comparisons with reference hosts that run through Natron (``parity/nuke/``
+and ``parity/resolve/``),
+which need a reference host and run locally, not in CI (the checks against
+stored reference-host renders stay in ``integration/``); its ``README.md``
+gives their rules. The plug-in repositories keep the parity tests that run
+without Natron (on the reference host, hostDemo or the Python host) in their
+own repositories. Natron's parity tools are in ``parity/natron/``; the
+Natron-independent ones are in SupportExt's ``parity/``, which Natron-Tests
+has as its ``SupportExt`` submodule. The package workflows run the
+integration suite, which doesn't use the submodule, so they check Natron-Tests
+out without it. They run it on the packaged Natron, with its bundled
+plug-ins, from Natron-Tests' ``master`` (``natron_tests_ref`` selects another
+branch, tag or commit; a branch whose workflows still run the suite from the
+repository root uses the ``pre-reorg`` tag, the last commit with the old
+layout):
 ``linux_packages.yml`` (``test`` and ``test_latest``), ``macos_dmg_tests.yml``
 (called by ``macos_dmg.yml`` for ``macos_x86_64.yml`` and
 ``macos_arm64.yml``), and ``build_installer.yml``
