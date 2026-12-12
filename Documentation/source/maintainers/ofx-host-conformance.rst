@@ -40,8 +40,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - NEXT
       * - :ref:`Core <ofx-host-conformance-core>`
         - 99
-        - 84
-        - 9
+        - 83
+        - 10
         - 1
         - 0
         - 5
@@ -72,8 +72,8 @@ newer OFX API version. Natron advertises OFX API 1.5
         - 0
       * - **Total**
         - 387
-        - 320
-        - 44
+        - 319
+        - 45
         - 5
         - 1
         - 14
@@ -174,6 +174,10 @@ details.
    * - Core P2
      - Parameter instances report kOfxTypeParameter instead of
        kOfxTypeParameterInstance (PARTIAL).
+   * - Core A1
+     - When a project loads, the nodes inside a PyPlug get the values saved
+       in the project after CreateInstance, with no InstanceChanged
+       (PARTIAL).
    * - Core H1, C7
      - The host properties are read-only, but the deliberate
        ``ePluginReadOnlyWarn`` policy still lets plug-ins write them, with a

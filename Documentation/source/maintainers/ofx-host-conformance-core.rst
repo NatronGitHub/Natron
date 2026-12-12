@@ -159,8 +159,8 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A1
      - `ofxCore.h:330-338 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L330-L338>`__ CreateInstance \\pre "the instance is fully constructed… if the values are being loaded from an old setup, that load should have taken place before the create instance action"
      - MUST
-     - ``populate()``, knobs, ``loadKnobs(serialization)`` and ``setValuesFromSerialization`` all run before ``createInstanceAction()`` (Engine/OfxEffectInstance.cpp:450-553). ``knobChanged`` is suppressed until ``_imp->initialized`` (Engine/OfxEffectInstance.cpp:2680-2682).
-     - OK
+     - ``populate()``, knobs, ``loadKnobs(serialization)`` and ``setValuesFromSerialization`` all run before ``createInstanceAction()`` (Engine/OfxEffectInstance.cpp:678-795). ``knobChanged`` is suppressed until ``_imp->initialized`` (Engine/OfxEffectInstance.cpp:3368-3370). Except for the nodes inside a PyPlug, when a project loads: the PyPlug's script creates them (CreateInstance runs with the script's values), then the values saved in the project replace the script's, and no InstanceChanged follows, since none is sent while a project loads (``NodeCollectionSerialization::restoreFromSerialization``, Engine/NodeGroupSerialization.cpp:303-307 and 454 at 73bffe513). A plug-in that derives state from its parameter values in CreateInstance keeps the state of the script's values until the next change.
+     - PARTIAL (nodes inside a PyPlug get the project's values after CreateInstance)
    * - A2
      - `ofxCore.h:326-327 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L326-L327>`__ CreateInstance inArgs and outArgs NULL
      - MUST
@@ -169,17 +169,17 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A3
      - `ofxCore.h:349-352 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L349-L352>`__ CreateInstance kOfxStatFailed: "the host should destroy the instance handle and not attempt to proceed further"; ErrMemory: may retry
      - SHOULD / MAY
-     - Throws, ``_imp->effect.reset()``. ``_created`` is false, so no DestroyInstance is sent (Engine/OfxEffectInstance.cpp:563-640). No retry.
+     - Throws, ``_imp->effect.reset()``. ``_created`` is false, so no DestroyInstance is sent (Engine/OfxEffectInstance.cpp:795-874). No retry.
      - OK
    * - A4
      - `ofxCore.h:340-342 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L340-L342>`__ instance pointer valid until DestroyInstance
      - MUST
-     - Yes. Render clones each get their own CreateInstance/DestroyInstance (Engine/OfxEffectInstance.cpp:643-660).
+     - Yes. Render clones each get their own CreateInstance/DestroyInstance (Engine/OfxEffectInstance.cpp:1102-1133).
      - OK
    * - A5
      - `ofxCore.h:369-372 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L369-L372>`__ DestroyInstance \\pre "CreateInstance has been called… the instance has not had any of its members destroyed yet"
      - MUST
-     - ``~OfxEffectInstance`` → ``destroyInstanceAction()`` (Engine/OfxEffectInstance.cpp:632-638). This runs before the KnobHolder base destructor (knobs alive) and before HS deletes the clips (HS/ofxhImageEffect.cpp:1228-1244). It is sent only if ``_created`` (HS/ofxhImageEffect.cpp:1390-1408).
+     - ``~OfxEffectInstance`` → ``destroyInstanceAction()`` (Engine/OfxEffectInstance.cpp:913-915). This runs before the KnobHolder base destructor (knobs alive) and before HS deletes the clips (HS/ofxhImageEffect.cpp:1228-1244). It is sent only if ``_created`` (HS/ofxhImageEffect.cpp:1390-1408).
      - OK
    * - A6
      - `ofxCore.h:378-381 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L378-L381>`__ "the host should continue destruction of the instance regardless"
@@ -189,7 +189,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A7
      - `ofxCore.h:396-398 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L396-L398>`__ InstanceChanged "All change actions are bracketed by a pair of BeginInstanceChanged and EndInstanceChanged"; `ofxCore.h:429-432 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L429-L432>`__ \\pre Begin called, \\post End will be called; `ofxCore.h:475-481 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L475-L481>`__
      - MUST
-     - Every kOfxActionInstanceChanged is bracketed, with the same reason, by ``InstanceChangedBracket_RAII`` (Engine/OfxEffectInstance.cpp:407-467): for parameters in ``OfxEffectInstance::knobChanged`` (Engine/OfxEffectInstance.cpp:3280-3297), for clips in ``onInputChanged`` and ``onInputsRestoredAfterProjectLoad`` (Engine/OfxEffectInstance.cpp:1688, 1757). The end is sent by the destructor of the object that sent the begin, so the pairs match. An InstanceChanged that a plug-in edit triggers inside InstanceChanged gets its own bracket, nested in the outer one. A group of value changes with the same reason (``KnobsValuesChangedGroup_RAII``, Engine/Knob.h:3009-3046, used by ``KnobHolder::endChanges`` and ``KnobHolder::resetKnobsToDefaultValues``) shares one bracket, through ``OfxEffectInstance::beginKnobsValuesChanged``/``endKnobsValuesChanged`` (Engine/OfxEffectInstance.cpp:3307-3338); its Begin is sent before its first InstanceChanged only. HostSupport's ``paramChangedByPlugin`` is a no-op in Natron (Engine/OfxImageEffectInstance.cpp:1812-1821), since ``knobChanged`` handles plug-in edits. Tests ``OfxInstanceChangedTest.*``.
+     - Every kOfxActionInstanceChanged is bracketed, with the same reason, by ``InstanceChangedBracket_RAII`` (Engine/OfxEffectInstance.cpp:412-464): for parameters in ``OfxEffectInstance::knobChanged`` (Engine/OfxEffectInstance.cpp:3412-3426), for clips in ``onInputChanged`` and ``onInputsRestoredAfterProjectLoad`` (Engine/OfxEffectInstance.cpp:1688, 1757). The end is sent by the destructor of the object that sent the begin, so the pairs match. An InstanceChanged that a plug-in edit triggers inside InstanceChanged gets its own bracket, nested in the outer one. A group of value changes with the same reason (``KnobsValuesChangedGroup_RAII``, Engine/Knob.h:3009-3046, used by ``KnobHolder::endChanges`` and ``KnobHolder::resetKnobsToDefaultValues``) shares one bracket, through ``OfxEffectInstance::beginKnobsValuesChanged``/``endKnobsValuesChanged`` (Engine/OfxEffectInstance.cpp:3307-3338); its Begin is sent before its first InstanceChanged only. HostSupport's ``paramChangedByPlugin`` is a no-op in Natron (Engine/OfxImageEffectInstance.cpp:1812-1821), since ``knobChanged`` handles plug-in edits. Tests ``OfxInstanceChangedTest.*``.
      - OK
    * - A8
      - `ofxCore.h:405-424 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L405-L424>`__ InstanceChanged inArgs: kOfxPropType, kOfxPropName, kOfxPropChangeReason, kOfxPropTime, kOfxImageEffectPropRenderScale
@@ -199,12 +199,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A9
      - `ofxCore.h:409-419 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L409-L419>`__ / `ofxCore.h:753-762 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L753-L762>`__ kOfxPropChangeReason values: UserEdited "includes undo/redos, resets and loading values from files or presets"; PluginEdited; Time
      - MUST
-     - Mapped in ``natronValueChangedReasonToOfxValueChangedReason`` (Engine/OfxEffectInstance.cpp:2593-2614). Values loaded with a project are set before CreateInstance, so no InstanceChanged is sent for them. After a project load, when all the inputs are connected and the clip preferences computed, each effect gets one InstanceChanged per input clip with an input node, with kOfxChangePluginEdited (``OfxEffectInstance::onInputsRestoredAfterProjectLoad()``). The same is done after a paste, a clone, a PyPlug instance, a toolset or a Python project, whose nodes are connected while Natron sends no instanceChanged, once the clip preferences of the new nodes are computed (``AppInstance::notifyInputsConnectedInNodeTree()``): Natron's extension of the rule for a saved project. After those, the normal knob-changed handlers run for the values that a plug-in sets in this action, and a tree creation that fails (a Python error, a paste error) sends nothing. OFX 1.5.1 has no such rule. openfx main (after 1.5.1) asks for it with kOfxChangePluginEdited in the kOfxActionInstanceChanged doc (upstream ae64194a), while its kOfxActionCreateInstance doc still says kOfxChangeUserEdited (``kProjectLoadChangeReason``). After a project load, values that a plug-in sets in this action get no per-parameter instanceChanged, because knob-changed handlers don't run while a project is loading. If a plug-in changes a value that affects the render or the metadata in this action, the node gets a new knobs age and its metadata are refreshed. If the value is saved, the project is marked as modified, and one line in the Script Editor (stdout in background mode) lists the changed nodes: "Project load: plug-ins changed parameter values in: ... (the project is marked modified)"; the automatic save after a PyPlug update is then skipped. Display-only values (neither saved nor evaluated, e.g. WriteFFmpeg's info parameters) change nothing. Writes to animated parameters set no keyframe while a project is loading: they are lost, and logged.
+     - Mapped in ``natronValueChangedReasonToOfxValueChangedReason`` (Engine/OfxEffectInstance.cpp:3283-3303). Every change that the plug-in doesn't make itself is kOfxChangeUserEdited: GUI edits, undo and redo, Restore Defaults, Python's ``setValue()`` and ``resetToDefault()``, the values that a PyPlug's script or an exported group's script sets, the refresh of a linked (slave) parameter, and the keyframes that the host deletes (Natron's internal reasons NatronGuiEdited, NatronInternalEdited, RestoreDefault and SlaveRefresh). This follows the kOfxActionInstanceChanged doc (`ofxCore.h:414-416 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L414-L416>`__ and `ofxCore.h:464-466 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L464-L466>`__; openfx main, ofxCore.h:468-470 and 529-531): "the user or host changed the instance somehow and caused a change to something, this includes undo/redos, resets and loading values from files or presets". A script restores its values one at a time, in the order in which the plug-in defined its parameters (``exportKnobValues``, Engine/NodeGroup.cpp), each with kOfxChangeUserEdited: a plug-in that changes other parameters when one is edited by the user (a gang) recomputes them from each value in turn, so that an exported group or a PyPlug can load with other values than those it saved. openfx-misc's Exposure keeps its Gang off by default for this reason. Values loaded with a project are set before CreateInstance, so no InstanceChanged is sent for them. After a project load, when all the inputs are connected and the clip preferences computed, each effect gets one InstanceChanged per input clip with an input node, with kOfxChangePluginEdited (``OfxEffectInstance::onInputsRestoredAfterProjectLoad()``). The same is done after a paste, a clone, a PyPlug instance, a toolset or a Python project, whose nodes are connected while Natron sends no instanceChanged, once the clip preferences of the new nodes are computed (``AppInstance::notifyInputsConnectedInNodeTree()``): Natron's extension of the rule for a saved project. After those, the normal knob-changed handlers run for the values that a plug-in sets in this action, and a tree creation that fails (a Python error, a paste error) sends nothing. OFX 1.5.1 has no such rule. openfx main (after 1.5.1) asks for it with kOfxChangePluginEdited in the kOfxActionInstanceChanged doc (upstream ae64194a), while its kOfxActionCreateInstance doc still says kOfxChangeUserEdited (``kProjectLoadChangeReason``). After a project load, values that a plug-in sets in this action get no per-parameter instanceChanged, because knob-changed handlers don't run while a project is loading. If a plug-in changes a value that affects the render or the metadata in this action, the node gets a new knobs age and its metadata are refreshed. If the value is saved, the project is marked as modified, and one line in the Script Editor (stdout in background mode) lists the changed nodes: "Project load: plug-ins changed parameter values in: ... (the project is marked modified)"; the automatic save after a PyPlug update is then skipped. Display-only values (neither saved nor evaluated, e.g. WriteFFmpeg's info parameters) change nothing. Writes to animated parameters set no keyframe while a project is loading: they are lost, and logged.
      - OK
    * - A10
      - `ofxCore.h:428-429 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L428-L429>`__ InstanceChanged \\pre CreateInstance has been called
      - MUST
-     - ``!_imp->initialized → return`` (Engine/OfxEffectInstance.cpp:2680). HS skips plug-in edits made during CreateInstance (HS/ofxhImageEffect.cpp:3824-3829).
+     - ``!_imp->initialized → return`` (Engine/OfxEffectInstance.cpp:3368). HS skips plug-in edits made during CreateInstance (HS/ofxhImageEffect.cpp:3824-3829).
      - OK
    * - A11
      - `ofxCore.h:451-481 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L451-L481>`__ Begin/EndInstanceChanged inArgs: kOfxPropChangeReason; \\post "For BeginInstanceChanged, InstanceChanged will be called at least once"
@@ -214,7 +214,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A12
      - ofxThreadSafety.rst "Recursive Actions": the host may issue InstanceChanged recursively for a param set inside InstanceChanged
      - MAY
-     - Yes: main thread, recursion level tracked (Engine/OfxEffectInstance.cpp:2702-2727). InstanceChanged runs only on the main thread (Engine/Knob.cpp:6237-6238).
+     - Yes: main thread, recursion level tracked (Engine/OfxEffectInstance.cpp:3390-3402). InstanceChanged runs only on the main thread (Engine/Knob.cpp:6237-6238).
      - OK
    * - A13
      - `ofxCore.h:262-273 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L262-L273>`__ PurgeCaches: "may be passed… in low memory situations… should be called after EndSequenceRender"
@@ -224,12 +224,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A14
      - `ofxCore.h:283-291 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L283-L291>`__ PurgeCaches returns may include kOfxStatErrFatal and kOfxStatFailed
      - (host must tolerate them)
-     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (``OfxEffectInstance::purgeCaches``, Engine/OfxEffectInstance.cpp:3354, 3368). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (the installers set ``NATRON_NO_ASSERTIONS``, CMakeLists.txt:204-206, 392-394).
+     - ``assert(stat == kOfxStatOK || stat == kOfxStatReplyDefault)`` after both PurgeCaches and SyncPrivateData (``OfxEffectInstance::purgeCaches``, Engine/OfxEffectInstance.cpp:3484, 3500). A legal kOfxStatFailed aborts a debug build. Release builds define NDEBUG (the installers set ``NATRON_NO_ASSERTIONS``, CMakeLists.txt:204-206, 392-394).
      - WRONG (debug builds only)
    * - A15
      - `ofxCore.h:297-301 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L297-L301>`__ SyncPrivateData "generally occurs when an effect is about to be saved or copied"; \\post private state can be reconstructed from the params
      - SHOULD
-     - The ``NodeSerialization`` ctor calls ``OfxEffectInstance::syncPrivateDataForSerialization()`` (Engine/NodeSerialization.cpp:66-73; Engine/OfxEffectInstance.cpp:3500-3517), which sends SyncPrivateData directly when it runs on the main thread, so a save or a copy syncs before the node is serialized. In another thread it does nothing: the **autosave** timer (main thread) calls ``Project::syncOpenFXPrivateData()`` on every active OpenFX node before it starts the autosave thread (``Project::onAutoSaveTimerTriggered``, Engine/Project.cpp:1676-1720). The sync is skipped while a dialog is shown (Sapphire plug-ins deadlock otherwise), but the autosave also waits until no dialog is shown. ``kOfxPropParamSetNeedsSyncing`` is honoured (HS/ofxhImageEffect.cpp:1533-1546). Tests ``OfxSyncPrivateDataTest.*``.
+     - The ``NodeSerialization`` ctor calls ``OfxEffectInstance::syncPrivateDataForSerialization()`` (Engine/NodeSerialization.cpp:66-73; Engine/OfxEffectInstance.cpp:3656-3673), which sends SyncPrivateData directly when it runs on the main thread, so a save or a copy syncs before the node is serialized. In another thread it does nothing: the **autosave** timer (main thread) calls ``Project::syncOpenFXPrivateData()`` on every active OpenFX node before it starts the autosave thread (``Project::onAutoSaveTimerTriggered``, Engine/Project.cpp:1676-1720). The sync is skipped while a dialog is shown (Sapphire plug-ins deadlock otherwise), but the autosave also waits until no dialog is shown. ``kOfxPropParamSetNeedsSyncing`` is honoured (HS/ofxhImageEffect.cpp:1533-1546). Tests ``OfxSyncPrivateDataTest.*``.
      - OK
    * - A16
      - `ofxCore.h:496-519 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L496-L519>`__ BeginInstanceEdit "called when an instance is *first* actively edited by a user, ie: an interface is open"; \\post "EndInstanceEdit will be called when the last editor is closed"
@@ -239,12 +239,12 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - A17
      - `ofxCore.h:536-540 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L536-L540>`__ EndInstanceEdit \\pre "BeginInstanceEdit has been called on the instance handle"
      - MUST
-     - ``OfxEffectInstance::endEditKnobs`` (Engine/OfxEffectInstance.cpp:3460-3478) sends End only while a session opened by Begin is open, then closes it, so End never comes without Begin nor twice (e.g. a node whose panel was never opened, or undo-delete then delete). After a reactivation, Begin is sent again when the panel is open (A16).
+     - ``OfxEffectInstance::endEditKnobs`` (Engine/OfxEffectInstance.cpp:3616-3634) sends End only while a session opened by Begin is open, then closes it, so End never comes without Begin nor twice (e.g. a node whose panel was never opened, or undo-delete then delete). After a reactivation, Begin is sent again when the panel is open (A16).
      - OK
    * - A18
      - `ofxCore.h:613-621 <https://github.com/AcademySoftwareFoundation/openfx/blob/OFX_Release_1.5.1/include/ofxCore.h#L613-L621>`__ kOfxPropIsInteractive "Indicates if a host is actively editing the effect with some GUI", instance, read only
      - MUST (valid value)
-     - ``OfxEffectInstance::beginEditKnobs`` sets it to 1 before BeginInstanceEdit and ``endEditKnobs`` back to 0 after EndInstanceEdit (Engine/OfxEffectInstance.cpp:3449-3451, 3476-3477), so it is 1 while the settings panel is open, and always 0 in background mode. Render clones get the main instance's value when they are handed out (``refreshRenderCloneState``, Engine/OfxEffectInstance.cpp:3486-3497).
+     - ``OfxEffectInstance::beginEditKnobs`` sets it to 1 before BeginInstanceEdit and ``endEditKnobs`` back to 0 after EndInstanceEdit (Engine/OfxEffectInstance.cpp:3607-3612, 3630-3633), so it is 1 while the settings panel is open, and always 0 in background mode. Render clones get the main instance's value when they are handed out (``refreshRenderCloneState``, Engine/OfxEffectInstance.cpp:3486-3497).
      - OK
 
 3. ofxCore.h: general properties
@@ -674,7 +674,7 @@ Verdicts: **OK**; **MISSING** (not implemented); **WRONG** (implemented, but con
    * - X2
      - ofxThreadSafety.rst "For a given effect instance, there can be only one main thread and zero or more render threads"; the host may use shadow instances for rendering
      - MAY
-     - Render clones (Engine/OfxEffectInstance.cpp:643-660).
+     - Render clones (Engine/OfxEffectInstance.cpp:1102-1133).
      - OK
    * - X3
      - ofxThreadSafety.rst param locking "block write/read, not block read/read, fine grained"
@@ -692,23 +692,25 @@ Wrong results or behaviour visible to plug-ins
 
 2. **P2: kOfxPropType is wrong on parameter instances.** They report kOfxTypeParameter, copied from the descriptor (HS/ofxhParam.cpp:334, 886-888), instead of kOfxTypeParameterInstance. Effect instances report kOfxTypeImageEffectInstance (HS/ofxhImageEffect.cpp:933). (Also relevant to the params area.)
 
-3. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
+3. **A1: the nodes inside a PyPlug get the project's values after CreateInstance.** When a project loads, the PyPlug's script creates its nodes, and the values saved in the project then replace those of the script, with no InstanceChanged (none is sent while a project loads). A plug-in that derives state from its parameter values in CreateInstance keeps the state of the script's values until the next change (see A1).
+
+4. **H1: plug-ins can write the six host-descriptor properties.** kOfxPropAPIVersion, Type, Name, Label, Version and VersionLabel are declared read-only (HS/ofxhHost.cpp:99-108), and no plug-in can write or reset the private host pointer. But Natron's ``ePluginReadOnlyWarn`` policy (deliberate, see R2) lets a plug-in write the six, with a one-time warning, so one plug-in can rename the host for the others (see H1).
 
 Spec-only
 ~~~~~~~~~
 
-4. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
+5. **R2:** read-only properties are writable with a warning (``ePluginReadOnlyWarn``, Engine/OfxHost.cpp:235). This is deliberate, for old third-party plug-ins. **Deliberate, won't fix.**
 
-5. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
+6. **S3:** progress is not modal: ``processEvents()`` lets the user keep editing while a plug-in analyses in instanceChanged (``ProgressPanel::updateTask``, Gui/ProgressPanel.cpp:545-584).
 
-6. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
+7. **S2/L4:** the progress and timeline suites reject NULL and descriptor handles, but can't tell another non-NULL pointer from an instance, because ``ImageEffect::Base`` has no magic number (``effectHandleToInstance()``, HS/ofxhImageEffect.cpp:4817-4824): such a pointer is undefined behaviour (see S2).
 
-7. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
+8. **P5:** the host kOfxPropName is user-set and proxied per plug-in. **Deliberate, won't fix.**
 
-8. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
+9. **G5/G7:** host-level Error and Warning messages go only to the log (deliberate, because of Sapphire), and Natron clears the plug-ins' persistent messages itself (Engine/Node.cpp:2940, 3511). Host-level messages going to the log is deliberate, won't fix. Clearing the plug-ins' persistent messages is kept, deliberately, until the plug-ins clear their own (see G7).
 
-9. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3354, 3368). This affects debug builds only.
+10. **A14:** asserts on legal PurgeCaches and SyncPrivateData return codes (Engine/OfxEffectInstance.cpp:3484, 3500). This affects debug builds only.
 
-10. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
+11. **D1:** the standard OfxDialogSuiteV1 is not provided; a fork-only V2 is served under the standard name. This is allowed (optional suite): no issue.
 
 NEXT items met: InstanceChanged after project load, and after a paste, a clone, a PyPlug, a toolset or a Python project, with kOfxTypeClip, for each input clip with an input node, with kOfxChangePluginEdited, as the kOfxActionInstanceChanged doc of openfx main says (its kOfxActionCreateInstance doc still says kOfxChangeUserEdited; see A9).
