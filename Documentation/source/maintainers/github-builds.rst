@@ -856,6 +856,35 @@ what uses them: the Linux SDK (automatic, through its hash), the macOS SDK
 (``sdk=scratch``), the Windows package repository (bump
 ``windows_pacman_repo_version.txt`` and republish), and the tart SDK image.
 
+**The Windows software OpenGL.** The Windows packages also carry a software
+``opengl32.dll`` (Mesa's WGL driver, with llvmpipe) in ``bin\mesa\``, for
+users whose graphics driver isn't good enough: the installer's *OpenGL
+Software Renderer* component copies the DLLs of ``bin\mesa\`` to ``bin\``,
+and portable-zip users copy them themselves
+(:doc:`../guide/getstarted-installation-windows`). It is not OSMesa, and
+Natron and Shadertoy don't link it: it replaces the system's OpenGL for the
+whole process. ``build-Windows-installer.sh`` downloads it and checks its
+sha256:
+
+- **x86_64**: ``opengl32.dll`` of ``natron-windows-mesa.tar.xz``, from
+  ``THIRD_PARTY_BIN_URL``.
+- **ARM64**: osmesa-install's unmangled Mesa WGL build, the
+  ``mesa-wgl-<tag>-windows-clangarm64-aarch64.zip`` asset of an
+  osmesa-install release (``MESA_WGL_TAG``, ``MESA_WGL_URL`` and
+  ``MESA_WGL_SHA256``, the only pin): ``opengl32.dll`` and
+  ``libgallium_wgl.dll``, which it loads (LLVM linked statically, only Windows
+  system DLLs needed), with their ``README.txt`` and ``licenses/`` (Mesa's and
+  LLVM's), all in ``bin\mesa\``; not MSYS2's ``mesa`` package, whose
+  ``libgallium_wgl.dll`` needs LLVM's DLL. This pin is separate from the
+  three OSMesa pins above (the OSMesa archives can stay on an older
+  release) and is bumped by itself: change ``MESA_WGL_TAG`` and take the
+  sha256 from the release's ``.sha256`` file next to the zip, or from its
+  ``SHA256SUMS``.
+
+The ``natron-tests`` job copies these DLLs to ``bin\`` of the unzipped
+package for the plug-in suites, whose GUI tests need OpenGL: GitHub's Windows
+runners have none that Natron's viewer can use.
+
 Natron-Tests
 ------------
 

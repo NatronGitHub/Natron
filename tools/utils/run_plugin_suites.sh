@@ -14,13 +14,11 @@
 # plug-ins (Plugins/OFX/Natron), given to each suite as its only OFX_PLUGIN_PATH; a POSIX path,
 # also on Windows (Git Bash's /c/...), since the suites split OFX_PLUGIN_PATH at colons.
 # Each suite runs with NATRON_TESTS_NO_SKIP=1: a skipped test fails, and a suite whose plug-in is
-# missing from PLUGINS_DIR fails. PLUGIN_SUITES_ALLOW_SKIP=1 lets any test skip
-# (NATRON_TESTS_NO_SKIP=0), for a platform that can't run the GUI tests (no OpenGL); a missing
-# plug-in still fails. NATRON_COMMIT (the Natron commit whose Tests/gui helpers the suites fetch;
-# default: their own, RB-2.6) is passed on, and PLUGIN_TEST_TIMEOUT (seconds per test, default 600)
-# as TEST_TIMEOUT. A suite that pytest drives runs it with PYTEST (default: python3 -m pytest),
-# which the caller sets to a Python with pytest installed. The GUI tests need a display: on Linux,
-# run this script under xvfb-run.
+# missing from PLUGINS_DIR fails. NATRON_COMMIT (the Natron commit whose Tests/gui helpers the
+# suites fetch; default: their own, RB-2.6) is passed on, and PLUGIN_TEST_TIMEOUT (seconds per
+# test, default 600) as TEST_TIMEOUT. A suite that pytest drives runs it with PYTEST (default:
+# python3 -m pytest), which the caller sets to a Python with pytest installed. The GUI tests need a
+# display: on Linux, run this script under xvfb-run.
 # Results in OUTDIR, for each suite <repository>:
 #   NAME-plugins-<repository>.log   its output (the tail of each failed test's log included)
 #   NAME-plugins-<repository>.txt   its summary.txt (openfx-gmic's: a "<test>: PASS|FAIL|SKIP, <n> s"
@@ -30,7 +28,7 @@
 # Exit status: 0 if every suite passed, 1 if a suite failed or there is none, 2 on a usage error.
 set -u
 
-[ $# = 5 ] || { sed -n 2,30p "$0"; exit 2; }
+[ $# = 5 ] || { sed -n 2,28p "$0"; exit 2; }
 [ -d "$1/plugins" ] || { echo "$1 has no plugins/ directory: not a Natron-Tests checkout with plug-in suites" >&2; exit 2; }
 NT=$(cd "$1" && pwd)
 BIN=$2
@@ -44,8 +42,6 @@ trap 'rm -rf "$work"' EXIT
 # (not the caller's TEST_TIMEOUT, which may be the whole integration suite's)
 TEST_TIMEOUT=${PLUGIN_TEST_TIMEOUT:-600}
 export TEST_TIMEOUT
-no_skip=1
-[ "${PLUGIN_SUITES_ALLOW_SKIP:-0}" != 1 ] || no_skip=0
 
 status=0
 n=0
@@ -57,7 +53,7 @@ for s in "$NT"/plugins/*/run_tests.sh; do
     rm -rf "$res" "$res.log" "$res.txt"
     echo "=== $(date '+%F %T') plugins/$repo"
     rc=0
-    (cd "$work" && NATRON_BIN_DIR=$BIN OFX_PLUGIN_PATH=$PLUGINS NATRON_TESTS_NO_SKIP=$no_skip OUT="$work/$repo" \
+    (cd "$work" && NATRON_BIN_DIR=$BIN OFX_PLUGIN_PATH=$PLUGINS NATRON_TESTS_NO_SKIP=1 OUT="$work/$repo" \
         bash "$s" < /dev/null > "$res.log" 2>&1) || rc=$?
     [ ! -f "$work/$repo/summary.txt" ] || cp "$work/$repo/summary.txt" "$res.txt"
     if [ -d "$work/$repo" ]; then

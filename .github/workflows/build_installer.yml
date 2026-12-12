@@ -366,9 +366,8 @@ jobs:
               echo "::error::bin/${d} has no [InstallDelete] entry in Natron.iss"; errors=1
             fi
           done
-          # all the components of the [Components] section, but sgl (Mesa) only in the x64 Setup.exe
-          # (#if NatronArch == "x64" in Natron.iss)
-          COMPONENTS=$(sed -n -e '/^\[Components\]/,/^\[/s/^Name: "\([a-z]*\)";.*/\1/p' "$ISS" | { if [ "${MSYSTEM_CARCH}" = x86_64 ]; then cat; else grep -v -x sgl; fi; } | paste -s -d, -)
+          # all the components of the [Components] section, sgl (Mesa's software OpenGL) included
+          COMPONENTS=$(sed -n -e '/^\[Components\]/,/^\[/s/^Name: "\([a-z]*\)";.*/\1/p' "$ISS" | paste -s -d, -)
           echo "Components: ${COMPONENTS}"
           setup() { # setup <log name>
             # (no MSYS2 path conversion of the /OPTIONS)
@@ -433,6 +432,10 @@ jobs:
           touch "${APP}/Plugins/OFX/Natron/UserTest.ofx.bundle/keep"
           setup setup-2.log || exit 1
           check_installed
+          # sgl: the DLLs of bin/mesa (opengl32.dll, and libgallium_wgl.dll on ARM64) also in bin/
+          for f in "${INSTALLER_DIR}"/bin/mesa/*.dll; do
+            if ! cmp -s "$f" "${APP}/bin/${f##*/}"; then echo "::error::the sgl component did not install bin/mesa/${f##*/} into bin/"; errors=1; fi
+          done
           if [ -e "${APP}/bin/natron-stale-test-1.dll" ]; then echo "::error::the upgrade left a stale DLL in bin/"; errors=1; fi
           for g in ${OLD_GMICS}; do
             if [ -e "${APP}/Plugins/OFX/Natron/$g" ]; then echo "::error::the upgrade left the old $g"; errors=1; fi
@@ -623,33 +626,28 @@ jobs:
         # (Plugins/OFX/Natron, as a POSIX path: the suites split OFX_PLUGIN_PATH at colons), with
         # Natron's Tests/gui helpers of this commit; a skipped test or a missing plug-in fails
         # (NATRON_TESTS_NO_SKIP=1, set by run_plugin_suites.sh). The runners have no OpenGL that
-        # Natron's viewer can use: on x86_64, the GUI tests use the zip's software OpenGL
-        # (bin/mesa/opengl32.dll, copied to bin/ as getstarted-installation-windows.rst tells
-        # users; after the integration suite, which tests the zip as users get it; it stays there
-        # for the JPEG XL step, which uses no OpenGL). The ARM64 zip has no software OpenGL yet, so
-        # its GUI tests skip, and there only, any test may skip. A failure fails the job; the
-        # uploads and the result check after it still run (their if: has !cancelled()).
+        # Natron's viewer can use: the GUI tests use the zip's software OpenGL (the DLLs of
+        # bin/mesa/: opengl32.dll, and libgallium_wgl.dll on ARM64), copied to bin/ as
+        # getstarted-installation-windows.rst tells users; after the integration suite, which
+        # tests the zip as users get it; they stay there for the JPEG XL step, which uses no
+        # OpenGL. A failure fails the job; the uploads and the result check after it still run
+        # (their if: has !cancelled()).
         if: ${{ !cancelled() && steps.natron_tests.outcome == 'success' }}
         timeout-minutes: 60
         run: |
           APP=/c/nt/${NAME}
           SYS=$(cygpath -u -S)
-          allow_skip=0
-          if [ -f "${APP}/bin/mesa/opengl32.dll" ]; then
-            cp "${APP}/bin/mesa/opengl32.dll" "${APP}/bin/"
-          elif [ "${{ matrix.arch }}" = arm64 ]; then
-            allow_skip=1
-            echo "::warning::no software OpenGL in the ARM64 zip: the GUI tests of the plug-in suites skip"
-          else
+          if [ ! -f "${APP}/bin/mesa/opengl32.dll" ]; then
             echo "::error::the zip has no bin/mesa/opengl32.dll"; exit 1
           fi
+          cp "${APP}"/bin/mesa/*.dll "${APP}/bin/"
           # pytest, which drives openfx-misc's suite, in a virtual environment of the Python of the
           # step above (not Natron's)
           python -m venv "${RUNNER_TEMP}/pytest"
           PY=$(cygpath -u "${RUNNER_TEMP}")/pytest/Scripts/python.exe
           "${PY}" -m pip install -q --disable-pip-version-check pytest
           status=0
-          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" PLUGIN_SUITES_ALLOW_SKIP=${allow_skip} \
+          env PATH="/usr/bin:${SYS}:$(cygpath -u -W)" NATRON_COMMIT="${GITHUB_SHA}" \
             PYTEST="${PY} -m pytest" OCIO="$(cygpath -m "${APP}/Resources/OpenColorIO-Configs/blender/config.ocio")" \
             bash natron-src/tools/utils/run_plugin_suites.sh Natron-Tests "${APP}/bin" "${APP}/Plugins/OFX/Natron" results "${NAME}" || status=$?
           taskkill -f -im Natron.exe -t > /dev/null 2>&1 || true

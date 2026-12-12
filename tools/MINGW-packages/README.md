@@ -193,7 +193,9 @@ What is built differently there:
 - `natron_libtiff-lgpl`: `prepare()` runs `autoreconf -fiv` with clang, as MSYS2's libtiff does (libtool's clang support).
 - `build-Windows-installer.sh`: Setup.exe is compiled with `/DNatronArch=arm64`.
 
-Not verified on ARM64 hardware yet (#1494): OSMesa (llvmpipe) for Shadertoy, the OpenMP link of the static ImageMagick in openfx-arena, and a software OpenGL (Mesa `opengl32.dll`) component for the installer (MSYS2's mesa has an ARM64 `opengl32.dll`, but its `libgallium_wgl.dll` needs LLVM's DLL).
+Not verified on ARM64 hardware yet (#1494): OSMesa (llvmpipe) for Shadertoy, and the OpenMP link of the static ImageMagick in openfx-arena.
+
+The software OpenGL of the ARM64 packages (`bin/mesa`, the installer's "OpenGL Software Renderer" component) is not MSYS2's `mesa` package, whose `libgallium_wgl.dll` needs LLVM's DLL. `build-Windows-installer.sh` downloads osmesa-install's unmangled Mesa WGL build (`opengl32.dll` and `libgallium_wgl.dll`, LLVM linked statically, #2847), pinned there by `MESA_WGL_URL` and `MESA_WGL_SHA256`.
 
 ## Toolchain drift
 
