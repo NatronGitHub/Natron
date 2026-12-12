@@ -686,6 +686,13 @@ SpinBox::focusInEvent(QFocusEvent* e)
 }
 
 void
+SpinBox::setUneditedText(const QString& text)
+{
+    QLineEdit::setText(text);
+    _imp->valueWhenEnteringFocus = text;
+}
+
+void
 SpinBox::focusOutEvent(QFocusEvent* e)
 {
     //qDebug() << "focusout";
@@ -1118,6 +1125,8 @@ KnobSpinBox::focusInEvent(QFocusEvent* e)
 
 
     //Set the expression so the user can edit it easily
+    shownExpression.clear();
+    valueText.clear();
     KnobGuiPtr k = knob.lock();
     if (!k) {
         return;
@@ -1130,7 +1139,9 @@ KnobSpinBox::focusInEvent(QFocusEvent* e)
     if ( expr.empty() ) {
         return;
     } else {
-        QLineEdit::setText( QString::fromUtf8( expr.c_str() ) );
+        shownExpression = QString::fromUtf8( expr.c_str() );
+        valueText = text();
+        QLineEdit::setText(shownExpression);
         setCursorPosition(expr.size() - 1);
     }
 }
@@ -1139,6 +1150,13 @@ void
 KnobSpinBox::focusOutEvent(QFocusEvent* e)
 {
     _dnd->focusOut();
+    if ( !shownExpression.isEmpty() && (text() == shownExpression) ) {
+        // the expression shown on focus in, not edited: nothing to commit, show the value again (also when the
+        // expression was cleared meanwhile, from the right-click menu)
+        setUneditedText(valueText);
+    }
+    shownExpression.clear();
+    valueText.clear();
     SpinBox::focusOutEvent(e);
 }
 

@@ -124,6 +124,9 @@ protected:
 
     bool validateText();
 
+    // Shows text as the field's unedited text: the focus out commits nothing while the text stays the same
+    void setUneditedText(const QString& text);
+
     bool validateInternal();
 
     bool validateWithCustomValidator(const QString& txt);
@@ -193,6 +196,8 @@ private:
     KnobGuiWPtr knob;
     int dimension;
     KnobWidgetDnDPtr _dnd;
+    QString shownExpression; // the expression shown on focus in, for the user to edit it
+    QString valueText; // the text that the expression replaced on focus in
 };
 
 NATRON_NAMESPACE_EXIT
